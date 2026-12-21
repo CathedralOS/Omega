@@ -391,42 +391,7 @@ impl<'a> SideTableContext<'a> {
                 {
                     return true;
                 }
-                let expanded = self
-                    .resolved
-                    .type_symbol(self.dense_index, handle)
-                    .and_then(|sym| self.item_for_symbol(sym.raw()))
-                    .and_then(|item_handle| match self.syntax.items.item(item_handle) {
-                        Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
-                            if alias.expansion.is_valid() {
-                                Some(alias.expansion)
-                            } else if alias.authored_expansion.is_valid() {
-                                Some(alias.authored_expansion)
-                            } else {
-                                None
-                            }
-                        }
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        let source_id = ident.source_span().source_id;
-                        let name = ident.as_str(self.syntax);
-                        self.syntax.root_items().find_map(|item| match item {
-                            Item::TypeAlias(alias)
-                                if alias.type_parameters.is_empty()
-                                    && alias.name.source_span().source_id == source_id
-                                    && alias.name.as_str(self.syntax) == name =>
-                            {
-                                if alias.expansion.is_valid() {
-                                    Some(alias.expansion)
-                                } else if alias.authored_expansion.is_valid() {
-                                    Some(alias.authored_expansion)
-                                } else {
-                                    None
-                                }
-                            }
-                            _ => None,
-                        })
-                    });
+                let expanded = self.alias_target(handle, ident);
                 expanded.is_some_and(|target| {
                     target != handle
                         && self.type_reference_has_constrained_descendant_depth(target, depth + 1)

@@ -62,428 +62,6 @@ impl MachineOrdinals {
     }
 }
 
-// The sorted type table doubles as the pending stack. Links are one-based
-// positions in this table. Zero is the empty stack and the unused stamp.
-struct CleanupSlot<'module> {
-    declaration: &'module terminal_psi::StructuralTypeDeclaration,
-    stamp: usize,    // Current caller stamp; 0 means unvisited.
-    previous: usize, // 1-based index of the next slot on the intrusive pending stack; 0 terminates.
-}
-
-fn cleanup_slots(
-    declarations: &[terminal_psi::StructuralTypeDeclaration],
-) -> Option<Box<[CleanupSlot<'_>]>> {
-    if !declarations
-        .iter()
-        .any(|declaration| declaration.nominal_cleanup.is_some())
-    {
-        return Some(Box::default());
-    }
-    let mut slots: Box<[_]> = declarations
-        .iter()
-        .map(|declaration| CleanupSlot {
-            declaration,
-            stamp: 0,
-            previous: 0,
-        })
-        .collect();
-    if !slots
-        .windows(2)
-        .all(|pair| pair[0].declaration.id < pair[1].declaration.id)
-    {
-        slots.sort_unstable_by_key(|slot| slot.declaration.id);
-        if slots
-            .windows(2)
-            .any(|pair| pair[0].declaration.id == pair[1].declaration.id)
-        {
-            return None;
-        }
-    }
-    Some(slots)
-}
-
-fn schedule_cleanup_type(
-    slots: &mut [CleanupSlot<'_>],
-    type_id: StructuralTypeId,
-    stamp: usize,
-    pending: &mut usize,
-) -> bool {
-    let index = if let Ok(index) = usize::try_from(type_id.get() - 1)
-        && slots
-            .get(index)
-            .is_some_and(|slot| slot.declaration.id == type_id)
-    {
-        index
-    } else if let Ok(index) = slots.binary_search_by_key(&type_id, |slot| slot.declaration.id) {
-        index
-    } else {
-        return false;
-    };
-    let slot = &mut slots[index];
-    if slot.stamp != stamp {
-        slot.stamp = stamp;
-        slot.previous = *pending;
-        *pending = index + 1;
-    }
-    true
-}
-
-fn collect_type_cleanup_machines(
-    slots: &mut [CleanupSlot<'_>],
-    ordinals: &MachineOrdinals,
-    root_type: StructuralTypeId,
-    stamp: usize,
-    record: &mut impl FnMut(usize),
-) -> bool {
-    let mut pending = 0;
-    if !schedule_cleanup_type(slots, root_type, stamp, &mut pending) {
-        return false;
-    }
-    while let Some(index) = pending.checked_sub(1) {
-        let declaration = slots[index].declaration;
-        pending = slots[index].previous;
-        if let Some(cleanup_machine) = declaration
-            .nominal_cleanup
-            .as_ref()
-            .and_then(|selection| selection.cleanup_machine)
-        {
-            let Some(target) = ordinals.get(cleanup_machine) else {
-                return false;
-            };
-            record(target);
-        }
-        for (_, field) in declaration.shape.fields_with_case() {
-            if !field.relevance.is_erased()
-                && let StructuralFieldType::Structural(child) = field.field_type
-                && !schedule_cleanup_type(slots, child, stamp, &mut pending)
-            {
-                return false;
-            }
-        }
-        if let StructuralTypeShape::FixedArray { element, .. } = declaration.shape
-            && !schedule_cleanup_type(slots, element, stamp, &mut pending)
-        {
-            return false;
-        }
-    }
-    true
-}
-
-// Each row starts at the preceding end. An incomplete row consumes no
-// storage, but must stay distinguishable from a complete leaf.
-struct ClaimReadRow {
-    end: usize, // Exclusive end index into ClaimRows::entries; start is the previous row's end.
-    complete: bool, // False when an unresolved call or missing dependency forces whole-module fallback.
-}
-
-struct ClaimRows<T> {
-    rows: Box<[ClaimReadRow]>,
-    entries: Box<[T]>,
-}
-
-impl<T> ClaimRows<T> {
-    fn build(count: usize, mut collect: impl FnMut(usize, &mut Vec<T>) -> bool) -> Self {
-        let mut entries = Vec::new();
-        let rows = (0..count)
-            .map(|ordinal| {
-                let start = entries.len();
-                let complete = collect(ordinal, &mut entries);
-                if !complete {
-                    entries.truncate(start);
-                }
-                ClaimReadRow {
-                    end: entries.len(),
-                    complete,
-                }
-            })
-            .collect();
-        Self {
-            rows,
-            entries: entries.into_boxed_slice(),
-        }
-    }
-
-    fn get(&self, ordinal: usize) -> Option<&[T]> {
-        let row = self.rows.get(ordinal)?;
-        if !row.complete {
-            return None;
-        }
-        let start = if ordinal == 0 {
-            0
-        } else {
-            self.rows[ordinal - 1].end
-        };
-        Some(&self.entries[start..row.end])
-    }
-}
-
-// Both links and stamps are one-based machine positions. Zero ends the
-// pending stack and marks a slot that has never been scheduled.
-#[derive(Clone, Copy, Default)]
-struct ClaimVisit {
-    stamp: usize,    // 1-based root ordinal; 0 means never scheduled.
-    previous: usize, // 1-based machine index forming the intrusive DFS stack; 0 ends the stack.
-}
-
-fn collect_machine_reads(
-    machines: &[TerminalMachine],
-    direct: &ClaimRows<usize>,
-    root: usize,
-    visits: &mut [ClaimVisit],
-    reads: &mut Vec<MachineId>,
-) -> bool {
-    let stamp = root + 1;
-    visits[root] = ClaimVisit { stamp, previous: 0 };
-    let mut pending = stamp;
-    while let Some(machine) = pending.checked_sub(1) {
-        let Some(edges) = direct.get(machine) else {
-            return false;
-        };
-        pending = visits[machine].previous;
-        for &callee in edges {
-            if visits[callee].stamp != stamp {
-                visits[callee] = ClaimVisit {
-                    stamp,
-                    previous: pending,
-                };
-                pending = callee + 1;
-                reads.push(machines[callee].id);
-            }
-        }
-    }
-    true
-}
-
-// Store each direct target once per caller, including targets shared by
-// ordinary calls, terminators and structural cleanup.
-fn direct_claim_edges(
-    module: &TerminalModule,
-    ordinals: &MachineOrdinals,
-    visits: &mut Box<[ClaimVisit]>,
-) -> ClaimRows<usize> {
-    let mut cleanup_types = cleanup_slots(&module.types.structural_types);
-    ClaimRows::build(module.machines.len(), |caller, edges| {
-        let machine = &module.machines[caller];
-        let stamp = caller + 1;
-        let mut record = |target: usize| {
-            if visits.is_empty() {
-                *visits = vec![ClaimVisit::default(); module.machines.len()].into_boxed_slice();
-            }
-            if visits[target].stamp != stamp {
-                visits[target].stamp = stamp;
-                edges.push(target);
-            }
-        };
-        for block in &machine.blocks {
-            for operation in &block.operations {
-                if let Some(callee) = operation.kind.direct_callee() {
-                    let Some(target) = ordinals.get(callee) else {
-                        return false;
-                    };
-                    record(target);
-                } else if matches!(operation.kind, OperationKind::CallMachine { .. }) {
-                    return false;
-                }
-            }
-            if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
-                let Some(target) = ordinals.get(*callee) else {
-                    return false;
-                };
-                record(target);
-            }
-            for (_, actions) in block.terminator.cleanup_rosters() {
-                for action in actions {
-                    if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                        let Some(target) = ordinals.get(cleanup.cleanup_machine) else {
-                            return false;
-                        };
-                        record(target);
-                    }
-                }
-            }
-        }
-        match cleanup_types.as_deref_mut() {
-            None => machine.structural_places.is_empty(),
-            Some([]) => true,
-            Some(slots) => machine.structural_places.iter().all(|place| {
-                machine.structural_place_type(place.id).is_some_and(|root| {
-                    collect_type_cleanup_machines(slots, ordinals, root, stamp, &mut record)
-                })
-            }),
-        }
-    })
-}
-
-/// Build the static transitive callee/cleanup closure that
-/// `MachineAffine::plan_claims` can read from `module` for each machine.
-/// An incomplete row falls back to reading the whole module. This includes
-/// unresolved calls and missing or ambiguous cleanup dependencies.
-fn static_claim_read_sets(
-    module: &TerminalModule,
-    ordinals: Option<&MachineOrdinals>,
-    needs_walk: impl Fn(usize) -> bool,
-) -> ClaimRows<MachineId> {
-    let count = module.machines.len();
-    let Some(ordinals) = ordinals else {
-        return ClaimRows {
-            rows: Box::default(),
-            entries: Box::default(),
-        };
-    };
-    let mut visits = Box::default();
-    let direct = direct_claim_edges(module, ordinals, &mut visits);
-    // Transitive visits use the same stamps as direct edge collection.
-    visits.fill(ClaimVisit::default());
-    ClaimRows::build(count, |root, reads| match direct.get(root) {
-        // An inactive machine never plans claims. Keep its direct edges so active
-        // ancestors still see every transitive read through it.
-        _ if !needs_walk(root) => true,
-        None => false,
-        Some([]) => true,
-        Some(_) => {
-            let start = reads.len();
-            if !collect_machine_reads(&module.machines, &direct, root, &mut visits, reads) {
-                return false;
-            }
-            reads[start..].sort_unstable();
-            true
-        }
-    })
-}
-
-/// One claim list in a machine's blocks that `ClaimsPlan::install`
-/// overwrites. Installing never changes the blocks' operations or
-/// terminators, so the walk visits the same slots, in the same order, before
-/// and after an install.
-enum ClaimSlot<'m> {
-    Results(&'m mut Vec<terminal_psi::StructuralResultClaimBinding>),
-    Transfers(&'m mut Vec<terminal_psi::ClaimTransfer>),
-    Receipts(&'m mut Vec<terminal_psi::CompletionReceipt>),
-}
-
-/// A claim list moved out of its slot before an install.
-enum PriorClaims {
-    Results(Vec<terminal_psi::StructuralResultClaimBinding>),
-    Transfers(Vec<terminal_psi::ClaimTransfer>),
-    Receipts(Vec<terminal_psi::CompletionReceipt>),
-}
-
-impl ClaimSlot<'_> {
-    fn is_empty(&self) -> bool {
-        match self {
-            Self::Results(claims) => claims.is_empty(),
-            Self::Transfers(claims) => claims.is_empty(),
-            Self::Receipts(claims) => claims.is_empty(),
-        }
-    }
-
-    fn take(self) -> PriorClaims {
-        match self {
-            Self::Results(claims) => PriorClaims::Results(std::mem::take(claims)),
-            Self::Transfers(claims) => PriorClaims::Transfers(std::mem::take(claims)),
-            Self::Receipts(claims) => PriorClaims::Receipts(std::mem::take(claims)),
-        }
-    }
-
-    fn holds(&self, prior: &PriorClaims) -> bool {
-        match (self, prior) {
-            (Self::Results(claims), PriorClaims::Results(prior)) => **claims == *prior,
-            (Self::Transfers(claims), PriorClaims::Transfers(prior)) => **claims == *prior,
-            (Self::Receipts(claims), PriorClaims::Receipts(prior)) => **claims == *prior,
-            _ => false,
-        }
-    }
-}
-
-/// Visit every claim list of `machine`'s blocks that `ClaimsPlan::install`
-/// overwrites, in block order.
-fn for_each_claim_slot(machine: &mut TerminalMachine, mut visit: impl FnMut(ClaimSlot<'_>)) {
-    for block in &mut machine.blocks {
-        for operation in &mut block.operations {
-            if let terminal_psi::OperationResult::Structural(result) = &mut operation.result {
-                visit(ClaimSlot::Results(&mut result.claims));
-            }
-            match &mut operation.kind {
-                OperationKind::CallUnit {
-                    claim_transfers, ..
-                }
-                | OperationKind::CallStructuralScalar {
-                    claim_transfers, ..
-                }
-                | OperationKind::CallStructural {
-                    claim_transfers, ..
-                }
-                | OperationKind::CallStructuralWithScalarArguments {
-                    claim_transfers, ..
-                }
-                | OperationKind::CallMachine {
-                    claim_transfers, ..
-                } => visit(ClaimSlot::Transfers(claim_transfers)),
-                OperationKind::BoundaryCall {
-                    completion_receipts,
-                    ..
-                } => visit(ClaimSlot::Receipts(completion_receipts)),
-                _ => {}
-            }
-        }
-        for (_, actions) in block.terminator.cleanup_rosters_mut() {
-            for action in actions {
-                if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                    visit(ClaimSlot::Transfers(&mut cleanup.claim_transfers));
-                }
-            }
-        }
-        match &mut block.terminator {
-            Terminator::InvokeNoNormal {
-                claim_transfers, ..
-            } => visit(ClaimSlot::Transfers(claim_transfers)),
-            Terminator::ReturnStructural {
-                returned_claims, ..
-            } => visit(ClaimSlot::Results(returned_claims)),
-            _ => {}
-        }
-    }
-}
-
-/// Install `plan` and report whether it changed `machine`, which tells
-/// `plan_then_apply` to plan again any machine whose walk read this one.
-/// The old non-empty claim lists are moved out rather than copied: the
-/// install overwrites every slot, and an unchanged machine is the common
-/// case, so the comparison costs no clone of any claim list.
-fn install_claims_plan(
-    machine: &mut TerminalMachine,
-    plan: terminal_semantics::plain_affine::ClaimsPlan,
-) -> Result<bool, terminal_semantics::plain_affine::Error> {
-    let header_same = machine.contract.entry_claims == plan.entry_claims
-        && machine.block_entry_claims == plan.block_entry_claims;
-    if !header_same {
-        plan.install(machine)?;
-        return Ok(true);
-    }
-    let prior_loan_completions = std::mem::take(&mut machine.loan_completions);
-    let mut prior: Vec<(usize, PriorClaims)> = Vec::new();
-    let mut slot_index = 0;
-    for_each_claim_slot(machine, |slot| {
-        if !slot.is_empty() {
-            prior.push((slot_index, slot.take()));
-        }
-        slot_index += 1;
-    });
-    plan.install(machine)?;
-    let mut changed = machine.loan_completions != prior_loan_completions;
-    let mut prior = prior.into_iter().peekable();
-    let mut slot_index = 0;
-    for_each_claim_slot(machine, |slot| {
-        let unchanged = match prior.next_if(|(index, _)| *index == slot_index) {
-            Some((_, old)) => slot.holds(&old),
-            None => slot.is_empty(),
-        };
-        changed |= !unchanged;
-        slot_index += 1;
-    });
-    Ok(changed)
-}
-
 pub(crate) struct ClaimOrigins<'a> {
     pub(crate) sources: &'a IdTable<MachineId, MachineSources>,
     pub(crate) names: &'a IdTable<MachineId, MachineNames>,
@@ -837,11 +415,6 @@ pub(crate) fn publish(
         &module.types.structural_types,
     )
     .map_err(|error| preparation_error(diagnostic, error, None))?;
-    // Each machine's claim rows come from its own ownership walk over the
-    // module; the walks run on the invocation's workers (`plan_then_apply`).
-    // A walk reads only this machine and its transitive callees/cleanups,
-    // falling back to `None` (all machines) only when an unresolved/dynamic
-    // callable or missing target is encountered.
     let machine_ordinals = MachineOrdinals::new(module);
     let needs_walk: Vec<bool> = match (&type_flags, &machine_ordinals) {
         (Some(flags), Some(ordinals)) => {
@@ -867,54 +440,44 @@ pub(crate) fn publish(
         }
         _ => vec![true; module.machines.len()],
     };
-    if needs_walk.iter().any(|&flag| flag) {
-        let read_sets =
-            static_claim_read_sets(module, machine_ordinals.as_ref(), |slot| needs_walk[slot]);
-        struct PlannedClaims<'a> {
-            reads: Option<&'a [MachineId]>,
-            plan: Result<
-                Option<terminal_semantics::plain_affine::ClaimsPlan>,
-                terminal_semantics::plain_affine::Error,
-            >,
-        }
-        crate::lower::machine_order::plan_then_apply_speculative(
-            crate::lower::machine_order::MachineOrderPass {
+    // Every caller sees the published contract above. Installing its callee's
+    // plan only fills local claim bindings, transfers and receipts. These are
+    // outputs of the ownership walk, never inputs to another machine's walk.
+    // Keep that boundary explicit by checking the header before installation.
+    let active: Vec<_> = needs_walk
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &needed)| needed.then_some(slot))
+        .collect();
+    if !active.is_empty() {
+        let plans: Vec<_> = {
+            let walks = crate::lower::machine_order::ModuleWalks::from_reusable(
                 module,
                 nominal_calls,
-                parallel,
                 carried,
                 dirty,
-            },
-            |walks, machine| {
-                let slot = machine_ordinals
-                    .as_ref()
-                    .and_then(|ordinals| ordinals.get(machine.id));
-                if let Some(slot) = slot
-                    && !needs_walk[slot]
-                {
-                    return PlannedClaims {
-                        reads: Some(&[]),
-                        plan: Ok(None),
-                    };
-                }
-                let reads = slot.and_then(|slot| read_sets.get(slot));
-                let plan = walks
-                    .affine(machine.id)
-                    .and_then(|walks| walks.plan_claims())
-                    .map(Some);
-                PlannedClaims { reads, plan }
-            },
-            |planned| planned.reads,
-            |machine, planned| {
-                planned
-                    .plan
-                    .and_then(|plan| match plan {
-                        Some(plan) => install_claims_plan(machine, plan),
-                        None => Ok(false),
-                    })
-                    .map_err(|error| preparation_error(machine.id, error, Some(&origins)))
-            },
-        )?;
+            );
+            let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
+            if parallel && active.len() >= 2 {
+                use worker_budget::prelude::*;
+                active.par_iter().with_max_len(1).map(plan).collect()
+            } else {
+                active.iter().map(plan).collect()
+            }
+        };
+        for (slot, planned) in active.into_iter().zip(plans) {
+            let machine = &mut module.machines[slot];
+            let machine_id = machine.id;
+            let refused = |error| preparation_error(machine_id, error, Some(&origins));
+            let plan = planned.map_err(refused)?;
+            if plan.entry_claims != machine.contract.entry_claims {
+                return Err(crate::publication::identity(
+                    machine.id,
+                    "claim walk disagrees with the published entry claims",
+                ));
+            }
+            plan.install(machine).map_err(refused)?;
+        }
     }
     if !terminal_semantics::content_transformations::boundary_calls::has_declared_conservation(
         module,
@@ -964,7 +527,7 @@ pub(crate) fn publish(
 mod tests {
     use super::*;
     use arena::NumericId;
-    use semantic_vocabulary::{BlockId, CallableContractId, EdgeId, OperationId, ValueId};
+    use semantic_vocabulary::{BlockId, EdgeId, OperationId};
     use terminal_psi::{
         Block, MachineContract, Operation, OperationResult, StructuralFieldDeclaration,
         StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
@@ -1048,202 +611,96 @@ mod tests {
     }
 
     #[test]
-    fn static_claim_read_sets_tracks_transitive_callees_and_callable_values() {
-        let mut module = TerminalModule::declarations();
-        let call_m2 = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::Call {
-                callee: id(2),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-        let call_m3 = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::Call {
-                callee: id(3),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-        let call_machine_val = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::CallMachine {
-                callee: id::<ValueId>(1),
-                contract: id::<CallableContractId>(1),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-
-        module.machines = vec![
-            unit_machine(1, vec![call_m2]),
-            unit_machine(2, vec![call_m3]),
-            unit_machine(3, Vec::new()),
-            unit_machine(4, vec![call_machine_val]),
-        ];
-
-        let sets =
-            static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref(), |_| true);
-        assert_eq!(sets.get(0).unwrap(), [id(2), id(3)]);
-        assert_eq!(sets.get(1).unwrap(), [id(3)]);
-        assert!(sets.get(2).unwrap().is_empty());
-        assert_eq!(sets.get(3), None);
-        let active =
-            static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref(), |slot| {
-                slot == 0 || slot == 3
-            });
-        assert_eq!(active.get(0), sets.get(0));
-        assert!(active.get(1).unwrap().is_empty());
-        assert_eq!(active.get(3), None);
-    }
-
-    #[test]
-    fn direct_claim_edges_store_each_target_once_and_drop_incomplete_rows() {
-        let call = |operation_id, callee| {
-            Operation::unsuspended(
-                id::<OperationId>(operation_id),
-                OperationResult::Unit,
-                OperationKind::Call {
-                    callee: id(callee),
-                    arguments: Vec::new(),
-                    erased_arguments: Vec::new(),
-                    erased_proof_arguments: Vec::new(),
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
-                },
-            )
+    fn callers_receive_the_same_claims_before_and_after_the_callee() {
+        use terminal_psi::{
+            BoundaryParameterKind, StructuralAccess, StructuralArgument,
+            StructuralParameterDeclaration, StructuralPlaceDeclaration,
         };
-        let mut operations: Vec<_> = (1..=128).map(|index| call(index, 2)).collect();
-        operations.push(call(129, 3));
         let mut module = TerminalModule::declarations();
-        module.machines = vec![
-            unit_machine(1, operations),
-            unit_machine(2, Vec::new()),
-            unit_machine(3, Vec::new()),
-            unit_machine(4, vec![call(1, 2), call(2, 99)]),
-            unit_machine(5, vec![call(1, 2)]),
-        ];
-        let ordinals = MachineOrdinals::new(&module).unwrap();
-        let mut visits = Box::default();
-        let direct = direct_claim_edges(&module, &ordinals, &mut visits);
-        assert_eq!(direct.get(0).unwrap(), [1, 2]);
-        assert!(direct.get(1).unwrap().is_empty());
-        assert_eq!(direct.get(3), None);
-        assert_eq!(direct.get(4).unwrap(), [1]);
-        assert_eq!(&*direct.entries, &[1, 2, 1]);
-        let reads = static_claim_read_sets(&module, Some(&ordinals), |_| true);
-        assert_eq!(reads.get(0).unwrap(), [id(2), id(3)]);
-        assert_eq!(reads.get(3), None);
-    }
-
-    #[test]
-    fn packed_claim_reads_discard_partial_rows_and_exclude_the_root_in_cycles() {
-        let calls = |callee| {
+        module.types.structural_types.push(structural_type(
+            1,
+            StructuralMultiplicity::Affine,
+            true,
+            false,
+            true,
+            StructuralTypeShape::Opaque,
+        ));
+        let call = |callee| {
             Operation::unsuspended(
                 id::<OperationId>(1),
                 OperationResult::Unit,
-                OperationKind::Call {
+                OperationKind::CallUnit {
                     callee: id(callee),
                     arguments: Vec::new(),
                     erased_arguments: Vec::new(),
                     erased_proof_arguments: Vec::new(),
+                    structural_arguments: vec![StructuralArgument {
+                        place: id(1),
+                        path: Vec::new(),
+                        access: StructuralAccess::Owned,
+                    }],
+                    claim_transfers: Vec::new(),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
                 },
             )
         };
-        let mut module = TerminalModule::declarations();
         module.machines = vec![
-            unit_machine(1, vec![calls(4)]),
-            unit_machine(2, vec![calls(3)]),
-            unit_machine(3, vec![calls(9)]),
-            unit_machine(4, vec![calls(1)]),
-            unit_machine(5, Vec::new()),
+            unit_machine(1, vec![call(2)]),
+            unit_machine(2, vec![call(3)]),
+            unit_machine(3, vec![call(1)]),
         ];
-
-        let sets =
-            static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref(), |_| true);
-        assert_eq!(sets.get(0).unwrap(), [id(4)]);
-        assert_eq!(sets.get(1), None);
-        assert_eq!(sets.get(2), None);
-        assert_eq!(sets.get(3).unwrap(), [id(1)]);
-        assert!(sets.get(4).unwrap().is_empty());
-        assert_eq!(&*sets.entries, &[id(4), id(1)]);
-    }
-
-    #[test]
-    fn install_claims_plan_reports_exact_mutation_on_claim_free_and_claim_bearing_machines() {
-        let mut plain = unit_machine(1, Vec::new());
-        let plan = terminal_semantics::plain_affine::ClaimsPlan::default();
-        assert!(!install_claims_plan(&mut plain, plan).unwrap());
-
-        let mut mutating = unit_machine(2, Vec::new());
-        let mut non_empty = terminal_semantics::plain_affine::ClaimsPlan::default();
-        non_empty.entry_claims.push(terminal_psi::EntryClaim {
-            claim: id(1),
-            input: id(1),
-            path: Vec::new(),
-        });
-        assert!(install_claims_plan(&mut mutating, non_empty.clone()).unwrap());
-        assert!(!install_claims_plan(&mut mutating, non_empty).unwrap());
-    }
-
-    /// A call's claim transfers sit in the machine's blocks, not its header:
-    /// installing them changes the machine, installing them again does not,
-    /// and installing a plan without them changes it back.
-    #[test]
-    fn install_claims_plan_compares_block_claims_it_overwrites() {
-        let call = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::CallUnit {
-                callee: id(2),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-        let mut machine = unit_machine(1, vec![call]);
-        let mut transferring = terminal_semantics::plain_affine::ClaimsPlan::default();
-        transferring.record_call_transfers(
-            semantic_vocabulary::InvocationSite::Operation(id(1)),
-            vec![terminal_psi::ClaimTransfer {
-                claim: id(1),
-                argument_index: 0,
-                path: Vec::new(),
-            }],
-        );
-        let empty = terminal_semantics::plain_affine::ClaimsPlan::default();
-        assert!(!install_claims_plan(&mut machine, empty.clone()).unwrap());
-        assert!(install_claims_plan(&mut machine, transferring.clone()).unwrap());
-        assert!(!install_claims_plan(&mut machine, transferring).unwrap());
-        assert!(install_claims_plan(&mut machine, empty).unwrap());
-        let OperationKind::CallUnit {
-            claim_transfers, ..
-        } = &machine.blocks[0].operations[0].kind
-        else {
-            unreachable!()
+        for machine in &mut module.machines {
+            machine
+                .contract
+                .parameter_order
+                .push(BoundaryParameterKind::Structural);
+            machine
+                .contract
+                .structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place: id(1),
+                    position: 0,
+                    structural_type: id(1),
+                    access: StructuralAccess::Owned,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                });
+            machine.structural_places.push(StructuralPlaceDeclaration {
+                id: id(1),
+                kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
+            });
+        }
+        let run = |module: &mut TerminalModule, parallel| {
+            publish(
+                id(1),
+                ClaimOrigins {
+                    sources: &IdTable::default(),
+                    names: &IdTable::default(),
+                },
+                module,
+                &[],
+                None,
+                &[],
+                parallel,
+            )
+            .unwrap();
         };
-        assert!(claim_transfers.is_empty());
+        let mut sequential = module.clone();
+        run(&mut sequential, false);
+        worker_budget::ExecutionBudget::with_workers(2)
+            .unwrap()
+            .run(|| run(&mut module, true));
+        assert_eq!(module, sequential);
+        for machine in &module.machines {
+            let transfers = machine.blocks[0].operations[0].kind.claim_transfers();
+            assert_eq!(transfers.len(), 1);
+            assert_eq!(transfers[0].claim, machine.contract.entry_claims[0].claim);
+        }
+        run(&mut module, false);
+        assert_eq!(module, sequential);
     }
 
     fn structural_type(
@@ -1269,101 +726,6 @@ mod tests {
             scalar_restriction: None,
             requires: Vec::new(),
         }
-    }
-
-    #[test]
-    fn cleanup_slots_coalesce_repeated_fields_across_place_roots() {
-        let fields = [2, 2, 2, 7]
-            .into_iter()
-            .enumerate()
-            .map(|(index, child)| StructuralFieldDeclaration {
-                declaration_identity: Default::default(),
-                inline_carrier: None,
-                id: id(index as u64 + 1),
-                identity: Default::default(),
-                field_type: StructuralFieldType::Structural(id(child)),
-                relevance: language_core::BindingRelevance::Relevant,
-                storage: None,
-            })
-            .collect();
-        let record = structural_type(
-            1,
-            StructuralMultiplicity::Linear,
-            false,
-            false,
-            false,
-            StructuralTypeShape::Record {
-                fields,
-                storage: StructuralRecordStorage::Packed,
-            },
-        );
-        let array = structural_type(
-            2,
-            StructuralMultiplicity::Linear,
-            false,
-            false,
-            false,
-            StructuralTypeShape::FixedArray {
-                element: id(7),
-                length: terminal_psi::ArrayExtent::Literal(4),
-            },
-        );
-        let mut leaf = structural_type(
-            7,
-            StructuralMultiplicity::Linear,
-            false,
-            false,
-            true,
-            StructuralTypeShape::Opaque,
-        );
-        leaf.nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
-            declaration: terminal_psi::NominalDeclarationIdentity::new(leaf.identity),
-            cleanup_machine: Some(id(9)),
-            authorized_consumers: vec![id(9)],
-        });
-        assert!(
-            cleanup_slots(std::slice::from_ref(&array))
-                .unwrap()
-                .is_empty()
-        );
-        assert!(cleanup_slots(&[leaf.clone(), leaf.clone()]).is_none());
-        let declarations = [leaf, record, array];
-        let mut slots = cleanup_slots(&declarations).unwrap();
-        let ordinals = MachineOrdinals::Sparse(Box::new([(id(9), 0)]));
-        let mut targets = Vec::new();
-        for root in [1, 2, 7] {
-            assert!(collect_type_cleanup_machines(
-                &mut slots,
-                &ordinals,
-                id(root),
-                1,
-                &mut |target| targets.push(target)
-            ));
-        }
-        assert_eq!(targets, [0]);
-        assert!(slots.iter().all(|slot| slot.stamp == 1));
-        assert!(collect_type_cleanup_machines(
-            &mut slots,
-            &ordinals,
-            id(2),
-            2,
-            &mut |target| targets.push(target)
-        ));
-        assert_eq!(targets, [0, 0]);
-        assert!(!collect_type_cleanup_machines(
-            &mut slots,
-            &ordinals,
-            id(3),
-            3,
-            &mut |target| targets.push(target)
-        ));
-        assert!(!collect_type_cleanup_machines(
-            &mut slots,
-            &MachineOrdinals::Dense(0),
-            id(1),
-            4,
-            &mut |target| targets.push(target)
-        ));
     }
 
     #[test]
@@ -1457,7 +819,7 @@ mod tests {
     }
 
     #[test]
-    fn dense_claim_ids_need_no_table_and_duplicates_disable_static_reads() {
+    fn dense_claim_ids_need_no_table_and_duplicates_disable_filtering() {
         let mut module = TerminalModule::declarations();
         module.machines = vec![unit_machine(1, Vec::new()), unit_machine(2, Vec::new())];
         let ordinals = MachineOrdinals::new(&module).unwrap();
@@ -1470,51 +832,6 @@ mod tests {
         module.machines.push(unit_machine(1, Vec::new()));
         let ordinals = MachineOrdinals::new(&module);
         assert!(ordinals.is_none());
-        let reads = static_claim_read_sets(&module, ordinals.as_ref(), |_| true);
-        assert!((0..module.machines.len()).all(|root| reads.get(root).is_none()));
-    }
-
-    #[test]
-    fn static_claim_read_sets_handles_reordered_sparse_ordinals_and_leaves() {
-        let m1 = unit_machine(1, Vec::new());
-        let call_m1 = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::Call {
-                callee: id(1),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-        let m2 = unit_machine(2, vec![call_m1]);
-        let call_m2 = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::Call {
-                callee: id(2),
-                arguments: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-        let m5 = unit_machine(5, vec![call_m2]);
-        let mut module = TerminalModule::declarations();
-        module.machines = vec![m5, m1, m2];
-        let index = MachineOrdinals::new(&module).expect("unique machine IDs");
-        assert_eq!(index.get(id(5)), Some(0));
-        assert_eq!(index.get(id(1)), Some(1));
-        assert_eq!(index.get(id(2)), Some(2));
-        assert_eq!(index.get(id(9)), None);
-
-        let sets = static_claim_read_sets(&module, Some(&index), |_| true);
-        assert_eq!(sets.get(0).unwrap(), [id(1), id(2)]);
-        assert!(sets.get(1).unwrap().is_empty());
-        assert_eq!(sets.get(2).unwrap(), [id(1)]);
     }
 
     #[test]

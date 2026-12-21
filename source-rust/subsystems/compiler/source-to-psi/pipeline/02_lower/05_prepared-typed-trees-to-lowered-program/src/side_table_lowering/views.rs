@@ -670,43 +670,7 @@ impl BodyLowerer<'_, '_> {
                         if let TypeReferenceNode::Named(alias) =
                             context.syntax.type_references.type_reference(r)
                         {
-                            let next = context
-                                .resolved
-                                .type_symbol(context.dense_index, r)
-                                .and_then(|sym| context.item_for_symbol(sym.raw()))
-                                .and_then(|h| match context.syntax.items.item(h) {
-                                    Item::TypeAlias(a) if a.type_parameters.is_empty() => {
-                                        if a.expansion.is_valid() {
-                                            Some(a.expansion)
-                                        } else if a.authored_expansion.is_valid() {
-                                            Some(a.authored_expansion)
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                    _ => None,
-                                })
-                                .or_else(|| {
-                                    let alias_source = alias.source_span().source_id;
-                                    let alias_name = alias.as_str(context.syntax);
-                                    context.syntax.root_items().find_map(|item| match item {
-                                        Item::TypeAlias(a)
-                                            if a.type_parameters.is_empty()
-                                                && a.name.source_span().source_id
-                                                    == alias_source
-                                                && a.name.as_str(context.syntax) == alias_name =>
-                                        {
-                                            if a.expansion.is_valid() {
-                                                Some(a.expansion)
-                                            } else if a.authored_expansion.is_valid() {
-                                                Some(a.authored_expansion)
-                                            } else {
-                                                None
-                                            }
-                                        }
-                                        _ => None,
-                                    })
-                                });
+                            let next = context.alias_target(r, alias);
                             if let Some(next) = next
                                 && next != r
                             {
@@ -722,28 +686,9 @@ impl BodyLowerer<'_, '_> {
                 expand_type_alias_ref(self.context, placement_argument.type_reference);
             if !placement_ref.is_valid()
                 && let [alias] = placement_argument.path.as_ref()
+                && let Some(expanded) = self.context.local_alias_targets(alias).next()
             {
-                let alias_source = alias.source_span().source_id;
-                let alias_name = alias.as_str(self.context.syntax);
-                if let Some(expanded) = self.context.syntax.root_items().find_map(|item| match item
-                {
-                    Item::TypeAlias(a)
-                        if a.type_parameters.is_empty()
-                            && a.name.source_span().source_id == alias_source
-                            && a.name.as_str(self.context.syntax) == alias_name =>
-                    {
-                        if a.expansion.is_valid() {
-                            Some(a.expansion)
-                        } else if a.authored_expansion.is_valid() {
-                            Some(a.authored_expansion)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                }) {
-                    placement_ref = expanded;
-                }
+                placement_ref = expanded;
             }
             let placement_label = if placement_argument.type_reference.is_valid() {
                 self.context
