@@ -5,6 +5,7 @@ use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 // identifier page, and every import is also addressable in import order.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/machine_items.omg;
@@ -652,11 +653,31 @@ machine retain_spellings(
                         }
                     }
                 },
-                |tokens|::compact_is_numeric(code) && !|string_pool|::intern(pool, span.start, @source[start..end]) -> false,
+                |tokens|::compact_is_numeric(code) && !retain_number(source, stream, index, span, pool) -> false,
                 _ -> retain_spellings(source, stream, index + 1, pool)
             }
         }
     }
+}
+
+// A folded negative float borrows the adjacent minus. One occurrence
+// covers both the signed spelling and the operand of a subtraction.
+machine retain_number(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    index: u64,
+    span: |tokens|::TokenSpan,
+    pool: @mutable |string_pool|::StringPool
+) -> bool8
+    requires index < |tokens|::COMPACT_MAX_TOKENS {
+    let first: u32 = match {
+        stream.kinds[index] < |tokens|::FLOAT_BASE || index == 0 || span.start == 0 -> span.start,
+        stream.kinds[index - 1] == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && stream.starts[index - 1] == span.start - 1 -> span.start - 1,
+        _ -> span.start
+    };
+    let start: u64 = first as u64;
+    let end: u64 = span.end as u64;
+    start < end && end <= source.length && |string_pool|::intern(pool, first, @source[start..end])
 }
 
 // A source-backed path can cover several tokens, including the file
