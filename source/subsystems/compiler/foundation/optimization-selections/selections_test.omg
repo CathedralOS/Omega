@@ -421,10 +421,11 @@ public machine test_every_rule_phase_projection(
     satisfies OptSelTests::run
     crashes? Trap {
     require_true(|cat|::OPT_COUNT == bufs.tags.length && |cat|::OPT_COUNT == 77u64);
-    check_rule(1u8);
+    check_rule(1u8, 2u128);
 
     machine check_rule(
-        tag: u8
+        tag: u8,
+        bit: u128
     )
         requires tag >= 1u8 && tag <= 78u8
         crashes? Trap
@@ -432,7 +433,6 @@ public machine test_every_rule_phase_projection(
         transition tag <= 77u8 {
             false -> {},
             true -> {
-                let bit: u128 = 1u128 <<% (tag as u128);
                 require_true(|cat|::opt_bit(tag) == bit);
                 let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: bit };
                 let phase: u8 = |cat|::opt_execution_phase(tag);
@@ -449,7 +449,7 @@ public machine test_every_rule_phase_projection(
                     true -> require_true(phase == |cat|::OPT_PHASE_PSI && projected == |psi|::psi_opt_bit(psi_tag)),
                     false -> require_true(phase != |cat|::OPT_PHASE_PSI && psi_tag == 0u8 && projected == 0u16)
                 };
-                check_rule(tag + 1u8)
+                check_rule(tag + 1u8, bit +% bit)
             }
         }
     }
