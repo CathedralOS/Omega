@@ -6,7 +6,6 @@ use reduction/predicates.omg as pred;
 use reduction/discovery.omg as disc;
 use scheduling/feedback.omg as fb;
 use scheduling/latency.omg as lat;
-use pressure_order.omg as po_ep;
 
 public trait PressureOrderTests {
     machine run()
@@ -744,6 +743,10 @@ public machine test_discovery_reduction_census()
     let blocks_one: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 11u64, term_use_a: 10u32, term_use_b: |po|::NO_REGISTER }];
     let empty_edges: [|disc|::EdgeUse; 0] = [];
     mutable sites: [|disc|::ReductionSite; 4];
+    mutable uses: [u32; 12];
+    mutable prod_block: [u32; 12];
+    mutable prod_pos: [u32; 12];
+    mutable chains: [|disc|::DiscoveryChain; 11];
     let out1: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_one[..],
         1u64,
@@ -751,14 +754,70 @@ public machine test_discovery_reduction_census()
         @empty_edges[..],
         0u64,
         12u64,
-        |disc|::DISCOVERY_EXTENT_LIMIT,
+        25u64,
         |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(!out1.hit_extent_limit && !out1.hit_site_limit && out1.site_count == 1u64);
+    require_true(out1.status in |disc|::DiscoveryStatus::Complete && out1.remaining_extent == 0u64 && out1.site_count == 1u64);
     require_true(sites[0u64].block_id == 0u32 && sites[0u64].root_instruction_id == 10u32 && sites[0u64].kind == |po|::KIND_BITWISE_XOR_I64 && sites[0u64].depth == 3u64
         && !sites[0u64].shared && !sites[0u64].constrained);
+
+    let no_output: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_one[..],
+        1u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        25u64,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
+        @mutable sites[..0u64],
+        0u64
+    );
+    require_true(no_output.status in |disc|::DiscoveryStatus::InsufficientStorage && no_output.site_count == 0u64);
+    let no_register: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_one[..],
+        1u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        25u64,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..11u64],
+        @mutable chains[..],
+        @mutable sites[..],
+        0u64
+    );
+    require_true(no_register.status in |disc|::DiscoveryStatus::InsufficientStorage && no_register.site_count == 0u64);
+    let one_short: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks_one[..],
+        1u64,
+        @rows[..],
+        @empty_edges[..],
+        0u64,
+        12u64,
+        24u64,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
+        @mutable sites[..],
+        0u64
+    );
+    require_true(one_short.status in |disc|::DiscoveryStatus::ExtentLimit && one_short.site_count == 0u64);
 
     // 2. Subtraction breaks the chain -> 0 sites.
     rows[9u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
@@ -771,10 +830,14 @@ public machine test_discovery_reduction_census()
         12u64,
         |disc|::DISCOVERY_EXTENT_LIMIT,
         |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_sub.site_count == 0u64);
+    require_true(out_sub.status in |disc|::DiscoveryStatus::Complete && out_sub.site_count == 0u64);
 
     // 3. Restore XOR, add external terminator use on partial r8 and mark row 9 constrained.
     rows[9u64].kind = |po|::KIND_BITWISE_XOR_I64;
@@ -789,10 +852,15 @@ public machine test_discovery_reduction_census()
         12u64,
         |disc|::DISCOVERY_EXTENT_LIMIT,
         |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_sc.site_count == 1u64 && sites[0u64].depth == 3u64 && sites[0u64].shared && sites[0u64].constrained);
+    require_true(out_sc.status in |disc|::DiscoveryStatus::Complete && out_sc.site_count == 1u64 && sites[0u64].depth == 3u64 && sites[0u64].shared
+        && sites[0u64].constrained);
 
     // 4. Split across two blocks + overwrite in block 1 resets producer; site_limit=0 truncates explicitly.
     rows[9u64].is_movable_reduction = true;
@@ -821,10 +889,14 @@ public machine test_discovery_reduction_census()
         12u64,
         |disc|::DISCOVERY_EXTENT_LIMIT,
         |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_two.site_count == 1u64 && sites[0u64].block_id == 1u32 && sites[0u64].depth == 2u64);
+    require_true(out_two.status in |disc|::DiscoveryStatus::Complete && out_two.site_count == 1u64 && sites[0u64].block_id == 1u32 && sites[0u64].depth == 2u64);
 
     let out_lim: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_two[..],
@@ -835,10 +907,14 @@ public machine test_discovery_reduction_census()
         12u64,
         |disc|::DISCOVERY_EXTENT_LIMIT,
         0u64,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_lim.hit_site_limit && out_lim.site_count == 0u64);
+    require_true(out_lim.status in |disc|::DiscoveryStatus::SiteLimit && out_lim.site_count == 0u64);
 
     let out_ext: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks_two[..],
@@ -849,10 +925,14 @@ public machine test_discovery_reduction_census()
         12u64,
         5u64,
         |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable sites[..],
         0u64
     );
-    require_true(out_ext.hit_extent_limit && out_ext.site_count == 0u64);
+    require_true(out_ext.status in |disc|::DiscoveryStatus::ExtentLimit && out_ext.site_count == 0u64);
 }
 
 machine fill_large_chain_rows(
@@ -952,10 +1032,10 @@ machine fill_multi_block_chains(
     }
 }
 
-public machine test_discovery_unbounded_slices_above_caps()
+public machine test_discovery_reuses_scratch_across_blocks()
     satisfies PressureOrderTests::run
     crashes? Trap {
-    // 1. 80-register / 80-row single-block chain (> MAX_DISCOVERY_REGS=64, > MAX_DISCOVERY_ROWS=64).
+    // 1. 80-register / 80-row single-block chain.
     mutable rows80: [|po|::SelectedRow; 80];
     fill_large_chain_rows(@mutable rows80[..], 0u64, 80u64);
     let blk1: [|disc|::DiscoveryBlockSpan; 1] = [|disc|::DiscoveryBlockSpan { block_id: 0u32, row_start: 0u64, row_count: 80u64, term_use_a: 79u32, term_use_b: |po|::NO_REGISTER }];
@@ -966,7 +1046,7 @@ public machine test_discovery_unbounded_slices_above_caps()
     mutable chains: [|disc|::DiscoveryChain; 80];
     mutable sites: [|disc|::ReductionSite; 48];
 
-    let out_clean: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions_slices(
+    let out_clean: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blk1[..],
         1u64,
         @rows80[..],
@@ -982,13 +1062,13 @@ public machine test_discovery_unbounded_slices_above_caps()
         @mutable sites[..],
         0u64
     );
-    require_true(!out_clean.hit_extent_limit && !out_clean.hit_site_limit && out_clean.site_count == 1u64);
+    require_true(out_clean.status in |disc|::DiscoveryStatus::Complete && out_clean.site_count == 1u64);
     require_true(sites[0u64].root_instruction_id == 79u32 && sites[0u64].depth == 78u64 && !sites[0u64].shared && !sites[0u64].constrained);
 
-    // 2. Reuse dirty scratch slices via entrypoint with an external edge use on r40 and constrained row 50.
+    // 2. Reuse dirty scratch slices with an external edge use on r40 and constrained row 50.
     rows80[50u64].is_movable_reduction = false;
     let shared_edges: [|disc|::EdgeUse; 1] = [|disc|::EdgeUse { register: 40u32, is_read_role: true }];
-    let out_sc: |disc|::DiscoveryOutcome = |po_ep|::po_scan_function_reductions_slices(
+    let out_sc: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blk1[..],
         1u64,
         @rows80[..],
@@ -1004,13 +1084,53 @@ public machine test_discovery_unbounded_slices_above_caps()
         @mutable sites[..],
         out_clean.site_count
     );
-    require_true(!out_sc.hit_extent_limit && !out_sc.hit_site_limit && out_sc.site_count == 2u64);
+    require_true(out_sc.status in |disc|::DiscoveryStatus::Complete && out_sc.site_count == 2u64);
     require_true(sites[1u64].depth == 78u64 && sites[1u64].shared && sites[1u64].constrained);
 
-    // 3. 40-block function (> MAX_DISCOVERY_BLOCKS=32) with 2-row XOR chains in every block.
+    // 3. 40-block function with 2-row XOR chains in every block.
     mutable blocks40: [|disc|::DiscoveryBlockSpan; 40];
     fill_multi_block_chains(@mutable blocks40[..], @mutable rows80[..], 0u64, 40u64);
-    let out_multi: |disc|::DiscoveryOutcome = |po_ep|::po_scan_function_reductions_slices(
+    let out_multi: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks40[..],
+        40u64,
+        @rows80[..],
+        @empty_edges[..],
+        0u64,
+        84u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..2u64],
+        @mutable sites[..],
+        0u64
+    );
+    require_true(out_multi.status in |disc|::DiscoveryStatus::Complete && out_multi.site_count == 40u64);
+    require_true(sites[0u64].block_id == 0u32 && sites[0u64].depth == 2u64 && sites[39u64].block_id == 39u32 && sites[39u64].depth == 2u64);
+    // A late block that cannot be scanned must not leave a plausible prefix.
+    sites[1u64].depth = 99u64;
+    blocks40[39u64].row_start = 77u64;
+    blocks40[39u64].row_count = 3u64;
+    let short: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
+        @blocks40[..],
+        40u64,
+        @rows80[..],
+        @empty_edges[..],
+        0u64,
+        84u64,
+        |disc|::DISCOVERY_EXTENT_LIMIT,
+        |disc|::DISCOVERY_SITE_LIMIT,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..2u64],
+        @mutable sites[..],
+        1u64
+    );
+    require_true(short.status in |disc|::DiscoveryStatus::InsufficientStorage && short.site_count == 1u64 && sites[1u64].depth == 99u64);
+    blocks40[39u64].row_start = 78u64;
+    let malformed: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @blocks40[..],
         40u64,
         @rows80[..],
@@ -1024,10 +1144,9 @@ public machine test_discovery_unbounded_slices_above_caps()
         @mutable prod_pos[..],
         @mutable chains[..],
         @mutable sites[..],
-        0u64
+        1u64
     );
-    require_true(!out_multi.hit_extent_limit && !out_multi.hit_site_limit && out_multi.site_count == 40u64);
-    require_true(sites[0u64].block_id == 0u32 && sites[0u64].depth == 2u64 && sites[39u64].block_id == 39u32 && sites[39u64].depth == 2u64);
+    require_true(malformed.status in |disc|::DiscoveryStatus::InvalidBlock && malformed.site_count == 1u64 && sites[1u64].depth == 99u64);
 }
 
 public machine test_feedback_xor_exchange()
@@ -1464,7 +1583,7 @@ public machine test_latency_prefix_and_budgeted_apply()
     require_true(block[0u64].instruction_id == 0u32 && block[1u64].instruction_id == 1u32 && block[2u64].instruction_id == 2u32);
 }
 
-public machine test_wired_all_pressure_order_entrypoints()
+public machine test_pressure_order_empty_inputs_and_budgets()
     satisfies PressureOrderTests::run
     crashes? Trap {
     // 1. discovery
@@ -1472,7 +1591,11 @@ public machine test_wired_all_pressure_order_entrypoints()
     let empty_rows: [|po|::SelectedRow; 0] = [];
     let empty_edges: [|disc|::EdgeUse; 0] = [];
     mutable empty_sites: [|disc|::ReductionSite; 0] = [];
-    let dout: |disc|::DiscoveryOutcome = |po_ep|::po_scan_function_reductions(
+    mutable uses: [u32; 0];
+    mutable prod_block: [u32; 0];
+    mutable prod_pos: [u32; 0];
+    mutable chains: [|disc|::DiscoveryChain; 0];
+    let dout: |disc|::DiscoveryOutcome = |disc|::scan_function_reductions(
         @empty_blks[..],
         0u64,
         @empty_rows[..],
@@ -1481,25 +1604,29 @@ public machine test_wired_all_pressure_order_entrypoints()
         0u64,
         16u64,
         0u64,
+        @mutable uses[..],
+        @mutable prod_block[..],
+        @mutable prod_pos[..],
+        @mutable chains[..],
         @mutable empty_sites[..],
         0u64
     );
-    require_true(dout.site_count == 0u64);
+    require_true(dout.status in |disc|::DiscoveryStatus::Complete && dout.site_count == 0u64);
 
     // 2. feedback
     let empty_callees: [|fb|::CalleeRow; 0] = [];
-    require_true(!|po_ep|::po_has_serial_work(0u64, 0u64, true, 0u32, @empty_callees[..], 0u64, false, 0u32));
+    require_true(!|fb|::has_serial_work(0u64, 0u64, true, 0u32, @empty_callees[..], 0u64, false, 0u32));
 
     // 3. interactions
-    let delta: |inter|::SignedDelta128 = |po_ep|::po_compute_extra_savings(10u64, 10u64, 10u64, 10u64);
+    let delta: |inter|::SignedDelta128 = |inter|::compute_extra_savings(10u64, 10u64, 10u64, 10u64);
     require_true(!delta.negative && delta.magnitude_lo == 0u64 && delta.magnitude_hi == 0u64);
 
     // 4. latency + predicates + pressure_order
-    let bud: |lat|::LatencyBudget = |po_ep|::po_clamp_latency_budget(10u64, 20u64, 30u64, 40u64);
+    let bud: |lat|::LatencyBudget = |lat|::clamp_latency_budget(10u64, 20u64, 30u64, 40u64);
     require_true(bud.remaining_visits == 10u64 && bud.remaining_commits == 40u64);
-    require_true(|po_ep|::po_trace_fits_budget(2u64, 2u64, 2u64, 16u64));
-    require_true(!|po_ep|::po_trace_fits_budget(10u64, 10u64, 10u64, 4u64));
-    let m: |po|::ScheduleMode = |po_ep|::po_mode_ready();
+    require_true(|pred|::trace_fits_budget(2u64, 2u64, 2u64, 16u64));
+    require_true(!|pred|::trace_fits_budget(10u64, 10u64, 10u64, 4u64));
+    let m: |po|::ScheduleMode = |po|::mode_ready();
     require_true(m.schedule && !m.reassociate);
 }
 
@@ -1608,7 +1735,7 @@ public machine test_pressure_order_unbounded_slices()
     dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
 
     let term_reg: u32 = 158u32;
-    let before_cost: |po|::PressureCost = |po_ep|::po_measure_live_pressure_cost_slice(
+    let before_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
         @before[..],
         159u64,
         term_reg,
@@ -1627,7 +1754,7 @@ public machine test_pressure_order_unbounded_slices()
         remaining_candidates: 16u64,
         remaining_checks: 10000u64
     };
-    let decision: |po|::ReductionDecision = |po_ep|::po_evaluate_reduction_candidate_slice(
+    let decision: |po|::ReductionDecision = |po|::evaluate_reduction_candidate_slice(
         @before[..],
         159u64,
         term_reg,
@@ -1645,7 +1772,7 @@ public machine test_pressure_order_unbounded_slices()
     require_true(decision.accepted && decision.next_budget.remaining_commits == 3u64);
 
     // After reassociation + scheduling: peak_live drops 80 -> 2, call_crossings drops 3160 -> 79!
-    let after_cost: |po|::PressureCost = |po_ep|::po_measure_live_pressure_cost_slice(
+    let after_cost: |po|::PressureCost = |po|::measure_live_pressure_cost_slice(
         @scheduled_out[..],
         159u64,
         term_reg,
@@ -1657,7 +1784,7 @@ public machine test_pressure_order_unbounded_slices()
 
     // Independent certificate check over pre-dirtied scratch passes.
     dirty_po_scratch(@mutable def_positions[..], @mutable use_counts[..], @mutable defined_flags[..], @mutable leaves_a[..], @mutable leaves_b[..], 0u64);
-    require_true(|po_ep|::po_verify_reduction_certificate_slice(
+    require_true(|po|::verify_reduction_certificate_slice(
         @before[..],
         @scheduled_out[..],
         159u64,
@@ -1676,7 +1803,7 @@ public machine test_pressure_order_unbounded_slices()
     let reassoc_rules: [u8; 1] = [|catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION];
     let sel_reassoc: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@reassoc_rules[..]).selections;
     mutable reassoc_only: [|po|::SelectedRow; 257];
-    let applied: |po|::ReductionDecision = |po_ep|::po_apply_selected_reduction_slice(
+    let applied: |po|::ReductionDecision = |po|::apply_selected_reduction_slice(
         sel_reassoc,
         |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION,
         @before[..],
@@ -1697,7 +1824,7 @@ public machine test_pressure_order_unbounded_slices()
     // Fail-closed twin 1: corrupting a call's instruction_id past index 64 fails certificate verification.
     let saved_id: u32 = scheduled_out[120u64].instruction_id;
     scheduled_out[120u64].instruction_id = 99999u32;
-    require_true(!|po_ep|::po_verify_reduction_certificate_slice(
+    require_true(!|po|::verify_reduction_certificate_slice(
         @before[..],
         @scheduled_out[..],
         159u64,
@@ -1716,7 +1843,7 @@ public machine test_pressure_order_unbounded_slices()
     // Fail-closed twin 2: clobber hazard (implicit_use_mask & clobber_mask != 0) on a crossed call fails certificate.
     before[70u64].implicit_use_mask = 1u64;
     scheduled_out[139u64].implicit_use_mask = 1u64;
-    require_true(!|po_ep|::po_verify_reduction_certificate_slice(
+    require_true(!|po|::verify_reduction_certificate_slice(
         @before[..],
         @scheduled_out[..],
         159u64,
@@ -1733,7 +1860,7 @@ public machine test_pressure_order_unbounded_slices()
 
     // Fail-closed twin 3: 129 calls + 128 XORs (257 rows, chain_len = 128 > Rust policy limit 127) rejected by plan_reduction_schedule_slice.
     fill_unbounded_call_xor_chain(@mutable before[..], 129u64, 257u64, 0u64);
-    let over_chain: |po|::SchedulePlanResult = |po_ep|::po_plan_reduction_schedule_slice(
+    let over_chain: |po|::SchedulePlanResult = |po|::plan_reduction_schedule_slice(
         @before[..],
         257u64,
         256u32,
@@ -1758,7 +1885,7 @@ public machine test_latency_and_feedback_unbounded_slices()
     block[1031u64] = block[1026u64];
     block[1031u64].defined_register = 7u32;
 
-    let budget: |lat|::LatencyBudget = |po_ep|::po_clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
+    let budget: |lat|::LatencyBudget = |lat|::clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
     let trial: |lat|::LatencyTrial = |lat|::LatencyTrial {
         distance: |lat|::SCHEDULE_DISTANCE_NEAR,
         has_machine_filter: false,
@@ -1769,7 +1896,7 @@ public machine test_latency_and_feedback_unbounded_slices()
     require_true(legacy_res.windows_changed == 0u64 && block[1027u64].kind == |po|::KIND_WRAPPING_ADD_I64);
 
     // Slice entrypoint lifts the 1024-row cap and schedules the window in place.
-    let slice_res: |lat|::LatencyApplyOutcome = |po_ep|::po_apply_latency_schedule_block_slices(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
+    let slice_res: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block_slices(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
     require_true(slice_res.windows_changed == 1u64 && slice_res.next_budget.remaining_commits == 7u64);
     require_true(block[1026u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1027u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1028u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64
         && block[1029u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1030u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1031u64].defined_register == 7u32);
@@ -1788,7 +1915,7 @@ public machine test_latency_and_feedback_unbounded_slices()
 
     // Legacy wrapper rejects >64 regs / >32 rows; undersized scratch fails closed.
     require_true(!|fb|::has_serial_work(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32));
-    require_true(!|po_ep|::po_has_serial_work_slices(
+    require_true(!|fb|::has_serial_work_slices(
         1u64,
         80u64,
         true,
@@ -1800,22 +1927,11 @@ public machine test_latency_and_feedback_unbounded_slices()
         @mutable small_has_depth[..],
         @mutable small_depths[..]
     ));
-    require_true(|po_ep|::po_has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(|fb|::has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
     // Unrelated dirty reg 79 was cleared -> returns false.
-    require_true(!|po_ep|::po_has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 79u32, @mutable has_depth[..], @mutable depths[..]));
+    require_true(!|fb|::has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 79u32, @mutable has_depth[..], @mutable depths[..]));
     // Reg 70 used only in final OR (depth 1) -> returns false.
-    require_true(!|po_ep|::po_has_serial_work_slices(
-        1u64,
-        80u64,
-        true,
-        70u32,
-        @callee_rows[..],
-        40u64,
-        true,
-        41u32,
-        @mutable has_depth[..],
-        @mutable depths[..]
-    ));
+    require_true(!|fb|::has_serial_work_slices(1u64, 80u64, true, 70u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
 
     // 3. Feedback exchange planning over 40 body rows (> MAX_BODY_ROWS=32) and 40 edge bindings (> MAX_EDGE_BINDINGS=32).
     mutable body40: [|po|::SelectedRow; 40];
@@ -1923,7 +2039,7 @@ public machine test_latency_and_feedback_unbounded_slices()
     );
     require_true(!fb_legacy.found);
 
-    let fb_slice: |fb|::FeedbackExchangePlan = |po_ep|::po_plan_feedback_exchange_slices(
+    let fb_slice: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange_slices(
         @body40[..],
         40u64,
         @empty_edge[..],
@@ -1937,8 +2053,8 @@ public machine test_latency_and_feedback_unbounded_slices()
         12u64
     );
     require_true(fb_slice.found && fb_slice.first_row == 36u64 && fb_slice.last_row == 38u64 && fb_slice.feedback_reg == 3u32 && fb_slice.independent_reg == 7u32);
-    require_true(|po_ep|::po_carried_input_slices(@body40[..], 40u64, 39u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == 3u32);
-    require_true(|po_ep|::po_carried_input_slices(@body40[..], 40u64, 38u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == |po|::NO_REGISTER);
+    require_true(|fb|::carried_input_slices(@body40[..], 40u64, 39u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == 3u32);
+    require_true(|fb|::carried_input_slices(@body40[..], 40u64, 38u64, @empty_edge[..], 0u64, @bindings40[..], 40u64, true) == |po|::NO_REGISTER);
     require_true(|fb|::apply_feedback_exchange(@mutable body40[..], 40u64, fb_slice));
     require_true(body40[36u64].right_use == 7u32 && body40[38u64].right_use == 3u32);
 
@@ -2040,7 +2156,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
     pair_costs[48u64] = 70u64;
     mutable comparisons: [|inter|::InteractionPairRecord; 66];
 
-    let dense_ok: |inter|::DenseDiscoveryResult = |po_ep|::po_screen_rule_interactions_slices(
+    let dense_ok: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(
         12u64,
         128u64,
         100u64,
@@ -2054,7 +2170,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         && !comparisons[48u64].extra_savings.negative && comparisons[48u64].extra_savings.magnitude_lo == 40u64);
 
     // Budget cap fail-closed twin: 79 needed cells > 78 budget.
-    let dense_over_budget: |inter|::DenseDiscoveryResult = |po_ep|::po_screen_rule_interactions_slices(
+    let dense_over_budget: |inter|::DenseDiscoveryResult = |inter|::screen_rule_interactions_slices(
         12u64,
         78u64,
         100u64,
@@ -2066,8 +2182,8 @@ public machine test_interactions_and_predicates_unbounded_slices()
 
     // 2. Predicate trace scheduling over 300 events (> legacy MAX_PRED_EVENTS = 256)
     //    and 40 predicate tests (> legacy MAX_PRED_TERMS = 32).
-    require_true(!|po_ep|::po_trace_fits_budget(300u64, 40u64, 0u64, 400u64));
-    require_true(|po_ep|::po_trace_fits_budget_unbounded(300u64, 40u64, 0u64, 400u64));
+    require_true(!|pred|::trace_fits_budget(300u64, 40u64, 0u64, 400u64));
+    require_true(|pred|::trace_fits_budget_unbounded(300u64, 40u64, 0u64, 400u64));
 
     mutable events300: [u8; 300];
     fill_predicate_events_300(@mutable events300[..], 0u64, 300u64);
@@ -2095,7 +2211,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
     // Unbounded slice API schedules and proves optimality over 300 events and 40 tests.
     // All 40 tests arrive at events 0..40, followed by calls at events 40..60 (20 calls).
     // Before: 40 live across each of 20 calls = 800; After: 1 live across each of 20 calls = 20.
-    let slice_sched: |pred|::PredicateScheduleResult = |po_ep|::po_schedule_predicate_trace_slices(
+    let slice_sched: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace_slices(
         @events300[..],
         300u64,
         |pred|::PRED_OP_AND,
@@ -2109,7 +2225,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         @mutable out_steps[..]
     );
     require_true(slice_sched.improved && slice_sched.step_count == 340u64 && slice_sched.before_cost == 800u64 && slice_sched.after_cost == 20u64);
-    let pred_chk: |pred|::PredicateCheckResult = |po_ep|::po_check_predicate_plan_slices(
+    let pred_chk: |pred|::PredicateCheckResult = |pred|::check_predicate_plan_slices(
         @events300[..],
         300u64,
         |pred|::PRED_OP_AND,
