@@ -840,8 +840,9 @@ wide-sum-ceiling-u64-max-plus-one-refused	refuse	2	0	+ 1u64 }
 mutable-midpoint-mutable-lower-refused	refuse	2	0	+ rem
 mutable-midpoint-mutated-upper-as-live-bound-refused	refuse	2	0	need_le(start_index + take, state.item_count)
 mutable-midpoint-unbounded-match-arm-refused	refuse	2	0	+ take
-saturating-signed-carrier-refused	refuse	2	0	+| b }
-saturating-multiply-refused	refuse	2	0	*| b }
+saturating-signed-parameters	exit	42
+saturating-signed-carrier-refused	refuse	1	0	+| b }
+saturating-multiply-refused	refuse	1	0	*| b }
 diff-const-entry-too-wide-refused	refuse	2	0	callee(lo, hi) }
 diff-const-entry-missing-order-refused	refuse	2	0	callee(lo, hi) }
 diff-const-guard-too-wide-refused	refuse	2	0	need_le_64(d) },

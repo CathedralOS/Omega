@@ -1,0 +1,20 @@
+machine add(a: i32, b: i32) -> i32 {
+    a +| b
+}
+
+machine multiply(a: i64, b: i64) -> i64 {
+    a *| b
+}
+
+machine main() -> u8 {
+    let hi: i64 = 9223372036854775807i64;
+    let lo: i64 = (0i64 - hi) - 1i64;
+    let sums: bool8 = add(1i32, 2i32) == 3i32 &&
+        add(2147483647i32, 1i32) == 2147483647i32 &&
+        add(-2147483648i32, -1i32) == -2147483648i32;
+    let products: bool8 = multiply(1i64, 2i64) == 2i64 &&
+        multiply(lo, -1i64) == hi &&
+        multiply(lo, 2i64) == lo &&
+        multiply(-7i64, 6i64) == -42i64;
+    match sums && products { true -> 42u8, false -> 1u8 }
+}

@@ -1,3 +1,2 @@
-
-machine bad(a: i64, b: i64) -> i64 { a *| b }
-machine main() -> u8 { _ = bad(1i64, 2i64); 0 }
+machine bad(a: i64, b: i32) -> i64 { a *| b }
+machine main() -> u8 { _ = bad(1i64, 2i32); 0 }
