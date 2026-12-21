@@ -54,13 +54,21 @@ public data AllocationCollectOutcome [copy] {
     text_pool_used: u32;
 }
 
-machine argument_literal(
-    argument_bytes: @[u8],
-    arguments: |call_arguments|::ScalarArguments,
-    ordinal: u64,
+public machine direct_value(
+    site: AllocationSiteOp,
+    argument_bytes: @[u8]
+) -> u64 {
+    transition {
+        site.site_kind == ALLOC_SITE_ESTABLISH_CLAIM -> site.committed_value_id,
+        site.site_kind == ALLOC_SITE_DECLARED_CALL -> |call_arguments|::value_id(argument_bytes, site.scalar_arguments, 0),
+        _ -> 0
+    }
+}
+
+machine literal_value(
+    identity: u64,
     literals: @[|visits|::ScalarLiteral]
 ) -> |visits|::OptU64 {
-    let identity: u64 = |call_arguments|::value_id(argument_bytes, arguments, ordinal);
     transition identity == 0 {
         true -> |visits|::OptU64 { .. },
         false -> |visits|::lookup_scalar_literal(literals, 0, literals.length, identity)
@@ -261,6 +269,28 @@ public machine allocation_index_scratch_bytes(
     |timings|::buffer_scratch_bytes(claim_capacity, 64u64)
 }
 
+public machine first_claim(
+    claims: @[ActivationClaim],
+    machine_id: u64
+) -> u64
+    ensures result <= claims.length {
+    transition machine_id == 0 {
+        true -> claims.length,
+        false -> claim_partition_point(claims, 0, claims.length, machine_id)
+    }
+}
+
+public machine forwarded_value(
+    site: AllocationSiteOp,
+    argument_bytes: @[u8],
+    claim: ActivationClaim
+) -> u64 {
+    transition claim.has_requested || claim.parameter_position == 0 {
+        true -> 0,
+        false -> |call_arguments|::value_id(argument_bytes, site.scalar_arguments, claim.parameter_position - 1)
+    }
+}
+
 machine claim_partition_point(
     claims: @[ActivationClaim],
     low: u64,
@@ -445,8 +475,7 @@ machine emit_callee_claims(
             let claim: ActivationClaim = claims[index];
             let requested: |visits|::OptU64 = match {
                 claim.has_requested -> |visits|::OptU64 { present: true, value: claim.requested },
-                claim.parameter_position != 0 -> argument_literal(argument_bytes, site.scalar_arguments, claim.parameter_position - 1, literals),
-                _ -> |visits|::OptU64 { .. }
+                _ -> literal_value(forwarded_value(site, argument_bytes, claim), literals)
             };
             let next: AllocationCollectOutcome = match allocation_eligible(requested.present, requested.value, true, claim.bound, cycle.minimum) {
                 false -> output,
@@ -498,7 +527,7 @@ machine direct_request(
 ) -> |model|::AllocationEvidence {
     transition {
         site.site_kind == ALLOC_SITE_ESTABLISH_CLAIM -> {
-            let requested: |visits|::OptU64 = |visits|::lookup_scalar_literal(literals, 0, literals.length, site.committed_value_id);
+            let requested: |visits|::OptU64 = literal_value(direct_value(site, argument_bytes), literals);
             |model|::AllocationEvidence {
                 kind: |model|::ALLOCATION_ACTIVATION,
                 has_requested: requested.present,
@@ -514,7 +543,7 @@ machine direct_request(
             transition library.matched {
                 false -> |model|::AllocationEvidence { .. },
                 true -> {
-                    let first: |visits|::OptU64 = argument_literal(argument_bytes, site.scalar_arguments, 0, literals);
+                    let first: |visits|::OptU64 = literal_value(direct_value(site, argument_bytes), literals);
                     let bytes: CheckedMulU64 = match first.present {
                         true -> checked_mul_u64(first.value, library.element_width),
                         false -> CheckedMulU64 { .. }
@@ -553,7 +582,7 @@ machine emit_site(
                 false -> output
             },
         site.callee_machine_id != 0 && (site.site_kind == ALLOC_SITE_MODULE_CALL || site.site_kind == ALLOC_SITE_DECLARED_CALL) -> {
-            let first: u64 = claim_partition_point(claims, 0, claims.length, site.callee_machine_id);
+            let first: u64 = first_claim(claims, site.callee_machine_id);
             emit_callee_claims(cycle, site, argument_bytes, literals, claims, first, text_pool, findings, output)
         },
         _ -> output

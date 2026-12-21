@@ -1,3 +1,4 @@
+use inspection/scalar_literals.omg;
 use inspection/operation_reader.omg as rows;
 use inspection/observation_operations.omg as operations;
 use {psi_declaration_encoding}/wire.omg;
@@ -76,6 +77,86 @@ public machine test_operation_boundaries_and_scalar_result()
     require_true(|rows|::skip_operations(@mutable reader, @bytes[..], 2) == |codec|::CODEC_OK && reader.offset == bytes.length);
     reader.offset = 0;
     require_true(|rows|::skip_operations(@mutable reader, @bytes[..83], 2) == |codec|::CODEC_ERR_UNEXPECTED_END);
+}
+
+public machine test_literal_index_keeps_machine_local_rows_beyond_2048()
+    satisfies ObservationOperationTests::run
+    crashes? Trap {
+    mutable semantic: [u8; 102450];
+    write_constants(@mutable semantic, 0, 0);
+    let starts: [u64; 2] = [0, 102400];
+    let counts: [u64; 2] = [2048, 1];
+    mutable storage: [u8; 16396];
+    let index: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2049, @mutable storage[..]);
+    require_true(index.slots > 2048);
+    let first: |scalar_literals|::Literal = |scalar_literals|::lookup(@semantic[..], @storage[..], index, 1);
+    let last: |scalar_literals|::Literal = |scalar_literals|::lookup(@semantic[..], @storage[..], index, 2049);
+    require_true(first.identity == 1 && first.value == 0 && last.identity == 2049 && last.value == 96);
+    require_true(|scalar_literals|::lookup(@semantic[..], @storage[..], index, 2050).identity == 0);
+    let fresh: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[1..], @counts[1..], 1, @mutable storage[..]);
+    require_true(|scalar_literals|::lookup(@semantic[..], @storage[..], fresh, 1).identity == 0);
+    require_true(|scalar_literals|::lookup(@semantic[..], @storage[..], fresh, 2049).value == 96);
+
+    machine write_constants(
+        semantic: @mutable [u8; 102450],
+        index: u64,
+        start: u64
+    )
+        requires index <= 2049
+        terminates by 2049 - index {
+        transition index == 2049 || start > 102400 {
+            true -> {},
+            false -> {
+                let identity: u64 = index + 1;
+                semantic[start] = (identity & 255) as u8;
+                semantic[start + 1] = (identity >> 8) as u8;
+                semantic[start + 10] = |blocks|::TAG_OP_RESULT_SCALAR;
+                semantic[start + 11] = (identity & 255) as u8;
+                semantic[start + 12] = (identity >> 8) as u8;
+                semantic[start + 19] = |places|::SCALAR_INTEGER;
+                semantic[start + 20] = |places|::INT_WIRE_UNSIGNED;
+                semantic[start + 21] = 64;
+                semantic[start + 31] = |scalar|::INTEGER_CONSTANT;
+                semantic[start + 32] = 2;
+                semantic[start + 33] = match index == 2048 {
+                    true -> 96,
+                    false -> 0
+                };
+                write_constants(semantic, index + 1, start + 50)
+            }
+        }
+    }
+}
+
+public machine test_literal_index_rejects_partial_tables_and_bounds_probing()
+    satisfies ObservationOperationTests::run
+    crashes? Trap {
+    mutable semantic: [u8; 62];
+    semantic[0] = 1;
+    semantic[10] = |blocks|::TAG_OP_RESULT_SCALAR;
+    semantic[11] = 1;
+    semantic[19] = |places|::SCALAR_BOOLEAN;
+    semantic[28] = |scalar|::BOOLEAN_CONSTANT;
+    semantic[31] = 2;
+    semantic[41] = |blocks|::TAG_OP_RESULT_SCALAR;
+    semantic[42] = 3;
+    semantic[49] = 1;
+    semantic[50] = |places|::SCALAR_BOOLEAN;
+    semantic[59] = |scalar|::BOOLEAN_CONSTANT;
+    semantic[60] = 1;
+    let starts: [u64; 1] = [0];
+    let counts: [u64; 1] = [2];
+    mutable storage: [u8; 8];
+    let short: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2, @mutable storage[..4]);
+    require_true(short.slots == 0);
+    let truncated: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..61], @starts[..], @counts[..], 2, @mutable storage[..]);
+    require_true(truncated.slots == 0);
+    let full: |scalar_literals|::Index = |scalar_literals|::build(@semantic[..], @starts[..], @counts[..], 2, @mutable storage[..]);
+    require_true(full.slots == 2);
+    require_true(|scalar_literals|::lookup(@semantic[..], @storage[..], full, 1).identity == 1);
+    require_true(|scalar_literals|::lookup(@semantic[..], @storage[..], full, 72057594037927939).value == 1);
+    require_true(|scalar_literals|::lookup(@semantic[..], @storage[..], full, 3).identity == 0);
+    require_true(|scalar_literals|::lookup(@semantic[..], @storage[..4], full, 1).identity == 0);
 }
 
 public machine test_scalar_literals_require_matching_result_types_and_complete_payloads()
