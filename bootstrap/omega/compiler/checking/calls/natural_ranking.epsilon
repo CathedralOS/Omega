@@ -43,7 +43,38 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     machine expression_subject_or_tuple(row: OmegaMachineClauseSyntax) {
         transition row.second_subject_expression >= 0 {
             true -> lex_pair_first(row.subject_expression, row.second_subject_expression)
-            _ -> peel_offset(row.subject_expression, 0, 0, 0)
+            _ -> single_subject(row.subject_expression, self.parser.expressions[row.subject_expression])
+        }
+    }
+    machine single_subject(expr: i32, ex: OmegaExpressionSyntax) {
+        transition ex.kind {
+            OmegaExpressionKind::PolicyBinary{rule} -> policy_subject(rule, self.parser.binary_expressions[ex.payload0])
+            _ -> peel_offset(expr, 0, 0, 0)
+        }
+    }
+    machine policy_subject(rule: OmegaIntegerPolicy, row: OmegaBinaryExpressionSyntax) {
+        transition rule {
+            OmegaIntegerPolicy::Saturating -> saturated(row)
+            _ -> unsupported()
+        }
+    }
+    machine saturated(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> saturated_field(self.decode_rank_field_diff_parts(source, state, row.left, row.right))
+            _ -> unsupported()
+        }
+    }
+    // A separate kind keeps exact and saturated ranks distinct across calls.
+    machine saturated_field(ok: i32) {
+        transition (ok == 1) && (self.rank_tmp_slice >= 0) {
+            true -> remember_saturated(self.rank_tmp_lo, self.rank_tmp_hi, self.rank_tmp_slice)
+            _ -> unsupported()
+        }
+    }
+    machine remember_saturated(slot: i32, root: i32, field: i32) {
+        self.rank_limit_offsets[state] = self.field_offsets[field];
+        self.rank_limit_fields[state] = field;
+        transition true { true -> remember(slot, 33, root, 1, 0)
         }
     }
     machine lex_pair_first(e1: i32, e2: i32) {
@@ -3328,6 +3359,8 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
                 self.rank_limit_fields[state], self.rank_extra_slots[state], self.rank_extra_scales[state], offset)
             32 -> check_dyn_weighted_diff_pair(slot, limit, self.rank_limit_offsets[state],
                 self.rank_limit_fields[state], self.rank_extra_slots[state], self.rank_extra_scales[state], offset)
+            // Unsigned field -| index is defined even at and beyond the limit.
+            33 -> 1
             _ -> linear_step(slot, kind, limit, scale, offset)
         }
     }
@@ -4296,6 +4329,11 @@ machine OmegaScalarCompiler::base_rank_change(
         5 -> increasing_slice(arg_value, entry_slot, self.rank_limits[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
         6 -> increasing_record_field(arg_value, entry_slot, self.rank_limits[caller],
+            self.rank_limit_offsets[caller], self.rank_limit_fields[caller],
+            self.rank_limits[target] - self.state_first_parameter(target))
+        // The same field must be forwarded. A strict increase in the index
+        // only decreases the saturated distance when the old index is below it.
+        33 -> increasing_record_field(arg_value, entry_slot, self.rank_limits[caller],
             self.rank_limit_offsets[caller], self.rank_limit_fields[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
         7 -> shifted_param(arg_value, entry_slot, self.rank_limits[caller],
