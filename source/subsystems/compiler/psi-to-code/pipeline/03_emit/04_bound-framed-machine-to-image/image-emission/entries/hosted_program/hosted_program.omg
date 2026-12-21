@@ -1,18 +1,9 @@
+use {physical_recipes}/hosted_entry.omg as hosted;
 use {backend_target}/target_profile.omg as tp;
 // Hosted loader entry verification and hosted program entry placement/fixup rules.
 // 1:1 port of image-emission/src/entries/hosted/{hosted_loader,hosted_program}.rs.
 
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
-
-public const MODE_LOADER_STACK: u64 = 0u64;
-public const MODE_LINUX_ARGUMENTS: u64 = 1u64;
-public const MODE_OWNED_STACK: u64 = 2u64;
-public const MODE_RECEIVER: u64 = 3u64;
-
-public const BACKING_LOADER: u64 = 0u64;
-public const BACKING_LINUX_ARGUMENTS: u64 = 1u64;
-public const BACKING_OWNED: u64 = 2u64;
-public const BACKING_RECEIVER: u64 = 3u64;
 
 public const SURFACE_NONE: u64 = 0u64;
 public const SURFACE_DARWIN_RECEIVER: u64 = 2u64;
@@ -309,26 +300,18 @@ public machine matches_hosted_loader_entry(
     }
 }
 
-public machine mode_matches_backing(
-    mode: u64,
-    backing: u64
-) -> bool8 {
-    (mode == MODE_LOADER_STACK && backing == BACKING_LOADER) || (mode == MODE_LINUX_ARGUMENTS && backing == BACKING_LINUX_ARGUMENTS) || (mode == MODE_OWNED_STACK
-        && backing == BACKING_OWNED) || (mode == MODE_RECEIVER && backing == BACKING_RECEIVER)
-}
-
-machine is_known_entry_mode(
-    mode: u64
-) -> bool8 {
-    mode == MODE_LOADER_STACK || mode == MODE_LINUX_ARGUMENTS || mode == MODE_OWNED_STACK || mode == MODE_RECEIVER
-}
-
 public machine is_internal_body_fixup(
-    is_body_destination: bool8,
-    mode: u64,
-    is_aarch64: bool8
+    destination: |hosted|::EntrySymbol,
+    mode: |hosted|::HostedEntryMode,
+    profile: u8
 ) -> bool8 {
-    is_body_destination && (mode == MODE_LOADER_STACK || mode == MODE_LINUX_ARGUMENTS || mode == MODE_OWNED_STACK || (mode == MODE_RECEIVER && is_aarch64))
+    let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+    destination.kind == |hosted|::SYM_BODY && destination.index == 0 && select_entry_surface(mode, profile).ok && match mode {
+        |hosted|::HostedEntryMode::Receiver -> target.architecture == |tp|::ARCH_AARCH64,
+        |hosted|::HostedEntryMode::LoaderStack { mapping_bytes } -> true,
+        |hosted|::HostedEntryMode::LinuxArguments { mapping_bytes } -> true,
+        |hosted|::HostedEntryMode::OwnedStack -> true
+    }
 }
 
 public machine unit_entry_surface(
@@ -361,39 +344,41 @@ public machine unit_entry_surface(
 }
 
 public machine select_entry_surface(
-    mode: u64,
+    mode: |hosted|::HostedEntryMode,
     target: u8
 ) -> U64Result {
-    match !is_known_entry_mode(mode) {
-        true -> U64Result { ok: false, value: SURFACE_NONE },
-        false -> {
-            let unit_form: U64Result = unit_entry_surface(target);
-            match !unit_form.ok {
-                true -> U64Result { ok: false, value: SURFACE_NONE },
-                false ->
-                    match mode == MODE_LINUX_ARGUMENTS {
-                        true -> U64Result { ok: true, value: SURFACE_LINUX_ARGUMENTS },
-                        false ->
-                            match mode == MODE_RECEIVER && (target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64) {
-                                true -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
-                                false ->
-                                    match mode == MODE_RECEIVER && target == |tp|::PROFILE_LINUX_X64 {
-                                        true -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
-                                        false ->
-                                            match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && (target == |tp|::PROFILE_MACOS_ARM64
-                                                    || target == |tp|::PROFILE_MACOS_X64) {
-                                                true -> U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
-                                                false ->
-                                                    match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && target == |tp|::PROFILE_LINUX_ARM64 {
-                                                        true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
-                                                        false -> unit_form
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-        }
+    let unit: U64Result = unit_entry_surface(target);
+    let linux: bool8 = target == |tp|::PROFILE_LINUX_X64 || target == |tp|::PROFILE_LINUX_ARM64;
+    let invalid: U64Result = U64Result { ok: false, value: SURFACE_NONE };
+    match mode {
+        |hosted|::HostedEntryMode::LinuxArguments { mapping_bytes } ->
+            match linux && (mapping_bytes == 0 || |hosted|::valid_linux_mapping(mapping_bytes)) {
+                true -> U64Result { ok: true, value: SURFACE_LINUX_ARGUMENTS },
+                false -> invalid
+            },
+        |hosted|::HostedEntryMode::LoaderStack { mapping_bytes } ->
+            match mapping_bytes == 0 || (linux && |hosted|::valid_linux_mapping(mapping_bytes)) {
+                true -> unit,
+                false -> invalid
+            },
+        |hosted|::HostedEntryMode::OwnedStack -> installed_surface(target, false, unit),
+        |hosted|::HostedEntryMode::Receiver -> installed_surface(target, true, unit)
+    }
+}
+
+machine installed_surface(
+    target: u8,
+    receiver: bool8,
+    unit: U64Result
+) -> U64Result {
+    let invalid: U64Result = U64Result { ok: false, value: SURFACE_NONE };
+    transition {
+        !unit.ok -> invalid,
+        receiver && (target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64) -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
+        receiver && target == |tp|::PROFILE_LINUX_X64 -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
+        target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_MACOS_X64 -> U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
+        target == |tp|::PROFILE_LINUX_ARM64 -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
+        _ -> unit
     }
 }
 

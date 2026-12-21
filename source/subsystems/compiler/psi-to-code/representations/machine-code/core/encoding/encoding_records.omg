@@ -20,12 +20,6 @@ public const WINDOWS_OBSERVATION_OPEN_EXISTING: u32 = 3u32;
 public const HOSTED_OBSERVATION_FAILURE_EXIT_CODE: u32 = 200u32;
 public const WINDOWS_RECEIVER_IMPORT_COUNT: u64 = 5u64;
 
-// HostedEntryMode tags.
-public const HOSTED_MODE_LOADER_STACK: u8 = 0u8;
-public const HOSTED_MODE_LINUX_ARGUMENTS: u8 = 1u8;
-public const HOSTED_MODE_OWNED_STACK: u8 = 2u8;
-public const HOSTED_MODE_RECEIVER: u8 = 3u8;
-
 // EntrySymbol tags.
 public const ENTRY_SYM_SCRATCH: u8 = 0u8;
 public const ENTRY_SYM_STACK_TOP: u8 = 1u8;

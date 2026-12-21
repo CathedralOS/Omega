@@ -1,3 +1,4 @@
+use {physical_recipes}/hosted_entry.omg as hosted;
 use {backend_target}/target_profile.omg as tp;
 use hosted_program.omg as hp;
 
@@ -130,31 +131,31 @@ public machine test_hosted_loader_entry_targets()
 public machine test_mode_surface_and_fixup_bounds()
     satisfies HostedProgramTests::run
     crashes? Trap {
-    assert_true(|hp|::mode_matches_backing(|hp|::MODE_LOADER_STACK, |hp|::BACKING_LOADER));
-    assert_true(|hp|::mode_matches_backing(|hp|::MODE_LINUX_ARGUMENTS, |hp|::BACKING_LINUX_ARGUMENTS));
-    assert_true(|hp|::mode_matches_backing(|hp|::MODE_OWNED_STACK, |hp|::BACKING_OWNED));
-    assert_true(|hp|::mode_matches_backing(|hp|::MODE_RECEIVER, |hp|::BACKING_RECEIVER));
-    assert_true(!|hp|::mode_matches_backing(|hp|::MODE_RECEIVER, |hp|::BACKING_LOADER));
+    let loader: |hosted|::HostedEntryMode = |hosted|::entry_mode(|hosted|::HostedStackBacking::Loader { reserve: 8388608 });
+    let receiver: |hosted|::HostedEntryMode = |hosted|::HostedEntryMode::Receiver;
+    let body: |hosted|::EntrySymbol = |hosted|::EntrySymbol { kind: |hosted|::SYM_BODY, index: 0 };
+    let stack: |hosted|::EntrySymbol = |hosted|::EntrySymbol { kind: |hosted|::SYM_STACK_TOP, index: 0 };
+    assert_true(|hp|::is_internal_body_fixup(body, loader, |tp|::PROFILE_WINDOWS_X64));
+    assert_true(!|hp|::is_internal_body_fixup(body, receiver, |tp|::PROFILE_WINDOWS_X64));
+    assert_true(|hp|::is_internal_body_fixup(body, receiver, |tp|::PROFILE_WINDOWS_ARM64));
+    assert_true(!|hp|::is_internal_body_fixup(stack, loader, |tp|::PROFILE_LINUX_ARM64));
 
-    assert_true(|hp|::is_internal_body_fixup(true, |hp|::MODE_LOADER_STACK, false));
-    assert_true(!|hp|::is_internal_body_fixup(true, |hp|::MODE_RECEIVER, false));
-    assert_true(|hp|::is_internal_body_fixup(true, |hp|::MODE_RECEIVER, true));
-    assert_true(!|hp|::is_internal_body_fixup(false, |hp|::MODE_LOADER_STACK, true));
-
-    let s1: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_OWNED_STACK, |tp|::PROFILE_MACOS_ARM64);
+    let s1: |hp|::U64Result = |hp|::select_entry_surface(|hosted|::HostedEntryMode::OwnedStack, |tp|::PROFILE_MACOS_ARM64);
     assert_true(s1.ok && s1.value == |hp|::SURFACE_DARWIN_RECEIVER);
-    let s2: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_LOADER_STACK, |tp|::PROFILE_WINDOWS_X64);
+    let s2: |hp|::U64Result = |hp|::select_entry_surface(loader, |tp|::PROFILE_WINDOWS_X64);
     assert_true(s2.ok && s2.value == |hp|::SURFACE_WINDOWS_UNIT);
-    let s3: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_LINUX_ARGUMENTS, |tp|::PROFILE_LINUX_X64);
+    let s3: |hp|::U64Result = |hp|::select_entry_surface(|hosted|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 }, |tp|::PROFILE_LINUX_X64);
     assert_true(s3.ok && s3.value == |hp|::SURFACE_LINUX_ARGUMENTS);
-    let s4: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_RECEIVER, |tp|::PROFILE_NONE);
+    let s4: |hp|::U64Result = |hp|::select_entry_surface(receiver, |tp|::PROFILE_NONE);
     assert_true(!s4.ok);
 
-    // Unknown entry modes must fail closed instead of falling back to a unit surface or fixup.
-    assert_true(!|hp|::is_internal_body_fixup(true, 4u64, false));
-    assert_true(!|hp|::is_internal_body_fixup(true, 99u64, true));
-    let s_bad_mode: |hp|::U64Result = |hp|::select_entry_surface(4u64, |tp|::PROFILE_LINUX_X64);
-    assert_true(!s_bad_mode.ok && s_bad_mode.value == |hp|::SURFACE_NONE);
+    let mapped: |hosted|::HostedEntryMode = |hosted|::entry_mode(|hosted|::HostedStackBacking::Linux { mapping_bytes: 8519680 });
+    let bad: |hosted|::HostedEntryMode = |hosted|::HostedEntryMode::LoaderStack { mapping_bytes: 65537 };
+    assert_true(!|hp|::is_internal_body_fixup(body, loader, |tp|::PROFILE_UEFI_X64));
+    assert_true(!|hp|::is_internal_body_fixup(body, bad, |tp|::PROFILE_LINUX_X64));
+    assert_true(!|hp|::select_entry_surface(mapped, |tp|::PROFILE_MACOS_ARM64).ok);
+    assert_true(|hp|::select_entry_surface(mapped, |tp|::PROFILE_LINUX_ARM64).ok);
+    assert_true(!|hp|::select_entry_surface(|hosted|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 }, |tp|::PROFILE_WINDOWS_X64).ok);
 
     // Out-of-range and unaligned AArch64 BL26 fixups reject.
     let bad_align: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x42u64, 0x100u64, 0u64);

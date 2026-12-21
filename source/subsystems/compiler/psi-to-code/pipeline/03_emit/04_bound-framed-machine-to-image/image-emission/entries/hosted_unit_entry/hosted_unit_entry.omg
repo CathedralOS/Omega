@@ -1,3 +1,4 @@
+use {physical_recipes}/hosted_entry.omg as hosted;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg as encoder;
 use {image_emission_hosted_receiver_instructions}/hosted_receiver_instructions.omg as instructions;
 use {native_stack_demand}/model/linux_stack.omg;
@@ -1046,9 +1047,9 @@ public machine validate_x86_64_owned_entry_bytes(
 
 // The final text suffix belongs to the unit entry. Receiver and argument
 // entries use their own instruction sequences.
-public data UnitStack [copy] {
-    case Loader;
-    case Owned(original_bss: u64, output_bss: u64, bss_address: u64, partitions: |storage|::HostedEntryPartitions);
+public data UnitPlacement [copy] {
+    case Unallocated;
+    case Allocated(original_bss: u64, output_bss: u64, bss_address: u64, partitions: |storage|::HostedEntryPartitions);
 }
 
 public data UnitEntry [copy] {
@@ -1058,7 +1059,8 @@ public data UnitEntry [copy] {
     body_offset: u64;
     text_address: u64;
     artifact_text_bytes: u64;
-    stack: UnitStack;
+    backing: |hosted|::HostedStackBacking;
+    placement: UnitPlacement;
 }
 
 machine image_points_to(
@@ -1093,6 +1095,10 @@ machine validate_loader(
                 |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
                 |tp|::LOADER_STACK_HEADROOM_BYTES
             );
+            let selected: bool8 = match input.backing {
+                |hosted|::HostedStackBacking::Linux { mapping_bytes } -> mapping_bytes == plan.mapping_bytes,
+                _ -> false
+            };
             let arch: u8 = match profile == |tp|::PROFILE_LINUX_X64 {
                 true -> |tp|::ARCH_X86_64,
                 false -> |tp|::ARCH_AARCH64
@@ -1102,13 +1108,25 @@ machine validate_loader(
             let encoded: |encoder|::EncodeResult = |encoder|::encode_linux_stack(arch, plan.mapping_bytes, @mutable setup[..], 0);
             let prefix: u64 = encoded.next_pos;
             transition {
-                !plan.ok || !encoded.ok || prefix > setup.length || prefix > shim.length || prefix > MAX_U64 - offset -> false,
+                !selected || !plan.ok || !encoded.ok || prefix > setup.length || prefix > shim.length || prefix > MAX_U64 - offset -> false,
                 _ ->
                     bytes_equal_at(shim, 0, @setup[..prefix]) && |hp|::matches_hosted_loader_entry(profile, offset + prefix, input.body_offset, @shim[prefix..])
             }
         },
         (profile == |tp|::PROFILE_WINDOWS_X64 || profile == |tp|::PROFILE_WINDOWS_ARM64) && !host -> false,
-        _ -> |hp|::matches_hosted_loader_entry(profile, offset, input.body_offset, shim)
+        _ ->
+            match input.backing {
+                |hosted|::HostedStackBacking::Loader { reserve } -> {
+                    let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+                    let needed: U64Result = checked_add_u64(measured.known_stack_bytes, call_overhead(profile).value);
+                    let expected: |tp|::OptU64 = match target.object_format == |tp|::FMT_MACHO {
+                        true -> |tp|::macho_stack_size(target, needed.value),
+                        false -> |tp|::loader_stack_supply_bytes(target, needed.value)
+                    };
+                    needed.ok && expected.some && reserve == expected.value && |hp|::matches_hosted_loader_entry(profile, offset, input.body_offset, shim)
+                },
+                _ -> false
+            }
     }
 }
 
@@ -1153,6 +1171,7 @@ public machine validate_unit_shim(
     let offset: u64 = input.artifact_text_bytes;
     let profile: u8 = input.profile;
     transition {
+        !|hp|::select_entry_surface(|hosted|::entry_mode(input.backing), profile).ok -> false,
         measured.status != |demand|::ERR_OK || measured.target_id != (profile as u32) || |demand|::entry_machine(measured.root) != input.machine_id || input.body_offset >= offset || offset >= text.length ->
             false,
         _ -> {
@@ -1160,9 +1179,9 @@ public machine validate_unit_shim(
             match unique_region(regions, input.symbol_id, offset, shim.length) && image_points_to(input, image, shim) {
                 false -> false,
                 true ->
-                    match input.stack {
-                        UnitStack::Loader -> validate_loader(input, measured, shim),
-                        UnitStack::Owned { original_bss, output_bss, bss_address, partitions } -> {
+                    match input.placement {
+                        UnitPlacement::Unallocated -> validate_loader(input, measured, shim),
+                        UnitPlacement::Allocated { original_bss, output_bss, bss_address, partitions } -> {
                             let size: U64Result = compute_owned_stack_bytes(measured.known_stack_bytes, profile);
                             let address: U64Result = checked_add_u64(input.text_address, offset);
                             let body: U64Result = checked_add_u64(input.text_address, input.body_offset);
@@ -1175,7 +1194,22 @@ public machine validate_unit_shim(
                                 @mutable unused[..]
                             );
                             let actual: |storage|::HostedEntryPartitions = placed.partitions;
-                            size.ok && address.ok && body.ok && placed.status == |storage|::STATUS_OK && actual.saved_continuation_offset == partitions.saved_continuation_offset
+                            let selected: bool8 = match input.backing {
+                                |hosted|::HostedStackBacking::Owned { layout } -> {
+                                    // Stage 03 measures from an empty BSS. Verify that minimum independently
+                                    // of the image's actual starting extent and alignment.
+                                    let minimum: |storage|::PlaceResult = |storage|::place_hosted_entry_partitions(
+                                        size.value,
+                                        0,
+                                        extents,
+                                        |storage|::Placement::Measure,
+                                        @mutable unused[..]
+                                    );
+                                    minimum.status == |storage|::STATUS_OK && layout.stack_byte_count == size.value && layout.minimum_end == minimum.partitions.end_offset
+                                },
+                                _ -> false
+                            };
+                            selected && size.ok && address.ok && body.ok && placed.status == |storage|::STATUS_OK && actual.saved_continuation_offset == partitions.saved_continuation_offset
                                 && actual.stack_offset == partitions.stack_offset && actual.stack_byte_count == partitions.stack_byte_count && actual.allocation_offset == partitions.allocation_offset
                                 && actual.end_offset == partitions.end_offset && |storage|::validate_hosted_entry_partitions(
                                 |demand|::stack_demand_has_finite_ceiling(measured),

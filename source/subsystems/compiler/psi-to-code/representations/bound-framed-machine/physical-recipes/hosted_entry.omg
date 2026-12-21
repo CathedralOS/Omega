@@ -1,3 +1,5 @@
+use {backend_target}/target_profile.omg as tp;
+use {function_identity}/function_identity.omg as fi;
 // Hosted entry operations, templates, failure conditions, and symbolic destinations.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes/src/hosted_entry.rs` 1:1.
 // X86Reference kinds.
@@ -99,6 +101,26 @@ public data HostedEntryOperation [copy] {
 }
 
 // Only loader entries can switch to a mapped Linux stack. Zero keeps the original SP.
+public data ReceiverReceipt [copy] {
+    terminal: |fi|::TerminalPsiIdentity;
+    entry_machine: u64;
+    source_slot: |tp|::EntrySlotInfo;
+    physical_slot: |tp|::EntrySlotInfo;
+}
+
+public data HostedStackLayout [copy] {
+    stack_byte_count: u64;
+    minimum_end: u64;
+}
+
+public data HostedStackBacking [copy] {
+    case Loader(reserve: u64);
+    case Linux(mapping_bytes: u64);
+    case LinuxArguments(receipt: ReceiverReceipt, mapping_bytes: u64);
+    case Owned(layout: HostedStackLayout);
+    case Receiver(receipt: ReceiverReceipt, layout: HostedStackLayout);
+}
+
 public data HostedEntryMode [copy] {
     case LoaderStack(mapping_bytes: u64);
     case LinuxArguments(mapping_bytes: u64);
@@ -155,5 +177,19 @@ machine count_calls_loop(
                 HostedEntryOperation::Call { destination } -> count_calls_loop(ops, i + 1u64, acc + 1u64),
                 _ -> count_calls_loop(ops, i + 1u64, acc)
             }
+    }
+}
+
+// The selected backing carries the mapping extent and any receiver receipt.
+// Recover the instruction mode from that selection at the image boundary.
+public machine entry_mode(
+    backing: HostedStackBacking
+) -> HostedEntryMode {
+    match backing {
+        HostedStackBacking::Loader { reserve } -> HostedEntryMode::LoaderStack { mapping_bytes: 0 },
+        HostedStackBacking::Linux { mapping_bytes } -> HostedEntryMode::LoaderStack { mapping_bytes: mapping_bytes },
+        HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> HostedEntryMode::LinuxArguments { mapping_bytes: mapping_bytes },
+        HostedStackBacking::Owned { layout } -> HostedEntryMode::OwnedStack,
+        HostedStackBacking::Receiver { receipt, layout } -> HostedEntryMode::Receiver
     }
 }

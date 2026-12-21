@@ -127,8 +127,8 @@ machine measured_request(
 machine receipt(
     req: |hp|::HostedProgramEntryRequest,
     slot: |tp|::EntrySlotInfo
-) -> |hp|::ReceiverReceipt {
-    |hp|::ReceiverReceipt {
+) -> |recipe|::ReceiverReceipt {
+    |recipe|::ReceiverReceipt {
         terminal: req.terminal,
         entry_machine: req.primary,
         source_slot: slot,
@@ -157,7 +157,7 @@ public machine test_linux_arguments_use_measured_headroom()
         match small {
             |hp|::Plan::Planned { program } ->
                 match program.backing {
-                    |hp|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } ->
+                    |recipe|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } ->
                         mapping_bytes == 0 && program.entry.op_count == 3 && program.entry.call_overhead == 24,
                     _ -> false
                 },
@@ -174,7 +174,7 @@ public machine test_linux_arguments_use_measured_headroom()
         match large {
             |hp|::Plan::Planned { program } ->
                 match program.backing {
-                    |hp|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> {
+                    |recipe|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> {
                         |tp|::entry_slot_eq(slot, receipt.source_slot) && size == mapping_bytes && size > |tp|::POSIX_LOADER_STACK_LIMIT_BYTES
                             && program.entry.op_count == 4
                     },
@@ -201,7 +201,7 @@ public machine test_target_loader_and_owned_reserves()
         match plan_empty(req, @mutable ops[..]) {
             |hp|::Plan::Planned { program } ->
                 match program.backing {
-                    |hp|::HostedStackBacking::Owned { layout } ->
+                    |recipe|::HostedStackBacking::Owned { layout } ->
                         layout.stack_byte_count == 112 && layout.minimum_end == 128 && program.entry.call_overhead == 40,
                     _ -> false
                 },
@@ -214,7 +214,7 @@ public machine test_target_loader_and_owned_reserves()
         match plan_empty(req, @mutable ops[..]) {
             |hp|::Plan::Planned { program } ->
                 match program.backing {
-                    |hp|::HostedStackBacking::Loader { reserve } ->
+                    |recipe|::HostedStackBacking::Loader { reserve } ->
                         reserve == |tp|::WINDOWS_LOADER_STACK_RESERVE_BYTES + |tp|::LOADER_STACK_HEADROOM_BYTES && program.entry.import_count == 1,
                     _ -> false
                 },
@@ -226,7 +226,7 @@ public machine test_target_loader_and_owned_reserves()
         match plan_empty(mac, @mutable ops[..]) {
             |hp|::Plan::Planned { program } ->
                 match program.backing {
-                    |hp|::HostedStackBacking::Loader { reserve } -> reserve > |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
+                    |recipe|::HostedStackBacking::Loader { reserve } -> reserve > |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
                     _ -> false
                 },
             _ -> false
@@ -274,7 +274,7 @@ public machine test_receiver_operations_and_storage_share_extents()
         match result {
             |hp|::Plan::Planned { program } ->
                 match program.backing {
-                    |hp|::HostedStackBacking::Receiver { receipt, layout } ->
+                    |recipe|::HostedStackBacking::Receiver { receipt, layout } ->
                         layout.stack_byte_count == 32 && layout.minimum_end == 112 && program.entry.op_count > 2,
                     _ -> false
                 },
@@ -322,7 +322,7 @@ public machine test_entry_selection_custody()
     mutable ops: [|recipe|::HostedEntryOperation; 16];
     assert_true(custody_mismatch(measured_request(|tp|::PROFILE_UEFI_X64, 64)));
     mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_LINUX_ARM64, 64);
-    mutable binding: |hp|::ReceiverReceipt = receipt(req, |tp|::profile_alternate_entry_slot(req.profile));
+    mutable binding: |recipe|::ReceiverReceipt = receipt(req, |tp|::profile_alternate_entry_slot(req.profile));
     binding.physical_slot.visible_param_count = 0;
     req.selection = |hp|::EntrySelection::Receiver { receipt: binding };
     assert_true(custody_mismatch(req));

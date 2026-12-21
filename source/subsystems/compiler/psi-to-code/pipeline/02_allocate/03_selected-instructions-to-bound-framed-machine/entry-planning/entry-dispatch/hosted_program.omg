@@ -15,18 +15,11 @@ public data EntryFunction [copy] {
     structural_parameter_count: u64;
 }
 
-public data ReceiverReceipt [copy] {
-    terminal: |fi|::TerminalPsiIdentity;
-    entry_machine: u64;
-    source_slot: |tp|::EntrySlotInfo;
-    physical_slot: |tp|::EntrySlotInfo;
-}
-
 // Only the compiled primary may own a receiver.
 public data EntrySelection [copy] {
     case Primary(function: EntryFunction);
     case Cohort(function: EntryFunction);
-    case Receiver(receipt: ReceiverReceipt);
+    case Receiver(receipt: |recipe|::ReceiverReceipt);
 }
 
 public data HostedProgramEntryRequest [copy] {
@@ -38,24 +31,11 @@ public data HostedProgramEntryRequest [copy] {
     measured: |demand|::StackDemandResult;
 }
 
-public data HostedStackLayout [copy] {
-    stack_byte_count: u64;
-    minimum_end: u64;
-}
-
-public data HostedStackBacking [copy] {
-    case Loader(reserve: u64);
-    case Linux(mapping_bytes: u64);
-    case LinuxArguments(receipt: ReceiverReceipt, mapping_bytes: u64);
-    case Owned(layout: HostedStackLayout);
-    case Receiver(receipt: ReceiverReceipt, layout: HostedStackLayout);
-}
-
 public data HostedProgram [copy] {
     profile: u8;
     measured: |demand|::StackDemandResult;
     entry: |he|::HostedEntryPlanResult;
-    backing: HostedStackBacking;
+    backing: |recipe|::HostedStackBacking;
 }
 
 public data Plan [copy] {
@@ -132,7 +112,7 @@ machine place_ram(
 machine publish(
     request: HostedProgramEntryRequest,
     entry: |he|::HostedEntryPlanResult,
-    backing: HostedStackBacking
+    backing: |recipe|::HostedStackBacking
 ) -> Plan {
     Plan::Planned {
         program: HostedProgram {
@@ -161,13 +141,13 @@ machine plan_owned(
         bytes < frame || offset < bytes -> Plan::InvalidStorage,
         _ -> {
             let placed: Extent = place_ram(storage, 0, offset);
-            let layout: HostedStackLayout = HostedStackLayout { stack_byte_count: bytes, minimum_end: placed.end };
+            let layout: |recipe|::HostedStackLayout = |recipe|::HostedStackLayout { stack_byte_count: bytes, minimum_end: placed.end };
             transition {
                 !placed.ok -> Plan::InvalidStorage,
                 _ -> {
-                    let backing: HostedStackBacking = match request.selection {
-                        EntrySelection::Receiver { receipt } -> HostedStackBacking::Receiver { receipt: receipt, layout: layout },
-                        _ -> HostedStackBacking::Owned { layout: layout }
+                    let backing: |recipe|::HostedStackBacking = match request.selection {
+                        EntrySelection::Receiver { receipt } -> |recipe|::HostedStackBacking::Receiver { receipt: receipt, layout: layout },
+                        _ -> |recipe|::HostedStackBacking::Owned { layout: layout }
                     };
                     publish(request, entry, backing)
                 }
@@ -188,7 +168,7 @@ machine plan_loader(
     };
     transition {
         needed < request.measured.known_stack_bytes || !reserve.some -> Plan::StackOverflow,
-        _ -> publish(request, entry, HostedStackBacking::Loader { reserve: reserve.value })
+        _ -> publish(request, entry, |recipe|::HostedStackBacking::Loader { reserve: reserve.value })
     }
 }
 
@@ -248,10 +228,10 @@ public machine plan_hosted_program_entry(
                         !loader -> plan_owned(request, entry, storage),
                         !linux -> plan_loader(request, entry),
                         _ -> {
-                            let backing: HostedStackBacking = match request.selection {
+                            let backing: |recipe|::HostedStackBacking = match request.selection {
                                 EntrySelection::Receiver { receipt } ->
-                                    HostedStackBacking::LinuxArguments { receipt: receipt, mapping_bytes: stack.mapping_bytes },
-                                _ -> HostedStackBacking::Linux { mapping_bytes: stack.mapping_bytes }
+                                    |recipe|::HostedStackBacking::LinuxArguments { receipt: receipt, mapping_bytes: stack.mapping_bytes },
+                                _ -> |recipe|::HostedStackBacking::Linux { mapping_bytes: stack.mapping_bytes }
                             };
                             publish(request, entry, backing)
                         }
