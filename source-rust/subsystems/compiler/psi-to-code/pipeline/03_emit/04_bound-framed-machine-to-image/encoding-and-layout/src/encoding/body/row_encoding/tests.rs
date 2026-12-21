@@ -395,7 +395,8 @@ fn unrouted_address_refuses_in_producer_and_replay(kind: Option<SelectedInstruct
     }
     let target = NativeTarget::linux_x64();
     let unrouted = Some(ResolvedPhysicalAddress {
-        symbolic: PhysicalAddressOperation::Load64 {
+        symbolic: PhysicalAddressOperation::Load {
+            byte_size: 8,
             base_operand: 0,
             byte_offset: 0,
         },
@@ -480,7 +481,8 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
             (
                 MachineSemanticKind::Load8,
                 SelectedInstructionKind::Load8 { byte_offset: 2 },
-                PhysicalAddressOperation::Load8 {
+                PhysicalAddressOperation::Load {
+                    byte_size: 1,
                     base_operand: 0,
                     byte_offset: 2,
                 },
@@ -489,7 +491,8 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
             (
                 MachineSemanticKind::Load16,
                 SelectedInstructionKind::Load16 { byte_offset: 2 },
-                PhysicalAddressOperation::Load16 {
+                PhysicalAddressOperation::Load {
+                    byte_size: 2,
                     base_operand: 0,
                     byte_offset: 2,
                 },
@@ -644,7 +647,8 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 );
             }
             let mut changed = resolved.unwrap();
-            changed.symbolic = PhysicalAddressOperation::Load64 {
+            changed.symbolic = PhysicalAddressOperation::Load {
+                byte_size: 8,
                 base_operand: 0,
                 byte_offset: 2,
             };
@@ -658,7 +662,8 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 .is_err()
             );
             let mut foreign_machine = machine.clone();
-            foreign_machine.address = Some(Box::new(PhysicalAddressOperation::Load64 {
+            foreign_machine.address = Some(Box::new(PhysicalAddressOperation::Load {
+                byte_size: 8,
                 base_operand: 0,
                 byte_offset: 2,
             }));

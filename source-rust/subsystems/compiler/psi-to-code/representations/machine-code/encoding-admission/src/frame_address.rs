@@ -6,7 +6,10 @@ use post_allocation_machine::{
     PhysicalAddressOperation as Address, PostAllocationMachineFunction,
     PostAllocationMachineInstruction, PostAllocationMachinePlan,
 };
-use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId, SelectedLocalStorageSlot};
+use selected_instructions::{
+    FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, LocalStorageSlotId,
+    SelectedLocalStorageSlot,
+};
 
 fn local_slot_region<'function, 'frame>(
     function: &'function PostAllocationMachineFunction,
@@ -324,11 +327,7 @@ fn frame_address_alignment(
     geometry: Option<&FunctionTargetFrameLayout>,
     symbolic: Address,
 ) -> Result<u16, Error> {
-    let (Address::FrameAddress { slot, .. }
-    | Address::Store64 { slot, .. }
-    | Address::LoadFrame { slot, .. }
-    | Address::StoreFrame { slot, .. }) = symbolic
-    else {
+    let Address::Frame(FrameSlotAccess { slot, .. }) = symbolic else {
         return Ok(1);
     };
     let geometry = require_geometry(function, geometry)?;
@@ -418,14 +417,8 @@ fn hosted_window_displacement(
         | Address::CompareMemI64 { .. }
         | Address::CompareMemI64Immediate { .. }
         | Address::AddMemI64 { .. }
-        | Address::Load64 { .. }
-        | Address::Load8 { .. }
-        | Address::Load16 { .. }
-        | Address::Load32 { .. }
-        | Address::Store64 { .. }
-        | Address::LoadFrame { .. }
-        | Address::StoreFrame { .. }
-        | Address::FrameAddress { .. } => return Err(Error::ArtifactMismatch),
+        | Address::Load { .. }
+        | Address::Frame(_) => return Err(Error::ArtifactMismatch),
     };
     if !matches!(slot, LocalStorageSlotId::Boundary { .. }) {
         return Err(Error::ArtifactMismatch);
@@ -490,10 +483,7 @@ pub fn resolve(
 fn needs_frame_geometry(symbolic: Address) -> bool {
     matches!(
         symbolic,
-        Address::FrameAddress { .. }
-            | Address::Store64 { .. }
-            | Address::LoadFrame { .. }
-            | Address::StoreFrame { .. }
+        Address::Frame(_)
             | Address::SaveFloatingControl { .. }
             | Address::RestoreFloatingControl { .. }
             | Address::HostedWriteByteI32 { .. }
@@ -510,21 +500,23 @@ pub fn resolve_with_geometry(
     };
     let frame_alignment_bytes = frame_address_alignment(function, geometry, symbolic)?;
     let displacement = match symbolic {
-        Address::FrameAddress {
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot: FrameStorageSlotId::ActivationBase,
             byte_offset: 0,
-        } => {
+        }) => {
             require_geometry(function, geometry)?;
             0
         }
-        Address::FrameAddress {
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot:
                 FrameStorageSlotId::Incoming {
                     abi_stack_byte_offset,
                     ..
                 },
             byte_offset: 0,
-        } => {
+        }) => {
             let base_bytes = incoming_frame_base_bytes(function, geometry)?;
             let displacement = base_bytes
                 .checked_add(u64::from(abi_stack_byte_offset))
@@ -532,15 +524,17 @@ pub fn resolve_with_geometry(
                 .ok_or(Error::ArtifactMismatch)?;
             i64::try_from(displacement).map_err(|_| Error::ArtifactMismatch)?
         }
-        Address::LoadFrame {
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Load {
+                byte_width: byte_size,
+            },
             slot:
                 FrameStorageSlotId::Incoming {
                     abi_stack_byte_offset,
                     ..
                 },
             byte_offset,
-            byte_size,
-        } if matches!(byte_size, 1 | 2 | 4 | 8 | 16) => {
+        }) if matches!(byte_size, 1 | 2 | 4 | 8 | 16) => {
             let base_bytes = incoming_frame_base_bytes(function, geometry)?;
             let displacement = base_bytes
                 .checked_add(u64::from(abi_stack_byte_offset))
@@ -566,12 +560,13 @@ pub fn resolve_with_geometry(
         Address::AccessorScalarAccess { byte_offset, .. }
         | Address::LoadPacked { byte_offset, .. }
         | Address::StorePacked { byte_offset, .. }
-        | Address::Load64 { byte_offset, .. }
-        | Address::Load8 { byte_offset, .. }
-        | Address::Load16 { byte_offset, .. }
-        | Address::Load32 { byte_offset, .. }
         | Address::AddressOffset { byte_offset, .. } => i64::from(byte_offset),
-        Address::Store {
+        Address::Load {
+            byte_offset,
+            byte_size,
+            ..
+        }
+        | Address::Store {
             byte_offset,
             byte_size,
             ..
@@ -581,44 +576,17 @@ pub fn resolve_with_geometry(
             }
             i64::from(byte_offset)
         }
-        Address::Store64 { slot, byte_offset }
-        | Address::FrameAddress { slot, byte_offset }
-        | Address::LoadFrame {
-            slot, byte_offset, ..
-        }
-        | Address::StoreFrame {
-            slot, byte_offset, ..
-        } => {
+        Address::Frame(FrameSlotAccess {
+            slot,
+            byte_offset,
+            access,
+        }) => {
             let geometry = require_geometry(function, geometry)?;
-            if let (Address::FrameAddress { .. }, FrameStorageSlotId::Local(id)) = (symbolic, slot)
-            {
+            if let (FrameSlotAccessKind::Address, FrameStorageSlotId::Local(id)) = (access, slot) {
                 check_address_loan(geometry, id)?;
             }
             let (start, size, limit, local) = slot_region(function, geometry, slot)?;
-            let width = match symbolic {
-                Address::Store64 { .. } => 8,
-                Address::LoadFrame { byte_size, .. } | Address::StoreFrame { byte_size, .. } => {
-                    u32::from(byte_size)
-                }
-                Address::AccessorScalarAccess { .. }
-                | Address::SaveFloatingControl { .. }
-                | Address::RestoreFloatingControl { .. }
-                | Address::LoadPacked { .. }
-                | Address::StorePacked { .. }
-                | Address::HostedWriteByteI32 { .. }
-                | Address::Store { .. }
-                | Address::AddressOffset { .. }
-                | Address::LoadIndexed { .. }
-                | Address::StoreIndexed { .. }
-                | Address::CompareMemI64 { .. }
-                | Address::CompareMemI64Immediate { .. }
-                | Address::AddMemI64 { .. }
-                | Address::Load64 { .. }
-                | Address::Load8 { .. }
-                | Address::Load16 { .. }
-                | Address::Load32 { .. }
-                | Address::FrameAddress { .. } => 0,
-            };
+            let width = u32::from(access.direct_byte_width().unwrap_or(0));
             if (!local && byte_offset >= size)
                 || byte_offset.checked_add(width).is_none_or(|end| end > size)
             {
@@ -691,24 +659,26 @@ pub fn validate_address_with_geometry(
         return Err(Error::ArtifactMismatch);
     }
     match symbolic {
-        Address::FrameAddress {
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot: FrameStorageSlotId::ActivationBase,
             byte_offset: 0,
-        } => {
+        }) => {
             require_geometry(function, geometry)?;
             if candidate.displacement != 0 || candidate.frame_alignment_bytes != 1 {
                 return Err(Error::ArtifactMismatch);
             }
             Ok(())
         }
-        Address::FrameAddress {
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot:
                 FrameStorageSlotId::Incoming {
                     abi_stack_byte_offset,
                     ..
                 },
             byte_offset: 0,
-        } => {
+        }) => {
             let base_bytes = incoming_frame_base_bytes(function, geometry)?;
             let base = i64::try_from(base_bytes).map_err(|_| Error::ArtifactMismatch)?;
             let incoming_offset = candidate.displacement.checked_sub(base);
@@ -719,15 +689,17 @@ pub fn validate_address_with_geometry(
             }
             Ok(())
         }
-        Address::LoadFrame {
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Load {
+                byte_width: byte_size,
+            },
             slot:
                 FrameStorageSlotId::Incoming {
                     abi_stack_byte_offset,
                     ..
                 },
             byte_offset,
-            byte_size,
-        } if matches!(byte_size, 1 | 2 | 4 | 8 | 16) => {
+        }) if matches!(byte_size, 1 | 2 | 4 | 8 | 16) => {
             let base_bytes = incoming_frame_base_bytes(function, geometry)?;
             let expected = base_bytes
                 .checked_add(u64::from(abi_stack_byte_offset))
@@ -758,7 +730,12 @@ pub fn validate_address_with_geometry(
         {
             Ok(())
         }
-        Address::Store {
+        Address::Load {
+            base_operand: 0,
+            byte_offset,
+            byte_size,
+        }
+        | Address::Store {
             base_operand: 0,
             byte_offset,
             byte_size,
@@ -808,61 +785,18 @@ pub fn validate_address_with_geometry(
             base_operand: 0,
             byte_offset,
             ..
-        }
-        | Address::Load64 {
-            base_operand: 0,
-            byte_offset,
-        }
-        | Address::Load8 {
-            base_operand: 0,
-            byte_offset,
-        }
-        | Address::Load16 {
-            base_operand: 0,
-            byte_offset,
-        }
-        | Address::Load32 {
-            base_operand: 0,
-            byte_offset,
         } if candidate.displacement == i64::from(byte_offset) => Ok(()),
-        Address::Store64 { slot, byte_offset }
-        | Address::FrameAddress { slot, byte_offset }
-        | Address::LoadFrame {
-            slot, byte_offset, ..
-        }
-        | Address::StoreFrame {
-            slot, byte_offset, ..
-        } => {
+        Address::Frame(FrameSlotAccess {
+            slot,
+            byte_offset,
+            access,
+        }) => {
             let geometry = require_geometry(function, geometry)?;
-            if let (Address::FrameAddress { .. }, FrameStorageSlotId::Local(id)) = (symbolic, slot)
-            {
+            if let (FrameSlotAccessKind::Address, FrameStorageSlotId::Local(id)) = (access, slot) {
                 check_address_loan(geometry, id)?;
             }
             let (start, size, limit, local) = slot_region(function, geometry, slot)?;
-            let width = match symbolic {
-                Address::Store64 { .. } => 8_u64,
-                Address::LoadFrame { byte_size, .. } | Address::StoreFrame { byte_size, .. } => {
-                    u64::from(byte_size)
-                }
-                Address::AccessorScalarAccess { .. }
-                | Address::SaveFloatingControl { .. }
-                | Address::RestoreFloatingControl { .. }
-                | Address::LoadPacked { .. }
-                | Address::StorePacked { .. }
-                | Address::HostedWriteByteI32 { .. }
-                | Address::Store { .. }
-                | Address::AddressOffset { .. }
-                | Address::LoadIndexed { .. }
-                | Address::StoreIndexed { .. }
-                | Address::CompareMemI64 { .. }
-                | Address::CompareMemI64Immediate { .. }
-                | Address::AddMemI64 { .. }
-                | Address::Load64 { .. }
-                | Address::Load8 { .. }
-                | Address::Load16 { .. }
-                | Address::Load32 { .. }
-                | Address::FrameAddress { .. } => 0,
-            };
+            let width = u64::from(access.direct_byte_width().unwrap_or(0));
             let resident = i64::try_from(geometry.red_zone_resident_bytes)
                 .map_err(|_| Error::ArtifactMismatch)?;
             let frame_offset = candidate
@@ -897,10 +831,7 @@ pub fn validate_address_with_geometry(
         | Address::CompareMemI64 { .. }
         | Address::CompareMemI64Immediate { .. }
         | Address::AddMemI64 { .. }
-        | Address::Load64 { .. }
-        | Address::Load8 { .. }
-        | Address::Load16 { .. }
-        | Address::Load32 { .. } => Err(Error::ArtifactMismatch),
+        | Address::Load { .. } => Err(Error::ArtifactMismatch),
     }
 }
 
@@ -945,9 +876,9 @@ mod tests {
     use semantic_vocabulary::{MachineId, OperationId, PlaceId};
 
     use super::{
-        Address, FrameStorageSlotId, FunctionTargetFrameLayout, PostAllocationMachineFunction,
-        PostAllocationMachineInstruction, ResolvedPhysicalAddress, TargetFrameLayoutPlan, resolve,
-        validate_address,
+        Address, FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId,
+        FunctionTargetFrameLayout, PostAllocationMachineFunction, PostAllocationMachineInstruction,
+        ResolvedPhysicalAddress, TargetFrameLayoutPlan, resolve, validate_address,
     };
 
     fn fixture() -> (
@@ -1022,10 +953,11 @@ mod tests {
                 latency: MachineLatencyKnowledge::StableBaselineUnavailable,
                 encoded: MachineEncodedEffects::fallthrough_v1(Vec::new(), vec![0]),
             }),
-            address: Some(Box::new(Address::FrameAddress {
+            address: Some(Box::new(Address::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Address,
                 slot: FrameStorageSlotId::Local(id),
                 byte_offset: 16,
-            })),
+            }))),
             operands: Box::new([]),
             implicit_unit_uses: register_model::RegisterUnitList::new(),
             implicit_unit_defs: register_model::RegisterUnitList::new(),
@@ -1072,10 +1004,11 @@ mod tests {
             parameter_index: 8,
             abi_stack_byte_offset: 32,
         };
-        instruction.address = Some(Box::new(Address::FrameAddress {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot,
             byte_offset: 0,
-        }));
+        })));
         for return_address in [
             machine_code::ReturnAddressFrameCustody::CallerActivationStack {
                 post_prologue_offset_bytes: 16,
@@ -1116,13 +1049,14 @@ mod tests {
                 );
             }
             let changed = ResolvedPhysicalAddress {
-                symbolic: Address::FrameAddress {
+                symbolic: Address::Frame(FrameSlotAccess {
+                    access: FrameSlotAccessKind::Address,
                     slot: FrameStorageSlotId::Incoming {
                         parameter_index: 9,
                         abi_stack_byte_offset: 32,
                     },
                     byte_offset: 0,
-                },
+                }),
                 ..resolved
             };
             assert!(
@@ -1131,14 +1065,16 @@ mod tests {
         }
         assert!(resolve(&function, None, &instruction).is_err());
         for address in [
-            Address::Store64 {
+            Address::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Store { byte_width: 8 },
                 slot,
                 byte_offset: 0,
-            },
-            Address::FrameAddress {
+            }),
+            Address::Frame(FrameSlotAccess {
+                access: FrameSlotAccessKind::Address,
                 slot,
                 byte_offset: 8,
-            },
+            }),
         ] {
             instruction.address = Some(Box::new(address));
             assert!(resolve(&function, Some(&frame), &instruction).is_err());
@@ -1310,13 +1246,19 @@ mod tests {
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         assert_eq!(resolved.unwrap().displacement, 16);
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
-        let Address::FrameAddress { slot, .. } = instruction.address().unwrap() else {
+        let Address::Frame(FrameSlotAccess {
+            slot,
+            access: FrameSlotAccessKind::Address,
+            ..
+        }) = instruction.address().unwrap()
+        else {
             unreachable!()
         };
-        instruction.address = Some(Box::new(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot,
             byte_offset: 16,
-        }));
+        })));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
         assert_rejected(
             &function,
@@ -1328,10 +1270,11 @@ mod tests {
                 displacement: 16,
             },
         );
-        instruction.address = Some(Box::new(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot,
             byte_offset: 8,
-        }));
+        })));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
     }
@@ -1442,16 +1385,20 @@ mod tests {
                         size_bytes: 8,
                     };
                 for symbolic in [
-                    Address::LoadFrame {
+                    Address::Frame(FrameSlotAccess {
+                        access: FrameSlotAccessKind::Load {
+                            byte_width: byte_size,
+                        },
                         slot,
                         byte_offset: 0,
-                        byte_size,
-                    },
-                    Address::StoreFrame {
+                    }),
+                    Address::Frame(FrameSlotAccess {
+                        access: FrameSlotAccessKind::Store {
+                            byte_width: byte_size,
+                        },
                         slot,
                         byte_offset: 0,
-                        byte_size,
-                    },
+                    }),
                 ] {
                     instruction.address = Some(Box::new(symbolic));
                     let result = resolve(&function, Some(&frame), &instruction);
@@ -1481,11 +1428,13 @@ mod tests {
                         );
                     }
                 }
-                instruction.address = Some(Box::new(Address::StoreFrame {
+                instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+                    access: FrameSlotAccessKind::Store {
+                        byte_width: byte_size,
+                    },
                     slot,
                     byte_offset: 1,
-                    byte_size,
-                }));
+                })));
                 assert!(resolve(&function, Some(&frame), &instruction).is_err());
             }
         }
@@ -1507,24 +1456,27 @@ mod tests {
             };
         for (address, expected) in [
             (
-                Address::Store64 {
+                Address::Frame(FrameSlotAccess {
+                    access: FrameSlotAccessKind::Store { byte_width: 8 },
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 0,
-                },
+                }),
                 -8,
             ),
             (
-                Address::FrameAddress {
+                Address::Frame(FrameSlotAccess {
+                    access: FrameSlotAccessKind::Address,
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 4,
-                },
+                }),
                 -4,
             ),
             (
-                Address::FrameAddress {
+                Address::Frame(FrameSlotAccess {
+                    access: FrameSlotAccessKind::Address,
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset: 8,
-                },
+                }),
                 0,
             ),
         ] {
@@ -1546,13 +1498,14 @@ mod tests {
                 );
             }
         }
-        let incoming = Address::FrameAddress {
+        let incoming = Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot: FrameStorageSlotId::Incoming {
                 parameter_index: 8,
                 abi_stack_byte_offset: 32,
             },
             byte_offset: 0,
-        };
+        });
         instruction.address = Some(Box::new(incoming));
         let resolved = resolve(&function, Some(&frame), &instruction)
             .unwrap()
@@ -1586,20 +1539,23 @@ mod tests {
             register: selected_instructions::VirtualRegisterId(7),
         };
         place_local_slot(&mut function, &mut frame, slot, (0, 8, 8));
-        instruction.address = Some(Box::new(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 0,
-        }));
+        })));
         assert!(resolve(&function, Some(&frame), &instruction).is_ok());
-        instruction.address = Some(Box::new(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 1,
-        }));
+        })));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
-        instruction.address = Some(Box::new(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 0,
-        }));
+        })));
         let original = frame.clone();
         frame.functions[0].local_storage_slots[0].id = LocalStorageSlotId::Spill {
             register: selected_instructions::VirtualRegisterId(8),
@@ -1642,10 +1598,11 @@ mod tests {
         };
         function.local_storage_slots[0].id = spill;
         frame.functions[0].local_storage_slots[0].id = spill;
-        instruction.address = Some(Box::new(Address::FrameAddress {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
             slot: FrameStorageSlotId::Local(spill),
             byte_offset: 0,
-        }));
+        })));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
         frame.functions[0].stable_address_loans = vec![spill];
@@ -1660,11 +1617,11 @@ mod tests {
             parameter_index: 8,
             abi_stack_byte_offset: 32,
         };
-        instruction.address = Some(Box::new(Address::LoadFrame {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Load { byte_width: 8 },
             slot: incoming_slot,
             byte_offset: 8,
-            byte_size: 8,
-        }));
+        })));
         let resolved = resolve(&function, Some(&frame), &instruction)
             .unwrap()
             .unwrap();
@@ -1707,24 +1664,18 @@ mod tests {
         validate_address(&function, Some(&frame), &instruction, Some(arm_resolved)).unwrap();
 
         // Unsupported load width and any store to an incoming slot must be rejected.
-        instruction.address = Some(Box::new(Address::LoadFrame {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Load { byte_width: 3 },
             slot: incoming_slot,
             byte_offset: 0,
-            byte_size: 3,
-        }));
+        })));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
 
-        instruction.address = Some(Box::new(Address::StoreFrame {
+        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: incoming_slot,
             byte_offset: 0,
-            byte_size: 8,
-        }));
-        assert!(resolve(&function, Some(&frame), &instruction).is_err());
-
-        instruction.address = Some(Box::new(Address::Store64 {
-            slot: incoming_slot,
-            byte_offset: 0,
-        }));
+        })));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
     }
 

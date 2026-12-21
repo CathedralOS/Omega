@@ -257,10 +257,7 @@ fn classify_pointer_use(
 ) -> Option<(u32, u32, bool)> {
     match inst.address() {
         Some(
-            Op::Load8 { base_operand, .. }
-            | Op::Load16 { base_operand, .. }
-            | Op::Load32 { base_operand, .. }
-            | Op::Load64 { base_operand, .. }
+            Op::Load { base_operand, .. }
             | Op::LoadIndexed { base_operand, .. }
             | Op::LoadPacked { base_operand, .. }
             | Op::CompareMemI64 { base_operand, .. }
@@ -322,10 +319,7 @@ fn classify_pointer_use(
             | Op::RestoreFloatingControl { .. }
             | Op::HostedWriteByteI32 { .. }
             | Op::AddressOffset { .. }
-            | Op::Store64 { .. }
-            | Op::LoadFrame { .. }
-            | Op::StoreFrame { .. }
-            | Op::FrameAddress { .. },
+            | Op::Frame(_),
         ) => return None,
         None => {}
     }

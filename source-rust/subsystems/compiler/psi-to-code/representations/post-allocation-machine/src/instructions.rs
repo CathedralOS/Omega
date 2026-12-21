@@ -125,40 +125,12 @@ pub enum PhysicalAddressOperation {
         base_operand: u16,
         byte_offset: i32,
     },
-    Load64 {
+    Load {
         base_operand: u16,
-        byte_offset: u32,
-    },
-    Load8 {
-        base_operand: u16,
-        byte_offset: u32,
-    },
-    Load16 {
-        base_operand: u16,
-        byte_offset: u32,
-    },
-    Load32 {
-        base_operand: u16,
-        byte_offset: u32,
-    },
-    Store64 {
-        slot: selected_instructions::FrameStorageSlotId,
-        byte_offset: u32,
-    },
-    LoadFrame {
-        slot: selected_instructions::FrameStorageSlotId,
         byte_offset: u32,
         byte_size: u8,
     },
-    StoreFrame {
-        slot: selected_instructions::FrameStorageSlotId,
-        byte_offset: u32,
-        byte_size: u8,
-    },
-    FrameAddress {
-        slot: selected_instructions::FrameStorageSlotId,
-        byte_offset: u32,
-    },
+    Frame(selected_instructions::FrameSlotAccess),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,9 +149,7 @@ impl PhysicalAddressOperation {
     pub fn resolve(
         kind: selected_instructions::SelectedInstructionKind,
     ) -> Result<Option<Self>, InvalidAddress> {
-        use selected_instructions::{
-            FrameSlotAccess, FrameSlotAccessKind, SelectedInstructionKind as Kind,
-        };
+        use selected_instructions::SelectedInstructionKind as Kind;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "Frame operations share the exhaustive selected slot query, other operations carry no symbolic address"
@@ -214,7 +184,8 @@ impl PhysicalAddressOperation {
                 base_operand: 0,
                 byte_offset,
             },
-            Kind::Load64 { byte_offset } => Self::Load64 {
+            Kind::Load64 { byte_offset } => Self::Load {
+                byte_size: 8,
                 base_operand: 0,
                 byte_offset,
             },
@@ -228,15 +199,18 @@ impl PhysicalAddressOperation {
                 byte_offset,
                 width,
             },
-            Kind::Load8 { byte_offset } => Self::Load8 {
+            Kind::Load8 { byte_offset } => Self::Load {
+                byte_size: 1,
                 base_operand: 0,
                 byte_offset,
             },
-            Kind::Load16 { byte_offset } => Self::Load16 {
+            Kind::Load16 { byte_offset } => Self::Load {
+                byte_size: 2,
                 base_operand: 0,
                 byte_offset,
             },
-            Kind::Load32 { byte_offset } => Self::Load32 {
+            Kind::Load32 { byte_offset } => Self::Load {
+                byte_size: 4,
                 base_operand: 0,
                 byte_offset,
             },
@@ -270,29 +244,31 @@ impl PhysicalAddressOperation {
             Kind::HostedWriteByteI32 { slot } => Self::HostedWriteByteI32 { slot },
             Kind::SaveFloatingControl { slot } => Self::SaveFloatingControl { slot },
             Kind::RestoreFloatingControl { slot } => Self::RestoreFloatingControl { slot },
-            Kind::Store64 { slot, byte_offset } => Self::Store64 { slot, byte_offset },
             _ => {
-                let Some(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access,
-                }) = kind.frame_slot_access()
-                else {
+                use selected_instructions::{
+                    FrameSlotAccessKind as Access, FrameStorageSlotId as Slot,
+                };
+
+                let Some(frame) = kind.frame_slot_access() else {
                     return Ok(None);
                 };
-                match access {
-                    FrameSlotAccessKind::Load { byte_width } => Self::LoadFrame {
-                        slot,
-                        byte_offset,
-                        byte_size: byte_width,
+                // These restrictions follow from the slot itself. Layout checks
+                // the actual extents and alignment when geometry is available.
+                let legal = match frame.slot {
+                    Slot::Local(_) | Slot::Outgoing(_) => true,
+                    Slot::ActivationBase => {
+                        frame.access == Access::Address && frame.byte_offset == 0
+                    }
+                    Slot::Incoming { .. } => match frame.access {
+                        Access::Address => frame.byte_offset == 0,
+                        Access::Load { byte_width } => byte_width <= 16,
+                        Access::Store { .. } => false,
                     },
-                    FrameSlotAccessKind::Store { byte_width } => Self::StoreFrame {
-                        slot,
-                        byte_offset,
-                        byte_size: byte_width,
-                    },
-                    FrameSlotAccessKind::Address => Self::FrameAddress { slot, byte_offset },
+                };
+                if !legal {
+                    return Err(InvalidAddress);
                 }
+                Self::Frame(frame)
             }
         };
         Ok(Some(operation))
@@ -301,10 +277,7 @@ impl PhysicalAddressOperation {
     pub fn form(self) -> AddressForm {
         match self {
             Self::HostedWriteByteI32 { .. } => AddressForm::HostedWrite,
-            Self::FrameAddress { .. }
-            | Self::Store64 { .. }
-            | Self::LoadFrame { .. }
-            | Self::StoreFrame { .. } => AddressForm::Frame,
+            Self::Frame(_) => AddressForm::Frame,
             Self::AccessorScalarAccess { .. }
             | Self::SaveFloatingControl { .. }
             | Self::RestoreFloatingControl { .. }
@@ -317,14 +290,11 @@ impl PhysicalAddressOperation {
             | Self::CompareMemI64 { .. }
             | Self::CompareMemI64Immediate { .. }
             | Self::AddMemI64 { .. }
-            | Self::Load64 { .. }
-            | Self::Load8 { .. }
-            | Self::Load16 { .. }
-            | Self::Load32 { .. } => AddressForm::Memory,
+            | Self::Load { .. } => AddressForm::Memory,
         }
     }
 
-    pub fn indexed_memory(kind: selected_instructions::SelectedInstructionKind) -> Option<Self> {
+    fn indexed_memory(kind: selected_instructions::SelectedInstructionKind) -> Option<Self> {
         let access = kind.indexed_memory()?;
         let selected_instructions::instructions::IndexedMemory {
             byte_offset,
@@ -382,9 +352,54 @@ mod tests {
     }
 
     #[test]
+    fn caller_owned_slots_reject_invalid_access_before_layout() {
+        use selected_instructions::FrameStorageSlotId::{ActivationBase, Incoming};
+
+        let incoming = Incoming {
+            parameter_index: 9,
+            abi_stack_byte_offset: 24,
+        };
+        for kind in [
+            Kind::FrameAddress {
+                slot: ActivationBase,
+                byte_offset: 1,
+            },
+            Kind::Load64Frame {
+                slot: ActivationBase,
+                byte_offset: 0,
+            },
+            Kind::Store64 {
+                slot: incoming,
+                byte_offset: 0,
+            },
+            Kind::PackedLoad256Frame {
+                slot: incoming,
+                byte_offset: 0,
+            },
+        ] {
+            assert_eq!(Address::resolve(kind), Err(super::InvalidAddress));
+        }
+        for kind in [
+            Kind::FrameAddress {
+                slot: ActivationBase,
+                byte_offset: 0,
+            },
+            Kind::Load64Frame {
+                slot: incoming,
+                byte_offset: 4,
+            },
+        ] {
+            assert_eq!(
+                Address::resolve(kind),
+                Ok(Some(Address::Frame(kind.frame_slot_access().unwrap())))
+            );
+        }
+    }
+
+    #[test]
     fn indexed_load_preserves_access_width_independently_of_scale() {
         let load = |byte_offset, byte_size, scale, signed| {
-            Address::indexed_memory(Kind::LoadIndexed {
+            Address::resolve(Kind::LoadIndexed {
                 byte_offset,
                 byte_size,
                 scale,
@@ -404,21 +419,21 @@ mod tests {
                 byte_size: size,
                 scale: size,
             });
-            assert_eq!(Address::indexed_memory(kind), expected);
-            assert_eq!(load(0, size, size, false), expected);
+            assert_eq!(Address::resolve(kind), Ok(expected));
+            assert_eq!(load(0, size, size, false), Ok(expected));
         }
         assert_eq!(
             load(-7, 2, 8, true),
-            Some(Address::LoadIndexed {
+            Ok(Some(Address::LoadIndexed {
                 base_operand: 0,
                 index_operand: 1,
                 byte_offset: -7,
                 byte_size: 2,
                 scale: 8
-            })
+            }))
         );
-        assert_eq!(load(0, 8, 1, true), None);
-        assert_eq!(load(0, 3, 4, false), None);
-        assert_eq!(load(0, 4, 3, false), None);
+        assert_eq!(load(0, 8, 1, true), Err(super::InvalidAddress));
+        assert_eq!(load(0, 3, 4, false), Err(super::InvalidAddress));
+        assert_eq!(load(0, 4, 3, false), Err(super::InvalidAddress));
     }
 }

@@ -387,10 +387,13 @@ pub fn stable_address_loans(
 ) -> Vec<LocalStorageSlotId> {
     let mut loans = Vec::new();
     for instruction in function.instructions() {
-        let Some(post_allocation_machine::PhysicalAddressOperation::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
-            ..
-        }) = instruction.address()
+        let Some(post_allocation_machine::PhysicalAddressOperation::Frame(
+            selected_instructions::FrameSlotAccess {
+                access: selected_instructions::FrameSlotAccessKind::Address,
+                slot: FrameStorageSlotId::Local(slot),
+                ..
+            },
+        )) = instruction.address()
         else {
             continue;
         };
