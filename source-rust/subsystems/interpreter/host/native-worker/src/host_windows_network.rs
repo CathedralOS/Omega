@@ -1,3 +1,31 @@
+windows_provider! { WindowsNetworkOp {
+"ws2_32" {
+        WsaStartup => fn WSAStartup(w_version_requested: u16, lp_wsa_data: *mut u8) -> i32;
+        WsaCleanup => fn WSACleanup() -> i32;
+        WsaGetLastError => fn WSAGetLastError() -> i32;
+        Socket => fn socket(af: i32, sock_type: i32, protocol: i32) -> usize;
+        Connect => fn connect(s: usize, name: *const u8, namelen: i32) -> i32;
+        Bind => fn bind(s: usize, name: *const u8, namelen: i32) -> i32;
+        Listen => fn listen(s: usize, backlog: i32) -> i32;
+        Accept => fn accept(s: usize, addr: *mut u8, addrlen: *mut i32) -> usize;
+        GetSockName => fn getsockname(s: usize, name: *mut u8, namelen: *mut i32) -> i32;
+        SetSockOpt => fn setsockopt(s: usize, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
+        Send => fn send(s: usize, buf: *const u8, len: i32, flags: i32) -> i32;
+        Recv => fn recv(s: usize, buf: *mut u8, len: i32, flags: i32) -> i32;
+        SendTo => fn sendto(s: usize, buf: *const u8, len: i32, flags: i32, to: *const u8, tolen: i32)
+        -> i32;
+        RecvFrom => fn recvfrom(
+            s: usize,
+            buf: *mut u8,
+            len: i32,
+            flags: i32,
+            from: *mut u8,
+            fromlen: *mut i32,
+        ) -> i32;
+        Shutdown => fn shutdown(s: usize, how: i32) -> i32;
+        CloseSocket => fn closesocket(s: usize) -> i32;
+}
+} }
 // Validated Winsock2 (`ws2_32.dll`) host wrappers for `terminal-runtime`'s
 // modeled Windows network import adapter.
 
@@ -18,40 +46,19 @@ fn validate_winsock_length(
 #[cfg(windows)]
 pub mod windows_network {
     use super::validate_winsock_length as validate_len;
-
-    #[link(name = "ws2_32")]
-    unsafe extern "system" {
-        fn WSAStartup(w_version_requested: u16, lp_wsa_data: *mut u8) -> i32;
-        fn WSACleanup() -> i32;
-        fn WSAGetLastError() -> i32;
-        fn socket(af: i32, sock_type: i32, protocol: i32) -> usize;
-        fn connect(s: usize, name: *const u8, namelen: i32) -> i32;
-        fn bind(s: usize, name: *const u8, namelen: i32) -> i32;
-        fn listen(s: usize, backlog: i32) -> i32;
-        fn accept(s: usize, addr: *mut u8, addrlen: *mut i32) -> usize;
-        fn getsockname(s: usize, name: *mut u8, namelen: *mut i32) -> i32;
-        fn setsockopt(s: usize, level: i32, optname: i32, optval: *const u8, optlen: i32) -> i32;
-        fn send(s: usize, buf: *const u8, len: i32, flags: i32) -> i32;
-        fn recv(s: usize, buf: *mut u8, len: i32, flags: i32) -> i32;
-        fn sendto(s: usize, buf: *const u8, len: i32, flags: i32, to: *const u8, tolen: i32)
-        -> i32;
-        fn recvfrom(
-            s: usize,
-            buf: *mut u8,
-            len: i32,
-            flags: i32,
-            from: *mut u8,
-            fromlen: *mut i32,
-        ) -> i32;
-        fn shutdown(s: usize, how: i32) -> i32;
-        fn closesocket(s: usize) -> i32;
-    }
+    use super::{
+        WSACleanup, WSAGetLastError, WSAStartup, accept, bind, closesocket, connect, getsockname,
+        listen, recv, recvfrom, send, sendto, setsockopt, shutdown, socket,
+    };
 
     fn socket_handle(sock: u64) -> Result<usize, &'static str> {
         usize::try_from(sock).map_err(|_| "socket handle exceeds usize")
     }
 
-    pub fn wsa_startup(version_requested: u16, wsa_data: &mut [u8; 512]) -> i32 {
+    pub fn wsa_startup(
+        version_requested: u16,
+        wsa_data: &mut [u8; crate::host_storage::WINSOCK_STARTUP],
+    ) -> i32 {
         // SAFETY: `wsa_data` is a 512-byte writable buffer, larger than `WSADATA` (408 bytes on x64/arm64).
         unsafe { WSAStartup(version_requested, wsa_data.as_mut_ptr()) }
     }
@@ -71,7 +78,11 @@ pub mod windows_network {
         unsafe { socket(af, sock_type, protocol) as u64 }
     }
 
-    pub fn connect_socket(sock: u64, addr: &[u8; 28], addrlen: i32) -> Result<i32, &'static str> {
+    pub fn connect_socket(
+        sock: u64,
+        addr: &[u8; crate::host_storage::SOCKET_ADDRESS],
+        addrlen: i32,
+    ) -> Result<i32, &'static str> {
         let s = socket_handle(sock)?;
         validate_len(
             addrlen,
@@ -82,7 +93,11 @@ pub mod windows_network {
         Ok(unsafe { connect(s, addr.as_ptr(), addrlen) })
     }
 
-    pub fn bind_socket(sock: u64, addr: &[u8; 28], addrlen: i32) -> Result<i32, &'static str> {
+    pub fn bind_socket(
+        sock: u64,
+        addr: &[u8; crate::host_storage::SOCKET_ADDRESS],
+        addrlen: i32,
+    ) -> Result<i32, &'static str> {
         let s = socket_handle(sock)?;
         validate_len(addrlen, addr.len(), "bind addrlen exceeds 28-byte buffer")?;
         // SAFETY: `addr` is readable for at least `addrlen` bytes.
@@ -97,7 +112,7 @@ pub mod windows_network {
 
     pub fn accept_socket(
         sock: u64,
-        addr: &mut [u8; 28],
+        addr: &mut [u8; crate::host_storage::SOCKET_ADDRESS],
         addrlen: &mut i32,
     ) -> Result<u64, &'static str> {
         let s = socket_handle(sock)?;
@@ -112,7 +127,7 @@ pub mod windows_network {
 
     pub fn get_sock_name(
         sock: u64,
-        addr: &mut [u8; 28],
+        addr: &mut [u8; crate::host_storage::SOCKET_ADDRESS],
         addrlen: &mut i32,
     ) -> Result<i32, &'static str> {
         let s = socket_handle(sock)?;
@@ -129,7 +144,7 @@ pub mod windows_network {
         sock: u64,
         level: i32,
         optname: i32,
-        optval: &[u8; 4],
+        optval: &[u8; crate::host_storage::SOCKET_INTEGER],
         optlen: i32,
     ) -> Result<i32, &'static str> {
         let s = socket_handle(sock)?;
@@ -166,7 +181,7 @@ pub mod windows_network {
         buf: &[u8],
         len: i32,
         flags: i32,
-        to: &[u8; 28],
+        to: &[u8; crate::host_storage::SOCKET_ADDRESS],
         tolen: i32,
     ) -> Result<i32, &'static str> {
         let s = socket_handle(sock)?;
@@ -181,7 +196,7 @@ pub mod windows_network {
         buf: &mut [u8],
         len: i32,
         flags: i32,
-        from: &mut [u8; 28],
+        from: &mut [u8; crate::host_storage::SOCKET_ADDRESS],
         fromlen: &mut i32,
     ) -> Result<i32, &'static str> {
         let s = socket_handle(sock)?;

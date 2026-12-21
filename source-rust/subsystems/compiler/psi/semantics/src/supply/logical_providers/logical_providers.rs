@@ -477,3 +477,57 @@ impl ClosedLogicalProviders {
         Ok(())
     }
 }
+
+/// Authenticate the exact Core requirement and its selected implementation
+/// before a runtime supplies a sealed WebAssembly operation.
+pub fn selected_wasm_operation<'module>(
+    module: &'module TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> Result<
+    (
+        language_core::sealed_intrinsics::WasmOperation,
+        &'module str,
+    ),
+    String,
+> {
+    let invalid = || "expected one checked WebAssembly provider for this boundary".to_owned();
+    let mut declarations = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter(|row| row.identity == boundary.identity);
+    if declarations.next() != Some(boundary) || declarations.next().is_some() {
+        return Err(invalid());
+    }
+    let service = boundary
+        .owning_service
+        .and_then(|id| module.service(id))
+        .ok_or_else(invalid)?;
+    let mut choices = module
+        .interfaces
+        .provider_selections
+        .iter()
+        .filter(|choice| choice.schema_application == service.identity);
+    let choice = choices.next().ok_or_else(invalid)?;
+    if choices.next().is_some() {
+        return Err(invalid());
+    }
+    let choice = module.provider_selection(
+        &choice.target,
+        choice.schema_declaration,
+        choice.schema_application,
+    )?;
+    if !boundary.declaration.as_ref().is_some_and(|checked| {
+        checked.service_declaration != [0; 32] && checked.source.contract != [0; 32]
+    }) {
+        return Err(invalid());
+    }
+    let requirement = text(module, boundary.identity)?;
+    let (_, supply) = fixed_image::selected(module, choice, requirement)?.ok_or_else(invalid)?;
+    let Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(operation)) =
+        supply.sealed_intrinsic
+    else {
+        return Err(invalid());
+    };
+    Ok((operation, &choice.target))
+}

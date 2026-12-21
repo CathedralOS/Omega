@@ -1,3 +1,56 @@
+// Use the same framework and export declarations for Mach-O admission
+// and the runtime loader. The loader requires a trailing NUL and Mach-O
+// uses a leading underscore on each C symbol.
+macro_rules! framework_exports {
+    ($( $framework:ident: $path:literal { $( $operation:ident => $symbol:literal, )+ } )+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum MacosGuiSymbol { $($( $operation, )+)+ }
+
+        impl MacosGuiSymbol {
+            pub fn resolve(install_name: &[u8], symbol: &[u8]) -> Option<Self> {
+                $(
+                    if install_name == $path.as_bytes() {
+                        $(if symbol == concat!("_", $symbol).as_bytes() { return Some(Self::$operation); })+
+                    }
+                )+
+                None
+            }
+
+            #[cfg(target_os = "macos")]
+            fn loader_name(self) -> &'static [u8] {
+                match self { $($(Self::$operation => concat!($symbol, "\0").as_bytes(),)+)+ }
+            }
+        }
+        $(#[cfg(target_os = "macos")]
+        const $framework: &[u8] = concat!($path, "\0").as_bytes();)+
+    };
+}
+
+framework_exports! {
+APPKIT: "/System/Library/Frameworks/AppKit.framework/AppKit" {
+    NsApplicationLoad => "NSApplicationLoad",
+}
+OBJC: "/usr/lib/libobjc.A.dylib" {
+    ObjcGetClass => "objc_getClass",
+    SelRegisterName => "sel_registerName",
+    ObjcMsgSend => "objc_msgSend",
+    ObjcAutoreleasePoolPush => "objc_autoreleasePoolPush",
+    ObjcAutoreleasePoolPop => "objc_autoreleasePoolPop",
+}
+CORE_GRAPHICS: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics" {
+    CgColorSpaceCreateDeviceRgb => "CGColorSpaceCreateDeviceRGB",
+    CgColorSpaceRelease => "CGColorSpaceRelease",
+    CgEventSourceKeyState => "CGEventSourceKeyState",
+    CgDataProviderCreateWithCfData => "CGDataProviderCreateWithCFData",
+    CgDataProviderRelease => "CGDataProviderRelease",
+    CgImageRelease => "CGImageRelease",
+    CgImageCreate => "CGImageCreate",
+}
+CORE_FOUNDATION: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" {
+    CfDataCreate => "CFDataCreate",
+    CfRelease => "CFRelease",
+}
+}
 // Validated macOS AppKit, Objective-C, CoreGraphics, and CoreFoundation host
 // wrappers for `terminal-runtime`'s modeled macOS GUI import adapter.
 
@@ -29,7 +82,7 @@ fn validate_cg_image_create_decode(decode: u64) -> Result<(), &'static str> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn unpack_cocoa_rect(bytes: &[u8; 32]) -> [f64; 4] {
+fn unpack_cocoa_rect(bytes: &[u8; crate::host_storage::COCOA_RECT]) -> [f64; 4] {
     let mut coordinates = [0.0f64; 4];
     for (slot, chunk) in coordinates.iter_mut().zip(bytes.as_chunks::<8>().0) {
         *slot = f64::from_le_bytes(*chunk);
@@ -133,95 +186,95 @@ pub mod macos_gui {
         SYMBOLS
             .get_or_init(|| {
                 let appkit = open_framework(
-                    b"/System/Library/Frameworks/AppKit.framework/AppKit\0",
+                    super::APPKIT,
                     "failed to load macOS AppKit framework",
                 )?;
                 let objc = open_framework(
-                    b"/usr/lib/libobjc.A.dylib\0",
+                    super::OBJC,
                     "failed to load macOS libobjc.A.dylib",
                 )?;
                 let core_graphics = open_framework(
-                    b"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics\0",
+                    super::CORE_GRAPHICS,
                     "failed to load macOS CoreGraphics framework",
                 )?;
                 let core_foundation = open_framework(
-                    b"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation\0",
+                    super::CORE_FOUNDATION,
                     "failed to load macOS CoreFoundation framework",
                 )?;
 
                 let ns_application_load = resolve_symbol(
                     appkit,
-                    b"NSApplicationLoad\0",
+                    super::MacosGuiSymbol::NsApplicationLoad.loader_name(),
                     "missing AppKit NSApplicationLoad symbol",
                 )?;
                 let objc_get_class = resolve_symbol(
                     objc,
-                    b"objc_getClass\0",
+                    super::MacosGuiSymbol::ObjcGetClass.loader_name(),
                     "missing libobjc objc_getClass symbol",
                 )?;
                 let sel_register_name = resolve_symbol(
                     objc,
-                    b"sel_registerName\0",
+                    super::MacosGuiSymbol::SelRegisterName.loader_name(),
                     "missing libobjc sel_registerName symbol",
                 )?;
                 let objc_msg_send = resolve_symbol(
                     objc,
-                    b"objc_msgSend\0",
+                    super::MacosGuiSymbol::ObjcMsgSend.loader_name(),
                     "missing libobjc objc_msgSend symbol",
                 )?;
                 let objc_autorelease_pool_push = resolve_symbol(
                     objc,
-                    b"objc_autoreleasePoolPush\0",
+                    super::MacosGuiSymbol::ObjcAutoreleasePoolPush.loader_name(),
                     "missing libobjc objc_autoreleasePoolPush symbol",
                 )?;
                 let objc_autorelease_pool_pop = resolve_symbol(
                     objc,
-                    b"objc_autoreleasePoolPop\0",
+                    super::MacosGuiSymbol::ObjcAutoreleasePoolPop.loader_name(),
                     "missing libobjc objc_autoreleasePoolPop symbol",
                 )?;
                 let cg_color_space_create_device_rgb = resolve_symbol(
                     core_graphics,
-                    b"CGColorSpaceCreateDeviceRGB\0",
+                    super::MacosGuiSymbol::CgColorSpaceCreateDeviceRgb.loader_name(),
                     "missing CoreGraphics CGColorSpaceCreateDeviceRGB symbol",
                 )?;
                 let cg_color_space_release = resolve_symbol(
                     core_graphics,
-                    b"CGColorSpaceRelease\0",
+                    super::MacosGuiSymbol::CgColorSpaceRelease.loader_name(),
                     "missing CoreGraphics CGColorSpaceRelease symbol",
                 )?;
                 let cg_event_source_key_state = resolve_symbol(
                     core_graphics,
-                    b"CGEventSourceKeyState\0",
+                    super::MacosGuiSymbol::CgEventSourceKeyState.loader_name(),
                     "missing CoreGraphics CGEventSourceKeyState symbol",
                 )?;
                 let cg_data_provider_create_with_cf_data = resolve_symbol(
                     core_graphics,
-                    b"CGDataProviderCreateWithCFData\0",
+                    super::MacosGuiSymbol::CgDataProviderCreateWithCfData.loader_name(),
                     "missing CoreGraphics CGDataProviderCreateWithCFData symbol",
                 )?;
                 let cg_data_provider_release = resolve_symbol(
                     core_graphics,
-                    b"CGDataProviderRelease\0",
+                    super::MacosGuiSymbol::CgDataProviderRelease.loader_name(),
                     "missing CoreGraphics CGDataProviderRelease symbol",
                 )?;
                 let cg_image_release = resolve_symbol(
                     core_graphics,
-                    b"CGImageRelease\0",
+                    super::MacosGuiSymbol::CgImageRelease.loader_name(),
                     "missing CoreGraphics CGImageRelease symbol",
                 )?;
                 let cg_image_create = resolve_symbol(
                     core_graphics,
-                    b"CGImageCreate\0",
+                    super::MacosGuiSymbol::CgImageCreate.loader_name(),
                     "missing CoreGraphics CGImageCreate symbol",
                 )?;
                 let cf_data_create = resolve_symbol(
                     core_foundation,
-                    b"CFDataCreate\0",
+                    super::MacosGuiSymbol::CfDataCreate.loader_name(),
                     "missing CoreFoundation CFDataCreate symbol",
                 )?;
                 let cf_release = resolve_symbol(
                     core_foundation,
-                    b"CFRelease\0",
+                    super::MacosGuiSymbol::CfRelease.loader_name(),
                     "missing CoreFoundation CFRelease symbol",
                 )?;
 
@@ -433,7 +486,7 @@ pub mod macos_gui {
     pub fn objc_msg_send_rect_bytes(
         receiver: u64,
         selector: u64,
-        rect_bytes: &[u8; 32],
+        rect_bytes: &[u8; crate::host_storage::COCOA_RECT],
         first_flag: u64,
         second_flag: u64,
         third_flag: u64,

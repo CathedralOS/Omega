@@ -1,3 +1,4 @@
+use native_provider_runtime::host_storage::{BITMAP_HEADER, WINDOWS_MESSAGE, WINDOWS_RECT};
 // We admit and execute Windows `user32.dll`/`gdi32.dll` GUI boundary imports
 // on matching Windows hosts, delegating through `native-provider-runtime` so
 // `terminal-runtime` stays `#![forbid(unsafe_code)]`.
@@ -19,51 +20,19 @@ use super::TerminalRuntimeError;
 #[cfg(windows)]
 use super::borrowed_storage::{CapturedStorage, StorageTransfer};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WindowsGuiOp {
-    CreateWindowExA,
-    GetForegroundWindow,
-    IsWindow,
-    DestroyWindow,
-    PeekMessageA,
-    TranslateMessage,
-    DispatchMessageA,
-    GetAsyncKeyState,
-    AdjustWindowRectEx,
-    GetDC,
-    ReleaseDC,
-    GetClientRect,
-    StretchDIBits,
-}
+use native_provider_runtime::WindowsGuiOp;
 
-impl WindowsGuiOp {
-    fn select(locator: &NormalizedForeignLocator) -> Option<Self> {
-        if !matches!(
-            locator.target(),
-            TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
-        ) {
-            return None;
-        }
-        let ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
-            return None;
-        };
-        match (library.as_slice(), export.as_slice()) {
-            (b"user32.dll", b"CreateWindowExA") => Some(Self::CreateWindowExA),
-            (b"user32.dll", b"GetForegroundWindow") => Some(Self::GetForegroundWindow),
-            (b"user32.dll", b"IsWindow") => Some(Self::IsWindow),
-            (b"user32.dll", b"DestroyWindow") => Some(Self::DestroyWindow),
-            (b"user32.dll", b"PeekMessageA") => Some(Self::PeekMessageA),
-            (b"user32.dll", b"TranslateMessage") => Some(Self::TranslateMessage),
-            (b"user32.dll", b"DispatchMessageA") => Some(Self::DispatchMessageA),
-            (b"user32.dll", b"GetAsyncKeyState") => Some(Self::GetAsyncKeyState),
-            (b"user32.dll", b"AdjustWindowRectEx") => Some(Self::AdjustWindowRectEx),
-            (b"user32.dll", b"GetDC") => Some(Self::GetDC),
-            (b"user32.dll", b"ReleaseDC") => Some(Self::ReleaseDC),
-            (b"user32.dll", b"GetClientRect") => Some(Self::GetClientRect),
-            (b"gdi32.dll", b"StretchDIBits") => Some(Self::StretchDIBits),
-            _ => None,
-        }
+fn select(locator: &NormalizedForeignLocator) -> Option<WindowsGuiOp> {
+    if !matches!(
+        locator.target(),
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
+    ) {
+        return None;
     }
+    let ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
+        return None;
+    };
+    WindowsGuiOp::resolve(library, export)
 }
 
 const GUI_STORAGE_ARGUMENT_INDICES: [usize; 2] = [0, 1];
@@ -75,7 +44,7 @@ pub(super) struct WindowsGuiImport {
     #[cfg_attr(not(windows), allow(dead_code))]
     op: WindowsGuiOp,
     #[cfg_attr(not(windows), allow(dead_code))]
-    layouts: Vec<NativeBorrowedStorageLayout>, // Structural arg layouts validated at admission; @Volatile Win32 sizes (MSG=48, RECT=16, BITMAPINFO>=40).
+    layouts: Vec<NativeBorrowedStorageLayout>,
     aggregate_arguments: &'static [usize], // Prefix of `GUI_STORAGE_ARGUMENT_INDICES` matching `layouts.len()`.
 }
 
@@ -111,7 +80,7 @@ impl WindowsGuiImport {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        let Some(op) = WindowsGuiOp::select(locator) else {
+        let Some(op) = select(locator) else {
             return Ok(None);
         };
         if Some(locator.target()) != TargetProfile::host_if_supported() {
@@ -142,8 +111,8 @@ impl WindowsGuiImport {
         let mut layouts = Vec::new();
         let require_layout = |idx: usize,
                               access: StructuralAccess,
-                              min_bytes: u64,
-                              exact_bytes: Option<u64>,
+                              min_bytes: usize,
+                              exact_bytes: Option<usize>,
                               layouts: &mut Vec<NativeBorrowedStorageLayout>|
          -> Result<(), TerminalRuntimeError> {
             let formal = declaration
@@ -155,8 +124,8 @@ impl WindowsGuiImport {
             }
             let layout =
                 find_layout(storage_layouts, formal.structural_type).ok_or_else(mismatch)?;
-            if u64::from(layout.byte_size) < min_bytes
-                || exact_bytes.is_some_and(|exact| u64::from(layout.byte_size) != exact)
+            if (layout.byte_size as usize) < min_bytes
+                || exact_bytes.is_some_and(|exact| (layout.byte_size as usize) != exact)
             {
                 return Err(mismatch());
             }
@@ -204,8 +173,8 @@ impl WindowsGuiImport {
                 require_layout(
                     0,
                     StructuralAccess::MutableBorrow,
-                    48,
-                    Some(48),
+                    WINDOWS_MESSAGE,
+                    Some(WINDOWS_MESSAGE),
                     &mut layouts,
                 )?;
             }
@@ -219,8 +188,8 @@ impl WindowsGuiImport {
                 require_layout(
                     0,
                     StructuralAccess::SharedBorrow,
-                    48,
-                    Some(48),
+                    WINDOWS_MESSAGE,
+                    Some(WINDOWS_MESSAGE),
                     &mut layouts,
                 )?;
             }
@@ -234,8 +203,8 @@ impl WindowsGuiImport {
                 require_layout(
                     0,
                     StructuralAccess::SharedBorrow,
-                    48,
-                    Some(48),
+                    WINDOWS_MESSAGE,
+                    Some(WINDOWS_MESSAGE),
                     &mut layouts,
                 )?;
             }
@@ -257,8 +226,8 @@ impl WindowsGuiImport {
                 require_layout(
                     0,
                     StructuralAccess::MutableBorrow,
-                    16,
-                    Some(16),
+                    WINDOWS_RECT,
+                    Some(WINDOWS_RECT),
                     &mut layouts,
                 )?;
             }
@@ -288,8 +257,8 @@ impl WindowsGuiImport {
                 require_layout(
                     0,
                     StructuralAccess::MutableBorrow,
-                    16,
-                    Some(16),
+                    WINDOWS_RECT,
+                    Some(WINDOWS_RECT),
                     &mut layouts,
                 )?;
             }
@@ -303,9 +272,15 @@ impl WindowsGuiImport {
                 {
                     return Err(mismatch());
                 }
-                // `pixels` is a borrowed fixed array of 32bpp pixels; `info` is at least 40 bytes.
+                // `pixels` is a borrowed fixed array of 32bpp pixels; `info` is at least BITMAP_HEADER bytes.
                 require_layout(0, StructuralAccess::SharedBorrow, 4, None, &mut layouts)?;
-                require_layout(1, StructuralAccess::SharedBorrow, 40, None, &mut layouts)?;
+                require_layout(
+                    1,
+                    StructuralAccess::SharedBorrow,
+                    BITMAP_HEADER,
+                    None,
+                    &mut layouts,
+                )?;
             }
         }
 
@@ -561,12 +536,12 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         &storage_buffers[msg_slot..=msg_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
-                        48,
+                        WINDOWS_MESSAGE,
                         StorageTransfer::ReplacePrefix,
                     )?;
-                    let mut raw: [u8; 48] = msg_buf
+                    let mut raw: [u8; WINDOWS_MESSAGE] = msg_buf
                         .bytes
-                        .get(..48)
+                        .get(..WINDOWS_MESSAGE)
                         .and_then(|s| s.try_into().ok())
                         .ok_or_else(invalid)?;
                     let present = windows_gui::peek_message_a(
@@ -577,8 +552,8 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         scalar_u32(args, 3)?,
                     )
                     .map_err(map_err)?;
-                    msg_buf.bytes[..48].copy_from_slice(&raw);
-                    msg_buf.stage(&mut storage_buffers[msg_slot..=msg_slot], 48)?;
+                    msg_buf.bytes[..WINDOWS_MESSAGE].copy_from_slice(&raw);
+                    msg_buf.stage(&mut storage_buffers[msg_slot..=msg_slot], WINDOWS_MESSAGE)?;
                     result_i32(present)
                 }
                 WindowsGuiOp::TranslateMessage => {
@@ -588,12 +563,12 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         &storage_buffers[msg_slot..=msg_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
-                        48,
+                        WINDOWS_MESSAGE,
                         StorageTransfer::Observe,
                     )?;
-                    let raw: [u8; 48] = msg_buf
+                    let raw: [u8; WINDOWS_MESSAGE] = msg_buf
                         .bytes
-                        .get(..48)
+                        .get(..WINDOWS_MESSAGE)
                         .and_then(|s| s.try_into().ok())
                         .ok_or_else(invalid)?;
                     result_i32(windows_gui::translate_message(&raw))
@@ -605,12 +580,12 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         &storage_buffers[msg_slot..=msg_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
-                        48,
+                        WINDOWS_MESSAGE,
                         StorageTransfer::Observe,
                     )?;
-                    let raw: [u8; 48] = msg_buf
+                    let raw: [u8; WINDOWS_MESSAGE] = msg_buf
                         .bytes
-                        .get(..48)
+                        .get(..WINDOWS_MESSAGE)
                         .and_then(|s| s.try_into().ok())
                         .ok_or_else(invalid)?;
                     result_i64(windows_gui::dispatch_message_a(&raw))
@@ -625,12 +600,12 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         &storage_buffers[rect_slot..=rect_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
-                        16,
+                        WINDOWS_RECT,
                         StorageTransfer::ReplacePrefix,
                     )?;
-                    let mut raw: [u8; 16] = rect_buf
+                    let mut raw: [u8; WINDOWS_RECT] = rect_buf
                         .bytes
-                        .get(..16)
+                        .get(..WINDOWS_RECT)
                         .and_then(|s| s.try_into().ok())
                         .ok_or_else(invalid)?;
                     let ok = windows_gui::adjust_window_rect_ex(
@@ -639,8 +614,8 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         scalar_i32(args, 1)?,
                         scalar_u32(args, 2)?,
                     );
-                    rect_buf.bytes[..16].copy_from_slice(&raw);
-                    rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], 16)?;
+                    rect_buf.bytes[..WINDOWS_RECT].copy_from_slice(&raw);
+                    rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], WINDOWS_RECT)?;
                     result_i32(ok)
                 }
                 WindowsGuiOp::GetDC => {
@@ -657,18 +632,18 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         &storage_buffers[rect_slot..=rect_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
-                        16,
+                        WINDOWS_RECT,
                         StorageTransfer::ReplacePrefix,
                     )?;
-                    let mut raw: [u8; 16] = rect_buf
+                    let mut raw: [u8; WINDOWS_RECT] = rect_buf
                         .bytes
-                        .get(..16)
+                        .get(..WINDOWS_RECT)
                         .and_then(|s| s.try_into().ok())
                         .ok_or_else(invalid)?;
                     let ok = windows_gui::get_client_rect(scalar_u64(args, 0)?, &mut raw)
                         .map_err(map_err)?;
-                    rect_buf.bytes[..16].copy_from_slice(&raw);
-                    rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], 16)?;
+                    rect_buf.bytes[..WINDOWS_RECT].copy_from_slice(&raw);
+                    rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], WINDOWS_RECT)?;
                     result_i32(ok)
                 }
                 WindowsGuiOp::StretchDIBits => {
@@ -739,7 +714,7 @@ mod tests {
     #[test]
     fn selects_exact_user32_and_gdi32_exports_and_rejects_unrelated_locators() {
         assert_eq!(
-            WindowsGuiOp::select(&pe_locator(
+            select(&pe_locator(
                 b"user32.dll",
                 b"CreateWindowExA",
                 TargetProfile::WindowsX64
@@ -747,7 +722,7 @@ mod tests {
             Some(WindowsGuiOp::CreateWindowExA)
         );
         assert_eq!(
-            WindowsGuiOp::select(&pe_locator(
+            select(&pe_locator(
                 b"gdi32.dll",
                 b"StretchDIBits",
                 TargetProfile::WindowsArm64
@@ -755,7 +730,7 @@ mod tests {
             Some(WindowsGuiOp::StretchDIBits)
         );
         assert_eq!(
-            WindowsGuiOp::select(&pe_locator(
+            select(&pe_locator(
                 b"kernel32.dll",
                 b"Sleep",
                 TargetProfile::WindowsX64
@@ -763,7 +738,7 @@ mod tests {
             None
         );
         assert_eq!(
-            WindowsGuiOp::select(&pe_locator(
+            select(&pe_locator(
                 b"user32.dll",
                 b"MessageBoxA",
                 TargetProfile::WindowsX64

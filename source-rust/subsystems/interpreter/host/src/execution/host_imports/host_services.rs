@@ -47,9 +47,12 @@ pub(super) fn admit_services(
     let mut found = false;
     for service in declaration.reach_beyond_owning_supply() {
         let matches = match expected {
-            Some(CoreVocabulary::ProcessArgumentsService) => {
-                core_role(module, service, BundledFile::CoreProcessAuthority) == expected
-            }
+            Some(
+                CoreVocabulary::ProcessArgumentsService
+                | CoreVocabulary::StandardInputService
+                | CoreVocabulary::StandardOutputService
+                | CoreVocabulary::StandardErrorService,
+            ) => core_role(module, service, BundledFile::CoreProcessAuthority) == expected,
             Some(CoreVocabulary::FilesystemService(kind)) => {
                 module.core_filesystem_service(service) == Ok(kind)
             }
