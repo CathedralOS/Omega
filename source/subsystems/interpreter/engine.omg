@@ -1057,7 +1057,7 @@ machine next_zero_step(
                                 },
                                 child == 0 && frame.materialize_input && vm.field_zeros[index].tag == |vals|::VAL_UNIT -> ZeroStep::Invalid,
                                 child == 0 && (payload || frame.materialize_input) && vm.field_zeros[index].tag != |vals|::VAL_UNIT -> {
-                                    let scalar_path: |st|::PathKey = |st|::path_append(frame.path, |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64);
+                                    let scalar_path: |st|::PathKey = scalar_field_path(frame.path, payload, vm.field_identities[index] as u64);
                                     let zero: |vals|::ScalarVal = vm.field_zeros[index];
                                     match (frame.path.len as u64) < |st|::MAX_PATH_DEPTH && |st|::cell_set(vm, root, scalar_path, zero) {
                                         true -> ZeroStep::Advance,
@@ -1985,6 +1985,18 @@ machine same_scalar_type(
     left.tag != |vals|::VAL_UNIT && left.tag == right.tag && left.sign == right.sign && left.width_bits == right.width_bits
 }
 
+machine scalar_field_path(
+    parent: |st|::PathKey,
+    payload: bool,
+    identity: u64
+) -> |st|::PathKey {
+    let tag: u8 = match payload {
+        true -> |st|::SEG_KIND_CASE_FIELD,
+        false -> |st|::SEG_KIND_FIELD
+    };
+    |st|::path_append(parent, tag, identity)
+}
+
 // Scalar reads and case copies carry canonical paths. Their fields are
 // declaration IDs, whereas operand paths already contain storage identities.
 // A case prefixes structural payloads. Scalar payloads live on the parent.
@@ -2038,7 +2050,7 @@ machine eval_canonical_path(
                     true ->
                         PathRead {
                             status: |codec|::CODEC_OK,
-                            path: |st|::path_append(path, |st|::SEG_KIND_FIELD, vm.field_identities[field] as u64),
+                            path: scalar_field_path(path, selected != 0, vm.field_identities[field] as u64),
                             type_id: owner
                         },
                     false -> invalid
@@ -2452,7 +2464,10 @@ machine exec_record_fields_loop(
                         true -> |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_CASE, case_id),
                         false -> |st|::empty_path()
                     };
-                    let fpath: |st|::PathKey = |st|::path_append(base, |st|::SEG_KIND_FIELD, ident);
+                    let fpath: |st|::PathKey = match ftag.value == 1 {
+                        true -> scalar_field_path(base, payload, ident),
+                        false -> |st|::path_append(base, |st|::SEG_KIND_FIELD, ident)
+                    };
                     let next_common: u64 = common_fields -| 1;
                     let field_tag: u8 = match ident == 4294967296u64 {
                         true -> 0,
@@ -2545,7 +2560,7 @@ machine exec_scalar_case_fields_loop(
                 false -> {
                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
                     let ident: u64 = resolve_case_field_identity(vm, owner_type, case_id, fid.value);
-                    let fpath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, ident);
+                    let fpath: |st|::PathKey = scalar_field_path(|st|::empty_path(), true, ident);
                     match ident != 4294967296u64 && got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
                         true -> exec_scalar_case_fields_loop(reader, semantic, vm, root_id, owner_type, case_id, remaining - 1u64),
                         false -> false
@@ -5358,12 +5373,30 @@ machine exec_struct_field_store(
     transition vid.status == |codec|::CODEC_OK && pl.found && got.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> yield_op(RunEvent::Malformed { code: 84u8 }),
         true -> {
-            let p1: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
-            let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
-            let full_p: |st|::PathKey = |st|::path_append(p1, |st|::SEG_KIND_FIELD, ident);
-            match |st|::cell_set(vm, pl.binding.root_id, full_p, got.val) {
-                true -> cont_op(),
-                false -> yield_op(RunEvent::Malformed { code: 85u8 })
+            // A final Case selects the scalar namespace on its parent.
+            // Earlier cases still select structural children in the path.
+            let selected: u64 = |st|::parent_case_id(pr.path);
+            mutable prefix: |st|::PathKey = pr.path;
+            match selected != 0 {
+                true -> {
+                    prefix.len = prefix.len -| 1;
+                },
+                false -> {}
+            };
+            let parent: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, prefix, 0);
+            let owner: u64 = unwrap_ref_type_loop(stypes, pr.type_id, 8);
+            let identity: u64 = resolve_case_field_identity(vm, owner, selected, fid.value);
+            transition {
+                (pl.binding.path.len as u64) + (prefix.len as u64) >= |st|::MAX_PATH_DEPTH -> yield_op(RunEvent::Malformed { code: 85 }),
+                selected != 0 && |st|::case_get(vm, pl.binding.root_id, parent).case_id != selected -> yield_op(RunEvent::Malformed { code: 85 }),
+                identity == 4294967296u64 -> yield_op(RunEvent::Malformed { code: 85 }),
+                _ -> {
+                    let path: |st|::PathKey = scalar_field_path(parent, selected != 0, identity);
+                    match |st|::cell_set(vm, pl.binding.root_id, path, got.val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 85 })
+                    }
+                }
             }
         }
     }
@@ -6662,7 +6695,7 @@ machine eval_case_field_payloads_loop(
                 false -> false,
                 true -> {
                     let ident: u64 = resolve_case_field_identity(vm, owner_type, active_case, fid.value);
-                    let fpath: |st|::PathKey = |st|::path_append(base_path, |st|::SEG_KIND_FIELD, ident);
+                    let fpath: |st|::PathKey = scalar_field_path(base_path, true, ident);
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, root_id, fpath);
                     transition cell.found && ident != 4294967296u64 && (base_path.len as u64) < |st|::MAX_PATH_DEPTH {
                         false -> false,

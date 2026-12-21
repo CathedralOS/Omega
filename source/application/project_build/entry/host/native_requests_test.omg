@@ -170,7 +170,7 @@ machine store(
     value: |values|::ScalarVal
 )
     crashes? Trap {
-    check(|storage|::cell_set(vm, 5, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2), value));
+    check(|storage|::cell_set(vm, 5, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE_FIELD, 2), value));
 }
 
 public machine test_native_syscall_matches_the_active_case_and_retains_zero_once(
@@ -188,6 +188,9 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
     // A field under the structural payload path cannot supply a number.
     let payload: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE, 47);
     check(|storage|::cell_set(@mutable buffers.vm, 5, |storage|::path_append(payload, |storage|::SEG_KIND_FIELD, 2), |values|::u64_val(73)));
+    check(!commit(@mutable f, @buffers.vm));
+    let common: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2);
+    check(|storage|::cell_set(@mutable buffers.vm, 5, common, |values|::u64_val(73)));
     check(!commit(@mutable f, @buffers.vm));
     store(@mutable buffers.vm, |values|::bool_val(false));
     check(!commit(@mutable f, @buffers.vm));

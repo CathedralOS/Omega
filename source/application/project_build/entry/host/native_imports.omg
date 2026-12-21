@@ -141,8 +141,7 @@ machine ordinal(
 ) -> u64 {
     transition |catalog|::find_case_field(semantic, identities, payload.selected, "ordinal") {
         |catalog|::NamedField::Found { value } -> {
-            // The ordinal is a scalar on the selected import itself.
-            let member: |storage|::PathKey = |storage|::path_append(payload.owner, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+            let member: |storage|::PathKey = |storage|::path_append(payload.owner, |storage|::SEG_KIND_CASE_FIELD, value.header.identity as u64);
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, payload.root, member);
             transition {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier || !cell.found || !unsigned(cell.val, 16) -> 0,
