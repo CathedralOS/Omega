@@ -168,6 +168,7 @@ machine check_preconditions(
                         facts,
                         workspace,
                         machine_idx,
+                        block_idx,
                         block,
                         pair.carrier,
                         pair.relation,
@@ -375,6 +376,7 @@ machine check_preconditions(
                                 facts,
                                 workspace,
                                 machine_idx,
+                                block_idx,
                                 block,
                                 pair.carrier,
                                 pair.relation,
@@ -460,11 +462,32 @@ machine check_preconditions(
 
     // An immutable binding equals itself. For independent values the
     // relation must hold for every pair in the two checked intervals.
+    // On unsigned carriers an exact sum is at least each of its operands.
+    machine exact_sum_contains(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        carrier: u32,
+        sum_id: u64,
+        local: u32
+    ) -> bool {
+        transition local == |lpir|::LOCAL_NONE || sum_id == 0 || sum_id > program.insts.length || sum_id > verdict.exact_arithmetic_proved.length {
+            true -> false,
+            false -> {
+                let sum: |lpir|::LoweredInst = program.insts[sum_id - 1];
+                verdict.exact_arithmetic_proved[sum_id - 1] && sum.op == |lpir|::OP_ADD && sum.imm_u64 == 0 && sum.type_id == carrier && (local == |branch_bounds|::stable_local(
+                    program,
+                    sum.arg_a
+                ) || local == |branch_bounds|::stable_local(program, sum.arg_b))
+            }
+        }
+    }
+
     machine comparison_holds(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         caller_machine_idx: u32,
+        block_idx: u32,
         block: u64,
         carrier: u32,
         relation: |lpir|::ParameterRelation,
@@ -659,6 +682,10 @@ machine check_preconditions(
                 true,
             same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
             sum_le_right || sub_le_right -> true,
+            relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, verdict, carrier, b_init, left_local) ->
+                true,
+            !eff_left_length && !(relation in |lpir|::ParameterRelation::Equal) && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].type_id == carrier && |index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, a_init as u32) ->
+                true,
             eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
                 !(relation in |lpir|::ParameterRelation::Less),
             inherited_comparison(program, caller_machine_idx, carrier, relation, left_local, eff_left_length, right_local, eff_right_length) -> true,
