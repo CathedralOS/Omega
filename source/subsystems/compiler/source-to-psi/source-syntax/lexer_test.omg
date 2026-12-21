@@ -1,5 +1,6 @@
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use pipeline/00_ingest/00_source-files-to-tokens/compact_prefixes.omg as prefixes;
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/keywords.omg;
@@ -161,9 +162,52 @@ public machine test_every_keyword_and_punctuation_spelling()
                 let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(spelling, stream);
                 check(result.status == |lexer|::OK && stream.finished && stream.token_len == 1u64);
                 check(stream.kinds[0] == code && stream.starts[0] == 0u32 && stream.starts[1] as u64 == spelling.length);
+                verify_prefix(spelling, code);
                 verify(stream, code + 1u8)
             },
             false -> {}
+        }
+    }
+
+    // A short input takes the scalar tail even on NEON hosts. Check the
+    // window lookup directly against the same canonical spellings.
+    machine verify_prefix(
+        spelling: @[u8],
+        code: u8
+    )
+        crashes? Trap {
+        transition spelling.length >= 2 {
+            true -> {
+                let pair: u64 = (spelling[0] as u64) | ((spelling[1] as u64) <<% 8);
+                let kind: u8 = |prefixes|::PAIR_KIND[pair & 4095];
+                transition code < |tokens_ir|::PUNCT_BASE {
+                    true -> {
+                        check(kind == |prefixes|::CHECK_KEYWORD);
+                        match spelling.length <= 8 {
+                            true -> {
+                                let word: u64 = pack(spelling, 0, 0);
+                                check(|prefixes|::short_identifier_kind(word, spelling.length) == code);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> check(kind == |tokens_ir|::TAG_INVALID)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine pack(
+        spelling: @[u8],
+        index: u64,
+        word: u64
+    ) -> u64
+        requires index <= spelling.length, spelling.length <= 8
+        terminates by spelling.length - index {
+        transition index < spelling.length {
+            true -> pack(spelling, index + 1, word | ((spelling[index] as u64) <<% (index * 8))),
+            false -> word
         }
     }
 }
