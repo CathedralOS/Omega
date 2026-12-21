@@ -20,10 +20,12 @@ pub fn atomic_once_outcome_cases(
         AtomicCompareExchangeObservationAxis::NonObserving => crate::StructuralMultiplicity::Affine,
     };
     // The event establishes a plain outcome. It cannot prove a receiving
-    // declaration's additional invariant or acquire a cleanup obligation.
+    // declaration's additional invariant, acquire a cleanup obligation, or
+    // forge erased lifetime custody.
     if declaration.multiplicity != multiplicity
         || !declaration.requires.is_empty()
         || declaration.nominal_cleanup.is_some()
+        || declaration.has_erased_lifetimes
         || !custody.is_canonical()
         || declaration.quotient_carrier.is_some()
         || declaration.owns_linear_claim
@@ -35,6 +37,9 @@ pub fn atomic_once_outcome_cases(
         return None;
     };
     let cases: &[StructuralCaseDeclaration; 3] = cases.as_slice().try_into().ok()?;
+    if cases[0].id == cases[1].id || cases[0].id == cases[2].id || cases[1].id == cases[2].id {
+        return None;
+    }
     for (case, schema) in cases.iter().zip(custody.outcome_identity.cases()) {
         match schema.payload {
             None if case.fields.is_empty() => {}
@@ -125,6 +130,15 @@ mod tests {
         assert!(!valid(&declaration));
         declaration.multiplicity = StructuralMultiplicity::Unrestricted;
         declaration.requires.push(Proposition::Falsehood);
+        assert!(!valid(&declaration));
+        declaration.requires.clear();
+        declaration.has_erased_lifetimes = true;
+        assert!(!valid(&declaration));
+        declaration.has_erased_lifetimes = false;
+        assert!(valid(&declaration));
+        if let StructuralTypeShape::Sum { cases } = &mut declaration.shape {
+            cases[2].id = cases[0].id;
+        }
         assert!(!valid(&declaration));
     }
 }
