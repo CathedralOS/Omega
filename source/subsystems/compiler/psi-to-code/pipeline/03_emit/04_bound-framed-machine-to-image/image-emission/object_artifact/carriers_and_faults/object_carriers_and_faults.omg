@@ -441,19 +441,13 @@ public machine select_hosted_cohort_entry(
                     match !is_free_unit_entry {
                         true -> CohortSelectionResult { status: COHORT_ERR_NOT_FREE_UNIT_ENTRY, updated_state: state },
                         false -> {
-                            let should_record_primary: bool8 = !state.has_cohort_primary_entry && state.current_entry != requested_entry;
-                            let next_has_primary: bool8 = state.has_cohort_primary_entry || should_record_primary;
-                            let next_primary: u64 = match should_record_primary {
-                                true -> state.current_entry,
-                                false -> state.cohort_primary_entry
-                            };
                             CohortSelectionResult {
                                 status: COHORT_OK,
                                 updated_state: CohortSelectionState {
                                     has_physical_entry: state.has_physical_entry,
                                     has_hosted_entry: state.has_hosted_entry,
-                                    has_cohort_primary_entry: next_has_primary,
-                                    cohort_primary_entry: next_primary,
+                                    has_cohort_primary_entry: true,
+                                    cohort_primary_entry: compiled_root_entry(state),
                                     current_entry: requested_entry
                                 }
                             }
