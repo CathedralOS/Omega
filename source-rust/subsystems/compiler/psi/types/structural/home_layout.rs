@@ -63,7 +63,14 @@ pub fn sum_zero_sentinel_info<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     declaration: &StructuralTypeDeclaration,
 ) -> Option<ZeroSentinelSumInfo> {
-    sum_zero_sentinel_info_by(&|id| types.clone().find(|decl| decl.id == id), declaration)
+    sum_zero_sentinel_info_by(
+        &|id| {
+            let mut matches = types.clone().filter(|decl| decl.id == id);
+            let found = matches.next()?;
+            matches.next().is_none().then_some(found)
+        },
+        declaration,
+    )
 }
 
 struct WrapperSegments {
@@ -804,5 +811,55 @@ mod tests {
         );
         let types = [non_negative, opt_non_neg];
         assert!(!sum_uses_zero_sentinel(types.iter(), &types[1]));
+    }
+
+    #[test]
+    fn sum_zero_sentinel_info_rejects_duplicate_wrapper_type_ids() {
+        let nonzero_wrapper = decl(
+            2,
+            StructuralTypeShape::Record {
+                fields: vec![field(
+                    1,
+                    StructuralFieldType::Scalar(ScalarType::Integer(u32_type())),
+                )],
+                storage: StructuralRecordStorage::Packed,
+            },
+            vec![Proposition::LessThan(
+                const_u32(0),
+                field_term(1, u32_type()),
+            )],
+        );
+        let conflicting_wrapper = decl(
+            2,
+            StructuralTypeShape::Record {
+                fields: vec![field(
+                    1,
+                    StructuralFieldType::Scalar(ScalarType::Integer(u32_type())),
+                )],
+                storage: StructuralRecordStorage::Packed,
+            },
+            vec![],
+        );
+        let option_sum = decl(
+            3,
+            StructuralTypeShape::Sum {
+                cases: vec![
+                    case(1, vec![]),
+                    case(
+                        2,
+                        vec![field(
+                            2,
+                            StructuralFieldType::Structural(nonzero_wrapper.id),
+                        )],
+                    ),
+                ],
+            },
+            vec![],
+        );
+        let unique = [nonzero_wrapper.clone(), option_sum.clone()];
+        assert!(sum_zero_sentinel_info(unique.iter(), &unique[1]).is_some());
+
+        let duplicated = [nonzero_wrapper, conflicting_wrapper, option_sum];
+        assert!(sum_zero_sentinel_info(duplicated.iter(), &duplicated[2]).is_none());
     }
 }

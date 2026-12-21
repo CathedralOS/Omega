@@ -158,7 +158,8 @@ impl ScalarIntegerRange {
     }
 
     pub fn contains(&self, value: IntegerValue) -> bool {
-        self.integer_type.admits(value)
+        !self.integer_type.is_address()
+            && self.integer_type.admits(value)
             && self
                 .integer_type
                 .compare(self.minimum, value)
@@ -202,5 +203,34 @@ mod tests {
         };
         assert!(!mismatched.ordered());
         assert!(!mismatched.contains(f32_zero));
+    }
+
+    #[test]
+    fn integer_range_contains_rejects_address_width_integers() {
+        let machine = MachineId::new(1).expect("nonzero machine id");
+        let parameter = ValueId::new(1).expect("nonzero value id");
+        let fixed_u64 =
+            IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64).expect("fixed u64");
+        let address_u64 = IntegerType::address(64).expect("address u64");
+        let zero = IntegerValue::Unsigned(0);
+        let one = IntegerValue::Unsigned(1);
+        let two = IntegerValue::Unsigned(2);
+
+        let fixed = ScalarIntegerRange {
+            machine,
+            parameter,
+            integer_type: fixed_u64,
+            minimum: zero,
+            maximum: two,
+        };
+        assert!(fixed.ordered());
+        assert!(fixed.contains(one));
+
+        let address = ScalarIntegerRange {
+            integer_type: address_u64,
+            ..fixed
+        };
+        assert!(!address.ordered());
+        assert!(!address.contains(one));
     }
 }
