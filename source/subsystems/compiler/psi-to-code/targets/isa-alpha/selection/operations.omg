@@ -2560,9 +2560,39 @@ machine emit_zero_words_unrolled_step(
     }
 }
 
+// Both callers have at least one whole word. R11 walks the destination,
+// R12 walks the source for a copy, and R3 holds zero for a fill. A valid
+// first store bounds R11 to Alpha memory. Even for an impossible extent,
+// the first word beyond memory must trap before the signed end can wrap.
+machine emit_word_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    words: u64,
+    copy_source: bool8
+) {
+    let span: u64 = match words <= |tape|::MEMORY_BYTES / 8u64 {
+        true -> words * 8u64,
+        false -> |tape|::MEMORY_BYTES + 8u64
+    };
+    |tape|::immediate(t, out, 5u8, span);
+    |tape|::pair(t, out, |tape|::ADD, 5u8, 11u8);
+    let loop_head: u64 = t.length;
+    match copy_source {
+        true -> {
+            |tape|::pair(t, out, |tape|::LOAD, 3u8, 12u8);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+        },
+        false -> {}
+    };
+    |tape|::pair(t, out, |tape|::STORE, 11u8, 3u8);
+    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+    |tape|::pair(t, out, |tape|::JLT, 11u8, 5u8);
+    |tape|::word(t, out, loop_head);
+}
+
 // Mirrors `#19883` `zero_local_words`: zeroes `ceil(byte_size / 8).max(1)`
 // 8-byte words starting at `base_reg` (unrolled for <= 8 words, looped above).
-// Clobbers scratch registers `R3`, `R4`, `R5`, `R6`, `R11`.
+// Clobbers scratch registers `R3`, `R4`, `R5`, `R11`.
 public machine emit_zero_words(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -2581,20 +2611,7 @@ public machine emit_zero_words(
             |tape|::immediate(t, out, 4u8, 8u64);
             match words <= 8u64 {
                 true -> emit_zero_words_unrolled_step(t, out, 0u64, words),
-                false -> {
-                    |tape|::immediate(t, out, 5u8, words);
-                    |tape|::immediate(t, out, 6u8, 1u64);
-                    let loop_head: u64 = t.length;
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 5u8);
-                    let done_patch: u64 = |tape|::forward(t, out);
-                    |tape|::pair(t, out, |tape|::STORE, 11u8, 3u8);
-                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-                    |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, loop_head);
-                    |tape|::resolve(t, out, done_patch);
-                }
+                false -> emit_word_loop(t, out, words, false)
             };
             true
         }
@@ -2654,7 +2671,7 @@ machine emit_copy_tail_bytes_step(
 // Mirrors `#19897` `emit_copy_ptr_bytes`: copies `byte_size` bytes from
 // `src_ptr_reg` into `dst_ptr_reg` using 8-byte word transfers (unrolled for
 // <= 4 words, looped above) followed by `LOADB`/`STOREB` tail bytes.
-// Clobbers scratch registers `R3`, `R4`, `R5`, `R6`, `R11`, `R12`.
+// Clobbers scratch registers `R3`, `R4`, `R5`, `R11`, `R12`.
 public machine emit_copy_ptr_bytes(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -2665,8 +2682,20 @@ public machine emit_copy_ptr_bytes(
     match dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
+            // Save an incoming source in R11 before assigning the destination.
+            let source_reg: u8 = match src_ptr_reg == 11u8 && dst_ptr_reg != 11u8 {
+                true -> {
+                    let saved: u8 = match dst_ptr_reg == 3u8 {
+                        true -> 4u8,
+                        false -> 3u8
+                    };
+                    |tape|::pair(t, out, |tape|::MOV, saved, src_ptr_reg);
+                    saved
+                },
+                false -> src_ptr_reg
+            };
             |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
-            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, source_reg);
             let full_words: u64 = byte_size / 8u64;
             let tail_bytes: u64 = byte_size % 8u64;
             match full_words > 0u64 {
@@ -2683,22 +2712,7 @@ public machine emit_copy_ptr_bytes(
                                 false -> {}
                             };
                         },
-                        false -> {
-                            |tape|::immediate(t, out, 5u8, full_words);
-                            |tape|::immediate(t, out, 6u8, 1u64);
-                            let loop_head: u64 = t.length;
-                            |tape|::byte(t, out, |tape|::JZ);
-                            |tape|::byte(t, out, 5u8);
-                            let done_patch: u64 = |tape|::forward(t, out);
-                            |tape|::pair(t, out, |tape|::LOAD, 3u8, 12u8);
-                            |tape|::pair(t, out, |tape|::STORE, 11u8, 3u8);
-                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
-                            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
-                            |tape|::pair(t, out, |tape|::SUB, 5u8, 6u8);
-                            |tape|::byte(t, out, |tape|::JMP);
-                            |tape|::word(t, out, loop_head);
-                            |tape|::resolve(t, out, done_patch);
-                        }
+                        false -> emit_word_loop(t, out, full_words, true)
                     };
                 },
                 false -> {}

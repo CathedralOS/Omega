@@ -3010,13 +3010,20 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
     // 1. `emit_zero_words` unrolled (16 bytes = 2 words) and looped (80 bytes = 10 words),
     //    preserving the trailing sentinel byte right past the zeroed span.
     check_zero_words(@mutable code[..], 16u64, 16u64);
+    check_zero_words(@mutable code[..], 64u64, 64u64);
+    check_zero_words(@mutable code[..], 65u64, 72u64);
     check_zero_words(@mutable code[..], 80u64, 80u64);
     check_zero_words(@mutable code[..], 0u64, 8u64);
 
-    // 2. `emit_copy_ptr_bytes`: tail-only (3B), unrolled+tail (19B), looped+tail (43B).
-    check_copy_bytes(@mutable code[..], 3u64);
-    check_copy_bytes(@mutable code[..], 19u64);
-    check_copy_bytes(@mutable code[..], 43u64);
+    // Cross the unroll threshold with and without a tail. Also pass the
+    // source in the destination cursor register, including a register swap.
+    check_copy_bytes(@mutable code[..], 3u64, 16u8, 17u8);
+    check_copy_bytes(@mutable code[..], 19u64, 16u8, 17u8);
+    check_copy_bytes(@mutable code[..], 32u64, 16u8, 17u8);
+    check_copy_bytes(@mutable code[..], 40u64, 16u8, 17u8);
+    check_copy_bytes(@mutable code[..], 43u64, 16u8, 17u8);
+    check_copy_bytes(@mutable code[..], 43u64, 12u8, 11u8);
+    check_copy_bytes(@mutable code[..], 43u64, 3u8, 11u8);
 
     // 3. `emit_store_encoded_scalar` + `emit_load_encoded_scalar` round-trips across
     //    u8, i8, u16, i16 (-25 -> 0xE7 0xFF), u32, i32, u64 (high bit set), and i64 min.
@@ -3118,14 +3125,18 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
 
     machine check_copy_bytes(
         code_buf: @mutable [u8],
-        byte_size: u64
+        byte_size: u64,
+        dst: u8,
+        src: u8
     )
         crashes? Trap {
         mutable t: |tape|::Tape;
         emit_fill_nonzero(@mutable t, code_buf, 0u64, byte_size, 0u64);
         |tape|::immediate(@mutable t, code_buf, 16u8, 64u64);
         |tape|::immediate(@mutable t, code_buf, 17u8, 0u64);
-        require_true(|operations|::emit_copy_ptr_bytes(@mutable t, code_buf, 16u8, 17u8, byte_size));
+        |tape|::pair(@mutable t, code_buf, |tape|::MOV, dst, 16u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::MOV, src, 17u8);
+        require_true(|operations|::emit_copy_ptr_bytes(@mutable t, code_buf, dst, src, byte_size));
         |tape|::immediate(@mutable t, code_buf, 18u8, byte_size);
         |tape|::immediate(@mutable t, code_buf, 19u8, byte_size);
         require_true(|operations|::emit_byte_sequence_equal(@mutable t, code_buf, 17u8, 18u8, 16u8, 19u8, 0u8));
@@ -3137,7 +3148,9 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
         emit_fill_nonzero(@mutable t, code_buf, 0u64, byte_size, 0u64);
         |tape|::immediate(@mutable t, code_buf, 16u8, 64u64);
         |tape|::immediate(@mutable t, code_buf, 17u8, 0u64);
-        require_true(|operations|::emit_copy_ptr_bytes(@mutable t, code_buf, 16u8, 17u8, byte_size));
+        |tape|::pair(@mutable t, code_buf, |tape|::MOV, dst, 16u8);
+        |tape|::pair(@mutable t, code_buf, |tape|::MOV, src, 17u8);
+        require_true(|operations|::emit_copy_ptr_bytes(@mutable t, code_buf, dst, src, byte_size));
         |tape|::immediate(@mutable t, code_buf, 18u8, byte_size);
         |tape|::immediate(@mutable t, code_buf, 19u8, byte_size);
         require_true(|operations|::emit_byte_sequence_equal(@mutable t, code_buf, 17u8, 18u8, 16u8, 19u8, 0u8));

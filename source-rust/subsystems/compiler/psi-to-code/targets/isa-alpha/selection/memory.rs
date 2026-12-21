@@ -583,18 +583,16 @@ impl Selector<'_> {
                 self.code.push(Instruction::Store(SCRATCH, RIGHT_SCRATCH));
             }
         } else {
+            // The first store traps on an invalid address. Otherwise the
+            // 128 GiB memory offset plus a rounded u32 extent fits signed JLT.
             let loop_label = self.label();
-            let done = self.label();
             self.code.extend([
-                Instruction::Imm(TEMP1, words as u64),
-                Instruction::Imm(TEMP2, 1),
+                Instruction::Imm(TEMP1, words as u64 * WORD_BYTES),
+                Instruction::Add(TEMP1, SCRATCH),
                 Instruction::Label(loop_label),
-                Instruction::JumpZero(TEMP1, done),
                 Instruction::Store(SCRATCH, RIGHT_SCRATCH),
                 Instruction::Add(SCRATCH, STRIDE),
-                Instruction::Sub(TEMP1, TEMP2),
-                Instruction::Jump(loop_label),
-                Instruction::Label(done),
+                Instruction::JumpLess(SCRATCH, TEMP1, loop_label),
             ]);
         }
         Ok(())
@@ -656,7 +654,7 @@ impl Selector<'_> {
                 }
             } else {
                 self.code
-                    .push(Instruction::Imm(TEMP3, u64::from(full_words)));
+                    .push(Instruction::Imm(TEMP3, u64::from(full_words) * WORD_BYTES));
                 self.call_helper(AlphaRuntimeHelper::CopyWords);
             }
         }
