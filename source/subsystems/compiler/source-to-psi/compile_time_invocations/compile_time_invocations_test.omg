@@ -1,5 +1,6 @@
 // Exercise demand ordering, constant evaluation and fixed-layout reflection.
 
+use {omega}/language/core/memory/layout.omg;
 use refusals.omg as ref;
 use orchestration/demand_and_frontier.omg as demand_stage;
 use orchestration/constants.omg as constants_stage;
@@ -1329,7 +1330,12 @@ public machine test_fixed_layout_field_geometry_and_offsets()
     let field: |layout_schema_pkg|::CheckedSchemaField = |layout_schema_pkg|::placeholder_schema_field();
     require_ok(field.align >= 1);
     let tagged: |layout_tagged_pkg|::ReturnedPlanEntry = |layout_tagged_pkg|::returned_at_entry(7, 16);
-    require_ok(tagged.kind == |layout_tagged_pkg|::ENTRY_AT && tagged.key == 7 && tagged.offset == 16);
+    require_ok(
+        tagged.key == 7 && match tagged.representation {
+            |layout|::FieldPlan::At { offset } -> offset == 16,
+            _ -> false
+        }
+    );
     let record: |layout_validate_pkg|::ReturnedRecordEntry = |layout_validate_pkg|::returned_record_at(9, 24);
     require_ok(record.kind == |layout_validate_pkg|::ENTRY_AT && record.key == 9 && record.offset_or_container == 24);
 }

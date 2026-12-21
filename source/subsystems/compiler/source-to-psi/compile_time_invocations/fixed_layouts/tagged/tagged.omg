@@ -1,7 +1,8 @@
 // Resolve returned tagged-sum layout keys against the invocation's target-resolved schema.
 // Non-overlap and tag uniqueness are checked after restoring semantic declaration order.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/tagged.rs` 1:1.
-
+// The bounded entry accepts the policy's core value. Larger compiler-owned
+// slices use the same field representations and key resolution.
+use {omega}/language/core/memory/layout.omg;
 use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 
@@ -9,10 +10,6 @@ public const MAX_PLAN_ENTRIES: u64 = 64u64;
 public const MAX_SCHEMA_FIELDS: u64 = 64u64;
 public const MAX_SCHEMA_CASES: u64 = 32u64;
 public const MAX_CASE_PAYLOAD_FIELDS: u64 = 128u64;
-
-public const ENTRY_CASE_TAG: u8 = 0u8;
-public const ENTRY_AT: u8 = 1u8;
-public const ENTRY_OTHER: u8 = 2u8;
 
 public const FIXED_TAGGED_ERR_NONE: u8 = 0u8;
 // Codes 1..=9 mirror `|tagged_geom|::TAGGED_ERR_*` returned by `tagged_sum_layout_validate`.
@@ -28,13 +25,7 @@ public const FIXED_TAGGED_ERR_UNKNOWN_TAG_KEY: u8 = 18u8;
 public const FIXED_TAGGED_ERR_UNKNOWN_FIELD_KEY: u8 = 19u8;
 public const FIXED_TAGGED_ERR_CAPACITY: u8 = 20u8;
 
-public data ReturnedPlanEntry [copy] {
-    key: u64;
-    kind: u8;
-    offset: u64;
-    tag_width_bits: u64;
-    tag_value: u64;
-}
+public data ReturnedPlanEntry = |layout|::FieldEntry;
 
 public data ReturnedPlanHeader [copy] {
     size: u64;
@@ -114,12 +105,9 @@ public machine returned_case_tag_entry(
     tag_width_bits: u64,
     tag_value: u64
 ) -> ReturnedPlanEntry {
-    ReturnedPlanEntry {
+    |layout|::FieldEntry {
         key: key,
-        kind: ENTRY_CASE_TAG,
-        offset: offset,
-        tag_width_bits: tag_width_bits,
-        tag_value: tag_value
+        representation: |layout|::FieldPlan::CaseTag { offset: offset, width: tag_width_bits, value: tag_value }
     }
 }
 
@@ -127,24 +115,9 @@ public machine returned_at_entry(
     key: u64,
     offset: u64
 ) -> ReturnedPlanEntry {
-    ReturnedPlanEntry {
+    |layout|::FieldEntry {
         key: key,
-        kind: ENTRY_AT,
-        offset: offset,
-        tag_width_bits: 0u64,
-        tag_value: 0u64
-    }
-}
-
-public machine returned_other_entry(
-    key: u64
-) -> ReturnedPlanEntry {
-    ReturnedPlanEntry {
-        key: key,
-        kind: ENTRY_OTHER,
-        offset: 0u64,
-        tag_width_bits: 0u64,
-        tag_value: 0u64
+        representation: |layout|::FieldPlan::At { offset: offset }
     }
 }
 
@@ -218,10 +191,9 @@ machine collect_entries_loop(
                 tag_bytes: tag_bytes
             },
         false -> {
-            let entry: ReturnedPlanEntry = entries[idx];
-            match entry.kind {
-                0u8 -> {
-                    let bits: u64 = entry.tag_width_bits;
+            let key: u64 = entries[idx].key;
+            match entries[idx].representation {
+                |layout|::FieldPlan::CaseTag { offset as loc_offset, width as bits, value } -> {
                     match bits < 8u64 || bits > 64u64 || (bits % 8u64) != 0u64 {
                         true ->
                             CollectState {
@@ -233,7 +205,6 @@ machine collect_entries_loop(
                                 tag_bytes: tag_bytes
                             },
                         false -> {
-                            let loc_offset: u64 = entry.offset;
                             let loc_bytes: u64 = bits / 8u64;
                             match has_tag_location && (tag_offset != loc_offset || tag_bytes != loc_bytes) {
                                 true ->
@@ -257,7 +228,7 @@ machine collect_entries_loop(
                                                 tag_bytes: tag_bytes
                                             },
                                         true -> {
-                                            tags[tag_count] = KeyValuePair { key: entry.key, value: entry.tag_value };
+                                            tags[tag_count] = KeyValuePair { key: key, value: value };
                                             collect_entries_loop(
                                                 entries,
                                                 entry_count,
@@ -276,7 +247,7 @@ machine collect_entries_loop(
                         }
                     }
                 },
-                1u8 ->
+                |layout|::FieldPlan::At { offset } ->
                     match offset_count < offsets.length {
                         false ->
                             CollectState {
@@ -288,7 +259,7 @@ machine collect_entries_loop(
                                 tag_bytes: tag_bytes
                             },
                         true -> {
-                            offsets[offset_count] = KeyValuePair { key: entry.key, value: entry.offset };
+                            offsets[offset_count] = KeyValuePair { key: key, value: offset };
                             collect_entries_loop(
                                 entries,
                                 entry_count,
@@ -1112,46 +1083,47 @@ public machine resolve_tagged_sum_layout_slice(
 }
 
 public machine resolve_tagged_sum_layout(
-    plan: ReturnedPlanHeader,
-    entries: @[ReturnedPlanEntry],
+    plan: @|layout|::LayoutPlan,
     common_fields: @[SchemaFieldSpec],
     cases: @[SchemaCaseSpec],
     case_payload_fields: @[SchemaFieldSpec],
     out_common: @mutable [|tagged_geom|::FieldRegion],
     out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
     out_payloads: @mutable [|tagged_geom|::FieldRegion]
-) -> TaggedSumOutcome
-    requires plan.entry_count <= entries.length
-        && plan.entry_count <= MAX_PLAN_ENTRIES
-        && common_fields.length <= MAX_SCHEMA_FIELDS
-        && cases.length <= MAX_SCHEMA_CASES
-        && common_fields.length <= out_common.length
-        && cases.length <= out_cases.length
-        && out_payloads.length <= MAX_CASE_PAYLOAD_FIELDS {
-    mutable tags: [KeyValuePair; 64];
-    mutable offsets: [KeyValuePair; 64];
+) -> TaggedSumOutcome {
+    mutable tags: [KeyValuePair; MAX_PLAN_ENTRIES];
+    mutable offsets: [KeyValuePair; MAX_PLAN_ENTRIES];
     mutable used_tags: [bool; 64];
     mutable used_offsets: [bool; 64];
-    mutable field_order: [u64; 64];
-    mutable case_order: [u64; 32];
-    mutable live_scratch: [|tagged_geom|::ByteRange; 128];
-    mutable tag_scratch: [u64; 32];
-    resolve_tagged_sum_layout_slice(
-        plan,
-        entries,
-        common_fields,
-        cases,
-        case_payload_fields,
-        @mutable tags[..],
-        @mutable offsets[..],
-        @mutable used_tags[..],
-        @mutable used_offsets[..],
-        @mutable field_order[..],
-        @mutable case_order[..],
-        @mutable live_scratch[..],
-        @mutable tag_scratch[..],
-        out_common,
-        out_cases,
-        out_payloads
-    )
+    mutable field_order: [u64; MAX_SCHEMA_FIELDS];
+    mutable case_order: [u64; MAX_SCHEMA_CASES];
+    mutable live_scratch: [|tagged_geom|::ByteRange; MAX_CASE_PAYLOAD_FIELDS];
+    mutable tag_scratch: [u64; MAX_SCHEMA_CASES];
+    transition {
+        plan.entry_count > plan.entries.length -> fail_outcome(FIXED_TAGGED_ERR_CAPACITY, 0),
+        plan.size_is_dynamic || !|geom|::is_aligned_pow2(plan.size_fixed, plan.align) -> fail_outcome(|tagged_geom|::TAGGED_ERR_INVALID_EXTENT, 0),
+        _ ->
+            resolve_tagged_sum_layout_slice(
+                ReturnedPlanHeader {
+                    size: plan.size_fixed,
+                    align: plan.align,
+                    entry_count: plan.entry_count
+                },
+                @plan.entries[..],
+                common_fields,
+                cases,
+                case_payload_fields,
+                @mutable tags[..],
+                @mutable offsets[..],
+                @mutable used_tags[..],
+                @mutable used_offsets[..],
+                @mutable field_order[..],
+                @mutable case_order[..],
+                @mutable live_scratch[..],
+                @mutable tag_scratch[..],
+                out_common,
+                out_cases,
+                out_payloads
+            )
+    }
 }
