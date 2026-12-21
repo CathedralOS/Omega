@@ -7,23 +7,20 @@
 
 use views/origin_backings.omg;
 
-public const CAPTURE_MAX_QUALIFICATIONS: u64 = 8u64;
-public const CAPTURE_MAX_DOMAINS: u64 = 8u64;
-public const CAPTURE_MAX_PATH_SEGMENTS: u64 = 4u64;
-public const CAPTURE_MAX_FRONTIER_ENTRIES: u64 = 8u64;
-public const CAPTURE_MAX_CLAIMS: u64 = 8u64;
 public const CAPTURE_U64_MAX: u64 = 18446744073709551615u64;
 
 public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
 public const MULTIPLICITY_AFFINE: u8 = 1u8;
 public const MULTIPLICITY_LINEAR: u8 = 2u8;
 
-public const PATH_SEGMENT_FIELD: u8 = 0u8;
-public const PATH_SEGMENT_FIXED_INDEX: u8 = 1u8;
-public const PATH_SEGMENT_CASE: u8 = 2u8;
-public const PATH_SEGMENT_REFERENT: u8 = 3u8;
-public const PATH_SEGMENT_REPRESENTATION_VIEW: u8 = 4u8;
-public const PATH_SEGMENT_FIXED_RANGE: u8 = 5u8;
+public const PATH_SEGMENT_ALL_ELEMENTS: u8 = 0u8;
+public const PATH_SEGMENT_CASE: u8 = 1u8;
+public const PATH_SEGMENT_FIELD: u8 = 2u8;
+public const PATH_SEGMENT_FIXED_INDEX: u8 = 3u8;
+public const PATH_SEGMENT_FIXED_RANGE: u8 = 4u8;
+public const PATH_SEGMENT_RUNTIME_INDEX: u8 = 5u8;
+public const PATH_SEGMENT_REPRESENTATION_VIEW: u8 = 6u8;
+public const PATH_SEGMENT_REFERENT: u8 = 7u8;
 
 public const PLACE_KIND_PARAMETER: u8 = 0u8;
 public const PLACE_KIND_OPERATION_RESULT: u8 = 1u8;
@@ -43,55 +40,49 @@ public const CMP_GREATER: u8 = 2u8;
 public data PathSegmentEntry [copy] {
     kind: u8;
     value: u64;
-    range_end: u64;
+    detail: u64;
+}
+
+public data PathSpan [copy] {
+    start: u64;
+    end: u64;
 }
 
 public data PathQualificationRow [copy] {
     domain_id: u64;
-    segment_count: u64;
-    segment_0: u64;
-    segment_1: u64;
-    segment_2: u64;
-    segment_3: u64;
-    first_is_referent: bool8;
+    path: PathSpan;
 }
 
 public data StructuralDomainRecord [copy] {
-    domain_id: u64;
-    carrier_type: u64;
+    id: u64;
+    carrier: u64;
+    complete_predicate_theory: bool8;
+    has_required_memberships: bool8;
+    required_membership_count: u64;
     has_content_projection: bool8;
     has_establishment_routes: bool8;
-    has_required_memberships: bool8;
+    access_policy_has_issuance: bool8;
+    access_policy_has_operation_rules: bool8;
     has_predicate: bool8;
     predicate_is_closed: bool8;
     is_byte_predicate_carrier: bool8;
     has_byte_qualification_predicates: bool8;
-    is_pure_predicate: bool8;
 }
 
 public data DomainLookupResult [copy] {
     found: bool8;
     index: u64;
-    record: StructuralDomainRecord;
 }
 
 public data FrontierEntryRecord [copy] {
     place_id: u64;
     structural_type: u64;
-    path_length: u64;
-    segment_0: u64;
-    segment_1: u64;
-    segment_2: u64;
-    segment_3: u64;
+    path: PathSpan;
 }
 
 public data LiveClaimRecord [copy] {
     place_id: u64;
-    path_length: u64;
-    segment_0: u64;
-    segment_1: u64;
-    segment_2: u64;
-    segment_3: u64;
+    path: PathSpan;
     has_place: bool8;
     multiplicity: u8;
 }
@@ -120,12 +111,6 @@ public data AggregateStorageViewCheck [copy] {
     ok: bool8;
     effective_byte_offset: u64;
     error_code: u8;
-}
-
-public data ResidentPlace [copy] {
-    opaque_identity: u64;
-    path: [PathSegmentEntry; 4];
-    path_length: u64;
 }
 
 public data ResidentArrayRegionCheck [copy] {
@@ -157,63 +142,7 @@ public data ReleaseReferencePlan [copy] {
 
 public machine empty_path_segment(
 ) -> PathSegmentEntry {
-    PathSegmentEntry { kind: PATH_SEGMENT_FIELD, value: 0u64, range_end: 0u64 }
-}
-
-public machine empty_qualification_row(
-) -> PathQualificationRow {
-    PathQualificationRow {
-        domain_id: 0u64,
-        segment_count: 0u64,
-        segment_0: 0u64,
-        segment_1: 0u64,
-        segment_2: 0u64,
-        segment_3: 0u64,
-        first_is_referent: false
-    }
-}
-
-public machine empty_domain_record(
-) -> StructuralDomainRecord {
-    StructuralDomainRecord {
-        domain_id: 0u64,
-        carrier_type: 0u64,
-        has_content_projection: false,
-        has_establishment_routes: false,
-        has_required_memberships: false,
-        has_predicate: false,
-        predicate_is_closed: false,
-        is_byte_predicate_carrier: false,
-        has_byte_qualification_predicates: false,
-        is_pure_predicate: false
-    }
-}
-
-public machine empty_frontier_entry(
-) -> FrontierEntryRecord {
-    FrontierEntryRecord {
-        place_id: 0u64,
-        structural_type: 0u64,
-        path_length: 0u64,
-        segment_0: 0u64,
-        segment_1: 0u64,
-        segment_2: 0u64,
-        segment_3: 0u64
-    }
-}
-
-public machine empty_live_claim(
-) -> LiveClaimRecord {
-    LiveClaimRecord {
-        place_id: 0u64,
-        path_length: 0u64,
-        segment_0: 0u64,
-        segment_1: 0u64,
-        segment_2: 0u64,
-        segment_3: 0u64,
-        has_place: false,
-        multiplicity: MULTIPLICITY_UNRESTRICTED
-    }
+    PathSegmentEntry { kind: PATH_SEGMENT_FIELD, value: 0u64, detail: 0u64 }
 }
 
 machine compare_u64(
@@ -231,126 +160,106 @@ machine compare_u64(
     }
 }
 
-machine qualification_segment_at(
-    row: @PathQualificationRow,
-    segment_index: u64
-) -> u64 {
-    transition (segment_index == 0u64) {
-        true -> row.segment_0,
-        false -> {
-            transition (segment_index == 1u64) {
-                true -> row.segment_1,
-                false -> {
-                    transition (segment_index == 2u64) {
-                        true -> row.segment_2,
-                        false -> row.segment_3
-                    }
-                }
-            }
-        }
+// The tags have the declaration order of StructuralPathSegment. The two
+// payloads carry a range's endpoints, an index and obligation, or a view's
+// type and optional stored scalar. Nullary and unary steps zero unused data.
+machine valid_step(
+    step: PathSegmentEntry
+) -> bool8 {
+    transition {
+        step.kind == PATH_SEGMENT_REFERENT || step.kind == PATH_SEGMENT_ALL_ELEMENTS -> step.value == 0 && step.detail == 0,
+        step.kind == PATH_SEGMENT_FIELD || step.kind == PATH_SEGMENT_CASE || step.kind == PATH_SEGMENT_FIXED_INDEX -> step.detail == 0,
+        step.kind == PATH_SEGMENT_FIXED_RANGE -> step.value <= step.detail,
+        _ -> step.kind == PATH_SEGMENT_RUNTIME_INDEX || step.kind == PATH_SEGMENT_REPRESENTATION_VIEW
     }
 }
 
-machine compare_qualification_segments_loop(
-    left_row: @PathQualificationRow,
-    right_row: @PathQualificationRow,
-    segment_index: u64,
-    common_limit: u64
-) -> u8
-    requires common_limit <= CAPTURE_MAX_PATH_SEGMENTS && segment_index <= common_limit
-    terminates by common_limit - segment_index {
-    transition (segment_index == common_limit) {
-        true -> compare_u64(left_row.segment_count, right_row.segment_count),
-        false -> {
-            let segment_order: u8 = compare_u64(qualification_segment_at(left_row, segment_index), qualification_segment_at(right_row, segment_index));
-            transition (segment_order != CMP_EQUAL) {
-                true -> segment_order,
-                false -> compare_qualification_segments_loop(left_row, right_row, segment_index + 1u64, common_limit)
-            }
-        }
-    }
-}
-
-machine min_u64_capture(
-    first_value: u64,
-    second_value: u64
-) -> u64
-    ensures result <= first_value && result <= second_value {
-    transition (first_value <= second_value) {
-        true -> first_value,
-        false -> second_value
-    }
-}
-
-// Total lexicographic ordering matching `StructuralPathQualification::cmp`.
-public machine compare_qualification_rows(
-    left_row: @PathQualificationRow,
-    right_row: @PathQualificationRow
-) -> u8 {
-    let clamped_left: u64 = min_u64_capture(left_row.segment_count, CAPTURE_MAX_PATH_SEGMENTS);
-    let clamped_right: u64 = min_u64_capture(right_row.segment_count, CAPTURE_MAX_PATH_SEGMENTS);
-    let common_limit: u64 = min_u64_capture(clamped_left, clamped_right);
-    let path_order: u8 = compare_qualification_segments_loop(left_row, right_row, 0u64, common_limit);
-    transition (path_order != CMP_EQUAL) {
-        true -> path_order,
-        false -> compare_u64(left_row.domain_id, right_row.domain_id)
-    }
-}
-
-machine binary_search_qualification_slice_loop(
-    projected: @[PathQualificationRow],
-    count: u64,
-    lower_bound: u64,
-    span: u64,
-    target: @PathQualificationRow
+machine valid_path(
+    steps: @[PathSegmentEntry],
+    index: u64
 ) -> bool8
-    requires count <= projected.length
-    requires lower_bound <= count
-    requires span <= count - lower_bound
-    terminates by span {
-    match span == 0u64 {
-        true -> false,
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lower_bound {
+    requires index <= steps.length
+    terminates by steps.length - index {
+    transition {
+        index >= steps.length -> true,
+        !valid_step(steps[index]) -> false,
+        _ -> valid_path(steps, index + 1)
+    }
+}
+
+machine compare_segments(
+    left: PathSegmentEntry,
+    right: PathSegmentEntry
+) -> u8 {
+    transition {
+        !valid_step(left) || !valid_step(right) -> CMP_INVALID,
+        left.kind != right.kind -> compare_u64(left.kind as u64, right.kind as u64),
+        left.value != right.value -> compare_u64(left.value, right.value),
+        _ -> compare_u64(left.detail, right.detail)
+    }
+}
+
+machine compare_paths(
+    left: @[PathSegmentEntry],
+    right: @[PathSegmentEntry],
+    index: u64
+) -> u8
+    requires index <= left.length && index <= right.length
+    terminates by left.length - index {
+    transition {
+        index >= left.length || index >= right.length -> compare_u64(left.length, right.length),
+        _ -> {
+            let step: u8 = compare_segments(left[index], right[index]);
+            match step == CMP_EQUAL {
+                true -> compare_paths(left, right, index + 1),
+                false -> step
+            }
+        }
+    }
+}
+
+const CMP_INVALID: u8 = 3;
+
+// All paths in one capture refer to the same immutable segment store.
+machine compare_qualification_rows(
+    segments: @[PathSegmentEntry],
+    left: PathQualificationRow,
+    right: PathQualificationRow
+) -> u8 {
+    transition {
+        left.path.start > left.path.end || left.path.end > segments.length -> CMP_INVALID,
+        right.path.start > right.path.end || right.path.end > segments.length -> CMP_INVALID,
+        _ -> {
+            let order: u8 = compare_paths(@segments[left.path.start..left.path.end], @segments[right.path.start..right.path.end], 0);
+            match order == CMP_EQUAL {
+                true -> compare_u64(left.domain_id, right.domain_id),
+                false -> order
+            }
+        }
+    }
+}
+
+machine search_qualification(
+    segments: @[PathSegmentEntry],
+    rows: @[PathQualificationRow],
+    target: PathQualificationRow,
+    low: u64,
+    high: u64
+) -> bool8
+    requires low <= high && high <= rows.length
+    terminates by high - low {
+    transition low < high {
+        false -> false,
+        true -> {
+            let mid: u64 = low + (high - low) / 2;
+            match mid >= low && mid < high {
                 false -> false,
                 true -> {
-                    let middle_index: u64 = lower_bound + half;
-                    let order: u8 = compare_qualification_rows(@projected[middle_index], target);
-                    match order == CMP_EQUAL {
-                        true -> true,
-                        false ->
-                            match order == CMP_LESS {
-                                true -> binary_search_qualification_slice_loop(projected, count, middle_index + 1u64, span_minus_one - half, target),
-                                false -> binary_search_qualification_slice_loop(projected, count, lower_bound, half, target)
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `contains_sorted_qualification` with boundary fast paths and interior binary search over caller slices.
-public machine contains_sorted_qualification_slice(
-    projected: @[PathQualificationRow],
-    count: u64,
-    target: @PathQualificationRow
-) -> bool8
-    requires count <= projected.length {
-    transition (count == 0u64) {
-        true -> false,
-        false -> {
-            let first_order: u8 = compare_qualification_rows(target, @projected[0u64]);
-            transition (first_order != CMP_GREATER || count == 1u64) {
-                true -> first_order == CMP_EQUAL,
-                false -> {
-                    let last_index: u64 = count - 1u64;
-                    let last_order: u8 = compare_qualification_rows(target, @projected[last_index]);
-                    transition (last_order != CMP_LESS || last_index == 1u64) {
-                        true -> last_order == CMP_EQUAL,
-                        false -> binary_search_qualification_slice_loop(projected, count, 1u64, last_index - 1u64, target)
+                    let order: u8 = compare_qualification_rows(segments, rows[mid], target);
+                    match {
+                        order == CMP_LESS -> search_qualification(segments, rows, target, mid + 1, high),
+                        order == CMP_GREATER -> search_qualification(segments, rows, target, low, mid),
+                        _ -> order == CMP_EQUAL
                     }
                 }
             }
@@ -359,158 +268,77 @@ public machine contains_sorted_qualification_slice(
 }
 
 public machine contains_sorted_qualification(
-    projected: @[PathQualificationRow; 8],
-    count: u64,
-    target: @PathQualificationRow
-) -> bool8
-    requires count <= CAPTURE_MAX_QUALIFICATIONS {
-    contains_sorted_qualification_slice(@projected[..], count, target)
+    segments: @[PathSegmentEntry],
+    rows: @[PathQualificationRow],
+    target: PathQualificationRow
+) -> bool8 {
+    search_qualification(segments, rows, target, 0, rows.length)
 }
 
-machine binary_search_domain_slice_loop(
+machine search_domain(
     domains: @[StructuralDomainRecord],
-    count: u64,
-    lower_bound: u64,
-    span: u64,
-    domain_identity: u64
+    identity: u64,
+    low: u64,
+    high: u64
 ) -> DomainLookupResult
-    requires count <= domains.length
-    requires lower_bound <= count
-    requires span <= count - lower_bound
-    terminates by span {
-    match span == 0u64 {
-        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lower_bound {
-                false -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
-                true -> {
-                    let middle_index: u64 = lower_bound + half;
-                    let candidate: StructuralDomainRecord = domains[middle_index];
-                    match candidate.domain_id == domain_identity {
-                        true -> DomainLookupResult { found: true, index: middle_index, record: candidate },
-                        false ->
-                            match candidate.domain_id < domain_identity {
-                                true -> binary_search_domain_slice_loop(domains, count, middle_index + 1u64, span_minus_one - half, domain_identity),
-                                false -> binary_search_domain_slice_loop(domains, count, lower_bound, half, domain_identity)
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `lookup_structural_domain`: first/last checks, dense index fast path, and binary search over caller slices.
-public machine lookup_structural_domain_slice(
-    domains: @[StructuralDomainRecord],
-    count: u64,
-    domain_identity: u64
-) -> DomainLookupResult
-    requires count <= domains.length {
-    transition (count == 0u64) {
-        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
-        false -> {
-            let first_domain: StructuralDomainRecord = domains[0u64];
-            transition (domain_identity < first_domain.domain_id) {
-                true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
-                false -> {
-                    transition (domain_identity == first_domain.domain_id) {
-                        true -> DomainLookupResult { found: true, index: 0u64, record: first_domain },
-                        false -> {
-                            let last_index: u64 = count - 1u64;
-                            transition (last_index == 0u64) {
-                                true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
-                                false -> {
-                                    let last_domain: StructuralDomainRecord = domains[last_index];
-                                    transition (domain_identity > last_domain.domain_id) {
-                                        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
-                                        false -> {
-                                            transition (domain_identity == last_domain.domain_id) {
-                                                true -> DomainLookupResult { found: true, index: last_index, record: last_domain },
-                                                false -> {
-                                                    transition (last_index <= 1u64) {
-                                                        true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
-                                                        false -> {
-                                                            transition (domain_identity > 0u64 && domain_identity - 1u64 < count) {
-                                                                true -> {
-                                                                    let dense_index: u64 = domain_identity - 1u64;
-                                                                    let dense_candidate: StructuralDomainRecord = domains[dense_index];
-                                                                    transition (dense_candidate.domain_id == domain_identity) {
-                                                                        true -> DomainLookupResult { found: true, index: dense_index, record: dense_candidate },
-                                                                        false ->
-                                                                            binary_search_domain_slice_loop(
-                                                                                domains,
-                                                                                count,
-                                                                                1u64,
-                                                                                last_index - 1u64,
-                                                                                domain_identity
-                                                                            )
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    binary_search_domain_slice_loop(domains, count, 1u64, last_index - 1u64, domain_identity)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    requires low <= high && high <= domains.length
+    terminates by high - low {
+    let missing: DomainLookupResult = DomainLookupResult { found: false, index: 0 };
+    transition low < high {
+        false -> missing,
+        true -> {
+            let mid: u64 = low + (high - low) / 2;
+            match {
+                mid < low || mid >= high -> missing,
+                domains[mid].id < identity -> search_domain(domains, identity, mid + 1, high),
+                domains[mid].id > identity -> search_domain(domains, identity, low, mid),
+                _ -> DomainLookupResult { found: true, index: mid }
             }
         }
     }
 }
 
 public machine lookup_structural_domain(
-    domains: @[StructuralDomainRecord; 8],
-    count: u64,
-    domain_identity: u64
-) -> DomainLookupResult
-    requires count <= CAPTURE_MAX_DOMAINS {
-    lookup_structural_domain_slice(@domains[..], count, domain_identity)
-}
-
-// Mirrors the `observable` closure for shared borrow capture in `capture_reference` over caller slices.
-public machine domain_is_observable_for_shared_borrow_slice(
     domains: @[StructuralDomainRecord],
-    count: u64,
-    domain_identity: u64
-) -> bool8
-    requires count <= domains.length {
-    let lookup: DomainLookupResult = lookup_structural_domain_slice(domains, count, domain_identity);
-    transition (!lookup.found) {
-        true -> false,
-        false -> {
-            let domain: StructuralDomainRecord = lookup.record;
-            transition (domain.has_content_projection || domain.has_establishment_routes || domain.has_required_memberships) {
-                true -> false,
-                false -> {
-                    transition (domain.has_predicate) {
-                        true -> domain.predicate_is_closed,
-                        false -> {
-                            domain.is_byte_predicate_carrier && domain.has_byte_qualification_predicates
-                        }
-                    }
-                }
-            }
-        }
+    identity: u64
+) -> DomainLookupResult {
+    transition {
+        identity == 0 -> DomainLookupResult { found: false, index: 0 },
+        identity <= domains.length && domains[identity - 1].id == identity -> DomainLookupResult { found: true, index: identity - 1 },
+        _ -> search_domain(domains, identity, 0, domains.length)
     }
 }
 
+// Match the Psi domain rules on the runtime record. An absent membership
+// list cannot establish that all required memberships have been checked.
+machine no_required_memberships(
+    decl: StructuralDomainRecord
+) -> bool8 {
+    decl.has_required_memberships && decl.required_membership_count == 0
+}
+
+machine pure_predicate(
+    decl: StructuralDomainRecord
+) -> bool8 {
+    decl.complete_predicate_theory && no_required_memberships(decl) && !decl.has_establishment_routes && !decl.has_content_projection && !decl.access_policy_has_issuance
+        && !decl.access_policy_has_operation_rules
+}
+
 public machine domain_is_observable_for_shared_borrow(
-    domains: @[StructuralDomainRecord; 8],
-    count: u64,
-    domain_identity: u64
-) -> bool8
-    requires count <= CAPTURE_MAX_DOMAINS {
-    domain_is_observable_for_shared_borrow_slice(@domains[..], count, domain_identity)
+    domains: @[StructuralDomainRecord],
+    identity: u64
+) -> bool8 {
+    let lookup: DomainLookupResult = lookup_structural_domain(domains, identity);
+    transition lookup.found && lookup.index < domains.length {
+        false -> false,
+        true -> {
+            let domain: StructuralDomainRecord = domains[lookup.index];
+            !domain.has_content_projection && !domain.has_establishment_routes && no_required_memberships(domain) && match domain.has_predicate {
+                true -> domain.predicate_is_closed,
+                false -> domain.is_byte_predicate_carrier && domain.has_byte_qualification_predicates
+            }
+        }
+    }
 }
 
 // Mirrors `owns_unrestricted_carrier`.
@@ -537,7 +365,14 @@ public machine owns_unrestricted_carrier(
     }
 }
 
-machine path_prefix_before_referent_slice_loop(
+public machine local_prefix_length(
+    path: @[PathSegmentEntry]
+) -> u64
+    ensures result <= path.length {
+    path_prefix_before_referent_loop(path, path.length, 0)
+}
+
+machine path_prefix_before_referent_loop(
     path: @[PathSegmentEntry],
     path_length: u64,
     segment_index: u64
@@ -550,156 +385,85 @@ machine path_prefix_before_referent_slice_loop(
         false -> {
             transition (path[segment_index].kind == PATH_SEGMENT_REFERENT) {
                 true -> segment_index,
-                false -> path_prefix_before_referent_slice_loop(path, path_length, segment_index + 1u64)
+                false -> path_prefix_before_referent_loop(path, path_length, segment_index + 1u64)
             }
         }
     }
 }
 
-machine raw_segment_at(
-    segment_0: u64,
-    segment_1: u64,
-    segment_2: u64,
-    segment_3: u64,
-    segment_index: u64
-) -> u64 {
-    transition (segment_index == 0u64) {
-        true -> segment_0,
-        false -> {
-            transition (segment_index == 1u64) {
-                true -> segment_1,
-                false -> {
-                    transition (segment_index == 2u64) {
-                        true -> segment_2,
-                        false -> segment_3
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine prefix_starts_with_segments_slice_loop(
+public machine path_matches(
     path: @[PathSegmentEntry],
-    prefix_length: u64,
-    candidate_length: u64,
-    segment_0: u64,
-    segment_1: u64,
-    segment_2: u64,
-    segment_3: u64,
-    segment_index: u64
-) -> bool8
-    requires prefix_length <= path.length
-    requires candidate_length <= prefix_length
-    requires segment_index <= candidate_length
-    terminates by candidate_length - segment_index {
-    transition (segment_index == candidate_length) {
-        true -> true,
-        false -> {
-            let expected_value: u64 = raw_segment_at(segment_0, segment_1, segment_2, segment_3, segment_index);
-            transition (path[segment_index].value != expected_value) {
-                true -> false,
-                false ->
-                    prefix_starts_with_segments_slice_loop(
-                        path,
-                        prefix_length,
-                        candidate_length,
-                        segment_0,
-                        segment_1,
-                        segment_2,
-                        segment_3,
-                        segment_index + 1u64
-                    )
-            }
-        }
+    segments: @[PathSegmentEntry],
+    candidate: PathSpan
+) -> bool8 {
+    candidate.start <= candidate.end && candidate.end <= segments.length && compare_paths(path, @segments[candidate.start..candidate.end], 0) == CMP_EQUAL
+}
+
+machine covers_prefix(
+    path: @[PathSegmentEntry],
+    segments: @[PathSegmentEntry],
+    candidate: PathSpan
+) -> bool8 {
+    transition {
+        candidate.start > candidate.end || candidate.end > segments.length -> false,
+        candidate.end - candidate.start > path.length -> false,
+        _ -> compare_paths(@path[..candidate.end - candidate.start], @segments[candidate.start..candidate.end], 0) == CMP_EQUAL
     }
 }
 
-machine frontier_covers_prefix_slice_loop(
+machine frontier_covers_prefix(
     frontier: @[FrontierEntryRecord],
-    frontier_count: u64,
-    entry_index: u64,
+    segments: @[PathSegmentEntry],
     place_id: u64,
     structural_type: u64,
-    path: @[PathSegmentEntry],
-    prefix_length: u64
+    prefix: @[PathSegmentEntry],
+    index: u64
 ) -> bool8
-    requires frontier_count <= frontier.length
-    requires entry_index <= frontier_count
-    requires prefix_length <= path.length
-    terminates by frontier_count - entry_index {
-    transition (entry_index == frontier_count) {
-        true -> false,
-        false -> {
-            let entry: @FrontierEntryRecord = @frontier[entry_index];
-            let candidate_length: u64 = entry.path_length;
-            transition (entry.place_id == place_id && candidate_length <= prefix_length && (candidate_length > 0u64 || entry.structural_type == structural_type)) {
-                true -> {
-                    transition (prefix_starts_with_segments_slice_loop(
-                            path,
-                            prefix_length,
-                            candidate_length,
-                            entry.segment_0,
-                            entry.segment_1,
-                            entry.segment_2,
-                            entry.segment_3,
-                            0u64
-                        )) {
-                        true -> true,
-                        false -> frontier_covers_prefix_slice_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
-                    }
-                },
-                false -> frontier_covers_prefix_slice_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
+    requires index <= frontier.length
+    terminates by frontier.length - index {
+    transition index < frontier.length {
+        false -> false,
+        true -> {
+            let entry: FrontierEntryRecord = frontier[index];
+            match (entry.place_id == place_id && (entry.path.start != entry.path.end || entry.structural_type == structural_type) && covers_prefix(
+                    prefix,
+                    segments,
+                    entry.path
+                )) {
+                true -> true,
+                false -> frontier_covers_prefix(frontier, segments, place_id, structural_type, prefix, index + 1)
             }
         }
     }
 }
 
-machine claims_cover_prefix_slice_loop(
+machine claims_cover_prefix(
     claims: @[LiveClaimRecord],
-    claim_count: u64,
-    claim_index: u64,
+    segments: @[PathSegmentEntry],
     place_id: u64,
-    path: @[PathSegmentEntry],
-    prefix_length: u64
+    prefix: @[PathSegmentEntry],
+    index: u64
 ) -> bool8
-    requires claim_count <= claims.length
-    requires claim_index <= claim_count
-    requires prefix_length <= path.length
-    terminates by claim_count - claim_index {
-    transition (claim_index == claim_count) {
-        true -> false,
-        false -> {
-            let claim: @LiveClaimRecord = @claims[claim_index];
-            let candidate_length: u64 = claim.path_length;
-            transition (claim.has_place && claim.place_id == place_id && claim.multiplicity == MULTIPLICITY_LINEAR && candidate_length <= prefix_length) {
-                true -> {
-                    transition (prefix_starts_with_segments_slice_loop(
-                            path,
-                            prefix_length,
-                            candidate_length,
-                            claim.segment_0,
-                            claim.segment_1,
-                            claim.segment_2,
-                            claim.segment_3,
-                            0u64
-                        )) {
-                        true -> true,
-                        false -> claims_cover_prefix_slice_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
-                    }
-                },
-                false -> claims_cover_prefix_slice_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition index < claims.length {
+        false -> false,
+        true -> {
+            let claim: LiveClaimRecord = claims[index];
+            match (claim.has_place && claim.place_id == place_id && claim.multiplicity == MULTIPLICITY_LINEAR && covers_prefix(prefix, segments, claim.path)) {
+                true -> true,
+                false -> claims_cover_prefix(claims, segments, place_id, prefix, index + 1)
             }
         }
     }
 }
 
 // Mirrors `storage_carrier_access` over caller slices.
-public machine storage_carrier_access_slice(
+public machine storage_carrier_access(
     place_id: u64,
     structural_type: u64,
     path: @[PathSegmentEntry],
-    path_length: u64,
+    segments: @[PathSegmentEntry],
     has_parameter: bool8,
     parameter_structural_type: u64,
     parameter_multiplicity: u8,
@@ -710,18 +474,14 @@ public machine storage_carrier_access_slice(
     producer_result_type: u64,
     producer_result_multiplicity: u8,
     frontier: @[FrontierEntryRecord],
-    frontier_count: u64,
     claims: @[LiveClaimRecord],
-    claim_count: u64,
     resident_storage_region_covered: bool8
-) -> CarrierAccessResult
-    requires path_length <= path.length
-    requires frontier_count <= frontier.length
-    requires claim_count <= claims.length {
+) -> CarrierAccessResult {
     let borrowed: bool8 = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
     let valid_access: bool8 = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
         || parameter_access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW;
-    transition borrowed && (parameter_structural_type != structural_type || parameter_multiplicity == MULTIPLICITY_LINEAR || !valid_access) {
+    transition !valid_path(path, 0) || (borrowed && (parameter_structural_type != structural_type || parameter_multiplicity == MULTIPLICITY_LINEAR
+            || !valid_access)) {
         true -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED },
         false -> {
             let authority: u8 = match borrowed {
@@ -747,14 +507,13 @@ public machine storage_carrier_access_slice(
             let covered: bool8 = match unrestricted {
                 true -> true,
                 false -> {
-                    let prefix_length: u64 = path_prefix_before_referent_slice_loop(path, path_length, 0u64);
-                    frontier_covers_prefix_slice_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length) || claims_cover_prefix_slice_loop(
+                    let end: u64 = local_prefix_length(path);
+                    frontier_covers_prefix(frontier, segments, place_id, structural_type, @path[..end], 0) || claims_cover_prefix(
                         claims,
-                        claim_count,
-                        0u64,
+                        segments,
                         place_id,
-                        path,
-                        prefix_length
+                        @path[..end],
+                        0
                     ) || resident_storage_region_covered
                 }
             };
@@ -764,51 +523,6 @@ public machine storage_carrier_access_slice(
             }
         }
     }
-}
-
-public machine storage_carrier_access(
-    place_id: u64,
-    structural_type: u64,
-    path: @[PathSegmentEntry; 4],
-    path_length: u64,
-    has_parameter: bool8,
-    parameter_structural_type: u64,
-    parameter_multiplicity: u8,
-    parameter_access: u8,
-    has_producing_operation: bool8,
-    producer_declared_type: u64,
-    producer_result_place_matches: bool8,
-    producer_result_type: u64,
-    producer_result_multiplicity: u8,
-    frontier: @[FrontierEntryRecord; 8],
-    frontier_count: u64,
-    claims: @[LiveClaimRecord; 8],
-    claim_count: u64,
-    resident_storage_region_covered: bool8
-) -> CarrierAccessResult
-    requires path_length <= CAPTURE_MAX_PATH_SEGMENTS
-    requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
-    requires claim_count <= CAPTURE_MAX_CLAIMS {
-    storage_carrier_access_slice(
-        place_id,
-        structural_type,
-        @path[..],
-        path_length,
-        has_parameter,
-        parameter_structural_type,
-        parameter_multiplicity,
-        parameter_access,
-        has_producing_operation,
-        producer_declared_type,
-        producer_result_place_matches,
-        producer_result_type,
-        producer_result_multiplicity,
-        @frontier[..],
-        frontier_count,
-        @claims[..],
-        claim_count,
-        resident_storage_region_covered
-    )
 }
 
 // Mirrors `reference_carrier_access`.
@@ -1088,27 +802,7 @@ public machine validate_aggregate_storage_view(
     }
 }
 
-machine path_prefix_matches_slice(
-    left: @[PathSegmentEntry],
-    right: @[PathSegmentEntry],
-    length: u64,
-    position: u64
-) -> bool8
-    requires position <= length && length <= left.length && length <= right.length
-    terminates by length - position {
-    transition (position == length) {
-        true -> true,
-        false -> {
-            let same: bool8 = left[position].kind == right[position].kind && left[position].value == right[position].value && left[position].range_end == right[position].range_end;
-            transition (same) {
-                true -> path_prefix_matches_slice(left, right, length, position + 1u64),
-                false -> false
-            }
-        }
-    }
-}
-
-public machine resident_array_cell_matches_slice(
+public machine resident_array_cell_matches(
     backing_identity: u64,
     backing_path: @[PathSegmentEntry],
     element_index: u64,
@@ -1117,41 +811,20 @@ public machine resident_array_cell_matches_slice(
     referent_identity: u64,
     referent_path: @[PathSegmentEntry]
 ) -> bool8 {
-    transition (backing_identity == cell_identity && cell_identity == referent_identity && backing_path.length < CAPTURE_U64_MAX && cell_path.length == backing_path.length + 1u64
-            && cell_path.length == referent_path.length) {
-        false -> false,
-        true ->
-            cell_path[backing_path.length].kind == PATH_SEGMENT_FIXED_INDEX && cell_path[backing_path.length].value == element_index && path_prefix_matches_slice(
+    transition {
+        backing_identity != cell_identity || cell_identity != referent_identity -> false,
+        backing_path.length >= cell_path.length || cell_path.length - backing_path.length != 1 -> false,
+        _ -> {
+            let step: PathSegmentEntry = cell_path[backing_path.length];
+            step.kind == PATH_SEGMENT_FIXED_INDEX && step.value == element_index && step.detail == 0 && compare_paths(
                 backing_path,
-                cell_path,
-                backing_path.length,
-                0u64
-            ) && path_prefix_matches_slice(cell_path, referent_path, cell_path.length, 0u64)
+                @cell_path[..backing_path.length],
+                0
+            ) == CMP_EQUAL && compare_paths(cell_path, referent_path, 0) == CMP_EQUAL
+        }
     }
 }
 
-public machine resident_array_cell_matches(
-    backing: @ResidentPlace,
-    element_index: u64,
-    cell: @ResidentPlace,
-    referent: @ResidentPlace
-) -> bool8 {
-    transition (backing.path_length < CAPTURE_MAX_PATH_SEGMENTS && cell.path_length <= CAPTURE_MAX_PATH_SEGMENTS && referent.path_length <= CAPTURE_MAX_PATH_SEGMENTS) {
-        false -> false,
-        true ->
-            resident_array_cell_matches_slice(
-                backing.opaque_identity,
-                @backing.path[0u64..backing.path_length],
-                element_index,
-                cell.opaque_identity,
-                @cell.path[0u64..cell.path_length],
-                referent.opaque_identity,
-                @referent.path[0u64..referent.path_length]
-            )
-    }
-}
-
-// Mirrors `capture_resident_array_region` bounds and cell ownership checks.
 public machine validate_resident_array_region(
     element_matches_u8: bool8,
     selected_cell_matches_loan: bool8,
@@ -1208,188 +881,110 @@ public machine validate_resident_array_region(
     }
 }
 
-machine all_requested_start_with_referent_slice_loop(
-    requested: @[PathQualificationRow],
-    requested_count: u64,
-    row_index: u64
+machine referent_rows(
+    segments: @[PathSegmentEntry],
+    rows: @[PathQualificationRow],
+    index: u64
 ) -> bool8
-    requires requested_count <= requested.length && row_index <= requested_count
-    terminates by requested_count - row_index {
-    transition (row_index == requested_count) {
-        true -> true,
-        false -> {
-            transition (!requested[row_index].first_is_referent) {
-                true -> false,
-                false -> all_requested_start_with_referent_slice_loop(requested, requested_count, row_index + 1u64)
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
+        false -> true,
+        true -> {
+            let row: PathQualificationRow = rows[index];
+            match row.path.start < row.path.end && row.path.end <= segments.length && segments[row.path.start].kind == PATH_SEGMENT_REFERENT && valid_path(
+                    @segments[row.path.start..row.path.end],
+                    0
+                ) && (index == 0 || compare_qualification_rows(segments, rows[index - 1], row) == CMP_LESS) {
+                false -> false,
+                true -> referent_rows(segments, rows, index + 1)
             }
         }
     }
 }
 
-machine all_required_in_observed_slice_loop(
-    required_rows: @[PathQualificationRow],
-    required_count: u64,
-    row_index: u64,
-    observed_rows: @[PathQualificationRow],
-    observed_count: u64
+machine includes_required(
+    segments: @[PathSegmentEntry],
+    required: @[PathQualificationRow],
+    observed: @[PathQualificationRow],
+    index: u64
 ) -> bool8
-    requires required_count <= required_rows.length && row_index <= required_count
-    requires observed_count <= observed_rows.length
-    terminates by required_count - row_index {
-    transition (row_index == required_count) {
-        true -> true,
-        false -> {
-            transition (!contains_sorted_qualification_slice(observed_rows, observed_count, @required_rows[row_index])) {
-                true -> false,
-                false -> all_required_in_observed_slice_loop(required_rows, required_count, row_index + 1u64, observed_rows, observed_count)
+    requires index <= required.length
+    terminates by required.length - index {
+    transition index < required.length {
+        false -> true,
+        true ->
+            match contains_sorted_qualification(segments, observed, required[index]) {
+                false -> false,
+                true -> includes_required(segments, required, observed, index + 1)
             }
-        }
     }
 }
 
-machine extra_observed_are_pure_predicates_slice_loop(
-    observed_rows: @[PathQualificationRow],
-    observed_carrier_matches: @[bool8],
-    observed_count: u64,
-    row_index: u64,
-    required_rows: @[PathQualificationRow],
-    required_count: u64,
+machine extra_observed_are_pure_predicates(
+    segments: @[PathSegmentEntry],
+    required: @[PathQualificationRow],
+    observed: @[PathQualificationRow],
+    carriers: @[u64],
     domains: @[StructuralDomainRecord],
-    domain_count: u64
+    index: u64
 ) -> bool8
-    requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length && row_index <= observed_count
-    requires required_count <= required_rows.length
-    requires domain_count <= domains.length
-    terminates by observed_count - row_index {
-    transition (row_index == observed_count) {
-        true -> true,
-        false -> {
-            let candidate: @PathQualificationRow = @observed_rows[row_index];
-            transition (contains_sorted_qualification_slice(required_rows, required_count, candidate)) {
-                true ->
-                    extra_observed_are_pure_predicates_slice_loop(
-                        observed_rows,
-                        observed_carrier_matches,
-                        observed_count,
-                        row_index + 1u64,
-                        required_rows,
-                        required_count,
-                        domains,
-                        domain_count
-                    ),
+    requires index <= observed.length && carriers.length == observed.length
+    terminates by observed.length - index {
+    transition index < observed.length {
+        false -> true,
+        true -> {
+            let row: PathQualificationRow = observed[index];
+            let allowed: bool8 = match contains_sorted_qualification(segments, required, row) {
+                true -> true,
                 false -> {
-                    let lookup: DomainLookupResult = lookup_structural_domain_slice(domains, domain_count, candidate.domain_id);
-                    transition (!lookup.found || !lookup.record.is_pure_predicate || !observed_carrier_matches[row_index]) {
-                        true -> false,
-                        false ->
-                            extra_observed_are_pure_predicates_slice_loop(
-                                observed_rows,
-                                observed_carrier_matches,
-                                observed_count,
-                                row_index + 1u64,
-                                required_rows,
-                                required_count,
-                                domains,
-                                domain_count
-                            )
-                    }
+                    let domain: DomainLookupResult = lookup_structural_domain(domains, row.domain_id);
+                    domain.found && domain.index < domains.length && pure_predicate(domains[domain.index]) && carriers[index] != 0 && carriers[index] == domains[domain.index].carrier
                 }
+            };
+            match allowed {
+                false -> false,
+                true -> extra_observed_are_pure_predicates(segments, required, observed, carriers, domains, index + 1)
             }
         }
     }
 }
 
-// Mirrors the final captured reference contract validation in `capture_reference` over caller slices.
-public machine validate_captured_reference_contract_slice(
-    source_access: u8,
-    reference_access: u8,
-    requested_rows: @[PathQualificationRow],
-    requested_count: u64,
-    required_rows: @[PathQualificationRow],
-    required_count: u64,
-    observed_rows: @[PathQualificationRow],
-    observed_carrier_matches: @[bool8],
-    observed_count: u64,
-    domains: @[StructuralDomainRecord],
-    domain_count: u64,
-    has_aggregate_view: bool8,
-    field_compatible: bool8,
-    source_compatible: bool8
-) -> CaptureContractCheck
-    requires requested_count <= requested_rows.length
-    requires required_count <= required_rows.length
-    requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length
-    requires domain_count <= domains.length {
-    let base_ok: bool8 = |origin_backings|::access_covers(source_access, reference_access) && all_requested_start_with_referent_slice_loop(
-        requested_rows,
-        requested_count,
-        0u64
-    ) && all_required_in_observed_slice_loop(required_rows, required_count, 0u64, observed_rows, observed_count) && (has_aggregate_view || field_compatible
-        || source_compatible);
-    transition (!base_ok) {
-        true -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION },
-        false -> {
-            transition (reference_access == |origin_backings|::ACCESS_SHARED_BORROW) {
-                true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
-                false -> {
-                    transition (extra_observed_are_pure_predicates_slice_loop(
-                            observed_rows,
-                            observed_carrier_matches,
-                            observed_count,
-                            0u64,
-                            required_rows,
-                            required_count,
-                            domains,
-                            domain_count
-                        )) {
-                        true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
-                        false -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION }
-                    }
-                }
-            }
-        }
-    }
-}
-
+// Requested, required and observed paths are rooted at the captured referent.
+// A mutable reference may retain extra predicates only on their own carriers.
 public machine validate_captured_reference_contract(
     source_access: u8,
     reference_access: u8,
-    requested_rows: @[PathQualificationRow; 8],
-    requested_count: u64,
-    required_rows: @[PathQualificationRow; 8],
-    required_count: u64,
-    observed_rows: @[PathQualificationRow; 8],
-    observed_carrier_matches: @[bool8; 8],
-    observed_count: u64,
-    domains: @[StructuralDomainRecord; 8],
-    domain_count: u64,
+    segments: @[PathSegmentEntry],
+    requested: @[PathQualificationRow],
+    required: @[PathQualificationRow],
+    observed: @[PathQualificationRow],
+    observed_carriers: @[u64],
+    domains: @[StructuralDomainRecord],
     has_aggregate_view: bool8,
     field_compatible: bool8,
     source_compatible: bool8
-) -> CaptureContractCheck
-    requires requested_count <= CAPTURE_MAX_QUALIFICATIONS
-    requires required_count <= CAPTURE_MAX_QUALIFICATIONS
-    requires observed_count <= CAPTURE_MAX_QUALIFICATIONS
-    requires domain_count <= CAPTURE_MAX_DOMAINS {
-    validate_captured_reference_contract_slice(
-        source_access,
-        reference_access,
-        @requested_rows[..],
-        requested_count,
-        @required_rows[..],
-        required_count,
-        @observed_rows[..],
-        @observed_carrier_matches[..],
-        observed_count,
-        @domains[..],
-        domain_count,
-        has_aggregate_view,
-        field_compatible,
-        source_compatible
-    )
+) -> CaptureContractCheck {
+    let ok: bool8 = |origin_backings|::access_covers(source_access, reference_access) && (has_aggregate_view || field_compatible || source_compatible)
+        && referent_rows(segments, requested, 0) && referent_rows(segments, required, 0) && referent_rows(segments, observed, 0) && includes_required(
+        segments,
+        required,
+        observed,
+        0
+    ) && (reference_access == |origin_backings|::ACCESS_SHARED_BORROW || (observed.length == observed_carriers.length && extra_observed_are_pure_predicates(
+        segments,
+        required,
+        observed,
+        observed_carriers,
+        domains,
+        0
+    )));
+    match ok {
+        true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
+        false -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION }
+    }
 }
 
-// Mirrors `upgrade_mutability` contract checks.
 public machine validate_upgrade_mutability(
     projected_qualifications_subset: bool8,
     source_access: u8,
