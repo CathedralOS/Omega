@@ -277,6 +277,36 @@ mod exact_fact_index {
     }
 
     #[test]
+    fn transport_after_normalization_uses_only_the_new_goals_definitions() {
+        let values = inputs();
+        let context = context(&values);
+        let assumptions = [Proposition::LessOrEqual(value(1), literal(9))];
+        let axioms = [
+            Proposition::Equal(value(1), literal(7)),
+            Proposition::Equal(value(2), literal(8)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+        for index in [1, 0, 1] {
+            let goal = &axioms[index];
+            let proof = prover.by_transport(goal).unwrap();
+            let accepted = proof_admission::accept_proof_evidence(
+                &context,
+                goal,
+                &assumptions,
+                &axioms,
+                &proof,
+            )
+            .unwrap();
+            assert!(accepted.assumptions.is_empty());
+            assert_eq!(accepted.semantic_axioms.len(), 1);
+            assert_eq!(accepted.semantic_axioms[0].index, index);
+        }
+        let wrong = Proposition::Equal(value(2), literal(7));
+        assert!(prover.by_transport(&wrong).is_none());
+    }
+
+    #[test]
     fn transport_truth_keeps_priority_over_a_truth_fact() {
         let values = inputs();
         let context = context(&values);
