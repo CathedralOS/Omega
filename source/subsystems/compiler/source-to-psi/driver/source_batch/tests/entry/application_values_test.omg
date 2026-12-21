@@ -1,3 +1,4 @@
+use {checked_program}/checked_program_verdict.omg as checks;
 use driver/source_batch/entry/application_values.omg as application;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use source_to_psi_envelope.omg as frontend;
@@ -261,6 +262,66 @@ public machine test_duplicate_case_numbers_are_refused_before_publication()
     transition |frontend|::parse_through_check_text(source, @mutable work) in |frontend|::ParseThroughCheckResult::ParseFailed {
         true -> {},
         false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_zeroed_first_case_requires_every_active_payload_bound()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    let valid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level >= 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
+    let invalid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level > 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    transition |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_field_length_guard_must_select_the_required_slice()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    let valid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.bytes.length == 3 { true -> read(view), false -> 0 } }";
+    let invalid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.other.length == 3 { true -> read(view), false -> 0 } }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    transition |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_embedded_weight_must_cover_the_recursive_increment()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable work: |frontend|::Stage06Workspace;
+    let valid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 10, count + 1), false -> count } } machine start(value: u64) -> u64 requires value <= 99 { step(value, 0) }";
+    let invalid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 9, count + 1), false -> count } } machine start(value: u64) -> u64 requires value <= 99 { step(value, 0) }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    transition |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
+        _ -> {
             crash Trap;
         }
     }

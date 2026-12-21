@@ -268,36 +268,57 @@ machine zero_satisfies_bounds(
             let slot: u64 = first as u64;
             start < end && end <= program.field_bounds.length && count > 0 && slot < program.case_count && slot < program.cases.length && guarded(
                 program,
+                pool,
                 owner,
-                program.cases[slot].symbol,
+                program.cases[slot],
                 start,
                 end,
+                start,
                 false
             )
         },
         _ -> false
     }
 
+    // Every disjunction needs an active arm. Check all its active payload
+    // bounds, even when a different case has an unconditional arm.
     machine guarded(
         program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
         owner: u32,
-        active: u32,
+        active: |ir|::SourceCase,
         index: u64,
         end: u64,
+        group_end: u64,
         found_active: bool8
     ) -> bool8
         requires index <= end && end <= program.field_bounds.length
         terminates by end - index {
-        transition index < end {
-            false -> found_active,
-            true -> {
+        transition index == end {
+            true -> group_end == end && found_active,
+            false -> {
                 let bound: |ir|::FieldBound = program.field_bounds[index];
+                let selected: bool8 = bound.sufficient_case == active.symbol;
+                let starts: bool8 = index == group_end;
+                let count: u64 = match bound.case_group_count == 0 {
+                    true -> 1u64,
+                    false -> bound.case_group_count
+                };
                 transition {
-                    active == 0 || bound.owner != owner -> false,
-                    bound.depth == 0 && bound.sufficient_case == active -> guarded(program, owner, active, index + 1, end, true),
-                    bound.depth > 0 && bound.sufficient_case != 0 && bound.sufficient_case != active ->
-                        guarded(program, owner, active, index + 1, end, found_active),
-                    _ -> false
+                    active.symbol == 0 || bound.owner != owner || bound.sufficient_case == 0 -> false,
+                    index > group_end || count > end - index || (!starts && bound.case_group_count != 0) -> false,
+                    bound.alternative != 0 || bound.ordered_field != 0 || bound.multiple != 0 || bound.equal_field != 0 -> false,
+                    selected && bound.depth == 0 && (bound.lower || bound.upper || bound.strict) -> false,
+                    selected && bound.depth != 0 && (!integer_bound(program, pool, active.first as u64, active.count as u64, bound) || !|ir|::field_range_holds(bound, 0, 0)) ->
+                        false,
+                    _ -> {
+                        let limit: u64 = match starts {
+                            true -> index + count,
+                            false -> group_end
+                        };
+                        let proved: bool8 = selected || (!starts && found_active);
+                        (index + 1 < limit || proved) && guarded(program, pool, owner, active, index + 1, end, limit, proved)
+                    }
                 }
             }
         }

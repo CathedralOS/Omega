@@ -374,3 +374,34 @@ public machine test_progress_profile_requires_policy_and_forbids_predicates()
         102
     );
 }
+
+public machine test_domain_entries_preserve_fixed_byte_destination()
+    satisfies DomainPolicyTests::run
+    crashes? Trap {
+    expect_width(
+        "domain [u8; 3]::Text; domain [u8; 3]::Digits; data State { out: [u8; 3] in Text & Digits; } machine write(state: @mutable State) { state.out = \"000\" as + Text + Digits; }",
+        true
+    );
+    expect_width(
+        "domain [u8; 3]::Text; domain [u8; 3]::Digits; data State { out: [u8; 3] in Text & Digits; } machine write(state: @mutable State) { state.out = \"00\" as + Text + Digits; }",
+        false
+    )
+
+    machine expect_width(
+        bytes: @[u8],
+        valid: bool8
+    )
+        crashes? Trap {
+        mutable page: |syntax|::ParsedText;
+        mutable resolved: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+        check(|side|::is_ok(@resolved));
+        |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+        match valid {
+            true -> check(|types|::is_ok(@typed)),
+            false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH && typed.refusal.expected_type == 3 && typed.refusal.found_type == 2)
+        };
+    }
+}

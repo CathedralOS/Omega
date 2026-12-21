@@ -227,6 +227,8 @@ public data ScalarGuard [copy] {
     case Ordered(lower: GuardSubject, upper: GuardSubject);
     case Alternative(first: GuardSubject, first_max: u64, second: GuardSubject, second_max: u64);
     case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
+    // Mathematical factor * scale + addend <= endpoint on unsigned parameters.
+    case EmbeddedSum(factor: GuardSubject, scale: u64, addend: GuardSubject, endpoint: u64);
     case LengthBound(value: GuardSubject, collection: GuardSubject);
     case DifferenceBound(value: GuardSubject, lower: GuardSubject, upper: GuardSubject);
     case NotEqual(subject: GuardSubject, value: i128);
@@ -419,6 +421,8 @@ const FIELD_BOUND_BUCKET_MASK: u64 = FIELD_BOUND_BUCKETS - 1u64;
 const BOUNDARY_MEMBER_BUCKETS: u64 = 4096u64;
 const BOUNDARY_MEMBER_BUCKET_MASK: u64 = BOUNDARY_MEMBER_BUCKETS - 1u64;
 public data FieldBound [copy] {
+    // Number of retained rows in a case disjunction, on its first row only.
+    case_group_count: u64;
     // One-based guard slot for a complete disjunction. Neither arm is unconditional.
     alternative: u32;
     owner: u32;
@@ -471,6 +475,7 @@ public data BoundaryRequirementPrecondition [copy] {
 }
 
 public data ParameterFieldBound [copy] {
+    is_length: bool8;
     owner: u64;
     param_local: u32;
     has_index: bool8;

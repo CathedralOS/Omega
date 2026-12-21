@@ -1282,6 +1282,25 @@ machine check_instruction(
                     };
                     workspace.val_ctor_origin[inst_slot] = ctor_val;
                     let receiver_clean: bool8 = |field_restoration|::receiver_is_clean(program, @facts.pool, @workspace.pending_fields, inst.arg_a);
+                    let length: |cverdict|::Interval = workspace.collection_lengths[inst_slot];
+                    match receiver_clean && inst.imm_u64 == 0u64 && length.known {
+                        true -> {
+                            let bounded_length: |cverdict|::Interval = |field_bounds|::apply_param_field_bounds(
+                                program,
+                                facts,
+                                block_idx,
+                                machine_idx,
+                                inst_id,
+                                inst.arg_a,
+                                inst.arg_b,
+                                true,
+                                length,
+                                length
+                            );
+                            workspace.collection_lengths[inst_slot] = bounded_length;
+                        },
+                        false -> {}
+                    };
                     match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || |scalar_facts|::is_float_type(inst.type_id)
                             || |lowered_types|::is_boolean_type(@facts.pool, inst.type_id)) {
                         true -> {
@@ -1321,6 +1340,7 @@ machine check_instruction(
                                         inst_id,
                                         inst.arg_a,
                                         inst.arg_b,
+                                        false,
                                         match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) {
                                             true -> |cverdict|::unsigned_interval(0, 1),
                                             false -> carrier
@@ -1977,6 +1997,7 @@ machine check_instruction(
                         @workspace.history,
                         verdict,
                         @workspace.branches[..],
+                        @states.ranges[..],
                         @workspace.dominators[block_local_slot].negative,
                         machine_idx,
                         inst_id,

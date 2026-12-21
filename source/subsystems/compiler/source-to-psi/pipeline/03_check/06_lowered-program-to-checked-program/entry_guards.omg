@@ -427,6 +427,55 @@ machine entry_operand(
     }
 }
 
+// Compare in the mathematical domain by division, avoiding a potentially
+// overflowing product. Recursive calls may transfer weight between the
+// same two immutable parameters on the normal edge of exact or trapping arithmetic.
+machine embedded_sum_holds(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    call: |ir|::LoweredInst,
+    factor: |ir|::GuardSubject,
+    addend: |ir|::GuardSubject,
+    scale: u64,
+    endpoint: u64
+) -> bool8 {
+    let weighted: u32 = actual(program, call, factor);
+    let plain: u32 = actual(program, call, addend);
+    let left: u64 = weighted as u64;
+    let right: u64 = plain as u64;
+    transition {
+        scale == 0 || left == 0 || right == 0 || left > verdict.ranges.length || right > verdict.ranges.length -> false,
+        _ -> {
+            let count: |checks|::Interval = verdict.ranges[left - 1];
+            let rest: |checks|::Interval = verdict.ranges[right - 1];
+            let limit: i128 = endpoint as i128;
+            transition {
+                count.known && rest.known && count.minimum >= 0 && rest.minimum >= 0 && rest.maximum <= limit && count.maximum <= (limit - rest.maximum) / (scale as i128) ->
+                    true,
+                caller != call.arg_a -> false,
+                _ -> {
+                    let increase: |ir|::LoweredInst = instruction(program, weighted);
+                    let decrease: |ir|::LoweredInst = instruction(program, plain);
+                    let amount: u64 = decrease.arg_b as u64;
+                    let step: u64 = increase.arg_b as u64;
+                    transition increase.op == |ir|::OP_ADD && decrease.op == |ir|::OP_SUB && (increase.imm_u64 == 0 || increase.imm_u64 == 3)
+                            && (decrease.imm_u64 == 0 || decrease.imm_u64 == 3) && |bounds|::stable_local(program, increase.arg_a) == factor.local
+                            && |bounds|::stable_local(program, decrease.arg_a) == addend.local && amount > 0 && amount <= verdict.ranges.length
+                            && step > 0 && step <= verdict.ranges.length {
+                        false -> false,
+                        true -> {
+                            let credit: |checks|::Interval = verdict.ranges[amount - 1];
+                            let debit: |checks|::Interval = verdict.ranges[step - 1];
+                            credit.known && debit.known && credit.minimum >= 0 && debit.minimum >= 0 && debit.maximum <= credit.minimum / (scale as i128)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine admits(
     block: u32,
     caller_machine_idx: u32,
@@ -473,6 +522,8 @@ public machine admits(
         guard: |ir|::EntryGuard
     ) -> bool8 {
         guard.machine_id != call.arg_a || match guard.predicate {
+            |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
+                embedded_sum_holds(program, verdict, caller_machine_idx, call, factor, addend, scale, endpoint),
             |ir|::ScalarGuard::Ordered { lower, upper } -> ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper),
             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                 let v_arg: u32 = actual(program, call, value);
@@ -869,6 +920,7 @@ public machine refine(
     history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
     branches: @[|bounds|::Branch],
+    ranges: @[|checks|::Interval],
     negative: @|bounds|::BlockSet,
     owner: u32,
     value: u32,
@@ -877,8 +929,20 @@ public machine refine(
 ) -> |checks|::Interval {
     match owner > 0u32 && remaining == program.guard_count && |ir|::guard_index_ready(program) {
         true ->
-            scan_indexed(program, history, verdict, branches, negative, owner, value, prior, |ir|::first_guard_for_machine(program, owner), program.guard_count),
-        false -> scan_linear(program, history, verdict, branches, negative, owner, value, prior, remaining)
+            scan_indexed(
+                program,
+                history,
+                verdict,
+                branches,
+                ranges,
+                negative,
+                owner,
+                value,
+                prior,
+                |ir|::first_guard_for_machine(program, owner),
+                program.guard_count
+            ),
+        false -> scan_linear(program, history, verdict, branches, ranges, negative, owner, value, prior, remaining)
     }
 
     machine apply_guard(
@@ -886,6 +950,7 @@ public machine refine(
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         branches: @[|bounds|::Branch],
+        ranges: @[|checks|::Interval],
         negative: @|bounds|::BlockSet,
         owner: u32,
         value: u32,
@@ -897,6 +962,24 @@ public machine refine(
             false -> prior,
             true ->
                 match guard.predicate {
+                    |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } -> {
+                        let local: u32 = |bounds|::stable_local(program, value);
+                        let other: u64 = addend.local as u64;
+                        let limit: i128 = endpoint as i128;
+                        let lower: i128 = match other > 0 && other <= ranges.length && ranges[other - 1].known && ranges[other - 1].minimum > 0 {
+                            true -> ranges[other - 1].minimum,
+                            false -> 0
+                        };
+                        let high: i128 = match {
+                            local == factor.local && scale > 0 && lower <= limit -> (limit - lower) / (scale as i128),
+                            local == addend.local -> limit,
+                            _ -> prior.maximum
+                        };
+                        match high < prior.maximum && high >= prior.minimum {
+                            true -> |checks|::Interval { known: true, minimum: prior.minimum, maximum: high },
+                            false -> prior
+                        }
+                    },
                     |ir|::ScalarGuard::Affine { comparison, endpoint,.. } -> {
                         let high: i128 = (endpoint as i128) - match comparison == |ir|::OP_LT {
                             true -> 1i128,
@@ -940,6 +1023,7 @@ public machine refine(
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         branches: @[|bounds|::Branch],
+        ranges: @[|checks|::Interval],
         negative: @|bounds|::BlockSet,
         owner: u32,
         value: u32,
@@ -956,6 +1040,7 @@ public machine refine(
                     history,
                     verdict,
                     branches,
+                    ranges,
                     negative,
                     owner,
                     value,
@@ -967,6 +1052,7 @@ public machine refine(
                     history,
                     verdict,
                     branches,
+                    ranges,
                     negative,
                     owner,
                     value,
@@ -983,6 +1069,7 @@ public machine refine(
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         branches: @[|bounds|::Branch],
+        ranges: @[|checks|::Interval],
         negative: @|bounds|::BlockSet,
         owner: u32,
         value: u32,
@@ -993,8 +1080,19 @@ public machine refine(
         transition remaining > 0 && remaining <= program.guards.length {
             false -> prior,
             true -> {
-                let next: |checks|::Interval = apply_guard(program, history, verdict, branches, negative, owner, value, prior, program.guards[remaining - 1]);
-                scan_linear(program, history, verdict, branches, negative, owner, value, next, remaining - 1)
+                let next: |checks|::Interval = apply_guard(
+                    program,
+                    history,
+                    verdict,
+                    branches,
+                    ranges,
+                    negative,
+                    owner,
+                    value,
+                    prior,
+                    program.guards[remaining - 1]
+                );
+                scan_linear(program, history, verdict, branches, ranges, negative, owner, value, next, remaining - 1)
             }
         }
     }
