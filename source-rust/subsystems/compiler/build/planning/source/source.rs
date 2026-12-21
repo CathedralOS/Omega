@@ -1040,20 +1040,9 @@ impl PlanningSource {
                 inputs,
                 ProductEntrySources {
                     bindings: &evaluated.configuration.root_binding_requests,
-                    has_registered_tests: evaluated
-                        .configuration
-                        .product_selection_requests
-                        .iter()
-                        .any(|event| event.test_group.is_some()),
+                    has_registered_tests: evaluated.configuration.entry_schema.has_registered_tests,
                     exclude_product_subject,
-                    is_shared_library: evaluated
-                        .configuration
-                        .project_declaration
-                        .as_ref()
-                        .is_some_and(|decl| {
-                            decl.entry_policy()
-                                == package_compilation::build_declarations::EntryPolicy::Library
-                        }),
+                    is_shared_library: evaluated.configuration.entry_schema.shared_library(),
                 },
                 &evaluated.configuration.generated_sources,
                 &evaluated.configuration.declared_product_selections,

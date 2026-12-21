@@ -105,6 +105,7 @@ impl ExecutedBuildEntry {
 
 #[derive(Clone)]
 pub struct ComputedBuildConfig {
+    pub entry_schema: package_compilation::build_declarations::CheckedEntrySchema,
     pub enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>, // Published programs in execution order; lets review inspect checked contracts without retaining source trees.
     pub dependency_preparations: std::sync::Arc<build_model::receipts::DependencyPreparations>, // Dependencies this checked Build activation waited for, in execution order.
@@ -140,6 +141,7 @@ impl ComputedBuildConfig {
             return true;
         }
         let Self {
+            entry_schema,
             enabled_unsafe_atoms,
             accepted_builds: _,
             dependency_preparations,
@@ -158,7 +160,8 @@ impl ComputedBuildConfig {
             executed_entry,
             generated_sources,
         } = self;
-        enabled_unsafe_atoms == &other.enabled_unsafe_atoms
+        entry_schema == &other.entry_schema
+            && enabled_unsafe_atoms == &other.enabled_unsafe_atoms
             && (std::sync::Arc::ptr_eq(dependency_preparations, &other.dependency_preparations)
                 || dependency_preparations == &other.dependency_preparations)
             && config == &other.config
@@ -195,6 +198,7 @@ impl std::fmt::Debug for ComputedBuildConfig {
             .field("accepted_builds", &self.accepted_builds.len())
             .field("dependency_preparations", &self.dependency_preparations)
             .field("config", &self.config)
+            .field("entry_schema", &self.entry_schema)
             .field("root_binding_requests", &self.root_binding_requests)
             .field(
                 "declared_product_selections",
