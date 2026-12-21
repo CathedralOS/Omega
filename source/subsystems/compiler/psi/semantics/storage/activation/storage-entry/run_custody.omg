@@ -1,450 +1,373 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/activation/run_custody.rs`.
+// Run descriptors and zeroed-run admission share a catalog of semantic identities.
+// A sum's field range selects only the first (zero-tag) variant.
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_AFFINE: u8 = 2u8;
+public const MULT_LINEAR: u8 = 3u8;
 
-public const ZERO_OK: u8 = 0u8;
-public const ZERO_ERR_CYCLE: u8 = 1u8;
-public const ZERO_ERR_MISSING_DECL: u8 = 2u8;
-public const ZERO_ERR_RESTRICTED: u8 = 3u8;
-public const ZERO_ERR_SCALAR: u8 = 4u8;
-public const ZERO_ERR_FIELD: u8 = 5u8;
-public const ZERO_ERR_EMPTY_SUM: u8 = 6u8;
-public const ZERO_ERR_UNSUPPORTED_SHAPE: u8 = 7u8;
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
 
-public const RC_SHAPE_SCALAR_ZEROABLE: u8 = 0u8;
-public const RC_SHAPE_SCALAR_CALLABLE: u8 = 1u8;
-public const RC_SHAPE_FIXED_ARRAY: u8 = 2u8;
-public const RC_SHAPE_RECORD: u8 = 3u8;
-public const RC_SHAPE_SUM: u8 = 4u8;
-public const RC_SHAPE_OTHER: u8 = 5u8;
+public const SHAPE_PRIMITIVE: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_RECORD: u8 = 3u8;
+public const SHAPE_SUM: u8 = 4u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
+public const SHAPE_BORROWED_BYTES: u8 = 6u8;
+public const SHAPE_ACCESS_VIEW: u8 = 7u8;
+public const SHAPE_ACCESSOR: u8 = 8u8;
+public const SHAPE_ATOMIC: u8 = 9u8;
 
-public const RC_FIELD_ZEROABLE_SCALAR: u8 = 0u8;
-public const RC_FIELD_CALLABLE_SCALAR: u8 = 1u8;
-public const RC_FIELD_STRUCTURAL: u8 = 2u8;
-public const RC_FIELD_OTHER: u8 = 3u8;
+public const FIELD_U64: u8 = 1u8;
+public const FIELD_ADDRESS64: u8 = 2u8;
+public const FIELD_SCALAR: u8 = 3u8;
+public const FIELD_STRUCTURAL: u8 = 4u8;
+public const FIELD_ATOMIC: u8 = 5u8;
 
-public data ZeroInitTypeRow [copy] {
-    type_id: u32;
-    is_plain_unrestricted: bool;
+public const OK: u8 = 0u8;
+public const ERR_MISSING_TYPE: u8 = 1u8;
+public const ERR_RUN_NOT_RECORD: u8 = 2u8;
+public const ERR_RUN_FIELD_COUNT: u8 = 3u8;
+public const ERR_RUN_BACKING_OR_COUNT: u8 = 4u8;
+public const ERR_EXTENT_INVALID: u8 = 5u8;
+public const ERR_PARTS_INVALID: u8 = 6u8;
+public const ERR_SLICE_VIEW_INVALID: u8 = 7u8;
+public const ERR_ZERO_CYCLE: u8 = 8u8;
+public const ERR_ZERO_RESTRICTED: u8 = 9u8;
+public const ERR_ZERO_SCALAR: u8 = 10u8;
+public const ERR_ZERO_SHAPE: u8 = 11u8;
+public const ERR_ZERO_EMPTY_SUM: u8 = 12u8;
+public const ERR_ZERO_FIELD: u8 = 13u8;
+public const ERR_CAPACITY: u8 = 14u8;
+
+public data RunTypeRow [copy] {
+    type_id: u64;
     shape: u8;
-    array_elem_type_id: u32;
+    multiplicity: u8;
+    owns_linear_claim: bool;
+    has_nominal_cleanup: bool;
+    no_code_affine_cleanup: bool;
+    has_erased_lifetimes: bool;
+    has_requires: bool;
+    has_quotient: bool;
+    has_scalar_restriction: bool;
+    view_access: u8;
+    element: u64;
+    field_start: u64;
+    field_len: u64;
     first_case_present: bool;
-    fields_start: u64;
-    fields_len: u64;
+    zeroable_scalar: bool;
+    supported_atomic: bool;
 }
 
-public data ZeroInitFieldRow [copy] {
+public data RunFieldRow [copy] {
+    id: u64;
     is_erased: bool;
     kind: u8;
-    child_type_id: u32;
+    child_type: u64;
+    zeroable_scalar: bool;
+    supported_atomic: bool;
 }
 
-public const MAX_UNBOUNDED_ZERO_TYPES: u64 = 1048576u64;
-public const MAX_UNBOUNDED_ZERO_WORK: u64 = 1000000u64;
+public data RunDescriptorResult [copy] {
+    status: u8;
+    extent_type: u64;
+    storage_field: u64;
+    count_field: u64;
+    base_field: u64;
+    length_field: u64;
+}
 
-const ZERO_MARK_UNVISITED: u8 = 0u8;
-const ZERO_MARK_ACTIVE: u8 = 1u8;
-const ZERO_MARK_COMPLETE: u8 = 2u8;
+machine unique_slot(
+    types: @[RunTypeRow],
+    id: u64,
+    pos: u64,
+    found: u64
+) -> u64
+    requires pos <= types.length
+    terminates by types.length - pos {
+    transition {
+        id == 0u64 -> types.length,
+        pos == types.length -> found,
+        types[pos].type_id != id -> unique_slot(types, id, pos + 1u64, found),
+        found < types.length -> types.length,
+        _ -> unique_slot(types, id, pos + 1u64, pos)
+    }
+}
+
+data RecordPair [copy] {
+    case Invalid;
+    case Pair(left: RunFieldRow, right: RunFieldRow);
+}
+
+machine record_pair(
+    row: RunTypeRow,
+    fields: @[RunFieldRow]
+) -> RecordPair {
+    let start: u64 = row.field_start;
+    transition row.shape == SHAPE_RECORD && row.field_len == 2u64 && start < fields.length && start + 1u64 < fields.length {
+        true -> RecordPair::Pair { left: fields[start], right: fields[start + 1u64] },
+        false -> RecordPair::Invalid
+    }
+}
+
+public machine validate_run_descriptor(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    run_type: u64
+) -> RunDescriptorResult {
+    let slot: u64 = unique_slot(types, run_type, 0u64, types.length);
+    transition {
+        slot >= types.length -> RunDescriptorResult { status: ERR_MISSING_TYPE, .. },
+        types[slot].shape != SHAPE_RECORD -> RunDescriptorResult { status: ERR_RUN_NOT_RECORD, .. },
+        _ ->
+            match record_pair(types[slot], fields) {
+                RecordPair::Invalid -> RunDescriptorResult { status: ERR_RUN_FIELD_COUNT, .. },
+                RecordPair::Pair { left, right } -> descriptor_fields(types, fields, left, right)
+            }
+    }
+}
+
+machine descriptor_fields(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    storage: RunFieldRow,
+    count: RunFieldRow
+) -> RunDescriptorResult {
+    let slot: u64 = unique_slot(types, storage.child_type, 0u64, types.length);
+    transition {
+        storage.is_erased || storage.kind != FIELD_STRUCTURAL || count.is_erased || count.kind != FIELD_U64 ->
+            RunDescriptorResult { status: ERR_RUN_BACKING_OR_COUNT, .. },
+        slot >= types.length -> RunDescriptorResult { status: ERR_EXTENT_INVALID, .. },
+        _ ->
+            match record_pair(types[slot], fields) {
+                RecordPair::Invalid -> RunDescriptorResult { status: ERR_EXTENT_INVALID, .. },
+                RecordPair::Pair { left, right } -> {
+                    transition left.is_erased || (left.kind != FIELD_ADDRESS64 && left.kind != FIELD_U64) || right.is_erased || right.kind != FIELD_U64 {
+                        true -> RunDescriptorResult { status: ERR_EXTENT_INVALID, .. },
+                        false ->
+                            RunDescriptorResult {
+                                status: OK,
+                                extent_type: storage.child_type,
+                                storage_field: storage.id,
+                                count_field: count.id,
+                                base_field: left.id,
+                                length_field: right.id
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_run_slice_view_shape(
+    types: @[RunTypeRow],
+    result_type: u64,
+    is_mutable: bool
+) -> u8 {
+    let slot: u64 = unique_slot(types, result_type, 0u64, types.length);
+    transition slot < types.length {
+        false -> ERR_SLICE_VIEW_INVALID,
+        true -> {
+            let row: RunTypeRow = types[slot];
+            let is_view: bool = row.shape == SHAPE_ELEMENT_VIEW || row.shape == SHAPE_BORROWED_BYTES;
+            let access_ok: bool = match is_mutable {
+                true -> row.view_access == ACCESS_MUTABLE_BORROW,
+                false -> row.view_access == ACCESS_NONE || row.view_access == ACCESS_SHARED_BORROW
+            };
+            transition is_view && access_ok {
+                true -> OK,
+                false -> ERR_SLICE_VIEW_INVALID
+            }
+        }
+    }
+}
+
+public machine validate_run_parts_record(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    parts_type: u64,
+    run_type: u64
+) -> u8 {
+    let slot: u64 = unique_slot(types, parts_type, 0u64, types.length);
+    transition slot < types.length && unique_slot(types, run_type, 0u64, types.length) < types.length {
+        false -> ERR_PARTS_INVALID,
+        true ->
+            match record_pair(types[slot], fields) {
+                RecordPair::Invalid -> ERR_PARTS_INVALID,
+                RecordPair::Pair { left, right } -> {
+                    transition left.kind == FIELD_STRUCTURAL && right.kind == FIELD_STRUCTURAL && left.child_type == run_type && right.child_type == run_type
+                            && !left.is_erased && !right.is_erased {
+                        true -> OK,
+                        false -> ERR_PARTS_INVALID
+                    }
+                }
+            }
+    }
+}
+
+const NEW: u8 = 0u8;
+const ACTIVE: u8 = 1u8;
+const VERIFIED: u8 = 2u8;
 
 public data ZeroFrame [copy] {
-    type_id: u32;
-    type_idx: u64;
-    array_pending: bool;
-    array_elem_id: u32;
-    next_field: u64;
-    end_field: u64;
+    slot: u64;
+    offset: u64;
 }
 
-machine clear_zero_marks_step(
+machine prepare_catalog(
+    types: @[RunTypeRow],
     marks: @mutable [u8],
-    type_cursor: u64,
-    types_len: u64
-)
-    requires type_cursor <= types_len
-    requires types_len <= marks.length
-    terminates by types_len - type_cursor {
-    transition type_cursor == types_len {
-        true -> {},
-        false -> {
-            marks[type_cursor] = ZERO_MARK_UNVISITED;
-            clear_zero_marks_step(marks, type_cursor + 1u64, types_len)
-        }
-    }
-}
-
-machine find_zero_type_unique_step(
-    types: @[ZeroInitTypeRow],
-    type_cursor: u64,
-    types_len: u64,
-    target_type_id: u32,
-    found_count: u64,
-    first_position: u64
-) -> u64
-    requires type_cursor <= types_len
-    requires types_len <= types.length
-    terminates by types_len - type_cursor {
-    transition type_cursor == types_len {
-        true -> {
-            transition found_count == 1u64 {
-                true -> first_position,
-                false -> types.length
-            }
-        },
-        false -> {
-            transition types[type_cursor].type_id == target_type_id {
-                false -> find_zero_type_unique_step(types, type_cursor + 1u64, types_len, target_type_id, found_count, first_position),
-                true -> {
-                    transition found_count == 0u64 {
-                        true -> find_zero_type_unique_step(types, type_cursor + 1u64, types_len, target_type_id, 1u64, type_cursor),
-                        false -> types.length
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine find_zero_type_step(
-    types: @[ZeroInitTypeRow],
-    type_cursor: u64,
-    types_len: u64,
-    target_type_id: u32
-) -> u64
-    requires type_cursor <= types_len
-    requires types_len <= types.length {
-    transition target_type_id == 0u32 {
-        true -> types.length,
-        false -> find_zero_type_unique_step(types, type_cursor, types_len, target_type_id, 0u64, types.length)
-    }
-}
-
-// Returns ZERO_OK / error for leaves, or 255 when composite frame must be pushed.
-machine classify_zero_leaf(
-    row: ZeroInitTypeRow
-) -> u8 {
-    transition !row.is_plain_unrestricted {
-        true -> ZERO_ERR_RESTRICTED,
-        false -> {
-            transition {
-                row.shape == RC_SHAPE_SCALAR_ZEROABLE -> ZERO_OK,
-                row.shape == RC_SHAPE_SCALAR_CALLABLE -> ZERO_ERR_SCALAR,
-                row.shape == RC_SHAPE_FIXED_ARRAY || row.shape == RC_SHAPE_RECORD -> 255u8,
-                row.shape == RC_SHAPE_SUM -> {
-                    transition row.first_case_present {
-                        true -> 255u8,
-                        false -> ZERO_ERR_EMPTY_SUM
-                    }
-                },
-                _ -> ZERO_ERR_UNSUPPORTED_SHAPE
-            }
-        }
-    }
-}
-
-machine push_zero_frame(
-    row: ZeroInitTypeRow,
-    type_position: u64,
-    fields_cap: u64,
-    frames: @mutable [ZeroFrame],
-    stack_pointer: u64
+    pos: u64,
+    dense: bool
 ) -> bool
-    requires stack_pointer < frames.length {
-    transition row.shape == RC_SHAPE_FIXED_ARRAY {
-        true -> {
-            frames[stack_pointer] = ZeroFrame {
-                type_id: row.type_id,
-                type_idx: type_position,
-                array_pending: true,
-                array_elem_id: row.array_elem_type_id,
-                next_field: 0u64,
-                end_field: 0u64
-            };
-            true
-        },
+    requires types.length <= marks.length
+    requires pos <= types.length
+    terminates by types.length - pos {
+    transition pos == types.length {
+        true -> dense,
         false -> {
-            transition row.fields_start <= fields_cap {
-                false -> false,
-                true -> {
-                    transition row.fields_len <= fields_cap - row.fields_start {
-                        false -> false,
-                        true -> {
-                            frames[stack_pointer] = ZeroFrame {
-                                type_id: row.type_id,
-                                type_idx: type_position,
-                                array_pending: false,
-                                array_elem_id: 0u32,
-                                next_field: row.fields_start,
-                                end_field: row.fields_start + row.fields_len
-                            };
-                            true
-                        }
-                    }
-                }
+            marks[pos] = NEW;
+            prepare_catalog(types, marks, pos + 1u64, dense && types[pos].type_id == pos + 1u64)
+        }
+    }
+}
+
+// Continue at the next field of the active parent after the child finishes.
+data ZeroStep [copy] {
+    case Complete;
+    case Descend(slot: u64, offset: u64);
+    case Refused(status: u8);
+}
+
+machine visit_child(
+    types: @[RunTypeRow],
+    dense: bool,
+    marks: @[u8],
+    identity: u64,
+    next_offset: u64
+) -> ZeroStep
+    requires types.length <= marks.length {
+    let slot: u64 = match dense && identity != 0u64 {
+        true -> identity - 1u64,
+        false -> unique_slot(types, identity, 0u64, types.length)
+    };
+    transition {
+        slot >= types.length -> ZeroStep::Refused { status: ERR_MISSING_TYPE },
+        marks[slot] == ACTIVE -> ZeroStep::Refused { status: ERR_ZERO_CYCLE },
+        marks[slot] == VERIFIED -> ZeroStep::Complete,
+        _ -> ZeroStep::Descend { slot: slot, offset: next_offset }
+    }
+}
+
+machine next_field(
+    types: @[RunTypeRow],
+    dense: bool,
+    marks: @[u8],
+    fields: @[RunFieldRow],
+    offset: u64
+) -> ZeroStep
+    requires types.length <= marks.length
+    requires offset <= fields.length
+    terminates by fields.length - offset {
+    transition offset == fields.length {
+        true -> ZeroStep::Complete,
+        false -> {
+            let field: RunFieldRow = fields[offset];
+            let next: u64 = offset + 1u64;
+            let step: ZeroStep = match {
+                field.is_erased -> ZeroStep::Refused { status: ERR_ZERO_FIELD },
+                field.kind == FIELD_STRUCTURAL -> visit_child(types, dense, marks, field.child_type, next),
+                field.kind == FIELD_U64 || field.kind == FIELD_ADDRESS64 -> ZeroStep::Complete,
+                field.kind == FIELD_ATOMIC && !field.supported_atomic -> ZeroStep::Refused { status: ERR_ZERO_FIELD },
+                field.kind != FIELD_SCALAR && field.kind != FIELD_ATOMIC -> ZeroStep::Refused { status: ERR_ZERO_FIELD },
+                !field.zeroable_scalar -> ZeroStep::Refused { status: ERR_ZERO_SCALAR },
+                _ -> ZeroStep::Complete
+            };
+            transition step {
+                ZeroStep::Complete -> next_field(types, dense, marks, fields, next),
+                ZeroStep::Refused { .. } -> step,
+                ZeroStep::Descend { .. } -> step
             }
         }
     }
 }
 
-machine count_zero_work_step(
-    types: @[ZeroInitTypeRow],
-    type_cursor: u64,
-    types_len: u64,
-    accumulated_work: u64
-) -> u64
-    requires type_cursor <= types_len
-    requires types_len <= types.length
-    terminates by types_len - type_cursor {
-    transition type_cursor == types_len {
-        true -> accumulated_work,
-        false -> {
-            let row: ZeroInitTypeRow = types[type_cursor];
-            let step_work: u64 = match row.shape == RC_SHAPE_FIXED_ARRAY {
-                true -> 1u64,
-                false -> row.fields_len
-            };
-            let next_work: u64 = match accumulated_work > MAX_UNBOUNDED_ZERO_WORK {
-                true -> MAX_UNBOUNDED_ZERO_WORK + 1u64,
-                false ->
-                    match step_work > MAX_UNBOUNDED_ZERO_WORK - accumulated_work {
-                        true -> MAX_UNBOUNDED_ZERO_WORK + 1u64,
-                        false -> accumulated_work + step_work
-                    }
-            };
-            count_zero_work_step(types, type_cursor + 1u64, types_len, next_work)
+machine next_child(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    dense: bool,
+    marks: @[u8],
+    row: RunTypeRow,
+    offset: u64
+) -> ZeroStep
+    requires types.length <= marks.length {
+    let restricted: bool = (row.multiplicity != MULT_UNRESTRICTED && row.multiplicity != MULT_AFFINE) || row.owns_linear_claim || row.has_nominal_cleanup
+        || !row.no_code_affine_cleanup || row.has_erased_lifetimes || row.has_requires || row.has_quotient || row.has_scalar_restriction;
+    transition {
+        restricted -> ZeroStep::Refused { status: ERR_ZERO_RESTRICTED },
+        row.shape == SHAPE_ATOMIC && !row.supported_atomic -> ZeroStep::Refused { status: ERR_ZERO_SHAPE },
+        row.shape == SHAPE_PRIMITIVE || row.shape == SHAPE_ATOMIC ->
+            match row.zeroable_scalar {
+                true -> ZeroStep::Complete,
+                false -> ZeroStep::Refused { status: ERR_ZERO_SCALAR }
+            },
+        row.shape == SHAPE_FIXED_ARRAY ->
+            match offset == 0u64 {
+                true -> visit_child(types, dense, marks, row.element, 1u64),
+                false -> ZeroStep::Complete
+            },
+        row.shape == SHAPE_SUM && !row.first_case_present -> ZeroStep::Refused { status: ERR_ZERO_EMPTY_SUM },
+        row.shape != SHAPE_RECORD && row.shape != SHAPE_SUM -> ZeroStep::Refused { status: ERR_ZERO_SHAPE },
+        _ -> {
+            let start: u64 = row.field_start;
+            let length: u64 = row.field_len;
+            transition start <= fields.length && length <= fields.length - start && offset <= length {
+                true -> next_field(types, dense, marks, @fields[start..start + length], offset),
+                false -> ZeroStep::Refused { status: ERR_ZERO_FIELD }
+            }
         }
     }
 }
 
-machine zero_dfs_step(
-    types: @[ZeroInitTypeRow],
-    types_len: u64,
-    fields: @[ZeroInitFieldRow],
+// Each reachable type is entered and completed once. Fields and repeated
+// edges are scanned in declaration order without allocating sibling frames.
+machine walk_zero(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    dense: bool,
     marks: @mutable [u8],
     frames: @mutable [ZeroFrame],
-    stack_pointer: u64,
-    remaining_unvisited: u64,
-    remaining_work: u64
+    depth: u64,
+    remaining: u64
 ) -> u8
-    requires types_len <= types.length
-    requires types_len <= marks.length
-    requires types_len <= MAX_UNBOUNDED_ZERO_TYPES
-    requires stack_pointer <= frames.length
-    requires frames.length <= MAX_UNBOUNDED_ZERO_TYPES
-    requires remaining_unvisited <= MAX_UNBOUNDED_ZERO_TYPES
-    requires remaining_work <= MAX_UNBOUNDED_ZERO_WORK
-    terminates by 2u64 * remaining_unvisited + remaining_work + stack_pointer {
-    transition stack_pointer == 0u64 {
-        true -> ZERO_OK,
-        false -> {
-            let top_position: u64 = stack_pointer - 1u64;
-            let top: ZeroFrame = frames[top_position];
-            transition top.array_pending {
+    requires types.length <= marks.length
+    requires depth <= frames.length
+    terminates by remaining {
+    transition {
+        depth == 0u64 -> OK,
+        remaining == 0u64 -> ERR_CAPACITY,
+        _ -> {
+            let top: u64 = depth - 1u64;
+            let frame: ZeroFrame = frames[top];
+            transition frame.slot < types.length {
+                false -> ERR_MISSING_TYPE,
                 true -> {
-                    transition remaining_work == 0u64 {
-                        true -> ZERO_ERR_CYCLE,
-                        false -> {
-                            let next_work: u64 = remaining_work - 1u64;
-                            let child_type_id: u32 = top.array_elem_id;
-                            frames[top_position] = ZeroFrame {
-                                type_id: top.type_id,
-                                type_idx: top.type_idx,
-                                array_pending: false,
-                                array_elem_id: 0u32,
-                                next_field: top.next_field,
-                                end_field: top.end_field
-                            };
-                            let child_position: u64 = find_zero_type_step(types, 0u64, types_len, child_type_id);
-                            transition child_position < types_len {
-                                false -> ZERO_ERR_MISSING_DECL,
-                                true -> {
-                                    transition marks[child_position] == ZERO_MARK_ACTIVE {
-                                        true -> ZERO_ERR_CYCLE,
-                                        false -> {
-                                            transition marks[child_position] == ZERO_MARK_COMPLETE {
-                                                true -> zero_dfs_step(types, types_len, fields, marks, frames, stack_pointer, remaining_unvisited, next_work),
-                                                false -> {
-                                                    let child: ZeroInitTypeRow = types[child_position];
-                                                    let leaf: u8 = classify_zero_leaf(child);
-                                                    transition leaf == ZERO_OK {
-                                                        true -> {
-                                                            marks[child_position] = ZERO_MARK_COMPLETE;
-                                                            zero_dfs_step(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                marks,
-                                                                frames,
-                                                                stack_pointer,
-                                                                remaining_unvisited,
-                                                                next_work
-                                                            )
-                                                        },
-                                                        false -> {
-                                                            transition leaf != 255u8 {
-                                                                true -> leaf,
-                                                                false -> {
-                                                                    transition stack_pointer < frames.length && remaining_unvisited > 0u64 {
-                                                                        false -> ZERO_ERR_CYCLE,
-                                                                        true -> {
-                                                                            transition push_zero_frame(
-                                                                                    child,
-                                                                                    child_position,
-                                                                                    fields.length,
-                                                                                    frames,
-                                                                                    stack_pointer
-                                                                                ) {
-                                                                                false -> ZERO_ERR_UNSUPPORTED_SHAPE,
-                                                                                true -> {
-                                                                                    marks[child_position] = ZERO_MARK_ACTIVE;
-                                                                                    zero_dfs_step(
-                                                                                        types,
-                                                                                        types_len,
-                                                                                        fields,
-                                                                                        marks,
-                                                                                        frames,
-                                                                                        stack_pointer + 1u64,
-                                                                                        remaining_unvisited - 1u64,
-                                                                                        next_work
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition top.next_field >= top.end_field {
-                        true -> {
-                            match top.type_idx < types_len {
-                                true -> {
-                                    marks[top.type_idx] = ZERO_MARK_COMPLETE;
-                                },
-                                false -> {}
-                            };
-                            zero_dfs_step(types, types_len, fields, marks, frames, top_position, remaining_unvisited, remaining_work)
+                    let step: ZeroStep = next_child(types, fields, dense, @marks[..], types[frame.slot], frame.offset);
+                    transition step {
+                        ZeroStep::Refused { status } -> status,
+                        ZeroStep::Complete -> {
+                            marks[frame.slot] = VERIFIED;
+                            walk_zero(types, fields, dense, marks, frames, top, remaining - 1u64)
                         },
-                        false -> {
-                            transition remaining_work == 0u64 {
-                                true -> ZERO_ERR_CYCLE,
-                                false -> {
-                                    let next_work: u64 = remaining_work - 1u64;
-                                    transition top.next_field < fields.length {
-                                        false -> ZERO_ERR_FIELD,
-                                        true -> {
-                                            let field_row: ZeroInitFieldRow = fields[top.next_field];
-                                            frames[top_position] = ZeroFrame {
-                                                type_id: top.type_id,
-                                                type_idx: top.type_idx,
-                                                array_pending: false,
-                                                array_elem_id: 0u32,
-                                                next_field: top.next_field + 1u64,
-                                                end_field: top.end_field
-                                            };
-                                            transition field_row.is_erased || field_row.kind == RC_FIELD_ZEROABLE_SCALAR {
-                                                true -> zero_dfs_step(types, types_len, fields, marks, frames, stack_pointer, remaining_unvisited, next_work),
-                                                false -> {
-                                                    transition field_row.kind == RC_FIELD_CALLABLE_SCALAR {
-                                                        true -> ZERO_ERR_SCALAR,
-                                                        false -> {
-                                                            transition field_row.kind != RC_FIELD_STRUCTURAL {
-                                                                true -> ZERO_ERR_FIELD,
-                                                                false -> {
-                                                                    let child_type_id: u32 = field_row.child_type_id;
-                                                                    let child_position: u64 = find_zero_type_step(types, 0u64, types_len, child_type_id);
-                                                                    transition child_position < types_len {
-                                                                        false -> ZERO_ERR_MISSING_DECL,
-                                                                        true -> {
-                                                                            transition marks[child_position] == ZERO_MARK_ACTIVE {
-                                                                                true -> ZERO_ERR_CYCLE,
-                                                                                false -> {
-                                                                                    transition marks[child_position] == ZERO_MARK_COMPLETE {
-                                                                                        true ->
-                                                                                            zero_dfs_step(
-                                                                                                types,
-                                                                                                types_len,
-                                                                                                fields,
-                                                                                                marks,
-                                                                                                frames,
-                                                                                                stack_pointer,
-                                                                                                remaining_unvisited,
-                                                                                                next_work
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            let child: ZeroInitTypeRow = types[child_position];
-                                                                                            let leaf: u8 = classify_zero_leaf(child);
-                                                                                            transition leaf == ZERO_OK {
-                                                                                                true -> {
-                                                                                                    marks[child_position] = ZERO_MARK_COMPLETE;
-                                                                                                    zero_dfs_step(
-                                                                                                        types,
-                                                                                                        types_len,
-                                                                                                        fields,
-                                                                                                        marks,
-                                                                                                        frames,
-                                                                                                        stack_pointer,
-                                                                                                        remaining_unvisited,
-                                                                                                        next_work
-                                                                                                    )
-                                                                                                },
-                                                                                                false -> {
-                                                                                                    transition leaf != 255u8 {
-                                                                                                        true -> leaf,
-                                                                                                        false -> {
-                                                                                                            transition stack_pointer < frames.length
-                                                                                                                    && remaining_unvisited > 0u64 {
-                                                                                                                false -> ZERO_ERR_CYCLE,
-                                                                                                                true -> {
-                                                                                                                    transition push_zero_frame(
-                                                                                                                            child,
-                                                                                                                            child_position,
-                                                                                                                            fields.length,
-                                                                                                                            frames,
-                                                                                                                            stack_pointer
-                                                                                                                        ) {
-                                                                                                                        false -> ZERO_ERR_UNSUPPORTED_SHAPE,
-                                                                                                                        true -> {
-                                                                                                                            marks[child_position] = ZERO_MARK_ACTIVE;
-                                                                                                                            zero_dfs_step(
-                                                                                                                                types,
-                                                                                                                                types_len,
-                                                                                                                                fields,
-                                                                                                                                marks,
-                                                                                                                                frames,
-                                                                                                                                stack_pointer + 1u64,
-                                                                                                                                remaining_unvisited - 1u64,
-                                                                                                                                next_work
-                                                                                                                            )
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                        ZeroStep::Descend { slot, offset } -> {
+                            transition depth < frames.length && slot < types.length {
+                                false -> ERR_CAPACITY,
+                                true -> {
+                                    frames[top].offset = offset;
+                                    frames[depth] = ZeroFrame { slot: slot, .. };
+                                    marks[slot] = ACTIVE;
+                                    walk_zero(types, fields, dense, marks, frames, depth + 1u64, remaining - 1u64)
                                 }
                             }
                         }
@@ -455,60 +378,22 @@ machine zero_dfs_step(
     }
 }
 
-// Mirrors `validate_zero_initializable_type(types, element)` with caller-owned scratch slices.
-// `marks` must have length >= `types_len` (cleared on entry for dirty buffer reuse).
 public machine validate_zero_initializable_type(
-    types: @[ZeroInitTypeRow],
-    types_len: u64,
-    fields: @[ZeroInitFieldRow],
-    root_type_id: u32,
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    root: u64,
     marks: @mutable [u8],
     frames: @mutable [ZeroFrame]
-) -> u8
-    requires types_len <= types.length {
-    let root_position: u64 = find_zero_type_step(types, 0u64, types_len, root_type_id);
-    transition root_position < types_len {
-        false -> ZERO_ERR_MISSING_DECL,
-        true -> {
-            let root: ZeroInitTypeRow = types[root_position];
-            let leaf: u8 = classify_zero_leaf(root);
-            transition leaf != 255u8 {
-                true -> leaf,
-                false -> {
-                    transition types_len <= MAX_UNBOUNDED_ZERO_TYPES && marks.length >= types_len && frames.length >= 1u64 {
-                        false -> ZERO_ERR_CYCLE,
-                        true -> {
-                            let total_work: u64 = count_zero_work_step(types, 0u64, types_len, 0u64);
-                            transition total_work <= MAX_UNBOUNDED_ZERO_WORK {
-                                false -> ZERO_ERR_CYCLE,
-                                true -> {
-                                    let active_frame_cap: u64 = match frames.length <= types_len {
-                                        true -> frames.length,
-                                        false -> types_len
-                                    };
-                                    clear_zero_marks_step(marks, 0u64, types_len);
-                                    transition push_zero_frame(root, root_position, fields.length, @mutable frames[..active_frame_cap], 0u64) {
-                                        false -> ZERO_ERR_UNSUPPORTED_SHAPE,
-                                        true -> {
-                                            marks[root_position] = ZERO_MARK_ACTIVE;
-                                            zero_dfs_step(
-                                                types,
-                                                types_len,
-                                                fields,
-                                                marks,
-                                                @mutable frames[..active_frame_cap],
-                                                1u64,
-                                                types_len - 1u64,
-                                                total_work
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+) -> u8 {
+    let slot: u64 = unique_slot(types, root, 0u64, types.length);
+    transition {
+        slot >= types.length -> ERR_MISSING_TYPE,
+        types.length > 0x7fffffffffffffffu64 || marks.length < types.length || frames.length == 0u64 -> ERR_CAPACITY,
+        _ -> {
+            let dense: bool = prepare_catalog(types, marks, 0u64, true);
+            marks[slot] = ACTIVE;
+            frames[0u64] = ZeroFrame { slot: slot, .. };
+            walk_zero(types, fields, dense, marks, frames, 1u64, 2u64 * types.length)
         }
     }
 }

@@ -105,7 +105,7 @@ machine check_alts_order_step(
             let g: CrashRouteGuardRow = alts[idx];
             let order_ok: bool = !has_prev || prev_key < g.order_key;
             let truth_ok: bool = g.kind != GUARD_TRUTH || len == 1u64;
-            transition order_ok && truth_ok {
+            transition order_ok && truth_ok && g.kind <= GUARD_PRED_BAD_SHIFT {
                 false -> false,
                 true -> check_alts_order_step(alts, idx + 1u64, end, len, true, g.order_key)
             }
