@@ -89,6 +89,7 @@ pub use effects::{
     validate_machine_effect_catalog,
 };
 pub use identity::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
+pub use instructions::VectorOpMetadata as VectorOpDescriptor;
 pub use instructions::{
     AccessorScalarForm, FloatResultPolicyForm, FloatResultPolicyKind, FrameSlotAccess,
     FrameSlotAccessKind, IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation,
@@ -97,8 +98,9 @@ pub use instructions::{
     MemoryEffect, PackedByteWidth, PackedDifferenceOp, PackedFloatReduceOp, PackedIntReduceOp,
     PackedShuffleFastPattern, RematerializationClass, SelectArmTransform, SelectI64Condition,
     SelectedCallTarget, SelectedImageAddressReference, SelectedInstruction,
-    SelectedInstructionKind, ShiftDirection, ShiftedAluOp, float_bit_transfer_properties,
-    ieee_float_arithmetic_is_trapping, instruction_position, is_float_bit_transfer,
+    SelectedInstructionKind, ShiftDirection, ShiftedAluOp, VectorMemoryRole, VectorOpMetadata,
+    VectorWidthBits, float_bit_transfer_properties, ieee_float_arithmetic_is_trapping,
+    instruction_position, is_float_bit_transfer,
 };
 pub use invariants::{
     SelectedFunctionInvariantError, SelectedInvariantScratch, verify_selected_function_invariants,
