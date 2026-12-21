@@ -459,6 +459,51 @@ public machine main() crashes? Trap {{
 }
 
 #[test]
+fn a_provider_can_return_an_issued_value_without_acquiring_its_issuance_or_write_rights() {
+    let policy = DECLARATIONS
+        .replace("data Ticket {", "public data Ticket {")
+        .replace("domain Ticket::Stamped", "public domain Ticket::Stamped")
+        .replace("WRITERS", "[]");
+    let source = format!(
+        r#"{policy}
+public boundary trait Clock {{ machine tick() -> Ticket in Stamped reaches none; }}
+public ClockProvider satisfies Clock {{
+    machine tick() -> Ticket in Stamped {{ stamp(Ticket {{ amount: 8u32 }}) }}
+}}
+machine cost() -> u32 {{
+    mutable ticket: Ticket in Stamped = Clock::tick();
+    ticket.amount
+}}
+public machine main() crashes? Trap {{
+    transition cost() == 8u32 {{ true -> {{}}, false -> {{ crash Trap; }} }}
+}}"#
+    );
+    let invoke = |program: &str, command: &str| {
+        project::check(
+            "returned-issued-ticket",
+            &[("main.omg", program), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        )
+    };
+    let (ok, report) = invoke(&source, "run");
+    assert!(ok, "{report}");
+
+    let changed = source.replace("ticket.amount", "ticket.amount = 9u32; ticket.amount");
+    let (ok, report) = invoke(&changed, "--check");
+    assert!(!ok && report.contains("not allowed to write"), "{report}");
+
+    let forged = source.replace(
+        "stamp(Ticket { amount: 8u32 })",
+        "Ticket { amount: 8u32 } as +Stamped",
+    );
+    let (ok, report) = invoke(&forged, "--check");
+    assert!(
+        !ok && report.contains("not one of the domain's establishment routes"),
+        "{report}"
+    );
+}
+
+#[test]
 fn an_owned_boundary_argument_keeps_its_issued_reader_at_the_forwarding_call() {
     let policy = DECLARATIONS
         .replace("data Ticket {", "public data Ticket {")
