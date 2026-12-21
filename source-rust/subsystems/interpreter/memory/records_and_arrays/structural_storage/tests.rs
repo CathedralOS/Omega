@@ -149,3 +149,49 @@ fn prune_rows_handles_empty_root_single_and_multi_child_subtrees() {
         Some(&30)
     );
 }
+
+#[test]
+fn sweep_visits_each_present_identity_once_across_gaps_and_extremes() {
+    let field = StructuralFieldId::new(1).unwrap();
+    let mut rows = crate::storage::runtime_rows::RuntimeRows::new(None);
+    let identities = [0, 1, 800, u64::MAX - 1, u64::MAX];
+    for opaque_identity in identities {
+        for index in 0..128 {
+            for namespace in [
+                StructuralFieldNamespace::Member,
+                StructuralFieldNamespace::CasePayload,
+            ] {
+                let parent = StructuralRuntimePlace {
+                    opaque_identity,
+                    path: vec![StructuralPathSegment::FixedIndex(index)],
+                };
+                rows.insert(
+                    StructuralScalarRuntimeField {
+                        parent,
+                        namespace,
+                        field,
+                    },
+                    index,
+                )
+                .unwrap();
+            }
+        }
+    }
+    let mut visited = Vec::new();
+    retain_identities(&mut rows, |identity, _| {
+        visited.push(identity);
+        matches!(identity, 1 | 800 | u64::MAX)
+    });
+    assert_eq!(visited, identities);
+    assert_eq!(rows.len(), 3 * 256);
+    for identity in identities {
+        let expected = if matches!(identity, 1 | 800 | u64::MAX) {
+            256
+        } else {
+            0
+        };
+        assert_eq!(identity_cells(&rows, identity).count(), expected);
+    }
+    retain_rooted(&mut rows, &crate::SortedIdSet::new());
+    assert!(rows.is_empty());
+}

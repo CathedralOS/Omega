@@ -284,18 +284,21 @@ impl ArrayInitialization {
     }
 
     pub(crate) fn reclaim_orphan_records(&mut self, roots: &mut crate::SortedIdSet<u64>) {
-        if self.rows.is_empty() {
-            return;
-        }
-        // An empty array's marker owns its identity. The owner of a zeroed array
-        // determines when its element defaults can be reclaimed.
-        for (home, state) in self.rows.iter() {
-            if state.value == InitialValue::EmptyArray {
-                roots.insert(home.opaque_identity);
+        // An empty-array marker anywhere in an allocation keeps the whole
+        // identity live, including earlier zeroed siblings and other tables.
+        use crate::storage::structural_storage::{identity_cells, retain_identities};
+        retain_identities(&mut self.rows, |identity, rows| {
+            if roots.contains(&identity) {
+                return true;
             }
-        }
-        self.rows
-            .retain(|home, _| roots.contains(&home.opaque_identity));
+            if identity_cells(rows, identity)
+                .any(|(_, state)| state.value == InitialValue::EmptyArray)
+            {
+                roots.insert(identity);
+                return true;
+            }
+            false
+        });
     }
 
     pub(crate) fn has_empty_array(&self, root: &StructuralRuntimePlace) -> bool {
@@ -577,4 +580,42 @@ fn select(
         return Err(malformed());
     }
     Ok(structural_type)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_marker_retains_earlier_zeroed_sibling_and_publishes_root() {
+        let mut initialization = ArrayInitialization::new(None);
+        let ty = StructuralTypeId::new(1).unwrap();
+        let place = |opaque_identity, index| StructuralRuntimePlace {
+            opaque_identity,
+            path: vec![StructuralPathSegment::FixedIndex(index)],
+        };
+        for identity in [0, 7, 8, u64::MAX] {
+            initialization
+                .establish_zeroed_elements(place(identity, 0), ty)
+                .unwrap();
+        }
+        initialization
+            .rows
+            .insert(
+                place(7, 1),
+                ArrayInitializationState {
+                    structural_type: ty,
+                    initialized: true,
+                    value: InitialValue::EmptyArray,
+                },
+            )
+            .unwrap();
+        let mut roots = crate::SortedIdSet::from([8]);
+        initialization.reclaim_orphan_records(&mut roots);
+        assert_eq!(roots.as_slice(), &[7, 8]);
+        assert_eq!(initialization.rows.len(), 3);
+        for key in [place(7, 0), place(7, 1), place(8, 0)] {
+            assert!(initialization.rows.contains_key(&key));
+        }
+    }
 }

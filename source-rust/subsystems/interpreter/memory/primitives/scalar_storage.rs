@@ -426,6 +426,13 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         self.version = self.version.wrapping_add(1);
         self.rows.retain(|key, cell| keep(key, cell));
     }
+    pub(crate) fn retain_rooted(&mut self, roots: &crate::SortedIdSet<u64>)
+    where
+        Key: crate::storage::structural_storage::StorageKey,
+    {
+        self.version = self.version.wrapping_add(1);
+        crate::storage::structural_storage::retain_rooted(&mut self.rows, roots);
+    }
     pub(crate) fn take(&mut self) -> Self {
         self.version = self.version.wrapping_add(1);
         Self {
