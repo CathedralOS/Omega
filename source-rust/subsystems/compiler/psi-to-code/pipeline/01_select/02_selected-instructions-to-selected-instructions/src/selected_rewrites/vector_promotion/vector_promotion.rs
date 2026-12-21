@@ -4093,6 +4093,7 @@ fn wide_vector_operation(kind: SelectedInstructionKind) -> bool {
             | Kind::PackedLoadInteger512 { .. }
             | Kind::PackedStoreInteger512 { .. }
             | Kind::PackedCopy512Reg
+            | Kind::Vpternlogd512 { .. }
             | Kind::PackedIntegerBinary512 { .. }
             | Kind::PackedIntegerUnary512 { .. }
             | Kind::PackedBroadcastGpr512 { .. }

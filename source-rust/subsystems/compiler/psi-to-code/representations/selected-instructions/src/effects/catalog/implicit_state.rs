@@ -222,6 +222,9 @@ impl MachineAlternativeFamily {
             | Self::PackedMulF32x16
             | Self::PackedFmaF32x4
             | Self::PackedUsdotAddU8I8x64ToI32x16
+            | Self::Vpternlogd128
+            | Self::Vpternlogd256
+            | Self::Vpternlogd512
             | Self::PackedFmaF32x16
             | Self::PackedSha256Rounds2
             | Self::PackedFmaF64x2
@@ -566,6 +569,8 @@ impl MachineAlternativeFamily {
             | Self::CopyBytes
             | Self::VectorCopyBytes
             | Self::StreamingCopy
+            | Self::Bmi1AndnI64
+            | Self::Bmi2BzhiU64
             | Self::BitwiseAndI64
             | Self::BitwiseXorI64
             | Self::CallAggregate

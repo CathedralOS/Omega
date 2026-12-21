@@ -1004,6 +1004,23 @@ pub(crate) fn encode_unchecked(
             rr64(&mut bytes, 0x89, source, destination);
             append_shift_by_cl(&mut bytes, digit, destination);
         }
+        Kind::Bmi1AndnI64 | Kind::Bmi2BzhiU64 => {
+            // ANDN complements vvvv. BZHI takes its index from vvvv.
+            let (source, control, opcode) = if kind == Kind::Bmi1AndnI64 {
+                (regs[1], regs[0], 0xf2)
+            } else {
+                (regs[0], regs[1], 0xf5)
+            };
+            let destination = regs[2];
+            let extensions = 0xe2 ^ ((destination & 8) << 4) ^ ((source & 8) << 2);
+            bytes.extend([
+                0xc4,
+                extensions,
+                0x80 | ((!control & 15) << 3),
+                opcode,
+                modrm(3, destination, source),
+            ]);
+        }
         Kind::Bmi2WrappingShiftI64 { direction } | Kind::Bmi2ExactShiftI64 { direction, .. } => {
             // BMI2 3-operand variable shifts (`shlx`/`sarx`/`shrx`):
             // VEX.LZ.{66,F3,F2}.0F38.W1 F7 /r — ModRM.reg = dst, ModRM.rm = src, VEX.vvvv = ~count.
@@ -1213,6 +1230,8 @@ pub(crate) fn footprint(
         | Kind::WrappingSubtractI64
         | Kind::ExactMultiplyI64 { .. }
         | Kind::WrappingMultiplyI64
+        | Kind::Bmi1AndnI64
+        | Kind::Bmi2BzhiU64
         | Kind::BitwiseAndI64
         | Kind::BitwiseOrI64
         | Kind::BitwiseXorI64 => (vec![0, 1], vec![2], true),

@@ -255,6 +255,8 @@ fn declaration(
         | Semantic::SaturatingRemainder(_)
         | Semantic::SaturatingMultiply(_)
         | Semantic::TrappingInteger(_)
+        | Semantic::Bmi1AndnI64
+        | Semantic::Bmi2BzhiU64
         | Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseNotI64
@@ -489,7 +491,10 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = cached.ymm_high.clone();
             effects
         }
-        Semantic::PackedFmaF32x16
+        Semantic::Vpternlogd128
+        | Semantic::Vpternlogd256
+        | Semantic::Vpternlogd512
+        | Semantic::PackedFmaF32x16
         | Semantic::PackedUsdotAddU8I8x64ToI32x16
         | Semantic::PackedFmaF32x8Reg => plain(vec![0, 1, 2], vec![3]),
         Semantic::PackedAvxVnniDotAddU8I8x32Reg => plain(vec![0, 1, 2], vec![3]),
@@ -987,6 +992,8 @@ fn encoded_effects(
         | Semantic::ExactShiftLeftI64
         | Semantic::ExactShiftRightI64
         | Semantic::ExactShiftRightU64
+        | Semantic::Bmi1AndnI64
+        | Semantic::Bmi2BzhiU64
         | Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseXorI64
@@ -1479,6 +1486,9 @@ fn size(semantic: Semantic) -> Size {
             Size::ExactBytes(saturating_form(semantic, carrier).byte_count())
         }
         Semantic::TrappingInteger(form) => Size::ExactBytes(TrappingShape::of(form).byte_count()),
+        Semantic::Bmi1AndnI64 | Semantic::Bmi2BzhiU64 => Size::ExactBytes(5),
+        Semantic::Vpternlogd128 => crate::encoder_resolved(7, Some(13)),
+        Semantic::Vpternlogd256 | Semantic::Vpternlogd512 => Size::ExactBytes(7),
         Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseNotI64

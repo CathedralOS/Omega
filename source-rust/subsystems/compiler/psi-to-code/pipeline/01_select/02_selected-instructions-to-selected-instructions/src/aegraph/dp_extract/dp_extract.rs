@@ -29,6 +29,7 @@ use selected_instruction_analyses::simd_cost::{RegisterBudget, SimdProfile};
 use selected_instructions::SelectedBlockId;
 use target::{Architecture, NativeTarget};
 
+pub(super) mod bitwise;
 mod bounded;
 mod simd;
 pub(super) use simd::{placed_gpr_pressure, placed_score};

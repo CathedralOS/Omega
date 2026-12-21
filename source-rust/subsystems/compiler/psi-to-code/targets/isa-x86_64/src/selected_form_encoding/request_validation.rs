@@ -175,6 +175,8 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::ExactShiftLeftI64 { .. } => (Family::ExactShiftLeftI64, 3, 0),
         Kind::ExactShiftRightI64 { .. } => (Family::ExactShiftRightI64, 3, 0),
         Kind::ExactShiftRightU64 { .. } => (Family::ExactShiftRightU64, 3, 0),
+        Kind::Bmi1AndnI64 => (Family::Bmi1AndnI64, 3, 0),
+        Kind::Bmi2BzhiU64 => (Family::Bmi2BzhiU64, 3, 0),
         Kind::Bmi2WrappingShiftI64 { .. } => (Family::Bmi2WrappingShiftI64, 3, 0),
         Kind::Bmi2ExactShiftI64 { .. } => (Family::Bmi2ExactShiftI64, 3, 0),
         Kind::ExactAddI64Immediate { .. } => (Family::ExactAddI64Immediate, 2, 0),

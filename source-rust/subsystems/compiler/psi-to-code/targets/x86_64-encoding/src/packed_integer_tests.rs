@@ -2715,3 +2715,22 @@ fn wide_integer_binary_encodings_distinguish_opcode_maps_and_qword_width() {
         assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
     }
 }
+
+#[test]
+fn vpternlogd_round_trips_every_table() {
+    for length_code in 0..=2 {
+        for imm8 in 0..=255 {
+            let bytes = encode_check(Vpternlogd {
+                length_code,
+                destination: 31,
+                left: 20,
+                right: 9,
+                imm8,
+            });
+            assert_eq!(
+                bytes,
+                [0x62, 0x43, 0x5d, length_code << 5, 0x25, 0xf9, imm8]
+            );
+        }
+    }
+}

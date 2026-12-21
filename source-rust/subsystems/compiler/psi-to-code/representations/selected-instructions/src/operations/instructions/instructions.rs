@@ -604,6 +604,9 @@ pub enum SelectedInstructionKind {
     PackedMulF32x16,
     PackedFmaF32x4,
     PackedUsdotAddU8I8x64ToI32x16,
+    Vpternlogd128 { imm8: u8 },
+    Vpternlogd256 { imm8: u8 },
+    Vpternlogd512 { imm8: u8 },
     PackedFmaF32x16,
     PackedSha256Rounds2,
     PackedFmaF64x2,
@@ -1417,6 +1420,8 @@ pub enum SelectedInstructionKind {
     WrappingSubtractI64,
     WrappingMultiplyI64,
     CopyI64,
+    Bmi1AndnI64,
+    Bmi2BzhiU64,
     BitwiseAndI64,
     BitwiseOrI64,
     BitwiseXorI64,
@@ -1728,6 +1733,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMulF32x16
             | $crate::SelectedInstructionKind::PackedFmaF32x4
             | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
+            | $crate::SelectedInstructionKind::Vpternlogd128 { .. }
+            | $crate::SelectedInstructionKind::Vpternlogd256 { .. }
+            | $crate::SelectedInstructionKind::Vpternlogd512 { .. }
             | $crate::SelectedInstructionKind::PackedFmaF32x16
             | $crate::SelectedInstructionKind::PackedSha256Rounds2
             | $crate::SelectedInstructionKind::PackedFmaF64x2

@@ -62,6 +62,13 @@ pub enum Instruction {
         base: u8,
         displacement: i32,
     },
+    Vpternlogd {
+        length_code: u8,
+        destination: u8,
+        left: u8,
+        right: u8,
+        imm8: u8,
+    },
     Vfmadd231psZmm {
         accumulator_zmm: u8,
         left_zmm: u8,

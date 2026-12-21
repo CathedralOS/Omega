@@ -348,6 +348,20 @@ impl Instruction {
                 base,
                 ..
             } => (source_zmm, 0, base, 1, lane.prefix(), 0x7f, true),
+            Self::Vpternlogd {
+                length_code,
+                destination,
+                left,
+                right,
+                imm8,
+            } => {
+                if length_code > 2 {
+                    return None;
+                }
+                control = 8 | (length_code << 5);
+                immediate = Some(imm8);
+                (destination, left, right, 3, 1, 0x25, false)
+            }
             Self::Vfmadd231psZmm {
                 accumulator_zmm,
                 left_zmm,
@@ -551,7 +565,15 @@ impl Instruction {
             _ => 0,
         };
         let map = extensions & 7;
-        let instruction = if vector_control < 0x40 {
+        let instruction = if map == 3 && opcode == 0x25 && operands >> 6 == 3 {
+            Self::Vpternlogd {
+                length_code: vector_control >> 5,
+                destination: register,
+                left: first_source,
+                right: operand,
+                imm8: *bytes.get(6)?,
+            }
+        } else if vector_control < 0x40 {
             let ymm = vector_control & 0x20 != 0;
             let prefix = source & 0x83;
             match (ymm, opcode, operands >> 6) {

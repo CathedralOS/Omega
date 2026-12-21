@@ -19,6 +19,24 @@ fn zmm_half_views_and_extrema_select_single_instructions() {
     let binary = |operation| Kind::PackedIntegerBinary512 { operation };
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
+            Kind::Vpternlogd128 { imm8: 0xca },
+            Family::Vpternlogd128,
+            &["xmm2", "xmm3", "xmm1", "xmm1"],
+            &[0x62, 0xf3, 0x6d, 8, 0x25, 0xcb, 0xca],
+        ),
+        (
+            Kind::Vpternlogd256 { imm8: 0x96 },
+            Family::Vpternlogd256,
+            &["ymm17", "ymm31", "ymm16", "ymm16"],
+            &[0x62, 0x83, 0x75, 0x20, 0x25, 0xc7, 0x96],
+        ),
+        (
+            Kind::Vpternlogd512 { imm8: 0x78 },
+            Family::Vpternlogd512,
+            &["zmm20", "zmm9", "zmm31", "zmm31"],
+            &[0x62, 0x43, 0x5d, 0x40, 0x25, 0xf9, 0x78],
+        ),
+        (
             Kind::PackedInsertHigh256Of512Reg,
             Family::PackedInsertHigh256Of512Reg,
             &["ymm2", "ymm3", "zmm16"],
@@ -2796,5 +2814,38 @@ fn vpmulhw_i16x16_and_vpmaddubsw_encode_zero_clobber() {
                 .unwrap(),
             encoded
         );
+    }
+}
+
+#[test]
+fn every_ternary_table_survives_xmm_destination_aliases() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let view = |name| physical.model().view_named(name).unwrap().id;
+    let key = MachineAlternativeKey {
+        family: Family::Vpternlogd128,
+        variant: 0,
+    };
+    for imm8 in 0..=255 {
+        for (destination, swap) in [("xmm1", 0), ("xmm2", 1), ("xmm3", 2), ("xmm4", 0)] {
+            let operands = [view("xmm2"), view("xmm3"), view("xmm1"), view(destination)];
+            let encoded =
+                encode_x86_64_selected_form(physical, Kind::Vpternlogd128 { imm8 }, key, &operands)
+                    .unwrap();
+            let bytes = encoded.bytes();
+            if destination == "xmm4" {
+                assert!(bytes.len() > 7);
+            } else {
+                assert_eq!(bytes.len(), 7);
+            }
+            for triple in 0..8 {
+                let mut inputs = [1, 2, 3];
+                inputs.swap(0, swap);
+                let mut index = 0;
+                for source in inputs {
+                    index = 2 * index + ((triple >> (3 - source)) & 1);
+                }
+                assert_eq!((bytes.last().unwrap() >> index) & 1, (imm8 >> triple) & 1);
+            }
+        }
     }
 }
