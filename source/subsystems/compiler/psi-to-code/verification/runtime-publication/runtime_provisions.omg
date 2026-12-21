@@ -522,7 +522,7 @@ machine admit_host_provision_after_boundary(
             _ -> {
                 let branch_status: u8 = match prov.native_binding_match_count == 1u64 {
                     true ->
-                        match !inp.has_target_context || !prov.native_calling_app_unique {
+                        match !inp.has_target_context || !prov.native_calling_app_unique || !prov.has_calling_app {
                             true -> PROV_ERR_MISSING_CALLING_APP,
                             _ ->
                                 match !prov.native_execution_matches {
@@ -569,15 +569,17 @@ public machine admit_host_provision_entry(
     boundary_ids: @[u64],
     provision: @mutable HostProvisionInput
 ) -> u8 {
-    match provision.realization_kind != REALIZATION_NORMALIZED_FOREIGN_CALL {
-        true -> PROV_OK,
-        _ -> {
+    match provision.realization_kind {
+        0u8 -> PROV_OK,
+        2u8 -> PROV_OK,
+        1u8 -> {
             let boundary_status: u8 = check_boundary_unique(boundary_ids, provision.boundary_id, 0u64, false);
             match boundary_status != PROV_OK {
                 true -> boundary_status,
                 _ -> admit_host_provision_after_boundary(input, provision)
             }
-        }
+        },
+        _ -> PROV_ERR_NATIVE_EXECUTION_MISMATCH
     }
 
     machine check_boundary_unique(
@@ -613,15 +615,17 @@ public machine admit_host_provision_entry_sorted(
     sorted_boundary_ids: @[u64],
     provision: @mutable HostProvisionInput
 ) -> u8 {
-    match provision.realization_kind != REALIZATION_NORMALIZED_FOREIGN_CALL {
-        true -> PROV_OK,
-        _ -> {
+    match provision.realization_kind {
+        0u8 -> PROV_OK,
+        2u8 -> PROV_OK,
+        1u8 -> {
             let boundary_status: u8 = lookup_unique_boundary_sorted(sorted_boundary_ids, provision.boundary_id);
             match boundary_status != PROV_OK {
                 true -> boundary_status,
                 _ -> admit_host_provision_after_boundary(input, provision)
             }
-        }
+        },
+        _ -> PROV_ERR_NATIVE_EXECUTION_MISMATCH
     }
 }
 
@@ -1056,9 +1060,10 @@ public machine admit_callable_runtime_provisions(
     host_borrowed_storage_hash: u64,
     input: @RuntimeInputSummary
 ) -> CallableAdmitResult {
+    mutable zero: [u8; 32];
     let empty: CallableProvisionsState = CallableProvisionsState {
-        psi_identity: artifact_psi,
-        manifest_identity: input.manifest_identity,
+        psi_identity: zero,
+        manifest_identity: zero,
         entry_machine: 0u64,
         target_name_hash: 0u64,
         has_scalar_apps: false

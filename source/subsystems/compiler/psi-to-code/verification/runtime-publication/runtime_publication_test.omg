@@ -177,6 +177,28 @@ public machine test_roster_dag_cycles_and_refusals()
     require_true(|pub_mod|::validate_spilled_reload(psi_root, psi_a, psi_root, psi_a));
     require_true(!|pub_mod|::validate_spilled_reload(psi_root, psi_a, psi_b, psi_a));
     require_true(|pub_mod|::is_power_of_two_u32(16u32) && !|pub_mod|::is_power_of_two_u32(0u32) && !|pub_mod|::is_power_of_two_u32(12u32));
+
+    // Non-power-of-two stack alignment fails validate_same_stack even when caller and component agree.
+    mutable bad_align_call: |pub_mod|::ComponentCallProvision = make_call(10u64, psi_a, loc_a, 256u64);
+    bad_align_call.same_stack_alignment = 12u64;
+    mutable bad_align_comp: |pub_mod|::RuntimeComponentView = make_component(psi_root, 10u64, psi_a, loc_a, 256u64, 0u64, 0u64);
+    bad_align_comp.stack_alignment = 12u32;
+    require_true(!|pub_mod|::validate_same_stack(bad_align_comp, bad_align_call));
+    bad_align_call.same_stack_alignment = 0u64;
+    bad_align_comp.stack_alignment = 0u32;
+    require_true(!|pub_mod|::validate_same_stack(bad_align_comp, bad_align_call));
+    let bad_align_calls: [|pub_mod|::ComponentCallProvision; 1] = [bad_align_call];
+    let bad_align_comps: [|pub_mod|::RuntimeComponentView; 1] = [bad_align_comp];
+    require_true(|pub_mod|::validate_component_roster(
+        psi_root,
+        @bad_align_calls[..],
+        @bad_align_comps[..],
+        @comp_calls_chain[0u64..0u64],
+        @mutable states[..],
+        @mutable stack_idx[..],
+        @mutable stack_ret[..],
+        @mutable scratch[..]
+    ) == |pub_mod|::ROSTER_ERR_SAME_STACK);
 }
 
 public machine test_host_provision_admission_and_foreign_call_formals()
@@ -281,6 +303,24 @@ public machine test_host_provision_admission_and_foreign_call_formals()
     bad_mech_prov.has_calling_app = false;
     require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable bad_mech_prov) == |rp|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
 
+    // Native binding match requires a calling application on MECH_NATIVE_OR_SYSCALL too (cannot skip commitment check).
+    mutable native_missing_app: |rp|::HostProvisionInput = imp_prov;
+    native_missing_app.mechanism_kind = |rp|::MECH_NATIVE_OR_SYSCALL;
+    native_missing_app.native_binding_match_count = 1u64;
+    native_missing_app.native_calling_app_unique = true;
+    native_missing_app.native_execution_matches = true;
+    native_missing_app.has_calling_app = false;
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable native_missing_app) == |rp|::PROV_ERR_MISSING_CALLING_APP);
+    native_missing_app.has_calling_app = true;
+    native_missing_app.calling_app_recomputed_commitment = app_c;
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable native_missing_app) == |rp|::PROV_OK);
+
+    // Unknown realization_kind tag fails closed on both linear and sorted entrypoints.
+    mutable bad_real_prov: |rp|::HostProvisionInput = exit_prov;
+    bad_real_prov.realization_kind = 99u8;
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable bad_real_prov) == |rp|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
+    require_true(|rp|::admit_host_provision_entry_sorted(@inp, @boundaries[..], @mutable bad_real_prov) == |rp|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
+
     // 5. Unique host requirement matching (rejects duplicates).
     let rows_ok: [|rp|::HostRequirementRow; 1] = [|rp|::HostRequirementRow { boundary_id: 200u64, boundary_identity_hash: 11u64, selected_requirement_hash: 22u64, source_contract: app_c, binding_hash: 33u64, has_calling_app: true, has_native_adapter: true }];
     let rows_dup: [|rp|::HostRequirementRow; 2] = [rows_ok[0u64], rows_ok[0u64]];
@@ -320,7 +360,10 @@ public machine test_callable_and_native_runtime_plan_admission()
     let call_ok: |rp|::CallableAdmitResult = |rp|::admit_callable_runtime_provisions(psi, true, 20u64, 500u64, true, psi, 900u64, @inp);
     require_true(call_ok.status == |rp|::PROV_OK && call_ok.provisions.entry_machine == 20u64 && call_ok.provisions.has_scalar_apps);
     let call_bad_geom: |rp|::CallableAdmitResult = |rp|::admit_callable_runtime_provisions(psi, true, 20u64, 500u64, true, psi, 999u64, @inp);
+    mutable zero_digest: [u8; 32];
     require_true(call_bad_geom.status == |rp|::PROV_ERR_BORROWED_STORAGE_MISMATCH);
+    require_true(|pub_mod|::digest32_eq(call_bad_geom.provisions.psi_identity, zero_digest));
+    require_true(|pub_mod|::digest32_eq(call_bad_geom.provisions.manifest_identity, zero_digest));
 
     // 2. NativeRuntimePlan admission with physical adapter (checked entry 10 -> physical entry 20).
     let req_ok: |rp|::NativePlanAdmitInput = |rp|::NativePlanAdmitInput {
