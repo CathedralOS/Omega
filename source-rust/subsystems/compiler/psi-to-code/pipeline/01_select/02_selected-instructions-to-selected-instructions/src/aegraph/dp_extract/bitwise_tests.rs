@@ -100,6 +100,51 @@ fn all_bitwise_trees_agree_on_every_triple() {
             Feature::Avx512vl
         };
         let row = |index, code, inputs: &[u32]| build(&environment, index, kinds[code], inputs);
+        // Enumerate three-node covers up to renaming the external leaves.
+        // Each operand can name an earlier result or any of the three leaves.
+        for codes in 0..64 {
+            let operations = [codes & 3, (codes >> 2) & 3, codes >> 4];
+            for wiring in 0..800 {
+                let inputs = [
+                    0,
+                    wiring % 2,
+                    (wiring / 2) % 4,
+                    (wiring / 8) % 4,
+                    (wiring / 32) % 5,
+                    wiring / 160,
+                ];
+                if !(0..5).all(|register| inputs.contains(&register)) {
+                    continue;
+                }
+                let rows = [
+                    row(0, operations[0], &[inputs[0], inputs[1], 3]),
+                    row(1, operations[1], &[inputs[2], inputs[3], 4]),
+                    row(2, operations[2], &[inputs[4], inputs[5], 5]),
+                ];
+                let tile =
+                    vector(&rows, X86FeatureSet::from_feature(feature).with_implied()).unwrap();
+                let (Kind::Vpternlogd128 { imm8 }
+                | Kind::Vpternlogd256 { imm8 }
+                | Kind::Vpternlogd512 { imm8 }) = tile.kind
+                else {
+                    panic!("missing table")
+                };
+                for triple in 0..8 {
+                    let mut values = [false; 6];
+                    for (operand, mask) in [(2, 4), (0, 2), (1, 1)] {
+                        values[tile.registers[operand].0 as usize] = triple & mask != 0;
+                    }
+                    for (position, pair) in inputs.as_chunks::<2>().0.iter().enumerate() {
+                        values[3 + position] = operation(
+                            operations[position],
+                            values[pair[0] as usize],
+                            values[pair[1] as usize],
+                        );
+                    }
+                    assert_eq!((imm8 >> triple) & 1, u8::from(values[5]));
+                }
+            }
+        }
         let select = vec![
             row(0, 0, &[0, 1, 3]),
             row(1, 3, &[0, 2, 4]),

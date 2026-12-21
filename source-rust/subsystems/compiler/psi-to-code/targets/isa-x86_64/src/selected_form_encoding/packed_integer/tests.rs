@@ -2816,3 +2816,36 @@ fn vpmulhw_i16x16_and_vpmaddubsw_encode_zero_clobber() {
         );
     }
 }
+
+#[test]
+fn every_ternary_table_survives_xmm_destination_aliases() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let view = |name| physical.model().view_named(name).unwrap().id;
+    let key = MachineAlternativeKey {
+        family: Family::Vpternlogd128,
+        variant: 0,
+    };
+    for imm8 in 0..=255 {
+        for (destination, swap) in [("xmm1", 0), ("xmm2", 1), ("xmm3", 2), ("xmm4", 0)] {
+            let operands = [view("xmm2"), view("xmm3"), view("xmm1"), view(destination)];
+            let encoded =
+                encode_x86_64_selected_form(physical, Kind::Vpternlogd128 { imm8 }, key, &operands)
+                    .unwrap();
+            let bytes = encoded.bytes();
+            if destination == "xmm4" {
+                assert!(bytes.len() > 7);
+            } else {
+                assert_eq!(bytes.len(), 7);
+            }
+            for triple in 0..8 {
+                let mut inputs = [1, 2, 3];
+                inputs.swap(0, swap);
+                let mut index = 0;
+                for source in inputs {
+                    index = 2 * index + ((triple >> (3 - source)) & 1);
+                }
+                assert_eq!((bytes.last().unwrap() >> index) & 1, (imm8 >> triple) & 1);
+            }
+        }
+    }
+}
