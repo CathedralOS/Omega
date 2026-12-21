@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::{DescriptorAbi, DescriptorOperation, NativeBorrowedStorageLayout};
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
@@ -56,6 +56,7 @@ enum DescriptorBuffer {
 
 struct DescriptorContract {
     signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
     operation: DescriptorOperation,
     abi: DescriptorAbi,
     buffer: DescriptorBuffer,
@@ -322,6 +323,7 @@ fn admit_contract(
 
     Ok(Some(DescriptorContract {
         signature,
+        boundary: declaration.id,
         operation,
         abi,
         buffer,
@@ -391,6 +393,11 @@ impl TerminalEffectHandler for DescriptorIoImport<'_> {
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let call = super::super::call_operands(effect, invalid_operands)?;
+        if *call.boundary != self.contract.boundary
+            || *call.result != self.contract.signature.result
+        {
+            return Err(invalid_operands());
+        }
         let Some(TerminalScalarValue::Integer {
             scalar_type,
             value: IntegerValue::Signed(descriptor),
