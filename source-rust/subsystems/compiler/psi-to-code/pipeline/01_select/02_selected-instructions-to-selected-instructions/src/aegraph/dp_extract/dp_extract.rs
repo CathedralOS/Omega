@@ -5,9 +5,9 @@
 // and `max_i (r_i + i)` over descending distinct child needs for k-ary nodes)
 // and charging `max(0, needed - budget) * spill_penalty` per file. For native
 // SIMD roots we rank on `bottleneck_q4` (the greater of critical path and issue
-// demand, plus vector spills via `simd.rs`) before encoded bytes; scalar
-// x86 regions compare excess GPR demand before size. Because shared subgraphs can beat the
-// pure-tree winner, we also score sharing-aware re-solves and — when enabled —
+// demand, plus vector spills via `simd.rs`) before encoded bytes; x86 scalar
+// regions compare excess GPR demand before size. Shared subgraphs can beat
+// the tree winner, so we score sharing-aware re-solves and — when enabled —
 // bounded-treewidth exact byte extraction (`bounded.rs`) on the same complete-
 // schedule `ForestScore`, then reconstruct evaluation order by scheduling
 // children in descending `regs_needed` order to minimize peak live pressure.
@@ -80,7 +80,7 @@ pub(crate) fn vector_entry_features(
 
 mod bounded;
 mod simd;
-pub(super) use simd::placed_score;
+pub(super) use simd::{placed_gpr_pressure, placed_score};
 
 use super::egraph::{AeGraph, EClassId, ENode, ENodeId, RegFileClass};
 
@@ -1316,6 +1316,42 @@ mod tests {
         }
         let arm = TargetCostModel::for_target(NativeTarget::linux_arm64());
         assert_eq!(arm.with_x86_features(features), arm);
+    }
+
+    #[test]
+    fn placed_scalar_pressure_counts_live_outputs_and_reuses_scratch() {
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let model = TargetCostModel::for_target(target);
+        assert_eq!(model.target_reg_budget, 12);
+        let outputs: Vec<_> = (2..14).map(|index| (VirtualRegisterId(index), 0)).collect();
+        let mut tails = [0; 14];
+        // Eleven other live outputs leave room for one input at this definition.
+        for (node, excess) in [
+            (ENode::And(EClassId(0), EClassId(1)), 1),
+            (ENode::AndMask(EClassId(0), 8), 0),
+        ] {
+            let instruction = rows
+                .build_instruction(
+                    node,
+                    VirtualRegisterId(2),
+                    selected_instructions::SelectedInstructionId(0),
+                    selected_instructions::SelectedInstructionProvenance::default(),
+                    |child| Some(VirtualRegisterId(child.0)),
+                )
+                .unwrap();
+            assert_eq!(
+                placed_gpr_pressure(&model, &[instruction], &outputs, &mut tails),
+                Some(excess)
+            );
+            assert_eq!(tails, [0; 14]);
+        }
     }
 
     #[test]

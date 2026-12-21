@@ -1468,6 +1468,26 @@ pub(super) fn optimize_pure_region_with_lanes(
             )
         };
         score(&emitted, proposed)?.cmp(&score(region, original)?)
+    } else if model.arch == Architecture::X86_64
+        && scratch.touched_vregs.len() + proposed_registers.len()
+            > usize::from(model.target_reg_budget)
+        && scratch
+            .touched_vregs
+            .iter()
+            .all(|&register| !is_vec128[register as usize])
+    {
+        scratch
+            .peak_rem_uses
+            .resize(vreg_cap.max(proposed_register as usize), 0);
+        let mut pressure = |instructions: &[SelectedInstruction]| {
+            dp_extract::placed_gpr_pressure(
+                model,
+                instructions,
+                &scratch.live_out_vregs,
+                &mut scratch.peak_rem_uses,
+            )
+        };
+        pressure(&emitted)?.cmp(&pressure(region)?)
     } else {
         std::cmp::Ordering::Equal
     };
