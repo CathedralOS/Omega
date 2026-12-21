@@ -17,6 +17,7 @@ use types/type_calls_and_items.omg as call_item;
 use types/type_domains_and_patterns.omg as dom_pat;
 use types/type_packages_and_borrows.omg as pkg_bor;
 use types/value_destinations.omg as destinations;
+use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -5253,6 +5254,20 @@ public machine test_policy_comparison_bool8_and_non_bool_twins()
     };
     |policy_operators|::retain(@pool, @refs, @params, bad_decl, 7u32, 12u32, @resolved, @mutable typed);
     require_ok(typed.policy_operators[11].owner == 0u32);
+
+    // Positive: unsigned policy-integer ranking subject receives canonical natural default.
+    let decl: |machines|::Machine = |machines|::Machine { .. };
+    let default_unsigned: |rside|::RankingViewSelection = |typer|::ranking_view(@decl, |rside|::RankingViewSelection::Unresolved, wrapping_u64, @typed.pool);
+    require_ok(
+        match default_unsigned {
+            |rside|::RankingViewSelection::CanonicalDefault { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING,
+            _ -> false
+        }
+    );
+    // Negative twin: signed policy-integer ranking subject stays Unresolved.
+    let wrapping_i64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I64, 7u32, 0u32);
+    let default_signed: |rside|::RankingViewSelection = |typer|::ranking_view(@decl, |rside|::RankingViewSelection::Unresolved, wrapping_i64, @typed.pool);
+    require_ok(default_signed in |rside|::RankingViewSelection::Unresolved);
 }
 
 public machine test_owned_byte_array_field_keeps_only_its_declared_domain()

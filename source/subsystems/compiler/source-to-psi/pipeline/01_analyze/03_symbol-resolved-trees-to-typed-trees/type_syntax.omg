@@ -267,7 +267,7 @@ machine type_ranking_list(
 
 // lowerer/progress.rs::settle_machine_ranking_defaults. An unresolved
 // authored path still belongs to the author. A range alone permits a default.
-machine ranking_view(
+public machine ranking_view(
     declaration: @|machines|::Machine,
     selected: |rside|::RankingViewSelection,
     subject: u32,
@@ -277,9 +277,9 @@ machine ranking_view(
             && subject != |tside|::TYPE_NONE {
         false -> selected,
         true -> {
-            // Type lowering already erased constraints. Collection length
-            // has the unsigned result type, while a field keeps its declared type.
-            let ty: u32 = |tside|::reference_carrier(pool, subject);
+            // Type lowering already erased constraints. Unwrap references and
+            // policy-integer wrappers to reach the runtime carrier.
+            let ty: u32 = |tside|::runtime_type(pool, |tside|::reference_carrier(pool, subject)).carrier;
             let kind: u8 = |tside|::type_kind(pool, ty);
             match {
                 kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY ->
