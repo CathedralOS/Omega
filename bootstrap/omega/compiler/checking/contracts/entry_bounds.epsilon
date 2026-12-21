@@ -11252,6 +11252,63 @@ machine OmegaScalarCompiler::limit_expr_matches(
     }
 }
 
+// Each operand selects an immutable field or zero. If the length is
+// selected, its guard bounds the sum even when the start selects zero.
+// Otherwise only the start needs a bound. The guards may differ.
+machine OmegaScalarCompiler::guarded_extent_pair(
+    @mutable self, state: i32, slot: i32, first: i32, second: i32
+) -> i32 {
+    transition (first >= 0) && (second >= 0) &&
+        (self.immutable_slice_length_cell(state, slot, 8, -1) == 1) {
+        true -> first_kind()
+        _ -> 0
+    }
+    machine first_kind() {
+        transition self.value_kinds[first] {
+            OmegaCheckedValueKind::MatchExpr -> second_kind()
+            _ -> 0
+        }
+    }
+    machine second_kind() {
+        transition self.value_kinds[second] {
+            OmegaCheckedValueKind::MatchExpr -> rows(self.parser.expressions[first], self.parser.expressions[second])
+            _ -> 0
+        }
+    }
+    machine rows(left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition (left.payload0 >= 0) && (right.payload0 >= 0) &&
+            (left.payload2 < 0) && (right.payload2 < 0) &&
+            (left.payload1 >= 0) && (right.payload1 >= 0) {
+            true -> choices(self.parser.match_arms[left.payload0], self.parser.match_arms[right.payload0],
+                left.payload1, right.payload1)
+            _ -> 0
+        }
+    }
+    machine choices(left: OmegaValueMatchArm, right: OmegaValueMatchArm, left_zero: i32, right_zero: i32) {
+        transition (left.next_arm < 0) && (right.next_arm < 0) &&
+            (left.guard < 0) && (right.guard < 0) &&
+            (self.stable_predicate(state, left.condition) == 1) &&
+            (self.stable_predicate(state, right.condition) == 1) {
+            true -> arms(left.condition, right.condition, left.value, left_zero, right.value, right_zero)
+            _ -> 0
+        }
+    }
+    machine arms(left_guard: i32, right_guard: i32, left: i32, left_zero: i32, right: i32, right_zero: i32) {
+        transition (left >= 0) && (right >= 0) && (left_zero >= 0) && (right_zero >= 0) &&
+            (self.interval_literal(left_zero) == 0) && (self.interval_literal(right_zero) == 0) &&
+            (self.stable_bound_argument(state, left) == 1) && (self.stable_bound_argument(state, right) == 1) {
+            true -> bounds(left_guard, right_guard, left, right)
+            _ -> 0
+        }
+    }
+    machine bounds(left_guard: i32, right_guard: i32, left: i32, right: i32) {
+        return ((self.guard_proves_expr_le_slice(left, slot, 0, left_guard, 1, 0) == 1) &&
+                (self.guard_proves_le_slice_minus(right, left, slot, right_guard, 1, 0) == 1)) ||
+            ((self.guard_proves_expr_le_slice(right, slot, 0, right_guard, 1, 0) == 1) &&
+             (self.guard_proves_le_slice_minus(left, right, slot, left_guard, 1, 0) == 1));
+    }
+}
+
 machine OmegaScalarCompiler::prove_call_slice_term(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     term: i32, slice: i32, endpoint_offset: i32, relation: OmegaSumRelation, width: i32,
@@ -11370,7 +11427,8 @@ machine OmegaScalarCompiler::prove_call_slice_term(
             ((self.prove_assoc_add_le_slice(state_index, before, a_arg, b_arg, rslot, guard, truth) == 1) ||
              (self.prove_assoc_add_le_slice(state_index, before, b_arg, a_arg, rslot, guard, truth) == 1)) {
             true -> 1
-            _ -> 0
+            _ -> self.guarded_extent_pair(state_index, rslot,
+                self.immutable_value_source(a_arg), self.immutable_value_source(b_arg))
         }
     }
     machine check_diff_cancel(dt: i32, ot: i32, retry: i32) {
@@ -13016,8 +13074,16 @@ machine OmegaScalarCompiler::same_scalar_expr(@mutable self, a: i32, b: i32) -> 
     machine check_place_a() {
         transition self.value_kinds[a] {
             OmegaCheckedValueKind::Place -> check_place_b()
+            OmegaCheckedValueKind::ProjectedRead -> projected(self.value_states[a])
             _ -> check_unsigned()
         }
+    }
+    // Repeated reads of a projected element must select the same field,
+    // collection and index, and both reads must survive intervening effects.
+    machine projected(state: i32) {
+        return (state >= 0) && (self.value_states[b] == state) &&
+            (self.stable_predicate(state, a) == 1) && (self.stable_predicate(state, b) == 1) &&
+            (self.same_index_read(a, b) == 1);
     }
     machine check_unsigned() {
         transition self.same_unsigned_value(a, b) {

@@ -2060,3 +2060,22 @@ pr404_nested_capacity_negated_bad	refuse	2	0	reserve(items, backing)
 pr405_full_view_floor_ok	exit	42
 pr405_full_view_floor_empty_bad	refuse	2	0	first(true, @bytes[..0u64])
 pr405_full_view_floor_other_bad	refuse	2	0	first(true, @bytes[..])
+pr500_nested_length_ok	exit	42
+pr500_nested_length_sibling_bad	refuse	2	0	consume(items, progress.previous.used)
+pr500_nested_length_slice_bad	refuse	2	0	consume(other, progress.current.used)
+pr500_nested_length_strict_bad	refuse	2	0	consume(items, progress.current.used)
+pr501_preserved_equal_ok	exit	42
+pr501_preserved_equal_one_way_bad	refuse	2	0	walk(@left, @right, 0u64)
+pr501_preserved_equal_stalled_bad	refuse	2	0	walk(left, right, index)
+pr502_guarded_extent_ok	exit	42
+pr502_guarded_extent_field_bad	refuse	2	0	take(items, start, count)
+pr502_guarded_extent_fallback_bad	refuse	2	0	take(items, start, count)
+pr502_guarded_extent_start_bad	refuse	2	0	take(items, start, count)
+pr503_guarded_successor_ok	exit	42
+pr503_guarded_successor_equal_bad	refuse	2	0	machine read_next(index: u64)
+pr503_guarded_successor_step_bad	refuse	2	0	machine read_next(index: u64)
+pr503_guarded_successor_cap_bad	refuse	2	0	machine read_next(index: u64)
+pr504_indexed_extent_ok	exit	42
+pr504_indexed_extent_index_bad	refuse	2	0	take(items, windows[index].start, windows[other].count)
+pr504_indexed_extent_field_bad	refuse	2	0	take(items, windows[index].start, windows[index].start)
+pr504_indexed_extent_base_bad	refuse	2	0	take(items, windows[other].start, windows[index].count)

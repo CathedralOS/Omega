@@ -674,7 +674,17 @@ machine OmegaScalarCompiler::entry_field_pair_order(@mutable self, state: i32, b
         transition fact.kind {
             OmegaEntryBoundKind::StrictOrder -> matches(cursor, fact, 1)
             OmegaEntryBoundKind::InclusiveOrder -> matches(cursor, fact, 0)
+            OmegaEntryBoundKind::EqualOrder -> equality(cursor, fact)
             _ -> scan(cursor + 1)
+        }
+    }
+    // Equality supplies both inclusive directions on the preserved cells.
+    machine equality(cursor: i32, fact: OmegaEntryBound) {
+        transition (strict == 0) &&
+            (fact.root == rroot) && (fact.offset == roff) && (fact.field == rfield) &&
+            (fact.right == lroot) && (fact.right_offset == loff) && (fact.right_field == lfield) {
+            true -> 1
+            _ -> matches(cursor, fact, 0)
         }
     }
     machine matches(cursor: i32, fact: OmegaEntryBound, strength: i32) {
