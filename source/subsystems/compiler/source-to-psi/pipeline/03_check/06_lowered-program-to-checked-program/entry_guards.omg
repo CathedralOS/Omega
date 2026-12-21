@@ -451,7 +451,7 @@ machine embedded_sum_holds(
             let rest: |checks|::Interval = verdict.ranges[right - 1];
             let limit: i128 = endpoint as i128;
             transition {
-                count.known && rest.known && count.minimum >= 0 && rest.minimum >= 0 && rest.maximum >= rest.minimum && count.maximum >= count.minimum && rest.maximum <= limit && count.maximum <= (limit - rest.maximum) / (scale as i128) ->
+                count.known && rest.known && count.minimum >= 0 && rest.minimum >= 0 && rest.maximum >= rest.minimum && count.maximum >= count.minimum && rest.maximum <= limit && count.maximum <= (((limit - rest.maximum) as u64) / scale) as i128 ->
                     true,
                 caller != call.arg_a -> false,
                 _ -> {
@@ -467,7 +467,8 @@ machine embedded_sum_holds(
                         true -> {
                             let credit: |checks|::Interval = verdict.ranges[amount - 1];
                             let debit: |checks|::Interval = verdict.ranges[step - 1];
-                            credit.known && debit.known && credit.minimum >= 0 && debit.minimum >= 0 && debit.maximum <= credit.minimum / (scale as i128)
+                            credit.known && debit.known && credit.minimum >= 0 && debit.minimum >= 0 && credit.minimum <= 18446744073709551615i128
+                                && debit.maximum >= debit.minimum && debit.maximum <= ((credit.minimum as u64) / scale) as i128
                         }
                     }
                 }
@@ -971,7 +972,7 @@ public machine refine(
                             false -> 0
                         };
                         let high: i128 = match {
-                            local == factor.local && scale > 0 && lower <= limit -> (limit - lower) / (scale as i128),
+                            local == factor.local && scale > 0 && lower <= limit -> (((limit - lower) as u64) / scale) as i128,
                             local == addend.local -> limit,
                             _ -> prior.maximum
                         };
