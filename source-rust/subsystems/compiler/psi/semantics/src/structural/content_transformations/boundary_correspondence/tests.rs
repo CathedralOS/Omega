@@ -218,3 +218,89 @@ fn a_public_input_can_use_only_its_own_entry_content_and_descendants() {
     claim_transfers[0].claim = entries[1].claim;
     assert!(!matches(&module, &machine, &derived, current(3)));
 }
+
+#[test]
+fn collect_owned_addresses_rejects_inline_atomic_bounded_integers() {
+    use super::{AddressSink, collect_owned_addresses};
+    use semantic_vocabulary::{
+        BoundedIntegerType, IntegerSign, IntegerType, IntegerValue, ScalarType, StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityTableBuilder,
+    };
+
+    let mut identities = TerminalIdentityTableBuilder::default();
+    let rec_name = identities.intern("Carrier");
+    let field_name = identities.intern("word");
+    let identities = identities.build();
+
+    let bounded = BoundedIntegerType::new(
+        IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        IntegerValue::Unsigned(0u64.into()),
+        IntegerValue::Unsigned(10u64.into()),
+    )
+    .unwrap();
+    let make_record = |field_type: StructuralFieldType| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id: StructuralTypeId::new(1).unwrap(),
+        identity: rec_name,
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::Record {
+            fields: vec![StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: StructuralFieldId::new(1).unwrap(),
+                identity: field_name,
+                relevance: BindingRelevance::Relevant,
+                field_type,
+                storage: None,
+            }],
+            storage: StructuralRecordStorage::Packed,
+        },
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+
+    let run = |field_type: StructuralFieldType| {
+        let types = [make_record(field_type)];
+        let mut path = Vec::new();
+        let mut ancestors = Vec::new();
+        let mut offsets = vec![0u32];
+        let mut segments = Vec::new();
+        let mut sink = AddressSink::Relative {
+            offsets: &mut offsets,
+            segments: &mut segments,
+        };
+        collect_owned_addresses(
+            &types,
+            &identities,
+            StructuralTypeId::new(1).unwrap(),
+            &mut path,
+            &mut ancestors,
+            &mut sink,
+            1,
+        )
+    };
+
+    assert_eq!(
+        run(StructuralFieldType::BoundedInteger(Box::new(bounded))),
+        Ok(())
+    );
+    assert_eq!(
+        run(StructuralFieldType::Atomic(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).unwrap()
+        ))),
+        Err("boundary backing contains an atomic cell")
+    );
+    assert_eq!(
+        run(StructuralFieldType::AtomicBoundedInteger(Box::new(bounded))),
+        Err("boundary backing contains an atomic cell")
+    );
+}
