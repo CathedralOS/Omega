@@ -106,6 +106,13 @@ machine key_event(
     }
 }
 
+machine pointer_button(
+    record: u64,
+    selector: u64
+) -> u32 {
+    (|numeric|::narrow_u64_to_u32_wrapping(value(record, selector)) & 65535) + 1
+}
+
 public machine decode(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
@@ -137,14 +144,26 @@ public machine decode(
             event.input.vertical = |floats|::F64::from_u32(window.height) - point.vertical;
             transition kind == 5 || kind == 6 || kind == 7 || kind == 27 {
                 true -> {
+                    // Use the dequeued event. A later mouse-up may already
+                    // have changed the global button state.
+                    match kind == 5 {
+                        true -> {
+                            window.input.buttons = |input|::PointerButtons { .. };
+                        },
+                        false -> {
+                            let button: u32 = pointer_button(record, window.selectors.button);
+                            |input|::set_button(@mutable window.input.buttons, button, true);
+                        }
+                    };
                     event.kind = |input|::MOTION;
+                    event.input.motion_buttons = window.input.buttons;
                     true
                 },
                 false -> {
-                    let button: u64 = value(record, window.selectors.button);
                     event.kind = |input|::BUTTON;
-                    event.input.button = (|numeric|::narrow_u64_to_u32_wrapping(button) & 65535) + 1;
+                    event.input.button = pointer_button(record, window.selectors.button);
                     event.input.pressed = kind == 1 || kind == 3 || kind == 25;
+                    |input|::set_button(@mutable window.input.buttons, event.input.button, event.input.pressed);
                     true
                 }
             }

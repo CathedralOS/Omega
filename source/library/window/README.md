@@ -60,9 +60,16 @@ owns both records. Only the fields listed for the current event are meaningful.
 | --- | --- |
 | `KEY` | `physical` is a USB keyboard usage (e.g. 4 for the US A position), or 0 if unmapped. `native_code` preserves the platform code. `logical` is the layout's unmodified Unicode scalar (ASCII letters folded to lowercase), `SPECIAL + physical` for non-text keys, or 0 if unknown. `pressed` distinguishes down/up. `repeated` is set only when the native event explicitly identifies a repeat. |
 | `TEXT` | `scalar` is one Unicode scalar, separate from the key action. `repeated` follows the character message on Windows and the originating key event on macOS. It is false on X11 and Wayland. Append text here, never by interpreting the physical key. |
-| `MOTION`, `BUTTON` | `horizontal` and `vertical` are client coordinates from the top left in native window units. Button events add `button` (1 left, 2 right, 3 middle, 4/5 side) and `pressed`. |
+| `MOTION`, `BUTTON` | `horizontal` and `vertical` are client coordinates from the top left in native window units. For motion, `motion_buttons` reports `left`, `right`, `middle`, `side_one` and `side_two` at that point in the event queue. Button events add `button` (1 left, 2 right, 3 middle, 4/5 side) and `pressed`. |
 | `SCROLL` | Signed `horizontal` (right positive) and `vertical` (up positive) deltas. `unit` distinguishes wheel `STEPS`, precise `PIXELS` and Wayland `SURFACE` distances. `scroll_position` is `Client { x, y }` in the same coordinates as motion or `Unavailable` if the window system could not convert the point. |
 | `FOCUS` | `focused` reports keyboard focus. Clear application-held keys and buttons on focus loss. |
+
+Use `event.input.motion_buttons.left` to tell a left-button drag from
+ordinary motion. The flags are independent, so releasing one button
+can leave another held. Windows and X11 use the motion event's button
+mask where available. X11 side buttons, Wayland buttons and AppKit
+chords depend on the transitions observed by the window. Focus loss
+clears tracked presses. Only read `motion_buttons` on `MOTION`.
 
 Key, button, motion and scroll events also report a `modifiers` mask
 (`SHIFT`, `CONTROL`, `ALT`, `SUPER`). On Windows, motion, button and scroll
