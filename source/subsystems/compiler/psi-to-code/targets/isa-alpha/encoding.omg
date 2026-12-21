@@ -2,6 +2,7 @@ use {backend_target}/alpha_abi.omg as abi;
 // The Alpha target accepts only bound register instructions. Symbol lookup
 // distinguishes a machine entry (including its prologue) from local jumps.
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use {native_machine_forms}/literals.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use lowering/frame.omg;
 use selection/operations.omg;
@@ -1050,6 +1051,31 @@ machine emit_external_service(
     }
 }
 
+// Materialize the address through normal immediate selection, including
+// spill destinations. Both layout passes already know the absolute base.
+machine emit_operation(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    pool: @|literals|::Pool,
+    op: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    transition {
+        op.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(t, out, func, op),
+        !|literals|::valid(pool, op.literal) || op.literal.start > 18446744073709551615u64 - t.literal_base -> false,
+        _ -> {
+            let address: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+                opcode: |machine_forms|::OP_MOV_IMM64,
+                destination_preg: op.destination_preg,
+                destination_spill_slot: op.destination_spill_slot,
+                immediate_value: t.literal_base + op.literal.start,
+                ..
+            };
+            |operations|::emit(t, out, func, @address)
+        }
+    }
+}
+
 machine instructions(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -1102,7 +1128,7 @@ machine instructions(
                     }
                 },
                 op.opcode != |machine_forms|::OP_CALL_DIRECT -> {
-                    transition |operations|::emit(t, out, func, @op) {
+                    transition emit_operation(t, out, func, @program.literals, @op) {
                         true ->
                             instructions(
                                 t,
@@ -1302,10 +1328,16 @@ machine functions(
 ) -> bool8
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
     terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
+    let literal_count: u64 = program.literals.count;
     transition {
         index >= program.function_count -> true,
         index >= program.functions.length -> false,
+        literal_count > program.literals.bytes.length -> false,
         _ -> {
+            match index == 0 {
+                true -> |tape|::place_literals(t, out, @program.literals.bytes[..literal_count]),
+                false -> {}
+            };
             let func: |bound|::BoundFunctionEntry = program.functions[index];
             t.functions[index] = t.length;
             match t.const_tracking {

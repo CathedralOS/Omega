@@ -1744,6 +1744,7 @@ public machine allocate_selected_instructions(
     out_program.frame_protocol_codec = |frame_proto|::CODEC_NONE;
     out_program.entry_machine_id = selected.entry_machine_id;
     out_program.entry = selected.entry;
+    out_program.literals = selected.literals;
     out_program.external_imports = selected.external_imports;
     out_program.function_count = 0u64;
     out_program.block_count = 0u64;
@@ -2025,6 +2026,7 @@ public machine allocate_selected_instructions(
                                                     source_left_spill_slot: left_bind.spill_slot,
                                                     source_right_spill_slot: right_bind.spill_slot,
                                                     immediate_value: inst.immediate_value,
+                                                    literal: inst.literal,
                                                     auxiliary_kind: inst.auxiliary_kind,
                                                     shift_amount: inst.shift_amount,
                                                     memory_offset: displacement,

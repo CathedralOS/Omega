@@ -13,6 +13,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as str
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
 use {local_slot_forwarding}/local_slot_forwarding.omg as forwarding;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_machine_forms}/literals.omg;
 use {native_abstract_operations}/operations/calls.omg;
 
 public data LocalField [copy] {
@@ -2707,6 +2708,52 @@ machine store_literal_chunks(
     }
 }
 
+// The address of a returned byte view must survive its caller reusing the
+// frame. Alpha keeps an image-relative span until final tape layout.
+machine literal_address(
+    locals: @mutable LocalFields,
+    start: u64,
+    bytes: @[u8],
+    cursor: @mutable u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> u64
+    requires bytes.length <= 65535u64 {
+    transition out_input.target_arch == |ir|::TARGET_ARCH_ALPHA {
+        true -> {
+            let at: u64 = $cursor;
+            let pointer: u64 = locals.next_register;
+            let span: |literals|::Span = |literals|::Span { start: start, length: bytes.length };
+            transition {
+                at >= out_input.operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || !|literals|::valid(@out_input.literals, span) -> 0,
+                _ -> {
+                    out_input.operations[at] = |ir|::AdmittedOpInput {
+                        operation_kind: |ir|::ADMIT_OP_LITERAL_ADDRESS,
+                        result_value_id: pointer,
+                        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+                        register_class: |ir|::REG_CLASS_GPR64,
+                        literal: span,
+                        ..
+                    };
+                    $cursor = at + 1;
+                    locals.next_register = pointer + 1;
+                    pointer
+                }
+            }
+        },
+        false -> {
+            let size: u64 = match bytes.length == 0 {
+                true -> 1,
+                false -> bytes.length
+            };
+            let pointer: u64 = frame_address(locals, size, true, @mutable out_input.operations[..], cursor);
+            match pointer != 0 && store_literal_chunks(bytes, 0, pointer, locals, @mutable out_input.operations[..], cursor) {
+                true -> pointer,
+                false -> 0
+            }
+        }
+    }
+}
+
 public machine lower_byte_literal(
     literals: @[u8],
     locals: @mutable LocalFields,
@@ -2726,20 +2773,9 @@ public machine lower_byte_literal(
             rejected,
         literal_start > literals.length || byte_length > literals.length - literal_start || byte_length > 65535u64 -> rejected,
         _ -> {
-            let frame_bytes: u64 = match byte_length == 0u64 {
-                true -> 1u64,
-                false -> byte_length
-            };
             mutable cursor: u64 = dest;
-            let base_ptr: u64 = frame_address(locals, frame_bytes, true, @mutable out_input.operations[..], @mutable cursor);
-            transition base_ptr == 0 || !store_literal_chunks(
-                    @literals[literal_start..literal_start + byte_length],
-                    0u64,
-                    base_ptr,
-                    locals,
-                    @mutable out_input.operations[..],
-                    @mutable cursor
-                ) {
+            let base_ptr: u64 = literal_address(locals, literal_start, @literals[literal_start..literal_start + byte_length], @mutable cursor, out_input);
+            transition base_ptr == 0 {
                 true -> rejected,
                 false -> {
                     let length_reg: u64 = locals.next_register;

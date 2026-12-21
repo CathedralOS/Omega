@@ -1,0 +1,51 @@
+// Image bytes travel with their owning program. A span is always relative
+// to that program, even when selection splits the functions into batches.
+public data Span [copy] {
+    start: u64;
+    length: u64;
+}
+
+// Matches the literal capacity of the inspected scalar program.
+public data Pool [copy] {
+    count: u64;
+    bytes: [u8; 8192];
+}
+
+public machine valid(
+    pool: @Pool,
+    span: Span
+) -> bool8 {
+    pool.count <= pool.bytes.length && span.start <= pool.count && span.length <= pool.count - span.start
+}
+
+public machine append(
+    pool: @mutable Pool,
+    bytes: @[u8]
+) -> bool8 {
+    let start: u64 = pool.count;
+    transition start > pool.bytes.length || bytes.length > pool.bytes.length - start {
+        true -> false,
+        false -> {
+            write(@mutable pool.bytes[..], bytes, start, 0);
+            pool.count = start + bytes.length;
+            true
+        }
+    }
+
+    machine write(
+        dst: @mutable [u8],
+        src: @[u8],
+        base: u64,
+        index: u64
+    )
+        requires index <= src.length && base <= dst.length && src.length <= dst.length - base
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                dst[base + index] = src[index];
+                write(dst, src, base, index + 1)
+            },
+            false -> {}
+        }
+    }
+}

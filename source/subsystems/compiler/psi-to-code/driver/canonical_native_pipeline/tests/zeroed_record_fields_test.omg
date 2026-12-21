@@ -3,6 +3,7 @@ use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {admit_native_pipeline}/admit_pipeline.omg as admission;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/integer_evidence.omg as evidence;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
@@ -4887,6 +4888,88 @@ public machine test_record_view_whole_element_copy_lowering(
         @mutable bufs.bridge_workspace.input_program
     );
     require_ok(s4.ok && s4.next_dest == 24);
+}
+
+public machine test_alpha_byte_views_retain_the_published_literal_pool(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap {
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    let entry: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let view: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "@[u8]");
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    bufs.publish_input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: view,
+        name_len: 5,
+        multiplicity: |selectors|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: 4,
+        target_access: |selectors|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    bufs.publish_input.structural_type_count = 1;
+    require_ok(|canonical_publish|::push_byte_literal(@mutable bufs.publish_input, 1, 0, 1, "abc") == 1);
+    require_ok(|canonical_publish|::push_byte_literal(@mutable bufs.publish_input, 2, 1, 1, "!") == 2);
+    require_ok(|canonical_publish|::push_byte_literal(@mutable bufs.publish_input, 3, 2, 1, "") == 3);
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    bufs.publish_input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 1;
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: key,
+        id: 1,
+        name_start: entry,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        structural_place_count: 3,
+        result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        ..
+    };
+    bufs.publish_input.machine_count = 1;
+    let wire: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(wire.ok && wire.written > 0 && wire.written <= bufs.psiart_bytes.length);
+    // A reused workspace must not move the program's first literal.
+    bufs.bridge_workspace.input_program.literals.count = 7;
+    let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..wire.written],
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    require_ok(compiled.admitted && compiled.image_byte_length > 0);
+    let first: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[0];
+    let next: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[2];
+    let empty: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[4];
+    require_ok(first.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS && first.local_storage_bytes == 0 && first.literal.start == 0 && first.literal.length == 3);
+    require_ok(next.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS && next.literal.start == 3 && next.literal.length == 1);
+    require_ok(empty.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS && empty.literal.start == 4 && empty.literal.length == 0);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.count == 4);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.bytes[0] == 97 && bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.bytes[3] == 33);
+
+    // Extending the final, empty span by one would point outside the image.
+    bufs.bridge_workspace.input_program.operations[4].literal.length = 1;
+    require_ok(|admission|::admit_native_inputs_to_abstract_operations(
+        @bufs.bridge_workspace.input_program,
+        @mutable bufs.bridge_workspace.pipeline_workspace.abstract_program
+    ) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.count == 0);
 }
 
 public machine test_byte_sequence_literal_lowering(

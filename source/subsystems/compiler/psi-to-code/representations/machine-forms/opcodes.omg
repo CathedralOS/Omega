@@ -65,6 +65,7 @@ public const OP_EXTEND_INTEGER_WORD: u8 = 54;
 // Copy the hidden result address before any call can clobber it.
 public const OP_RESULT_POINTER: u8 = 56;
 public const OP_FRAME_ADDRESS: u8 = 57;
+public const OP_LITERAL_ADDRESS: u8 = 58;
 public const OP_BIT_OP: u8 = 55u8;
 public const OP_SATURATING_INTEGER: u8 = 53u8;
 public const OP_TRAPPING_INTEGER: u8 = 48u8;
