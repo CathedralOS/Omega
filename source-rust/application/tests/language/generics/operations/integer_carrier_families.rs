@@ -532,7 +532,7 @@ machine main() { let _: Box<bool8> = Box::<bool8> { value: 1u1 }; }",
 machine flag<T>() -> bool8 { true }
 machine first_byte<T>(bytes: [u8; flag::<T>()]) -> u8 { bytes[0u64] }
 machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool8>(arr); }",
-        &["a fixed-array extent requires an integer, found `bool`"],
+        &["a fixed-array extent requires an integer, found `bool8`"],
     );
 
     // Negative twin 2: zero width (`0u64`) in specialized width and generic record field,

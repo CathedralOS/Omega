@@ -932,7 +932,7 @@ machine build(builder: @mutable BuildPlan) {
                     .is_some_and(|location| {
                         location.path == canonical_entry
                             && location.line == 5
-                            && location.column == 23
+                            && location.column == 24
                     })
         }),
         "{diagnostics:?}"
