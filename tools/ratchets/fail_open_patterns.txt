@@ -512,10 +512,8 @@
 4 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/provider_and_schema_catalog.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/structural_catalog.omg
-1 source/subsystems/compiler/psi/artifact/wire/codecs/values/semantic_prefix.omg
 2 source/subsystems/compiler/psi/artifact/wire/debug_map.omg
 2 source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/declaration_foundations/entry_contracts.omg
-1 source/subsystems/compiler/psi/artifact/wire/interface_summary.omg
 2 source/subsystems/compiler/psi/artifact/wire/loading_and_sections.omg
 4 source/subsystems/compiler/psi/artifact/wire/observation_profile.omg
 1 source/subsystems/compiler/psi/artifact/wire/verification.omg

@@ -624,11 +624,9 @@
 1 source/subsystems/compiler/psi/artifact/wire/codecs/storage/storage_operations/place_operations.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/structural/structural_operation_encode.omg
 3 source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire/structural_type_wire.omg
-1 source/subsystems/compiler/psi/artifact/wire/codecs/values/semantic_prefix.omg
 7 source/subsystems/compiler/psi/artifact/wire/debug_map.omg
 1 source/subsystems/compiler/psi/artifact/wire/foundation_validation/structural/type_foundations/structural_type_foundations.omg
 1 source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/declaration_foundations/declaration_foundations.omg
-8 source/subsystems/compiler/psi/artifact/wire/interface_summary.omg
 5 source/subsystems/compiler/psi/artifact/wire/loading_and_sections.omg
 3 source/subsystems/compiler/psi/artifact/wire/observation_profile.omg
 1 source/subsystems/compiler/psi/artifact/wire/semantic_module/machines/machine_wire/machine_wire.omg

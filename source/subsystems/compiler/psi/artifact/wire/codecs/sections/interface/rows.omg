@@ -1,0 +1,398 @@
+// Section 6 uses packed little-endian rows. Only declarations, types and
+// machines are ordered by their first u64. Fields retain declaration order.
+use {wire}/cursor.omg as cur;
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg as cb;
+
+public data Table [copy] {
+    start: u64;
+    count: u64;
+    width: u64;
+}
+
+public data Lookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine read_table(
+    encoded: @[u8],
+    pos: @mutable |cur|::Cursor,
+    width: u64
+) -> Table {
+    let size: |cur|::ReadU64Result = |cur|::cursor_counted(encoded, pos, width);
+    transition {
+        !size.ok || size.value > 4294967295 || width == 0 || width > 96 -> Table { width: 0, .. },
+        _ -> {
+            let span: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, pos, size.value * width);
+            transition span.ok {
+                true -> Table { start: span.start, count: size.value, width: width },
+                false -> Table { width: 0, .. }
+            }
+        }
+    }
+}
+
+public machine find(
+    encoded: @[u8],
+    table: Table,
+    id: u64
+) -> Lookup {
+    transition {
+        table.start > encoded.length || table.width < 8 || table.width > 96 || table.count > 4294967295 -> Lookup { found: false, .. },
+        table.count * table.width > encoded.length - table.start -> Lookup { found: false, .. },
+        _ -> search(encoded, table, id, 0, table.count)
+    }
+
+    machine search(
+        encoded: @[u8],
+        table: Table,
+        id: u64,
+        lo: u64,
+        hi: u64
+    ) -> Lookup
+        requires lo <= hi && hi <= 4294967295 && table.width <= 96 && table.start <= encoded.length
+        terminates by hi - lo {
+        transition lo < hi {
+            false -> Lookup { found: false, .. },
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2);
+                let stride: u64 = mid * table.width;
+                transition mid < lo || mid >= hi || stride > 18446744073709551615u64 - table.start || stride > encoded.length - table.start {
+                    true -> Lookup { found: false, .. },
+                    false -> {
+                        mutable pos: |cur|::Cursor = |cur|::Cursor { offset: table.start + stride };
+                        let key: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable pos);
+                        transition {
+                            !key.ok -> Lookup { found: false, .. },
+                            key.value == id -> Lookup { found: true, index: mid },
+                            key.value < id -> search(encoded, table, id, mid + 1, hi),
+                            _ -> search(encoded, table, id, lo, mid)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public const DECL_BYTES: u64 = 33;
+public data PublicDeclSummary [copy] {
+    decl_id: u64;
+    kind: u8;
+    name_index: u32;
+    flags: u32;
+    first_member: u32;
+    member_count: u32;
+    abi_hash: u64;
+}
+public data ReadDecl [copy] {
+    ok: bool;
+    row: PublicDeclSummary;
+}
+
+public machine read_decl(
+    encoded: @[u8],
+    start: u64
+) -> ReadDecl {
+    mutable pos: |cur|::Cursor = |cur|::Cursor { offset: start };
+    let r0: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable pos);
+    let r1: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, @mutable pos);
+    let r2: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r3: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r4: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r5: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r6: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable pos);
+    ReadDecl {
+        ok: r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok,
+        row: PublicDeclSummary {
+            decl_id: r0.value,
+            kind: r1.value,
+            name_index: r2.value,
+            flags: r3.value,
+            first_member: r4.value,
+            member_count: r5.value,
+            abi_hash: r6.value
+        }
+    }
+}
+
+public machine write_decls(
+    out: @mutable [u8],
+    pos: u64,
+    entries: @[PublicDeclSummary],
+    i: u64
+) -> |cb|::WriteResult
+    requires i <= entries.length
+    terminates by entries.length - i {
+    transition {
+        i == entries.length -> |cb|::WriteResult { ok: true, next_pos: pos },
+        pos > 18446744073709551615u64 - DECL_BYTES || pos > out.length || out.length - pos < DECL_BYTES -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let row: PublicDeclSummary = entries[i];
+            let w0: |cb|::WriteResult = |cb|::write_u64(out, pos + 0, row.decl_id);
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos + 8, row.kind);
+            let w2: |cb|::WriteResult = |cb|::write_u32(out, pos + 9, row.name_index);
+            let w3: |cb|::WriteResult = |cb|::write_u32(out, pos + 13, row.flags);
+            let w4: |cb|::WriteResult = |cb|::write_u32(out, pos + 17, row.first_member);
+            let w5: |cb|::WriteResult = |cb|::write_u32(out, pos + 21, row.member_count);
+            let w6: |cb|::WriteResult = |cb|::write_u64(out, pos + 25, row.abi_hash);
+            transition w0.ok && w1.ok && w2.ok && w3.ok && w4.ok && w5.ok && w6.ok {
+                true -> write_decls(out, pos + DECL_BYTES, entries, i + 1),
+                false -> |cb|::WriteResult { ok: false, next_pos: pos }
+            }
+        }
+    }
+}
+
+public const TYPE_BYTES: u64 = 24;
+public data PublicTypeSummary [copy] {
+    type_id: u64;
+    kind: u8;
+    flags: u8;
+    bit_width: u16;
+    name_index: u32;
+    byte_size: u32;
+    align: u32;
+}
+public data ReadType [copy] {
+    ok: bool;
+    row: PublicTypeSummary;
+}
+
+public machine read_type(
+    encoded: @[u8],
+    start: u64
+) -> ReadType {
+    mutable pos: |cur|::Cursor = |cur|::Cursor { offset: start };
+    let r0: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable pos);
+    let r1: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, @mutable pos);
+    let r2: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, @mutable pos);
+    let r3: |cur|::ReadU16Result = |cur|::cursor_u16(encoded, @mutable pos);
+    let r4: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r5: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r6: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    ReadType {
+        ok: r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok,
+        row: PublicTypeSummary {
+            type_id: r0.value,
+            kind: r1.value,
+            flags: r2.value,
+            bit_width: r3.value,
+            name_index: r4.value,
+            byte_size: r5.value,
+            align: r6.value
+        }
+    }
+}
+
+public machine write_types(
+    out: @mutable [u8],
+    pos: u64,
+    entries: @[PublicTypeSummary],
+    i: u64
+) -> |cb|::WriteResult
+    requires i <= entries.length
+    terminates by entries.length - i {
+    transition {
+        i == entries.length -> |cb|::WriteResult { ok: true, next_pos: pos },
+        pos > 18446744073709551615u64 - TYPE_BYTES || pos > out.length || out.length - pos < TYPE_BYTES -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let row: PublicTypeSummary = entries[i];
+            let w0: |cb|::WriteResult = |cb|::write_u64(out, pos + 0, row.type_id);
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos + 8, row.kind);
+            let w2: |cb|::WriteResult = |cb|::write_byte(out, pos + 9, row.flags);
+            let w3: |cb|::WriteResult = |cb|::write_u16(out, pos + 10, row.bit_width);
+            let w4: |cb|::WriteResult = |cb|::write_u32(out, pos + 12, row.name_index);
+            let w5: |cb|::WriteResult = |cb|::write_u32(out, pos + 16, row.byte_size);
+            let w6: |cb|::WriteResult = |cb|::write_u32(out, pos + 20, row.align);
+            transition w0.ok && w1.ok && w2.ok && w3.ok && w4.ok && w5.ok && w6.ok {
+                true -> write_types(out, pos + TYPE_BYTES, entries, i + 1),
+                false -> |cb|::WriteResult { ok: false, next_pos: pos }
+            }
+        }
+    }
+}
+
+public const FIELD_BYTES: u64 = 32;
+public data PublicFieldSummary [copy] {
+    field_id: u64;
+    name_index: u32;
+    type_id: u64;
+    byte_offset: u32;
+    byte_size: u32;
+    flags: u32;
+}
+public data ReadField [copy] {
+    ok: bool;
+    row: PublicFieldSummary;
+}
+
+public machine read_field(
+    encoded: @[u8],
+    start: u64
+) -> ReadField {
+    mutable pos: |cur|::Cursor = |cur|::Cursor { offset: start };
+    let r0: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable pos);
+    let r1: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r2: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable pos);
+    let r3: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r4: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    let r5: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable pos);
+    ReadField {
+        ok: r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok,
+        row: PublicFieldSummary {
+            field_id: r0.value,
+            name_index: r1.value,
+            type_id: r2.value,
+            byte_offset: r3.value,
+            byte_size: r4.value,
+            flags: r5.value
+        }
+    }
+}
+
+public machine write_fields(
+    out: @mutable [u8],
+    pos: u64,
+    entries: @[PublicFieldSummary],
+    i: u64
+) -> |cb|::WriteResult
+    requires i <= entries.length
+    terminates by entries.length - i {
+    transition {
+        i == entries.length -> |cb|::WriteResult { ok: true, next_pos: pos },
+        pos > 18446744073709551615u64 - FIELD_BYTES || pos > out.length || out.length - pos < FIELD_BYTES -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let row: PublicFieldSummary = entries[i];
+            let w0: |cb|::WriteResult = |cb|::write_u64(out, pos + 0, row.field_id);
+            let w1: |cb|::WriteResult = |cb|::write_u32(out, pos + 8, row.name_index);
+            let w2: |cb|::WriteResult = |cb|::write_u64(out, pos + 12, row.type_id);
+            let w3: |cb|::WriteResult = |cb|::write_u32(out, pos + 20, row.byte_offset);
+            let w4: |cb|::WriteResult = |cb|::write_u32(out, pos + 24, row.byte_size);
+            let w5: |cb|::WriteResult = |cb|::write_u32(out, pos + 28, row.flags);
+            transition w0.ok && w1.ok && w2.ok && w3.ok && w4.ok && w5.ok {
+                true -> write_fields(out, pos + FIELD_BYTES, entries, i + 1),
+                false -> |cb|::WriteResult { ok: false, next_pos: pos }
+            }
+        }
+    }
+}
+
+// Validate the three public tables in wire order while computing their ABI.
+public machine validate(
+    encoded: @[u8],
+    names: u64,
+    decls: Table,
+    types: Table,
+    fields: Table,
+    enc: @mutable |de|::DomainDigestEncoder
+) -> bool {
+    decls.width == DECL_BYTES && types.width == TYPE_BYTES && fields.width == FIELD_BYTES && commit_table(encoded, decls, enc) && declarations(
+        encoded,
+        names,
+        fields.count,
+        decls.start,
+        decls.count,
+        0
+    ) && commit_table(encoded, types, enc) && type_rows(encoded, names, types.start, types.count, 0) && commit_table(encoded, fields, enc) && field_rows(
+        encoded,
+        names,
+        types,
+        fields.start,
+        fields.count
+    )
+}
+
+machine commit_table(
+    encoded: @[u8],
+    table: Table,
+    enc: @mutable |de|::DomainDigestEncoder
+) -> bool {
+    transition table.count > 4294967295 || table.width > 96 || table.start > encoded.length {
+        true -> false,
+        false -> {
+            let len: u64 = table.count * table.width;
+            transition len <= 18446744073709551615u64 - table.start && len <= encoded.length - table.start {
+                false -> false,
+                true -> {
+                    |de|::dde_len(enc, table.count);
+                    |de|::dde_raw(enc, @encoded[table.start..table.start + len]);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine declarations(
+    encoded: @[u8],
+    names: u64,
+    fields: u64,
+    pos: u64,
+    left: u64,
+    prior: u64
+) -> bool
+    terminates by left {
+    transition {
+        left == 0 -> true,
+        pos > 18446744073709551615u64 - DECL_BYTES -> false,
+        _ -> {
+            let value: ReadDecl = read_decl(encoded, pos);
+            let row: PublicDeclSummary = value.row;
+            transition value.ok && row.decl_id > prior && row.kind >= 1 && row.kind <= 7 && row.name_index != 0 && (row.name_index as u64) < names
+                    && (row.first_member as u64) + (row.member_count as u64) <= fields {
+                false -> false,
+                true -> declarations(encoded, names, fields, pos + DECL_BYTES, left - 1, row.decl_id)
+            }
+        }
+    }
+}
+
+machine type_rows(
+    encoded: @[u8],
+    names: u64,
+    pos: u64,
+    left: u64,
+    prior: u64
+) -> bool
+    terminates by left {
+    transition {
+        left == 0 -> true,
+        pos > 18446744073709551615u64 - TYPE_BYTES -> false,
+        _ -> {
+            let value: ReadType = read_type(encoded, pos);
+            let row: PublicTypeSummary = value.row;
+            transition value.ok && row.type_id > prior && row.kind >= 1 && row.kind <= 10 && (row.name_index as u64) < names {
+                false -> false,
+                true -> type_rows(encoded, names, pos + TYPE_BYTES, left - 1, row.type_id)
+            }
+        }
+    }
+}
+
+machine field_rows(
+    encoded: @[u8],
+    names: u64,
+    types: Table,
+    pos: u64,
+    left: u64
+) -> bool
+    terminates by left {
+    transition {
+        left == 0 -> true,
+        pos > 18446744073709551615u64 - FIELD_BYTES -> false,
+        _ -> {
+            let value: ReadField = read_field(encoded, pos);
+            let row: PublicFieldSummary = value.row;
+            transition value.ok && row.field_id != 0 && row.name_index != 0 && (row.name_index as u64) < names && (row.type_id == 0 || find(
+                    encoded,
+                    types,
+                    row.type_id
+                ).found) {
+                false -> false,
+                true -> field_rows(encoded, names, types, pos + FIELD_BYTES, left - 1)
+            }
+        }
+    }
+}

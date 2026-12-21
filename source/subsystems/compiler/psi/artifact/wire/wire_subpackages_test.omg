@@ -10,7 +10,6 @@ use codecs/values/semantic_prefix.omg as prefix;
 use foundation_validation/values/declaration_foundations/declaration_foundations.omg as dfound;
 use interface_summary.omg as sec6;
 use loading_and_sections.omg as loading;
-use modular_interface.omg as modular;
 use observation_profile.omg as obs;
 use verification.omg as ver;
 use {psi_declaration_encoding}/wire.omg as dwire;
@@ -212,14 +211,14 @@ public machine test_artifact_wire_nested_subpackages()
 public machine test_wire_codecs()
     satisfies WireSubpackagesTests::run
     crashes? Trap {
-    // 1. interface_summary: valid machine summary passes; zero machine_id fails closed.
+    // interface_summary: valid machine summary passes; zero decl_id fails closed.
     mutable ms: |sec6|::MachineSummary = |sec6|::machine_summary_zero();
     assert_true(!|sec6|::machine_summary_valid(ms));
-    ms.machine_id = 1u64;
+    ms.decl_id = 1u64;
     assert_true(|sec6|::machine_summary_valid(ms));
-    assert_true(|sec6|::encoded_interface_summary_len(0u64, 0u64, 0u64) > 0u64);
+    assert_true(|sec6|::MACHINE_ENTRY_BYTES == |sec6|::MACHINE_RECORD_BYTES + 32u64);
 
-    // 2. loading_and_sections: default limits admit input; exceeded cap fails closed.
+    // loading_and_sections: default limits admit input; exceeded cap fails closed.
     mutable lim: |loading|::PsiLoadLimits = |loading|::psi_load_limits_default();
     let ok_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
     assert_true(ok_open.status == |loading|::LOAD_OK);
@@ -230,17 +229,13 @@ public machine test_wire_codecs()
     let bad_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
     assert_true(bad_open.status == |loading|::LOAD_ERR_INPUT_TOO_LARGE);
 
-    // 3. modular_interface: empty emission has zero lengths.
-    let em: |modular|::Emission = |modular|::empty();
-    assert_true(em.summary_bytes == 0u64 && em.container_bytes == 0u64);
-
-    // 4. observation_profile: bool schema passes; zero-bit unsigned fails closed.
+    // observation_profile: bool schema passes; zero-bit unsigned fails closed.
     assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 1u16) == |obs|::OBS_OK);
     assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
     let empty_args: [|obs|::ObservationInputArg; 0] = [];
     assert_true(!|obs|::obs_is_port_write_arguments(@empty_args[..]));
 
-    // 5. verification: strictly increasing citation keys pass; unsorted fails closed.
+    // verification: strictly increasing citation keys pass; unsorted fails closed.
     let ok_keys: [|ver|::TheoremCitationKey; 2] = [
         |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 },
         |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 1u32 }
@@ -252,28 +247,28 @@ public machine test_wire_codecs()
     assert_true(|ver|::validate_citation_order(@ok_keys[..]) == |ver|::VERIFY_OK);
     assert_true(|ver|::validate_citation_order(@bad_keys[..]) != |ver|::VERIFY_OK);
 
-    // 6. obligation evidence: matching seal passes; mismatched seal fails closed.
+    // obligation evidence: matching seal passes; mismatched seal fails closed.
     assert_true(obligation_seal_intact(42u64, 42u64));
     assert_true(!obligation_seal_intact(42u64, 43u64));
 
-    // 7. target_layouts: empty model validates cleanly.
+    // target_layouts: empty model validates cleanly.
     let tl_mod: |tlay|::TargetLayoutsModel = zero_value::<|tlay|::TargetLayoutsModel>();
     mutable tl_scratch: |tlay|::TargetLayoutsScratch = zero_value::<|tlay|::TargetLayoutsScratch>();
     assert_true(|tlay|::tl_validate_module(@tl_mod, @mutable tl_scratch) == |tlay|::TL_OK);
 
-    // 8. task_activation: empty module validates cleanly.
+    // task_activation: empty module validates cleanly.
     let ta_mod: |tact|::TaskActivationModule = zero_value::<|tact|::TaskActivationModule>();
     mutable ta_scratch: |tact|::TaskActivationScratch = zero_value::<|tact|::TaskActivationScratch>();
     assert_true(|tact|::ta_validate_module(@ta_mod, @mutable ta_scratch) == |tact|::TA_OK);
 
-    // 9. math_proof_slots: sentinel-only table [0] passes; empty table fails closed.
+    // math_proof_slots: sentinel-only table [0] passes; empty table fails closed.
     mutable mp_scratch: |mproof|::MpSlotScratch = zero_value::<|mproof|::MpSlotScratch>();
     let valid_ids: [u64; 1] = [0u64];
     let empty_ids: [u64; 0] = [];
     assert_true(|mproof|::mp_validate_identity_table(@valid_ids[..], @mutable mp_scratch) == 0u8);
     assert_true(|mproof|::mp_validate_identity_table(@empty_ids[..], @mutable mp_scratch) != 0u8);
 
-    // 10. installed_interrupts: empty install/reg/callback tables pass cleanly.
+    // installed_interrupts: empty install/reg/callback tables pass cleanly.
     mutable ii_scratch: |iint|::InstalledInterruptsScratch = zero_value::<|iint|::InstalledInterruptsScratch>();
     let empty_calls: [|iint|::InterruptInstallCall; 0] = [];
     let empty_cb_ids: [u32; 0] = [];
@@ -281,7 +276,7 @@ public machine test_wire_codecs()
     let empty_cbs: [|iint|::InterruptCallbackSpec; 0] = [];
     assert_true(|iint|::ii_validate_installed_interrupts(@empty_calls[..], @empty_cb_ids[..], @empty_regs[..], @empty_cbs[..], @mutable ii_scratch) == |iint|::II_OK);
 
-    // 11. scalar_module_declarations: zero count succeeds; truncated buffer fails closed.
+    // scalar_module_declarations: zero count succeeds; truncated buffer fails closed.
     let empty_bytes: [u8; 0] = [];
     mutable widths: [u16; 1] = [0u16];
     assert_true(|smd|::fixed_unsigned_widths(@empty_bytes[..], 0u64, @mutable widths[..]));
@@ -294,12 +289,12 @@ public machine test_wire_codecs()
     assert_true(|evr|::decode_element_view_read(@mutable reader, @empty_bytes[..], @mutable evr_op) != 0u8);
     assert_true(|estref|::decode_establish_reference(@mutable reader, @empty_bytes[..], @mutable est_op) != 0u8);
 
-    // 14. declaration_foundations: empty domains/routes/types validate cleanly.
+    // declaration_foundations: empty domains/routes/types validate cleanly.
     let empty_doms: [|dfound|::DomainDecl; 0] = [];
     let empty_routes: [|dfound|::IssuerRoute; 0] = [];
     assert_true(|dfound|::validate_domains(@empty_doms[..], @empty_routes[..], @empty_ids[..]) == |dfound|::OK);
 
-    // 15. entry_contracts: empty reference tables validate cleanly.
+    // entry_contracts: empty reference tables validate cleanly.
     let empty_names: [|prefix|::IdentitySlot; 0] = [];
     let empty_schemas: [|providers|::ServiceSchemaRow; 0] = [];
     let empty_entries: [|providers|::ProgramEntryContractRow; 0] = [];
