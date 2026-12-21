@@ -1,3 +1,4 @@
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // Check the imports and typed declarations using only a returned Build session.
 use product/group_imports.omg as groups;
 use product/declarations/group_declarations_test.omg as declarations;
@@ -151,4 +152,47 @@ machine resolve(
     session.last_activation = 2;
     selects(session, @page, source, requirement, "", @mutable refused);
     session.last_activation = activation;
+    batch(session, @mutable page, @mutable refused.request);
+}
+
+// Exercise two different imports and a repeated path, then invalidate
+// only the last registration. No prefix may escape a failed selection.
+machine batch(
+    session: @mutable |installed|::Session,
+    page: @mutable Page,
+    output: @mutable |authored|::EntryImports
+)
+    crashes? Trap {
+    let source: @[u8] = "use suite.omg; use data/setup.omg as fx; public machine build(b: @mutable Build) { _ = b.tests.group::<|suite|::Tests::run, |fx|::setup>(); _ = b.tests.group::<|fx|::Other::run>(); }";
+    page.file.source.len = source.length;
+    session.groups.rows[1] = session.groups.rows[0];
+    session.host.roots.groups[1] = session.host.roots.groups[0];
+    session.groups.count = 2;
+    session.host.roots.group_count = 2;
+    session.host.roots.consumed = session.host.roots.consumed +| 1;
+    session.host.roots.issued = session.host.roots.consumed;
+    check(select_all(session, page, source, output));
+    check(output.count == 2 && output.local_count == 1);
+    session.groups.rows[1].request.source_span = span(152, 157);
+    session.groups.rows[1].request.subject.name = |symbols|::intern_name(@mutable session.groups.names, "|fx|::Other::run");
+    session.groups.rows[1].request.subject.written = |syntax|::SyntaxSpan { start: 160, end: 176 };
+    session.groups.rows[1].request.provider = |types|::ProductOperand { .. };
+    check(select_all(session, page, source, output));
+    check(output.count == 2 && output.local_count == 2 && output.edges[0].ordinal == 0 && output.edges[1].ordinal == 1);
+    session.groups.rows[1].request.subject.applied = true;
+    check(!select_all(session, page, source, output));
+    check(output.count == 0 && output.local_count == 0 && output.used == 0);
+    session.groups.count = 1;
+    session.host.roots.group_count = 1;
+    session.host.roots.consumed = session.host.roots.consumed -| 1;
+    session.host.roots.issued = session.host.roots.consumed;
+}
+
+machine select_all(
+    session: @|installed|::Session,
+    page: @Page,
+    source: @[u8],
+    output: @mutable |authored|::EntryImports
+) -> bool8 {
+    |groups|::select_requirements(session, @page.file, source, @page.resolved, |symbols|::ROOT_SYMBOL, 1, @page.items[..], @page.members[..], output)
 }

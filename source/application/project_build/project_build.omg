@@ -19,7 +19,6 @@ use project_build/build_tests.omg;
 use project_build/psi_tests.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {build_entry}/product/group_imports.omg;
-use {build_entry}/product/product_imports.omg as deferred;
 use {build_registered_tests_observations}/execution_scheduling.omg as test_schedule;
 use {omega_package_manager}/driver/staged_entry.omg as paths;
 use {build_entry}/host/successor_supply.omg as supply;
@@ -5311,105 +5310,99 @@ machine prepare_registered_test_product(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let import_count: u64 = build_workspace.parsed.roots.import_count;
-    let member_count: u64 = build_workspace.parsed.roots.used as u64;
+    let roots: @|parser|::ParsedRootItems = @build_workspace.parsed.roots;
+    let imports: u64 = roots.import_count;
+    let members: u64 = roots.used as u64;
+    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
+        entries: |build_sources|::Entries::Empty,
+        inputs: inputs,
+        author: author,
+        frozen: frozen,
+        access: |build_sources|::Access::Local
+    };
+    |bound|::begin(product);
     transition {
-        inputs.source_length == 0 || inputs.source_length > inputs.pool.length || import_count > build_workspace.parsed.roots.imports.length || member_count > build_workspace.parsed.roots.members.length -> {
+        inputs.source_length == 0 || inputs.source_length > inputs.pool.length || imports > roots.imports.length || members > roots.members.length -> {
             source_error(command, "", display_path, "", ": ", "invalid Build source for registered test groups");
             false
         },
+        !|group_imports|::select_requirements(@execution.dependencies, @author, @inputs.pool[..], @build_workspace.resolved, |symbols|::ROOT_SYMBOL, roots.tables.text.sources[0].generation, @roots.imports[..imports], @roots.members[..members], @mutable product.imports) || product.imports.local_count == 0 || product.imports.local_count > product.files.files.length -> {
+            source_error(command, "", display_path, "", ": ", "registered test group requires a local Product import");
+            false
+        },
+        !blocks? |build_sources|::read(origin, @inputs.packages, @product.imports, inventory, prefix, @mutable product.pool[..], @mutable product.files, 0) -> {
+            source_error(command, "", display_path, "", ": ", "could not read registered test Product source");
+            false
+        },
         _ -> {
-            let selected: |deferred|::Selection = |group_imports|::select(
-                @execution.dependencies,
-                0,
-                |group_imports|::Role::Requirement,
-                @author,
-                @inputs.pool[..],
-                @build_workspace.resolved,
-                |symbols|::ROOT_SYMBOL,
-                build_workspace.parsed.roots.tables.text.sources[0].generation,
-                @build_workspace.parsed.roots.imports[..import_count],
-                @build_workspace.parsed.roots.members[..member_count],
-                @mutable product.imports
-            );
+            // Entry zero is the first executed requirement. Reserve every
+            // other registered file before following ordinary imports.
+            product.file_count = product.imports.local_count;
+            let path: |custody|::TextSpan = product.files.files[0].path;
+            let body: |custody|::TextSpan = product.files.files[0].source;
+            let used: u64 = product.files.used;
             transition {
-                !(selected in |deferred|::Selection::Local) || product.imports.local_count != 1 -> {
-                    source_error(command, "", display_path, "", ": ", "registered test group requires a local Product import");
+                used > product.pool.length || body.start >= used || body.len > used - body.start || path.start != 0 || path.len == 0 || path.len != body.start || product.file_count > product.files.files.length -> {
+                    source_error(command, "", display_path, "", ": ", "invalid registered test Product source");
                     false
                 },
                 _ -> {
-                    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
-                        entries: |build_sources|::Entries::Empty,
-                        inputs: inputs,
-                        author: author,
-                        frozen: frozen,
-                        access: |build_sources|::Access::Local
-                    };
-                    product.files.used = 0;
-                    product.files.product = true;
-                    transition blocks? |build_sources|::read(
-                            origin,
-                            @inputs.packages,
-                            @product.imports,
-                            inventory,
-                            prefix,
-                            @mutable product.pool[..],
-                            @mutable product.files,
-                            0
-                        ) {
-                        false -> {
-                            source_error(command, "", display_path, "", ": ", "could not read registered test Product source");
+                    let source: @[u8] = @product.pool[body.start..body.start + body.len];
+                    transition {
+                        !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> {
+                            source_error(command, "", display_path, "", ": ", "invalid UTF-8 in registered test Product source");
                             false
                         },
-                        true -> {
-                            let path: |custody|::TextSpan = product.files.files[0].path;
-                            let body: |custody|::TextSpan = product.files.files[0].source;
-                            let used: u64 = product.files.used;
-                            transition {
-                                used > product.pool.length || body.start >= used || body.len != used - body.start || path.start != 0 || path.len == 0 || path.len != body.start -> {
-                                    source_error(command, "", display_path, "", ": ", "invalid registered test Product source");
+                        !(|syntax|::parse_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) -> {
+                            source_error(command, "", display_path, "", ": ", "could not parse registered test Product source");
+                            false
+                        },
+                        _ -> {
+                            let captured: |build_sources|::Origin = |build_sources|::with_entries(
+                                origin,
+                                @product.files.files[..product.file_count],
+                                @product.pool[..used],
+                                0
+                            );
+                            // Discovery and execution borrow these same pages. A
+                            // check_product retry would release its larger slabs
+                            // before either consumer could read them.
+                            mutable empty_children: |child_selections|::Retained;
+                            let loaded: SourceCheck = blocks? lower_product(
+                                captured,
+                                source,
+                                @product.pool[..path.len],
+                                prefix,
+                                inventory,
+                                @empty_children,
+                                pages,
+                                page_slabs,
+                                @mutable product.checked
+                            );
+                            let check: SourceCheck = check_lowered_product(
+                                loaded,
+                                source,
+                                @product.pool[..path.len],
+                                pages,
+                                page_slabs,
+                                @mutable product.checked
+                            );
+                            match check {
+                                SourceCheck::PageAllocationFailed { pages as requested } -> report_page_allocation(command, display_path, requested),
+                                SourceCheck::PageCapacity -> {
+                                    source_error(command, "", display_path, "", ": ", "Product sources exceed hosted storage");
                                     false
                                 },
+                                SourceCheck::ImportedResolution { source_id, refusal } ->
+                                    report_imported_resolution(command, prefix, pages, @product.checked, source_id, refusal),
+                                SourceCheck::Finished { outcome,.. } ->
+                                    match outcome {
+                                        |frontend|::ParseThroughCheckResult::Complete -> true,
+                                        _ -> report_check_failure(check, @product.pool[..path.len], "", @product.checked, source_check_error(outcome))
+                                    },
                                 _ -> {
-                                    let source: @[u8] = @product.pool[body.start..used];
-                                    transition {
-                                        !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> {
-                                            source_error(command, "", display_path, "", ": ", "invalid UTF-8 in registered test Product source");
-                                            false
-                                        },
-                                        !(|syntax|::parse_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) -> {
-                                            source_error(command, "", display_path, "", ": ", "could not parse registered test Product source");
-                                            false
-                                        },
-                                        _ -> {
-                                            let check: SourceCheck = blocks? check_product(
-                                                origin,
-                                                source,
-                                                @product.pool[..path.len],
-                                                prefix,
-                                                inventory,
-                                                pages,
-                                                page_slabs,
-                                                @mutable product.checked
-                                            );
-                                            match check {
-                                                SourceCheck::PageAllocationFailed { pages as requested } ->
-                                                    report_page_allocation(command, display_path, requested),
-                                                SourceCheck::PageCapacity -> {
-                                                    source_error(command, "", display_path, "", ": ", "Product sources exceed hosted storage");
-                                                    false
-                                                },
-                                                _ ->
-                                                    match accepted(check) {
-                                                        true -> true,
-                                                        false -> {
-                                                            source_error(command, "", display_path, "", ": ", "could not check registered test Product source");
-                                                            false
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
+                                    source_error(command, "", display_path, "", ": ", "could not resolve registered test Product sources");
+                                    false
                                 }
                             }
                         }
@@ -5420,8 +5413,7 @@ machine prepare_registered_test_product(
     }
 }
 
-// Both engines must validate selectors against the returned Build before
-// either prepares a Product. Only Ready exposes a complete test roster.
+// Only Ready exposes a complete test roster.
 data TestStart [copy] {
     case Ready;
     case Complete(result: TestGroupOutcome);
@@ -5524,7 +5516,10 @@ machine prepare_test_run(
                                 build_workspace,
                                 pages,
                                 product,
-                                @page_slabs.typed_pages[..]
+                                @page_slabs.additional[..],
+                                @page_slabs.additional_bindings[..],
+                                @page_slabs.typed_pages[..],
+                                @page_slabs.prepared_pages[..]
                             );
                             discovery_result(discovery, command, display_path, @execution.dependencies.groups, target)
                         }
@@ -5703,6 +5698,14 @@ public machine run_registered_test_groups(
             let result_run: |test_entries|::GroupRunResult = |psi_tests|::execute(
                 @mutable report,
                 @roster,
+                |registered_plan|::sources(
+                    pages,
+                    product,
+                    @page_slabs.additional[..],
+                    @page_slabs.additional_bindings[..],
+                    @page_slabs.typed_pages[..],
+                    @page_slabs.prepared_pages[..]
+                ),
                 pages,
                 product,
                 target,
@@ -5769,6 +5772,14 @@ machine build_registered_test_groups(
                 @mutable report,
                 compare,
                 @roster,
+                |registered_plan|::sources(
+                    pages,
+                    product,
+                    @page_slabs.additional[..],
+                    @page_slabs.additional_bindings[..],
+                    @page_slabs.typed_pages[..],
+                    @page_slabs.prepared_pages[..]
+                ),
                 pages,
                 product,
                 directory,

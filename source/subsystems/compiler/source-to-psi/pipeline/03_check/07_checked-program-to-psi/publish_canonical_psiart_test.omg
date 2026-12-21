@@ -11653,6 +11653,80 @@ public machine test_nested_record_slice_projected_field_read_and_write()
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
+public machine test_registered_test_uses_its_satisfaction_edge_and_direct_progress()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap {
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let scope: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, scope, "Suite");
+    let member: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_STATE, owner, "run");
+    let other: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_STATE, owner, "other");
+    let symbol: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, scope, "main");
+    require_ok(scope != 0 && owner != 0 && member != 0 && other != 0 && symbol != 0 && (symbol as u64) <= typed.waiting.length);
+    let block: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, block, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machine_count = 2;
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: symbol,
+        spec_id: 2,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: block,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_requirement[1] = member;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 2;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let published: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_checked_test(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        2,
+        symbol,
+        member,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(published.result.ok && published.result.entry_machine_id == 2 && published.result.written > 0);
+    let mismatch: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_checked_test(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        2,
+        symbol,
+        other,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!mismatch.result.ok && mismatch.result.written == 0 && bufs.workspace.application_target == 0);
+    typed.waiting[(symbol - 1) as u64].block_modality = |semantics|::MODALITY_MUST;
+    let waiting: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_checked_test(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        2,
+        symbol,
+        member,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!waiting.result.ok && waiting.result.written == 0);
+}
+
 public machine test_sealed_stream_requires_the_resolved_owner_and_alpha_target()
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap {

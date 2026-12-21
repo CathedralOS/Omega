@@ -51,13 +51,79 @@ public machine select(
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {
     |authored|::reset(output);
+    transition append(session, index, role, file, pool, resolved, scope, generation, items, members, output) {
+        true -> |deferred|::Selection::Local { ordinal: output.edges[0].ordinal },
+        false -> {
+            |authored|::reset(output);
+            |deferred|::Selection::Refused
+        }
+    }
+}
+
+// The edges stay in execution order. Repeated imports share one file.
+// A bad registration invalidates the entire selection before any reads.
+public machine select_requirements(
+    session: @|installed|::Session,
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    output: @mutable |authored|::EntryImports
+) -> bool8 {
+    |authored|::reset(output);
+    transition session.groups.count > 0 && collect(session, file, pool, resolved, scope, generation, items, members, output, 0) {
+        true -> true,
+        false -> {
+            |authored|::reset(output);
+            false
+        }
+    }
+}
+
+machine collect(
+    session: @|installed|::Session,
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    output: @mutable |authored|::EntryImports,
+    index: u64
+) -> bool8
+    requires index <= session.groups.count
+    terminates by session.groups.count - index {
+    transition {
+        index == session.groups.count -> true,
+        !append(session, index, Role::Requirement, file, pool, resolved, scope, generation, items, members, output) -> false,
+        _ -> collect(session, file, pool, resolved, scope, generation, items, members, output, index + 1)
+    }
+}
+
+machine append(
+    session: @|installed|::Session,
+    index: u64,
+    role: Role,
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    output: @mutable |authored|::EntryImports
+) -> bool8 {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     transition {
-        !current(session, index) || index >= session.groups.rows.length -> |deferred|::Selection::Refused,
+        !current(session, index) || index >= session.groups.rows.length -> false,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
-            |deferred|::Selection::Refused,
-        start > pool.length || size > pool.length - start -> |deferred|::Selection::Refused,
+            false,
+        start > pool.length || size > pool.length - start -> false,
         _ -> {
             let source: @[u8] = @pool[start..start + size];
             let row: |returned|::Registration = session.groups.rows[index];
@@ -68,19 +134,27 @@ public machine select(
             let requirement: @[u8] = |deferred|::spelling(source, subject, @session.groups.names);
             let adapter: @[u8] = |deferred|::spelling(source, fixture, @session.groups.names);
             transition {
-                file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start ->
-                    |deferred|::Selection::Refused,
-                !|deferred|::owns_call(resolved, scope, source, author) || call.span.start >= call.span.end || call.span.end >= subject.written.start ->
-                    |deferred|::Selection::Refused,
-                fixture.name == 0 && (fixture.applied || fixture.written.start != 0 || fixture.written.end != 0) -> |deferred|::Selection::Refused,
-                requirement.length == 0 || (fixture.name != 0 && (fixture.written.start <= subject.written.end || adapter.length == 0)) ->
-                    |deferred|::Selection::Refused,
+                file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start -> false,
+                !|deferred|::owns_call(resolved, scope, source, author) || call.span.start >= call.span.end || call.span.end >= subject.written.start -> false,
+                fixture.name == 0 && (fixture.applied || fixture.written.start != 0 || fixture.written.end != 0) -> false,
+                requirement.length == 0 || (fixture.name != 0 && (fixture.written.start <= subject.written.end || adapter.length == 0)) -> false,
                 _ -> {
                     let path: @[u8] = match role {
                         Role::Requirement -> requirement,
                         Role::Fixture -> adapter
                     };
-                    |deferred|::select_operand(source, call.source_id, generation, items, members, path, output)
+                    let ordinal: u64 = |deferred|::operand_import(source, call.source_id, generation, items, members, path);
+                    let slot: u64 = output.count;
+                    ordinal < items.length && slot < output.edges.length && |deferred|::request(
+                        source,
+                        call.source_id,
+                        generation,
+                        items[ordinal],
+                        members,
+                        ordinal,
+                        false,
+                        output
+                    ) && output.count == slot + 1 && output.edges[slot].target in |authored|::Target::Local
                 }
             }
         }

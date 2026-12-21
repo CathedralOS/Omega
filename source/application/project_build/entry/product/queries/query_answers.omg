@@ -51,7 +51,8 @@ machine matches(
     product: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
     path: @[u8],
-    depth: u64
+    depth: u64,
+    module_scope: u32
 ) -> bool8
     terminates by depth {
     let slot: u64 = (symbol as u64) -| 1;
@@ -63,9 +64,10 @@ machine matches(
             let start: u64 = path.length -| name.length;
             transition {
                 name.length == 0 || start > path.length || !|bytes|::bytes_equal(name, @path[start..]) -> false,
-                parent == |symbols|::ROOT_SYMBOL -> start == 0,
+                parent == module_scope -> start == 0,
+                parent <= |symbols|::ROOT_SYMBOL -> false,
                 start <= 2 || !|bytes|::bytes_equal(@path[start - 2..start], "::") -> false,
-                _ -> matches(product, parent, @path[..start - 2], depth - 1)
+                _ -> matches(product, parent, @path[..start - 2], depth - 1, module_scope)
             }
         }
     }
@@ -77,14 +79,28 @@ machine candidate(
     kind: u8,
     end: u64,
     found: u32
+) -> u32 {
+    candidate_in_scope(product, path, kind, |symbols|::ROOT_SYMBOL, end, found)
+}
+
+// The import alias already selects the file. Match the remaining path
+// up to that exact scope, even when other files spell it identically.
+machine candidate_in_scope(
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    path: @[u8],
+    kind: u8,
+    module_scope: u32,
+    end: u64,
+    found: u32
 ) -> u32
     terminates by end {
     transition {
         end == 0 -> found,
         end > |symbols|::MAX_SYMBOLS -> 0,
-        product.symbol_kind[end - 1] != kind || !matches(product, end as u32, path, 3) -> candidate(product, path, kind, end - 1, found),
+        product.symbol_kind[end - 1] != kind || !matches(product, end as u32, path, 3, module_scope) ->
+            candidate_in_scope(product, path, kind, module_scope, end - 1, found),
         found != 0 -> 0,
-        _ -> candidate(product, path, kind, end - 1, end as u32)
+        _ -> candidate_in_scope(product, path, kind, module_scope, end - 1, end as u32)
     }
 }
 

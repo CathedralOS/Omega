@@ -75,6 +75,14 @@ uses the canonical root and returned project name to
 [identify the issuing file](project_build/entry/host/local_query_pages.omg).
 Its selected local Product inherits that identity before resolution. The
 original Build page stays unchanged.
+
+[Group imports](project_build/entry/product/group_imports.omg) assign a file
+slot to each returned registration in execution order. The first distinct
+file is the Product entry. Each further local file gets one slot even if
+several registrations use it. [Product pages](project_build/test_groups/product_pages.omg)
+reads the syntax, bindings and checked facts for an additional file without
+replacing the entry page.
+
 [The scheduler](project_build/test_schedule.omg) receives that Product, the
 typed pages and the selected registrations. It calls
 [admission and discovery](project_build/test_groups/entries.omg), then
@@ -98,7 +106,10 @@ and continues to the next test. A failed test blocks build publication.
 The [report](project_build/test_groups/results.omg) retains one row per test,
 including its group ordinal, symbol and engine verdict. The command resolves
 names and writes those rows before reusing the checked Product workspace.
-The hosted runner currently supports direct requirements on one Product page.
+[Registered sources](project_build/test_groups/registered_sources.omg) uses
+each test symbol to recover its checked file for publication. Two files may
+declare the same machine name. The selected requirement and test symbol
+must still match on that file.
 
 For `build --tests`, [engine planning](project_build/test_groups/engine_plan.omg)
 translates Build policies to the scheduler and chooses engines for the target.

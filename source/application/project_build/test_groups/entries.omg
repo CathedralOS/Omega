@@ -1,3 +1,5 @@
+use product_pages.omg;
+use registered_sources.omg;
 // admit_and_discover produces the ordered plan used by both runners.
 // execute_plan consumes a prepared plan on the Psi interpreter. Only the
 // command layer owns console output and host capture storage.
@@ -53,9 +55,9 @@ public machine admission_message(
     }
 }
 
-// Admit all executed registrations on a checked single-page Product and
+// Admit all executed registrations on the checked registration pages and
 // discover every concrete direct test entry into caller-owned buffers.
-public machine admit_and_discover(
+public machine admit_and_discover<'a>(
     selected: @[bool8],
     target: u8,
     route: |preflight|::Route,
@@ -70,6 +72,8 @@ public machine admit_and_discover(
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
+    input: |product_pages|::Input<'a>,
+    indices: @[u64],
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     crashes? Trap {
@@ -77,7 +81,7 @@ public machine admit_and_discover(
     mutable discovered: [|test_discovery|::Entry; |test_discovery|::ENTRY_CAPACITY];
     roster.group_count = 0;
     roster.count = 0;
-    let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
+    let accepted: |policy|::DeclarationAdmission = |admission|::admit_pages(
         session,
         build_pool,
         build,
@@ -89,7 +93,9 @@ public machine admit_and_discover(
         product,
         binding,
         page,
-        @mutable rows[..]
+        @mutable rows[..],
+        input,
+        indices
     );
     let start: u64 = file.source.start;
     let len: u64 = file.source.len;
@@ -99,7 +105,7 @@ public machine admit_and_discover(
             DiscoveryOutcome::DiscoveryFailed,
         _ -> {
             let source: @[u8] = @product_pool[start..start + len];
-            transition |test_discovery|::discover(source, binding, product, @mutable discovered[..]) {
+            transition |registered_sources|::discover(input, source, binding, product, @mutable discovered[..]) {
                 |test_discovery|::Discovery::Refused -> DiscoveryOutcome::DiscoveryFailed,
                 |test_discovery|::Discovery::Discovered { count as entry_count } -> {
                     transition {
@@ -126,10 +132,11 @@ public machine admit_and_discover(
 }
 
 // Always start at the first planned test, with a fresh report.
-public machine execute_plan(
+public machine execute_plan<'a>(
     report: @mutable |outcomes|::Report,
     session: @|installed|::Session,
     roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -152,6 +159,7 @@ public machine execute_plan(
         report,
         session,
         roster,
+        input,
         source,
         product,
         binding,
@@ -170,10 +178,11 @@ public machine execute_plan(
     )
 }
 
-machine run_roster(
+machine run_roster<'a>(
     report: @mutable |outcomes|::Report,
     session: @|installed|::Session,
     roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -204,7 +213,8 @@ machine run_roster(
             let failure: |diagnostic|::Failure = match engines.psi {
                 false -> |diagnostic|::Failure::Disabled,
                 true -> {
-                    let artifact: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
+                    let artifact: |frontend|::ApplicationPublication = |registered_sources|::publish(
+                        input,
                         source,
                         binding,
                         requirement,
@@ -245,6 +255,7 @@ machine run_roster(
                         report,
                         session,
                         roster,
+                        input,
                         source,
                         product,
                         binding,

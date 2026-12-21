@@ -1,0 +1,111 @@
+// The first registered file is the active Product entry. Other registered
+// files precede its ordinary imports in the same checked source batch.
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data Pages<'a> [copy] {
+    additional: @'a [|batch|::ParsedSource];
+    bindings: @'a [|resolution|::ResolvedPage];
+    typed_pages: @'a [|typing|::TypedPage];
+    prepared_pages: @'a [|preparation|::PreparedPage];
+    files: @'a [|custody|::SourceFile];
+    pool: @'a [u8];
+    count: u64;
+}
+
+public data Input<'a> [copy] {
+    case Single;
+    case Batch(pages: Pages<'a>);
+}
+
+// Read one additional file without changing the active page or verdict.
+// Only a successful read authorizes use of the three output buffers.
+public machine read<'a>(
+    pages: Pages<'a>,
+    page: u64,
+    parsed: @mutable |syntax|::ParsedText,
+    types: @mutable |typing|::TypedPage,
+    facts: @mutable |preparation|::PreparedPage
+) -> bool8 {
+    let index: u64 = page -| 1;
+    transition {
+        page == 0 || page >= pages.count || pages.count > pages.files.length -> false,
+        index >= pages.bindings.length || index >= |packed|::length(pages.additional) -> false,
+        !same_file(pages.files[page], |packed|::source_file(pages.additional, index), page, pages.pool.length) -> false,
+        _ -> read_checked(pages.additional, pages.typed_pages, pages.prepared_pages, @pages.bindings[index], pages.files[page], index, parsed, types, facts)
+    }
+}
+
+machine read_checked(
+    additional: @[|batch|::ParsedSource],
+    typed_pages: @[|typing|::TypedPage],
+    prepared_pages: @[|preparation|::PreparedPage],
+    binding: @|resolution|::ResolvedPage,
+    file: |custody|::SourceFile,
+    index: u64,
+    parsed: @mutable |syntax|::ParsedText,
+    types: @mutable |typing|::TypedPage,
+    facts: @mutable |preparation|::PreparedPage
+) -> bool8 {
+    let generation: u32 = binding.generation;
+    let scope: u32 = binding.module_scope;
+    let page: u64 = file.source_id.index;
+    transition {
+        binding.source_id != page || generation == 0 || binding.headers_only || binding.member_owner != 0 || binding.declarations_only -> false,
+        scope <= |symbols|::ROOT_SYMBOL || scope as u64 > |symbols|::MAX_SYMBOLS -> false,
+        !|packed|::read(additional, index, parsed) -> false,
+        parsed.roots.count > parsed.roots.items.length || parsed.roots.count > binding.root_syms.length -> false,
+        parsed.roots.tables.text.count != 1 || parsed.roots.tables.text.sources[0].generation != generation -> false,
+        parsed.roots.tables.text.sources[0].text_len as u64 != file.source.len -> false,
+        !unpack(typed_pages, prepared_pages, index, parsed.roots.tables.expressions.count, types, facts) -> false,
+        _ ->
+            !types.headers_only && types.member_owner == 0 && types.source_id == page && types.generation == generation && types.module_scope == scope
+                && facts.source_id == page && facts.generation == generation && facts.module_scope == scope
+    }
+}
+
+// Both descriptors point into the same pool. Equal text from a different
+// capture or a different module cannot substitute for this occurrence.
+machine same_file(
+    file: |custody|::SourceFile,
+    retained: |custody|::SourceFile,
+    page: u64,
+    length: u64
+) -> bool8 {
+    file.source_id.index == page && retained.source_id.index == page && file.source.start == retained.source.start && file.source.len == retained.source.len
+        && file.source.start <= length && file.source.len <= length - file.source.start && file.path.start == retained.path.start && file.path.len == retained.path.len
+        && file.path.len > 0 && file.path.start <= length && file.path.len <= length - file.path.start && file.origin == |custody|::SOURCE_ORIGIN_USER
+        && file.origin == retained.origin && file.resolution_stratum == |custody|::STRATUM_BASE && file.resolution_stratum == retained.resolution_stratum
+        && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && file.dependency_scope == retained.dependency_scope && file.has_package_identity
+        && retained.has_package_identity && |provenance|::package_key_eq(file.package_identity, retained.package_identity)
+}
+
+// Slot zero holds the entry. Additional expression rows are packed across
+// blocks. Both directories must agree on the same range, including its size.
+machine unpack(
+    typed_pages: @[|typing|::TypedPage],
+    prepared_pages: @[|preparation|::PreparedPage],
+    index: u64,
+    count: u64,
+    types: @mutable |typing|::TypedPage,
+    facts: @mutable |preparation|::PreparedPage
+) -> bool8 {
+    let block: u64 = 1 + index / |batch|::RANGES_PER_BLOCK;
+    let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
+    transition {
+        typed_pages.length <= 1 || prepared_pages.length <= 1 -> false,
+        block >= typed_pages.length || block >= prepared_pages.length || slot >= typed_pages[block].ranges.length -> false,
+        _ -> {
+            let storage: @|typing|::TypedPage = @typed_pages[block];
+            let start: u64 = storage.ranges[slot].start;
+            |typing|::unpack(@typed_pages[1..], index, start, count, types) && |preparation|::unpack(@prepared_pages[1..], index, start, count, facts)
+        }
+    }
+}

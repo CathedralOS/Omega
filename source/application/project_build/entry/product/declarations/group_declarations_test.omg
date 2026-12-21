@@ -46,6 +46,7 @@ data Page {
     text: |retained|::SyntaxTextOwner;
     roots: [u32; 2];
     root: u64;
+    module_scope: u32;
     declaration: |declarations|::Root;
     signatures: |machines|::MachinePage;
     names: [|ids|::Identifier; 1];
@@ -84,17 +85,22 @@ machine select(
         page.root,
         page.declaration,
         @page.signatures,
-        @page.names[..]
+        @page.names[..],
+        page.module_scope
     )
 }
 
 machine setup(
     page: @mutable Page,
     generation: u32,
-    length: u32
+    length: u32,
+    path: @[u8]
 ) {
     |symbols|::init_side_table(@mutable page.product);
     page.product.has_file_selection = true;
+    page.module_scope = |symbols|::ROOT_SYMBOL;
+    page.product.product_package = page.file.package_identity;
+    page.product.module_filename[0] = |symbols|::intern_name(@mutable page.product.names, path);
     |typing|::init_typed_side_table(@mutable page.typed);
     |retained|::owner_init(@mutable page.text);
     _ = |retained|::owner_retain(@mutable page.text, generation, 0, length);
@@ -134,8 +140,8 @@ machine verify(
     build.has_package_identity = true;
     build.package_identity.digest[0] = 1;
     mutable page: Page;
-    setup(@mutable page, 7, 37);
     page.file = build;
+    setup(@mutable page, 7, 37, "suite.omg");
     page.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     page.file.source_id.index = 4;
     page.file.path = |custody|::TextSpan { start: 0, len: 12 };
@@ -170,7 +176,11 @@ machine verify(
     page.file.path = |custody|::TextSpan { start: 12, len: 17 };
     check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
 
-    setup(@mutable page, 8, 82);
+    page.file.path = |custody|::TextSpan { start: 0, len: 12 };
+    check_additional(session, @build, inputs, @mutable page);
+
+    setup(@mutable page, 8, 82, "data/setup.omg");
+    page.file.path = |custody|::TextSpan { start: 12, len: 17 };
     page.file.source = |custody|::TextSpan { start: 207, len: 82 };
     page.names[0] = name(8, 45, 50);
     mutable body: |machines|::Machine = |machines|::Machine {
@@ -201,4 +211,37 @@ machine verify(
     check(fixture > 0 && (fixture as u64) <= page.typed.sym_types.length);
     page.typed.sym_types[(fixture - 1) as u64] = |typing|::TYPE_U64;
     check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
+}
+
+// Both files declare Tests::run. The same spelling on page zero must
+// neither hide the imported declaration nor stand in for its owner.
+machine check_additional(
+    session: @|installed|::Session,
+    build: @|custody|::SourceFile,
+    inputs: @Inputs,
+    page: @mutable Page
+)
+    crashes? Trap {
+    let scope: u32 = |symbols|::insert_symbol_raw(@mutable page.product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= page.product.module_filename.length);
+    let slot: u64 = (scope - 1) as u64;
+    let other: u32 = |symbols|::intern_name(@mutable page.product.names, "other.omg");
+    page.product.module_filename[slot] = page.product.module_filename[0];
+    page.product.module_filename[0] = other;
+    page.module_scope = scope;
+    let owner: u32 = insert(page, "Tests", |symbols|::KIND_TRAIT, scope, 0, 13);
+    let run: u32 = insert(page, "run", |symbols|::KIND_STATE, owner, 0, 29);
+    check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
+    page.roots[0] = owner;
+    check(
+        match select(session, build, inputs, @inputs.requirement, page) {
+            |declarations|::Selection::Requirement { owner as actual, symbol } -> actual == owner && symbol == run,
+            _ -> false
+        }
+    );
+    page.product.module_in_build_scope[slot] = true;
+    check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
+    page.product.module_in_build_scope[slot] = false;
+    page.product.module_filename[slot] = other;
+    check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
 }

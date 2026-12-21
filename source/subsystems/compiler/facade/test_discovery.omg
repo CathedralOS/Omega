@@ -22,7 +22,16 @@ public machine discover(
     output: @mutable [Entry]
 ) -> Discovery {
     mutable entries: [|driver|::Entry; ENTRY_CAPACITY];
-    transition |driver|::discover_product(source, page, product, @mutable entries[..]) {
+    let result: |driver|::Discovery = |driver|::discover_product(source, page, product, @mutable entries[..]);
+    project_page(result, @entries[..], output)
+}
+
+public machine project_page(
+    result: |driver|::Discovery,
+    entries: @[|driver|::Entry],
+    output: @mutable [Entry]
+) -> Discovery {
+    transition result {
         |driver|::Discovery::Refused -> Discovery::Refused,
         |driver|::Discovery::Discovered { count } -> {
             transition count > entries.length {
