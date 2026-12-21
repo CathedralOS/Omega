@@ -1,0 +1,3 @@
+# pr809_affine_domain_linear
+
+Positive and fail-closed negative twins for `[linear]` records wrapping an affine (non-`[copy]`) record qualified by a declared attached domain (such as `ReadDir [linear] { cursor: DirectoryCursor in DirectoryCursor::Open; }` in `source/library/system/filesystem/filesystem.omg`): `qualified_linear_ref_extent` requires `attached_type_domain` to resolve for affine bases, keeps `[copy]` bases and undeclared domains refused, keeps `field_types[slot] == 0` so projection still fails closed, and checks attached-domain visibility in `public_template_type::carrier_domain`.

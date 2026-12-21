@@ -1,0 +1,4 @@
+public data CopyRec [copy] { x: u64; }
+public domain CopyRec::Tag;
+public data Bad [linear] { c: CopyRec in CopyRec::Tag; }
+machine main() -> u8 { 42 }

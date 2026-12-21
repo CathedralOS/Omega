@@ -1,0 +1,14 @@
+public data DirectoryCursor {
+    handle: u64;
+    records: [u8; 1024];
+    offset: u64;
+}
+public domain DirectoryCursor::Open;
+public data ReadDir [linear] {
+    cursor: DirectoryCursor in DirectoryCursor::Open;
+}
+public data OpenDirResult {
+    case Error;
+    case Ok(directory: ReadDir);
+}
+machine main() -> u8 { 42 }

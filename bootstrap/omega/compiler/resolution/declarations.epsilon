@@ -630,8 +630,14 @@ machine OmegaScalarCompiler::public_template_type(
     machine carrier_domain(term: OmegaTypeDomainSyntax) {
         let owner: i32 = self.resolve_declaration(source, term.name.start, term.carrier_end, OmegaDeclarationKind::Data);
         transition (owner >= 0) && (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
-            true -> domains(term.previous)
+            true -> carrier_domain_vis(term, self.attached_type_domain(source, owner, term))
             _ -> OmegaTypeVisibility::Private
+        }
+    }
+    machine carrier_domain_vis(term: OmegaTypeDomainSyntax, selected: i32) {
+        transition selected >= 0 {
+            true -> domain_vis(term, selected)
+            _ -> domains(term.previous)
         }
     }
     machine standalone_domain(term: OmegaTypeDomainSyntax) {

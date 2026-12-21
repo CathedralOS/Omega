@@ -9847,56 +9847,69 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
     }
     machine check_base(base_index: i32, base_item: OmegaDataSyntax, domain_index: i32, applied_steps: i32) {
         transition base_item.multiplicity {
-            OmegaDataMultiplicity::Linear -> check_base_shape(base_index, base_item, domain_index, applied_steps)
+            OmegaDataMultiplicity::Linear -> check_base_shape(base_index, base_item, domain_index, applied_steps, 0)
+            OmegaDataMultiplicity::Affine -> check_base_shape(base_index, base_item, domain_index, applied_steps, 1)
             _ -> 0
         }
     }
-    machine check_base_shape(base_index: i32, base_item: OmegaDataSyntax, domain_index: i32, applied_steps: i32) {
+    machine check_base_shape(base_index: i32, base_item: OmegaDataSyntax, domain_index: i32, applied_steps: i32, require_declared: i32) {
         transition (base_item.is_opaque == 0) && (base_item.static_parameter_count == applied_steps) {
-            true -> check_domains(base_index, domain_index, applied_steps)
+            true -> check_domains(base_index, domain_index, applied_steps, require_declared)
             _ -> 0
         }
     }
-    machine check_domains(base_index: i32, domain_index: i32, applied_steps: i32) {
+    machine check_domains(base_index: i32, domain_index: i32, applied_steps: i32, require_declared: i32) {
         transition domain_index >= 0 {
-            true -> check_domain_term(base_index, self.parser.type_domains[domain_index], applied_steps)
+            true -> check_domain_term(base_index, self.parser.type_domains[domain_index], applied_steps, require_declared)
             _ -> 0
         }
     }
-    machine check_domain_term(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+    machine check_domain_term(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, require_declared: i32) {
         transition term.carrier_end > 0 {
-            true -> check_carrier(base_index, term, applied_steps)
-            _ -> check_standalone_domain(base_index, term, applied_steps)
+            true -> check_carrier(base_index, term, applied_steps, require_declared)
+            _ -> check_standalone_domain(base_index, term, applied_steps, require_declared)
         }
     }
-    machine check_carrier(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+    machine check_carrier(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, require_declared: i32) {
         let carrier: i32 = self.resolve_declaration(source, term.name.start, term.carrier_end, OmegaDeclarationKind::Data);
         transition carrier == base_index {
-            true -> check_domain_app(base_index, term, applied_steps)
+            true -> check_declared_carrier(base_index, term, applied_steps, require_declared)
             _ -> 0
         }
     }
-    machine check_domain_app(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+    machine check_declared_carrier(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, require_declared: i32) {
+        transition require_declared == 1 {
+            true -> check_attached(base_index, term, applied_steps, require_declared)
+            _ -> check_domain_app(base_index, term, applied_steps, require_declared)
+        }
+    }
+    machine check_attached(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, require_declared: i32) {
+        transition self.attached_type_domain(source, base_index, term) >= 0 {
+            true -> check_domain_app(base_index, term, applied_steps, require_declared)
+            _ -> 0
+        }
+    }
+    machine check_domain_app(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, require_declared: i32) {
         transition term.application >= 0 {
-            true -> check_app_kind(base_index, term, applied_steps, self.parser.type_references[term.application].kind)
-            _ -> check_next_domain(base_index, term.previous, applied_steps)
+            true -> check_app_kind(base_index, term, applied_steps, require_declared, self.parser.type_references[term.application].kind)
+            _ -> check_next_domain(base_index, term.previous, applied_steps, require_declared)
         }
     }
-    machine check_app_kind(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, kind: OmegaTypeReferenceKind) {
+    machine check_app_kind(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, require_declared: i32, kind: OmegaTypeReferenceKind) {
         transition kind {
-            OmegaTypeReferenceKind::Applied -> check_next_domain(base_index, term.previous, applied_steps)
+            OmegaTypeReferenceKind::Applied -> check_next_domain(base_index, term.previous, applied_steps, require_declared)
             _ -> 0
         }
     }
-    machine check_standalone_domain(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32) {
+    machine check_standalone_domain(base_index: i32, term: OmegaTypeDomainSyntax, applied_steps: i32, require_declared: i32) {
         transition self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain) >= 0 {
-            true -> check_next_domain(base_index, term.previous, applied_steps)
+            true -> check_next_domain(base_index, term.previous, applied_steps, require_declared)
             _ -> 0
         }
     }
-    machine check_next_domain(base_index: i32, previous: i32, applied_steps: i32) {
+    machine check_next_domain(base_index: i32, previous: i32, applied_steps: i32, require_declared: i32) {
         transition previous >= 0 {
-            true -> check_domains(base_index, previous, applied_steps)
+            true -> check_domains(base_index, previous, applied_steps, require_declared)
             _ -> measure_extent(base_index, applied_steps)
         }
     }
@@ -9917,7 +9930,14 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
         let ready: i32 = self.layout_data(source, base_index);
         self.layout_depth = outer_depth;
         transition ready {
-            1 -> self.borrow_only_extent(1000000 + base_index)
+            1 -> concrete_size(base_index)
+            _ -> 0
+        }
+    }
+    machine concrete_size(base_index: i32) {
+        transition self.data_layouts[base_index] {
+            OmegaDataLayoutStatus::Known -> self.data_sizes[base_index]
+            OmegaDataLayoutStatus::BorrowOnly -> self.borrow_only_extent(1000000 + base_index)
             _ -> 0
         }
     }

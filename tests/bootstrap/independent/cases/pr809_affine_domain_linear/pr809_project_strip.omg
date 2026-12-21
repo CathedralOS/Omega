@@ -1,0 +1,5 @@
+public data DirectoryCursor { handle: u64; }
+public domain DirectoryCursor::Open;
+public data ReadDir [linear] { cursor: DirectoryCursor in DirectoryCursor::Open; }
+machine read_h(r: @ReadDir) -> u64 { r.cursor.handle }
+machine main() -> u8 { 42 }

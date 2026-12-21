@@ -1,0 +1,6 @@
+pr809_readdir_ok	exit	42
+pr809_copy_base_bad	refuse	2	74	Bad
+pr809_undeclared_domain	refuse	2	37	Bad
+pr809_private_domain_bad	refuse	1	86	p
+pr809_project_strip	refuse	2	172	read_h
+pr809_wrong_carrier	refuse	2	92	Bad

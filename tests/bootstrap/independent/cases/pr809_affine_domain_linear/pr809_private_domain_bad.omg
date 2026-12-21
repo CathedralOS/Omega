@@ -1,0 +1,4 @@
+public data Plain { x: u64; }
+domain Plain::Secret;
+public data Bad [linear] { p: Plain in Plain::Secret; }
+machine main() -> u8 { 42 }
