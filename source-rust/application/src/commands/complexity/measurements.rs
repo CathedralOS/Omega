@@ -1,4 +1,4 @@
-// Support submodule for `commands::inspect`: validates external ABBA complexity measurement TSVs and screens cases individually as advisory evidence.
+// Validate external measurement files for `omega source complexity` and screen each case.
 use std::{fmt::Write, io::Read, path::Path};
 
 pub(super) const FORMAT_VERSION: &str = "omega-complexity-measurements-v2";

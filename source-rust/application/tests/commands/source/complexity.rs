@@ -446,10 +446,13 @@ fn external_measurements_enforce_v2_identity_and_binary_verification() {
     let baseline_binary = scratch.path().join("baseline.bin");
     let candidate_binary = scratch.path().join("candidate.bin");
     let altered_binary = scratch.path().join("altered.bin");
-    fs::write(&baseline_binary, b"omega-baseline-binary-bytes").unwrap();
+    // Cross the reader's chunk boundary with a distinct final byte.
+    let mut baseline_bytes = [0x51; 64 * 1024 + 1];
+    baseline_bytes[64 * 1024] = 0x72;
+    fs::write(&baseline_binary, baseline_bytes).unwrap();
     fs::write(&candidate_binary, b"omega-candidate-binary-bytes").unwrap();
     fs::write(&altered_binary, b"omega-altered-binary-bytes").unwrap();
-    let baseline_digest = wire::crypto::blake3::hash(b"omega-baseline-binary-bytes")
+    let baseline_digest = wire::crypto::blake3::hash(&baseline_bytes)
         .to_hex()
         .as_str()
         .to_owned();
@@ -573,8 +576,38 @@ fn external_measurements_enforce_v2_identity_and_binary_verification() {
         "{verified_stdout}"
     );
 
-    // Mismatched baseline or candidate binary file is rejected.
+    let oversized_tsv = scratch.path().join("oversized.tsv");
+    fs::File::create(&oversized_tsv)
+        .unwrap()
+        .set_len(4 * 1024 * 1024 + 1)
+        .unwrap();
+    let refused = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            oversized_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert_eq!(refused.status.code(), Some(1), "{error}");
+    assert!(error.contains("measurement file exceeds 4 MiB"), "{error}");
+
+    let oversized_binary = scratch.path().join("oversized.bin");
+    fs::File::create(&oversized_binary)
+        .unwrap()
+        .set_len(512 * 1024 * 1024 + 1)
+        .unwrap();
     for (base_file, cand_file, expected_error) in [
+        (
+            baseline_binary.as_path(),
+            oversized_binary.as_path(),
+            "exceeds 512 MiB",
+        ),
         (
             altered_binary.as_path(),
             candidate_binary.as_path(),

@@ -74,3 +74,10 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
+
+### Hosted complexity comparisons accept placeholder compiler and optimization identities
+- Category: A verdict with nothing behind it.
+- Where: [InspectionArtifact](source/subsystems/compiler/facade/inspection.omg#L16) and [compare_reports](source/application/commands/complexity/complexity.omg#L1077)
+- Saw: Hosted inspection returns only the program fingerprint for identity. The command prints zero digests for the compiler and both optimization selections and uses those same zeros to validate the TSV. [Rust](source-rust/application/src/commands/complexity/complexity.rs#L66) uses the build identity and each publication's effective selections.
+- Cost: A matching placeholder header can pass without establishing which compiler or optimizations produced the measurements. Carry the actual identities through publication into both header rendering and validation.
+- Reported: 2026-12-21, Codex, while checking complexity measurement inputs

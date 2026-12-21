@@ -1,5 +1,5 @@
 // Hosted console adapter for `omega source complexity`.
-// Mirrors `source-rust/application/src/commands/inspect/inspect.rs::complexity`:
+// Mirrors `source-rust/application/src/commands/complexity/complexity.rs::run`:
 // compiles `<root.omg>` (and optional `--compare <baseline.omg>` sequentially)
 // to checked `LoweredProgram` + canonical Psi fingerprint, extracts control-flow
 // tables for `{source_complexity}`, runs fuel-metered complexity analysis and
@@ -9,6 +9,7 @@
 
 use arguments/build_inputs.omg as capture;
 use arguments/invocation.omg as args;
+use commands/complexity/measurements.omg;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_sources.omg;
@@ -45,7 +46,6 @@ use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/hashes/blake3.omg;
 
 const ARTIFACT_BUF_BYTES: u64 = 8388608u64;
-const REPORT_TEXT_CAPACITY: u64 = 65536u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const MAX_COMPLEXITY_MACHINES: u64 = 512u64;
 const MAX_COMPLEXITY_BLOCKS: u64 = 512u64;
@@ -979,45 +979,6 @@ machine compile_and_analyze_path(
     }
 }
 
-data BinaryHashOutcome [copy] {
-    ok: bool8;
-    hex: [u8; 64];
-}
-
-machine hash_binary_file(
-    path: @[u8]
-) -> BinaryHashOutcome
-    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    mutable zero_hex: [u8; 64];
-    transition blocks? |pages|::read(path) {
-        |pages|::Result::Loaded { buffer, length } -> {
-            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-            let res: BinaryHashOutcome = match length <= storage.length && length <= |measure|::MAX_BINARY_BYTES {
-                true -> {
-                    let digest: |blake3|::Hash = |blake3|::hash(@storage[..length]);
-                    let hex_digest: |blake3|::HexDigest = |blake3|::hash_to_hex(@digest);
-                    BinaryHashOutcome { ok: true, hex: hex_digest.bytes }
-                },
-                false -> {
-                    |err|::ErrorConsole::write_line("cannot compare measurements: binary file exceeds size limit");
-                    BinaryHashOutcome { ok: false, hex: zero_hex }
-                }
-            };
-            |pages|::release(move buffer);
-            res
-        },
-        _ -> {
-            |err|::ErrorConsole::write("cannot compare measurements: could not read binary ");
-            |err|::ErrorConsole::write_line(path);
-            BinaryHashOutcome { ok: false, hex: zero_hex }
-        }
-    }
-}
-
 data AppendedSpan {
     span: |inspection_summary|::TextSpan;
     end: u64;
@@ -1073,10 +1034,161 @@ machine pack_measurement_identity(
     }
 }
 
+machine analyze_argument(
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool8,
+    workspace: @mutable ComplexityWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let argument_index: u64 = match write_baseline {
+        true -> request.compare_arg_index,
+        false -> request.root_arg_index
+    };
+    mutable path: [u8; 4096];
+    let path_length: u64 = match |argv|::ProcessArgumentReader::read_argument(argument_index, @mutable path[..]) {
+        |argv|::ArgumentRead::Ok { length } -> length,
+        _ -> path.length + 1u64
+    };
+    transition path_length <= path.length {
+        false -> {
+            |err|::ErrorConsole::write_line(
+                match write_baseline {
+                    true -> "omega: could not read complexity baseline path",
+                    false -> "omega: could not read complexity source path"
+                }
+            );
+            fail_analysis()
+        },
+        true ->
+            blocks? compile_and_analyze_path(inventory, @path[..path_length], target, request, effective_limit, write_baseline, workspace, frontend_workspace)
+    }
+}
+
+// Only two successfully rendered reports can produce comparison output.
+machine compare_reports(
+    request: |args|::ComplexityRequest,
+    target: u8,
+    baseline: @SingleAnalysisOutcome,
+    current: @SingleAnalysisOutcome,
+    baseline_text: @[u8],
+    current_text: @[u8],
+    identity_pool: @mutable [u8],
+    measurement_summary: @mutable [u8],
+    seen_cases: @mutable [|inspection_summary|::TextSpan]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let target_name: @[u8] = |targets|::profile_target_name(target);
+    let zero_digest: @[u8] = "0000000000000000000000000000000000000000000000000000000000000000";
+    let baseline_hash: |blake3|::Hash = |blake3|::Hash { bytes: baseline.fingerprint };
+    let candidate_hash: |blake3|::Hash = |blake3|::Hash { bytes: current.fingerprint };
+    let baseline_fingerprint: |blake3|::HexDigest = |blake3|::hash_to_hex(@baseline_hash);
+    let candidate_fingerprint: |blake3|::HexDigest = |blake3|::hash_to_hex(@candidate_hash);
+    let selection_kind: @[u8] = match request.has_helper {
+        true -> "helper",
+        false -> "entry"
+    };
+    let baseline_selection: @[u8] = |complexity_rep|::selection_text(baseline.rendered, baseline_text);
+    let candidate_selection: @[u8] = |complexity_rep|::selection_text(current.rendered, current_text);
+
+    // Print omega-complexity-measurements-v2 identity header.
+    |console|::Console::write_line("format\tomega-complexity-measurements-v2");
+    |console|::Console::write("target\t");
+    |console|::Console::write_line(target_name);
+    |console|::Console::write("compiler\t");
+    |console|::Console::write(zero_digest);
+    |console|::Console::write_line("\t0.1.0-dev\tunrecorded");
+    |console|::Console::write("selection\t");
+    |console|::Console::write(selection_kind);
+    |console|::Console::write("\t");
+    |console|::Console::write(baseline_selection);
+    |console|::Console::write("\t");
+    |console|::Console::write_line(candidate_selection);
+    |console|::Console::write("psi\t");
+    |console|::Console::write(@baseline_fingerprint.bytes[..]);
+    |console|::Console::write("\t");
+    |console|::Console::write_line(@candidate_fingerprint.bytes[..]);
+    |console|::Console::write("optimizations\t");
+    |console|::Console::write(zero_digest);
+    |console|::Console::write("\t");
+    |console|::Console::write_line(zero_digest);
+
+    |console|::Console::write_line("Baseline");
+    write_stdout_chunks(baseline_text, 0u64);
+    |console|::Console::write_line("Current");
+    write_stdout_chunks(current_text, 0u64);
+
+    let measurement: |measurements|::Outcome = match request.has_measurements {
+        false -> |measurements|::Outcome { ok: true, written: 0u64, review: false },
+        true -> {
+            // Both publications have finished. Reuse the artifact storage for the
+            // measurement fields, including the two full selection identities.
+            let identity: |measure|::MeasurementIdentity = pack_measurement_identity(
+                identity_pool,
+                target_name,
+                zero_digest,
+                selection_kind,
+                baseline_selection,
+                candidate_selection,
+                @baseline_fingerprint.bytes[..],
+                @candidate_fingerprint.bytes[..]
+            );
+            let binaries: |measurements|::BinaryInputs = match request.has_baseline_binary && request.has_candidate_binary {
+                true -> |measurements|::BinaryInputs::Verify {
+                        baseline: request.baseline_binary_arg_index,
+                        candidate: request.candidate_binary_arg_index
+                    },
+                false -> |measurements|::BinaryInputs::Declared
+            };
+            blocks? |measurements|::read(request.measurements_arg_index, binaries, @identity_pool[..], identity, measurement_summary, seen_cases)
+        }
+    };
+    transition measurement.ok {
+        false -> 1i32,
+        true -> {
+            write_stdout_chunks(@measurement_summary[..measurement.written], 0u64);
+            let review_code: u8 = |src|::review_complexity_reports(@current.report, @baseline.report);
+            transition review_code != |complexity_work|::REVIEW_UNCHANGED {
+                true -> {
+                    mutable review_line: [u8; 256];
+                    let rendered_review: |complexity_rep|::RenderOutcome = |src|::render_complexity_review_line(review_code, @mutable review_line[..]);
+                    match rendered_review.ok {
+                        true -> |console|::Console::write(@review_line[..rendered_review.written_length]),
+                        false -> |console|::Console::write_line("Review required")
+                    };
+                    1i32
+                },
+                false ->
+                    match measurement.review {
+                        true -> {
+                            |console|::Console::write_line("Review required \xC2\xB7 measured regression");
+                            1i32
+                        },
+                        false -> {
+                            |console|::Console::write_line("Unchanged advisory evidence");
+                            0i32
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine execute_complexity_in_workspace(
     inventory: @|capture|::Inventory,
     request: |args|::ComplexityRequest,
-    ws: @mutable ComplexityWorkspace,
+    workspace: @mutable ComplexityWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -1085,353 +1197,60 @@ machine execute_complexity_in_workspace(
     crashes? Trap
     crashes? Abort {
     let target: u8 = |target_option|::resolve(request.has_target, request.target_arg_index, request.verbose);
-    transition target == |targets|::PROFILE_NONE {
-        true -> 1i32,
-        false -> {
-            let preflight: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(
-                request.has_analysis_limit,
-                request.analysis_limit,
-                request.has_budget,
-                request.budget
-            );
-            transition preflight.status != 0u8 || preflight.effective_limit == 0u64 {
-                true -> {
-                    |err|::ErrorConsole::write_line("omega: complexity analysis limit must be positive");
-                    1i32
-                },
+    let preflight: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(
+        request.has_analysis_limit,
+        request.analysis_limit,
+        request.has_budget,
+        request.budget
+    );
+    transition {
+        target == |targets|::PROFILE_NONE -> 1i32,
+        preflight.status != 0u8 || preflight.effective_limit == 0u64 -> {
+            |err|::ErrorConsole::write_line("omega: complexity analysis limit must be positive");
+            1i32
+        },
+        _ -> {
+            // The baseline must finish before reusing the compiler workspace.
+            let baseline: SingleAnalysisOutcome = match request.has_compare {
+                true -> blocks? analyze_argument(inventory, target, request, preflight.effective_limit, true, workspace, frontend_workspace),
                 false -> {
-                    mutable path_buf: [u8; 4096];
-                    transition !request.has_compare {
+                    mutable absent: SingleAnalysisOutcome;
+                    absent
+                }
+            };
+            transition !request.has_compare || baseline.rendered.ok {
+                false -> 1i32,
+                true -> {
+                    let current: SingleAnalysisOutcome = blocks? analyze_argument(
+                        inventory,
+                        target,
+                        request,
+                        preflight.effective_limit,
+                        false,
+                        workspace,
+                        frontend_workspace
+                    );
+                    let baseline_length: u64 = baseline.rendered.written_length;
+                    let current_length: u64 = current.rendered.written_length;
+                    transition current.rendered.ok && baseline_length <= workspace.baseline_text.length && current_length <= workspace.current_text.length {
+                        false -> 1i32,
                         true -> {
-                            match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
-                                |argv|::ArgumentRead::Ok { length } -> {
-                                    transition length <= path_buf.length {
-                                        false -> {
-                                            |err|::ErrorConsole::write_line("omega: could not read complexity source path");
-                                            1i32
-                                        },
-                                        true -> {
-                                            let current: SingleAnalysisOutcome = blocks? compile_and_analyze_path(
-                                                inventory,
-                                                @path_buf[..length],
-                                                target,
-                                                request,
-                                                preflight.effective_limit,
-                                                false,
-                                                ws,
-                                                frontend_workspace
-                                            );
-                                            transition current.rendered.ok && current.rendered.written_length <= REPORT_TEXT_CAPACITY {
-                                                false -> 1i32,
-                                                true -> {
-                                                    write_stdout_chunks(@ws.current_text[..current.rendered.written_length], 0u64);
-                                                    0i32
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> {
-                                    |err|::ErrorConsole::write_line("omega: could not read complexity source path");
-                                    1i32
-                                }
-                            }
-                        },
-                        false -> {
-                            // Compare mode: compile baseline first, then current sequentially.
-                            match |argv|::ProcessArgumentReader::read_argument(request.compare_arg_index, @mutable path_buf[..]) {
-                                |argv|::ArgumentRead::Ok { length as base_len } -> {
-                                    transition base_len <= path_buf.length {
-                                        false -> {
-                                            |err|::ErrorConsole::write_line("omega: could not read complexity baseline path");
-                                            1i32
-                                        },
-                                        true -> {
-                                            let baseline: SingleAnalysisOutcome = blocks? compile_and_analyze_path(
-                                                inventory,
-                                                @path_buf[..base_len],
-                                                target,
-                                                request,
-                                                preflight.effective_limit,
-                                                true,
-                                                ws,
-                                                frontend_workspace
-                                            );
-                                            transition !baseline.rendered.ok || baseline.rendered.written_length > REPORT_TEXT_CAPACITY {
-                                                true -> 1i32,
-                                                false -> {
-                                                    match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
-                                                        |argv|::ArgumentRead::Ok { length as cur_len } -> {
-                                                            transition cur_len <= path_buf.length {
-                                                                false -> {
-                                                                    |err|::ErrorConsole::write_line("omega: could not read complexity source path");
-                                                                    1i32
-                                                                },
-                                                                true -> {
-                                                                    let current: SingleAnalysisOutcome = blocks? compile_and_analyze_path(
-                                                                        inventory,
-                                                                        @path_buf[..cur_len],
-                                                                        target,
-                                                                        request,
-                                                                        preflight.effective_limit,
-                                                                        false,
-                                                                        ws,
-                                                                        frontend_workspace
-                                                                    );
-                                                                    transition !current.rendered.ok || current.rendered.written_length > REPORT_TEXT_CAPACITY {
-                                                                        true -> 1i32,
-                                                                        false -> {
-                                                                            let target_name: @[u8] = |targets|::profile_target_name(target);
-                                                                            let zero_digest: @[u8] = "0000000000000000000000000000000000000000000000000000000000000000";
-                                                                            let baseline_hash: |blake3|::Hash = |blake3|::Hash { bytes: baseline.fingerprint };
-                                                                            let candidate_hash: |blake3|::Hash = |blake3|::Hash { bytes: current.fingerprint };
-                                                                            let baseline_fingerprint: |blake3|::HexDigest = |blake3|::hash_to_hex(@baseline_hash);
-                                                                            let candidate_fingerprint: |blake3|::HexDigest = |blake3|::hash_to_hex(@candidate_hash);
-                                                                            let selection_kind: @[u8] = match request.has_helper {
-                                                                                true -> "helper",
-                                                                                false -> "entry"
-                                                                            };
-                                                                            let baseline_selection: @[u8] = |complexity_rep|::selection_text(
-                                                                                baseline.rendered,
-                                                                                @ws.baseline_text[..]
-                                                                            );
-                                                                            let candidate_selection: @[u8] = |complexity_rep|::selection_text(
-                                                                                current.rendered,
-                                                                                @ws.current_text[..]
-                                                                            );
-
-                                                                            // Print omega-complexity-measurements-v2 identity header.
-                                                                            |console|::Console::write_line("format\tomega-complexity-measurements-v2");
-                                                                            |console|::Console::write("target\t");
-                                                                            |console|::Console::write_line(target_name);
-                                                                            |console|::Console::write("compiler\t");
-                                                                            |console|::Console::write(zero_digest);
-                                                                            |console|::Console::write_line("\t0.1.0-dev\tunrecorded");
-                                                                            |console|::Console::write("selection\t");
-                                                                            |console|::Console::write(selection_kind);
-                                                                            |console|::Console::write("\t");
-                                                                            |console|::Console::write(baseline_selection);
-                                                                            |console|::Console::write("\t");
-                                                                            |console|::Console::write_line(candidate_selection);
-                                                                            |console|::Console::write("psi\t");
-                                                                            |console|::Console::write(@baseline_fingerprint.bytes[..]);
-                                                                            |console|::Console::write("\t");
-                                                                            |console|::Console::write_line(@candidate_fingerprint.bytes[..]);
-                                                                            |console|::Console::write("optimizations\t");
-                                                                            |console|::Console::write(zero_digest);
-                                                                            |console|::Console::write("\t");
-                                                                            |console|::Console::write_line(zero_digest);
-
-                                                                            |console|::Console::write_line("Baseline");
-                                                                            write_stdout_chunks(@ws.baseline_text[..baseline.rendered.written_length], 0u64);
-                                                                            |console|::Console::write_line("Current");
-                                                                            write_stdout_chunks(@ws.current_text[..current.rendered.written_length], 0u64);
-
-                                                                            mutable measurement_error: bool8 = false;
-                                                                            mutable measured_regression: bool8 = false;
-                                                                            match request.has_measurements {
-                                                                                false -> {},
-                                                                                true -> {
-                                                                                    // Both publications have finished. Reuse the artifact storage for the
-                                                                                    // measurement fields, including the two full selection identities.
-                                                                                    let identity: |measure|::MeasurementIdentity = pack_measurement_identity(
-                                                                                        @mutable ws.artifact_bytes[..],
-                                                                                        target_name,
-                                                                                        zero_digest,
-                                                                                        selection_kind,
-                                                                                        baseline_selection,
-                                                                                        candidate_selection,
-                                                                                        @baseline_fingerprint.bytes[..],
-                                                                                        @candidate_fingerprint.bytes[..]
-                                                                                    );
-
-                                                                                    mutable base_bin_hex: [u8; 64];
-                                                                                    mutable cand_bin_hex: [u8; 64];
-                                                                                    let verify_bins: bool8 = request.has_baseline_binary && request.has_candidate_binary;
-                                                                                    match verify_bins {
-                                                                                        false -> {},
-                                                                                        true -> {
-                                                                                            match |argv|::ProcessArgumentReader::read_argument(
-                                                                                                    request.baseline_binary_arg_index,
-                                                                                                    @mutable path_buf[..]
-                                                                                                ) {
-                                                                                                |argv|::ArgumentRead::Ok { length as blen } -> {
-                                                                                                    match blen <= path_buf.length {
-                                                                                                        true -> {
-                                                                                                            let bh: BinaryHashOutcome = blocks? hash_binary_file(@path_buf[..blen]);
-                                                                                                            match bh.ok {
-                                                                                                                true -> {
-                                                                                                                    base_bin_hex = bh.hex;
-                                                                                                                },
-                                                                                                                false -> {
-                                                                                                                    measurement_error = true;
-                                                                                                                }
-                                                                                                            };
-                                                                                                        },
-                                                                                                        false -> {
-                                                                                                            measurement_error = true;
-                                                                                                        }
-                                                                                                    };
-                                                                                                },
-                                                                                                _ -> {
-                                                                                                    measurement_error = true;
-                                                                                                }
-                                                                                            };
-                                                                                            match !measurement_error {
-                                                                                                false -> {},
-                                                                                                true -> {
-                                                                                                    match |argv|::ProcessArgumentReader::read_argument(
-                                                                                                            request.candidate_binary_arg_index,
-                                                                                                            @mutable path_buf[..]
-                                                                                                        ) {
-                                                                                                        |argv|::ArgumentRead::Ok { length as clen } -> {
-                                                                                                            match clen <= path_buf.length {
-                                                                                                                true -> {
-                                                                                                                    let ch: BinaryHashOutcome = blocks? hash_binary_file(@path_buf[..clen]);
-                                                                                                                    match ch.ok {
-                                                                                                                        true -> {
-                                                                                                                            cand_bin_hex = ch.hex;
-                                                                                                                        },
-                                                                                                                        false -> {
-                                                                                                                            measurement_error = true;
-                                                                                                                        }
-                                                                                                                    };
-                                                                                                                },
-                                                                                                                false -> {
-                                                                                                                    measurement_error = true;
-                                                                                                                }
-                                                                                                            };
-                                                                                                        },
-                                                                                                        _ -> {
-                                                                                                            measurement_error = true;
-                                                                                                        }
-                                                                                                    };
-                                                                                                }
-                                                                                            };
-                                                                                        }
-                                                                                    };
-
-                                                                                    match !measurement_error {
-                                                                                        false -> {},
-                                                                                        true -> {
-                                                                                            match |argv|::ProcessArgumentReader::read_argument(
-                                                                                                    request.measurements_arg_index,
-                                                                                                    @mutable path_buf[..]
-                                                                                                ) {
-                                                                                                |argv|::ArgumentRead::Ok { length as mlen } -> {
-                                                                                                    match mlen <= path_buf.length {
-                                                                                                        false -> {
-                                                                                                            |err|::ErrorConsole::write_line("cannot compare measurements: invalid path");
-                                                                                                            measurement_error = true;
-                                                                                                        },
-                                                                                                        true -> {
-                                                                                                            match blocks? |pages|::read(@path_buf[..mlen]) {
-                                                                                                                |pages|::Result::Loaded { buffer, length as tlen } -> {
-                                                                                                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-                                                                                                                    match tlen <= storage.length {
-                                                                                                                        true -> {
-                                                                                                                            let cmp: |measure|::MeasurementCompareResult = |measure|::compare_measurements(
-                                                                                                                                @storage[..tlen],
-                                                                                                                                @ws.artifact_bytes[..],
-                                                                                                                                identity,
-                                                                                                                                verify_bins,
-                                                                                                                                @base_bin_hex[..],
-                                                                                                                                @cand_bin_hex[..],
-                                                                                                                                @mutable ws.measurements_out[..],
-                                                                                                                                @mutable ws.seen_cases[..]
-                                                                                                                            );
-                                                                                                                            match cmp.ok {
-                                                                                                                                true -> {
-                                                                                                                                    write_stdout_chunks(
-                                                                                                                                        @ws.measurements_out[..cmp.written],
-                                                                                                                                        0u64
-                                                                                                                                    );
-                                                                                                                                    measured_regression = cmp.review;
-                                                                                                                                },
-                                                                                                                                false -> {
-                                                                                                                                    |err|::ErrorConsole::write_line("cannot compare measurements: header or data mismatch");
-                                                                                                                                    measurement_error = true;
-                                                                                                                                }
-                                                                                                                            };
-                                                                                                                        },
-                                                                                                                        false -> {
-                                                                                                                            |err|::ErrorConsole::write_line("cannot compare measurements: invalid file length");
-                                                                                                                            measurement_error = true;
-                                                                                                                        }
-                                                                                                                    };
-                                                                                                                    |pages|::release(move buffer);
-                                                                                                                },
-                                                                                                                _ -> {
-                                                                                                                    |err|::ErrorConsole::write_line("cannot compare measurements: could not read measurements file");
-                                                                                                                    measurement_error = true;
-                                                                                                                }
-                                                                                                            };
-                                                                                                        }
-                                                                                                    };
-                                                                                                },
-                                                                                                _ -> {
-                                                                                                    |err|::ErrorConsole::write_line("cannot compare measurements: could not read --measurements argument");
-                                                                                                    measurement_error = true;
-                                                                                                }
-                                                                                            };
-                                                                                        }
-                                                                                    };
-                                                                                }
-                                                                            };
-
-                                                                            transition measurement_error {
-                                                                                true -> 1i32,
-                                                                                false -> {
-                                                                                    let review_code: u8 = |src|::review_complexity_reports(
-                                                                                        @current.report,
-                                                                                        @baseline.report
-                                                                                    );
-                                                                                    transition review_code != |complexity_work|::REVIEW_UNCHANGED {
-                                                                                        true -> {
-                                                                                            mutable review_line: [u8; 256];
-                                                                                            let rendered_review: |complexity_rep|::RenderOutcome = |src|::render_complexity_review_line(
-                                                                                                review_code,
-                                                                                                @mutable review_line[..]
-                                                                                            );
-                                                                                            match rendered_review.ok {
-                                                                                                true ->
-                                                                                                    |console|::Console::write(@review_line[..rendered_review.written_length]),
-                                                                                                false -> |console|::Console::write_line("Review required")
-                                                                                            };
-                                                                                            1i32
-                                                                                        },
-                                                                                        false ->
-                                                                                            match measured_regression {
-                                                                                                true -> {
-                                                                                                    |console|::Console::write_line("Review required \xC2\xB7 measured regression");
-                                                                                                    1i32
-                                                                                                },
-                                                                                                false -> {
-                                                                                                    |console|::Console::write_line("Unchanged advisory evidence");
-                                                                                                    0i32
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        _ -> {
-                                                            |err|::ErrorConsole::write_line("omega: could not read complexity source path");
-                                                            1i32
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> {
-                                    |err|::ErrorConsole::write_line("omega: could not read complexity baseline path");
-                                    1i32
+                            transition request.has_compare {
+                                true ->
+                                    blocks? compare_reports(
+                                        request,
+                                        target,
+                                        @baseline,
+                                        @current,
+                                        @workspace.baseline_text[..baseline_length],
+                                        @workspace.current_text[..current_length],
+                                        @mutable workspace.artifact_bytes[..],
+                                        @mutable workspace.measurements_out[..],
+                                        @mutable workspace.seen_cases[..]
+                                    ),
+                                false -> {
+                                    write_stdout_chunks(@workspace.current_text[..current_length], 0u64);
+                                    0i32
                                 }
                             }
                         }
