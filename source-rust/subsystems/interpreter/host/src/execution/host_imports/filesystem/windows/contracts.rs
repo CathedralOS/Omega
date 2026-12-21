@@ -2,7 +2,7 @@
 // entry contracts and their native calling plans before execution.
 
 use super::super::super::native_provider::IntegerRecordField;
-use super::super::super::{admit_exact_foreign_call, matches_platform_c_symbol};
+use super::super::super::{admit_exact_foreign_call, matches_c_library_symbol};
 use super::super::{matches_parameters, scalar_matches};
 use super::{Effect, Formal, TerminalRuntimeError};
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
@@ -107,6 +107,14 @@ pub(super) fn select(
             b"kernel32.dll",
             b"CloseHandle",
             &[Signed(64)],
+            Some(Signed(32)),
+            Effect::Close,
+            false,
+        ),
+        (
+            b"kernel32.dll",
+            b"CloseHandle",
+            &[Unsigned(64)],
             Some(Signed(32)),
             Effect::Close,
             false,
@@ -674,12 +682,13 @@ pub(super) fn select(
             true,
         ),
     ];
+    // Both adapters check matching_windows_host before selecting a contract.
     let mut candidates = Vec::new();
     for &(library, symbol, parameters, result, effect, confined_only) in rows {
         if confined_only && !include_confined_helpers {
             continue;
         }
-        if !matches_platform_c_symbol(binding, symbol, &[], Some(library))? {
+        if !matches_c_library_symbol(binding, symbol, &[], Some(library))? {
             continue;
         }
         candidates.push((symbol, parameters));
@@ -687,6 +696,11 @@ pub(super) fn select(
             continue;
         }
         validate_entry(declaration, binding, parameters, result, symbol)?;
+        // CreateEventW and other native providers return raw u64 handles. Only
+        // signed guest handles belong to the filesystem translation table.
+        if matches!((effect, parameters), (Effect::Close, [Unsigned(64)])) {
+            return Ok(None);
+        }
         let effect = if symbol == b"GetFinalPathNameByHandleW" {
             let output = declaration
                 .structural_parameters
