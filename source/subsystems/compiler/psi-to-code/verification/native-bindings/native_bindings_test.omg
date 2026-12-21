@@ -354,17 +354,16 @@ public machine test_native_calling_realization_and_opaque_roster()
     require_true(|bd|::validate_opaque_applications_roster(@exp_op[..], @act_dup[..]) == |bd|::OPAQUE_ERR_MISSING_CUSTODY);
 }
 
-public machine test_function_field_dispatch_and_issuer_provenance()
+public machine test_table_formal_selects_the_declared_structural_lane()
     satisfies NativeBindingsTests::run
     crashes? Trap {
-    // 1. Interleaved scalar/structural parameter_order -> structural lane selection.
     let order: [u8; 4] = [
         |ff|::PARAM_KIND_SCALAR,
         |ff|::PARAM_KIND_STRUCTURAL,
         |ff|::PARAM_KIND_SCALAR,
         |ff|::PARAM_KIND_STRUCTURAL
     ];
-    let sparams: [|ff|::StructuralParamSlot; 2] = [
+    let structural_parameters: [|ff|::StructuralParamSlot; 2] = [
         |ff|::StructuralParamSlot {
             position: 0u32,
             is_readable_borrow: false,
@@ -376,10 +375,14 @@ public machine test_function_field_dispatch_and_issuer_provenance()
             structural_type: 20u32
         }
     ];
-    let sel_ok: |ff|::TableFormalSelection = |ff|::select_table_formal(true, 3u64, @order[..], @sparams[..]);
-    require_true(sel_ok.status == |ff|::SEL_OK && sel_ok.formal == 3u32 && sel_ok.structural_lane == 1u64 && sel_ok.structural_type == 20u32);
-    require_true(|ff|::select_table_formal(true, 2u64, @order[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
-    require_true(|ff|::select_table_formal(true, 1u64, @order[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_READABLE_BORROW);
+    let selection: |ff|::TableFormalSelection = |ff|::select_table_formal(true, 3u64, @order[..], @structural_parameters[..]);
+    require_true(selection.status == |ff|::SEL_OK && selection.formal == 3u32 && selection.structural_lane == 1u64 && selection.structural_type == 20u32);
+    require_true(|ff|::select_table_formal(true, 2u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
+    require_true(|ff|::select_table_formal(true, 1u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_NOT_READABLE_BORROW);
+    require_true(|ff|::select_table_formal(true, 0u64, @order[..0], @structural_parameters[..0]).status == |ff|::SEL_ERR_OUT_OF_RANGE);
+    require_true(|ff|::select_table_formal(true, 4u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_OUT_OF_RANGE);
+    require_true(|ff|::select_table_formal(false, 4u64, @order[..], @structural_parameters[..]).status == |ff|::SEL_ERR_REQ_MISMATCH);
+    require_true(|ff|::select_table_formal(true, 3u64, @order[..], @structural_parameters[..1]).status == |ff|::SEL_ERR_NOT_READABLE_BORROW);
 
     let corrupt_order_before: [u8; 4] = [
         2u8,
@@ -393,16 +396,20 @@ public machine test_function_field_dispatch_and_issuer_provenance()
         |ff|::PARAM_KIND_STRUCTURAL,
         9u8
     ];
-    require_true(|ff|::select_table_formal(true, 3u64, @corrupt_order_before[..], @sparams[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
-    require_true(|ff|::select_table_formal(true, 2u64, @corrupt_order_after[..], @sparams[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
-    require_true(|ff|::select_table_formal(true, 0u64, @corrupt_order_before[..], @sparams[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
+    require_true(|ff|::select_table_formal(true, 3u64, @corrupt_order_before[..], @structural_parameters[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
+    require_true(|ff|::select_table_formal(true, 2u64, @corrupt_order_after[..], @structural_parameters[..]).status == |ff|::SEL_ERR_INVALID_PARAM_KIND);
+    require_true(|ff|::select_table_formal(true, 0u64, @corrupt_order_before[..], @structural_parameters[..]).status == |ff|::SEL_ERR_NOT_STRUCTURAL);
+}
 
-    // 2. Dispatch calculation refuses omitting a different formal.
+public machine test_function_field_dispatch_and_issuer_provenance()
+    satisfies NativeBindingsTests::run
+    crashes? Trap {
+    // Dispatch calculation refuses omitting a different formal.
     let d_ok: |ff|::FunctionFieldDispatchResult = |ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 3u32);
     require_true(d_ok.status == |ff|::DISPATCH_OK && d_ok.dispatch_only && d_ok.byte_offset == 16u32 && d_ok.table_operand == 2u32);
     require_true(|ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 1u32).status == |ff|::DISPATCH_ERR_OMITS_OTHER_FORMAL);
 
-    // 3. Wrapper closure safety: allows approved view boundary, rejects BorrowAt and fresh Extent construction.
+    // Wrapper closure safety: allows approved view boundary, rejects BorrowAt and fresh Extent construction.
     let safe_ops: [|ff|::WrapperClosureOp; 1] = [|ff|::WrapperClosureOp { is_indirect_call_or_borrow_at: false, constructs_extent: false, is_boundary_call: true, boundary_returns_extent: false, boundary_returns_carrier: true, boundary_is_allowed_view: true }];
     require_true(|ff|::verify_wrapper_closure_ops(@safe_ops[..]));
 
@@ -419,7 +426,7 @@ public machine test_function_field_dispatch_and_issuer_provenance()
     ];
     require_true(!|ff|::verify_wrapper_closure_ops(@bad_borrow[..]));
 
-    // 4. Sealed table domain provenance: unrestricted rejected; empty routes need external entry;
+    // Sealed table domain provenance: unrestricted rejected; empty routes need external entry;
     // handoff route rejected if any checked body exists.
     let empty_routes: [|ff|::SealedIssuerRoute; 0] = [];
     require_true(!|ff|::admits_sealed_table_domain(true, false, true, @empty_routes[..]));

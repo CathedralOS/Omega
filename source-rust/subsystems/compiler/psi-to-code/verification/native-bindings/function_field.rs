@@ -221,11 +221,12 @@ fn selected_table<'module>(
         .map_err(|_| "function table formal exceeds its native coordinate")?;
     // A selector names a source formal. Terminal Psi indexes scalar and
     // structural arguments separately and retains their interleaving here.
-    let (prior, rest) = boundary
+    let (selected, prior) = boundary
         .parameter_order
-        .split_at_checked(formal as usize)
+        .get(..=formal as usize)
+        .and_then(|parameters| parameters.split_last())
         .ok_or("function table formal is outside the boundary signature")?;
-    if rest.first() != Some(&BoundaryParameterKind::Structural) {
+    if *selected != BoundaryParameterKind::Structural {
         return Err("function table formal must be structural".into());
     }
     let lane = prior
