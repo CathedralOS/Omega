@@ -95,7 +95,11 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
     // Expression slot zero is a parameter read on one page and the
     // reserved result of pick on the other.
     let bytes: @[u8] = "machine passthrough(builder: bool8) -> bool8 { builder }machine pick() -> u64 ensures result < 69u64 { 68u64 }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 56), file(1, 56, 54)];
+    let entry: @[u8] = @bytes[..56];
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, entry.length),
+        file(1, entry.length, bytes.length - entry.length)
+    ];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -113,7 +117,7 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
     check(symbols.result_owner[0] == 0 && symbols.scalar_guarantee_owner[0] == 0);
     |type_batch|::load_binding(@bindings[1], @mutable symbols);
     check(|type_batch|::type_with_entry(
-        @bytes[..54],
+        entry,
         @pages[0].parsed.roots,
         @bindings[0],
         bytes,
@@ -1875,13 +1879,15 @@ public machine test_byte_domain_retains_the_sealed_observation_on_its_page()
     crashes? Trap {
     let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text requires |obs|::valid_utf8(@self[..]); domain[u8]::Other;core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool8 reaches none;";
     let entry: @[u8] = @bytes[..141];
+    let path: |custody|::TextSpan = |custody|::TextSpan { start: entry.length, len: 37 };
+    let start: u64 = path.start + path.len;
     let files: [|custody|::SourceFile; 2] = [
         file(0, 0, entry.length),
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(1),
             origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
-            path: |custody|::TextSpan { start: entry.length, len: 37 },
-            source: |custody|::TextSpan { start: 178, len: 76 },
+            path: path,
+            source: |custody|::TextSpan { start: start, len: bytes.length - start },
             ..
         }
     ];
