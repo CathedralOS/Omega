@@ -539,7 +539,7 @@ fn hash_owner_args(owner: u32, args: &[CanonicalGenericArg]) -> u64 {
 
 /// Flat CSR storage for materialized generic data instances with O(1) FNV-1a indices.
 #[derive(Debug, Default)]
-struct DataInstanceTable {
+pub(super) struct DataInstanceTable {
     entries: Vec<DataInstanceEntry>,
     args: Vec<CanonicalGenericArg>, // Backing pool sliced by `DataInstanceEntry::{args_start, args_len}`.
     by_record: FlatFnvMap<u64, usize>, // Maps `StructuralTypeId::get()` to its first `entries` index.
@@ -634,7 +634,10 @@ impl DataInstanceTable {
         }
     }
 
-    fn find_by_record(&self, record: StructuralTypeId) -> Option<(u32, &[CanonicalGenericArg])> {
+    pub(super) fn find_by_record(
+        &self,
+        record: StructuralTypeId,
+    ) -> Option<(u32, &[CanonicalGenericArg])> {
         let &entry_index = self.by_record.get(record.get())?;
         let entry = &self.entries[entry_index];
         Some((entry.owner, self.entry_args(entry)))
@@ -808,6 +811,10 @@ pub(crate) struct SideTableContext<'a> {
     /// Live declaration positions requiring one-bit fragments. A schema with
     /// these fields describes truth values but has no default storage yet.
     packed_boolean_fields: FlatFnvMap<u64, Vec<u32>>,
+    /// Structural field IDs declared `[erased]` on a record or sum case whose
+    /// carrier is itself an erased zero-byte custody record (e.g. `Region`).
+    pub(super) erased_structural_fields:
+        FlatFnvMap<u64, Vec<semantic_vocabulary::StructuralFieldId>>,
     pub(super) layout_storage_records: Vec<LoweredLayoutStorageRecord>,
     pub(super) deferred_const_initializers: Vec<(u32, ItemHandle, usize)>,
     pub(super) qualified_record_bases: Vec<(StructuralTypeId, StructuralTypeId)>,
@@ -886,7 +893,7 @@ pub(crate) struct SideTableContext<'a> {
     /// (for arrays, slices, strings, tuples, and generic data instances).
     type_to_record: Vec<Option<StructuralTypeId>>,
     /// Concrete applications, including substitutions that have no dedicated TypeId.
-    data_instances: DataInstanceTable,
+    pub(super) data_instances: DataInstanceTable,
     /// Small flat cache of `StorageShape::PrimitiveScalar` element types for arrays/slices.
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
@@ -1041,6 +1048,7 @@ impl<'a> SideTableContext<'a> {
             member_parameters,
             finite_contracts: Vec::new(),
             packed_boolean_fields: FlatFnvMap::new(),
+            erased_structural_fields: FlatFnvMap::new(),
             layout_storage_records: Vec::new(),
             deferred_const_initializers: Vec::new(),
             qualified_record_bases: Vec::new(),

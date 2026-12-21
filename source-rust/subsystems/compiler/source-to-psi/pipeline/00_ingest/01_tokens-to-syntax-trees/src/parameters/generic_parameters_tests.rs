@@ -12,7 +12,7 @@ use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{Item, TypeParameterKind};
 
 const SYNTAX_CHOICES: [GenericParameterSyntax; 6] = [
-    GenericParameterSyntax::TypeAndConst,
+    GenericParameterSyntax::DomainDeclaration,
     GenericParameterSyntax::StaticBinders,
     GenericParameterSyntax::DataDeclaration,
     GenericParameterSyntax::TraitRequirements,
@@ -174,7 +174,8 @@ fn conformance_and_value_binders_keep_distinct_admission() {
             value.is_ok(),
             matches!(
                 syntax,
-                GenericParameterSyntax::DataDeclaration
+                GenericParameterSyntax::DomainDeclaration
+                    | GenericParameterSyntax::DataDeclaration
                     | GenericParameterSyntax::RequirementSignature
                     | GenericParameterSyntax::MachineDeclaration
             )

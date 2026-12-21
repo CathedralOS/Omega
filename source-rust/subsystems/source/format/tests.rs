@@ -521,3 +521,21 @@ fn preserves_comment_order_when_inline_block_comments_precede_line_or_leading_co
         );
     }
 }
+
+#[test]
+fn formats_erased_data_and_value_indexed_domain() {
+    let input = "\
+data Region<AddressSpace, Access, Fill, base: address, length: u64> [linear, erased] {}
+
+domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed;
+";
+    let formatted = format_text(input).expect("format erased data and value-indexed domain");
+    assert!(
+        formatted.contains("> [linear, erased]"),
+        "expected space before `[linear, erased]` attribute, got:\n{formatted}"
+    );
+    assert_eq!(
+        format_text(&formatted).expect("re-format must be idempotent"),
+        formatted
+    );
+}

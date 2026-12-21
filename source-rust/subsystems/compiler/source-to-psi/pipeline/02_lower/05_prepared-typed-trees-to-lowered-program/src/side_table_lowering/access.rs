@@ -770,17 +770,28 @@ fn float_marker(context: &SideTableContext<'_>, definition: &DomainDefinition) -
             .is_some_and(|row| row.kind == typed_trees::side_table::TypeKind::Float)
 }
 
-fn predicated_data_domain(context: &SideTableContext<'_>, definition: &DomainDefinition) -> bool {
+fn is_generic_type_or_value_domain(
+    context: &SideTableContext<'_>,
+    definition: &DomainDefinition,
+) -> bool {
     let params = context
         .syntax
         .items
         .type_parameters(definition.type_parameters);
-    let generic_type_only = !params.is_empty()
-        && params
-            .iter()
-            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
+    !params.is_empty()
+        && params.iter().all(|param| {
+            matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Type
+                    | syntax_trees::item::TypeParameterKind::Value { .. }
+            )
+        })
+}
+
+fn predicated_data_domain(context: &SideTableContext<'_>, definition: &DomainDefinition) -> bool {
+    let generic_type_or_value_only = is_generic_type_or_value_domain(context, definition);
     definition.alias.is_none()
-        && (generic_type_only
+        && (generic_type_or_value_only
             || (definition.type_parameters.is_empty() && definition.index_arguments.is_empty()))
         && definition.cleanup_selection.is_none()
         && definition.classification.is_none()
@@ -840,15 +851,13 @@ pub(super) fn generic_type_domain_matches(
     definition: &DomainDefinition,
     argument_count: usize,
 ) -> bool {
-    let params = context
-        .syntax
-        .items
-        .type_parameters(definition.type_parameters);
-    !params.is_empty()
-        && params.len() == argument_count
-        && params
-            .iter()
-            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type))
+    is_generic_type_or_value_domain(context, definition)
+        && context
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters)
+            .len()
+            == argument_count
 }
 
 pub(super) fn instance(
@@ -856,15 +865,8 @@ pub(super) fn instance(
     definition: &DomainDefinition,
     machine: MachineId,
 ) -> Checked<DomainInstance> {
-    let params = context
-        .syntax
-        .items
-        .type_parameters(definition.type_parameters);
-    let generic_type_only = !params.is_empty()
-        && params
-            .iter()
-            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
-    if (!generic_type_only
+    let generic_type_or_value_only = is_generic_type_or_value_domain(context, definition);
+    if (!generic_type_or_value_only
         && (!definition.type_parameters.is_empty() || !definition.index_arguments.is_empty()))
         || definition.cleanup_selection.is_some()
         || domain_policy_plan(context, definition).is_none()
@@ -912,11 +914,8 @@ pub(super) fn instance_with_argument_refs(
         .syntax
         .items
         .type_parameters(definition.type_parameters);
-    let generic_type_only = !params.is_empty()
-        && params
-            .iter()
-            .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
-    if (!generic_type_only
+    let generic_type_or_value_only = is_generic_type_or_value_domain(context, definition);
+    if (!generic_type_or_value_only
         && (!definition.type_parameters.is_empty() || !definition.index_arguments.is_empty()))
         || definition.cleanup_selection.is_some()
         || domain_policy_plan(context, definition).is_none()
@@ -924,7 +923,7 @@ pub(super) fn instance_with_argument_refs(
         return Err(unsupported(machine));
     }
     let symbol = domain_symbol(context, definition).ok_or_else(|| unsupported(machine))?;
-    if generic_type_only && arg_handles.len() == params.len() {
+    if generic_type_or_value_only && arg_handles.len() == params.len() {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{ConstraintForm, Label, TypeForm};
         use typed_trees::side_table::{TypeId, TypeKind};
@@ -941,7 +940,19 @@ pub(super) fn instance_with_argument_refs(
                     .map(|decl| context.effective_machine_type_parameters(Some(plan.source), decl))
                     .filter(|span| !span.is_empty())
             });
-        for &(arg_ref, explicit_ty) in arg_handles {
+        for (&(arg_ref, explicit_ty), param) in arg_handles.iter().zip(params.iter()) {
+            if matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            ) {
+                canonical_args.push(super::context::CanonicalGenericArg::ValueIndex);
+                labels.push(param.name.as_str(context.syntax).to_owned());
+                arg_identities.push(compound(
+                    TypeForm::Named,
+                    [atom(Label::Name, "value_index")],
+                ));
+                continue;
+            }
             let raw_ty = if let Some(ty) = explicit_ty {
                 ty.raw()
             } else if let Some(arg_ty) = context.type_reference_type(arg_ref) {
@@ -1257,14 +1268,78 @@ pub(super) fn has_no_issuers(context: &SideTableContext<'_>, domain: DomainInsta
             matches!(super::views::policy_plan(context, policy), Some(ref plan) if matches!(plan.issuance, Issuance::Only(ref operands) if operands.is_empty()))))
 }
 
-/// The admission of a boundary call establishes its routed result. The provider
-/// owes every predicate, and any membership not established by this exact
-/// crossing. Keep the public guarantee on the boundary itself.
+/// The admission of a boundary call establishes its routed result (at bare
+/// `result`, a selected case payload, or an `[erased]` field of `result` or of
+/// a selected case payload per `authority.md`). The provider still owes every
+/// predicate and any membership not established by this exact crossing. Keep
+/// the public guarantee on the boundary itself.
 pub(super) fn separate_boundary_grants(
+    context: &SideTableContext<'_>,
     domains: &[IssuedDomain],
     signatures: &mut arena::IdTable<MachineId, crate::body::Signature>,
 ) -> Checked<()> {
-    use crate::body::RuntimeMembershipSubject;
+    use crate::body::{RuntimeMembershipSubject, StorageShape};
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Segment;
+    let record_of = |value_type: ValueType| match value_type {
+        ValueType::Record(record_id, ..) => Some(record_id),
+        _ => None,
+    };
+    let authorized_result_path = |root_record: semantic_vocabulary::StructuralTypeId,
+                                  path: &[Segment],
+                                  subject_carrier: semantic_vocabulary::StructuralTypeId,
+                                  domain_carrier: ValueType|
+     -> bool {
+        if record_of(domain_carrier) != Some(subject_carrier) {
+            return false;
+        }
+        if path.is_empty() {
+            return true;
+        }
+        let mut current = root_record;
+        let mut active_case = None;
+        let mut saw_case = false;
+        let mut ended_at_erased = false;
+        for step in path {
+            let Some(record) = context.records.get(current) else {
+                return false;
+            };
+            match (step, &record.shape) {
+                (Segment::Case(case_id), StorageShape::Sum(cases))
+                    if cases.iter().any(|candidate| candidate.id == *case_id) =>
+                {
+                    active_case = Some(*case_id);
+                    saw_case = true;
+                    ended_at_erased = false;
+                }
+                (Segment::Field(field_id), shape) => {
+                    let fields = match (active_case, shape) {
+                        (Some(case_id), StorageShape::Sum(cases)) => cases
+                            .iter()
+                            .find(|candidate| candidate.id == case_id)
+                            .map(|candidate| candidate.fields.as_slice()),
+                        (None, StorageShape::Record(fields)) => Some(fields.as_slice()),
+                        _ => None,
+                    };
+                    let Some(field) = fields
+                        .and_then(|list| list.iter().find(|candidate| candidate.id == *field_id))
+                    else {
+                        return false;
+                    };
+                    let Some(next) = record_of(field.value_type) else {
+                        return false;
+                    };
+                    ended_at_erased = context
+                        .erased_structural_fields
+                        .get(current.get())
+                        .is_some_and(|list| list.contains(field_id));
+                    current = next;
+                    active_case = None;
+                }
+                _ => return false,
+            }
+        }
+        current == subject_carrier && (ended_at_erased || saw_case)
+    };
     for domain in domains {
         for route in &domain.routes {
             if !matches!(route.kind, RouteKind::Requirement { boundary: true }) {
@@ -1273,13 +1348,26 @@ pub(super) fn separate_boundary_grants(
             for &body in &route.bodies {
                 let signature = signatures.get_mut(body).ok_or_else(|| unsupported(body))?;
                 let result = signature.structural_result_place();
+                let result_record = signature.result.and_then(record_of);
                 signature.membership_ensures.retain(|fact| {
-                    fact.domain!=domain.instance || !matches!(
-                        &fact.subject,
-                        RuntimeMembershipSubject::Structural{
-                            root,path,version:semantic_vocabulary::ContentPlaceVersion::Current,..
-                        } if Some(*root)==result && path.is_empty()
-                    )
+                    fact.domain != domain.instance
+                        || !matches!(
+                            &fact.subject,
+                            RuntimeMembershipSubject::Structural {
+                                root,
+                                path,
+                                carrier,
+                                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                            } if Some(*root) == result
+                                && result_record.is_some_and(|root_record| {
+                                    authorized_result_path(
+                                        root_record,
+                                        path,
+                                        *carrier,
+                                        domain.carrier,
+                                    )
+                                })
+                        )
                 });
             }
         }
@@ -1298,7 +1386,9 @@ pub(super) fn declarations(
     ) {
         use crate::body::ProjectedContent;
         match term {
-            ProjectedContent::Projection { domain, .. } => used.push((*domain, None)),
+            ProjectedContent::Projection {
+                domain, carrier, ..
+            } => used.push((*domain, Some(ValueType::record(*carrier)))),
             ProjectedContent::Separate(terms) => {
                 for nested in terms {
                     projections(nested, used)
@@ -1462,10 +1552,11 @@ pub(super) fn declarations(
             }
             let mut types = Vec::with_capacity(arguments.len());
             for argument in arguments {
-                let super::context::CanonicalGenericArg::Raw(raw) = argument else {
-                    return Err(unsupported(machine));
-                };
-                types.push(*raw);
+                match argument {
+                    super::context::CanonicalGenericArg::Raw(raw) => types.push(*raw),
+                    super::context::CanonicalGenericArg::ValueIndex => types.push(0),
+                    _ => return Err(unsupported(machine)),
+                }
             }
             super::contracts::applied_record_predicate(
                 context,
@@ -1533,7 +1624,15 @@ pub(super) fn declarations(
                 Ok(AccessObservation { region, demand })
             })
             .collect::<Checked<Vec<_>>>()?;
-        let content = super::contracts::content::projection(context, definition, machine)?;
+        let content = super::contracts::content::projection(
+            context,
+            definition,
+            concrete_record.or(match carrier {
+                ValueType::Record(record_id, ..) => Some(record_id),
+                _ => None,
+            }),
+            machine,
+        )?;
         domains.push(IssuedDomain {
             instance,
             name,

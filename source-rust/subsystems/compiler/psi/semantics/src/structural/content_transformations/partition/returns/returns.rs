@@ -142,15 +142,39 @@ impl Record {
             .and_then(|ty| ty.shape.direct_fields())
             .and_then(|fields| fields.iter().find(|field| selected(field)))
             .ok_or("content projection selects an absent field")?;
+        let erased_integer = match field.field_type {
+            terminal_psi::StructuralFieldType::Erased {
+                scalar: Some(ScalarType::Integer(integer)),
+                ..
+            } => Some(integer),
+            _ => None,
+        };
         match &self.fields {
-            Fields::Built(_, fields) => fields
-                .get(&field.id)
-                .cloned()
-                .ok_or("returned record has no initializer for an projected field"),
+            Fields::Built(origin, fields) => {
+                if let Some(slot) = fields.get(&field.id) {
+                    Ok(slot.clone())
+                } else if let Some(integer) = erased_integer {
+                    Ok(Slot::Scalar(embed(ScalarTerm::integer_field_path(
+                        *origin,
+                        vec![Segment::Field(field.id)],
+                        integer,
+                    ))?))
+                } else {
+                    Err("returned record has no initializer for an projected field")
+                }
+            }
             Fields::Stored(root, path) => {
                 let mut path = path.clone();
                 path.push(Segment::Field(field.id));
-                if let Some(ScalarType::Integer(integer)) = field.field_type.scalar_type() {
+                if let Some(integer) = field
+                    .field_type
+                    .scalar_type()
+                    .and_then(|scalar| match scalar {
+                        ScalarType::Integer(integer) => Some(integer),
+                        _ => None,
+                    })
+                    .or(erased_integer)
+                {
                     Ok(Slot::Scalar(embed(ScalarTerm::integer_field_path(
                         *root, path, integer,
                     ))?))
@@ -182,6 +206,40 @@ fn embed(term: ScalarTerm) -> Checked<Term> {
     Term::embed(term).ok_or("projected value is not an integer observation")
 }
 
+fn normalize_entry_scalar_term(term: &ScalarTerm) -> ScalarTerm {
+    match term {
+        ScalarTerm::IntegerField {
+            version: semantic_vocabulary::ContentPlaceVersion::Entry,
+            root,
+            path,
+            scalar_type,
+        } => ScalarTerm::integer_field_path(*root, path.clone(), *scalar_type),
+        other => other.clone(),
+    }
+}
+
+fn normalize_entry_math_term(term: &Term, depth: usize) -> Checked<Term> {
+    if depth > 128 {
+        return Err("partition precondition exceeds its nesting budget");
+    }
+    Ok(match term {
+        Term::Embed(scalar) => embed(normalize_entry_scalar_term(scalar))?,
+        Term::Add(left, right) => Term::Add(
+            Box::new(normalize_entry_math_term(left, depth + 1)?),
+            Box::new(normalize_entry_math_term(right, depth + 1)?),
+        ),
+        Term::Subtract(left, right) => Term::Subtract(
+            Box::new(normalize_entry_math_term(left, depth + 1)?),
+            Box::new(normalize_entry_math_term(right, depth + 1)?),
+        ),
+        Term::Multiply(left, right) => Term::Multiply(
+            Box::new(normalize_entry_math_term(left, depth + 1)?),
+            Box::new(normalize_entry_math_term(right, depth + 1)?),
+        ),
+        other => other.clone(),
+    })
+}
+
 /// Exact fixed-width arithmetic in a precondition denotes its mathematical
 /// value, so `right.base == left.base + left.length` relates the same
 /// endpoints as the projection's `embed(base) + embed(length)`.
@@ -204,7 +262,7 @@ fn embed_exact(term: &ScalarTerm, depth: usize) -> Checked<Term> {
             let (left, right) = pair(left, right)?;
             Term::Subtract(left, right)
         }
-        other => embed(other.clone())?,
+        other => embed(normalize_entry_scalar_term(other))?,
     })
 }
 
@@ -809,8 +867,8 @@ impl Flow {
                 closed_predicates::check_integer_math_term_size(a, b)
                     .map_err(|_| "interval assumption exceeds its proof budget")?;
                 (
-                    a.clone(),
-                    b.clone(),
+                    normalize_entry_math_term(a, 0)?,
+                    normalize_entry_math_term(b, 0)?,
                     matches!(p, Proposition::IntegerMathEqual(..)),
                 )
             }
@@ -1038,210 +1096,262 @@ pub(super) fn check(
     let mut returned = false;
     let mut retained = super::Casts::new();
     let mut lost: Vec<(EdgeId, PlaceId)> = Vec::new();
-    while let Some((current, mut flow, mut visited)) = pending.pop() {
+    while let Some((current, flow, mut visited)) = pending.pop() {
         if !visited.insert(current) {
             return Err("content partition requires a loop invariant".into());
         }
+        let block_invariants: Vec<Proposition> = module
+            .proofs
+            .scalar_block_invariants
+            .iter()
+            .filter(|invariant| invariant.machine == machine.id && invariant.header == current)
+            .map(|invariant| invariant.predicate.clone())
+            .collect();
+        let entry_flows = if block_invariants.is_empty() {
+            vec![flow]
+        } else {
+            assume_all(vec![flow], &block_invariants, 0, &mut remaining)?
+        };
         let block = machine
             .block(&current)
             .ok_or("partition path names a missing block")?;
-        remaining = remaining
-            .checked_sub(block.operations.len() + 1)
-            .ok_or("content partition exceeds its receiving work budget")?;
-        for op in &block.operations {
-            flow.operation(module, types, op, algebra)?;
-        }
-        if block
-            .terminator
-            .cleanup_rosters()
-            .any(|(_, actions)| actions.iter().any(|a| a.invoked_machine().is_some()))
-        {
-            return Err("content partition crosses an unexamined cleanup call".into());
-        }
-        match &block.terminator {
-            Terminator::ReturnStructural {
-                source,
-                returned_claims,
-                ..
-            } => {
-                let mut pieces = Measurements::new(algebra.kind);
-                let mut origins = SortedMap::<PlaceId, StructuralDomainId>::default();
-                let mut leaving = flow.consumed.clone();
-                let mut forwarded = Vec::new();
-                for output in outputs {
-                    if crate::exactly_one::exactly_one(returned_claims.iter(), |r| {
-                        r.path == output.path
-                    })
-                    .is_none()
-                    {
-                        return Err("partition output lacks its actual returned claim".into());
-                    }
-                    let record = flow.record(module, *source, &output.path)?;
-                    match &record.fields {
-                        Fields::Built(origin, _) => {
-                            if origins.insert(*origin, output.domain).is_some() {
-                                return Err(
+        for mut flow in entry_flows {
+            remaining = remaining
+                .checked_sub(block.operations.len() + 1)
+                .ok_or("content partition exceeds its receiving work budget")?;
+            for op in &block.operations {
+                flow.operation(module, types, op, algebra)?;
+            }
+            if block
+                .terminator
+                .cleanup_rosters()
+                .any(|(_, actions)| actions.iter().any(|a| a.invoked_machine().is_some()))
+            {
+                return Err("content partition crosses an unexamined cleanup call".into());
+            }
+            match &block.terminator {
+                Terminator::ReturnStructural {
+                    source,
+                    returned_claims,
+                    ..
+                } => {
+                    let mut pieces = Measurements::new(algebra.kind);
+                    let mut origins = SortedMap::<PlaceId, StructuralDomainId>::default();
+                    let mut leaving = flow.consumed.clone();
+                    let mut forwarded = Vec::new();
+                    for output in outputs {
+                        if crate::exactly_one::exactly_one(returned_claims.iter(), |r| {
+                            r.path == output.path
+                        })
+                        .is_none()
+                        {
+                            return Err("partition output lacks its actual returned claim".into());
+                        }
+                        let record = flow.record(module, *source, &output.path)?;
+                        match &record.fields {
+                            Fields::Built(origin, _) => {
+                                if origins.insert(*origin, output.domain).is_some() {
+                                    return Err(
                                     "partition returns the same constructed child more than once"
                                         .into(),
                                 );
+                                }
                             }
-                        }
-                        // A held record returned whole keeps its claim and
-                        // fields, so it stands on both sides of the equation.
-                        Fields::Stored(root, stored) => {
-                            let key = (*root, stored.clone());
-                            let Some(held_projection) = flow.held.remove(&key) else {
-                                return Err(
-                                    "partition output is neither built here nor held content"
-                                        .into(),
-                                );
-                            };
-                            if held_projection != output.projection {
-                                return Err(
+                            // A held record returned whole keeps its claim and
+                            // fields, so it stands on both sides of the equation.
+                            Fields::Stored(root, stored) => {
+                                let key = (*root, stored.clone());
+                                let Some(held_projection) = flow.held.remove(&key) else {
+                                    return Err(
+                                        "partition output is neither built here nor held content"
+                                            .into(),
+                                    );
+                                };
+                                if held_projection != output.projection {
+                                    return Err(
                                     "partition forwards held content under a different projection"
                                         .into(),
                                 );
+                                }
+                                forwarded.push(key);
+                                leaving.push((record.clone(), held_projection));
                             }
-                            forwarded.push(key);
-                            leaving.push((record.clone(), held_projection));
+                        }
+                        pieces.observe(
+                            &mut flow,
+                            module,
+                            types,
+                            &record,
+                            output.expression,
+                            &mut remaining,
+                        )?;
+                    }
+                    if !flow.held.is_empty() {
+                        return Err(
+                            "content partition did not consume its promised original input".into(),
+                        );
+                    }
+                    // Returning exactly the pieces one conserving call produced
+                    // restates that call's law: the same records stand on both
+                    // sides, and the callee proved them separate.
+                    if forwarded.len() > 1 && !forwarded.is_sorted() {
+                        forwarded.sort_unstable();
+                    }
+                    let restated = flow.consumed.is_empty()
+                        && origins.is_empty()
+                        && flow.has_separated_group(&forwarded);
+                    let mut originals = Measurements::new(algebra.kind);
+                    for (record, projection) in leaving.iter().filter(|_| !restated) {
+                        let expression =
+                            projection_expression(module, record.ty, *projection, algebra)?;
+                        originals.observe(
+                            &mut flow,
+                            module,
+                            types,
+                            record,
+                            expression,
+                            &mut remaining,
+                        )?;
+                    }
+                    if restated {
+                        pieces = Measurements::new(algebra.kind);
+                    }
+                    originals.conserve(&pieces, &flow.bounds)?;
+                    for (arrival, origin) in flow.arrivals.iter() {
+                        if let Some(&domain) = origins.get(origin) {
+                            retained.insert((arrival.0, arrival.1, domain));
+                        } else {
+                            lost.push(*arrival);
                         }
                     }
-                    pieces.observe(
-                        &mut flow,
-                        module,
-                        types,
-                        &record,
-                        output.expression,
-                        &mut remaining,
-                    )?;
+                    returned = true;
                 }
-                if !flow.held.is_empty() {
-                    return Err(
-                        "content partition did not consume its promised original input".into(),
-                    );
-                }
-                // Returning exactly the pieces one conserving call produced
-                // restates that call's law: the same records stand on both
-                // sides, and the callee proved them separate.
-                if forwarded.len() > 1 && !forwarded.is_sorted() {
-                    forwarded.sort_unstable();
-                }
-                let restated = flow.consumed.is_empty()
-                    && origins.is_empty()
-                    && flow.has_separated_group(&forwarded);
-                let mut originals = Measurements::new(algebra.kind);
-                for (record, projection) in leaving.iter().filter(|_| !restated) {
-                    let expression =
-                        projection_expression(module, record.ty, *projection, algebra)?;
-                    originals.observe(
-                        &mut flow,
-                        module,
-                        types,
-                        record,
-                        expression,
-                        &mut remaining,
-                    )?;
-                }
-                if restated {
-                    pieces = Measurements::new(algebra.kind);
-                }
-                originals.conserve(&pieces, &flow.bounds)?;
-                for (arrival, origin) in flow.arrivals.iter() {
-                    if let Some(&domain) = origins.get(origin) {
-                        retained.insert((arrival.0, arrival.1, domain));
-                    } else {
-                        lost.push(*arrival);
-                    }
-                }
-                returned = true;
-            }
-            Terminator::Crash { .. } => {}
-            Terminator::Jump { .. } | Terminator::Conditional { .. } => {
-                let arrivals = match &block.terminator {
-                    Terminator::Jump {
-                        edge,
-                        target,
-                        arguments,
-                        structural_arguments,
-                        ..
-                    } => [
-                        Some((*edge, *target, arguments, structural_arguments)),
-                        None,
-                    ],
-                    Terminator::Conditional {
-                        when_true,
-                        when_false,
-                        ..
-                    } => [when_true, when_false].map(|to| {
-                        Some((to.edge, to.target, &to.arguments, &to.structural_arguments))
-                    }),
-                    _ => unreachable!(),
-                };
-                for (edge, target, scalars, records) in arrivals.into_iter().flatten() {
-                    let dest = machine
-                        .block(&target)
-                        .ok_or("partition arrival has no destination")?;
-                    if scalars.len() != dest.parameters.len()
-                        || records.len() != dest.structural_parameters.len()
-                    {
-                        return Err("partition arrival changes parameter arity".into());
-                    }
-                    // A branch copies the retained value origins along its path.
-                    remaining = remaining
-                        .checked_sub(
-                            flow.values.0.len()
-                                + flow.booleans.0.len()
-                                + flow.storage.0.len()
-                                + flow.arrivals.len()
-                                + visited.len()
-                                + flow.bounds.len(),
-                        )
-                        .ok_or("content partition exceeds its receiving work budget")?;
-                    let branch_condition = if let Terminator::Conditional {
-                        condition,
-                        when_true,
-                        ..
-                    } = &block.terminator
-                    {
-                        let truth = when_true.edge == edge;
-                        if let Some(test) = flow.booleans.get(condition) {
-                            if test
-                                .known(&flow.bounds)?
-                                .is_some_and(|value| value != truth)
-                            {
-                                continue;
+                Terminator::Crash { .. } => {}
+                Terminator::Jump { .. } | Terminator::Conditional { .. } => {
+                    let arrivals = match &block.terminator {
+                        Terminator::Jump {
+                            edge,
+                            target,
+                            arguments,
+                            structural_arguments,
+                            ..
+                        } => [
+                            Some((*edge, *target, arguments, structural_arguments)),
+                            None,
+                        ],
+                        Terminator::Conditional {
+                            when_true,
+                            when_false,
+                            ..
+                        } => [when_true, when_false].map(|to| {
+                            Some((to.edge, to.target, &to.arguments, &to.structural_arguments))
+                        }),
+                        _ => unreachable!(),
+                    };
+                    for (edge, target, scalars, records) in arrivals.into_iter().flatten() {
+                        let dest = machine
+                            .block(&target)
+                            .ok_or("partition arrival has no destination")?;
+                        if scalars.len() != dest.parameters.len()
+                            || records.len() != dest.structural_parameters.len()
+                        {
+                            return Err("partition arrival changes parameter arity".into());
+                        }
+                        // A branch copies the retained value origins along its path.
+                        remaining = remaining
+                            .checked_sub(
+                                flow.values.0.len()
+                                    + flow.booleans.0.len()
+                                    + flow.storage.0.len()
+                                    + flow.arrivals.len()
+                                    + visited.len()
+                                    + flow.bounds.len(),
+                            )
+                            .ok_or("content partition exceeds its receiving work budget")?;
+                        let branch_condition = if let Terminator::Conditional {
+                            condition,
+                            when_true,
+                            ..
+                        } = &block.terminator
+                        {
+                            let truth = when_true.edge == edge;
+                            if let Some(test) = flow.booleans.get(condition) {
+                                if test
+                                    .known(&flow.bounds)?
+                                    .is_some_and(|value| value != truth)
+                                {
+                                    continue;
+                                }
+                                Some((test, truth))
+                            } else {
+                                None
                             }
-                            Some((test, truth))
                         } else {
                             None
+                        };
+                        let mut next = flow.clone();
+                        if let Some((test, truth)) = branch_condition {
+                            test.assume(truth, &mut next.bounds);
                         }
-                    } else {
-                        None
-                    };
-                    let mut next = flow.clone();
-                    if let Some((test, truth)) = branch_condition {
-                        test.assume(truth, &mut next.bounds);
-                    }
-                    for (formal, actual) in dest.parameters.iter().zip(scalars) {
-                        // An unknown scalar stays unknown at its destination;
-                        // arithmetic that needs it is refused where it is used.
-                        if let Some(value) = flow.booleans.get(actual) {
-                            next.booleans.insert(formal.id, value.clone())?;
-                        } else if let Some(value) = flow.values.get(actual) {
-                            next.values.insert(formal.id, value.clone())?;
+                        for (formal, actual) in dest.parameters.iter().zip(scalars) {
+                            // An unknown scalar stays unknown at its destination;
+                            // arithmetic that needs it is refused where it is used.
+                            if let Some(value) = flow.booleans.get(actual) {
+                                next.booleans.insert(formal.id, value.clone())?;
+                            } else if let Some(value) = flow.values.get(actual) {
+                                if let Some(named) = Term::embed(ScalarTerm::Value {
+                                    id: formal.id,
+                                    scalar_type: formal.scalar_type,
+                                }) {
+                                    next.bounds.order(named.clone(), value.clone());
+                                    next.bounds.order(value.clone(), named);
+                                }
+                                next.values.insert(formal.id, value.clone())?;
+                            }
                         }
-                    }
-                    for (formal, actual) in dest.structural_parameters.iter().zip(records) {
-                        let record = flow.argument(module, actual)?;
-                        if let Fields::Built(origin, _) = &record.fields {
-                            next.arrivals.insert((edge, formal.place), *origin);
+                        for (formal, actual) in dest.structural_parameters.iter().zip(records) {
+                            let record = flow.argument(module, actual)?;
+                            if let Fields::Built(origin, _) = &record.fields {
+                                next.arrivals.insert((edge, formal.place), *origin);
+                                if let Some(fields) = module
+                                    .structural_type(record.ty)
+                                    .and_then(|ty| ty.shape.direct_fields())
+                                {
+                                    for field in fields {
+                                        let terminal_psi::StructuralFieldType::Erased {
+                                            scalar: Some(ScalarType::Integer(integer)),
+                                            ..
+                                        } = field.field_type
+                                        else {
+                                            continue;
+                                        };
+                                        let path = vec![Segment::Field(field.id)];
+                                        let origin_term = embed(ScalarTerm::integer_field_path(
+                                            *origin,
+                                            path.clone(),
+                                            integer,
+                                        ))?;
+                                        let formal_term = embed(ScalarTerm::integer_field_path(
+                                            formal.place,
+                                            path,
+                                            integer,
+                                        ))?;
+                                        next.bounds.order(origin_term.clone(), formal_term.clone());
+                                        next.bounds.order(formal_term, origin_term);
+                                    }
+                                }
+                            }
+                            next.storage.insert(formal.place, record)?;
                         }
-                        next.storage.insert(formal.place, record)?;
+                        pending.push((target, next, visited.clone()));
                     }
-                    pending.push((target, next, visited.clone()));
+                }
+                _ => {
+                    return Err(
+                        "content partition has an unsupported normal control transfer".into(),
+                    );
                 }
             }
-            _ => return Err("content partition has an unsupported normal control transfer".into()),
         }
     }
     if !returned {

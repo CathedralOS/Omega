@@ -70,6 +70,7 @@ pub struct QuotientEquivalenceSelection {
 )]
 pub struct DataProperties {
     pub multiplicity: language_core::Multiplicity,
+    pub erased: bool,
 }
 
 #[derive(

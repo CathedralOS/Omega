@@ -690,6 +690,28 @@ impl BoundaryMachineDeclaration {
                                                 .as_ref()
                                                 .map(|callable| &callable.source.state),
                                         )
+                                        && !self
+                                            .declaration
+                                            .as_ref()
+                                            .and_then(|callable| {
+                                                callable.source.specialization.as_ref()
+                                            })
+                                            .is_some_and(|spec| {
+                                                node.establishment_routes.as_ref().is_some_and(
+                                                    |routes| {
+                                                        routes.iter().any(|route| {
+                                                            matches!(
+                                                                route,
+                                                                crate::StructuralEstablishmentRoute::BoundaryRequirement {
+                                                                    requirement_identity,
+                                                                    ..
+                                                                } if *requirement_identity
+                                                                    == spec.template_callable
+                                                            )
+                                                        })
+                                                    },
+                                                )
+                                            })
                                         && (node.content_projection.is_none()
                                             || !consumes_qualification(node.id)))
                             })

@@ -411,7 +411,13 @@ pub fn decomposition(
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("nominal decomposition of a non-record is not served");
     };
-    if fields.iter().any(|field| field.relevance.is_erased()) {
+    if fields.iter().any(|field| {
+        field.relevance.is_erased()
+            && !matches!(
+                field.field_type,
+                terminal_psi::StructuralFieldType::Erased { .. }
+            )
+    }) {
         return Err("nominal decomposition of erased components is not served");
     }
     // Default predicates constrain the established input. Ending the whole

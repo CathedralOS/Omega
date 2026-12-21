@@ -2101,16 +2101,26 @@ impl<'a> Printer<'a> {
     }
 
     fn is_attribute_bracket(&self, open_bracket_index: usize) -> bool {
-        // `[copy]`, `[linear]`, `[erased]`, `[relevant]` after a declaration name/param.
-        if open_bracket_index + 2 < self.tokens.len()
-            && self.tokens[open_bracket_index + 2].kind
-                == TokenKind::Punctuation(PunctuationKind::RightBracket)
-            && self.tokens[open_bracket_index + 1].kind == TokenKind::Identifier
-        {
-            let attribute_name = self.tokens[open_bracket_index + 1].text;
-            if matches!(attribute_name, "copy" | "linear" | "erased" | "relevant") {
-                return true;
+        // `[copy]`, `[linear]`, `[erased]`, `[relevant]`, or comma-separated
+        // combinations such as `[linear, erased]` after a declaration name/param.
+        let mut cursor = open_bracket_index + 1;
+        while cursor < self.tokens.len() {
+            let token = &self.tokens[cursor];
+            if token.kind == TokenKind::Identifier
+                && matches!(token.text, "copy" | "linear" | "erased" | "relevant")
+            {
+                cursor += 1;
+                if cursor < self.tokens.len()
+                    && self.tokens[cursor].kind == TokenKind::Punctuation(PunctuationKind::Comma)
+                {
+                    cursor += 1;
+                    continue;
+                }
+                return cursor < self.tokens.len()
+                    && self.tokens[cursor].kind
+                        == TokenKind::Punctuation(PunctuationKind::RightBracket);
             }
+            break;
         }
         false
     }

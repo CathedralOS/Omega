@@ -779,6 +779,12 @@ pub(crate) fn decompose_owned_subject(
     let mut components = Vec::new();
     for field in fields {
         if field.relevance.is_erased() {
+            if matches!(
+                field.field_type,
+                terminal_psi::StructuralFieldType::Erased { .. }
+            ) {
+                continue;
+            }
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "erased component decomposition needs its retained custody",
             ));

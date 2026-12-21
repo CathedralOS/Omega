@@ -997,6 +997,7 @@ fn lowers_locals_records_and_field_projection() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -1252,6 +1253,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -1815,6 +1817,7 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -2527,6 +2530,7 @@ fn lowers_generic_data_instance_and_tuple() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -3654,6 +3658,7 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -4261,6 +4266,7 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -5393,6 +5399,7 @@ fn lowers_policy_qualified_nested_fixed_array_field_in_data_record() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -5846,6 +5853,7 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -6284,6 +6292,7 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -6393,6 +6402,7 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -8198,6 +8208,7 @@ fn module_qualified_contract_membership_domain_twins() {
             conformance_bounds: Vec::new(),
             properties: DataProperties {
                 multiplicity: language_core::Multiplicity::Unrestricted,
+                erased: false,
             },
             quotient: None,
             cleanup_selection: None,
@@ -8306,6 +8317,7 @@ fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -8470,6 +8482,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -8498,6 +8511,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -8516,6 +8530,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -9024,6 +9039,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -9063,6 +9079,7 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Affine,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,

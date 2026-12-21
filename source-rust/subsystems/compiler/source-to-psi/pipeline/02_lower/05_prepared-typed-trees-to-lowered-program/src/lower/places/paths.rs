@@ -1025,7 +1025,36 @@ impl<'a> Lowering<'a> {
             };
             expected_terms.push((*field, term));
         }
-        let check = self.block(expression.source);
+        let (place, exact) = self.establish_value_index_invariant(
+            value,
+            record,
+            whole,
+            projected,
+            expected_terms,
+            expression.source,
+        )?;
+        Ok(Reached::Value(Located {
+            root: place,
+            place: exact,
+            path: Vec::new(),
+            record,
+            fresh: true,
+        }))
+    }
+
+    pub(super) fn establish_value_index_invariant(
+        &mut self,
+        value: PlaceId,
+        record: StructuralTypeId,
+        whole: Vec<semantic_vocabulary::StructuralDomainId>,
+        projected: Vec<terminal_psi::StructuralPathQualification>,
+        mut expected_terms: Vec<(
+            semantic_vocabulary::StructuralFieldId,
+            semantic_vocabulary::ScalarTerm,
+        )>,
+        source: SourceOrigin,
+    ) -> Checked<(PlaceId, ExactPlaceId)> {
+        let check = self.block(source);
         let (place, exact) = self.root(
             StructuralPlaceKind::BlockParameter {
                 block: check,
@@ -1137,16 +1166,10 @@ impl<'a> Lowering<'a> {
             check,
             arg_ids,
             vec![StructuralArgument::whole(value, StructuralAccess::Owned)],
-            expression.source,
+            source,
         )?;
         self.enter(check);
-        Ok(Reached::Value(Located {
-            root: place,
-            place: exact,
-            path: Vec::new(),
-            record,
-            fresh: true,
-        }))
+        Ok((place, exact))
     }
 }
 
