@@ -5,6 +5,7 @@ use read/proofs/ranking_inputs.omg;
 use read/proofs/callable_bounds.omg;
 use service_ceilings.omg;
 use read/typing/instance_types.omg;
+use read/storage/record_storage.omg as storage;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -5188,6 +5189,34 @@ public machine test_provider_index_needs_the_owning_constant()
 public trait OperationRecordTests {
     machine run()
         crashes? Trap;
+}
+
+public machine test_boundary_data_retains_an_opaque_shape()
+    satisfies OperationRecordTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    mutable program: |lpir|::LoweredProgram;
+    |rside|::init_side_table(@mutable resolved);
+    |tside|::init_typed_side_table(@mutable typed);
+    |pside|::init_prepared_side_table(@mutable prepared);
+    |lowerer|::init_lowered_program(@mutable program);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Context");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
+    require_ok(owner > 0 && (owner as u64) <= program.records.length);
+    mutable definition: |declarations|::DataDefinition = |declarations|::DataDefinition { supply_mode: |semantics|::SUPPLY_BOUNDARY_OPAQUE, .. };
+    definition.generics.type_parameters.count = 1;
+    |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
+    require_ok(|lpir|::record_for(@program, owner) in |lpir|::SourceRecord::Absent);
+    definition.generics.type_parameters.count = 0;
+    |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
+    require_ok(|lpir|::is_ok(@program) && |lpir|::record_for(@program, owner) in |lpir|::SourceRecord::Opaque);
+    require_ok(|lpir|::default_fields(@program, owner) in |lpir|::SourceRecord::Absent);
+    require_ok((owner as u64) <= program.zeroable_records.length);
+    program.zeroable_records[(owner - 1) as u64] = true;
+    require_ok(!|lpir|::can_zero_record(@program, owner));
 }
 
 public machine test_requirement_field_keeps_selected_machine()

@@ -503,6 +503,7 @@ public data SourceRecord [copy] {
     case Absent;
     case Fields(first: u32, count: u32);
     case Cases(first: u32, count: u32);
+    case Opaque;
 }
 
 // A case owns a range in the same field table as a record. Its symbol
@@ -3239,6 +3240,7 @@ public machine default_fields(
     let layout: SourceRecord = record_for(program, owner);
     transition layout {
         SourceRecord::Absent -> SourceRecord::Absent,
+        SourceRecord::Opaque -> SourceRecord::Absent,
         SourceRecord::Fields { first, count } ->
             // A declared product can have no fields. Absent layouts remain distinct.
             match fields_fit(program, first, count) {

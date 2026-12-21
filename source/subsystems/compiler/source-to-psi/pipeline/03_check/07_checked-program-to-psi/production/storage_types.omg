@@ -704,7 +704,7 @@ machine leaf(
 // Cases are contiguous, as are all their payloads. The child walk
 // is identical for a record and a sum. The writer checks each partition.
 data Layout [copy] {
-    valid: bool;
+    shape_tag: u8;
     start: u64;
     end: u64;
     case_start: u64;
@@ -717,8 +717,10 @@ machine layout(
 ) -> Layout {
     transition |lowered_ir|::record_for(program, owner) {
         |lowered_ir|::SourceRecord::Absent -> Layout { .. },
-        |lowered_ir|::SourceRecord::Fields { first, count } -> Layout {
-                valid: true,
+        |lowered_ir|::SourceRecord::Opaque -> Layout { shape_tag: |type_wire|::TAG_OPAQUE, .. },
+        |lowered_ir|::SourceRecord::Fields { first, count } ->
+            Layout {
+                shape_tag: |type_wire|::TAG_RECORD_PACKED,
                 start: first as u64,
                 end: (first as u64) + (count as u64),
                 ..
@@ -733,7 +735,7 @@ machine layout(
                 _ -> {
                     let last: |lowered_ir|::SourceCase = program.cases[final_index];
                     Layout {
-                        valid: true,
+                        shape_tag: |type_wire|::TAG_SUM,
                         start: program.cases[start].first as u64,
                         end: (last.first as u64) + (last.count as u64),
                         case_start: start,
@@ -868,7 +870,9 @@ machine visit(
                 owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
                 resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || typed.cleanup_selections[index].application.arena_index != 0 ->
                     Declaration::Unsupported,
-                !row.valid || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
+                row.shape_tag == |type_wire|::TAG_OPAQUE && (kind != |typed_table|::TY_KIND_DATA || resolved.data_lifetime_count[index] != 0 || resolved.type_parameters[index].count != 0) ->
+                    Declaration::Unsupported,
+                row.shape_tag == 0 || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
                 i < row.end || |applications|::stored_argument(@typed.pool, argument) -> {
                     let child: u32 = match i < row.end && i < program.fields.length {
@@ -952,7 +956,7 @@ machine visit(
                         typed,
                         frame.ty,
                         owner,
-                        row.start,
+                        row,
                         @program.fields[row.start..row.end],
                         @program.cases[row.case_start..row.case_end],
                         map,
@@ -989,7 +993,7 @@ machine aggregate(
     typed: @|typed_table|::TypedSyntaxSideTable,
     receiver: u32,
     owner: u32,
-    base: u64,
+    row: Layout,
     fields: @[|lowered_ir|::SourceField],
     cases: @[|lowered_ir|::SourceCase],
     map: @TypeMap,
@@ -1022,7 +1026,7 @@ machine aggregate(
                 name_start: name.start,
                 name_len: name.len,
                 has_type_coordinate: coordinate,
-                shape_tag: |type_wire|::TAG_RECORD_PACKED,
+                shape_tag: row.shape_tag,
                 multiplicity: multiplicity,
                 owns_linear_claim: linear,
                 no_code_affine_cleanup: !linear,
@@ -1044,16 +1048,20 @@ machine aggregate(
                         witnessed: false,
                         nested_application: false
                     };
-                    let result: Declaration = match cases.length == 0 {
-                        true -> members(resolved, typed, owner, fields, map, input, @mutable spec, @mutable application, 0),
-                        false -> {
-                            spec.shape_tag = |type_wire|::TAG_SUM;
+                    let result: Declaration = match row.shape_tag {
+                        |type_wire|::TAG_OPAQUE -> {
+                            spec.first_field = 0;
+                            Declaration::Ready { id: spec.id }
+                        },
+                        |type_wire|::TAG_RECORD_PACKED -> members(resolved, typed, owner, fields, map, input, @mutable spec, @mutable application, 0),
+                        |type_wire|::TAG_SUM -> {
                             spec.first_field = 0;
                             spec.field_count = 0;
                             spec.first_case = input.structural_case_count;
                             spec.case_count = cases.length;
-                            variants(resolved, typed, owner, base, fields, cases, map, input, @mutable spec, @mutable application, 0, 0)
-                        }
+                            variants(resolved, typed, owner, row.start, fields, cases, map, input, @mutable spec, @mutable application, 0, 0)
+                        },
+                        _ -> Declaration::Unsupported
                     };
                     transition {
                         !(result in Declaration::Ready) -> result,

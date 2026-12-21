@@ -129,7 +129,8 @@ public machine retain_candidate(
     program: @mutable |ir|::LoweredProgram
 ) {
     let id: u64 = owner as u64;
-    transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) {
+    let record: |ir|::SourceRecord = |ir|::record_for(program, owner);
+    transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && (record in |ir|::SourceRecord::Fields || record in |ir|::SourceRecord::Cases) {
         false -> {},
         true -> {
             let next: u64 = program.record_candidate_count;
@@ -821,6 +822,11 @@ public machine lower(
             transition {
                 base > tables.data_member_count || count > tables.data_member_count - base || base > tables.data_members.length || count > tables.data_members.length - base ->
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && count != 0 ->
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0 && definition.cleanup_selection.arena_index == 0 && definition.retired.count == 0 -> {
+                    program.records[id - 1] = |ir|::SourceRecord::Opaque;
+                },
                 count > 0 && base < tables.data_members.length && tables.data_members[base] in |decl|::DataMember::Variant -> {
                     let begin: u64 = program.case_count;
                     transition begin <= program.cases.length && count <= program.cases.length - begin {
