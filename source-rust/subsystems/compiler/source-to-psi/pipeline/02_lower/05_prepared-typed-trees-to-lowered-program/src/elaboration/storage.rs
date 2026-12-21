@@ -279,11 +279,13 @@ fn finish_storage_inner(
     })?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.
-    module.execution.unoptimized_behavior = module
-        .machines
-        .iter()
-        .map(terminal_psi::UnoptimizedMachineBehavior::capture)
-        .collect();
+    let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
+    module.execution.unoptimized_behavior = if parallel && module.machines.len() >= 32 {
+        use worker_budget::prelude::*;
+        module.machines.par_iter().map(capture).collect()
+    } else {
+        module.machines.iter().map(capture).collect()
+    };
     Ok(())
 }
 

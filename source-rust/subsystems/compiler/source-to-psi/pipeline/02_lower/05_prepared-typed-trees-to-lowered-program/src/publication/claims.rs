@@ -760,11 +760,11 @@ pub(crate) fn publish(
     parallel: bool,
 ) -> Checked<()> {
     let type_flags = type_needs_claims(&module.types.structural_types);
-    let mut validated_catalogues = false;
     // Complete every public header before deriving call rows. The body and a
     // selected requirement can expose different contracts; neither borrows the
     // other's private promises. Boundary custody is separately authenticated.
-    for (machine, contract) in module
+    let parallel_headers = parallel && module.machines.len() >= 32;
+    let headers = module
         .execution
         .declaration_contracts
         .iter_mut()
@@ -775,8 +775,14 @@ pub(crate) fn publish(
                 .iter_mut()
                 .map(|machine| (machine.id, &mut machine.contract)),
         )
-    {
-        let needs_contract_claims = !validated_catalogues
+        .enumerate();
+    let publish_header = |(slot, (machine, contract)): (
+        usize,
+        (MachineId, &mut terminal_psi::MachineContract),
+    )|
+     -> Checked<()> {
+        // The first header always validates the shared catalogues.
+        let needs_contract_claims = slot == 0
             || !contract.entry_claims.is_empty()
             || type_flags.as_deref().is_none_or(|flags| {
                 contract.structural_parameters.iter().any(|parameter| {
@@ -790,7 +796,6 @@ pub(crate) fn publish(
                 &module.types.structural_types,
             )
             .map_err(|error| preparation_error(machine, error, None))?;
-            validated_catalogues = true;
         }
         terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents(
             &module.types.structural_types,
@@ -804,7 +809,20 @@ pub(crate) fn publish(
             source_span: None,
             detail: detail.into(),
             obligation: None,
-        })?;
+        })
+    };
+    if parallel_headers {
+        use worker_budget::prelude::*;
+        let work: Vec<_> = headers.collect();
+        let results: Vec<_> = work.into_par_iter().map(publish_header).collect();
+        // Report failures in declaration order regardless of worker completion.
+        for result in results {
+            result?;
+        }
+    } else {
+        for header in headers {
+            publish_header(header)?;
+        }
     }
     terminal_semantics::plain_affine::publish_callable_claims(
         &mut module.execution.callables.contracts,

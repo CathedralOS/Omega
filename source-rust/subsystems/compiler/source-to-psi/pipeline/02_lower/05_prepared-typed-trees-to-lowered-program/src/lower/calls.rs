@@ -92,15 +92,12 @@ pub(crate) fn publish_write_frames(
     // Commit each checked body's published write frame into its public contract
     // commitment so widening the write frame changes interface identity even
     // when the authored header is unchanged.
-    let mut machine_updates: Vec<(usize, [u8; 32])> = Vec::new();
-    let mut contract_updates: Vec<((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])> =
-        Vec::new();
-    for (slot, machine) in module.machines.iter().enumerate() {
+    let commit = |machine: &terminal_psi::TerminalMachine| -> Checked<Option<[u8; 32]>> {
         if machine.blocks.is_empty() {
-            continue;
+            return Ok(None);
         }
         let Some(declaration) = &machine.declaration else {
-            continue;
+            return Ok(None);
         };
         let portable = portable_write_frame(module, &machine.contract).map_err(|detail| {
             Refusal::at(
@@ -111,16 +108,27 @@ pub(crate) fn publish_write_frames(
         })?;
         let committed =
             terminal_psi::commit_published_write_frame(declaration.contract, portable.as_deref());
-        machine_updates.push((slot, committed));
-        if committed != declaration.contract {
+        Ok(Some(committed))
+    };
+    // Hash independent contracts in parallel, then report the first failure in
+    // machine order before editing any declaration or closed call.
+    let commitments: Vec<_> = if module.machines.len() >= 32 && worker_budget::current_workers() > 1
+    {
+        use worker_budget::prelude::*;
+        module.machines.par_iter().map(commit).collect()
+    } else {
+        module.machines.iter().map(commit).collect()
+    };
+    let commitments = commitments.into_iter().collect::<Checked<Vec<_>>>()?;
+    let mut contract_updates = Vec::new();
+    for (machine, committed) in module.machines.iter_mut().zip(commitments) {
+        if let (Some(declaration), Some(committed)) = (&mut machine.declaration, committed)
+            && committed != declaration.contract
+        {
             contract_updates.push((
                 (declaration.semantic_declaration, declaration.contract),
                 committed,
             ));
-        }
-    }
-    for (slot, committed) in machine_updates {
-        if let Some(declaration) = &mut module.machines[slot].declaration {
             declaration.contract = committed;
         }
     }
