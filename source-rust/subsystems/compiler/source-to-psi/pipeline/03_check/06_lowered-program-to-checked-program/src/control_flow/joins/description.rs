@@ -2,13 +2,14 @@
 
 use std::cell::LazyCell;
 
+use arena::NumericId;
 use proof_admission::CheckedValueEquations;
 use semantic_vocabulary::{
     BlockId, EdgeId, MachineId, Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
 };
 use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, RefusalReason,
+    Checked, Construct, FactId, KnowledgeId, MachineTables, ProgramPoint, RefusalReason,
 };
 use terminal_psi::TerminalMachine;
 
@@ -72,7 +73,8 @@ fn push_block_entry_node(
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
 pub(super) struct DominanceRowIndex {
-    row_ids: Vec<KnowledgeId>,     // Dense table of indexed KnowledgeId values.
+    decoded: Vec<Option<(FactId, Proposition)>>, // Dense KnowledgeId slots, local to this inference.
+    row_ids: Vec<KnowledgeId>,                   // Dense table of indexed KnowledgeId values.
     row_points: Vec<ProgramPoint>, // Aligned 1:1 with row_ids; available_from point of each row.
     row_block: Vec<RowBlockLocation>, // Aligned 1:1 with row_ids; EMPTY for non-block/non-op rows.
     edge_target: Vec<u32>, // Aligned 1:1 with row_ids; 1-based target BlockId if edge dominates target, else 0.
@@ -201,6 +203,7 @@ impl DominanceRowIndex {
             exact_edge_rows.sort_unstable();
         }
         Ok(Self {
+            decoded: Vec::new(),
             row_ids,
             row_points,
             row_block,
@@ -237,6 +240,24 @@ impl DominanceRowIndex {
             slot,
             row_idx,
         );
+    }
+
+    // A declared invariant can be strengthened in place between two arrivals.
+    // Borrow the expansion only while the row still names the same interned fact.
+    fn decode_rows(&mut self, tables: &MachineTables, rows: &[(KnowledgeId, bool)]) -> Option<()> {
+        for &(identity, _) in rows {
+            let fact = tables.knowledge.get(identity)?.proposition;
+            let position = usize::try_from(identity.get() - 1).ok()?;
+            if position >= self.decoded.len() {
+                self.decoded.resize_with(position + 1, || None);
+            }
+            let slot = &mut self.decoded[position];
+            if matches!(slot, Some((previous, _)) if *previous == fact) {
+                continue;
+            }
+            *slot = Some((fact, tables.propositions.get(fact)?));
+        }
+        Some(())
     }
 
     pub(super) fn dominating_rows(
@@ -372,12 +393,9 @@ pub(super) fn describe(
         )
     };
     dom_index.dominating_rows(graph, at_edge, entry, dominating_rows)?;
-    let mut available = Vec::with_capacity(dominating_rows.len());
-    for &(row_id, path) in dominating_rows.iter() {
-        let Some(row) = tables.knowledge.get(row_id) else {
-            continue;
-        };
-        let proposition = tables.propositions.get(row.proposition).ok_or_else(|| {
+    dom_index
+        .decode_rows(tables, dominating_rows)
+        .ok_or_else(|| {
             refusal(
                 RefusalReason::ForeignIdentity,
                 id,
@@ -385,7 +403,20 @@ pub(super) fn describe(
                 "a knowledge row has no proposition",
             )
         })?;
-        available.push((row.justification, proposition, path));
+    let mut available = Vec::with_capacity(dominating_rows.len());
+    for &(row_id, path) in dominating_rows.iter() {
+        let row = tables
+            .knowledge
+            .get(row_id)
+            .expect("decoded dominating row");
+        let (fact, proposition) = dom_index.decoded[(row_id.get() - 1) as usize]
+            .as_ref()
+            .expect("decoded dominating proposition");
+        let inputs = tables
+            .propositions
+            .value_inputs(*fact)
+            .and_then(|(inputs, complete)| complete.then_some(inputs));
+        available.push((row.justification, proposition, path, inputs));
     }
     // Operation equations name immutable scalar results, including computed
     // integers. Storage-read equations come from the write log, so expanding
@@ -429,9 +460,10 @@ pub(super) fn describe(
     };
     let mut equations: Vec<&Proposition> = available
         .iter()
-        .filter(|(justification, proposition, _)| {
+        .copied()
+        .filter(|&(justification, proposition, _, _)| {
             (matches!(justification, Justification::OperationSemantics(_))
-                || call_result_equation(justification, proposition))
+                || call_result_equation(&justification, proposition))
                 && matches!(
                     proposition,
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
@@ -447,7 +479,7 @@ pub(super) fn describe(
                             && !visible_as_itself(subject, proposition)
                 )
         })
-        .map(|(_, proposition, _)| proposition)
+        .map(|(_, proposition, _, _)| proposition)
         .collect();
     let mut defined_values: Vec<ValueId> = equations
         .iter()
@@ -494,9 +526,9 @@ pub(super) fn describe(
     // than it does at the join, where the value is free again.
     let fixed: Vec<&Proposition> = available
         .iter()
-        .filter(|(justification, proposition, path)| {
-            *path
-                && !matches!(justification, Justification::OperationSemantics(_))
+        .copied()
+        .filter(|&(justification, proposition, path, _)| {
+            path && !matches!(justification, Justification::OperationSemantics(_))
                 && matches!(
                     proposition,
                     Proposition::Equal(
@@ -505,7 +537,7 @@ pub(super) fn describe(
                     ) if defined_values.binary_search(id).is_err()
                 )
         })
-        .map(|(_, proposition, _)| proposition)
+        .map(|(_, proposition, _, _)| proposition)
         .collect();
     let operation_equations = equations.len();
     // A checked block predicate can also relate an earlier parameter to its
@@ -518,10 +550,10 @@ pub(super) fn describe(
     // an equality between that parameter and an incoming expression.
     let mut pending: Vec<&Proposition> = available
         .iter()
-        .filter(|(justification, _, _)| {
+        .filter(|(justification, _, _, _)| {
             matches!(justification, Justification::BlockInvariant { .. })
         })
-        .map(|(_, proposition, _)| proposition)
+        .map(|&(_, proposition, _, _)| proposition)
         .collect();
     while let Some(proposition) = pending.pop() {
         match proposition {
@@ -579,13 +611,17 @@ pub(super) fn describe(
         )
         .ok()
     });
-    let names_fixed = |proposition: &Proposition| {
+    let names_fixed = |proposition: &Proposition, inputs: Option<&[ValueId]>| {
+        let is_fixed = |value| {
+            fixed.iter().any(|equation| {
+            matches!(equation, Proposition::Equal(ScalarTerm::Value { id, .. }, _) if *id == value)
+        })
+        };
         !fixed.is_empty()
-            && proposition.any_value_id(|value| {
-                fixed.iter().any(|equation| {
-                    matches!(equation, Proposition::Equal(ScalarTerm::Value { id, .. }, _) if *id == value)
-                })
-            })
+            && inputs.map_or_else(
+                || proposition.any_value_id(is_fixed),
+                |values| values.iter().copied().any(is_fixed),
+            )
     };
     let mut parts = bounds;
     parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
@@ -638,7 +674,7 @@ pub(super) fn describe(
             parts.push(binding);
         }
     }
-    for (justification, proposition, path) in &available {
+    for &(justification, proposition, path, inputs) in &available {
         // A dominating fact about an argument is not yet a fact about the
         // destination's fresh parameter. Carry its exact renaming even when
         // the original fact dominates this join (including read premises
@@ -646,7 +682,9 @@ pub(super) fn describe(
         // inferred predicate; no storage observation is re-read here.
         let mut renamed_pushed = false;
         let mut renamed_out_of_scope = false;
-        if let Some(stated) = rename_if_changed(proposition, &renaming).map_err(rename_error)? {
+        if let Some(stated) =
+            rename_if_changed(proposition, inputs, &renaming).map_err(rename_error)?
+        {
             if in_scope(&stated) {
                 parts.push(stated);
                 renamed_pushed = true;
@@ -662,7 +700,7 @@ pub(super) fn describe(
             // edge adds to it: a preceding join's predicate, read with that
             // join's result fixed, is the one alternative that produced it.
             if matches!(justification, Justification::BlockInvariant { .. })
-                && names_fixed(proposition)
+                && names_fixed(proposition, inputs)
                 && let Some(definitions) = fixed_definitions.as_ref()
                 && let Ok(denotation) = definitions.denotation(proposition)
             {
@@ -686,7 +724,7 @@ pub(super) fn describe(
         let denotation = definitions
             .as_ref()
             .and_then(|definitions| definitions.denotation(proposition).ok())
-            .unwrap_or_else(|| (*proposition).clone());
+            .unwrap_or_else(|| proposition.clone());
         // A preceding join's result becomes this join's formal on this
         // exact edge. Its predicate follows that identity too, rather than
         // being discarded for naming the preceding result.
@@ -699,8 +737,8 @@ pub(super) fn describe(
     // The callee's guarantee states what that result implies, so the edge
     // also knows the conclusion. The result itself may not cross the join,
     // but the conclusion can once its operands are restated in scope.
-    for (justification, proposition, path) in &available {
-        if !*path {
+    for &(justification, proposition, path, _) in &available {
+        if !path {
             continue;
         }
         let conclusion = match proposition {
@@ -711,7 +749,7 @@ pub(super) fn describe(
                 if in_scope(proposition)
                     || !available
                         .iter()
-                        .any(|(_, known, _)| known == premise.as_ref())
+                        .any(|&(_, known, _, _)| known == premise.as_ref())
                 {
                     continue;
                 }
@@ -726,7 +764,7 @@ pub(super) fn describe(
                 if in_scope(proposition) {
                     continue;
                 }
-                let decided = available.iter().find_map(|(_, known, _)| match known {
+                let decided = available.iter().find_map(|&(_, known, _, _)| match known {
                     Proposition::Equal(subject, literal @ ScalarTerm::Boolean(_))
                         if subject == result =>
                     {
@@ -970,6 +1008,27 @@ mod dominance_row_index_tests {
             out,
             vec![(k_entry0, false), (k_op1, false), (k_entry1, false)]
         );
+        // Strengthening replaces the fact, even though the row and its
+        // dominance position stay the same on the following arrival.
+        index.decode_rows(&tables, &out).unwrap();
+        let binding = Proposition::Equal(
+            ScalarTerm::value(v1, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        let strengthened = tables.propositions.intern_ref(&binding);
+        tables.knowledge.get_mut(k_entry0).unwrap().proposition = strengthened;
+        index.decode_rows(&tables, &out).unwrap();
+        let (fact, decoded) = index.decoded[0].as_ref().unwrap();
+        assert_eq!(decoded, &binding);
+        let (inputs, complete) = tables.propositions.value_inputs(*fact).unwrap();
+        assert!(complete);
+        for renaming in [[(v1, v2)], [(v2, v1)], [(v1, v1)]] {
+            assert_eq!(
+                rename_if_changed(decoded, Some(inputs), &renaming).unwrap(),
+                rename_if_changed(&binding, None, &renaming).unwrap()
+            );
+        }
+        assert_eq!(index.decoded[1].as_ref().unwrap().1, Proposition::Truth);
 
         // At `BlockEntry(b2)`, all 4 rows in `b1` dominate `b2`.
         index
