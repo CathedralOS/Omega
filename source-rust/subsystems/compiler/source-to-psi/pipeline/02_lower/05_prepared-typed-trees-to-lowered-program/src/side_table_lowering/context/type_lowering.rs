@@ -333,6 +333,38 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(in crate::side_table_lowering) fn generic_argument_type_references(
+        &self,
+        handle: TypeReferenceHandle,
+    ) -> Option<Vec<TypeReferenceHandle>> {
+        if !handle.is_valid() {
+            return None;
+        }
+        match self.syntax.type_references.type_reference(handle) {
+            syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => Some(
+                self.syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .to_vec(),
+            ),
+            syntax_trees::types::TypeReferenceNode::StaticSelection(selection)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(selection) => {
+                let mut arg_refs = Vec::new();
+                if let Some(app) = &selection.application {
+                    arg_refs.extend(app.arguments.iter().map(|arg| arg.type_reference));
+                    if app.member.is_valid()
+                        && let Some(member) = self.syntax.expressions.static_member(app.member)
+                        && let Some(member_app) = &member.application
+                    {
+                        arg_refs.extend(member_app.arguments.iter().map(|arg| arg.type_reference));
+                    }
+                }
+                (!arg_refs.is_empty()).then_some(arg_refs)
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::side_table_lowering) fn type_reference_has_constrained_descendant(
         &self,
         handle: TypeReferenceHandle,
@@ -406,6 +438,14 @@ impl<'a> SideTableContext<'a> {
                 .type_reference_handles(*arguments)
                 .iter()
                 .any(|&arg| self.type_reference_has_constrained_descendant_depth(arg, depth + 1)),
+            syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_) => self
+                .generic_argument_type_references(handle)
+                .is_some_and(|args| {
+                    args.into_iter().any(|arg| {
+                        self.type_reference_has_constrained_descendant_depth(arg, depth + 1)
+                    })
+                }),
             syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
                 self.type_reference_has_constrained_descendant_depth(*referee, depth + 1)
             }
@@ -445,6 +485,14 @@ impl<'a> SideTableContext<'a> {
                 .type_reference_handles(*arguments)
                 .iter()
                 .any(|&arg| self.type_reference_has_spec_param_descendant(arg, machine_tparams)),
+            syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_) => self
+                .generic_argument_type_references(handle)
+                .is_some_and(|args| {
+                    args.into_iter().any(|arg| {
+                        self.type_reference_has_spec_param_descendant(arg, machine_tparams)
+                    })
+                }),
             syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
                 self.type_reference_has_spec_param_descendant(*referee, machine_tparams)
             }
@@ -544,9 +592,12 @@ impl<'a> SideTableContext<'a> {
                     Some(lowered_value) => {
                         let effective_arg_type =
                             self.substitute_generic_field_type(arg_type_id, spec_type_args);
+                        let stored_ref = self
+                            .active_spec_arg_ref_for_type_reference(arg_ref)
+                            .map_or(arg_ref, |(_, resolved)| resolved);
                         Some(self.stored_field_type(
                             machine_id,
-                            arg_ref,
+                            stored_ref,
                             effective_arg_type,
                             lowered_value,
                         )?)
@@ -636,6 +687,12 @@ impl<'a> SideTableContext<'a> {
                                 && let Some(field_ty_id) = self.type_reference_type(type_ref)
                             {
                                 let prev_tparams = self.active_type_parameters;
+                                let frame_params = if self.outer_spec_type_args.spans.is_empty() {
+                                    self.active_machine_type_parameters
+                                } else {
+                                    prev_tparams
+                                };
+                                self.outer_spec_type_args.push(spec_type_args, frame_params);
                                 let prev_arg_refs = std::mem::replace(
                                     &mut self.active_spec_type_arg_refs,
                                     resolved_arg_refs.clone(),
@@ -649,6 +706,7 @@ impl<'a> SideTableContext<'a> {
                                 );
                                 self.active_type_parameters = prev_tparams;
                                 self.active_spec_type_arg_refs = prev_arg_refs;
+                                self.outer_spec_type_args.pop();
                                 if let Some(qual_ty) = relowered?
                                     && qual_ty != field.value_type
                                 {
@@ -698,6 +756,12 @@ impl<'a> SideTableContext<'a> {
                             && let Some(field_ty_id) = self.type_reference_type(type_ref)
                         {
                             let prev_tparams = self.active_type_parameters;
+                            let frame_params = if self.outer_spec_type_args.spans.is_empty() {
+                                self.active_machine_type_parameters
+                            } else {
+                                prev_tparams
+                            };
+                            self.outer_spec_type_args.push(spec_type_args, frame_params);
                             let prev_arg_refs = std::mem::replace(
                                 &mut self.active_spec_type_arg_refs,
                                 resolved_arg_refs.clone(),
@@ -711,6 +775,7 @@ impl<'a> SideTableContext<'a> {
                             );
                             self.active_type_parameters = prev_tparams;
                             self.active_spec_type_arg_refs = prev_arg_refs;
+                            self.outer_spec_type_args.pop();
                             if let Some(qual_ty) = relowered?
                                 && qual_ty != field.value_type
                             {
@@ -2085,17 +2150,11 @@ impl<'a> SideTableContext<'a> {
             self.active_type_parameters = prev_tparams;
             return expanded;
         }
-        if type_reference.is_valid()
-            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
-                *self.syntax.type_references.type_reference(type_reference)
+        if let Some(arg_refs) = self.generic_argument_type_references(type_reference)
             && (!spec_type_args.is_empty()
-                || self
-                    .syntax
-                    .type_references
-                    .type_reference_handles(arguments)
-                    .iter()
-                    .any(|&arg| {
-                        self.type_reference_has_constrained_descendant(arg)
+                || arg_refs.iter().any(|&arg| {
+                    arg.is_valid()
+                        && (self.type_reference_has_constrained_descendant(arg)
                             || matches!(
                                 self.syntax.type_references.type_reference(arg),
                                 syntax_trees::types::TypeReferenceNode::ConstExpression(_)
@@ -2110,8 +2169,8 @@ impl<'a> SideTableContext<'a> {
                                 .is_some_and(|sym| {
                                     self.resolved.variant_owner(sym).is_some()
                                         || self.machine_source_for_symbol(sym.raw()).is_some()
-                                }))
-                    }))
+                                })))
+                }))
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::GenericInstance
         {
@@ -2120,11 +2179,6 @@ impl<'a> SideTableContext<'a> {
                 .resolved
                 .type_symbol(self.dense_index, type_reference)
                 .map(SymbolId::raw);
-            let arg_refs: Vec<TypeReferenceHandle> = self
-                .syntax
-                .type_references
-                .type_reference_handles(arguments)
-                .to_vec();
             let raw_instance_args: Vec<u32> = self
                 .typed
                 .type_pool
@@ -2162,35 +2216,38 @@ impl<'a> SideTableContext<'a> {
                 let mut substituted_any = false;
                 for (&arg_ref, &raw_arg) in arg_refs.iter().zip(raw_instance_args.iter()) {
                     let mut symbol_ref = arg_ref;
-                    while let syntax_trees::types::TypeReferenceNode::Constrained {
-                        base_type,
-                        ..
-                    } = *self.syntax.type_references.type_reference(symbol_ref)
+                    while symbol_ref.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Constrained {
+                            base_type, ..
+                        } = *self.syntax.type_references.type_reference(symbol_ref)
                     {
                         symbol_ref = base_type;
                     }
-                    let argument_symbol = match self
-                        .syntax
-                        .type_references
-                        .type_reference(symbol_ref)
-                    {
-                        syntax_trees::types::TypeReferenceNode::Named(_) => {
-                            self.resolved.type_symbol(self.dense_index, symbol_ref)
+                    let argument_symbol = if symbol_ref.is_valid() {
+                        match self.syntax.type_references.type_reference(symbol_ref) {
+                            syntax_trees::types::TypeReferenceNode::Named(_) => {
+                                self.resolved.type_symbol(self.dense_index, symbol_ref)
+                            }
+                            syntax_trees::types::TypeReferenceNode::StaticSelection(selection) => {
+                                self.resolved
+                                    .static_argument_symbol(self.dense_index, selection)
+                                    .or_else(|| {
+                                        self.resolved.type_symbol(self.dense_index, symbol_ref)
+                                    })
+                            }
+                            syntax_trees::types::TypeReferenceNode::ConstExpression(expression)
+                                if matches!(
+                                    self.syntax.expressions.expression(*expression),
+                                    syntax_trees::expression::ExpressionNode::Name { .. }
+                                ) =>
+                            {
+                                self.resolved
+                                    .expression_symbol(self.dense_index, *expression)
+                            }
+                            _ => None,
                         }
-                        syntax_trees::types::TypeReferenceNode::StaticSelection(selection) => self
-                            .resolved
-                            .static_argument_symbol(self.dense_index, selection)
-                            .or_else(|| self.resolved.type_symbol(self.dense_index, symbol_ref)),
-                        syntax_trees::types::TypeReferenceNode::ConstExpression(expression)
-                            if matches!(
-                                self.syntax.expressions.expression(*expression),
-                                syntax_trees::expression::ExpressionNode::Name { .. }
-                            ) =>
-                        {
-                            self.resolved
-                                .expression_symbol(self.dense_index, *expression)
-                        }
-                        _ => None,
+                    } else {
+                        None
                     };
                     if let Some(symbol) = argument_symbol
                         && let Some(tp_index) = machine_tparams.iter().position(|parameter| {
@@ -2209,9 +2266,9 @@ impl<'a> SideTableContext<'a> {
                     {
                         instance_args.push(concrete_raw);
                         substituted_any = true;
-                    } else if let syntax_trees::types::TypeReferenceNode::ConstExpression(
-                        expression,
-                    ) = self.syntax.type_references.type_reference(arg_ref)
+                    } else if arg_ref.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
+                            self.syntax.type_references.type_reference(arg_ref)
                         && let Some(evaluated) = self.evaluate_const_arg_expression(
                             *expression,
                             true,
@@ -2293,10 +2350,8 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        if type_reference.is_valid()
-            && spec_type_args.is_empty()
-            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
-                *self.syntax.type_references.type_reference(type_reference)
+        if spec_type_args.is_empty()
+            && let Some(arg_refs) = self.generic_argument_type_references(type_reference)
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::GenericInstance
             && !self
@@ -2304,11 +2359,6 @@ impl<'a> SideTableContext<'a> {
                 .contains(&row.data_first)
         {
             let owner_symbol = row.data_first;
-            let arg_refs: Vec<TypeReferenceHandle> = self
-                .syntax
-                .type_references
-                .type_reference_handles(arguments)
-                .to_vec();
             let raw_instance_args: Vec<u32> = self
                 .typed
                 .type_pool
@@ -2322,10 +2372,12 @@ impl<'a> SideTableContext<'a> {
                 let mut instance_args = Vec::with_capacity(raw_instance_args.len());
                 let mut encoded_static_machine = false;
                 for (&arg_ref, &raw_arg) in arg_refs.iter().zip(raw_instance_args.iter()) {
-                    if matches!(
-                        self.syntax.type_references.type_reference(arg_ref),
-                        syntax_trees::types::TypeReferenceNode::Named(_)
-                    ) && let Some(symbol) = self.resolved.type_symbol(self.dense_index, arg_ref)
+                    if arg_ref.is_valid()
+                        && matches!(
+                            self.syntax.type_references.type_reference(arg_ref),
+                            syntax_trees::types::TypeReferenceNode::Named(_)
+                        )
+                        && let Some(symbol) = self.resolved.type_symbol(self.dense_index, arg_ref)
                         && self.machine_source_for_symbol(symbol.raw()).is_some()
                         && let Some(encoded) =
                             prepared_source::side_table::encode_spec_symbol(symbol.raw())

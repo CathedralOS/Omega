@@ -1,0 +1,103 @@
+use extent.omg as ext;
+
+// Library-defined `Allocator` boundary trait and `Allocation` handle over
+// untrusted `omega::allocation::Extent`.
+//
+// Allocation strategies live in ordinary library packages outside `omega::core`
+// and outside the compiler. Splitting or merging memory already owned by the
+// caller uses pure `split_extent` / `merge_extents` (`reaches none`) without
+// consulting the allocator provider.
+
+public data ReadOnly {}
+public data WriteOnly {}
+public data ReadWrite {}
+
+public data ExplicitRelease {}
+public data ImplicitReclaim {}
+
+public data AllocationFailure {
+    case Exhausted;
+    case UnsupportedAlignment;
+    case IncompatibleBacking;
+}
+
+public data AllocationOutcome<Claim> {
+    case Allocated(claim: Claim);
+    case Rejected(reason: AllocationFailure);
+}
+
+public data Allocation<'lifetime, Backing, Rights, Reclamation> [linear]
+    requires self.align > 0u64 {
+    extent: |ext|::Extent;
+    align: u64;
+}
+
+public data AllocationParts<'lifetime, Backing, Rights, Reclamation> [linear] {
+    left: Allocation<'lifetime, Backing, Rights, Reclamation>;
+    right: Allocation<'lifetime, Backing, Rights, Reclamation>;
+}
+
+public machine split_allocation<'lifetime, Backing, Rights, Reclamation>(
+    whole: Allocation<'lifetime, Backing, Rights, Reclamation>,
+    requested: u64
+) -> AllocationParts<'lifetime, Backing, Rights, Reclamation>
+    requires whole.align > 0u64, requested <= whole.extent.length, requested == 0u64 || requested == whole.extent.length || (requested % whole.align) == 0u64
+    ensures result.left.align == whole.align, result.right.align == whole.align, result.left.extent.base == whole.extent.base, result.left.extent.length == requested, result.right.extent.length == whole.extent.length - requested, requested != 0u64
+        || result.right.extent.base == whole.extent.base, result.right.extent.length == 0u64
+        || embed(result.right.extent.base) == embed(whole.extent.base) + embed(requested)
+    reaches none {
+    let { extent, align } = move whole;
+    let parts: |ext|::VacantExtentParts = |ext|::split_extent(move extent, requested);
+    let { taken, rest } = move parts;
+    AllocationParts {
+        left: Allocation { extent: move taken, align: align },
+        right: Allocation { extent: move rest, align: align }
+    }
+}
+
+public machine merge_allocations<'lifetime, Backing, Rights, Reclamation>(
+    left: Allocation<'lifetime, Backing, Rights, Reclamation>,
+    right: Allocation<'lifetime, Backing, Rights, Reclamation>
+) -> Allocation<'lifetime, Backing, Rights, Reclamation>
+    requires left.align == right.align, embed(left.extent.length) + embed(right.extent.length) <= 18446744073709551615, left.extent.length == 0u64
+        || right.extent.length == 0u64
+        || embed(right.extent.base) == embed(left.extent.base) + embed(left.extent.length)
+    ensures result.align == left.align, embed(result.extent.length) == embed(left.extent.length) + embed(right.extent.length), left.extent.length == 0u64
+        || result.extent.base == left.extent.base, left.extent.length != 0u64
+        || result.extent.base == right.extent.base
+    reaches none {
+    let { extent as left_extent, align as left_align } = move left;
+    let { extent as right_extent, align as _ } = move right;
+    let combined: |ext|::Extent = |ext|::merge_extents(move left_extent, move right_extent);
+    Allocation { extent: move combined, align: left_align }
+}
+
+public trait ImplicitReclaimer<Backing, Rights> {
+    machine reclaim<'lifetime>(
+        allocation: Allocation<'lifetime, Backing, Rights, ImplicitReclaim>
+    )
+        reaches none;
+}
+
+public boundary trait Allocator<Backing, Rights, Reclamation> {
+    machine allocate<'lifetime>(
+        size: u64,
+        align: u64
+    ) -> Allocation<'lifetime, Backing, Rights, Reclamation>
+        reaches Allocator<Backing, Rights, Reclamation>
+        requires align > 0u64
+        ensures result.extent.length == size, result.align == align
+        crashes? Trap;
+
+    machine try_allocate<'lifetime>(
+        size: u64,
+        align: u64
+    ) -> AllocationOutcome<Allocation<'lifetime, Backing, Rights, Reclamation>>
+        reaches Allocator<Backing, Rights, Reclamation>
+        requires align > 0u64;
+
+    machine deallocate<'lifetime>(
+        allocation: Allocation<'lifetime, Backing, Rights, Reclamation>
+    )
+        reaches Allocator<Backing, Rights, Reclamation>;
+}

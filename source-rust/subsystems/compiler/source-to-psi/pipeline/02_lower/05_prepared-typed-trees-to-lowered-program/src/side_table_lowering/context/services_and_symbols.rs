@@ -328,13 +328,18 @@ impl<'a> SideTableContext<'a> {
                     if let Some(spec_index) = self
                         .matched_generic_param_spec_index(None, arg_row, spec_type_args.len())
                         .or_else(|| {
-                            self.active_machine_type_parameters.and_then(|params| {
-                                self.spec_index_in_params(
-                                    params,
-                                    arg_row.data_first,
-                                    spec_type_args.len(),
-                                )
-                            })
+                            self.outer_spec_type_args
+                                .spans
+                                .is_empty()
+                                .then_some(self.active_machine_type_parameters)
+                                .flatten()
+                                .and_then(|params| {
+                                    self.spec_index_in_params(
+                                        params,
+                                        arg_row.data_first,
+                                        spec_type_args.len(),
+                                    )
+                                })
                         })
                         .or_else(|| {
                             self.active_type_parameters
@@ -381,13 +386,18 @@ impl<'a> SideTableContext<'a> {
                             && let Some(concrete_raw) = self
                                 .matched_generic_param_spec_index(None, nrow, spec_type_args.len())
                                 .or_else(|| {
-                                    self.active_machine_type_parameters.and_then(|params| {
-                                        self.spec_index_in_params(
-                                            params,
-                                            nrow.data_first,
-                                            spec_type_args.len(),
-                                        )
-                                    })
+                                    self.outer_spec_type_args
+                                        .spans
+                                        .is_empty()
+                                        .then_some(self.active_machine_type_parameters)
+                                        .flatten()
+                                        .and_then(|params| {
+                                            self.spec_index_in_params(
+                                                params,
+                                                nrow.data_first,
+                                                spec_type_args.len(),
+                                            )
+                                        })
                                 })
                                 .or_else(|| {
                                     self.active_type_parameters

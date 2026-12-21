@@ -35,11 +35,10 @@ pub(super) fn infer_generic_boundary_type_args(
                 .position(|&sym| sym != 0 && sym == param_row.data_first)
                 .unwrap_or(param_row.data_second as usize);
             if index < type_args.len()
-                && type_args[index] == 0
-                && !matches!(
-                    typed.type_pool.kind(actual_inner),
-                    Some(typed_trees::side_table::TypeKind::GenericParam)
-                )
+                && (type_args[index] == 0
+                    || TypeId::new(type_args[index])
+                        .is_some_and(|existing| type_contains_generic_param(typed, existing)))
+                && !type_contains_generic_param(typed, actual_inner)
             {
                 type_args[index] = actual_inner.raw();
             }
@@ -1008,6 +1007,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
+        Vec<u32>,
         Vec<syntax_trees::types::TypeReferenceHandle>,
         Vec<(usize, u64)>,
         Option<(
@@ -1148,15 +1148,18 @@ pub(super) fn register_specialized_generic_boundary_machines(
             let mut const_overrides: Vec<(usize, u64)> = Vec::new();
             let mut satisfied_erased_const: Vec<bool> = vec![false; total_params];
 
-            let caller_type_param_names: Vec<(String, bool)> = spec_opt
+            let caller_tparams_span = spec_opt
                 .and_then(|s| context.prepared.specs.get(s.zero_based_index()))
                 .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
                 .and_then(|source| context.machine_decl(source))
-                .map(|decl| {
+                .map(|decl| decl.type_parameters)
+                .filter(|span| !span.is_empty());
+            let caller_type_param_names: Vec<(String, bool)> = caller_tparams_span
+                .map(|span| {
                     context
                         .syntax
                         .items
-                        .type_parameters(decl.type_parameters)
+                        .type_parameters(span)
                         .iter()
                         .map(|tp| {
                             let is_const = matches!(
@@ -1550,11 +1553,31 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 None
             };
 
-            let boundary_id = if let Some(&(_, _, _, _, _, existing)) =
+            let needs_caller_frame = !caller_spec_args.is_empty()
+                && type_args.iter().any(|&raw_arg| {
+                    TypeId::new(raw_arg)
+                        .is_some_and(|ty| type_contains_generic_param(context.typed, ty))
+                });
+            let fallback_caller_args: Vec<u32> = if needs_caller_frame {
+                caller_spec_args.clone()
+            } else {
+                Vec::new()
+            };
+
+            let boundary_id = if let Some(&(_, _, _, _, _, _, existing)) =
                 registered_specializations.iter().find(
-                    |(entry_sym, entry_args, entry_refs, entry_consts, entry_field, _)| {
+                    |(
+                        entry_sym,
+                        entry_args,
+                        entry_caller_args,
+                        entry_refs,
+                        entry_consts,
+                        entry_field,
+                        _,
+                    )| {
                         *entry_sym == symbol_id
                             && *entry_args == type_args
+                            && *entry_caller_args == fallback_caller_args
                             && *entry_refs == type_arg_refs
                             && *entry_consts == const_overrides
                             && *entry_field == pinned_field
@@ -1745,6 +1768,11 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     }
                 }
 
+                if needs_caller_frame {
+                    context
+                        .outer_spec_type_args
+                        .push(&caller_spec_args, caller_tparams_span);
+                }
                 context.active_const_overrides = const_overrides.clone();
                 let prev_arg_refs = std::mem::replace(
                     &mut context.active_spec_type_arg_refs,
@@ -1763,18 +1791,37 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 );
                 context.active_spec_type_arg_refs = prev_arg_refs;
                 context.active_const_overrides.clear();
-                let mut signature = signature_result?;
+                let mut signature = match signature_result {
+                    Ok(sig) => sig,
+                    Err(err) => {
+                        if needs_caller_frame {
+                            context.outer_spec_type_args.pop();
+                        }
+                        return Err(err);
+                    }
+                };
                 if let Some(Intrinsic::CoreEach(each_op)) = intrinsic {
-                    validate_and_constrain_core_each(
+                    let each_result = validate_and_constrain_core_each(
                         context,
                         bootstrap_machine,
                         call_source,
                         &machine_decl,
                         &type_args,
                         &type_arg_refs,
+                        &caller_spec_args,
+                        caller_tparams_span,
                         each_op,
                         &mut signature,
-                    )?;
+                    );
+                    if let Err(err) = each_result {
+                        if needs_caller_frame {
+                            context.outer_spec_type_args.pop();
+                        }
+                        return Err(err);
+                    }
+                }
+                if needs_caller_frame {
+                    context.outer_spec_type_args.pop();
                 }
                 // Collection primitives use the instantiated signature for proof, but
                 // their implementation is a place operation, never an external provider.
@@ -2117,6 +2164,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 registered_specializations.push((
                     symbol_id,
                     type_args,
+                    fallback_caller_args,
                     type_arg_refs,
                     const_overrides,
                     pinned_field,
@@ -2431,6 +2479,8 @@ fn validate_and_constrain_core_each(
     machine_decl: &Machine,
     type_args: &[u32],
     type_arg_refs: &[TypeReferenceHandle],
+    caller_spec_args: &[u32],
+    caller_tparams_span: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
     each_op: language_core::sealed_intrinsics::CoreEachOperation,
     signature: &mut crate::body::Signature,
 ) -> Checked<()> {
@@ -2450,62 +2500,68 @@ fn validate_and_constrain_core_each(
             .iter()
             .position(|param| param.name.as_str(context.syntax) == param_name)
     };
-    let lower_linear_erased_obligation =
-        |context: &mut SideTableContext<'_>,
-         param_name: &str|
-         -> Checked<(StructuralTypeId, crate::body::Qualification)> {
-            let slot = find_param_slot(param_name).ok_or_else(|| {
+    let lower_linear_erased_obligation = |context: &mut SideTableContext<'_>,
+                                          param_name: &str|
+     -> Checked<(
+        StructuralTypeId,
+        crate::body::Qualification,
+    )> {
+        let slot = find_param_slot(param_name).ok_or_else(|| {
             crate::reject(
                 bootstrap_machine,
                 call_source,
                 "internal compiler error: CoreEach declaration is missing its obligation parameter",
             )
         })?;
-            let type_id = type_args
-                .get(slot)
-                .copied()
-                .and_then(TypeId::new)
-                .ok_or_else(|| {
-                    crate::reject(
-                        bootstrap_machine,
-                        call_source,
-                        "CoreEach obligation type argument is missing",
-                    )
-                })?;
-            let type_ref = type_arg_refs
-                .get(slot)
-                .copied()
-                .unwrap_or_else(TypeReferenceHandle::invalid);
-            let lowered = if type_ref.is_valid() {
-                context.lower_type_for_reference(bootstrap_machine, type_ref, type_id, type_args)?
-            } else {
-                context.lower_type(bootstrap_machine, type_id, type_args)?
-            };
-            let Some(crate::body::ValueType::Record(record_id, qualification, _)) = lowered else {
-                return Err(crate::reject(
+        let type_id = type_args
+            .get(slot)
+            .copied()
+            .and_then(TypeId::new)
+            .ok_or_else(|| {
+                crate::reject(
                     bootstrap_machine,
                     call_source,
-                    "Each custody requires a linear `[erased]` data type as its obligation",
-                ));
-            };
-            let Some(record) = context.records.get(record_id) else {
-                return Err(crate::reject(
-                    bootstrap_machine,
-                    call_source,
-                    "Each custody obligation record is absent",
-                ));
-            };
-            if record.multiplicity != terminal_psi::StructuralMultiplicity::Linear
-                || !context.is_erased_structural_record(record_id)
-            {
-                return Err(crate::reject(
-                    bootstrap_machine,
-                    call_source,
-                    "Each custody requires a linear `[erased]` data type as its obligation",
-                ));
-            }
-            Ok((record_id, qualification))
+                    "CoreEach obligation type argument is missing",
+                )
+            })?;
+        let type_ref = type_arg_refs
+            .get(slot)
+            .copied()
+            .unwrap_or_else(TypeReferenceHandle::invalid);
+        let prev_tparams = context.active_type_parameters;
+        context.active_type_parameters = caller_tparams_span;
+        let lowered_result = if type_ref.is_valid() {
+            context.lower_type_for_reference(bootstrap_machine, type_ref, type_id, caller_spec_args)
+        } else {
+            context.lower_type(bootstrap_machine, type_id, caller_spec_args)
         };
+        context.active_type_parameters = prev_tparams;
+        let lowered = lowered_result?;
+        let Some(crate::body::ValueType::Record(record_id, qualification, _)) = lowered else {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "Each custody requires a linear `[erased]` data type as its obligation",
+            ));
+        };
+        let Some(record) = context.records.get(record_id) else {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "Each custody obligation record is absent",
+            ));
+        };
+        if record.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+            || !context.is_erased_structural_record(record_id)
+        {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "Each custody requires a linear `[erased]` data type as its obligation",
+            ));
+        }
+        Ok((record_id, qualification))
+    };
 
     // Determine value-parameter ValueIds and ScalarTypes in declaration order.
     // Every `CoreEach` boundary has only structural explicit formals, followed by
