@@ -21,6 +21,7 @@ public const STACK_NON_SUSP_CALLS_SUSP: u8 = 4u8;
 public const STACK_CYCLE: u8 = 5u8;
 public const STACK_UNREACHABLE: u8 = 6u8;
 public const STACK_OVERFLOW: u8 = 7u8;
+public const STACK_ZERO_LOCAL_BYTES: u8 = 8u8;
 
 public const ASSUME_ABSENT: u8 = 0u8;
 public const ASSUME_UNIQUE: u8 = 1u8;
@@ -209,28 +210,32 @@ machine validate_all_edges_loop(
         false -> STACK_OK,
         _ -> {
             let f: FrameSummary = frames[i];
-            match f.alignment == 0u64 || (f.alignment & (f.alignment - 1u64)) != 0u64 {
-                true -> STACK_OVERFLOW,
+            match f.local_bytes == 0u64 {
+                true -> STACK_ZERO_LOCAL_BYTES,
                 _ ->
-                    match f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
-                        false -> STACK_MISSING_CALLEE,
+                    match f.alignment == 0u64 || (f.alignment & (f.alignment - 1u64)) != 0u64 {
+                        true -> STACK_OVERFLOW,
                         _ ->
-                            match f.call_count == 0u64 {
-                                true -> validate_all_edges_loop(frames, call_targets, i + 1u64),
-                                false -> {
-                                    let rc: u8 = validate_edges_for_frame(
-                                        frames,
-                                        call_targets,
-                                        f.may_suspend,
-                                        f.call_start,
-                                        f.call_start + f.call_count,
-                                        f.call_start
-                                    );
-                                    match rc != STACK_OK {
-                                        true -> rc,
-                                        _ -> validate_all_edges_loop(frames, call_targets, i + 1u64)
+                            match f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
+                                false -> STACK_MISSING_CALLEE,
+                                _ ->
+                                    match f.call_count == 0u64 {
+                                        true -> validate_all_edges_loop(frames, call_targets, i + 1u64),
+                                        false -> {
+                                            let rc: u8 = validate_edges_for_frame(
+                                                frames,
+                                                call_targets,
+                                                f.may_suspend,
+                                                f.call_start,
+                                                f.call_start + f.call_count,
+                                                f.call_start
+                                            );
+                                            match rc != STACK_OK {
+                                                true -> rc,
+                                                _ -> validate_all_edges_loop(frames, call_targets, i + 1u64)
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
             }
@@ -742,22 +747,27 @@ public machine validate_and_compose_task_stack(
     }
 }
 
+// Last-wins lookup mirroring `scopes.rs::assumed_installation_sites`
+// deduplication where later entries for the same `(machine, operation)` replace
+// earlier ones.
 machine find_reg_boundary(
     regs: @[RegSite],
     machine_id: u64,
     op_id: u64,
-    i: u64
+    remaining: u64
 ) -> u64
-    requires i <= regs.length
+    requires remaining <= regs.length
     ensures result <= regs.length
-    terminates by regs.length - i {
-    transition i < regs.length {
+    terminates by remaining {
+    transition remaining > 0u64 {
         false -> regs.length,
-        _ ->
-            match regs[i].machine_id == machine_id && regs[i].op_id == op_id {
-                true -> i,
-                _ -> find_reg_boundary(regs, machine_id, op_id, i + 1u64)
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match regs[idx].machine_id == machine_id && regs[idx].op_id == op_id {
+                true -> idx,
+                _ -> find_reg_boundary(regs, machine_id, op_id, idx)
             }
+        }
     }
 }
 
@@ -782,7 +792,7 @@ machine resolve_assumed_loop(
             match c.op_id != target_op_id {
                 true -> resolve_assumed_loop(regs, calls, target_op_id, i + 1u64, status, owner_machine),
                 _ -> {
-                    let r_idx: u64 = find_reg_boundary(regs, c.machine_id, c.op_id, 0u64);
+                    let r_idx: u64 = find_reg_boundary(regs, c.machine_id, c.op_id, regs.length);
                     match r_idx < regs.length && regs[r_idx].installer_boundary == c.boundary {
                         false -> resolve_assumed_loop(regs, calls, target_op_id, i + 1u64, status, owner_machine),
                         _ ->

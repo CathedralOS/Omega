@@ -259,14 +259,19 @@ machine count_group_matches(
     transition i < end {
         false -> MatchSummary { match_count: count, machine_id: matched_machine },
         _ -> {
-            let matched: bool8 = match selected_sorted {
-                true -> binary_search_selected_exact(selected, candidates[i], 0u64, selected.length),
-                false -> candidate_matches_selected(candidates[i], selected, 0u64)
+            let cand: CandidateRow = candidates[i];
+            let matched: bool8 = match cand.decl_id == 0u64 || cand.provider_id == 0u64 || cand.machine_id == 0u64 {
+                true -> false,
+                false ->
+                    match selected_sorted {
+                        true -> binary_search_selected_exact(selected, cand, 0u64, selected.length),
+                        false -> candidate_matches_selected(cand, selected, 0u64)
+                    }
             };
             match matched {
                 true ->
                     match count < 2u64 {
-                        true -> count_group_matches(candidates, selected, selected_sorted, i + 1u64, end, count + 1u64, candidates[i].machine_id),
+                        true -> count_group_matches(candidates, selected, selected_sorted, i + 1u64, end, count + 1u64, cand.machine_id),
                         _ -> count_group_matches(candidates, selected, selected_sorted, i + 1u64, end, count, matched_machine)
                     },
                 _ -> count_group_matches(candidates, selected, selected_sorted, i + 1u64, end, count, matched_machine)
@@ -309,48 +314,43 @@ machine select_candidates_loop(
             let boundary: u64 = candidates[i].boundary;
             let req_id: u64 = candidates[i].req_id;
             let end: u64 = group_end(candidates, boundary, i + 1u64);
-            match end > i && end <= candidates.length && candidates.length - end < candidates.length - i {
-                false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
+            let duplicate_later_group: bool8 = match boundaries_sorted {
+                true -> false,
+                false -> has_boundary_from(candidates, boundary, end)
+            };
+            match boundary == 0u64 || req_id == 0u64 || !all_same_req(candidates, req_id, i, end) || duplicate_later_group {
+                true -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
                 _ -> {
-                    let duplicate_later_group: bool8 = match boundaries_sorted {
-                        true -> false,
-                        false -> has_boundary_from(candidates, boundary, end)
+                    let req_selected: bool8 = match selected_sorted {
+                        true -> binary_search_selected_req(selected, req_id, 0u64, selected.length),
+                        false -> has_selected_for_req(selected, req_id, 0u64)
                     };
-                    match req_id == 0u64 || !all_same_req(candidates, req_id, i, end) || duplicate_later_group {
-                        true -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
+                    match req_selected {
+                        false -> SelectResult { code: INST_MISSING_SELECTED, count: 0u64 },
                         _ -> {
-                            let req_selected: bool8 = match selected_sorted {
-                                true -> binary_search_selected_req(selected, req_id, 0u64, selected.length),
-                                false -> has_selected_for_req(selected, req_id, 0u64)
-                            };
-                            match req_selected {
-                                false -> SelectResult { code: INST_MISSING_SELECTED, count: 0u64 },
-                                _ -> {
-                                    let ms: MatchSummary = count_group_matches(candidates, selected, selected_sorted, i, end, 0u64, 0u64);
-                                    match ms.match_count == 0u64 {
-                                        true -> SelectResult { code: INST_MISMATCH, count: 0u64 },
+                            let ms: MatchSummary = count_group_matches(candidates, selected, selected_sorted, i, end, 0u64, 0u64);
+                            match ms.match_count == 0u64 {
+                                true -> SelectResult { code: INST_MISMATCH, count: 0u64 },
+                                _ ->
+                                    match ms.match_count > 1u64 {
+                                        true -> SelectResult { code: INST_AMBIGUOUS, count: 0u64 },
                                         _ ->
-                                            match ms.match_count > 1u64 {
-                                                true -> SelectResult { code: INST_AMBIGUOUS, count: 0u64 },
-                                                _ ->
-                                                    match out_len < out_machines.length {
-                                                        false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
-                                                        _ -> {
-                                                            out_machines[out_len] = ms.machine_id;
-                                                            select_candidates_loop(
-                                                                candidates,
-                                                                selected,
-                                                                boundaries_sorted,
-                                                                selected_sorted,
-                                                                out_machines,
-                                                                end,
-                                                                out_len + 1u64
-                                                            )
-                                                        }
-                                                    }
+                                            match out_len < out_machines.length {
+                                                false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
+                                                _ -> {
+                                                    out_machines[out_len] = ms.machine_id;
+                                                    select_candidates_loop(
+                                                        candidates,
+                                                        selected,
+                                                        boundaries_sorted,
+                                                        selected_sorted,
+                                                        out_machines,
+                                                        end,
+                                                        out_len + 1u64
+                                                    )
+                                                }
                                             }
                                     }
-                                }
                             }
                         }
                     }
