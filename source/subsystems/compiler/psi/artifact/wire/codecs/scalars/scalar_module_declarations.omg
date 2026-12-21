@@ -716,7 +716,7 @@ public machine bind_program_graph(
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, @tables.boundary_machines[..counts.boundary_machine_count], graph) ->
             false,
         graph.count != count || p.offset != tables.proof_scope_end -> false,
-        bodies.length != 0 && (!checked_installation(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0) || !link_calls(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0)) ->
+        bodies.length != 0 && (!check_installations(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies) || !link_calls(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0)) ->
             false,
         root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
         count > tables.machines.length || counts.callable_descriptor_count > tables.callable_descriptors.length -> false,
@@ -724,7 +724,7 @@ public machine bind_program_graph(
             false,
         counts.service_count > tables.services.length || counts.concrete_reach_count > tables.concrete_reach.length -> false,
         // Declaration validation resolved the root services. A reach ceiling
-        // need not own a boundary. Only checked_installation and link_calls
+        // need not own a boundary. Only check_installations and link_calls
         // above can supply a body for an actual boundary call.
         _ -> bind_machines(bytes, tables, identities, counts.service_count, graph, root, @tables.concrete_reach[..counts.concrete_reach_count], 0)
     }
@@ -1223,49 +1223,51 @@ public machine boundary_index(
 
 // The provider table is in boundary catalog order. Verify the checked
 // declaration against the proof owner, including unused installations.
-machine checked_installation(
+public machine check_installations(
+    graph: @mutable ScalarGraph,
+    rows: @[|access|::BoundaryMachineRow],
+    bodies: @[ProviderBody]
+) -> bool {
+    // Publish only the IDs from a complete, validated installation.
+    graph.process_exit_boundary_count = 0;
+    rows.length == bodies.length && check_rows(graph, rows, bodies, 0, 0)
+}
+
+machine check_rows(
     graph: @mutable ScalarGraph,
     rows: @[|access|::BoundaryMachineRow],
     bodies: @[ProviderBody],
-    i: u64
+    index: u64,
+    exits: u64
 ) -> bool
-    requires i <= bodies.length
-    terminates by bodies.length - i {
-    transition i == bodies.length {
-        true -> true,
-        false -> {
-            let body: ProviderBody = bodies[i];
-            transition i >= rows.length || body.boundary != rows[i].boundary_id || body.boundary == 0 {
-                true -> false,
-                false -> {
-                    let exit_ok: bool = match rows[i].completion == |access|::BOUNDARY_COMPLETION_PROCESS_EXIT {
-                        false -> true,
-                        true -> {
-                            let slot: u64 = graph.process_exit_boundary_count;
-                            transition slot < graph.process_exit_boundaries.length {
-                                false -> false,
-                                true -> {
-                                    graph.process_exit_boundaries[slot] = body.boundary;
-                                    graph.process_exit_boundary_count = slot + 1;
-                                    true
-                                }
-                            }
-                        }
-                    };
-                    transition {
-                        !exit_ok -> false,
-                        body.is_process_exit && (rows[i].completion != |access|::BOUNDARY_COMPLETION_PROCESS_EXIT || body.callee != 0 || !(body.external in |body|::ExternalCall::None)) ->
-                            false,
-                        body.is_process_exit -> checked_installation(graph, rows, bodies, i + 1),
-                        !(body.external in |body|::ExternalCall::None) && body.callee != 0 -> false,
-                        !(body.external in |body|::ExternalCall::None) -> checked_installation(graph, rows, bodies, i + 1),
-                        body.callee == 0 || body.callee > graph.count || body.callee > graph.rows.length -> false,
-                        body.callable == 0 || graph.rows[body.callee - 1].callable != body.callable -> false,
-                        _ -> checked_installation(graph, rows, bodies, i + 1)
-                    }
-                }
-            }
+    requires index <= bodies.length
+    terminates by bodies.length - index {
+    transition {
+        index == bodies.length -> {
+            graph.process_exit_boundary_count = exits;
+            true
+        },
+        index >= rows.length || !provider_matches(graph, rows[index], bodies[index]) -> false,
+        rows[index].completion != |access|::BOUNDARY_COMPLETION_PROCESS_EXIT -> check_rows(graph, rows, bodies, index + 1, exits),
+        exits >= graph.process_exit_boundaries.length -> false,
+        _ -> {
+            graph.process_exit_boundaries[exits] = bodies[index].boundary;
+            check_rows(graph, rows, bodies, index + 1, exits + 1)
         }
+    }
+}
+
+machine provider_matches(
+    graph: @ScalarGraph,
+    row: |access|::BoundaryMachineRow,
+    body: ProviderBody
+) -> bool {
+    transition {
+        body.boundary == 0 || body.boundary != row.boundary_id -> false,
+        body.is_process_exit -> row.completion == |access|::BOUNDARY_COMPLETION_PROCESS_EXIT && body.callee == 0 && body.external in |body|::ExternalCall::None,
+        !(body.external in |body|::ExternalCall::None) -> body.callee == 0,
+        body.callee == 0 || body.callee > graph.count || body.callee > graph.rows.length -> false,
+        _ -> body.callable != 0 && graph.rows[body.callee - 1].callable == body.callable
     }
 }
 
