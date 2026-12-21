@@ -255,6 +255,11 @@ impl<'input> SideTableTyper<'input> {
                 self.type_conformance_declaration(conformance, symbol);
             }
         }
+        if let Some(applications) = self.pending_data_implementations.take() {
+            for (required, supplied, span) in applications {
+                self.check_data_implementation(required, supplied, span);
+            }
+        }
         let pending = std::mem::take(&mut self.pending_operational_refinement_checks);
         for (supplied, required, span) in pending {
             self.check_operational_refinements(supplied, required, span);

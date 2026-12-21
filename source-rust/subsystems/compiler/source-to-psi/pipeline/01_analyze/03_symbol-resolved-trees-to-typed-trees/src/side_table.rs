@@ -376,6 +376,7 @@ fn new_typer<'input>(
         conformance_identities: FlatFnvMap::new(),
         pending_operational_refinement_checks: Vec::new(),
         pending_selection_checks: Vec::new(),
+        pending_data_implementations: Some(Vec::new()),
         domain_carrier_types: FlatFnvMap::new(),
         domain_index_param_symbols: FlatFnvMap::new(),
         owner_lifetime_counts: FlatFnvMap::new(),
@@ -902,6 +903,8 @@ struct SideTableTyper<'input> {
     conformance_identities: FlatFnvMap<u32, ConformanceValueIdentity>,
     pending_operational_refinement_checks: Vec<(SymbolId, SymbolId, SourceSpan)>,
     pending_selection_checks: Vec<(SymbolId, SymbolId, Vec<TypeId>, SourceSpan)>,
+    // Drain after registering all conformances, then check body references immediately.
+    pending_data_implementations: Option<Vec<(TypeId, TypeId, SourceSpan)>>,
     domain_carrier_types: FlatFnvMap<u32, TypeId>,
     domain_index_param_symbols: FlatFnvMap<u32, Vec<Option<u32>>>,
 
