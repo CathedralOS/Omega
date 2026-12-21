@@ -1,0 +1,14 @@
+machine count(n: u8) -> u8 terminates? {
+    match n > 0u8 {
+        true -> resume(n - 1u8),
+        false -> 42u8
+    }
+}
+
+machine resume(n: u8) -> u8 terminates? {
+    count(n)
+}
+
+machine main() -> u8 terminates? {
+    count(4u8)
+}

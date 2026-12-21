@@ -123,23 +123,29 @@ machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
         }
     }
     machine internal(index: i32, row: OmegaStateInvocation, component: OmegaInvocationVertex) {
+        // A rank proves progress, not that the activation can be reused.
+        // Only a checked tail transfer can be an edge of a runtime cycle,
+        // including cycles whose members all opt out of termination.
+        transition (row.ordinary_call == 0) && (row.retains_caller == 0) {
+            true -> transfer(index, row, component)
+            _ -> unproved(row.coordinate)
+        }
+    }
+    machine transfer(index: i32, row: OmegaStateInvocation, component: OmegaInvocationVertex) {
         transition component.has_rank {
             1 -> ranked(index, row)
             _ -> unranked(index, row, component.has_total_member)
         }
     }
     machine unranked(index: i32, row: OmegaStateInvocation, total: i32) {
-        // A tail transfer can reuse the frame, but still needs progress.
-        // Without a rank every member of this component must opt out.
-        transition (row.retains_caller == 1) || (total == 1) {
+        transition total == 1 {
             true -> unproved(row.coordinate)
             _ -> check(index + 1)
         }
     }
     machine ranked(index: i32, row: OmegaStateInvocation) {
-        transition (row.retains_caller == 0) &&
-            (self.same_rank_package(row.caller, row.target) == 1) {
-            true -> compare(index, row)
+        transition self.same_rank_package(row.caller, row.target) {
+            1 -> compare(index, row)
             _ -> unproved(row.coordinate)
         }
     }
