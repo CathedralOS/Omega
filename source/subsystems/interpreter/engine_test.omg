@@ -4617,7 +4617,7 @@ public machine test_linux_cli_supplies_empty_list(
             let empty: @[u8] = @bufs.semantic[..simple];
             require_ok(|eng|::init(empty, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             require_ok(|eng|::init_with_input(empty, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
-            require_ok(bufs.vm.initial_sequence_root != 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
+            require_ok(bufs.vm.place_bindings[0].root_id != 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
             require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(bufs.vm.scalar_vals[1].lo == 0);
@@ -4711,7 +4711,7 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
             summary.counts.access_view_input_count = 1;
             bufs.tables.access_view_inputs[0].machine_id = 1;
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            require_ok(bufs.vm.frame_depth == 0 && bufs.vm.initial_sequence_root == 0);
+            require_ok(bufs.vm.frame_depth == 0 && bufs.vm.byte_field_count == 0);
             bufs.tables.access_view_inputs[0].machine_id = 2;
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
         }

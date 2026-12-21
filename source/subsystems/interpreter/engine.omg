@@ -1801,7 +1801,6 @@ machine index_entry(
     vm.cell_count = 0u64;
     vm.case_count = 0u64;
     vm.byte_field_count = 0u64;
-    vm.initial_sequence_root = 0;
     vm.byte_arena_used = 0u64;
     vm.out_len = 0u64;
     vm.stdout_bytes_written = 0u64;
@@ -2224,12 +2223,17 @@ machine eval_structural_argument_with_access(
                     match pr.status != |codec|::CODEC_OK {
                         true -> StructArgRead { status: pr.status, binding: |st|::empty_place() },
                         false -> {
-                            mutable b: |st|::PlaceBinding = base.binding;
-                            b.access = acc.value;
-                            b.path = |st|::path_concat_loop(b.path, pr.path, 0u64);
-                            b.type_id = pr.type_id;
-                            b.layout.writable = b.layout.writable && acc.value != |tags|::ACCESS_SHARED_BORROW;
-                            select_retained_view(vm, b)
+                            let selected: ViewProjection = project_view(vm, stypes, base.binding, pr.path);
+                            match selected {
+                                ViewProjection::Invalid -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                ViewProjection::Inline { path } -> {
+                                    mutable b: |st|::PlaceBinding = base.binding;
+                                    b.path = path;
+                                    b.type_id = pr.type_id;
+                                    borrow_argument(b, acc.value)
+                                },
+                                ViewProjection::Descriptor { binding } -> borrow_argument(binding, acc.value)
+                            }
                         }
                     }
                 }
@@ -2238,41 +2242,64 @@ machine eval_structural_argument_with_access(
     }
 }
 
-// Storage paths name fields by identity. Cross from the receiver into the
-// retained home before indexing so that a nested byte read observes that
-// element's own length and offset, including when the outer view is sliced.
-machine select_retained_view(
-    vm: @|st|::InterpreterState,
-    projected: |st|::PlaceBinding
+machine borrow_argument(
+    binding: |st|::PlaceBinding,
+    access: u8
 ) -> StructArgRead {
-    let unchanged: StructArgRead = StructArgRead { status: |codec|::CODEC_OK, binding: projected };
-    let invalid: StructArgRead = StructArgRead {
-        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        binding: |st|::empty_place()
-    };
-    let root: u64 = vm.initial_sequence_root;
-    let path: |st|::PathKey = projected.path;
+    transition permits_argument(binding.access, access) {
+        false -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+        true -> {
+            mutable borrowed: |st|::PlaceBinding = binding;
+            borrowed.access = access;
+            borrowed.layout.writable = binding.layout.writable && access != |tags|::ACCESS_SHARED_BORROW;
+            StructArgRead { status: |codec|::CODEC_OK, binding: borrowed }
+        }
+    }
+}
+
+public data ViewProjection [copy] {
+    case Inline(path: |st|::PathKey);
+    case Descriptor(binding: |st|::PlaceBinding);
+    case Invalid;
+}
+
+// A stored descriptor carries its own home, element type, grant and window.
+// Resolve that boundary once for both argument binding and structural copies.
+public machine project_view(
+    vm: @|st|::InterpreterState,
+    types: @[|structural|::StructuralRow],
+    source: |st|::PlaceBinding,
+    relative: |st|::PathKey
+) -> ViewProjection {
+    let depth: u64 = (source.path.len as u64) + (relative.len as u64);
     transition {
-        root == 0 || path.len == 0 -> unchanged,
-        projected.root_id == root && projected.kind == |st|::PLACE_ELEM_VIEW -> {
-            let index: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, path.ids[0]);
-            transition !|st|::path_equal(path, index) || projected.access != |tags|::ACCESS_SHARED_BORROW {
-                true -> invalid,
-                false -> select_element(vm, projected, path.ids[0])
-            }
-        },
-        projected.kind != |st|::PLACE_HOME -> unchanged,
+        depth > |st|::MAX_PATH_DEPTH || vm.byte_field_count > vm.byte_fields.length -> ViewProjection::Invalid,
+        relative.len == 0 && source.kind != |st|::PLACE_HOME -> ViewProjection::Descriptor { binding: source },
         _ -> {
-            let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, path.ids[0]);
-            let stored: |st|::PlaceLookupResult = |st|::byte_field_get(vm, projected.root_id, field);
+            let path: |st|::PathKey = |st|::path_concat_loop(source.path, relative, 0);
             transition {
-                !stored.found || stored.binding.kind != |st|::PLACE_ELEM_VIEW || stored.binding.root_id != root -> unchanged,
-                projected.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
-                |st|::path_equal(path, field) -> {
-                    StructArgRead { status: |codec|::CODEC_OK, binding: stored.binding }
+                source.kind == |st|::PLACE_ELEM_VIEW -> {
+                    let row: |st|::IndexLookupResult = find_structural_row_loop(types, source.type_id, 0);
+                    match row.found && row.index < types.length && types[row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE {
+                        true -> select_element(vm, source, relative),
+                        false -> ViewProjection::Inline { path: path }
+                    }
                 },
-                |st|::path_equal(path, |st|::path_append(field, |st|::SEG_KIND_INDEX, path.ids[1])) -> select_element(vm, stored.binding, path.ids[1]),
-                _ -> invalid
+                source.kind != |st|::PLACE_HOME || path.len == 0 -> ViewProjection::Inline { path: path },
+                _ -> {
+                    let found: |st|::IndexLookupResult = |st|::descriptor_prefix(vm, source.root_id, path);
+                    match !found.found || found.index >= vm.byte_fields.length {
+                        true -> ViewProjection::Inline { path: path },
+                        false -> {
+                            let field: |st|::ByteFieldCell = vm.byte_fields[found.index];
+                            transition {
+                                field.path.len as u64 > |st|::MAX_PATH_DEPTH -> ViewProjection::Invalid,
+                                field.path.len == path.len -> ViewProjection::Descriptor { binding: field.binding },
+                                _ -> select_element(vm, field.binding, |st|::path_concat_loop(|st|::empty_path(), path, field.path.len as u64))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2280,20 +2307,18 @@ machine select_retained_view(
     machine select_element(
         vm: @|st|::InterpreterState,
         list: |st|::PlaceBinding,
-        index: u64
-    ) -> StructArgRead {
-        let invalid: StructArgRead = StructArgRead {
-            status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-            binding: |st|::empty_place()
-        };
+        relative: |st|::PathKey
+    ) -> ViewProjection {
         transition {
-            index >= list.len || list.offset > 18446744073709551615u64 - index -> invalid,
+            list.kind != |st|::PLACE_ELEM_VIEW || list.access != |tags|::ACCESS_SHARED_BORROW || list.root_id == 0 -> ViewProjection::Invalid,
+            relative.len != 1 -> ViewProjection::Invalid,
             _ -> {
-                let key: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, list.offset + index);
-                let item: |st|::PlaceLookupResult = |st|::byte_field_get(vm, list.root_id, key);
-                transition item.found && item.binding.kind == |st|::PLACE_BYTES_ARENA && item.binding.access == |tags|::ACCESS_SHARED_BORROW {
-                    false -> invalid,
-                    true -> StructArgRead { status: |codec|::CODEC_OK, binding: item.binding }
+                let selected: PathRead = indexed_path(list, relative);
+                let item: |st|::PlaceLookupResult = |st|::byte_field_get(vm, list.root_id, selected.path);
+                match selected.status == |codec|::CODEC_OK && item.found && item.binding.kind == |st|::PLACE_BYTES_ARENA && item.binding.access == |tags|::ACCESS_SHARED_BORROW
+                        && item.binding.type_id == list.type_id {
+                    true -> ViewProjection::Descriptor { binding: item.binding },
+                    false -> ViewProjection::Invalid
                 }
             }
         }
@@ -6013,14 +6038,13 @@ machine exec_establish_elem_view(
 
 // The first index of a slice is relative to its captured window. The
 // rest of the path selects storage inside the chosen element.
-machine copy_source_path(
+machine indexed_path(
     source: |st|::PlaceBinding,
-    relative: |st|::PathKey,
-    joined: |st|::PathKey
+    relative: |st|::PathKey
 ) -> PathRead {
     let missing: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     transition {
-        source.kind != |st|::PLACE_ELEM_VIEW -> PathRead { status: |codec|::CODEC_OK, path: joined, .. },
+        source.kind != |st|::PLACE_ELEM_VIEW || (source.path.len as u64) + (relative.len as u64) > |st|::MAX_PATH_DEPTH -> missing,
         source.offset > |elem_views|::U64_MAX_EV - source.len -> missing,
         _ -> {
             let window: |elem_views|::ElementViewMeta = structural_window(source, |elem_views|::ACCESS_SHARED_BORROW);
@@ -6061,99 +6085,86 @@ machine exec_struct_leaf_copy(
                 type_id: 0u64
             }
     };
-    let depth: u64 = (pl.binding.path.len as u64) + (pr.path.len as u64);
-    transition pr.status == |codec|::CODEC_OK && pl.found && has_pres && depth <= |st|::MAX_PATH_DEPTH {
+    transition pr.status == |codec|::CODEC_OK && pl.found && has_pres {
         false -> yield_op(RunEvent::Malformed { code: 147u8 }),
         true -> {
-            // The descriptor is a value in its own right. Retain its
-            // backing now, before a later argument can replace the field.
-            let src_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
-            let field: |st|::PlaceLookupResult = match pl.binding.kind == |st|::PLACE_HOME && src_p.len != 0 {
-                true -> |st|::byte_field_get(vm, pl.binding.root_id, src_p),
-                false -> |st|::PlaceLookupResult { found: false, binding: |st|::empty_place() }
-            };
-            // A retained element lives under the list's storage root. Its
-            // descriptor is not a child record of the original receiver.
-            let selected: StructArgRead = match vm.initial_sequence_root != 0 && !field.found && src_p.len != 0 && (pl.binding.kind == |st|::PLACE_HOME
-                    || pl.binding.kind == |st|::PLACE_ELEM_VIEW) {
-                true -> {
-                    mutable projected: |st|::PlaceBinding = pl.binding;
-                    projected.path = src_p;
-                    projected.access = |tags|::ACCESS_SHARED_BORROW;
-                    select_retained_view(vm, projected)
-                },
-                false -> StructArgRead { status: |codec|::CODEC_OK, binding: |st|::empty_place() }
-            };
-            let copy_view: bool8 = field.found || (pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME);
-            transition {
-                selected.status != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 147u8 }),
-                selected.binding.kind == |st|::PLACE_BYTES_ARENA ->
-                    match permits_argument(pl.binding.access, |tags|::ACCESS_SHARED_BORROW) && selected.binding.type_id == pres_ty && |st|::frame_set_place(
-                            vm,
-                            pres_id,
-                            selected.binding
-                        ) {
-                        true -> cont_op(),
-                        false -> yield_op(RunEvent::Malformed { code: 148u8 })
-                    },
-                !copy_view && pl.binding.layout.projected_size != 0u64 -> {
-                    let target: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, pres_ty, pres_ty, 1u64, |st|::MAX_PATH_DEPTH);
-                    let stride: |representation|::CheckedMulRep = representation_stride(target);
+            let selected: ViewProjection = project_view(vm, stypes, pl.binding, pr.path);
+            match selected {
+                ViewProjection::Invalid -> yield_op(RunEvent::Malformed { code: 147u8 }),
+                ViewProjection::Descriptor { binding } -> {
+                    // A view carries its element type across aliases.
+                    mutable view: |st|::PlaceBinding = binding;
                     transition {
-                        pres_ty != pl.binding.type_id || !stride.ok || stride.value != pl.binding.layout.projected_size ->
-                            yield_op(RunEvent::Malformed { code: 147u8 }),
-                        |st|::copy_projected_element(semantic, vm, pl.binding, pr.path, target, pres_id) -> cont_op(),
-                        _ -> yield_op(RunEvent::Malformed { code: 148u8 })
-                    }
-                },
-                copy_view -> {
-                    mutable vb: |st|::PlaceBinding = match field.found {
-                        true -> field.binding,
-                        false -> pl.binding
-                    };
-                    // An element view carries its element type across aliases.
-                    // Later conversions need it to recover the source stride.
-                    match vb.kind != |st|::PLACE_ELEM_VIEW {
-                        true -> {
-                            vb.type_id = pres_ty;
-                        },
-                        false -> {}
-                    };
-                    match |st|::frame_set_place(vm, pres_id, vb) {
-                        true -> cont_op(),
-                        false -> yield_op(RunEvent::Malformed { code: 148u8 })
-                    }
-                },
-                _ -> {
-                    let source: PathRead = copy_source_path(pl.binding, pr.path, src_p);
-                    transition source.status == |codec|::CODEC_OK {
-                        false -> yield_op(RunEvent::Malformed { code: 147u8 }),
-                        true -> {
-                            let rid: u64 = |st|::fresh_root_id(vm);
-                            let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
-                            let copy_len: u64 = match ext > 0u64 || pl.binding.kind == |st|::PLACE_ELEM_VIEW {
-                                true -> ext,
-                                false -> pl.binding.len
+                        view.kind == |st|::PLACE_BYTES_ARENA && view.access == |tags|::ACCESS_SHARED_BORROW && (view.type_id != pres_ty || !permits_argument(pl.binding.access, |tags|::ACCESS_SHARED_BORROW)) ->
+                            yield_op(RunEvent::Malformed { code: 148u8 }),
+                        _ -> {
+                            match view.kind != |st|::PLACE_ELEM_VIEW {
+                                true -> {
+                                    view.type_id = pres_ty;
+                                },
+                                false -> {}
                             };
-                            let b: |st|::PlaceBinding = |st|::PlaceBinding {
-                                access: |tags|::ACCESS_OWNED,
-                                kind: |st|::PLACE_HOME,
-                                layout: |st|::plain_layout(),
-                                root_id: rid,
-                                type_id: pres_ty,
-                                offset: 0u64,
-                                len: copy_len,
-                                cap: copy_len,
-                                path: |st|::empty_path()
-                            };
-                            let copied: bool8 = |st|::copy_payload(vm, pl.binding.root_id, source.path, rid, |st|::empty_path());
-                            match copied && |st|::frame_set_place(vm, pres_id, b) {
+                            match |st|::frame_set_place(vm, pres_id, view) {
                                 true -> cont_op(),
                                 false -> yield_op(RunEvent::Malformed { code: 148u8 })
                             }
                         }
                     }
-                }
+                },
+                ViewProjection::Inline { path } ->
+                    match {
+                        pl.binding.layout.projected_size != 0u64 -> {
+                            let target: |st|::ScalarViewLayout = representation_backing_layout(
+                                semantic,
+                                stypes,
+                                vm,
+                                pres_ty,
+                                pres_ty,
+                                1u64,
+                                |st|::MAX_PATH_DEPTH
+                            );
+                            let stride: |representation|::CheckedMulRep = representation_stride(target);
+                            transition {
+                                pres_ty != pl.binding.type_id || !stride.ok || stride.value != pl.binding.layout.projected_size ->
+                                    yield_op(RunEvent::Malformed { code: 147u8 }),
+                                |st|::copy_projected_element(semantic, vm, pl.binding, pr.path, target, pres_id) -> cont_op(),
+                                _ -> yield_op(RunEvent::Malformed { code: 148u8 })
+                            }
+                        },
+                        _ -> {
+                            let source: PathRead = match pl.binding.kind == |st|::PLACE_ELEM_VIEW {
+                                true -> indexed_path(pl.binding, pr.path),
+                                false -> PathRead { status: |codec|::CODEC_OK, path: path, .. }
+                            };
+                            transition source.status == |codec|::CODEC_OK {
+                                false -> yield_op(RunEvent::Malformed { code: 147u8 }),
+                                true -> {
+                                    let rid: u64 = |st|::fresh_root_id(vm);
+                                    let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
+                                    let copy_len: u64 = match ext > 0u64 || pl.binding.kind == |st|::PLACE_ELEM_VIEW {
+                                        true -> ext,
+                                        false -> pl.binding.len
+                                    };
+                                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                                        access: |tags|::ACCESS_OWNED,
+                                        kind: |st|::PLACE_HOME,
+                                        layout: |st|::plain_layout(),
+                                        root_id: rid,
+                                        type_id: pres_ty,
+                                        offset: 0u64,
+                                        len: copy_len,
+                                        cap: copy_len,
+                                        path: |st|::empty_path()
+                                    };
+                                    let copied: bool8 = |st|::copy_payload(vm, pl.binding.root_id, source.path, rid, |st|::empty_path());
+                                    match copied && |st|::frame_set_place(vm, pres_id, b) {
+                                        true -> cont_op(),
+                                        false -> yield_op(RunEvent::Malformed { code: 148u8 })
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }

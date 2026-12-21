@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use engine.omg as eng;
 use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
@@ -166,12 +168,73 @@ public machine test_direct_list_checks_the_entire_buffer_before_binding(
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "abc"));
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "a"));
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..0], "a"));
-    check(bufs.vm.tmp_places[0].root_id == 0 && bufs.vm.initial_sequence_root == 0 && bufs.vm.next_root_id == 0);
+    check(bufs.vm.tmp_places[0].root_id == 0 && bufs.vm.next_root_id == 0);
     check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
     mutable empty: [|views|::FieldSpan; |st|::MAX_BYTE_FIELDS + 1];
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..], ""));
     check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..|st|::MAX_BYTE_FIELDS], ""));
     let list: |st|::PlaceBinding = bufs.vm.tmp_places[0];
-    check(list.len == |st|::MAX_BYTE_FIELDS && list.root_id != 0 && list.root_id == bufs.vm.initial_sequence_root);
+    check(list.len == |st|::MAX_BYTE_FIELDS && list.root_id != 0 && list.root_id == bufs.vm.next_root_id);
     check(bufs.vm.byte_field_count == |st|::MAX_BYTE_FIELDS && item(@bufs.vm, list, |st|::MAX_BYTE_FIELDS - 1).len == 0);
+}
+
+public machine test_independent_sequence_homes_and_nested_descriptor_paths(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialContentsTests::run
+    terminates?
+    crashes? Trap {
+    let root: u64 = prepare(bufs);
+    let home: |st|::PlaceBinding = bufs.vm.tmp_places[0];
+    let first: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 8);
+    let parent: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
+    let second: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, 8);
+    let spans: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0, length: 1 },
+        |views|::FieldSpan { offset: 1, length: 2 }
+    ];
+    check(supply(bufs, "\x01\x02", @spans[..], "abc"));
+    check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, root, second, @spans[..], "xyz"));
+    let rows: @[|catalog|::StructuralRow] = @bufs.tables.structural_types[..2];
+    let first_index: |st|::PathKey = |st|::path_append(first, |st|::SEG_KIND_INDEX, 1);
+    let second_index: |st|::PathKey = |st|::path_append(second, |st|::SEG_KIND_INDEX, 0);
+    let left: |st|::PlaceBinding = descriptor(|eng|::project_view(@bufs.vm, rows, home, first_index));
+    let right: |st|::PlaceBinding = descriptor(|eng|::project_view(@bufs.vm, rows, home, second_index));
+    check(left.root_id != right.root_id && left.len == 2 && right.len == 1);
+    check(|st|::read_place_byte_at("", @bufs.vm, left, 0).val.lo == 98);
+    check(|st|::read_place_byte_at("", @bufs.vm, right, 0).val.lo == 120);
+
+    mutable sliced: |st|::PlaceBinding = descriptor(|eng|::project_view(@bufs.vm, rows, home, second));
+    sliced.offset = 1;
+    sliced.len = 1;
+    let zero: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 0);
+    let one: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 1);
+    let tail: |st|::PlaceBinding = descriptor(|eng|::project_view(@bufs.vm, rows, sliced, zero));
+    check(tail.len == 2 && |st|::read_place_byte_at("", @bufs.vm, tail, 0).val.lo == 121);
+    check(invalid(|eng|::project_view(@bufs.vm, rows, sliced, one)));
+    check(invalid(|eng|::project_view(@bufs.vm, rows, sliced, first)));
+    check(invalid(|eng|::project_view(@bufs.vm, rows, home, |st|::path_append(second_index, |st|::SEG_KIND_INDEX, 0))));
+    sliced.offset = 18446744073709551615;
+    check(invalid(|eng|::project_view(@bufs.vm, rows, sliced, zero)));
+
+    machine descriptor(
+        projection: |eng|::ViewProjection
+    ) -> |st|::PlaceBinding
+        crashes? Trap {
+        match projection {
+            |eng|::ViewProjection::Descriptor { binding } -> binding,
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine invalid(
+        projection: |eng|::ViewProjection
+    ) -> bool8 {
+        match projection {
+            |eng|::ViewProjection::Invalid -> true,
+            _ -> false
+        }
+    }
 }
