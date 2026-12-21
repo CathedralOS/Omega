@@ -2,13 +2,9 @@
 // persistent envelope codec, `PSISUM\0\0` / `PSIALN\0\0` header & parity
 // verifier, Stage 02 `ImportedMachineSummary` projection, and flat sorted-slice
 // in-process cache).
-//
-// 1:1 Omega port of PR #21533
-// (`source-rust/subsystems/compiler/source-to-psi/driver/interface_summary_store.rs`).
-//
-// Lives under `driver/core_store/` so `compiler_source_to_psi` respects strict
-// `check-boundary` isolation (depends only on `{wire}` and `{symbol_table}`).
-
+// Package source ordering lives in source_key.omg. Both hashes use the
+// artifact segment framing shared with toolchain parsing.
+use {compiler_build_inputs_core_artifact_store}/core_artifact_store.omg as artifact;
 use {symbol_table}/imported_interfaces.omg as imp;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
@@ -20,10 +16,10 @@ public const PSISUM_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 83u8, 85u8, 77u8, 0u8, 0
 public const PSIALN_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 76u8, 78u8, 0u8, 0u8];
 public const STORE_CONTAINER_VERSION: u16 = 1u16;
 // 8 (magic) + 2 (version) + 2 (reserved_a) + 2 (vocab_marker) + 2 (reserved_b)
-// + 8 (package_id) + 32 (program_fingerprint) + 32 (section6_abi_hash)
+// + 32 (program_fingerprint) + 32 (section6_abi_hash)
 // + 32 (aligned_abi_hash) + 32 (content_sha256) + 8 (section6_len) + 8 (aligned_len)
-// = 168 bytes fixed header before payload + 32-byte trailer digest.
-public const STORE_HEADER_BYTES: u64 = 168u64;
+// = 160 bytes fixed header before payload + 32-byte trailer digest.
+public const STORE_HEADER_BYTES: u64 = 160u64;
 public const STORE_TRAILER_BYTES: u64 = 32u64;
 const U64_MAX: u64 = 18446744073709551615u64;
 
@@ -44,16 +40,8 @@ public const STORE_MISS_UNTRUSTED_PRODUCER: u8 = 11u8;
 
 // ---- POD records ----
 
-public data UpstreamSourceSpan [copy] {
-    path_start: u64;
-    path_len: u64;
-    source_start: u64;
-    source_len: u64;
-}
-
 public data EnvelopeCommitments [copy] {
     vocabulary_marker: u16;
-    package_id: u64;
     program_fingerprint: [u8; 32];
     section6_abi_hash: [u8; 32];
     aligned_abi_hash: [u8; 32];
@@ -236,61 +224,16 @@ public machine compare_key32(
     }
 }
 
-// Computes the deterministic cryptographic cache key binding compiler identity,
-// package name, and exact upstream source paths and bytes.
-public machine package_interface_source_key(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
-    compiler_id: @[u8],
-    package_name: @[u8],
-    units: @[UpstreamSourceSpan],
-    path_bytes: @[u8],
-    source_bytes: @[u8]
-) -> [u8; 32] {
-    let domain: [u8; 33] = "omega-psi-section6-package-key-v1";
-    |de|::dde_init(digest_enc, @domain[..]);
-    |de|::dde_bytes(digest_enc, compiler_id);
-    |de|::dde_bytes(digest_enc, package_name);
-    hash_units(digest_enc, units, path_bytes, source_bytes, 0u64);
-    |de|::dde_finish(digest_enc)
-
-    machine hash_units(
-        digest_enc: @mutable |de|::DomainDigestEncoder,
-        units: @[UpstreamSourceSpan],
-        path_bytes: @[u8],
-        source_bytes: @[u8],
-        unit_index: u64
-    )
-        requires unit_index <= units.length
-        terminates by units.length - unit_index {
-        transition unit_index < units.length {
-            false -> {},
-            true -> {
-                let unit: UpstreamSourceSpan = units[unit_index];
-                let path_ok: bool = unit.path_start <= path_bytes.length && unit.path_len <= path_bytes.length - unit.path_start;
-                let src_ok: bool = unit.source_start <= source_bytes.length && unit.source_len <= source_bytes.length - unit.source_start;
-                match path_ok {
-                    true -> |de|::dde_bytes(digest_enc, @path_bytes[unit.path_start..(unit.path_start + unit.path_len)]),
-                    false -> |de|::dde_len(digest_enc, 0u64)
-                };
-                match src_ok {
-                    true -> |de|::dde_bytes(digest_enc, @source_bytes[unit.source_start..(unit.source_start + unit.source_len)]),
-                    false -> |de|::dde_len(digest_enc, 0u64)
-                };
-                hash_units(digest_enc, units, path_bytes, source_bytes, unit_index + 1u64)
-            }
-        }
-    }
-}
-
 machine compute_envelope_digest(
     digest_enc: @mutable |de|::DomainDigestEncoder,
     package_key: [u8; 32],
     body: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 30] = "omega-psi-section6-envelope-v1";
-    |de|::dde_init(digest_enc, @domain[..]);
-    |de|::dde_bytes(digest_enc, @package_key[..]);
-    |de|::dde_bytes(digest_enc, body);
+    |de|::dde_init(digest_enc, "");
+    |de|::dde_bytes(digest_enc, @domain[..]);
+    |artifact|::hash_segment(digest_enc, @package_key[..]);
+    |artifact|::hash_segment(digest_enc, body);
     |de|::dde_finish(digest_enc)
 }
 
@@ -323,8 +266,8 @@ public machine encode_store_envelope(
     let fixed_bytes: u64 = STORE_HEADER_BYTES + STORE_TRAILER_BYTES;
     let psisum_magic: [u8; 8] = PSISUM_MAGIC;
     let psialn_magic: [u8; 8] = PSIALN_MAGIC;
-    let commitments_ok: bool = commitments.vocabulary_marker != 0u16 && commitments.package_id != 0u64 && !|imp|::bytes32_is_zero(commitments.program_fingerprint)
-        && !|imp|::bytes32_is_zero(commitments.section6_abi_hash) && !|imp|::bytes32_is_zero(commitments.aligned_abi_hash) && !|imp|::bytes32_is_zero(commitments.content_sha256);
+    let commitments_ok: bool = commitments.vocabulary_marker != 0u16 && !|imp|::bytes32_is_zero(commitments.program_fingerprint) && !|imp|::bytes32_is_zero(commitments.section6_abi_hash)
+        && !|imp|::bytes32_is_zero(commitments.aligned_abi_hash) && !|imp|::bytes32_is_zero(commitments.content_sha256);
     transition {
         !commitments_ok -> StoreEnvelopeEncodeResult {
                 status: STORE_MISS_SUMMARY_VERIFICATION_FAILED,
@@ -360,7 +303,6 @@ public machine encode_store_envelope(
                                     let ver_bytes: [u8; 2] = |cb|::u16_to_le_bytes(STORE_CONTAINER_VERSION);
                                     let zero2: [u8; 2] = [0u8, 0u8];
                                     let vocab_bytes: [u8; 2] = |cb|::u16_to_le_bytes(commitments.vocabulary_marker);
-                                    let pkg_bytes: [u8; 8] = |cb|::u64_to_le_bytes(commitments.package_id);
                                     let s6_len_bytes: [u8; 8] = |cb|::u64_to_le_bytes(section6_bytes.length);
                                     let aln_len_bytes: [u8; 8] = |cb|::u64_to_le_bytes(aligned_bytes.length);
 
@@ -369,13 +311,12 @@ public machine encode_store_envelope(
                                     write_slice(out, 10u64, @zero2[..]);
                                     write_slice(out, 12u64, @vocab_bytes[..]);
                                     write_slice(out, 14u64, @zero2[..]);
-                                    write_slice(out, 16u64, @pkg_bytes[..]);
-                                    write_slice(out, 24u64, @commitments.program_fingerprint[..]);
-                                    write_slice(out, 56u64, @commitments.section6_abi_hash[..]);
-                                    write_slice(out, 88u64, @commitments.aligned_abi_hash[..]);
-                                    write_slice(out, 120u64, @commitments.content_sha256[..]);
-                                    write_slice(out, 152u64, @s6_len_bytes[..]);
-                                    write_slice(out, 160u64, @aln_len_bytes[..]);
+                                    write_slice(out, 16u64, @commitments.program_fingerprint[..]);
+                                    write_slice(out, 48u64, @commitments.section6_abi_hash[..]);
+                                    write_slice(out, 80u64, @commitments.aligned_abi_hash[..]);
+                                    write_slice(out, 112u64, @commitments.content_sha256[..]);
+                                    write_slice(out, 144u64, @s6_len_bytes[..]);
+                                    write_slice(out, 152u64, @aln_len_bytes[..]);
                                     write_slice(out, STORE_HEADER_BYTES, section6_bytes);
                                     write_slice(out, s6_end, aligned_bytes);
 
@@ -402,7 +343,6 @@ machine empty_verified_envelope(
         detail_code: detail_code,
         commitments: EnvelopeCommitments {
             vocabulary_marker: 0u16,
-            package_id: 0u64,
             program_fingerprint: |imp|::bytes32_zero(),
             section6_abi_hash: |imp|::bytes32_zero(),
             aligned_abi_hash: |imp|::bytes32_zero(),
@@ -448,21 +388,21 @@ public machine decode_and_verify_store_envelope(
                             transition !bytes32_eq(trailing_digest, expected_digest) {
                                 true -> empty_verified_envelope(STORE_MISS_INTEGRITY_DIGEST_MISMATCH, 0u64),
                                 false -> {
-                                    let package_id: u64 = |cb|::u64_from_le_bytes(
-                                        body[16u64],
-                                        body[17u64],
-                                        body[18u64],
-                                        body[19u64],
-                                        body[20u64],
-                                        body[21u64],
-                                        body[22u64],
-                                        body[23u64]
-                                    );
-                                    let fingerprint: [u8; 32] = read_bytes32(body, 24u64);
-                                    let section6_abi_hash: [u8; 32] = read_bytes32(body, 56u64);
-                                    let aligned_abi_hash: [u8; 32] = read_bytes32(body, 88u64);
-                                    let content_sha256: [u8; 32] = read_bytes32(body, 120u64);
+                                    let fingerprint: [u8; 32] = read_bytes32(body, 16u64);
+                                    let section6_abi_hash: [u8; 32] = read_bytes32(body, 48u64);
+                                    let aligned_abi_hash: [u8; 32] = read_bytes32(body, 80u64);
+                                    let content_sha256: [u8; 32] = read_bytes32(body, 112u64);
                                     let section6_len: u64 = |cb|::u64_from_le_bytes(
+                                        body[144u64],
+                                        body[145u64],
+                                        body[146u64],
+                                        body[147u64],
+                                        body[148u64],
+                                        body[149u64],
+                                        body[150u64],
+                                        body[151u64]
+                                    );
+                                    let aligned_len: u64 = |cb|::u64_from_le_bytes(
                                         body[152u64],
                                         body[153u64],
                                         body[154u64],
@@ -472,19 +412,9 @@ public machine decode_and_verify_store_envelope(
                                         body[158u64],
                                         body[159u64]
                                     );
-                                    let aligned_len: u64 = |cb|::u64_from_le_bytes(
-                                        body[160u64],
-                                        body[161u64],
-                                        body[162u64],
-                                        body[163u64],
-                                        body[164u64],
-                                        body[165u64],
-                                        body[166u64],
-                                        body[167u64]
-                                    );
                                     let payload_avail: u64 = body.length - STORE_HEADER_BYTES;
-                                    let commitments_ok: bool = vocab_raw != 0u16 && package_id != 0u64 && !|imp|::bytes32_is_zero(fingerprint)
-                                        && !|imp|::bytes32_is_zero(section6_abi_hash) && !|imp|::bytes32_is_zero(aligned_abi_hash) && !|imp|::bytes32_is_zero(content_sha256);
+                                    let commitments_ok: bool = vocab_raw != 0u16 && !|imp|::bytes32_is_zero(fingerprint) && !|imp|::bytes32_is_zero(section6_abi_hash)
+                                        && !|imp|::bytes32_is_zero(aligned_abi_hash) && !|imp|::bytes32_is_zero(content_sha256);
                                     transition {
                                         section6_len > payload_avail || aligned_len != payload_avail - section6_len ->
                                             empty_verified_envelope(STORE_MISS_TRUNCATED_CONTAINER, 0u64),
@@ -506,7 +436,6 @@ public machine decode_and_verify_store_envelope(
                                                         detail_code: 0u64,
                                                         commitments: EnvelopeCommitments {
                                                             vocabulary_marker: vocab_raw,
-                                                            package_id: package_id,
                                                             program_fingerprint: fingerprint,
                                                             section6_abi_hash: section6_abi_hash,
                                                             aligned_abi_hash: aligned_abi_hash,

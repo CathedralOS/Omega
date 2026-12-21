@@ -1,0 +1,232 @@
+use interface_summary_store.omg as store;
+use source_key.omg;
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg as cb;
+
+public trait InterfaceWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok {
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_order_by_path_then_source()
+    satisfies InterfaceWireTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    mutable units: [|source_key|::UpstreamSourceSpan; 3] = [
+        |source_key|::UpstreamSourceSpan {
+            path_start: 0u64,
+            path_len: 5u64,
+            source_start: 0u64,
+            source_len: 1u64
+        },
+        |source_key|::UpstreamSourceSpan {
+            path_start: 5u64,
+            path_len: 5u64,
+            source_start: 1u64,
+            source_len: 1u64
+        },
+        |source_key|::UpstreamSourceSpan {
+            path_start: 5u64,
+            path_len: 5u64,
+            source_start: 2u64,
+            source_len: 1u64
+        }
+    ];
+    let result_a: |source_key|::PackageKey = |source_key|::package_interface_source_key(
+        @mutable enc,
+        "omega-v0.1",
+        "upstream_pkg",
+        @mutable units[..],
+        "b.omga.omg",
+        "bza"
+    );
+    let expected: [u8; 32] = "X\x97\x19\x01\xda'\xf1x~\xce\x09h\xf4\xa9\xf1\xbeq1V\xb5W^\x96\xe6V*\xf7\x89\x1c\xee4\x89";
+    require_true(result_a.ok && |store|::bytes32_eq(result_a.digest, expected));
+    require_true(units[0u64].source_start == 2u64 && units[1u64].source_start == 1u64 && units[2u64].source_start == 0u64);
+    let result_b: |source_key|::PackageKey = |source_key|::package_interface_source_key(
+        @mutable enc,
+        "omega-v0.1",
+        "upstream_pkg",
+        @mutable units[..],
+        "b.omga.omg",
+        "bza"
+    );
+    require_true(result_b.ok && |store|::bytes32_eq(result_a.digest, result_b.digest));
+}
+
+public machine test_invalid_span_cannot_alias_empty_field()
+    satisfies InterfaceWireTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    mutable units: [|source_key|::UpstreamSourceSpan; 1] = [|source_key|::UpstreamSourceSpan { path_start: 0u64, path_len: 0u64, source_start: 0u64, source_len: 0u64 }];
+    let empty: |source_key|::PackageKey = |source_key|::package_interface_source_key(@mutable enc, "id", "pkg", @mutable units[..], "", "");
+    require_true(empty.ok);
+    units[0u64].path_start = 1u64;
+    let bad_path: |source_key|::PackageKey = |source_key|::package_interface_source_key(@mutable enc, "id", "pkg", @mutable units[..], "", "");
+    require_true(!bad_path.ok);
+    units[0u64].path_start = 0u64;
+    units[0u64].source_start = 1u64;
+    units[0u64].source_len = 18446744073709551615u64;
+    let bad_source: |source_key|::PackageKey = |source_key|::package_interface_source_key(@mutable enc, "id", "pkg", @mutable units[..], "", "x");
+    require_true(!bad_source.ok);
+}
+
+// Rust driver::interface_summary_store, upstream_pkg, compiler identity pinned
+// to omega-v0.1. The payload came from Stage 07. Rust decoded the envelope
+// before these bytes were captured. Here both payloads are opaque.
+public machine test_rust_envelope()
+    satisfies InterfaceWireTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    mutable units: [|source_key|::UpstreamSourceSpan; 1] = [|source_key|::UpstreamSourceSpan { path_start: 0u64, path_len: 12u64, source_start: 0u64, source_len: 31u64 }];
+    let key: |source_key|::PackageKey = |source_key|::package_interface_source_key(
+        @mutable enc,
+        "omega-v0.1",
+        "upstream_pkg",
+        @mutable units[..],
+        "upstream.omg",
+        "public machine a() -> u64 { 1 }"
+    );
+    let expected_key: [u8; 32] = "\xa9[4\xc4J\x19q;w.\xcd\xef0\xc7;\xcf\xc8\x5czWn\xddo~\xff)\xdbz\x9cui?";
+    require_true(key.ok && |store|::bytes32_eq(key.digest, expected_key));
+    mutable expected: [u8; 1390];
+    rust_fixture(@mutable expected[..]);
+    let decoded: |store|::VerifiedEnvelopeSlice = |store|::decode_and_verify_store_envelope(@mutable enc, key.digest, true, @expected[..]);
+    require_true(decoded.status == |store|::STORE_OK);
+    require_true(decoded.section6_start == 160 && decoded.section6_len == 1006 && decoded.aligned_start == 1166 && decoded.aligned_len == 192);
+    mutable out: [u8; 1390];
+    let encoded: |store|::StoreEnvelopeEncodeResult = |store|::encode_store_envelope(
+        @mutable enc,
+        key.digest,
+        decoded.commitments,
+        @expected[160..1166],
+        @expected[1166..1358],
+        @mutable out[..]
+    );
+    require_true(encoded.status == |store|::STORE_OK && encoded.written_bytes == expected.length);
+    compare_bytes(@expected[..], @out[..], 0);
+}
+
+machine compare_bytes(
+    expected: @[u8],
+    actual: @[u8],
+    i: u64
+)
+    crashes? Trap
+    requires i <= expected.length && actual.length == expected.length
+    terminates by expected.length - i {
+    transition i < expected.length {
+        false -> {},
+        true -> {
+            require_true(expected[i] == actual[i]);
+            compare_bytes(expected, actual, i + 1)
+        }
+    }
+}
+
+machine rust_fixture(
+    out: @mutable [u8]
+)
+    crashes? Trap {
+    // OMGS6C01
+    require_true(|cb|::write_bytes(
+        out,
+        0u64,
+        "OMGS6C01\x01\x00\x00\x00\x8f\x00\x00\x00\xe9\x83\xd1\x9bH\xb5@\xa7\xa8<\x83\x19\xb0i\xe0p\x19\x82\xab\x12\xeaD\xa76"
+    ).ok);
+    require_true(|cb|::write_bytes(out, 40u64, "\xe9\x90D4e9\xe8=\x8f4z-\xc1^\xd4\xba\xdfFv\x00S\x8b\xb9\xbf\x0e^\x98\xbf\xf3wmI\xd9\xff\xac\xe47vX\xfd").ok);
+    require_true(|cb|::write_bytes(out, 80u64, "\xca\xa1\xcbE\x01\xfajz\x9c\xbd0\xf1^\xd5]\xd6t\xbc\xaet\x98\x93m)r3\x90\x9c\x98\x9c\xfcu\x1e\x82#?|\x87\xe52").ok);
+    require_true(|cb|::write_bytes(
+        out,
+        120u64,
+        "\x8a7#\xc3\xf8o\x05\xa5\x07\x22\x89+\xbd\xe2\x0aRQ\x91u\xe3\x10\xbd\x95\x84\xee\x03\x00\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x00"
+    ).ok);
+    // PSISUM
+    require_true(|cb|::write_bytes(
+        out,
+        160u64,
+        "PSISUM\x00\x00\x01\x00\x8f\x00\xe9\x83\xd1\x9bH\xb5@\xa7\xa8<\x83\x19\xb0i\xe0p\x19\x82\xab\x12\xeaD\xa76\xe9\x90D4"
+    ).ok);
+    require_true(|cb|::write_bytes(out, 200u64, "e9\xe8=\x8f4z-\xc1^\xd4\xba\xdfFv\x00S\x8b\xb9\xbf\x0e^\x98\xbf\xf3wmI\xd9\xff\xac\xe47vX\xfd\x1e\x82#?").ok);
+    require_true(|cb|::write_bytes(
+        out,
+        240u64,
+        "|\x87\xe52\x8a7#\xc3\xf8o\x05\xa5\x07\x22\x89+\xbd\xe2\x0aRQ\x91u\xe3\x10\xbd\x95\x84\x06\x00\x00\x00\x1a\x01\x00\x00pack"
+    ).ok);
+    require_true(|cb|::write_bytes(out, 280u64, "age:c58f15926dacfb11cbef039d6544b4a42cca").ok);
+    require_true(|cb|::write_bytes(out, 320u64, "61ebeeb249cc63f581c79e716f95::declaratio").ok);
+    require_true(|cb|::write_bytes(out, 360u64, "n(path(upstream.omg::a),named-callable(p").ok);
+    require_true(|cb|::write_bytes(out, 400u64, "ath(nominal\x5c(package-owner\x5c(32:c58f15926").ok);
+    require_true(|cb|::write_bytes(out, 440u64, "dacfb11cbef039d6544b4a42cca61ebeeb249cc6").ok);
+    require_true(|cb|::write_bytes(out, 480u64, "3f581c79e716f95\x5c)\x5c,path\x5c(upstream.omg::a").ok);
+    require_true(|cb|::write_bytes(out, 520u64, "\x5c)\x5c)),parameters(),result-dispatch()))q\x00").ok);
+    require_true(|cb|::write_bytes(out, 560u64, "\x00\x00nominal(package-owner(32:c58f15926dacf").ok);
+    require_true(|cb|::write_bytes(out, 600u64, "b11cbef039d6544b4a42cca61ebeeb249cc63f58").ok);
+    require_true(|cb|::write_bytes(out, 640u64, "1c79e716f95),path(upstream.omg::a))x\x00\x00\x00n").ok);
+    require_true(|cb|::write_bytes(out, 680u64, "ominal(package-owner(32:c58f15926dacfb11").ok);
+    require_true(|cb|::write_bytes(out, 720u64, "cbef039d6544b4a42cca61ebeeb249cc63f581c7").ok);
+    require_true(|cb|::write_bytes(out, 760u64, "9e716f95),path(upstream.omg::a::entry))\xad").ok);
+    require_true(|cb|::write_bytes(out, 800u64, "\x00\x00\x00named-callable(path(nominal\x5c(package-").ok);
+    require_true(|cb|::write_bytes(out, 840u64, "owner\x5c(32:c58f15926dacfb11cbef039d6544b4").ok);
+    require_true(|cb|::write_bytes(out, 880u64, "a42cca61ebeeb249cc63f581c79e716f95\x5c)\x5c,pa").ok);
+    require_true(|cb|::write_bytes(out, 920u64, "th\x5c(upstream.omg::a\x5c)\x5c)),parameters(),re").ok);
+    require_true(|cb|::write_bytes(out, 960u64, "sult-dispatch()))\x00\x00\x00named(name(compiler-").ok);
+    require_true(|cb|::write_bytes(
+        out,
+        1000u64,
+        "type\x5c(atom\x5c(u64\x5c)\x5c)))\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02\x02\x00\x00\x00\x0b\x00"
+    ).ok);
+    require_true(|cb|::write_bytes(
+        out,
+        1040u64,
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1d.\xff\xc6\xbdy'\xac\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    ).ok);
+    require_true(|cb|::write_bytes(
+        out,
+        1080u64,
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1d.\xff\xc6\xbdy'\xac\x00\x00"
+    ).ok);
+    require_true(|cb|::write_bytes(
+        out,
+        1120u64,
+        "\x00\x00\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x12\xee\x13\x09c\x81Y\xb2\xde\xdf\x84P\x9f8\x03\x0e\xf8\x03T\xe5\x90\xea\x9dr\xcb\x22"
+    ).ok);
+    require_true(|cb|::write_bytes(out, 1160u64, "\x1aA\x92\xd8!H").ok);
+    // PSIALN
+    require_true(|cb|::write_bytes(
+        out,
+        1166u64,
+        "PSIALN\x00\x00\x01\x00\x8f\x00\x01\x00\x00\x00\xe9\x83\xd1\x9bH\xb5@\xa7\xa8<\x83\x19\xb0i\xe0p\x19\x82\xab\x12\xeaD\xa76"
+    ).ok);
+    require_true(|cb|::write_bytes(out, 1206u64, "\xe9\x90D4e9\xe8=\xca\xa1\xcbE\x01\xfajz\x9c\xbd0\xf1^\xd5]\xd6t\xbc\xaet\x98\x93m)r3\x90\x9c\x98\x9c\xfcu").ok);
+    require_true(|cb|::write_bytes(
+        out,
+        1246u64,
+        "\x1e\x82#?|\x87\xe52\x8a7#\xc3\xf8o\x05\xa5\x07\x22\x89+\xbd\xe2\x0aRQ\x91u\xe3\x10\xbd\x95\x84@\x00\x00\x00\x00\x00\x00\x00"
+    ).ok);
+    require_true(|cb|::write_bytes(
+        out,
+        1286u64,
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    ).ok);
+    require_true(|cb|::write_bytes(
+        out,
+        1326u64,
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x1d.\xff\xc6\xbdy'\xac\x00\x00\x00\x00\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    ).ok);
+    // Envelope digest
+    require_true(|cb|::write_bytes(out, 1358u64, "\x08\xbb\xb0U\xbe\xee\x13\x90c\xa7|\xd5\xf5}\x85\xcd\xcfc\x06w\x12\x1a|\x9c\xb1#\xd6\xcc42I:").ok);
+}
