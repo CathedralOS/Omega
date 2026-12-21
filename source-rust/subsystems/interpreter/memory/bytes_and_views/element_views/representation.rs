@@ -54,12 +54,20 @@ impl RepresentationView {
         length: usize,
         layout: RepresentationElementLayout,
     ) -> Result<Self, TerminalInterpretError> {
+        if !is_single_unsigned_byte_layout(&layout) {
+            return Err(malformed());
+        }
         let storage = match binding {
             ByteSequenceBinding::MutableArray { array, offset, .. } => ByteStorage::Array {
                 storage: array.clone(),
                 offset: usize::try_from(*offset).map_err(|_| malformed())?,
             },
-            ByteSequenceBinding::Immutable(bytes) => ByteStorage::Immutable(bytes.clone()),
+            ByteSequenceBinding::Immutable(bytes) => {
+                if length > bytes.len() {
+                    return Err(malformed());
+                }
+                ByteStorage::Immutable(bytes.clone())
+            }
             ByteSequenceBinding::Representation(_)
             | ByteSequenceBinding::MutableField { .. }
             | ByteSequenceBinding::MutableOwner { .. } => {
@@ -68,9 +76,6 @@ impl RepresentationView {
                 ));
             }
         };
-        if layout.size != 1 {
-            return Err(malformed());
-        }
         Ok(Self {
             storage,
             start: 0,
@@ -91,12 +96,12 @@ impl RepresentationView {
         ),
         TerminalInterpretError,
     > {
+        if !is_single_unsigned_byte_layout(&self.layout) {
+            return Err(malformed());
+        }
         let [leaf] = self.layout.leaves.as_slice() else {
             return Err(malformed());
         };
-        if self.layout.size != 1 || leaf.offset != 0 || !leaf.path.is_empty() {
-            return Err(malformed());
-        }
         if element >= self.length {
             return Err(malformed());
         }
@@ -231,12 +236,15 @@ impl RepresentationView {
         expected: ScalarType,
         closed_expected: ClosedScalarType,
     ) -> Result<(usize, &'a RepresentationScalarLeaf), TerminalInterpretError> {
-        let leaf = self
+        let mut matching = self
             .layout
             .leaves
             .iter()
-            .find(|leaf| leaf.scalar_type == expected && leaf.path == path)
-            .ok_or(malformed())?;
+            .filter(|leaf| leaf.scalar_type == expected && leaf.path == path);
+        // Require a unique matching leaf so ambiguous layouts fail closed.
+        let (Some(leaf), None) = (matching.next(), matching.next()) else {
+            return Err(malformed());
+        };
         Ok((
             self.leaf_position(view, index, leaf, closed_expected)?,
             leaf,
@@ -324,15 +332,11 @@ impl TerminalExecution<'_> {
                     let ElementViewBacking::Representation(rep) = &view.backing else {
                         return Err(malformed());
                     };
-                    if let Some((allocation, offset, _)) =
+                    if let Some((allocation, offset, available_length)) =
                         rep.provider_byte_window(view.window.clone())?
                     {
-                        ByteStorage::Provider {
-                            allocation,
-                            offset,
-                            length: end,
-                        }
-                    } else if view.len() == 0 {
+                        checked_provider_window_storage(allocation, offset, available_length, end)?
+                    } else if view.len() == 0 && end == 0 {
                         ByteStorage::Empty
                     } else {
                         return Err(malformed());
@@ -381,6 +385,10 @@ impl TerminalExecution<'_> {
         path: &[StructuralPathSegment],
         expected: ScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        if !crate::storage::reference::access_covers(view.access(), StructuralAccess::SharedBorrow)
+        {
+            return Err(malformed());
+        }
         let ElementViewBacking::Representation(representation) = &view.backing else {
             return Err(malformed());
         };
@@ -615,6 +623,38 @@ impl TerminalExecution<'_> {
             }
         }
     }
+}
+
+fn is_single_unsigned_byte_layout(layout: &RepresentationElementLayout) -> bool {
+    let [leaf] = layout.leaves.as_slice() else {
+        return false;
+    };
+    layout.size == 1
+        && leaf.offset == 0
+        && leaf.path.is_empty()
+        && matches!(
+            leaf.scalar_type,
+            ScalarType::Integer(integer)
+                if integer.sign() == IntegerSign::Unsigned
+                    && integer.bits() == Some(8)
+                    && !integer.is_address()
+        )
+}
+
+fn checked_provider_window_storage(
+    allocation: arena::Handle<crate::storage_providers::ProviderStorageSlot>,
+    offset: usize,
+    available_length: usize,
+    requested_end: usize,
+) -> Result<ByteStorage, TerminalInterpretError> {
+    if requested_end > available_length || offset.checked_add(requested_end).is_none() {
+        return Err(malformed());
+    }
+    Ok(ByteStorage::Provider {
+        allocation,
+        offset,
+        length: requested_end,
+    })
 }
 
 fn provider_byte_slice_bounds(
@@ -936,5 +976,166 @@ mod closed_geometry_tests {
         assert!(provider_byte_slice_bounds(usize::MAX - 4, 8, 4, 4).is_err());
         assert!(provider_byte_slice_bounds(0, 4, 2, 4).is_err());
         assert!(provider_byte_slice_bounds(usize::MAX, 8, 1, 1).is_err());
+    }
+
+    #[test]
+    fn provider_window_storage_and_byte_bindings_reject_out_of_bounds_and_non_u8_layouts() {
+        let allocation = arena::Handle::from_arena_index(3);
+        assert!(matches!(
+            checked_provider_window_storage(allocation, 16, 8, 8),
+            Ok(ByteStorage::Provider {
+                offset: 16,
+                length: 8,
+                ..
+            })
+        ));
+        assert!(checked_provider_window_storage(allocation, 16, 8, 9).is_err());
+        assert!(checked_provider_window_storage(allocation, usize::MAX - 2, 8, 4).is_err());
+
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let i8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap());
+        let u8_layout = RepresentationElementLayout {
+            size: 1,
+            alignment: 1,
+            leaves: vec![RepresentationScalarLeaf {
+                path: Vec::new(),
+                offset: 0,
+                scalar_type: u8_scalar,
+            }],
+        };
+        let i8_layout = RepresentationElementLayout {
+            size: 1,
+            alignment: 1,
+            leaves: vec![RepresentationScalarLeaf {
+                path: Vec::new(),
+                offset: 0,
+                scalar_type: i8_scalar,
+            }],
+        };
+        let bytes = ByteSequenceView::new(
+            crate::storage::byte_sequences::storage::ByteSequenceStorage::from_values(
+                3,
+                [1_u8, 2, 3].into_iter().map(Ok),
+                None,
+            )
+            .unwrap(),
+        );
+        let binding = ByteSequenceBinding::Immutable(bytes);
+
+        let valid = RepresentationView::of_byte_binding(&binding, 3, u8_layout.clone()).unwrap();
+        assert_eq!(valid.byte_endpoint(2).unwrap().1, u8_scalar);
+        assert!(RepresentationView::of_byte_binding(&binding, 4, u8_layout).is_err());
+        assert!(RepresentationView::of_byte_binding(&binding, 3, i8_layout.clone()).is_err());
+
+        let invalid_signed_view = RepresentationView {
+            storage: ByteStorage::Immutable(ByteSequenceView::new(
+                crate::storage::byte_sequences::storage::ByteSequenceStorage::from_values(
+                    2,
+                    [1_u8, 2].into_iter().map(Ok),
+                    None,
+                )
+                .unwrap(),
+            )),
+            start: 0,
+            length: 2,
+            layout: i8_layout,
+        };
+        assert!(invalid_signed_view.byte_endpoint(0).is_err());
+    }
+
+    #[test]
+    fn scalar_position_rejects_ambiguous_duplicate_leaves_and_read_rejects_write_only_view() {
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let closed_u8 = ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+        );
+        let duplicate_layout = RepresentationElementLayout {
+            size: 2,
+            alignment: 1,
+            leaves: vec![
+                RepresentationScalarLeaf {
+                    path: Vec::new(),
+                    offset: 0,
+                    scalar_type: u8_scalar,
+                },
+                RepresentationScalarLeaf {
+                    path: Vec::new(),
+                    offset: 1,
+                    scalar_type: u8_scalar,
+                },
+            ],
+        };
+        let rep = RepresentationView {
+            storage: ByteStorage::Immutable(ByteSequenceView::new(
+                crate::storage::byte_sequences::storage::ByteSequenceStorage::from_values(
+                    2,
+                    [7_u8, 8].into_iter().map(Ok),
+                    None,
+                )
+                .unwrap(),
+            )),
+            start: 0,
+            length: 1,
+            layout: duplicate_layout,
+        };
+        let descriptor = crate::boundary::values::TerminalStructuralValue::minted(
+            1,
+            StructuralTypeId::new(1).unwrap(),
+            Vec::new(),
+        );
+        let shared = ElementView::representation(
+            rep,
+            descriptor.clone(),
+            StructuralAccess::SharedBorrow,
+            semantic_vocabulary::PlaceId::new(1).unwrap(),
+        );
+        let ElementViewBacking::Representation(rep_ref) = &shared.backing else {
+            unreachable!();
+        };
+        assert!(
+            rep_ref
+                .scalar_position(&shared, 0, &[], u8_scalar, closed_u8)
+                .is_err()
+        );
+
+        let write_only = ElementView::representation(
+            RepresentationView {
+                storage: ByteStorage::Immutable(ByteSequenceView::new(
+                    crate::storage::byte_sequences::storage::ByteSequenceStorage::from_values(
+                        1,
+                        [9_u8].into_iter().map(Ok),
+                        None,
+                    )
+                    .unwrap(),
+                )),
+                start: 0,
+                length: 1,
+                layout: RepresentationElementLayout {
+                    size: 1,
+                    alignment: 1,
+                    leaves: vec![RepresentationScalarLeaf {
+                        path: Vec::new(),
+                        offset: 0,
+                        scalar_type: u8_scalar,
+                    }],
+                },
+            },
+            descriptor,
+            StructuralAccess::WriteOnlyBorrow,
+            semantic_vocabulary::PlaceId::new(1).unwrap(),
+        );
+        let execution = TerminalExecution::start_with_program(
+            crate::engine::calls::frames::tests::empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            execution
+                .read_representation_element(&write_only, 0, &[], u8_scalar)
+                .is_err()
+        );
     }
 }
