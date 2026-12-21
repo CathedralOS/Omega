@@ -1,6 +1,7 @@
 // Positive and negative twin tests for `driver/core_store/interface_summary_store.omg`.
 
 use interface_summary_store.omg as store;
+use source_key.omg;
 use {symbol_table}/imported_interfaces.omg as imp;
 use {wire}/hashes/digest_encoder.omg as de;
 
@@ -67,7 +68,6 @@ machine sample_commitments(
 ) -> |store|::EnvelopeCommitments {
     |store|::EnvelopeCommitments {
         vocabulary_marker: 1u16,
-        package_id: 77u64,
         program_fingerprint: make_digest(11u8),
         section6_abi_hash: make_digest(22u8),
         aligned_abi_hash: make_digest(33u8),
@@ -103,8 +103,17 @@ public machine test_positive_envelope_roundtrip_and_source_change_invalidation(
     let pkg_name: [u8; 12] = "upstream_pkg";
     let paths: [u8; 12] = "upstream.omg";
     let src_v1: [u8; 20] = "public machine a(){}";
-    let units: [|store|::UpstreamSourceSpan; 1] = [|store|::UpstreamSourceSpan { path_start: 0u64, path_len: 12u64, source_start: 0u64, source_len: 20u64 }];
-    let key_v1: [u8; 32] = |store|::package_interface_source_key(@mutable bufs.digest_enc, @compiler_id[..], @pkg_name[..], @units[..], @paths[..], @src_v1[..]);
+    mutable units: [|source_key|::UpstreamSourceSpan; 1] = [|source_key|::UpstreamSourceSpan { path_start: 0u64, path_len: 12u64, source_start: 0u64, source_len: 20u64 }];
+    let result_v1: |source_key|::PackageKey = |source_key|::package_interface_source_key(
+        @mutable bufs.digest_enc,
+        @compiler_id[..],
+        @pkg_name[..],
+        @mutable units[..],
+        @paths[..],
+        @src_v1[..]
+    );
+    require_true(result_v1.ok);
+    let key_v1: [u8; 32] = result_v1.digest;
 
     let s6_payload: [u8; 16] = [
         80u8,
@@ -160,12 +169,21 @@ public machine test_positive_envelope_roundtrip_and_source_change_invalidation(
         @bufs.envelope_buf[0u64..enc.written_bytes]
     );
     require_true(verified.status == |store|::STORE_OK);
-    require_true(verified.commitments.package_id == 77u64);
+    require_true(verified.section6_start == 160u64 && verified.aligned_start == 176u64);
     require_true(verified.section6_len == 16u64 && verified.aligned_len == 16u64);
 
     // Source text change must produce a different key and fail closed on old envelope.
     let src_v2: [u8; 20] = "public machine b(){}";
-    let key_v2: [u8; 32] = |store|::package_interface_source_key(@mutable bufs.digest_enc, @compiler_id[..], @pkg_name[..], @units[..], @paths[..], @src_v2[..]);
+    let result_v2: |source_key|::PackageKey = |source_key|::package_interface_source_key(
+        @mutable bufs.digest_enc,
+        @compiler_id[..],
+        @pkg_name[..],
+        @mutable units[..],
+        @paths[..],
+        @src_v2[..]
+    );
+    require_true(result_v2.ok);
+    let key_v2: [u8; 32] = result_v2.digest;
     require_true(!|store|::bytes32_eq(key_v1, key_v2));
     let stale: |store|::VerifiedEnvelopeSlice = |store|::decode_and_verify_store_envelope(
         @mutable bufs.digest_enc,

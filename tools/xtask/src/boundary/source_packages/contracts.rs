@@ -79,6 +79,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     }
 
     match (consumer, input) {
+        ("source-to-psi/driver/core_store", "build/inputs/source/core-artifact-store") => {
+            reads_from("/interface_summary_store.omg", "core_artifact_store.omg")
+                || reads_from("/source_key.omg", "core_artifact_store.omg")
+        }
         ("source-to-psi/representations/evaluation-receipts", "build/build-time") => {
             reads(&["receipts.omg"])
         }
@@ -316,6 +320,34 @@ mod tests {
             &provider,
             "accounting.omg",
             Some("scalars.omg")
+        ));
+    }
+
+    #[test]
+    fn interface_store_uses_artifact_framing_without_declaration_queries() {
+        let owner = format!("{COMPILER}source-to-psi/driver/core_store");
+        let provider = format!("{COMPILER}build/inputs/source/core-artifact-store");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        for module in ["source_key.omg", "interface_summary_store.omg"] {
+            let file = format!("{owner}/{module}");
+            assert!(permits(
+                &owner,
+                &provider,
+                &file,
+                Some("core_artifact_store.omg")
+            ));
+            assert!(!permits(
+                &owner,
+                &provider,
+                &file,
+                Some("declaration_queries.omg")
+            ));
+        }
+        assert!(!permits(
+            &owner,
+            &provider,
+            &format!("{owner}/other.omg"),
+            Some("core_artifact_store.omg")
         ));
     }
 
