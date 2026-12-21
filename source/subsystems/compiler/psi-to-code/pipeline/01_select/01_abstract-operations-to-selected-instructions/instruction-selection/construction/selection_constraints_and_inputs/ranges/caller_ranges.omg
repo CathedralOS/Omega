@@ -1,3 +1,4 @@
+use constraints/constraints_model.omg as sci;
 // 1:1 Omega port of `selection/construction/caller_ranges.rs` (`#17634`).
 //
 // A closed private direct-call entry can reuse a joined word bound proven
@@ -80,11 +81,6 @@ public data LegalizedScalarArgRow [copy] {
     location_byte_size: u64;
     shape_byte_size: u64;
     register_id: u64;
-}
-
-public data RegViewMapRow [copy] {
-    register_id: u64;
-    fixed_view: u64;
 }
 
 public data SelectedOperandRow [copy] {
@@ -465,24 +461,6 @@ machine args_match_reached_scalars(
     }
 }
 
-machine lookup_fixed_view(
-    env: @[RegViewMapRow],
-    register_id: u64,
-    idx: u64
-) -> OptIndex
-    requires idx <= env.length
-    terminates by env.length - idx
-    reaches none {
-    match idx >= env.length {
-        true -> OptIndex { found: false, idx: 0u64 },
-        false ->
-            match env[idx].register_id == register_id {
-                true -> OptIndex { found: true, idx: env[idx].fixed_view },
-                false -> lookup_fixed_view(env, register_id, idx + 1u64)
-            }
-    }
-}
-
 machine access_reads(
     access: u8
 ) -> bool8
@@ -579,7 +557,7 @@ machine evaluate_direct_call_for_formal(
     reached: @[ReachedInvocationRow],
     reached_scalars: @[u64],
     operands: @[SelectedOperandRow],
-    reg_env: @[RegViewMapRow],
+    reg_env: @[|sci|::RegViewBinding],
     vregs: @[VirtualRegisterRow],
     orig_ranges: @[RegisterRangeEntry]
 ) -> JoinSiteInput
@@ -626,10 +604,10 @@ machine evaluate_direct_call_for_formal(
                                                 true -> no_input,
                                                 false -> {
                                                     let arg: LegalizedScalarArgRow = call_args[contract.args_start + slot];
-                                                    let view_hit: OptIndex = lookup_fixed_view(reg_env, arg.register_id, 0u64);
+                                                    let view: u64 = |sci|::fixed_register_view(reg_env, arg.register_id);
                                                     let placement_ok: bool8 = arg.is_scalar && arg.location_count == 1u64 && arg.is_register_location
-                                                        && arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size && view_hit.found
-                                                        && view_hit.idx == formal.entry_fixed_view;
+                                                        && arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size && view != |sci|::NO_VIEW
+                                                        && view == formal.entry_fixed_view;
                                                     match placement_ok && call_inst.operands_start <= operands.length && call_inst.operands_len <= operands.length - call_inst.operands_start {
                                                         false -> no_input,
                                                         true -> {
@@ -811,7 +789,7 @@ machine collect_sites_for_formal(
     reached: @[ReachedInvocationRow],
     reached_scalars: @[u64],
     operands: @[SelectedOperandRow],
-    reg_env: @[RegViewMapRow],
+    reg_env: @[|sci|::RegViewBinding],
     vregs: @[VirtualRegisterRow],
     orig_ranges: @[RegisterRangeEntry],
     site_scratch: @mutable [JoinSiteInput],
@@ -897,7 +875,7 @@ machine plan_refinements_loop(
     reached: @[ReachedInvocationRow],
     reached_scalars: @[u64],
     operands: @[SelectedOperandRow],
-    reg_env: @[RegViewMapRow],
+    reg_env: @[|sci|::RegViewBinding],
     vregs: @[VirtualRegisterRow],
     site_scratch: @mutable [JoinSiteInput],
     updates_scratch: @mutable [RangeUpdate],
@@ -1097,7 +1075,7 @@ public machine refine_private_caller_ranges(
     reached: @[ReachedInvocationRow],
     reached_scalars: @[u64],
     operands: @[SelectedOperandRow],
-    reg_env: @[RegViewMapRow],
+    reg_env: @[|sci|::RegViewBinding],
     vregs: @[VirtualRegisterRow],
     site_scratch: @mutable [JoinSiteInput],
     updates_scratch: @mutable [RangeUpdate]

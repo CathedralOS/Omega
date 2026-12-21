@@ -315,7 +315,6 @@ public data SgLookupReg [copy] {
 }
 
 public data SgEntryParamSpec [copy] {
-    param_index: u64;
     value_id: u64;
     def_site: u64;
     scalar_type: u64;
@@ -2065,31 +2064,114 @@ public machine block_containing_operation(
     find_block_for_op_loop(ops, 0u64, op_id)
 }
 
-machine lookup_reg_view_loop(
+// Bind live register inputs before emitting any copies. The register span
+// itself records source ordinals and target views for the transfer pass.
+machine bind_inputs(
+    st: @mutable SgBuilderState,
+    params: @[SgEntryParamSpec],
+    syscall: bool8,
     views: @[|sci|::RegViewBinding],
-    idx: u64,
-    register_id: u64
-) -> u64
-    requires idx <= views.length
-    terminates by views.length - idx {
-    match idx >= views.length {
-        true -> |sci|::NO_VIEW,
-        false ->
-            match views[idx].register_id == register_id {
-                true -> views[idx].fixed_view,
-                false -> lookup_reg_view_loop(views, idx + 1u64, register_id)
+    regs: @mutable [SgReg],
+    i: u64
+)
+    requires i <= params.length
+    terminates by params.length - i {
+    transition i < params.length && st.ok {
+        false -> {},
+        true -> {
+            let p: SgEntryParamSpec = params[i];
+            let floating: bool8 = p.scalar_type == SCALAR_TYPE_F32 || p.scalar_type == SCALAR_TYPE_F64;
+            match {
+                syscall && (!p.shape_matches || (p.scalar_type != SCALAR_TYPE_U64 && p.scalar_type != SCALAR_TYPE_I64)) -> fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE),
+                !p.is_required || (syscall && i == 2) || (!syscall && (p.is_wide || p.is_stack)) -> {},
+                !syscall && (!p.is_single_reg_zero || !p.shape_matches) -> fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE),
+                st.reg_len >= regs.length -> fail_sg(st, SG_ERR_CAPACITY),
+                _ -> {
+                    let register: u64 = match {
+                        !syscall -> p.register_id,
+                        i == 0 -> |sci|::REG_X86_RCX,
+                        _ -> |sci|::REG_X86_R11
+                    };
+                    let view: u64 = |sci|::fixed_register_view(views, register);
+                    match view == |sci|::NO_VIEW {
+                        true -> fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE),
+                        false -> {
+                            let id: u64 = st.reg_len;
+                            regs[id] = SgReg {
+                                id: id,
+                                scalar_type: p.scalar_type,
+                                class_id: match floating {
+                                    true -> st.cfg.float64_class,
+                                    false -> st.cfg.gpr_class
+                                },
+                                origin_kind: SgRegOriginKind::EntryParameter,
+                                source_value: p.value_id,
+                                param_index: i,
+                                has_def_site: true,
+                                def_site: p.def_site,
+                                entry_fixed_view: view,
+                                ..
+                            };
+                            st.reg_len = id + 1;
+                        }
+                    }
+                }
+            };
+            bind_inputs(st, params, syscall, views, regs, i + 1)
+        }
+    }
+}
+
+data InputTransfer [copy] {
+    kind: SgInstKind;
+    key: u64;
+    class_id: u64;
+}
+
+machine input_transfer(
+    st: @SgBuilderState,
+    p: SgEntryParamSpec,
+    syscall: bool8
+) -> InputTransfer {
+    let floating: bool8 = p.scalar_type == SCALAR_TYPE_F32 || p.scalar_type == SCALAR_TYPE_F64;
+    transition {
+        floating && p.is_entry_vec_only ->
+            InputTransfer {
+                kind: SgInstKind::Float64ToVec128,
+                key: st.cfg.keys.float64_to_vec128,
+                class_id: st.cfg.vec128_class
+            },
+        floating && p.is_plan_float64 && st.cfg.keys.has_copy_float64 ->
+            InputTransfer {
+                kind: SgInstKind::CopyFloat64,
+                key: st.cfg.keys.copy_float64,
+                class_id: st.cfg.float64_class
+            },
+        floating -> InputTransfer {
+                kind: SgInstKind::IncomingFloatTransfer,
+                key: st.cfg.keys.incoming_float,
+                class_id: st.cfg.gpr_class
+            },
+        !syscall && st.cfg.normalize_entry_integers && p.needs_carrier_norm ->
+            InputTransfer {
+                kind: SgInstKind::IntegerCarrierTransfer,
+                key: st.cfg.keys.integer_carrier,
+                class_id: st.cfg.gpr_class
+            },
+        _ -> InputTransfer {
+                kind: SgInstKind::CopyI64,
+                key: st.cfg.keys.copy_i64,
+                class_id: st.cfg.gpr_class
             }
     }
 }
 
-machine select_normal_entry_params_loop(
+machine transfer_inputs(
     st: @mutable SgBuilderState,
-    machine_id: u64,
     params: @[SgEntryParamSpec],
-    idx: u64,
-    fixed_inputs: @[|sci|::FixedInputConstraint],
-    fixed_len: u64,
-    views: @[|sci|::RegViewBinding],
+    syscall: bool8,
+    input: u64,
+    limit: u64,
     regs: @mutable [SgReg],
     insts: @mutable [SgInst],
     catalog: @[SgConstraintRow],
@@ -2100,228 +2182,75 @@ machine select_normal_entry_params_loop(
     f64_defs: @mutable [SgScalarDef],
     live_floats: @mutable [SgLiveFloatEntry]
 )
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length || !st.ok {
-        true -> {},
-        false -> {
-            let p: SgEntryParamSpec = params[idx];
-            match p.is_wide || p.is_stack || !p.is_required {
-                true -> {},
-                false ->
-                    match !p.is_single_reg_zero || !p.shape_matches {
+    requires input <= limit && limit <= regs.length
+    terminates by limit - input {
+    transition {
+        input == limit || !st.ok -> {},
+        regs[input].param_index >= params.length -> fail_sg(st, SG_ERR_CUSTODY),
+        _ -> {
+            let p: SgEntryParamSpec = params[regs[input].param_index];
+            let transfer: InputTransfer = input_transfer(st, p, syscall);
+            let out: u64 = alloc_result_register(st, regs, p.value_id, p.def_site, p.scalar_type);
+            match st.ok && out < regs.length {
+                false -> {},
+                true -> {
+                    regs[out].class_id = transfer.class_id;
+                    let ops: [u64; 2] = [input, out];
+                    let emitted: bool8 = builder_emit(
+                        st,
+                        regs,
+                        insts,
+                        catalog,
+                        calls,
+                        call_len,
+                        foreigns,
+                        transfer.kind,
+                        transfer.key,
+                        @ops[..],
+                        0,
+                        0,
+                        value_provenance(p.value_id)
+                    );
+                    match emitted {
+                        false -> {},
                         true -> {
-                            fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                        },
-                        false -> {
-                            let fx: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(
-                                fixed_inputs,
-                                fixed_len,
-                                machine_id,
-                                p.value_id,
-                                p.param_index,
-                                p.register_id
-                            );
-                            let env_v: u64 = lookup_reg_view_loop(views, 0u64, p.register_id);
-                            match !fx.found || env_v != fx.fixed_view || st.reg_len >= regs.length {
-                                true -> {
-                                    fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                                },
-                                false -> {
-                                    let is_float: bool8 = p.scalar_type == SCALAR_TYPE_F32 || p.scalar_type == SCALAR_TYPE_F64;
-                                    let p_class: u64 = match is_float {
-                                        true -> st.cfg.float64_class,
-                                        false -> st.cfg.gpr_class
-                                    };
-                                    let inp_id: u64 = st.reg_len;
-                                    regs[inp_id] = SgReg {
-                                        id: inp_id,
-                                        scalar_type: p.scalar_type,
-                                        class_id: p_class,
-                                        origin_kind: SgRegOriginKind::EntryParameter,
-                                        origin_inst: 0u64,
-                                        origin_operand: 0u64,
-                                        source_value: p.value_id,
-                                        param_index: p.param_index,
-                                        block_id: 0u64,
-                                        has_def_site: true,
-                                        def_site: p.def_site,
-                                        entry_fixed_view: fx.fixed_view
-                                    };
-                                    st.reg_len = inp_id + 1u64;
-
-                                    // Dispatch to Vec128 bridge, CopyFloat64, IncomingFloatTransfer, IntegerCarrierTransfer, or CopyI64.
-                                    match is_float && p.is_entry_vec_only {
+                            let recorded: bool8 = match transfer.kind {
+                                SgInstKind::Float64ToVec128 -> {
+                                    let i: u64 = st.live_float_len;
+                                    match i < live_floats.length {
+                                        false -> false,
                                         true -> {
-                                            let vo: u64 = alloc_result_register(st, regs, p.value_id, p.def_site, p.scalar_type);
-                                            match vo < regs.length {
-                                                true -> {
-                                                    regs[vo].class_id = st.cfg.vec128_class;
-                                                },
-                                                false -> {}
+                                            live_floats[i] = SgLiveFloatEntry {
+                                                value_id: p.value_id,
+                                                reg_id: out,
+                                                def_site: p.def_site,
+                                                scalar_type: p.scalar_type
                                             };
-                                            let ops: [u64; 2] = [inp_id, vo];
-                                            let k_f2v: u64 = st.cfg.keys.float64_to_vec128;
-                                            _ = builder_emit(
-                                                st,
-                                                regs,
-                                                insts,
-                                                catalog,
-                                                calls,
-                                                call_len,
-                                                foreigns,
-                                                SgInstKind::Float64ToVec128,
-                                                k_f2v,
-                                                @ops[..],
-                                                0u64,
-                                                0u64,
-                                                value_provenance(p.value_id)
-                                            );
-                                            match st.live_float_len < live_floats.length {
-                                                true -> {
-                                                    let l_idx: u64 = st.live_float_len;
-                                                    live_floats[l_idx] = SgLiveFloatEntry {
-                                                        value_id: p.value_id,
-                                                        reg_id: vo,
-                                                        def_site: p.def_site,
-                                                        scalar_type: p.scalar_type
-                                                    };
-                                                    st.live_float_len = l_idx + 1u64;
-                                                },
-                                                false -> {
-                                                    fail_sg(st, SG_ERR_CAPACITY);
-                                                }
-                                            }
-                                        },
-                                        false ->
-                                            match is_float && p.is_plan_float64 && st.cfg.keys.has_copy_float64 {
-                                                true -> {
-                                                    let fo: u64 = alloc_result_register(st, regs, p.value_id, p.def_site, p.scalar_type);
-                                                    match fo < regs.length {
-                                                        true -> {
-                                                            regs[fo].class_id = st.cfg.float64_class;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    let ops: [u64; 2] = [inp_id, fo];
-                                                    let k_cf64: u64 = st.cfg.keys.copy_float64;
-                                                    _ = builder_emit(
-                                                        st,
-                                                        regs,
-                                                        insts,
-                                                        catalog,
-                                                        calls,
-                                                        call_len,
-                                                        foreigns,
-                                                        SgInstKind::CopyFloat64,
-                                                        k_cf64,
-                                                        @ops[..],
-                                                        0u64,
-                                                        0u64,
-                                                        value_provenance(p.value_id)
-                                                    );
-                                                    _ = push_scalar_def(f64_defs, p.value_id, fo, p.def_site, p.scalar_type);
-                                                },
-                                                false ->
-                                                    match is_float {
-                                                        true -> {
-                                                            let go: u64 = alloc_result_register(st, regs, p.value_id, p.def_site, p.scalar_type);
-                                                            let ops: [u64; 2] = [inp_id, go];
-                                                            let k_ifloat: u64 = st.cfg.keys.incoming_float;
-                                                            _ = builder_emit(
-                                                                st,
-                                                                regs,
-                                                                insts,
-                                                                catalog,
-                                                                calls,
-                                                                call_len,
-                                                                foreigns,
-                                                                SgInstKind::IncomingFloatTransfer,
-                                                                k_ifloat,
-                                                                @ops[..],
-                                                                0u64,
-                                                                0u64,
-                                                                value_provenance(p.value_id)
-                                                            );
-                                                            _ = push_scalar_def(gpr_defs, p.value_id, go, p.def_site, p.scalar_type);
-                                                        },
-                                                        false ->
-                                                            match st.cfg.normalize_entry_integers && p.needs_carrier_norm {
-                                                                true -> {
-                                                                    let no: u64 = alloc_result_register(st, regs, p.value_id, p.def_site, p.scalar_type);
-                                                                    let ops: [u64; 2] = [inp_id, no];
-                                                                    let k_icarrier: u64 = st.cfg.keys.integer_carrier;
-                                                                    _ = builder_emit(
-                                                                        st,
-                                                                        regs,
-                                                                        insts,
-                                                                        catalog,
-                                                                        calls,
-                                                                        call_len,
-                                                                        foreigns,
-                                                                        SgInstKind::IntegerCarrierTransfer,
-                                                                        k_icarrier,
-                                                                        @ops[..],
-                                                                        0u64,
-                                                                        0u64,
-                                                                        value_provenance(p.value_id)
-                                                                    );
-                                                                    _ = push_scalar_def(gpr_defs, p.value_id, no, p.def_site, p.scalar_type);
-                                                                },
-                                                                false -> {
-                                                                    let co: u64 = builder_copy(
-                                                                        st,
-                                                                        regs,
-                                                                        insts,
-                                                                        catalog,
-                                                                        calls,
-                                                                        call_len,
-                                                                        foreigns,
-                                                                        inp_id,
-                                                                        p.value_id,
-                                                                        p.def_site,
-                                                                        p.scalar_type
-                                                                    );
-                                                                    _ = push_scalar_def(gpr_defs, p.value_id, co, p.def_site, p.scalar_type);
-                                                                }
-                                                            }
-                                                    }
-                                            }
+                                            st.live_float_len = i + 1;
+                                            true
+                                        }
                                     }
-                                }
-                            }
+                                },
+                                SgInstKind::CopyFloat64 -> push_scalar_def(f64_defs, p.value_id, out, p.def_site, p.scalar_type),
+                                _ -> push_scalar_def(gpr_defs, p.value_id, out, p.def_site, p.scalar_type)
+                            };
+                            match !recorded {
+                                true -> fail_sg(st, SG_ERR_CAPACITY),
+                                false -> {}
+                            };
                         }
-                    }
+                    };
+                }
             };
-            select_normal_entry_params_loop(
-                st,
-                machine_id,
-                params,
-                idx + 1u64,
-                fixed_inputs,
-                fixed_len,
-                views,
-                regs,
-                insts,
-                catalog,
-                calls,
-                call_len,
-                foreigns,
-                gpr_defs,
-                f64_defs,
-                live_floats
-            )
+            transfer_inputs(st, params, syscall, input + 1, limit, regs, insts, catalog, calls, call_len, foreigns, gpr_defs, f64_defs, live_floats)
         }
     }
 }
 
 public machine select_entry_parameters(
     st: @mutable SgBuilderState,
-    machine_id: u64,
     hw_entry: u64,
     params: @[SgEntryParamSpec],
-    fixed_inputs: @[|sci|::FixedInputConstraint],
-    fixed_len: u64,
     views: @[|sci|::RegViewBinding],
     regs: @mutable [SgReg],
     insts: @mutable [SgInst],
@@ -2333,191 +2262,55 @@ public machine select_entry_parameters(
     f64_defs: @mutable [SgScalarDef],
     live_floats: @mutable [SgLiveFloatEntry]
 ) -> bool8 {
-    match hw_entry != HW_KIND_NONE {
-        true ->
-            match st.cfg.target.architecture != |tp|::ARCH_X86_64 {
-                true -> {
-                    fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                    false
-                },
-                false ->
-                    match hw_entry == HW_KIND_IDT_NO_ERR || hw_entry == HW_KIND_IDT_ERR {
-                        true ->
-                            match params.length != 0u64 {
-                                true -> {
-                                    fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                                    false
-                                },
-                                false -> st.ok
-                            },
-                        false ->
-                            // Syscall hardware entry: 0 or 3 parameters (rcx, r11, rsp=ActivationBase).
-                            match params.length == 0u64 {
-                                true -> st.ok,
-                                false ->
-                                    match params.length != 3u64 {
-                                        true -> {
-                                            fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                                            false
-                                        },
-                                        false -> {
-                                            let p0: SgEntryParamSpec = params[0u64];
-                                            let p1: SgEntryParamSpec = params[1u64];
-                                            let p2: SgEntryParamSpec = params[2u64];
-                                            match !p0.shape_matches || !p1.shape_matches || !p2.shape_matches {
-                                                true -> {
-                                                    fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                                                    false
-                                                },
-                                                false -> {
-                                                    match p0.is_required {
-                                                        true -> {
-                                                            let f0: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(
-                                                                fixed_inputs,
-                                                                fixed_len,
-                                                                machine_id,
-                                                                p0.value_id,
-                                                                0u64,
-                                                                |sci|::REG_X86_RCX
-                                                            );
-                                                            let v0: u64 = lookup_reg_view_loop(views, 0u64, |sci|::REG_X86_RCX);
-                                                            match !f0.found || v0 != f0.fixed_view || st.reg_len >= regs.length {
-                                                                true -> {
-                                                                    fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                                                                },
-                                                                false -> {
-                                                                    let id0: u64 = st.reg_len;
-                                                                    regs[id0] = SgReg {
-                                                                        id: id0,
-                                                                        scalar_type: p0.scalar_type,
-                                                                        class_id: st.cfg.gpr_class,
-                                                                        origin_kind: SgRegOriginKind::EntryParameter,
-                                                                        origin_inst: 0u64,
-                                                                        origin_operand: 0u64,
-                                                                        source_value: p0.value_id,
-                                                                        param_index: 0u64,
-                                                                        block_id: 0u64,
-                                                                        has_def_site: true,
-                                                                        def_site: p0.def_site,
-                                                                        entry_fixed_view: f0.fixed_view
-                                                                    };
-                                                                    st.reg_len = id0 + 1u64;
-                                                                    let o0: u64 = builder_copy(
-                                                                        st,
-                                                                        regs,
-                                                                        insts,
-                                                                        catalog,
-                                                                        calls,
-                                                                        call_len,
-                                                                        foreigns,
-                                                                        id0,
-                                                                        p0.value_id,
-                                                                        p0.def_site,
-                                                                        p0.scalar_type
-                                                                    );
-                                                                    _ = push_scalar_def(gpr_defs, p0.value_id, o0, p0.def_site, p0.scalar_type);
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    match st.ok && p1.is_required {
-                                                        true -> {
-                                                            let f1: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(
-                                                                fixed_inputs,
-                                                                fixed_len,
-                                                                machine_id,
-                                                                p1.value_id,
-                                                                1u64,
-                                                                |sci|::REG_X86_R11
-                                                            );
-                                                            let v1: u64 = lookup_reg_view_loop(views, 0u64, |sci|::REG_X86_R11);
-                                                            match f1.found && v1 == f1.fixed_view && st.reg_len < regs.length {
-                                                                false -> {
-                                                                    fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
-                                                                },
-                                                                true -> {
-                                                                    let id1: u64 = st.reg_len;
-                                                                    regs[id1] = SgReg {
-                                                                        id: id1,
-                                                                        scalar_type: p1.scalar_type,
-                                                                        class_id: st.cfg.gpr_class,
-                                                                        origin_kind: SgRegOriginKind::EntryParameter,
-                                                                        origin_inst: 0u64,
-                                                                        origin_operand: 0u64,
-                                                                        source_value: p1.value_id,
-                                                                        param_index: 1u64,
-                                                                        block_id: 0u64,
-                                                                        has_def_site: true,
-                                                                        def_site: p1.def_site,
-                                                                        entry_fixed_view: f1.fixed_view
-                                                                    };
-                                                                    st.reg_len = id1 + 1u64;
-                                                                    let o1: u64 = builder_copy(
-                                                                        st,
-                                                                        regs,
-                                                                        insts,
-                                                                        catalog,
-                                                                        calls,
-                                                                        call_len,
-                                                                        foreigns,
-                                                                        id1,
-                                                                        p1.value_id,
-                                                                        p1.def_site,
-                                                                        p1.scalar_type
-                                                                    );
-                                                                    _ = push_scalar_def(gpr_defs, p1.value_id, o1, p1.def_site, p1.scalar_type);
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    match st.ok && p2.is_required {
-                                                        true -> {
-                                                            let o2: u64 = alloc_result_register(st, regs, p2.value_id, p2.def_site, p2.scalar_type);
-                                                            _ = builder_emit_frame_address(
-                                                                st,
-                                                                regs,
-                                                                insts,
-                                                                catalog,
-                                                                calls,
-                                                                call_len,
-                                                                foreigns,
-                                                                |ii|::FrameStorageSlotId { kind: |ii|::FRAME_SLOT_ACTIVATION_BASE, .. },
-                                                                o2,
-                                                                value_provenance(p2.value_id)
-                                                            );
-                                                            _ = push_scalar_def(gpr_defs, p2.value_id, o2, p2.def_site, p2.scalar_type);
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    st.ok
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-            },
+    let syscall: bool8 = hw_entry == HW_KIND_SYSCALL;
+    let valid: bool8 = match {
+        hw_entry == HW_KIND_NONE -> true,
+        st.cfg.target.architecture != |tp|::ARCH_X86_64 -> false,
+        hw_entry == HW_KIND_IDT_NO_ERR || hw_entry == HW_KIND_IDT_ERR -> params.length == 0,
+        syscall -> params.length == 0 || params.length == 3,
+        _ -> false
+    };
+    transition valid {
         false -> {
-            select_normal_entry_params_loop(
-                st,
-                machine_id,
-                params,
-                0u64,
-                fixed_inputs,
-                fixed_len,
-                views,
-                regs,
-                insts,
-                catalog,
-                calls,
-                call_len,
-                foreigns,
-                gpr_defs,
-                f64_defs,
-                live_floats
-            );
+            fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
+            false
+        },
+        true -> {
+            let first: u64 = st.reg_len;
+            bind_inputs(st, params, syscall, views, regs, 0);
+            let limit: u64 = st.reg_len;
+            match {
+                first > limit || limit > regs.length -> fail_sg(st, SG_ERR_CAPACITY),
+                _ -> transfer_inputs(st, params, syscall, first, limit, regs, insts, catalog, calls, call_len, foreigns, gpr_defs, f64_defs, live_floats)
+            };
+            match st.ok && syscall && params.length == 3 {
+                true -> {
+                    let p: SgEntryParamSpec = params[2];
+                    match p.is_required {
+                        true -> {
+                            let out: u64 = alloc_result_register(st, regs, p.value_id, p.def_site, p.scalar_type);
+                            _ = builder_emit_frame_address(
+                                st,
+                                regs,
+                                insts,
+                                catalog,
+                                calls,
+                                call_len,
+                                foreigns,
+                                |ii|::FrameStorageSlotId { kind: |ii|::FRAME_SLOT_ACTIVATION_BASE, .. },
+                                out,
+                                value_provenance(p.value_id)
+                            );
+                            match st.ok && !push_scalar_def(gpr_defs, p.value_id, out, p.def_site, p.scalar_type) {
+                                true -> fail_sg(st, SG_ERR_CAPACITY),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             st.ok
         }
     }
