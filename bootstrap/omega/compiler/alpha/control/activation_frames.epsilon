@@ -80,17 +80,45 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
     // before loading the earlier snapshots into that same result register.
     machine install_last(base: i32) {
         transition (staged == count) || (self.emit_parameter_store(target, staged, base) == 1) {
-            true -> transfer(0, base)
+            true -> transfer(0, base, 0)
             _ -> 0
         }
     }
-    machine transfer(offset: i32, base: i32) {
-        transition offset < staged { true -> parameter(offset, base) _ -> invoke(base) }
+    // All slices of the one copy binder have the same checked element.
+    // Keep its stride in r197, separate from the two-word view. Install
+    // it after evaluating every operand, including any nested calls.
+    // Only self transfers can run inside these bodies and preserve r197.
+    machine transfer(offset: i32, base: i32, stride: i32) {
+        transition offset < staged {
+            true -> parameter(offset, base, stride, 81920 + first_argument + offset)
+            _ -> ready(base, stride)
+        }
     }
-    machine parameter(offset: i32, base: i32) {
-        transition (self.emit_value_load(81920 + first_argument + offset) == 1) &&
+    machine parameter(offset: i32, base: i32, stride: i32, snapshot: i32) {
+        transition (self.emit_value_load(snapshot) == 1) &&
             (self.emit_parameter_store(target, offset, base) == 1) {
-            true -> transfer(offset + 1, base)
+            true -> element(offset, base, stride, snapshot)
+            _ -> 0
+        }
+    }
+    machine element(offset: i32, base: i32, stride: i32, snapshot: i32) {
+        transition omega_slice_element(self.parameter_types[self.state_first_parameter(target) + offset]) == omega_copy_element() {
+            true -> actual(offset, base, stride, self.cell_types[snapshot])
+            _ -> transfer(offset + 1, base, stride)
+        }
+    }
+    machine actual(offset: i32, base: i32, stride: i32, view: i32) {
+        let size: i32 = self.slice_element_stride(view);
+        transition ((stride == 0) || (stride == size)) &&
+            ((size == 1) || ((size > 0) && (size % 8 == 0)) ||
+                ((omega_slice_element(view) == omega_copy_element()) && (target == self.emit_current_state))) {
+            true -> transfer(offset + 1, base, size)
+            _ -> self.tape.fail_internal(target)
+        }
+    }
+    machine ready(base: i32, stride: i32) {
+        transition (stride <= 0) || (self.tape.emit_imm(197, stride, 0) == 1) {
+            true -> invoke(base)
             _ -> 0
         }
     }

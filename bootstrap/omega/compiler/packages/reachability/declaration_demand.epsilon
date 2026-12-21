@@ -398,36 +398,36 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         self.demand_machine(target);
         transition (target < 0) && (call.has_receiver == 0) && (call.argument_count == 2) {
             true -> predicate_call(call)
-            _ -> zero_value_check(call, target)
+            _ -> static_type_check(call, target)
         }
     }
-    machine zero_value_check(call: OmegaCallExpressionSyntax, target: i32) {
-        transition (target < 0) && (call.has_receiver == 0) && (call.argument_count == 0) &&
-            (call.machine_argument_count == 1) &&
-            (self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1) {
-            true -> zero_value_arg(call, self.parser.static_machine_arguments[call.first_machine_argument])
+    machine static_type_check(call: OmegaCallExpressionSyntax, target: i32) {
+        transition (call.machine_argument_count == 1) && ((target >= 0) ||
+            ((call.has_receiver == 0) && (call.argument_count == 0) &&
+            (self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1))) {
+            true -> static_type_arg(call, self.parser.static_machine_arguments[call.first_machine_argument])
             _ -> call_arguments(call)
         }
     }
-    machine zero_value_arg(call: OmegaCallExpressionSyntax, arg: OmegaStaticMachineArgumentSyntax) {
+    machine static_type_arg(call: OmegaCallExpressionSyntax, arg: OmegaStaticMachineArgumentSyntax) {
         transition arg.kind {
-            OmegaStaticMachineArgumentKind::Application{root} -> zero_value_type(call, root)
-            OmegaStaticMachineArgumentKind::Path{first, count} -> zero_value_path(call, first, count)
+            OmegaStaticMachineArgumentKind::Application{root} -> static_type_root(call, root)
+            OmegaStaticMachineArgumentKind::Path{first, count} -> static_type_path(call, first, count)
             _ -> call_arguments(call)
         }
     }
-    machine zero_value_type(call: OmegaCallExpressionSyntax, root: i32) {
+    machine static_type_root(call: OmegaCallExpressionSyntax, root: i32) {
         self.demand_push_type(root);
         transition true { true -> call_arguments(call) }
     }
-    machine zero_value_path(call: OmegaCallExpressionSyntax, first: i32, count: i32) {
+    machine static_type_path(call: OmegaCallExpressionSyntax, first: i32, count: i32) {
         transition count >= 1 {
-            true -> zero_value_named(call, self.parser.members[first].start,
+            true -> static_type_named(call, self.parser.members[first].start,
                 self.parser.members[first + count - 1].end)
             _ -> call_arguments(call)
         }
     }
-    machine zero_value_named(call: OmegaCallExpressionSyntax, start: i32, end: i32) {
+    machine static_type_named(call: OmegaCallExpressionSyntax, start: i32, end: i32) {
         self.demand_data(self.resolve_data(source, start, end));
         self.demand_alias(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias));
         transition true { true -> call_arguments(call) }

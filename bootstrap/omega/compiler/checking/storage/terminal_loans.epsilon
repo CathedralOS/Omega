@@ -109,7 +109,7 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
 // local descriptor or unknown form keeps the ordinary loan checks intact.
 machine OmegaScalarCompiler::check_transfer_arguments(
     @mutable self, source: @[u8], owner: i32, state: i32, before: i32,
-    first: i32, count: i32, target: i32, returning: i32
+    first: i32, count: i32, profile: OmegaArgumentProfile, returning: i32
 ) -> i32 {
     transition self.loan_count > 0 {
         true -> inspect(0)
@@ -131,12 +131,12 @@ machine OmegaScalarCompiler::check_transfer_arguments(
         // Keep every loan created while staging the arguments observable.
         let previous: i32 = self.terminal_subrange_limit;
         self.terminal_subrange_limit = floor;
-        let checked: i32 = self.check_value_arguments(source, owner, state, before, first, count, target, returning);
+        let checked: i32 = self.check_argument_list(source, owner, state, before, first, count, profile, returning);
         self.terminal_subrange_limit = previous;
         return checked;
     }
     machine ordinary() {
-        return self.check_value_arguments(source, owner, state, before, first, count, target, returning);
+        return self.check_argument_list(source, owner, state, before, first, count, profile, returning);
     }
 }
 
