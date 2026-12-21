@@ -2079,3 +2079,17 @@ pr504_indexed_extent_ok	exit	42
 pr504_indexed_extent_index_bad	refuse	2	0	take(items, windows[index].start, windows[other].count)
 pr504_indexed_extent_field_bad	refuse	2	0	take(items, windows[index].start, windows[index].start)
 pr504_indexed_extent_base_bad	refuse	2	0	take(items, windows[other].start, windows[index].count)
+pr550_preserved_count_ok	exit	42
+pr550_preserved_count_clobber_bad	refuse	2	0	consume(@second[..], used, 0u64)
+pr550_preserved_count_strict_bad	refuse	2	0	consume(@second[..], used, 0u64)
+pr550_preserved_count_slice_bad	refuse	2	0	consume(@second[..], used, 0u64)
+pr551_transitive_ceiling_ok	exit	42
+pr551_transitive_ceiling_missing_bad	refuse	2	0	increment_count_if(files, entries[index] != 0u8)
+pr551_transitive_ceiling_tighter_bad	refuse	2	0	increment_count_if(files, entries[index] != 0u8)
+pr552_unit_slack_ok	exit	42
+pr552_unit_slack_equal_bad	refuse	2	0	emit(count, offsets)
+pr552_unit_slack_two_bad	refuse	2	0	emit(count, offsets)
+pr552_unit_slack_strict_bad	refuse	2	0	emit(count, offsets)
+pr553_shrinking_limit_ok	exit	42
+pr553_shrinking_limit_equal_bad	refuse	2	0	shrink(low, middle)
+pr553_shrinking_limit_wrong_bad	refuse	2	0	shrink(low, high)

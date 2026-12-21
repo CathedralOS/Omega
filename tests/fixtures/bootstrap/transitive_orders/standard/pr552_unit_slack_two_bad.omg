@@ -1,0 +1,16 @@
+machine emit(count: u64, offsets: @[u32]) -> u8
+    requires count < 4294967295u64
+        && count + 2u64 <= offsets.length {
+    42u8
+}
+
+machine forward(count: u64, offsets: @[u32]) -> u8
+    requires count < 4294967295u64
+        && count < offsets.length {
+    emit(count, offsets)
+}
+
+public machine main() -> u8 {
+    mutable offsets: [u32; 2] = [0u32, 1u32];
+    forward(1u64, @offsets[..])
+}

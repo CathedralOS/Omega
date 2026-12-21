@@ -1,0 +1,25 @@
+machine increment_count_if(base: u64, add: bool) -> u64
+    requires base < 18446744073709551615u64
+    ensures result <= base + 1u64 {
+    transition add {
+        true -> base + 1u64,
+        false -> base
+    }
+}
+
+machine step(entries: @[u8], index: u64, files: u64) -> u64
+    requires index <= entries.length
+    requires files <= index {
+    transition index >= entries.length {
+        true -> files,
+        false -> increment_count_if(files, entries[index] != 0u8)
+    }
+}
+
+public machine main() -> u8 {
+    mutable data: [u8; 2] = [0u8, 1u8];
+    match step(@data[..], 1u64, 1u64) == 2u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
