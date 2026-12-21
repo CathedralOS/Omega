@@ -1077,6 +1077,25 @@ fn layout_queries_follow_the_selected_declaration() {
                 .any(|row| row.route.kind == CallRouteKind::DataLayout(query))
         );
 
+        let requirement = parse_resolve_and_type(&format!(
+            "data Packet {{ field: u32; }} boundary trait Measure {{ machine bytes() -> u64 reaches none ensures result == {name}::<Packet>(); }}"
+        ));
+        assert!(requirement.is_ok(), "{:?}", requirement.refusals());
+        let route = requirement
+            .resolved
+            .call_routes
+            .iter()
+            .find(|row| row.route.kind == CallRouteKind::DataLayout(query))
+            .expect("layout query in a bodyless requirement");
+        let operand = requirement
+            .typed
+            .applied_call_argument(route.expression_slot, 0)
+            .expect("typed layout operand on the contract call");
+        assert_eq!(
+            requirement.typed.type_pool.kind(operand),
+            Some(typed_trees::side_table::TypeKind::Data)
+        );
+
         let local = parse_resolve_and_type(&format!(
             "machine {name}<T>() -> bool {{ true }} machine read() -> bool {{ {name}::<u24>() }}"
         ));

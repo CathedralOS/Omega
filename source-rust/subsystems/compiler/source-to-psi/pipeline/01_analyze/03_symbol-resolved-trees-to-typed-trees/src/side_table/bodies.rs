@@ -248,60 +248,73 @@ impl<'input> SideTableTyper<'input> {
                     self.local_bindings.truncate(saved_trait_field_locals);
                     for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
                         let sig = self.ast.items.state_signature(sig_handle);
-                        if let Some(default_body) = sig.default_body {
+                        // A requirement owns its contract even when every provider
+                        // supplies its own body. Type the operands in the signature scope.
+                        if sig.default_body.is_some()
+                            || (trait_def.is_boundary && !sig.contracts.is_empty())
+                        {
                             let saved_method_params = self.push_existing_owner_generic_params(
                                 Self::signature_generic_owner(sig.name.source_span()),
                             );
                             let saved_method_lifetimes =
                                 self.push_lifetimes(&sig.lifetime_parameters);
                             let saved_default_states = self.active_machine_states.len();
-                            for nested_handle in default_body.nested_machines.handles() {
-                                if let Item::Machine(nested_machine) =
-                                    self.ast.items.item(nested_handle)
-                                {
-                                    let nested_sym =
-                                        self.resolved.item_symbol(self.dense_index, nested_handle);
-                                    let nested_slot = self.dense_index.item_slot(nested_handle);
-                                    self.type_machine_declaration(
-                                        nested_machine,
-                                        nested_sym,
-                                        nested_slot,
-                                    );
-                                    if let Some(&nested_entry_handle) =
-                                        self.ast.items.state_handles(nested_machine.states).first()
+                            if let Some(default_body) = sig.default_body {
+                                for nested_handle in default_body.nested_machines.handles() {
+                                    if let Item::Machine(nested_machine) =
+                                        self.ast.items.item(nested_handle)
                                     {
-                                        let nested_entry =
-                                            self.ast.items.state(nested_entry_handle);
-                                        let nested_name = nested_machine.name.as_str(self.ast);
-                                        let nested_owner = nested_sym.map_or(0, SymbolId::raw);
-                                        let saved_nested_g =
-                                            self.push_existing_owner_generic_params(nested_owner);
-                                        let mut param_types = Vec::new();
-                                        for &param_handle in
-                                            self.ast.items.state_parameters(nested_entry.parameters)
+                                        let nested_sym = self
+                                            .resolved
+                                            .item_symbol(self.dense_index, nested_handle);
+                                        let nested_slot = self.dense_index.item_slot(nested_handle);
+                                        self.type_machine_declaration(
+                                            nested_machine,
+                                            nested_sym,
+                                            nested_slot,
+                                        );
+                                        if let Some(&nested_entry_handle) = self
+                                            .ast
+                                            .items
+                                            .state_handles(nested_machine.states)
+                                            .first()
                                         {
-                                            let param =
-                                                self.ast.items.state_parameter(param_handle);
-                                            let param_ty = self
+                                            let nested_entry =
+                                                self.ast.items.state(nested_entry_handle);
+                                            let nested_name = nested_machine.name.as_str(self.ast);
+                                            let nested_owner = nested_sym.map_or(0, SymbolId::raw);
+                                            let saved_nested_g = self
+                                                .push_existing_owner_generic_params(nested_owner);
+                                            let mut param_types = Vec::new();
+                                            for &param_handle in self
+                                                .ast
+                                                .items
+                                                .state_parameters(nested_entry.parameters)
+                                            {
+                                                let param =
+                                                    self.ast.items.state_parameter(param_handle);
+                                                let param_ty = self
+                                                    .lower_type_reference(
+                                                        param.type_reference,
+                                                        param.name.source_span(),
+                                                    )
+                                                    .unwrap_or(TypeId::UNIT);
+                                                param_types.push(param_ty);
+                                            }
+                                            let nested_ret = self
                                                 .lower_type_reference(
-                                                    param.type_reference,
-                                                    param.name.source_span(),
+                                                    nested_entry.return_type,
+                                                    nested_machine.name.source_span(),
                                                 )
                                                 .unwrap_or(TypeId::UNIT);
-                                            param_types.push(param_ty);
+                                            self.active_generic_params.truncate(saved_nested_g);
+                                            let nested_sig = self
+                                                .typed
+                                                .type_pool
+                                                .intern_machine(&param_types, nested_ret);
+                                            self.active_machine_states
+                                                .push((nested_name, nested_sig));
                                         }
-                                        let nested_ret = self
-                                            .lower_type_reference(
-                                                nested_entry.return_type,
-                                                nested_machine.name.source_span(),
-                                            )
-                                            .unwrap_or(TypeId::UNIT);
-                                        self.active_generic_params.truncate(saved_nested_g);
-                                        let nested_sig = self
-                                            .typed
-                                            .type_pool
-                                            .intern_machine(&param_types, nested_ret);
-                                        self.active_machine_states.push((nested_name, nested_sig));
                                     }
                                 }
                             }
@@ -344,16 +357,21 @@ impl<'input> SideTableTyper<'input> {
                                 .lower_type_reference(sig.return_type, sig.name.source_span())
                                 .unwrap_or(TypeId::UNIT);
                             self.type_contracts(sig.contracts, return_ty);
-                            for &stmt_handle in self.ast.items.statements(default_body.statements) {
-                                self.type_statement(stmt_handle, return_ty);
-                            }
-                            for nested_handle in default_body.nested_machines.handles() {
-                                if let Item::Machine(nested_machine) =
-                                    self.ast.items.item(nested_handle)
+                            if let Some(default_body) = sig.default_body {
+                                for &stmt_handle in
+                                    self.ast.items.statements(default_body.statements)
                                 {
-                                    let nested_sym =
-                                        self.resolved.item_symbol(self.dense_index, nested_handle);
-                                    self.type_machine_body(nested_machine, nested_sym);
+                                    self.type_statement(stmt_handle, return_ty);
+                                }
+                                for nested_handle in default_body.nested_machines.handles() {
+                                    if let Item::Machine(nested_machine) =
+                                        self.ast.items.item(nested_handle)
+                                    {
+                                        let nested_sym = self
+                                            .resolved
+                                            .item_symbol(self.dense_index, nested_handle);
+                                        self.type_machine_body(nested_machine, nested_sym);
+                                    }
                                 }
                             }
                             self.local_bindings.truncate(saved_locals);
