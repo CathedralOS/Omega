@@ -438,6 +438,7 @@ mod tests {
         assert!(parse("let (ignored; proof: ) = produce();").is_none());
         assert!(parse("let (ignored;) = produce().field;").is_none());
         assert!(parse("let (; proof: ignored) = produce()").is_none());
+        assert!(parse("let (result;) = produce()").is_none());
         let next = parse("let (; proof: checked) = produce();").unwrap();
         assert_eq!(next.start().arena_index(), first.start().arena_index() + 1);
         assert_eq!(

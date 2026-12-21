@@ -15,7 +15,7 @@ use statements.omg;
 use transitions/transitions.omg;
 use assembly.omg as asm;
 use patterns/pattern_fields.omg as pat_fields;
-use transitions/proof_outputs.omg as proofs;
+use patterns/proof_outputs.omg as proofs;
 use transitions/transition_blocks.omg as tblocks;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use statements_and_transitions.omg as entry;
@@ -179,6 +179,46 @@ public machine test_transition_arm_targets()
     assert_true(|transitions|::classify_transition_arm_target(@call[..], true, true, false) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
     assert_true(|transitions|::classify_transition_arm_target(@call[..], true, false, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
     assert_true(|transitions|::classify_transition_arm_target(@call[..], false, true, true) == |transitions|::ARM_TARGET_VALUE_EXPRESSION);
+}
+
+public machine test_standalone_proof_outputs_rewind_before_retry()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap {
+    let source: @[u8] = "(result;)=produce();";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 20u32);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 0u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 7u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 8u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL, 9u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 10u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 17u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 18u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_SEMICOLON, 19u32));
+    |tokens|::stream_finish(@mutable stream);
+    let opening: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    mutable tables: |trees|::SyntaxTreeTables;
+    assert_true(|entry|::try_parse_proof_output_binding(source, @stream, opening, 1u32, @mutable tables) in |proofs|::Result::Parsed);
+    let expression_count: u64 = tables.expressions.count;
+    let paths: u32 = tables.expressions.path_count;
+    mutable truncated: |input|::ParserCursor = opening;
+    truncated.end = 8;
+    assert_true(|entry|::try_parse_proof_output_binding(source, @stream, truncated, 1u32, @mutable tables) in |proofs|::Result::NoMatch);
+    assert_true(tables.expressions.count == expression_count && tables.expressions.path_count == paths);
+    assert_true(tables.statements.selector_count == 1 && tables.statements.generated_names.owned_len == 5);
+
+    tables.statements.selector_count = tables.statements.selectors.length as u32;
+    assert_true(|entry|::try_parse_proof_output_binding(source, @stream, opening, 1u32, @mutable tables) in |proofs|::Result::Incomplete);
+    assert_true(tables.statements.generated_names.owned_len == 5);
+    tables.statements.selector_count = 1;
+    match |entry|::try_parse_proof_output_binding(source, @stream, opening, 1u32, @mutable tables) {
+        |proofs|::Result::Parsed { value, rest } -> {
+            assert_true(value.bindings.start.arena_index == 2 && value.bindings.count == 1);
+            assert_true(|input|::cursor_code(@stream, rest) == |input|::PUNCT_SEMICOLON);
+        },
+        _ -> assert_true(false)
+    }
 }
 
 machine header(

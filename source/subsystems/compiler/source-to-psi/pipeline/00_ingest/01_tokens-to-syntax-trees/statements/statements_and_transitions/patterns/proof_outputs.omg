@@ -1,5 +1,5 @@
 // statements/destructuring.rs::try_parse_proof_output_binding.
-// The statement sequence owns rollback of speculative selectors and calls.
+// Parse the selectors before the call. The caller owns rollback on failure.
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -17,8 +17,9 @@ public data Result [copy] {
     case Incomplete;
 }
 
-// The classifier has seen '(' and a semicolon after zero or one name.
-public machine try_parse_proof_output_binding(
+// Start at the opening parenthesis in let (result; proof: checked) = produce();
+// and leave the statement terminator for the caller.
+public machine parse_proof_output_binding(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     opening: |input|::ParserCursor,
@@ -28,9 +29,11 @@ public machine try_parse_proof_output_binding(
 ) -> Result {
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     let base: u32 = table.statements.selector_count;
-    transition |input|::cursor_code(stream, first) == |input|::PUNCT_SEMICOLON {
-        true -> proofs(source, stream, |input|::cursor_advance(stream, first), generation, table, stack, base, base),
-        false -> {
+    transition {
+        |input|::cursor_code(stream, opening) != |input|::PUNCT_LEFT_PAREN -> Result::NoMatch,
+        |input|::cursor_code(stream, first) == |input|::PUNCT_SEMICOLON ->
+            proofs(source, stream, |input|::cursor_advance(stream, first), generation, table, stack, base, base),
+        _ -> {
             transition |input|::take_identifier(stream, first, generation) {
                 |input|::IdentifierResult::Refused { .. } -> Result::NoMatch,
                 |input|::IdentifierResult::Taken { member, rest } -> {
@@ -66,7 +69,6 @@ machine proofs(
             let count: u64 = (index - base) as u64;
             transition {
                 count == 0 || |input|::cursor_code(stream, equal) != |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> Result::NoMatch,
-                count > 4294967295u64 - (base as u64) -> Result::Incomplete,
                 _ ->
                     parse_call(
                         source,
