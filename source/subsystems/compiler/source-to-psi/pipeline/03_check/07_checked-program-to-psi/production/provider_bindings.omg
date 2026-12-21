@@ -1,7 +1,7 @@
 // build/companions.rs::binding. Preserve the Product operands separately
 // from the evaluated option. Only the emitted pair owns this selection.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/root_bindings.omg as roots;
@@ -34,7 +34,7 @@ public data Bindings {
 }
 
 public machine retain(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     site: |roots|::Site,
@@ -60,7 +60,7 @@ public machine retain(
                     transition {
                         action in Action::Prepare ->
                             inst.arg_a == row.prepare && inst.imm_u64 == 1 && prepare(typed, row.operands, slot, site, pending, bindings),
-                        action in Action::Absent || inst.arg_a != row.commit || inst.imm_u64 != (row.values.count as u64) + 1 -> false,
+                        action in Action::Absent || inst.arg_a != row.commit || inst.imm_u64 != (row.value_count as u64) + 1 -> false,
                         _ -> {
                             let value: u64 = program.args[first] as u64;
                             let index: u64 = |roots|::lookup(program, value, inst.selection, row.prepare, pending);
@@ -118,7 +118,7 @@ public machine retain(
 }
 
 machine prepare(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     request: |types|::ProductOperands,
     slot: u64,
     site: |roots|::Site,

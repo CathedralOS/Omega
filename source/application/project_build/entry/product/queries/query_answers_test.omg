@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as published;
 use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_inputs}/package_construction.omg as bytes;
@@ -33,7 +34,7 @@ machine check(
 data Files {
     build: |custody|::SourceFile;
     page: |custody|::SourceFile;
-    names: |symbols|::NamePool;
+    names: |published|::NamePool;
     rows: [|answers|::Declaration; 7];
 }
 
@@ -124,7 +125,7 @@ machine query(
     selected.operand.source_span.span.end = written -| 1;
     selected.operand.subject.written.start = written;
     selected.operand.subject.written.end = written +| path.length;
-    selected.operand.subject.name = |symbols|::intern_name(@mutable files.names, path);
+    selected.operand.subject.name = |published|::intern_name(@mutable files.names, path);
     selected
 }
 

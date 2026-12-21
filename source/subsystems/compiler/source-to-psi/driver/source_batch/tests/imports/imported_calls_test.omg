@@ -659,8 +659,6 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
         mutable artifact: [u8; 32768];
         let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-            @symbols,
-            @typed,
             @program,
             @verdict,
             @custody,
@@ -671,8 +669,8 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         check(published.result.ok && published.result.written > 0 && published.result.entry_machine_id == 1);
         check(publication.input.machine_count == 3);
         check_name(@publication, 0, "main.omg::main");
-        check(|stage07|::select_entry(@symbols, @program, "main") == 1);
-        check(|stage07|::select_entry(@symbols, @program, "main.omg::main") == 0);
+        check(|stage07|::select_entry(@program, "main") == 1);
+        check(|stage07|::select_entry(@program, "main.omg::main") == 0);
         check_name(@publication, 1, "left/lib.omg::value");
         check_name(@publication, 2, "right/lib.omg::value");
 
@@ -680,8 +678,6 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         // silently fall back to an ambiguous root name.
         symbols.module_filename[0] = symbols.names.count +| 1;
         let stale: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-            @symbols,
-            @typed,
             @program,
             @verdict,
             @custody,

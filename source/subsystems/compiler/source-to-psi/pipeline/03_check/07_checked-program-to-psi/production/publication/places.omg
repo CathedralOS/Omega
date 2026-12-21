@@ -20,14 +20,14 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
 machine emit_projection(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     state: |block_state|::MachineBlockState,
@@ -213,7 +213,7 @@ machine fixed_u64_endpoint(
 }
 
 machine is_fixed_byte_window_recast(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64
 ) -> bool8 {
@@ -240,8 +240,8 @@ machine is_fixed_byte_window_recast(
 }
 
 machine emit_fixed_byte_window_recast(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     cast_slot: u64,
@@ -337,7 +337,7 @@ machine emit_fixed_byte_window_recast(
 }
 
 machine materialize_constructor_references(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     state: |block_state|::MachineBlockState,
@@ -353,7 +353,7 @@ machine materialize_constructor_references(
     }
 
     machine walk(
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         slot: u64,
         first: u64,
@@ -443,8 +443,8 @@ machine recast_resident(
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,

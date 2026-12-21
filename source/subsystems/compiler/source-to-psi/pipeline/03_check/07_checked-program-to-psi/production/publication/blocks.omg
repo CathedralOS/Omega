@@ -11,14 +11,14 @@ use production/machines/machine_results.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
-use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
 machine translate_machine_blocks(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     block_start: u64,

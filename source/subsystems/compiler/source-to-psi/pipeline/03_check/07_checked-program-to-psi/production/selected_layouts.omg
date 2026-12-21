@@ -2,7 +2,7 @@
 // fields and required storage follow declaration order. Schema arguments
 // follow member identity order. Targets are keyed by spelling, not pool ID.
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as symbols;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
 use {psi_artifact_codec}/publication/target_records.omg as layouts;
 use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as writer;
@@ -40,7 +40,7 @@ public machine schema(
 }
 
 public machine declare(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     plans: @|plans|::Plans,
     ty: u32,
     schema_id: u64,
@@ -118,7 +118,7 @@ machine copy_fields(
 }
 
 machine collect(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     plans: @|plans|::Plans,
     ty: u32,
     schema_slot: u64,

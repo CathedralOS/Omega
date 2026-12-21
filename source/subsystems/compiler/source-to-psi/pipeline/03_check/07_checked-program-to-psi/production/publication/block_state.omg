@@ -3,7 +3,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
-data MachineBlockState [copy] {
+public data MachineBlockState [copy] {
     numbering: |machine_order|::Numbering;
     direct_calls: u64;
     pending_views: u64;

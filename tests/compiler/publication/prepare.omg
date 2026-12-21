@@ -1,0 +1,51 @@
+// These fixtures exercise the real Stage 05 handoff before supplying
+// independently crafted affirmative and negative Stage 06 evidence.
+use {prepared_typed_trees_to_lowered_program}/lower/freeze_types.omg as lowering;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as lowered;
+
+public machine freeze(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    output: @mutable |lowered|::LoweredTypes
+)
+    crashes? Trap {
+    transition |lowering|::freeze(resolved, typed, output, resolved.symbol_count as u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine initialize(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) {
+    |symbols|::init_side_table(resolved);
+    |symbols|::intern_build_names(@mutable resolved.names, @mutable resolved.build_names)
+}
+
+public machine carriers(
+    typed: @|types|::TypedSyntaxSideTable,
+    output: @mutable |lowered|::LoweredTypes
+)
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    resolved.symbol_count = 2;
+    freeze(@resolved, typed, output)
+}
+
+public machine entry_names(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    output: @mutable |lowered|::LoweredTypes
+)
+    crashes? Trap {
+    transition |lowering|::freeze_names(@resolved.names, @mutable output.publication.names) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

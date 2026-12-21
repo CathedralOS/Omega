@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as published;
 use host/provider_requests.omg as adapter;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use host/installed_requests.omg as installed;
@@ -188,8 +189,8 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     row.request.subject.applied = true;
     row.request.provider.written.start = 23;
     row.request.provider.written.end = 36;
-    row.request.subject.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|api|::Clock");
-    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|os|::Clock");
+    row.request.subject.name = |published|::intern_name(@mutable buffers.companion.providers.names, "|api|::Clock");
+    row.request.provider.name = |published|::intern_name(@mutable buffers.companion.providers.names, "|os|::Clock");
     buffers.companion.providers.rows[0] = row;
     buffers.companion.providers.count = 1;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 8, fingerprint: buffers.companion.fingerprint };
@@ -288,8 +289,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     row.request.subject.written.end = 46;
     row.request.provider.written.start = 48;
     row.request.provider.written.end = 92;
-    row.request.subject.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|time_host|::TimeHost");
-    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|linux_x86_64_time_host|::LinuxX8664TimeHost");
+    row.request.subject.name = |published|::intern_name(@mutable buffers.companion.providers.names, "|time_host|::TimeHost");
+    row.request.provider.name = |published|::intern_name(@mutable buffers.companion.providers.names, "|linux_x86_64_time_host|::LinuxX8664TimeHost");
     buffers.companion.providers.rows[0] = row;
     check(|adapter|::install(@mutable buffers.session.host.roots, 0, @row));
     row.prepare.operation_id = 10;
@@ -301,7 +302,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     row.request.subject.written.end = 166;
     row.request.provider.written.start = 168;
     row.request.provider.written.end = 211;
-    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|windows_x86_64_time_host|::WindowsTimeHost");
+    row.request.provider.name = |published|::intern_name(@mutable buffers.companion.providers.names, "|windows_x86_64_time_host|::WindowsTimeHost");
     buffers.companion.providers.rows[1] = row;
     check(|adapter|::install(@mutable buffers.session.host.roots, 1, @row));
     row.prepare.operation_id = 12;
@@ -313,8 +314,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     row.request.provider.written.start = 280;
     row.request.provider.written.end = 297;
     row.option.target = false;
-    row.request.subject.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|io|::Console");
-    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|common|::Console");
+    row.request.subject.name = |published|::intern_name(@mutable buffers.companion.providers.names, "|io|::Console");
+    row.request.provider.name = |published|::intern_name(@mutable buffers.companion.providers.names, "|common|::Console");
     buffers.companion.providers.rows[2] = row;
     buffers.companion.providers.count = 4;
     check(|adapter|::install(@mutable buffers.session.host.roots, 2, @row));

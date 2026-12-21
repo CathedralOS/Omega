@@ -14,7 +14,7 @@ use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
@@ -25,7 +25,7 @@ data ProjectedUseFrame [copy] {
 }
 
 machine has_projected_scalar_field_use(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     root_slot: u64
 ) -> bool8
@@ -40,7 +40,7 @@ machine has_projected_scalar_field_use(
     walk(typed, program, @mutable stack[..], 0u64, start, budget)
 
     machine walk(
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         stack: @mutable [ProjectedUseFrame],
         depth: u64,
@@ -139,7 +139,7 @@ machine has_projected_scalar_field_use(
 }
 
 machine should_defer_record_projection(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     read: bool8,
@@ -160,7 +160,7 @@ machine should_defer_record_projection(
 }
 
 machine defer_record_element_projection(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     record: u64,
@@ -182,7 +182,7 @@ machine defer_record_element_projection(
 }
 
 machine emit_projected_element_view_write(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     root: u64,
@@ -260,7 +260,7 @@ machine emit_projected_element_view_write(
 }
 
 machine emit_element_view_write(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -337,7 +337,7 @@ machine emit_element_view_write(
 }
 
 machine emit_record_view_write(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,

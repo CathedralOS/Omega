@@ -1,10 +1,11 @@
-use production/publication/native_bindings.omg as native_imports;
+use prepare.omg as handoff;
+use {checked_program_to_psi}/production/publication/native_bindings.omg as native_imports;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use publish_canonical_psiart_test.omg as fixtures;
-use publish_canonical_psiart.omg as stage;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -151,9 +152,8 @@ machine check_selection(
     // Linux x86-64 has TargetProfile identity tag 2 but ProductTarget code 1.
     custody.requested_target_id = 2;
     custody.selection_target_id = 2;
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
     let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_checked_callable(
-        @resolved,
-        @typed,
         @program,
         @verdict,
         @custody,
@@ -167,9 +167,8 @@ machine check_selection(
     match imported {
         true -> {
             resolved.module_in_build_scope[slot] = true;
+            |handoff|::freeze(@resolved, @typed, @mutable program.types);
             let foreign: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
-                @resolved,
-                @typed,
                 @program,
                 @verdict,
                 @custody,
@@ -182,9 +181,8 @@ machine check_selection(
         false -> {}
     };
     |ir|::record_boundary_provider_selection(@mutable program, member, 2);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
     let conflict: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
-        @resolved,
-        @typed,
         @program,
         @verdict,
         @custody,
@@ -333,9 +331,8 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     custody.selection_target_id = 1;
 
     // Negative: undischarged boundary requirement on CallablePurpose::Application refuses fail-closed.
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
     let refused: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_for_entry(
-        @resolved,
-        @typed,
         @program,
         @verdict,
         @custody,
@@ -358,9 +355,8 @@ public machine test_application_publication_discharges_provider_and_native_bindi
         "WriteFile",
         ""
     ));
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
     let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_for_entry(
-        @resolved,
-        @typed,
         @program,
         @verdict,
         @custody,
@@ -414,9 +410,10 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     mutable bytes: [u8; 21];
     mutable count: u64 = 0;
     mutable used: u64 = 0;
+    |handoff|::carriers(@typed, @mutable program.types);
     |fixtures|::require_ok(|native_imports|::collect_published_native_bindings(
         @program,
-        @typed,
+        @program.types,
         @applications[..],
         @mutable imports[..],
         @mutable count,
@@ -430,7 +427,7 @@ public machine test_native_names_and_instantiated_parameter_carriers()
     program.native_binding_bytes_used = 20;
     |fixtures|::require_ok(!|native_imports|::collect_published_native_bindings(
         @program,
-        @typed,
+        @program.types,
         @applications[..],
         @mutable imports[..],
         @mutable count,

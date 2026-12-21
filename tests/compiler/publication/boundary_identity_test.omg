@@ -1,12 +1,13 @@
+use prepare.omg as handoff;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checked;
-use publish_canonical_psiart.omg as stage;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
-use production/boundary_identity.omg as identities;
+use {checked_program_to_psi}/production/boundary_identity.omg as identities;
 use publish_canonical_psiart_test.omg as fixtures;
 
 public trait BoundaryIdentityTests {
@@ -151,10 +152,13 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
             owner: |symbols|::FileOwner::Package { key: key }
         }
     ));
-    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
     key.digest[0] = 2;
     resolved.imported_files[0].owner = |symbols|::FileOwner::Package { key: key };
-    |fixtures|::require_ok(|stage|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
     program.literal_bytes[0] = 255;
-    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
 }

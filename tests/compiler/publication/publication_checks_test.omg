@@ -1,15 +1,17 @@
-use production/values/structural_joins.omg as joins;
-use production/values/field_projection.omg as projection;
-use cleanup.omg;
+use prepare.omg as handoff;
+use {lowered_program_names}/lowered_types.omg as facts;
+use {checked_program_to_psi}/production/values/structural_joins.omg as joins;
+use {checked_program_to_psi}/production/values/field_projection.omg as projection;
+use {checked_program_to_psi}/cleanup.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use publish_canonical_psiart.omg as publisher;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use publish_canonical_psiart_test.omg as fixtures;
-use production/storage_types.omg as storage;
+use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use production/publication/machines.omg;
-use production/publication/place_uses.omg;
+use {checked_program_to_psi}/production/publication/machines.omg;
+use {checked_program_to_psi}/production/publication/place_uses.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 
 trait PublicationChecks {
@@ -109,21 +111,24 @@ machine test_policy_integer_storage_and_cast()
     let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 1, 0, 0);
     let other_policy: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 8, 0);
     typed.sym_types[1] = wrapped_builtin;
-    |fixtures|::require_ok(|storage|::matches_field_value(@typed, record, 2, |types|::TYPE_U64));
-    |fixtures|::require_ok(!|storage|::matches_field_value(@typed, record, 2, |types|::TYPE_I64));
-    |fixtures|::require_ok(!|storage|::matches_field_value(@typed, record, 2, other_policy));
+    mutable frozen: |facts|::LoweredTypes;
+    |handoff|::carriers(@typed, @mutable frozen);
+    |fixtures|::require_ok(|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_U64));
+    |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, |types|::TYPE_I64));
+    |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, other_policy));
     typed.sym_types[1] = nested;
-    |fixtures|::require_ok(!|storage|::matches_field_value(@typed, record, 2, wrapped_u64));
-    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_u64), |scalar|::unsigned_type(64u16)));
-    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_i32), |scalar|::signed_type(32u16)));
-    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_builtin), |scalar|::unsigned_type(64u16)));
-    |fixtures|::require_ok(|storage|::fixed_integer(@typed, wrapped_u64));
-    |fixtures|::require_ok(|storage|::fixed_integer(@typed, wrapped_i32));
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, wrapped_u64) == |types|::TYPE_U64);
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, wrapped_i32) == |types|::TYPE_I32);
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, wrapped_builtin) == |types|::TYPE_U64);
+    |handoff|::carriers(@typed, @mutable frozen);
+    |fixtures|::require_ok(!|storage|::matches_field_value(@frozen, record, 2, wrapped_u64));
+    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_u64), |scalar|::unsigned_type(64u16)));
+    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_i32), |scalar|::signed_type(32u16)));
+    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@frozen, wrapped_builtin), |scalar|::unsigned_type(64u16)));
+    |fixtures|::require_ok(|storage|::fixed_integer(@frozen, wrapped_u64));
+    |fixtures|::require_ok(|storage|::fixed_integer(@frozen, wrapped_i32));
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_u64) == |types|::TYPE_U64);
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_i32) == |types|::TYPE_I32);
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, wrapped_builtin) == |types|::TYPE_U64);
     // Negative twin: nested policy integer wrapper must fail closed without recursing.
-    |fixtures|::require_ok(|storage|::scalar_type_for_type_id(@typed, nested).tag == |scalar|::unknown_type().tag);
-    |fixtures|::require_ok(!|storage|::fixed_integer(@typed, nested));
-    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, nested) == |types|::TYPE_NONE);
+    |fixtures|::require_ok(|storage|::scalar_type_for_type_id(@frozen, nested).tag == |scalar|::unknown_type().tag);
+    |fixtures|::require_ok(!|storage|::fixed_integer(@frozen, nested));
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@frozen, nested) == |types|::TYPE_NONE);
 }

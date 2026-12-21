@@ -23,15 +23,26 @@ public machine path(
     names: @NamePool,
     id: u32
 ) -> @[u8] {
+    indexed_path(@names.bytes[..], @names.starts[..], @names.lengths[..], names.count, names.byte_len, id)
+}
+
+public machine indexed_path(
+    bytes: @[u8],
+    starts: @[u32],
+    lengths: @[u16],
+    count: u32,
+    byte_len: u32,
+    id: u32
+) -> @[u8] {
     let index: u64 = (id as u64) -| 1;
     transition {
-        id == 0 || id > names.count || index >= names.starts.length || index >= names.lengths.length -> "",
+        id == 0 || id > count || index >= starts.length || index >= lengths.length -> @bytes[..0],
         _ -> {
-            let start: u64 = names.starts[index] as u64;
-            let end: u64 = start + (names.lengths[index] as u64);
-            transition start < end && end <= (names.byte_len as u64) && end <= names.bytes.length {
-                true -> @names.bytes[start..end],
-                false -> ""
+            let start: u64 = starts[index] as u64;
+            let end: u64 = start + (lengths[index] as u64);
+            transition start < end && end <= (byte_len as u64) && end <= bytes.length {
+                true -> @bytes[start..end],
+                false -> @bytes[..0]
             }
         }
     }
@@ -54,4 +65,30 @@ public machine empty(
     pool: @NamePool
 ) -> bool8 {
     pool.count == 0 && pool.byte_len == 0
+}
+
+// Bindings supplied by an existing name pool use the same indexed
+// representation as frozen publication names.
+public machine bytes(
+    pool: @NamePool
+) -> @[u8] {
+    @pool.bytes[..]
+}
+
+public machine starts(
+    pool: @NamePool
+) -> @[u32] {
+    @pool.starts[..]
+}
+
+public machine lengths(
+    pool: @NamePool
+) -> @[u16] {
+    @pool.lengths[..]
+}
+
+public machine byte_count(
+    pool: @NamePool
+) -> u32 {
+    pool.byte_len
 }

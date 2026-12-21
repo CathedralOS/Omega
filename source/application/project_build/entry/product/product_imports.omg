@@ -51,7 +51,7 @@ public machine select_query(
     items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
-    names: @|symbols|::NamePool,
+    path: @[u8],
     output: @mutable |authored|::EntryImports
 ) -> Selection {
     |authored|::reset(output);
@@ -59,7 +59,7 @@ public machine select_query(
     transition {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
         operand.provider.name != 0 -> Selection::Refused,
-        _ -> select_operand(source, source_id, generation, items, members, spelling(source, operand.subject, names), output)
+        _ -> select_operand(source, source_id, generation, items, members, verified_spelling(source, operand.subject, path), output)
     }
 }
 
@@ -127,11 +127,19 @@ public machine spelling<'page>(
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool
 ) -> @'page [u8] {
+    verified_spelling(source, operand, |executed|::path(names, operand.name))
+}
+
+machine verified_spelling<'page>(
+    source: @'page [u8],
+    operand: |types|::ProductOperand,
+    path: @[u8]
+) -> @'page [u8] {
     let start: u64 = operand.written.start;
     let end: u64 = operand.written.end;
     transition {
         operand.applied || start >= end || end > source.length -> @source[..0],
-        !|symbols|::name_equals(names, operand.name, @source[start..end]) -> @source[..0],
+        path.length == 0 || !|bytes|::bytes_equal(path, @source[start..end]) -> @source[..0],
         _ -> @source[start..end]
     }
 }
@@ -254,7 +262,7 @@ public machine query_alias<'pool>(
     items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
-    names: @|symbols|::NamePool
+    path: @[u8]
 ) -> @'pool [u8] {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
@@ -263,7 +271,7 @@ public machine query_alias<'pool>(
         _ -> {
             let source: @[u8] = @pool[first..first + size];
             mutable selected: |authored|::EntryImports;
-            let selection: Selection = select_query(source, build.source_id.index, generation, items, members, operand, names, @mutable selected);
+            let selection: Selection = select_query(source, build.source_id.index, generation, items, members, operand, path, @mutable selected);
             local_alias_pools(pool, pool, build, page, items, selection, @selected)
         }
     }

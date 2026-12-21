@@ -2,7 +2,7 @@
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
 
@@ -70,7 +70,7 @@ public machine temporary(
 // single read, replacement or consuming call ends it. Only scalar literals
 // can intervene without observing the borrowed storage.
 public machine consumer_slot(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     reference: u32,
     next: u64,
@@ -83,7 +83,7 @@ public machine consumer_slot(
     }
 
     machine follow(
-        typed: @|types|::TypedSyntaxSideTable,
+        typed: @|types|::LoweredTypes,
         program: @|ir|::LoweredProgram,
         reference: u32,
         access: u8,
@@ -126,7 +126,7 @@ public machine consumer_slot(
     }
 
     machine structural(
-        typed: @|types|::TypedSyntaxSideTable,
+        typed: @|types|::LoweredTypes,
         ty: u32
     ) -> bool8 {
         |projection|::owned_call_type(@typed.pool, ty) || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE
@@ -135,7 +135,7 @@ public machine consumer_slot(
     // Other scalar arguments can occur on either side of the loan. A
     // second structural argument would need a separate disjointness proof.
     machine consumes_once(
-        typed: @|types|::TypedSyntaxSideTable,
+        typed: @|types|::LoweredTypes,
         program: @|ir|::LoweredProgram,
         value: u64,
         slot: u64,

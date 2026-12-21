@@ -82,16 +82,7 @@ machine append(
     mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
     custody.requested_target_id = target;
     custody.selection_target_id = target;
-    |stage|::append_checked_callable(
-        @storage.source.resolved,
-        @storage.source.typed,
-        @storage.source.lowered,
-        @storage.source.verdict,
-        @custody,
-        2,
-        symbol,
-        @mutable storage.application.publication
-    )
+    |stage|::append_checked_callable(@storage.source.lowered, @storage.source.verdict, @custody, 2, symbol, @mutable storage.application.publication)
 }
 
 public machine preserves_entry_and_local_call_graph()

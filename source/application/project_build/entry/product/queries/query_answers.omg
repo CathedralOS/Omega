@@ -1,3 +1,5 @@
+use {lowered_program_names}/publication_facts.omg as facts;
+use publication_inputs.omg as retained_inputs;
 // declaration_lookup::ProductScope and reflection::construction. The caller
 // selected a local alias in this Build file and admitted its Product page.
 // Identity spans come from that page's typed declarations. A source name
@@ -344,11 +346,11 @@ machine construct(
 // lookup on the admitted local page. Only describe can issue the answer.
 public machine selected(
     query: @|queries|::Query,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     alias: @[u8],
     product: @|symbols|::ResolvedSyntaxSideTable
 ) -> u32 {
-    let path: @[u8] = |executed|::path(names, query.operand.subject.name);
+    let path: @[u8] = |facts|::path(names, query.operand.subject.name);
     let local: @[u8] = |imports|::member(path, alias);
     let kind: u8 = match query.operation {
         |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
@@ -364,7 +366,7 @@ public machine selected(
 
 public machine describe(
     query: @|queries|::Query,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     build: @|custody|::SourceFile,
     alias: @[u8],
     member: @|custody|::SourceFile,
@@ -375,10 +377,10 @@ public machine describe(
     payload: @mutable [u8]
 ) -> Answer {
     let source: @[u8] = text(source_pool, build.source);
-    let target: |syntax|::SyntaxSourceSpan = query.operand.source_span;
-    let author: |syntax|::SyntaxSourceSpan = query.selecting_machine;
-    let written: |syntax|::SyntaxSpan = query.operand.subject.written;
-    let path: @[u8] = |executed|::path(names, query.operand.subject.name);
+    let target: |syntax|::SyntaxSourceSpan = |retained_inputs|::origin(query.operand.source_span);
+    let author: |syntax|::SyntaxSourceSpan = |retained_inputs|::origin(query.selecting_machine);
+    let written: |syntax|::SyntaxSpan = |retained_inputs|::span(query.operand.subject.written);
+    let path: @[u8] = |facts|::path(names, query.operand.subject.name);
     transition {
         query.occurrence == 0 || query.result_type == 0 -> Answer::Refused,
         build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || member.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Answer::Refused,

@@ -1,9 +1,10 @@
+use prepare.omg as handoff;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
-use publish_canonical_psiart.omg as publisher;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use publish_canonical_psiart_test.omg as fixtures;
 
@@ -119,10 +120,12 @@ public machine test_zero_requires_the_exact_constant_application()
     |checks|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     program.zeroable_applications[slot] = receiver;
-    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.zeroable_applications[slot] = 0;
     program.zeroable_records[slot] = true;
-    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
 public machine test_locator_widths_authenticate_nested_application_and_array()
@@ -164,7 +167,8 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     |checks|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     verdict.exact_arithmetic_proved[2] = true;
-    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     |fixtures|::require_ok(bufs.workspace.input.structural_type_count == 4);
     let row: |publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[3];
     |fixtures|::require_ok(row.name_start <= bufs.workspace.input.name_pool.length && row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
@@ -183,15 +187,18 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     resolved.build_prelude_data[y] = false;
     |symbols|::set_symbol_parent(@mutable resolved, outer, scope);
     |symbols|::set_symbol_parent(@mutable resolved, inner, scope);
-    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     resolved.core_vocabulary[x] = |vocabulary|::CoreVocabularyResult {
         found: true,
         vocab: |vocabulary|::core_vocabulary_new(|vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_FOREIGN)
     };
     resolved.core_vocabulary[y] = resolved.core_vocabulary[x];
-    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     resolved.core_vocabulary[y].vocab = |vocabulary|::core_vocabulary_new(|vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_DLL_IMPORT);
-    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     let imported: |publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[3];
     |fixtures|::require_ok(imported.name_start <= bufs.workspace.input.name_pool.length && imported.name_len <= bufs.workspace.input.name_pool.length - imported.name_start);
     |fixtures|::require_ok(|fixtures|::slices_equal(
@@ -208,22 +215,27 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     |fixtures|::require_ok(import_value == 5 && |ir|::append_arg(@mutable program, import_value));
     let binding_case: u64 = program.cases[0].symbol as u64;
     _ = |ir|::append_inst(@mutable program, 1, |ir|::OP_CASE_INIT, binding, 1, 1, binding_case);
-    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     |fixtures|::require_ok(bufs.workspace.input.record_field_init_count == 2 && bufs.workspace.input.struct_arg_count == 2);
     program.insts[3].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
-    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.insts[3].type_id = bytes;
 
     typed.field_applications[1].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
-    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     typed.field_applications[1].type_id = bytes;
     let swapped: u32 = application(@mutable typed.pool, inner, nine, zero, eight);
     typed.field_applications[0].type_id = swapped;
     typed.field_applications[1].receiver = swapped;
-    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     typed.field_applications[0].type_id = dll;
     typed.field_applications[1].receiver = dll;
     |fixtures|::require_ok(width > 0 && (width as u64) <= resolved.symbol_parent.length);
     |symbols|::set_symbol_parent(@mutable resolved, width, outer);
-    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }

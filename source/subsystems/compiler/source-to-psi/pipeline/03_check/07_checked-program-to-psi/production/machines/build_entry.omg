@@ -1,15 +1,15 @@
 // A Build is selected by the source planner, not by searching all imported
 // machines for a spelling. Keep its typed receiver tied to the lowered row.
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use production/storage_types.omg as storage;
 
 machine original_parameter(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     local: |ir|::LoweredLocal,
     machine_symbol: u32,
     borrow: u32
@@ -24,8 +24,8 @@ machine original_parameter(
 
 // Return the nominal type of the borrowed plan, or TYPE_NONE on mismatch.
 public machine receiver_type(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     machine_id: u32,
     symbol: u32,
@@ -34,7 +34,7 @@ public machine receiver_type(
     let index: u64 = (machine_id as u64) -| 1;
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || !|ir|::is_ok(program) -> |types|::TYPE_NONE,
+        !|ir|::is_ok(program) -> |types|::TYPE_NONE,
         machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length -> |types|::TYPE_NONE,
         symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
         plan == 0 || plan != resolved.build_plan || plan > resolved.symbol_count || (plan as u64) > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,

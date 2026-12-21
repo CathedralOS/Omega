@@ -1,3 +1,4 @@
+use prepare.omg as handoff;
 // Exercise the storage declaration entry point after validation has
 // released its scratch. No source page is available to publication.
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
@@ -8,7 +9,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
-use production/storage_types.omg as storage;
+use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -166,19 +167,23 @@ machine declaration(
     // target runs out of fragment slots, the completed schema stays usable.
     let limit: u64 = input.layouts.fragments.length -| 1;
     input.layouts.fragment_count = limit;
-    check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Full);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Full);
     check(input.layouts.fragment_count == limit && input.structural_type_count == 1 && input.layouts.retired_count == 0);
     input.layouts.fragment_count = 0;
-    let ordinary: |storage|::Declaration = |storage|::declare(@resolved, @typed, @program, schema, false, @mutable map, @mutable input);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    let ordinary: |storage|::Declaration = |storage|::declare(@program.types.publication, @program.types, @program, schema, false, @mutable map, @mutable input);
     check(ordinary in |storage|::Declaration::Ready);
     check(schema > 0 && (schema as u64) <= map.ids.length && map.ids[(schema - 1) as u64] == 1);
     let baseline: u64 = input.name_len;
     program.record_plans.entries[1].target.name = later;
-    check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
     check(map.ids[(record - 1) as u64] == 0 && input.structural_type_count == 1 && input.structural_field_count == 2);
     check(input.layouts.count == 0 && input.layouts.target_count == 0 && input.layouts.field_count == 0 && input.layouts.fragment_count == 0 && input.name_len == baseline);
     program.record_plans.entries[1].target.name = earlier;
-    check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     check(input.structural_type_count == 2 && input.structural_field_count == 4 && input.layouts.count == 1);
     check(input.structural_types[0].shape_tag == |wire|::TAG_RECORD_PACKED && input.structural_types[1].shape_tag == |wire|::TAG_RECORD_TARGET_LAYOUT);
     check(input.layouts.records[0].schema_slot == 0 && input.layouts.records[0].record_slot == 1 && input.layouts.records[0].target_count == 2);
@@ -194,22 +199,27 @@ machine declaration(
             false -> 0
         }
     );
-    check(|storage|::declare(@resolved, @typed, @program, record, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, record, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     check(input.structural_type_count == 2 && input.layouts.count == 1);
-    check(|storage|::declare(@resolved, @typed, @program, schema, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, schema, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     // A policy's target can appear in the signature without publishing
     // any representation for it, even alongside a populated field table.
     let target: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Context");
     let context: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, target, 0, 0);
     check(target > 0 && (target as u64) <= program.records.length && (target as u64) <= resolved.multiplicity.length);
     resolved.multiplicity[(target -1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
-    check(|storage|::declare(@resolved, @typed, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
     program.records[(target -1) as u64] = |ir|::SourceRecord::Opaque;
-    check(|storage|::declare(@resolved, @typed, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     check(context > 0 && (context as u64) <= map.ids.length && map.ids[(context - 1) as u64] == 3);
     check(input.structural_type_count == 3 && input.structural_types[2].field_count == 0 && input.structural_types[2].case_count == 0);
     round_trip(@mutable input, packed);
-    check(|storage|::declare(@resolved, @typed, @program, boolean, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    check(|storage|::declare(@program.types.publication, @program.types, @program, boolean, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
 }
 
 machine round_trip(

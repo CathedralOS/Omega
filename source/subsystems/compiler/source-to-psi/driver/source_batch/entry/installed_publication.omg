@@ -29,16 +29,7 @@ public machine append_policy(
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
     let policy: u32 = helpers.policy.entry_id;
-    transition |publisher|::append_checked_callable(
-            @candidates.symbols,
-            @surface.types,
-            @helpers.policy.lowered.program,
-            @helpers.policy.verdict,
-            @custody,
-            policy,
-            symbol,
-            workspace
-        ) {
+    transition |publisher|::append_checked_callable(@helpers.policy.lowered.program, @helpers.policy.verdict, @custody, policy, symbol, workspace) {
         |publisher|::RetainedCallable::Refused { .. } -> AppendResult::Refused,
         |publisher|::RetainedCallable::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
     }

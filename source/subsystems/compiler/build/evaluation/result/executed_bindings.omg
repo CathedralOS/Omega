@@ -26,14 +26,18 @@ machine clear(
 public machine retain(
     host: @|tickets|::Activation,
     owner: |tickets|::Owner,
-    publication_names: @|symbols|::NamePool,
+    bytes: @[u8],
+    starts: @[u32],
+    lengths: @[u16],
+    count: u32,
+    byte_len: u32,
     output: @mutable Executed
 ) -> bool8 {
     clear(output);
     transition {
         !|tickets|::returned_to(host, owner) -> false,
         host.root_count > host.roots.length || host.committed > host.executed.length || host.committed > output.rows.length -> false,
-        !collect(host, publication_names, output, 0) -> {
+        !collect(host, bytes, starts, lengths, count, byte_len, output, 0) -> {
             clear(output);
             false
         },
@@ -46,7 +50,11 @@ public machine retain(
 
 machine collect(
     host: @|tickets|::Activation,
-    names: @|symbols|::NamePool,
+    bytes: @[u8],
+    starts: @[u32],
+    lengths: @[u16],
+    count: u32,
+    byte_len: u32,
     output: @mutable Executed,
     cursor: u64
 ) -> bool8
@@ -61,8 +69,8 @@ machine collect(
                 index >= host.root_count || index >= host.roots.length -> false,
                 _ -> {
                     mutable row: |tickets|::Request = host.roots[index];
-                    let slot: @[u8] = path(names, row.slot);
-                    let implementation: @[u8] = path(names, row.implementation);
+                    let slot: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_len, row.slot);
+                    let implementation: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_len, row.implementation);
                     transition slot.length == 0 || implementation.length == 0 {
                         true -> false,
                         false -> {
@@ -70,7 +78,7 @@ machine collect(
                             row.implementation = |symbols|::intern_name(@mutable output.names, implementation);
                             output.rows[cursor] = row;
                             transition row.slot != 0 && row.implementation != 0 {
-                                true -> collect(host, names, output, cursor + 1),
+                                true -> collect(host, bytes, starts, lengths, count, byte_len, output, cursor + 1),
                                 false -> false
                             }
                         }

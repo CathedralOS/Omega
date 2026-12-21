@@ -1,3 +1,5 @@
+use {lowered_program_names}/publication_facts.omg as facts;
+use publication_inputs.omg as retained_inputs;
 // bindings.rs::ExecutedProductSelection. One published call can execute
 // repeatedly with different options. Keep its two paths with each result
 // while the publication still owns the names. Product resolves them later.
@@ -7,7 +9,6 @@ use {compiler_foundation}/semantic-records/source/source_selections.omg as catal
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
-use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -90,12 +91,13 @@ machine collect(
                         site: index,
                         execution: cursor,
                         scope: row.scope,
-                        request: binding.request,
+                        request: |retained_inputs|::operands(binding.request),
                         target: row.target,
                         mode: row.mode
                     };
                     transition {
-                        !valid_event(@binding, row) || !append(@publication.names, selected, output) -> false,
+                        !valid_event(@binding, row) || !append(|facts|::path(@publication.names, selected.request.subject.name), |facts|::path(@publication.names, selected.request.provider.name), selected, output) ->
+                            false,
                         _ -> collect(publication, executed, output, cursor + 1)
                     }
                 }
@@ -105,14 +107,21 @@ machine collect(
 }
 
 machine append(
-    names: @|symbols|::NamePool,
+    subject: @[u8],
+    provider: @[u8],
     selected: Selection,
     output: @mutable Executed
 ) -> bool8 {
     let at: u64 = output.count;
     mutable row: Selection = selected;
-    row.request.subject.name = |roots|::keep(names, selected.request.subject.name, @mutable output.names);
-    row.request.provider.name = |roots|::keep(names, selected.request.provider.name, @mutable output.names);
+    row.request.subject.name = match subject.length == 0 {
+        true -> 0,
+        false -> |symbols|::intern_name(@mutable output.names, subject)
+    };
+    row.request.provider.name = match provider.length == 0 {
+        true -> 0,
+        false -> |symbols|::intern_name(@mutable output.names, provider)
+    };
     transition {
         at >= output.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
         _ -> {
@@ -127,7 +136,7 @@ machine valid_event(
     binding: @|providers|::Binding,
     event: |tickets|::Provider
 ) -> bool8 {
-    let request: |types|::ProductOperands = binding.request;
+    let request: |types|::ProductOperands = |retained_inputs|::operands(binding.request);
     let targeted: bool8 = binding.targeted || binding.option.target;
     transition {
         request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start -> false,
@@ -175,7 +184,7 @@ public machine for_target(
         host.roots.original.root != original.root || host.roots.original.record_type != original.record_type || !|tickets|::returned_to(@host.roots, owner) ->
             false,
         host.roots.provider_sites != companion.providers.count || companion.providers.count > companion.providers.rows.length -> false,
-        !bounded(@companion.providers.names) || !bounded(@retained.names) -> false,
+        !|facts|::bounded(@companion.providers.names) || !bounded(@retained.names) -> false,
         count != host.roots.provider_count || count > host.roots.providers.length || count > retained.rows.length -> false,
         count == 0 && (retained.owner.invocation != 0 || retained.names.count != 0 || retained.names.byte_len != 0) -> false,
         count != 0 && !|tickets|::returned_to(@host.roots, retained.owner) -> false,
@@ -201,13 +210,13 @@ machine bounded(
 
 machine same_operand(
     issued: |types|::ProductOperand,
-    original: @|symbols|::NamePool,
+    original: @|facts|::NamePool,
     saved: |types|::ProductOperand,
     retained: @|symbols|::NamePool
 ) -> bool8 {
     let path: @[u8] = |paths|::path(retained, saved.name);
     issued.written.start == saved.written.start && issued.written.end == saved.written.end && issued.applied == saved.applied && path.length > 0
-        && |paths|::path(original, issued.name).length == path.length && |symbols|::name_equals(original, issued.name, path)
+        && |facts|::matches_text(original, issued.name, path)
 }
 
 machine same_scope(
@@ -244,7 +253,7 @@ machine matches(
                 event.target != saved.target || event.mode != saved.mode || !same_scope(event.scope, saved.scope) || !valid_event(@publication.rows[index], event) ->
                     false,
                 _ -> {
-                    let issued: |types|::ProductOperands = publication.rows[index].request;
+                    let issued: |types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
                     transition {
                         !|syntax|::same_source_span(issued.source_span, saved.request.source_span) -> false,
                         !same_operand(issued.subject, @publication.names, saved.request.subject, @retained.names) -> false,
@@ -280,7 +289,8 @@ machine retain_product(
             let row: Selection = input.rows[cursor];
             transition {
                 // A test-only provider cannot enter the Product roster.
-                (row.scope in |tickets|::ProviderScope::Product) && !append(@input.names, row, output) -> false,
+                (row.scope in |tickets|::ProviderScope::Product) && !append(|paths|::path(@input.names, row.request.subject.name), |paths|::path(@input.names, row.request.provider.name), row, output) ->
+                    false,
                 _ -> retain_product(input, output, cursor + 1)
             }
         }

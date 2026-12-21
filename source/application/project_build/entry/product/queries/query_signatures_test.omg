@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as published;
 use product/queries/query_applications.omg as applications;
 use product/queries/query_nominal.omg as nominal_type;
 use {psi_application_identity}/encoding.omg;
@@ -261,20 +262,17 @@ machine check_formal(
     build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     build.source = |custody|::TextSpan { start: 11, len: 87 };
     mutable query: |queries|::Query;
-    mutable names: |symbols|::NamePool;
+    mutable names: |published|::NamePool;
     query.operation = |ops|::BUILD_OP_PARAMETER_DESCRIPTION;
     query.occurrence = 1;
     query.result_type = 77;
-    query.selecting_machine = |syntax|::SyntaxSourceSpan {
+    query.selecting_machine = |published|::Origin { source_id: 3, span: |published|::Range { start: 8, end: 13 } };
+    query.operand.source_span = |published|::Origin {
         source_id: 3,
-        span: |syntax|::SyntaxSpan { start: 8, end: 13 }
+        span: |published|::Range { start: 54, end: 63 }
     };
-    query.operand.source_span = |syntax|::SyntaxSourceSpan {
-        source_id: 3,
-        span: |syntax|::SyntaxSpan { start: 54, end: 63 }
-    };
-    query.operand.subject.written = |syntax|::SyntaxSpan { start: 64, end: 83 };
-    query.operand.subject.name = |symbols|::intern_name(@mutable names, "|h|::Ops::run::this");
+    query.operand.subject.written = |published|::Range { start: 64, end: 83 };
+    query.operand.subject.name = |published|::intern_name(@mutable names, "|h|::Ops::run::this");
     let selected: u32 = |answers|::selected(@query, @names, "h", product);
     check(selected == formal);
     mutable rows: [|answers|::Declaration; 3];

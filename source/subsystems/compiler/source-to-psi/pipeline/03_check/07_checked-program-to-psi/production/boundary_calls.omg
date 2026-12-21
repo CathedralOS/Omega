@@ -3,10 +3,10 @@
 // share a service, while repeated calls reuse the same declaration.
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {symbol_table}/boundary_primitives.omg as primitives;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as primitives;
+use {lowered_program_names}/publication_facts.omg as syntax;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use production/machines/machine_order.omg;
 use production/values/field_projection.omg as projection;
@@ -53,7 +53,7 @@ machine find(
 
 // A service and its requirements share the declaring file's package.
 public machine service_name(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     owner: u32,
     key: [u8; 32],
     input: @mutable |codec|::CanonicalPublishInput
@@ -68,7 +68,7 @@ public machine service_name(
 }
 
 machine service(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     owner: u32,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
@@ -99,7 +99,7 @@ machine service(
 // them. Publishing a borrowed result would additionally require Rust's
 // declared_result_lifetimes. Only accept results with no such frontier.
 machine independent_result(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
 ) -> bool8 {
@@ -115,7 +115,7 @@ machine independent_result(
 // Local modules use the Product's identity. Dependency modules must own
 // a checked filename and package key. Build and toolchain files stay separate.
 machine declaration_scope(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     scope: u32
 ) -> bool8 {
     let slot: u64 = (scope as u64) -| 1;
@@ -139,7 +139,7 @@ machine declaration_scope(
 // to a checked internal provider in this module whose implementation does not
 // suspend or block.
 machine bound_nonwaiting_provider(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     member: u32,
     remaining: u64
@@ -179,8 +179,8 @@ machine bound_nonwaiting_provider(
 // Only a closed, nonwaiting signature can use a plain trait declaration.
 // An invocation carrying designated operands also needs selection custody.
 machine owner_of(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     row: |types|::BoundaryApplication,
     applied: bool8,
@@ -196,8 +196,8 @@ machine owner_of(
         row.receiver != 0 -> 0,
         primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
         !primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
-        !applied && (row.member_arguments != 0 || resolved.type_parameters[id - 1].count != 0) -> 0,
-        (resolved.generic_binders[id - 1].lifetimes != 0 && !independent_result(typed, shape, input)) -> 0,
+        !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
+        (resolved.lifetime_count[id - 1] != 0 && !independent_result(typed, shape, input)) -> 0,
         typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
         typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
@@ -208,7 +208,7 @@ machine owner_of(
             let index: u64 = (owner as u64) -| 1;
             transition {
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> 0,
-                resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> 0,
+                resolved.parameter_count[index] != 0 || resolved.lifetime_count[index] != 0 -> 0,
                 (primitive && service != owner) || (!primitive && resolved.symbol_parent[id - 1] != owner) || !declaration_scope(resolved, resolved.symbol_parent[index]) ->
                     0,
                 resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
@@ -221,8 +221,8 @@ machine owner_of(
 // Both halves identify one checked selection. Only a service declared
 // in this Build can name an entry in its artifact's service catalog.
 public machine selection_request(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     occurrence: u32,
     application: u32,
     catalog: @mutable Catalog,
@@ -261,8 +261,8 @@ public machine selection_request(
 // Bind a native commit to its actual activation instruction. The same
 // authored selection can appear more than once in a lowered program.
 machine native_request(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     machine_id: u64,
@@ -286,7 +286,7 @@ machine native_request(
             transition action {
                 |native|::Action::Absent -> absent,
                 |native|::Action::Prepare -> {
-                    let author: |syntax|::SyntaxSourceSpan = |queries|::author_of(resolved, program.machines[machine_id - 1].sym_id);
+                    let author: |syntax|::Origin = |queries|::author_of(resolved, program.machines[machine_id - 1].sym_id);
                     mutable saved: |types|::ProductOperands = row.operands;
                     transition {
                         author.source_id != saved.source_span.source_id || author.span.start >= author.span.end || author.span.end > saved.source_span.span.start ->
@@ -334,8 +334,8 @@ public machine is_host_process_exit_primitive(
 }
 
 public machine is_process_exit_call(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     inst: |ir|::LoweredInst
 ) -> bool8 {
     let application: u64 = inst.arg_a as u64;
@@ -354,8 +354,8 @@ public machine is_process_exit_call(
 }
 
 public machine declare_process_exit(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     caller_may_block: bool8,
@@ -407,8 +407,8 @@ public machine declare_process_exit(
 }
 
 public machine emit(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     machine_id: u64,
@@ -582,7 +582,7 @@ public machine emit(
 }
 
 machine declare(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     program: @|ir|::LoweredProgram,
     owner: u32,
     row: |types|::BoundaryApplication,
@@ -704,7 +704,7 @@ machine declare(
 // and the ceiling. The owning service stays separate from both.
 machine publish_requirement(
     rows: @|ir|::ServiceRows,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     requirement: u64,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
@@ -731,7 +731,7 @@ machine publish_requirement(
 // identities. A declaration may mention a service that has no call site.
 public machine publish_reach(
     program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     entry: u64,
     numbering: |machine_order|::Numbering,
     catalog: @mutable Catalog,
@@ -770,7 +770,7 @@ public machine publish_reach(
 
 machine publish_row(
     rows: @|ir|::ServiceRows,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     slot: u64,
     root: bool8,
     catalog: @mutable Catalog,
@@ -793,7 +793,7 @@ machine publish_row(
 machine mark_services(
     row: @[u64],
     count: u64,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
     selected: @mutable [bool8],
@@ -809,7 +809,7 @@ machine mark_services(
             transition {
                 owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_kind.length -> false,
                 !resolved.symbol_is_boundary_trait[owner - 1] || resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT -> false,
-                resolved.type_parameters[owner - 1].count != 0 || resolved.generic_binders[owner - 1].lifetimes != 0 -> false,
+                resolved.parameter_count[owner - 1] != 0 || resolved.lifetime_count[owner - 1] != 0 -> false,
                 _ -> {
                     let id: u64 = service(resolved, owner as u32, catalog, input);
                     transition {
@@ -859,7 +859,7 @@ machine append_services(
 // to used services, then intern uncalled declarations and their parents.
 machine declare_services(
     program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
     n: u64
@@ -881,7 +881,7 @@ machine declare_services(
 
 machine publish_parents(
     program: @|ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64

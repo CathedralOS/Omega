@@ -994,14 +994,12 @@ machine publish_entry_artifact(
 ) -> |stage07|::CanonicalPsiCustodyPublishResult {
     let pub_custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
     transition entry_name.length == 0u64 {
-        true -> |stage07|::publish_canonical_psiart_with_custody(resolved, typed, lowered, checked, @pub_custody, publication, output),
+        true -> |stage07|::publish_canonical_psiart_with_custody(lowered, checked, @pub_custody, publication, output),
         false -> {
             let selected: RootEntrySelection = find_root_nullary_entry(resolved, lowered, entry_name);
             transition selected.found && !selected.ambiguous {
                 true ->
                     |stage07|::publish_checked_callable(
-                        resolved,
-                        typed,
                         lowered,
                         checked,
                         @pub_custody,
@@ -1011,7 +1009,7 @@ machine publish_entry_artifact(
                         publication,
                         output
                     ),
-                false -> |stage07|::publish_for_entry(resolved, typed, lowered, checked, @pub_custody, entry_name, publication, output)
+                false -> |stage07|::publish_for_entry(lowered, checked, @pub_custody, entry_name, publication, output)
             }
         }
     }

@@ -7,14 +7,14 @@ use production/storage_types.omg as storage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 
 use members.omg;
 
 // A test names a source symbol. Select through exactly the same
 // declaration and case slice as construction, even for empty cases.
 public machine case_identity(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
@@ -50,7 +50,7 @@ public machine case_identity(
 }
 
 public machine establish(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     owner: u32,
     storage: u64,
@@ -82,7 +82,7 @@ public machine establish(
 }
 
 machine append_fields(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     slot: u64,
     values: @[u64],
@@ -120,7 +120,7 @@ machine append_fields(
 }
 
 machine matches_domain(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     symbol: u64,
     value: |ir|::LoweredInst
 ) -> bool8 {

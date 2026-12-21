@@ -1,6 +1,6 @@
+use {lowered_program_names}/lowered_types.omg as published_types;
+use {lowered_program_names}/publication_facts.omg as published;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_host_requests}/dependency_options.omg as options;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
@@ -182,11 +182,11 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     mutable summary: |inspection|::ModuleSummary;
     let names: [|prefix|::IdentitySlot; 0] = [];
     mutable publication: |source|::Companions;
-    mutable reference: |types|::ProductOperands;
+    mutable reference: |published_types|::ProductOperands;
     reference.source_span.source_id = 7;
     reference.source_span.span.start = 1;
     reference.source_span.span.end = 15;
-    reference.subject.name = |symbols|::intern_name(@mutable publication.service_names, "|io|::Read");
+    reference.subject.name = |published|::intern_name(@mutable publication.service_names, "|io|::Read");
     reference.subject.written.start = 18;
     reference.subject.written.end = 28;
     publication.count = 2;

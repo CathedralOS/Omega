@@ -1,5 +1,5 @@
-use cleanup.omg;
-use production/machines/boolean_edges.omg as edges;
+use {checked_program_to_psi}/cleanup.omg;
+use {checked_program_to_psi}/production/machines/boolean_edges.omg as edges;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use publish_canonical_psiart_test.omg as fixtures;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;

@@ -4,7 +4,6 @@
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {checked_program_to_psi}/production/storage_types.omg as field_storage;
 
 // A truth value in a guard needs no width of its own. A stored value
 // also needs a carrier that Stage 07 can encode without truncation.
@@ -12,7 +11,7 @@ machine boolean(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    |tside|::is_boolean_type(@typed.pool, ty) && |field_storage|::scalar_field(typed, ty)
+    |tside|::is_boolean_type(@typed.pool, ty) && scalar_field(typed, ty)
 }
 
 machine local_scalar(
@@ -67,7 +66,7 @@ machine fixed_scalar_array(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, |tside|::type_data_a(@typed.pool, ty))) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
+    scalar_field(typed, |tside|::runtime_carrier(typed, |tside|::type_data_a(@typed.pool, ty))) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
 }
 
 machine fixed_nested_scalar_array(
@@ -90,8 +89,10 @@ machine direct_value(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
 ) -> bool8 {
-    |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, type_id)) || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id)
-        || nominal_value(typed, type_id)
+    scalar_field(typed, |tside|::runtime_carrier(typed, type_id)) || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id) || nominal_value(
+        typed,
+        type_id
+    )
 }
 
 machine expression_result(
@@ -136,4 +137,49 @@ machine supported_boolean_operation(
             }
         }
     }
+}
+
+// Source-side eligibility uses the effective carrier, before publication.
+machine scalar_referent(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool8 {
+    let effective: u32 = |tside|::runtime_carrier(typed, ty);
+    let width: u32 = |tside|::type_data_b(@typed.pool, effective);
+    effective == |tside|::TYPE_BOOL || (|tside|::is_boolean_type(@typed.pool, effective) && |tside|::boolean_width(@typed.pool, effective) <= 4096)
+        || (|tside|::type_kind(@typed.pool, effective) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, effective) <= 1 && width > 0
+        && (width <= 64 || width == 128))
+}
+
+machine scalar_field(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool8 {
+    ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64 || scalar_referent(typed, ty)
+}
+
+machine shared_element(
+    pool: @|tside|::TypePool,
+    ty: u32
+) -> u32 {
+    let slice: u32 = |tside|::type_data_a(pool, ty);
+    transition {
+        |tside|::type_kind(pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(pool, ty) != |tside|::REF_ACCESS_SHARED -> |tside|::TYPE_NONE,
+        |tside|::type_kind(pool, slice) != |tside|::TY_KIND_SLICE -> |tside|::TYPE_NONE,
+        _ -> |tside|::type_data_a(pool, slice)
+    }
+}
+
+public machine shared_bytes(
+    pool: @|tside|::TypePool,
+    ty: u32
+) -> bool8 {
+    shared_element(pool, ty) == |tside|::TYPE_U8
+}
+
+public machine shared_byte_list(
+    pool: @|tside|::TypePool,
+    ty: u32
+) -> bool8 {
+    shared_bytes(pool, shared_element(pool, ty))
 }

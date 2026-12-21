@@ -6,8 +6,8 @@ use production/stored_views.omg as views;
 use applied_storage.omg as applied;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/values/field_projection.omg as projection;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -24,8 +24,8 @@ public data Shape [copy] {
 }
 
 public machine describe(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     ty: u32,
     map: @mutable |storage|::TypeMap,

@@ -1,9 +1,9 @@
 // Source types and symbol spellings needed by the existing canonical writer.
 // Resolve nominal children before their enclosing storage declarations.
 use {psi_artifact_codec}/publication/canonical_publish.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
-use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -75,7 +75,7 @@ public machine value_scalar(
 }
 
 public machine is_uninhabited(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     type_id: u32
 ) -> bool8 {
@@ -89,7 +89,7 @@ public machine is_uninhabited(
 // Only the declaration may lose a policy wrapper. A different explicit
 // policy on the supplied value is never a carrier match.
 public machine matches_field_value(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     receiver: u32,
     symbol: u32,
     actual: u32
@@ -100,14 +100,14 @@ public machine matches_field_value(
 }
 
 public machine unwrap_policy_integer(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     type_id: u32
 ) -> u32 {
     |typed_table|::runtime_carrier(typed, type_id)
 }
 
 public machine scalar_type_for_type_id(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     type_id: u32
 ) -> |scalar_body|::ScalarType {
     let effective: u32 = unwrap_policy_integer(typed, type_id);
@@ -177,7 +177,7 @@ public machine fixed_storage_scalar(
 // A pointer-sized integer can share a register width without having
 // a target-independent storage identity.
 public machine fixed_integer(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     ty: u32
 ) -> bool8 {
     let effective: u32 = unwrap_policy_integer(typed, ty);
@@ -186,21 +186,21 @@ public machine fixed_integer(
 }
 
 public machine scalar_referent(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     ty: u32
 ) -> bool8 {
     |scalar_body|::is_boolean(scalar_type_for_type_id(typed, ty)) || fixed_integer(typed, ty)
 }
 
 public machine scalar_field(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     ty: u32
 ) -> bool8 {
     ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 || scalar_referent(typed, ty)
 }
 
 public machine fixed_cast_scalar(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     element: u32
 ) -> u32 {
     let effective: u32 = unwrap_policy_integer(typed, element);
@@ -244,7 +244,7 @@ public data Name [copy] {
 }
 
 machine file_name(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
     symbol: u32,
     source: |resolved_table|::ModuleFile,
     input: @mutable |canonical_publish|::CanonicalPublishInput
@@ -296,14 +296,14 @@ public machine declaration_key(
 // callable identity carries the ordinal that distinguishes equal leaves.
 // Only a named conformance contributes a qualifier to a Product method.
 public machine push_declaration_path(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
     symbol: u32,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
     collect(resolved, symbol, symbol, input, |canonical_publish|::CANONICAL_MAX_MACHINES)
 
     machine collect(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_table|::Publication,
         leaf: u32,
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput,
@@ -324,7 +324,7 @@ public machine push_declaration_path(
                     parent == 0 || parent > resolved.symbol_count || owner >= resolved.symbol_kind.length || owner >= resolved.symbol_parent.length ->
                         Name { .. },
                     resolved.symbol_kind[owner] != |resolved_table|::KIND_TRAIT -> collect(resolved, leaf, parent, input, fuel - 1),
-                    slot >= resolved.machine_overloads.length || !resolved.machine_overloads[slot].has_body -> Name { .. },
+                    slot >= resolved.has_body.length || !resolved.has_body[slot] -> Name { .. },
                     resolved.symbol_parent[owner] > resolved.symbol_count -> Name { .. },
                     _ -> {
                         let file: |resolved_table|::ModuleFile = |resolved_table|::declaration_file(resolved, resolved.symbol_parent[owner]);
@@ -376,7 +376,7 @@ public machine push_declaration_path(
     // Two providers of the same trait can both define the same method.
     // Preserve the named conformance as the outer declaration.
     machine named_conformance(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_table|::Publication,
         owner: u32
     ) -> bool8 {
         let slot: u64 = (owner as u64) -| 1;
@@ -386,7 +386,7 @@ public machine push_declaration_path(
 }
 
 public machine push_name(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
     symbol: u32,
     prefix: @[u8],
     input: @mutable |canonical_publish|::CanonicalPublishInput
@@ -399,7 +399,7 @@ public machine push_name(
 }
 
 public machine push_interned(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
     name_id: u32,
     prefix: @[u8],
     input: @mutable |canonical_publish|::CanonicalPublishInput
@@ -430,8 +430,8 @@ public machine push_interned(
 // Keep the owner's authenticated path in the type coordinate. Import aliases
 // and local type pool indices are deliberately absent from the spelling.
 machine application_name(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     owner: u32,
     argument: u32,
     receiver: u32,
@@ -465,8 +465,8 @@ machine application_name(
     }
 
     machine argument_name(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        resolved: @|resolved_table|::Publication,
+        typed: @|typed_table|::LoweredTypes,
         argument: u32,
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput
@@ -526,7 +526,7 @@ machine application_name(
     }
 
     machine nominal(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_table|::Publication,
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> bool8 {
@@ -534,15 +534,16 @@ machine application_name(
         transition {
             symbol == 0 || slot >= |resolved_table|::MAX_SYMBOLS -> false,
             _ -> {
-                let module_name: @[u8] = |resolved_table|::isa_module_prefix(resolved, resolved.symbol_parent[slot]);
-                let installed: bool8 = resolved.build_prelude_data[slot] || |applications|::installed_record(resolved, symbol) || module_name.length > 0
+                let prefix: |resolved_table|::Prefix = |resolved_table|::module_prefix(resolved, resolved.symbol_parent[slot]);
+                let installed: bool8 = resolved.build_prelude_data[slot] || |applications|::installed_record(resolved, symbol) || prefix.used > 0
                     || |resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]);
                 transition {
+                    prefix.used > prefix.bytes.length -> false,
                     !installed && resolved.symbol_parent[slot] != |resolved_table|::ROOT_SYMBOL -> package_name(resolved, symbol, input),
                     !append(input, "name(") || (installed && !append(input, "nominal\\(toolchain-owner\\,path\\(")) -> false,
                     _ -> {
                         let path: @[u8] = match installed {
-                            true -> module_name,
+                            true -> @prefix.bytes[..prefix.used],
                             false -> "root::"
                         };
                         let name: Name = push_name(resolved, symbol, path, input);
@@ -556,7 +557,7 @@ machine application_name(
     // Encode the defining path as a nominal identity first. Nested atoms
     // escape the path and then the complete name at their respective levels.
     machine package_name(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_table|::Publication,
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> bool8 {
@@ -618,8 +619,8 @@ public data Frame [copy] {
 // A bare slice is not an owned field or result.
 machine needs_layout(
     program: @|lowered_ir|::LoweredProgram,
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     ty: u32,
     reference: bool8
 ) -> bool8 {
@@ -635,8 +636,8 @@ machine needs_layout(
 // Scalar values are inline. Borrows need a storage declaration even for a
 // scalar. Arrays and records use the same declarations for both access modes.
 public machine declare(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     ty: u32,
     reference: bool8,
@@ -670,7 +671,7 @@ public machine declare(
 }
 
 machine leaf(
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    typed: @|typed_table|::LoweredTypes,
     ty: u32,
     reference: bool8,
     input: @mutable |canonical_publish|::CanonicalPublishInput
@@ -750,8 +751,8 @@ machine layout(
 // Mirrors lower/places/declaration.rs. A parent can only refer to complete
 // child rows. A recursive by-value shape cannot finish within the type page.
 machine visit(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     map: @mutable TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput,
@@ -868,9 +869,9 @@ machine visit(
                     }
                 },
                 owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
-                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || typed.cleanup_selections[index].application.arena_index != 0 ->
+                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || typed.has_cleanup[index] ->
                     Declaration::Unsupported,
-                row.shape_tag == |type_wire|::TAG_OPAQUE && (kind != |typed_table|::TY_KIND_DATA || resolved.data_lifetime_count[index] != 0 || resolved.type_parameters[index].count != 0) ->
+                row.shape_tag == |type_wire|::TAG_OPAQUE && (kind != |typed_table|::TY_KIND_DATA || resolved.data_lifetime_count[index] != 0 || resolved.parameter_count[index] != 0) ->
                     Declaration::Unsupported,
                 row.shape_tag == 0 || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
@@ -989,8 +990,8 @@ data StoredApplication {
 }
 
 machine aggregate(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     receiver: u32,
     owner: u32,
     row: Layout,
@@ -1015,7 +1016,7 @@ machine aggregate(
             };
             let linear: bool8 = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
             let argument: u32 = |applications|::type_argument(resolved, typed, receiver);
-            let coordinate: bool8 = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
+            let coordinate: bool8 = resolved.parameter_count[index] != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
                 || |applications|::installed_record(resolved, owner);
             let name: Name = match coordinate {
                 true -> application_name(resolved, typed, owner, argument, receiver, map, input),
@@ -1081,8 +1082,8 @@ machine aggregate(
 }
 
 machine variants(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     owner: u32,
     base: u64,
     fields: @[|lowered_ir|::SourceField],
@@ -1146,8 +1147,8 @@ machine variants(
 // the same retained contract. An unknown qualification cannot degrade to
 // an ordinary byte view just because its storage type was already interned.
 machine byte_predicate(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     owner: u32,
     domain: u32
 ) -> u8 {
@@ -1167,8 +1168,8 @@ machine byte_predicate(
 // a corresponding argument on its parent. An erased parameter, a
 // substitution or an array of applications gives no such evidence.
 machine retains_lifetime(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     ty: u32,
     row: |canonical_publish|::PublishedStructuralTypeSpec
 ) -> bool8 {
@@ -1181,8 +1182,8 @@ machine retains_lifetime(
 }
 
 machine members(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     owner: u32,
     fields: @[|lowered_ir|::SourceField],
     map: @TypeMap,

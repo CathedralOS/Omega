@@ -33,8 +33,6 @@ use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
-use {checked_program_to_psi}/production/storage_types.omg as field_storage;
-use {checked_program_to_psi}/production/stored_views.omg as views;
 
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
@@ -675,15 +673,7 @@ public machine compile_source_to_canonical_psiart_v4(
     crashes? Trap {
     let check_res: ParseThroughCheckResult = parse_through_check_text(source, workspace);
     transition check_res {
-        ParseThroughCheckResult::Complete ->
-            |stage07_canonical|::publish_canonical_psiart(
-                @workspace.resolved,
-                @workspace.typed,
-                @workspace.lowered,
-                @workspace.verdict,
-                publish_workspace,
-                output
-            ),
+        ParseThroughCheckResult::Complete -> |stage07_canonical|::publish_canonical_psiart(@workspace.lowered, @workspace.verdict, publish_workspace, output),
         _ ->
             |stage07_canonical|::CanonicalPsiPublishResult {
                 ok: false,
@@ -1209,7 +1199,7 @@ machine borrowed_result(
                     let access: u32 = |tside|::type_data_b(@workspace.typed.pool, result);
                     transition {
                         body.sym_id != symbol || |tside|::type_kind(@workspace.typed.pool, result) != |tside|::TY_KIND_REFERENCE -> false,
-                        |field_storage|::scalar_referent(@workspace.typed, element) ->
+                        |application|::scalar_referent(@workspace.typed, element) ->
                             (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE) && workspace.lowered.machine_result_lifetime_binder[id - 1]
                                 && workspace.lowered.machine_result_lifetime_params[id - 1] != 0,
                         lifetimes != 1 -> false,
@@ -1394,7 +1384,7 @@ machine direct_field(
     let id: u64 = member.receiver.arena_index as u64;
     // Use the wire field declaration for both reads and writes. Integer
     // widths outside the built-in roster have interned type IDs.
-    let scalar: bool8 = |field_storage|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
+    let scalar: bool8 = |application|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
             && (scalar || (allow_aggregate && (|application|::nominal_value(typed, ty) || |application|::fixed_nested_scalar_array(typed, ty)
             || record_reference(typed, ty)))) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
@@ -1429,7 +1419,7 @@ machine writable_scalar_deref(
             let ref_ty: u32 = workspace.typed.expr_types[operand - 1u64];
             let access: u32 = |tside|::type_data_b(@workspace.typed.pool, ref_ty);
             |tside|::type_kind(@workspace.typed.pool, ref_ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_MUTABLE || access == (|semantics|::REF_WRITE_ONLY as u32))
-                && |tside|::type_data_a(@workspace.typed.pool, ref_ty) == type_id && (|field_storage|::scalar_referent(@workspace.typed, type_id)
+                && |tside|::type_data_a(@workspace.typed.pool, ref_ty) == type_id && (|application|::scalar_referent(@workspace.typed, type_id)
                 || |application|::float_scalar(@workspace.typed, type_id))
         }
     }
@@ -1996,8 +1986,8 @@ machine argument_length(
         _ -> {
             let ty: u32 = typed.expr_types[id - 1];
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
-            (receiver in |values|::ExpressionNode::Name && |views|::shared_byte_list(@typed.pool, ty)) || ((receiver in |values|::ExpressionNode::Name
-                || receiver in |values|::ExpressionNode::Indexed) && |views|::shared_bytes(@typed.pool, ty))
+            (receiver in |values|::ExpressionNode::Name && |application|::shared_byte_list(@typed.pool, ty)) || ((receiver in |values|::ExpressionNode::Name
+                || receiver in |values|::ExpressionNode::Indexed) && |application|::shared_bytes(@typed.pool, ty))
         }
     }
 }
@@ -2075,7 +2065,7 @@ machine supported_expressions(
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((|application|::boolean(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (|application|::local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)
-                        || (|field_storage|::scalar_referent(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::Dereference)),
+                        || (|application|::scalar_referent(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::Dereference)),
                 // The statement walk checks the entire block, including each
                 // local initializer. Use its checked exit type just as for a
                 // match arm. A terminal dispatch or crash has no value to store.
@@ -2167,12 +2157,7 @@ public machine has_checked_application_entry(
     workspace: @Stage06Workspace,
     entry_name: @[u8]
 ) -> bool8 {
-    |stage06_check|::is_admitted(@workspace.verdict) && |stage07_canonical|::select_application_entry(
-        @workspace.resolved,
-        @workspace.typed,
-        @workspace.lowered,
-        entry_name
-    ) != 0
+    |stage06_check|::is_admitted(@workspace.verdict) && |stage07_canonical|::select_application_entry(@workspace.lowered, entry_name) != 0
 }
 
 // A layout application selects a member of a particular implementation.
@@ -2226,8 +2211,6 @@ machine publish_callable(
     crashes? Trap {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
     let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
-        @workspace.resolved,
-        @workspace.typed,
         @workspace.lowered,
         @workspace.verdict,
         @custody,
@@ -2272,7 +2255,6 @@ public machine publish_checked_cli_application(
                     ApplicationPublication { .. },
                 row.param_count != 1 || parameter >= workspace.lowered.locals.length || parameter >= (workspace.lowered.local_count as u64) ->
                     ApplicationPublication { .. },
-                !|views|::shared_byte_list(@workspace.typed.pool, workspace.lowered.locals[parameter].type_id) -> ApplicationPublication { .. },
                 !direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
                 _ -> publish_callable(expected as u32, symbol, target, workspace, publish_workspace, output)
             }
@@ -2321,7 +2303,7 @@ public machine publish_checked_test(
                 span.start >= span.end || span.end > source.length -> refused,
                 _ -> {
                     let name: @[u8] = @source[span.start..span.end];
-                    let selected: u64 = |stage07_canonical|::select_application_entry(@workspace.resolved, @workspace.typed, @workspace.lowered, name);
+                    let selected: u64 = |stage07_canonical|::select_application_entry(@workspace.lowered, name);
                     transition {
                         selected == 0 || selected != (entries[root].machine_id as u64) || !|rside|::name_equals(@workspace.resolved.names, workspace.resolved.symbol_name[slot], name) ->
                             refused,
@@ -2366,8 +2348,6 @@ public machine publish_checked_imported_test(
                             let id: u32 = entries[root].machine_id;
                             let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
                             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_test(
-                                @workspace.resolved,
-                                @workspace.typed,
                                 @workspace.lowered,
                                 @workspace.verdict,
                                 @custody,
@@ -2420,8 +2400,6 @@ machine publish_direct(
     transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
-                @workspace.resolved,
-                @workspace.typed,
                 @workspace.lowered,
                 @workspace.verdict,
                 @custody,
@@ -2510,8 +2488,6 @@ machine publish_checked_build(
     custody.requested_target_id = host as u32;
     custody.selection_target_id = host as u32;
     let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_build_entry(
-        @workspace.resolved,
-        @workspace.typed,
         @workspace.lowered,
         @workspace.verdict,
         @custody,

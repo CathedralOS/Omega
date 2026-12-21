@@ -1,3 +1,6 @@
+use {lowered_program_names}/lowered_types.omg as lowered;
+use {lowered_program_names}/publication_facts.omg as facts;
+use publication_inputs.omg as retained_inputs;
 // Join the returned native sites to the checked Build while all name
 // pools and the publication are still live. This authenticates operands for
 // Product lookup. It does not select a Product declaration or a supplier.
@@ -22,8 +25,8 @@ public machine validate(
     entry: u64,
     session: @|installed|::Session,
     result: |receiver|::Invocation,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable
+    resolved: @|facts|::Publication,
+    typed: @|lowered|::LoweredTypes
 ) -> bool8 {
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: session.last_activation,
@@ -42,7 +45,7 @@ public machine validate(
         owner.invocation == 0 || owner.invocation != session.host.registrations.owner.activation_id || !|tickets|::returned_to(@session.host.roots, owner) ->
             false,
         !same_owner(owner, session.native.owner) || !same_owner(owner, session.host.native_bindings.owner) -> false,
-        !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || typed.selection_count > typed.selections.length -> false,
+        typed.symbol_count != (resolved.symbol_count as u64) || typed.selection_count > typed.selections.length -> false,
         count == 0 || count != session.host.roots.native_sites || count != session.host.native_bindings.count -> false,
         count > session.native.formations.length || count > session.host.native_bindings.selections.length || pairs > session.host.roots.pairs.length -> false,
         calls == 0 || calls > companion.calls.length || session.call_count > session.calls.length -> false,
@@ -147,25 +150,25 @@ machine selected(
 
 machine checked(
     expected: |sites|::Selection,
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     session: @|installed|::Session,
     slot: u64,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable
+    resolved: @|facts|::Publication,
+    typed: @|lowered|::LoweredTypes
 ) -> bool8 {
     let declaration: |sites|::Declaration = expected.declaration;
     let occurrence: u32 = declaration.occurrence;
     let id: u64 = occurrence as u64;
-    let name: @[u8] = |paths|::path(names, declaration.operand.subject.name);
+    let name: @[u8] = |facts|::path(names, declaration.operand.subject.name);
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || name.length == 0 -> false,
         slot >= session.native.formations.length || slot >= session.host.native_bindings.selections.length -> false,
         !selected(expected, session.host.native_bindings.selections[slot], @session.host.native_bindings.names, name) -> false,
         !selected(expected, session.native.formations[slot], @session.native.names, name) -> false,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let row: |lowered|::BuildSelection = typed.selections[id - 1];
             transition {
-                !same_operand(declaration.operand, row.operands) || !|bytes|::bytes_equal(name, |paths|::path(@typed.selection_names, row.operands.subject.name)) ->
+                !same_operand(declaration.operand, |retained_inputs|::operands(row.operands)) || !|bytes|::bytes_equal(name, |facts|::path(@typed.selection_names, row.operands.subject.name)) ->
                     false,
                 !(|source|::native_action(resolved, typed, occurrence, row.prepare) in |native|::Action::Prepare) -> false,
                 _ ->
@@ -195,11 +198,11 @@ machine next_native(
 // into ordinary calls, not into the interpreter's interleaved site list.
 machine walk(
     calls: @[|source|::Call],
-    names: @|symbols|::NamePool,
+    names: @|facts|::NamePool,
     pairs: @[|tickets|::Pair],
     session: @|installed|::Session,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|facts|::Publication,
+    typed: @|lowered|::LoweredTypes,
     pending: @mutable [bool8],
     cursor: u64,
     prepared: u64,
@@ -241,8 +244,8 @@ machine walk(
                                                 preparation: preparation,
                                                 declaration: |sites|::Declaration {
                                                     occurrence: occurrence,
-                                                    selecting_machine: selecting_machine,
-                                                    operand: operand
+                                                    selecting_machine: |retained_inputs|::origin(selecting_machine),
+                                                    operand: |retained_inputs|::operands(operand)
                                                 },
                                                 site: installed_pair.commit,
                                                 storage: storage,

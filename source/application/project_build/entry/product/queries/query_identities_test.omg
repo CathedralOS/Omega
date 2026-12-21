@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as published;
 use product/queries/query_identities.omg as identities;
 use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
@@ -134,20 +135,17 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     build.source = |custody|::TextSpan { start: 13, len: 93 };
     mutable query: |queries|::Query;
-    mutable names: |symbols|::NamePool;
+    mutable names: |published|::NamePool;
     query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
     query.occurrence = 1;
     query.result_type = 77;
-    query.selecting_machine = |syntax|::SyntaxSourceSpan {
+    query.selecting_machine = |published|::Origin { source_id: 3, span: |published|::Range { start: 8, end: 13 } };
+    query.operand.source_span = |published|::Origin {
         source_id: 3,
-        span: |syntax|::SyntaxSpan { start: 8, end: 13 }
+        span: |published|::Range { start: 54, end: 59 }
     };
-    query.operand.source_span = |syntax|::SyntaxSourceSpan {
-        source_id: 3,
-        span: |syntax|::SyntaxSpan { start: 54, end: 59 }
-    };
-    query.operand.subject.written = |syntax|::SyntaxSpan { start: 60, end: 89 };
-    query.operand.subject.name = |symbols|::intern_name(@mutable names, "|t|::Services::allocate_pages");
+    query.operand.subject.written = |published|::Range { start: 60, end: 89 };
+    query.operand.subject.name = |published|::intern_name(@mutable names, "|t|::Services::allocate_pages");
     let selected: u32 = |answers|::selected(@query, @names, "t", product);
     check(selected == field);
     mutable rows: [|answers|::Declaration; 2];

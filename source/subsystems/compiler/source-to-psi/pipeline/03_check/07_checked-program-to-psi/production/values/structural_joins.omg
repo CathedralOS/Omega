@@ -5,14 +5,14 @@ use production/machines/boolean_edges.omg;
 use cleanup.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use production/storage_types.omg as storage;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 
 public machine exclusive_integer(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     ty: u32
 ) -> bool8 {
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
@@ -21,8 +21,8 @@ public machine exclusive_integer(
 }
 
 public machine parameter(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     ty: u32,
     block_id: u64,
@@ -93,7 +93,7 @@ machine arrivals(
 }
 
 public machine argument(
-    typed: @|types|::TypedSyntaxSideTable,
+    typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
     row: |ir|::LoweredBlock,
     places: @[|projection|::Place],

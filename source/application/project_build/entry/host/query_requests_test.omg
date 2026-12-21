@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as published;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -95,7 +96,10 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     files.build.source.len = 188;
     files.page.source.start = 199;
     mutable query: |queries|::Query = |local|::query(@mutable files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 73, 83, "|h|::Ops::run::this");
-    query.selecting_machine = span(27, 32);
+    query.selecting_machine = |published|::Origin {
+        source_id: 3,
+        span: |published|::Range { start: 27, end: 32 }
+    };
     query.result_type = 12;
     mutable fixture: |wire|::Fixture;
     |wire|::fixture(@mutable fixture, |places|::INT_WIRE_UNSIGNED);
@@ -106,7 +110,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     publication.entry_id = 3;
     publication.count = 2;
     publication.fingerprint[1] = 6;
-    check(query.operand.subject.name == |symbols|::intern_name(@mutable publication.service_names, "|h|::Ops::run::this"));
+    check(query.operand.subject.name == |published|::intern_name(@mutable publication.service_names, "|h|::Ops::run::this"));
     publication.calls[0] = |source|::Call {
         machine_id: 3,
         operation_id: 1,

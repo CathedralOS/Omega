@@ -4634,8 +4634,6 @@ machine product_reach(
     |reach|::check(
         packages,
         |reach|::Selection { registered: registered, target: product.slot.owner },
-        @product.checked.resolved,
-        @product.checked.typed,
         @product.checked.lowered,
         @product.checked.verdict,
         product.machine_id,

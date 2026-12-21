@@ -28,8 +28,8 @@ use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
@@ -174,14 +174,13 @@ public machine validate_publication_custody(
 // the same lowered machine, independently of any codec or output capacity.
 // Zero means refusal. Only an unbound codec request may use the last row.
 public machine select_entry(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     entry_name: @[u8]
 ) -> u64 {
     let count: u64 = program.machine_count as u64;
     transition count > 0 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
         false -> 0u64,
-        true -> select(program, |resolved_table|::lookup_name_id(@resolved.names, entry_name), entry_name.length == 0, 0, count, 0)
+        true -> select(program, |resolved_table|::lookup_name_id(@program.types.publication.names, entry_name), entry_name.length == 0, 0, count, 0)
     }
 
     machine select(
@@ -213,13 +212,11 @@ public machine select_entry(
 // Like synchronization/transfers.rs::direct, check the whole module when
 // any machine advertises suspension. A declaration alone is not a call.
 public machine select_application_entry(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     entry_name: @[u8]
 ) -> u64 {
-    let entry: u64 = select_entry(resolved, program, entry_name);
-    match entry != 0 && entry_name.length != 0 && direct_execution(typed, program) {
+    let entry: u64 = select_entry(program, entry_name);
+    match entry != 0 && entry_name.length != 0 && direct_execution(program) {
         true -> entry,
         false -> 0
     }
@@ -228,17 +225,16 @@ public machine select_application_entry(
 // The same synchronous runner executes named applications and tests
 // selected by their checked satisfaction edge.
 machine direct_execution(
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram
 ) -> bool8 {
     let count: u64 = program.machine_count as u64;
     transition count <= program.machines.length {
-        true -> direct(typed, program, count, false),
+        true -> direct(@program.types, program, count, false),
         false -> false
     }
 
     machine direct(
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         remaining: u64,
         suspends_anywhere: bool8
@@ -265,7 +261,7 @@ machine direct_execution(
     }
 
     machine internal(
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         remaining: u64
     ) -> bool8
@@ -284,7 +280,7 @@ machine direct_execution(
     }
 
     machine bound_internal_provider(
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         application: u32
     ) -> bool8 {
@@ -300,7 +296,7 @@ machine direct_execution(
     }
 
     machine has_nonwaiting_selection(
-        typed: @|typed_table|::TypedSyntaxSideTable,
+        typed: @|typed_table|::LoweredTypes,
         program: @|lowered_ir|::LoweredProgram,
         member: u32,
         remaining: u64
@@ -382,22 +378,18 @@ machine failed_custody_result(
 // wire bytes while enforcing explicit Stage 07 custody/production preconditions
 // and returning the sealed BLAKE3 fingerprint + `ClosedTerminalModuleMeta`.
 public machine publish_canonical_psiart_with_custody(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
-    publish_for_entry(resolved, typed, program, verdict, custody, "", workspace, output)
+    publish_for_entry(program, verdict, custody, "", workspace, output)
 }
 
 // An application binding must select a unique nullary unit machine.
 // Only unbound codec callers may fall back to the last declaration.
 public machine publish_for_entry(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
@@ -405,11 +397,13 @@ public machine publish_for_entry(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
     let entry: u64 = match entry_name.length == 0 {
-        true -> select_entry(resolved, program, entry_name),
-        false -> select_application_entry(resolved, typed, program, entry_name)
+        true -> select_entry(program, entry_name),
+        false -> select_application_entry(program, entry_name)
     };
     publish_selected(
         resolved,
@@ -441,8 +435,6 @@ public data CallablePurpose [copy] {
 // final machine. Keep this separate from nullary application name lookup.
 // The ID is local to this checked program, never a link into another module.
 public machine publish_checked_callable(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
@@ -452,6 +444,8 @@ public machine publish_checked_callable(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
@@ -464,8 +458,6 @@ public machine publish_checked_callable(
 // Imported tests need not have an application-visible name. Rejoin the
 // discovered symbol, machine and requirement in this checked program.
 public machine publish_checked_test(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
@@ -475,6 +467,8 @@ public machine publish_checked_test(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
@@ -490,7 +484,7 @@ public machine publish_checked_test(
             failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         slot >= program.residual_requires.length || slot >= program.residual_ensures.length || program.residual_requires[slot] || program.residual_ensures[slot] ->
             failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
-        !direct_execution(typed, program) -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+        !direct_execution(program) -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         _ ->
             publish_selected(
                 resolved,
@@ -508,7 +502,7 @@ public machine publish_checked_test(
 }
 
 machine check_callable(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     machine_id: u32,
@@ -530,8 +524,6 @@ machine check_callable(
 // Publish checked code only. The activation still owns admission and the
 // live BuildPlan loan. Neither is granted by a portable artifact.
 public machine publish_build_entry(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
@@ -541,6 +533,8 @@ public machine publish_build_entry(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
     let record: u32 = |build_entry|::receiver_type(resolved, typed, program, machine_id, machine_symbol, build_plan_symbol);
@@ -581,8 +575,6 @@ public data RetainedCallable [copy] {
 }
 
 public machine append_checked_callable(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
@@ -590,6 +582,8 @@ public machine append_checked_callable(
     machine_symbol: u32,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> RetainedCallable {
+    let resolved: @|resolved_table|::Publication = @program.types.publication;
+    let typed: @|typed_table|::LoweredTypes = @program.types;
     let base: u64 = workspace.input.machine_count;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     transition {
@@ -633,8 +627,8 @@ public machine all_boundaries_discharged(
 }
 
 machine publish_selected(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
@@ -780,23 +774,13 @@ machine seal_publication(
 // Publishes an admitted `LoweredProgram` to canonical `PSIART` v4 (`PSITERM\0`) wire bytes
 // consumable by `{psi_artifact_codec}/closed_module.omg`, the Psi interpreter, and `saved_psi_to_native`.
 public machine publish_canonical_psiart(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiPublishResult {
     let default_custody: CanonicalPublicationCustody = default_portable_publication_custody();
-    let custody_result: CanonicalPsiCustodyPublishResult = publish_canonical_psiart_with_custody(
-        resolved,
-        typed,
-        program,
-        verdict,
-        @default_custody,
-        workspace,
-        output
-    );
+    let custody_result: CanonicalPsiCustodyPublishResult = publish_canonical_psiart_with_custody(program, verdict, @default_custody, workspace, output);
     custody_result.result
 }
 

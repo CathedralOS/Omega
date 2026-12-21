@@ -1,0 +1,89 @@
+use {omega}/build/dependency.omg;
+use publish_canonical_psiart_test.omg as canonical_tests;
+use publication_checks_test.omg;
+use product_queries_test.omg as query_tests;
+use boundary_identity_test.omg as identity_tests;
+use provider_candidates_test.omg as candidate_tests;
+use cleanup_test.omg as cleanup_tests;
+use constant_storage_test.omg as constant_tests;
+use selected_layouts_test.omg as selected_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "publication_integration_tests" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program"
+        })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/foundation" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/machines/block_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/storage/storage_operations" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/identities/applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/codec" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/syntax-trees" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/lowered-program" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/checked-program" })
+    );
+    _ = builder.tests.group::<|publication_checks_test|::PublicationChecks::run>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::run>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::callable_ids>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::capacities>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::call_arguments>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::checked_operands>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::integer_evidence>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::test_groups>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::scalar_views>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::nested_arrays_and_borrows>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::array_carriers>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::array_layout>();
+    _ = builder.tests.group::<|selected_tests|::SelectedLayoutTests::run>();
+    _ = builder.tests.group::<|query_tests|::ProductQueryTests::run>();
+    _ = builder.tests.group::<|identity_tests|::BoundaryIdentityTests::run>();
+    _ = builder.tests.group::<|candidate_tests|::StaticCandidateTests::run>();
+    _ = builder.tests.group::<|candidate_tests|::NativeBindingTests::run>();
+    _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run>();
+    _ = builder.tests.group::<|constant_tests|::ConstantStorageTests::run>();
+}

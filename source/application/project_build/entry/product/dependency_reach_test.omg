@@ -1,3 +1,4 @@
+use {lowered_program_names}/publication_facts.omg as facts;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_build_execution_inputs}/local_sources.omg;
 use product/service_declarations.omg as services;
@@ -8,7 +9,6 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use host/dependency_ceilings.omg as ceilings;
 use product/dependency_reach.omg as reach;
 use host/package_closure.omg as packages;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -48,9 +48,7 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     crashes? Trap {
     let hosted: |reach|::Selection = |reach|::Selection { registered: true, target: |targets|::PROFILE_LINUX_X64 };
     mutable graph: |packages|::Closure;
-    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
-    mutable typed: |types|::TypedSyntaxSideTable;
     mutable verdict: |checked|::CheckedProgramVerdict;
     mutable scratch: |canonical|::CanonicalPublishInput;
     graph.root.bytes[0] = 1;
@@ -64,22 +62,20 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     graph.edges[0].alias_len = 4;
     graph.used = 8;
     expect(|bytes|::patch_bytes(@mutable graph.aliases[..], 0, "leafalso"));
-    let scope: u32 = declare(@mutable resolved, 0, |symbols|::KIND_MODULE, "leaf");
-    let filename: u32 = |symbols|::intern_name(@mutable resolved.names, "leaf.omg");
-    expect(|symbols|::retain_file(
-        @mutable resolved,
-        |symbols|::ModuleFile {
-            scope: scope,
-            filename: filename,
-            owner: |symbols|::FileOwner::Package {
-                key: |provenance|::PackageKeyIdentity { digest: graph.packages[1].bytes }
-            }
+    let scope: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MODULE, "leaf");
+    let filename: u32 = |facts|::intern_name(@mutable program.types.publication.names, "leaf.omg");
+    program.types.publication.imported_file_count = 1;
+    program.types.publication.imported_files[0] = |facts|::ModuleFile {
+        scope: scope,
+        filename: filename,
+        owner: |facts|::FileOwner::Package {
+            key: |provenance|::PackageKeyIdentity { digest: graph.packages[1].bytes }
         }
-    ) == true);
-    let service: u32 = declare(@mutable resolved, 0, |symbols|::KIND_TRAIT, "Exit");
-    program.machines[0].sym_id = declare(@mutable resolved, 0, |symbols|::KIND_MACHINE, "start");
-    program.machines[1].sym_id = declare(@mutable resolved, scope, |symbols|::KIND_MACHINE, "live");
-    program.machines[2].sym_id = declare(@mutable resolved, 0, |symbols|::KIND_MACHINE, "pure");
+    };
+    let service: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, "Exit");
+    program.machines[0].sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "start");
+    program.machines[1].sym_id = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "live");
+    program.machines[2].sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "pure");
     program.machine_count = 3;
     program.reach.counts[0] = 1;
     program.reach.counts[1] = 1;
@@ -90,8 +86,8 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     verdict.calls.count = 2;
     verdict.calls.edges[0] = |checked|::CheckedCall { caller_slot: 0, callee_slot: 1 };
     verdict.calls.edges[1] = |checked|::CheckedCall { caller_slot: 1, callee_slot: 1 };
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
-    match |reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) {
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
+    match |reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) {
         |reach|::Result::Exceeded { edge, service as atom, caller, callee } ->
             expect(edge == 0 && atom == service && caller == 0 && callee == program.machines[1].sym_id),
         _ -> expect(false)
@@ -102,107 +98,107 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     graph.ceilings.services[0].bound = true;
     graph.ceilings.services[0].name.length = 10;
     expect(|bytes|::patch_bytes(@mutable graph.ceilings.names[..], 0, "root::Time"));
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
     expect(|bytes|::patch_bytes(@mutable graph.ceilings.names[..], 0, "root::Exit"));
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // Even identical bytes must not satisfy a pending Product service.
     graph.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
     graph.ceilings.services[0].identity = |ceilings|::Identity::Resolved { symbol: program.machines[1].sym_id };
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
     graph.ceilings.services[0].identity = |ceilings|::Identity::Resolved { symbol: service };
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     graph.ceilings.services[0].identity = |ceilings|::Identity::Reflected;
     graph.edges[1] = graph.edges[0];
     graph.edges[1].alias_offset = 4;
     graph.length = 2;
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
     graph.ceilings.services[1] = graph.ceilings.services[0];
     graph.ceilings.services[1].alias_offset = 4;
     graph.ceilings.count = 2;
     graph.ceilings.bound = 2;
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // Only a reached body needs a backing. The checked graph already
     // contains the selected body edge, including its service use.
-    let member: u32 = declare(@mutable resolved, service, |symbols|::KIND_STATE, "exit");
-    typed.boundary_count = 1;
-    typed.boundary_applications[0].symbol = member;
+    let member: u32 = frozen_declaration(@mutable program.types.publication, service, |symbols|::KIND_STATE, "exit");
+    program.types.boundary_count = 1;
+    program.types.boundary_applications[0].symbol = member;
     program.machines[0].block_count = 1;
     program.block_count = 1;
     program.blocks[0].inst_count = 1;
     program.inst_count = 1;
     program.insts[0].op = |ir|::OP_BOUNDARY_CALL;
     program.insts[0].arg_a = 1;
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
-    match |reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) {
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 3, @mutable scratch) in |reach|::Result::Admitted);
+    match |reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) {
         |reach|::Result::Unbacked { member as missing } -> expect(missing == member),
         _ -> expect(false)
     };
     |ir|::record_boundary_provider_selection(@mutable program, member, 2);
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     program.boundary_provider_selection_count = 0;
     program.native_binding_count = 1;
     program.native_bindings[0].requirement_member = member;
-    expect(|reach|::check(@graph, |reach|::Selection { registered: false, target: hosted.target }, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(@graph, |reach|::Selection { registered: false, target: hosted.target }, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // A native call has no callee body, but an imported requirement
     // still crosses the package edge and carries its own service row.
-    let interface: u32 = declare(@mutable resolved, scope, |symbols|::KIND_TRAIT, "Shutdown");
-    let imported: u32 = declare(@mutable resolved, interface, |symbols|::KIND_STATE, "exit");
+    let interface: u32 = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_TRAIT, "Shutdown");
+    let imported: u32 = frozen_declaration(@mutable program.types.publication, interface, |symbols|::KIND_STATE, "exit");
     match {
-        imported == 0 || (imported as u64) > typed.boundary_owner.length -> expect(false),
+        imported == 0 || (imported as u64) > program.types.boundary_owner.length -> expect(false),
         _ -> {
-            typed.boundary_owner[(imported as u64) - 1] = interface;
+            program.types.boundary_owner[(imported as u64) - 1] = interface;
         }
     };
-    typed.boundary_applications[0].symbol = imported;
+    program.types.boundary_applications[0].symbol = imported;
     program.native_bindings[0].requirement_member = imported;
     program.reach.counts[1] = 0;
     program.requirement_members[0] = imported;
     program.requirement_count = 1;
     program.requirement_reach.counts[0] = 1;
     program.requirement_reach.symbols[0] = service as u64;
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
-    match |reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) {
+    match |reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) {
         |reach|::Result::Exceeded { edge, service as atom, caller, callee } -> expect(edge == 1 && atom == service && caller == 0 && callee == imported),
         _ -> expect(false)
     };
     // Sealed stream calls get backing from Alpha alone. Changing the
     // backing cannot widen the missing grant through the second alias.
     let alpha: |reach|::Selection = |reach|::Selection { registered: true, target: |targets|::PROFILE_ALPHA_BOOTSTRAP };
-    let write: u32 = declare(@mutable resolved, scope, |symbols|::KIND_MACHINE, "byte");
-    resolved.primitives.write_byte.primitive = write;
-    resolved.primitives.write_byte.service = service;
+    let write: u32 = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "byte");
+    program.types.publication.primitives.write_byte.primitive = write;
+    program.types.publication.primitives.write_byte.service = service;
     program.reach.counts[1] = 1;
     graph.ceilings.count = 2;
     graph.ceilings.bound = 2;
-    typed.boundary_applications[0].symbol = write;
+    program.types.boundary_applications[0].symbol = write;
     program.requirement_members[0] = write;
     program.native_binding_count = 0;
-    match write != 0 && (write as u64) <= typed.boundary_owner.length {
+    match write != 0 && (write as u64) <= program.types.boundary_owner.length {
         true -> {
-            typed.boundary_owner[(write as u64) - 1] = service;
+            program.types.boundary_owner[(write as u64) - 1] = service;
         },
         false -> {
             crash Trap;
         }
     };
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;
-    expect(|reach|::check(@graph, alpha, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
+    expect(|reach|::check(@graph, alpha, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Exceeded);
     graph.ceilings.count = 2;
     graph.ceilings.bound = 2;
-    expect(|reach|::check(@graph, alpha, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
-    resolved.primitives.write_byte.service = 0;
-    expect(|reach|::check(@graph, alpha, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
-    resolved.primitives.write_byte.service = service;
+    expect(|reach|::check(@graph, alpha, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+    program.types.publication.primitives.write_byte.service = 0;
+    expect(|reach|::check(@graph, alpha, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    program.types.publication.primitives.write_byte.service = service;
     program.native_binding_count = 1;
     program.native_bindings[0].requirement_member = write;
-    expect(|reach|::check(@graph, alpha, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
+    expect(|reach|::check(@graph, alpha, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
     verdict.calls.edges[0].callee_slot = 3;
-    expect(|reach|::check(@graph, hosted, @resolved, @typed, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
 }
 
 public machine test_deferred_service_uses_the_issuing_import_and_dependency_owner()
@@ -276,5 +272,25 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
         end: u64
     ) -> |ids|::Identifier {
         |ids|::ident_source_backed(1, span(start, end))
+    }
+}
+
+machine frozen_declaration(
+    facts_table: @mutable |facts|::Publication,
+    parent: u32,
+    kind: u8,
+    spelling: @[u8]
+) -> u32 {
+    let slot: u64 = facts_table.symbol_count as u64;
+    let name: u32 = |facts|::intern_name(@mutable facts_table.names, spelling);
+    transition {
+        name == 0 || slot >= facts_table.symbol_kind.length || slot >= facts_table.symbol_parent.length || slot >= facts_table.symbol_name.length -> 0,
+        _ -> {
+            facts_table.symbol_name[slot] = name;
+            facts_table.symbol_kind[slot] = kind;
+            facts_table.symbol_parent[slot] = parent;
+            facts_table.symbol_count = facts_table.symbol_count + 1;
+            facts_table.symbol_count
+        }
     }
 }
