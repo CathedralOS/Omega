@@ -82,22 +82,23 @@ public machine encode_with_imports(
     imports: @[AlphaPackageSymbol],
     out: @mutable [u8]
 ) -> Outcome {
+    let order: SymbolOrder = check_symbols(imports);
     mutable t: |tape|::Tape;
     transition {
-        !program_shape_valid(program) || !imports_valid(program, imports, 0u64) -> Outcome::Unsupported,
+        !program_shape_valid(program) || order in SymbolOrder::Invalid || !imports_disjoint(program, imports, order, 0u64) -> Outcome::Unsupported,
         _ -> {
             t.functions_sorted = match program.function_count > 1u64 {
                 true -> functions_are_sorted(program, 1u64, program.function_count),
                 false -> true
             };
             transition {
-                !generate(@mutable t, out, program, imports) -> Outcome::Unsupported,
+                !generate(@mutable t, out, program, imports, order) -> Outcome::Unsupported,
                 t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
                 _ -> {
                     let length: u64 = t.length;
                     t.length = 0;
                     t.writing = true;
-                    transition generate(@mutable t, out, program, imports) && t.length == length {
+                    transition generate(@mutable t, out, program, imports, order) && t.length == length {
                         true -> Outcome::Ready { length: length },
                         false -> Outcome::Unsupported
                     }
@@ -117,11 +118,13 @@ public machine encode_package(
     out: @mutable [u8],
     exported_symbols: @mutable [AlphaPackageSymbol]
 ) -> PackageOutcome {
+    let order: SymbolOrder = check_symbols(imports);
     mutable t: |tape|::Tape;
     mutable no_patches: [AlphaCallPatch; 0];
     mutable patch_cursor: PatchCursor;
     transition {
-        !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || !imports_valid(program, imports, 0u64) -> PackageOutcome::Unsupported,
+        !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, imports, order, 0u64) ->
+            PackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> PackageOutcome::SymbolBufferTooSmall,
         _ -> {
             t.base_address = base_address;
@@ -134,7 +137,7 @@ public machine encode_package(
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) -> PackageOutcome::Unsupported,
+                !functions(@mutable t, out, program, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) -> PackageOutcome::Unsupported,
                 t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
                 _ -> {
                     let end_address: u64 = t.length;
@@ -144,7 +147,8 @@ public machine encode_package(
                     t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
-                    transition functions(@mutable t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) && t.length == end_address {
+                    transition functions(@mutable t, out, program, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64)
+                            && t.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
                             populate_exports(@t, program, exported_symbols, 0u64);
@@ -169,10 +173,12 @@ public machine encode_package_relocatable(
     exported_symbols: @mutable [AlphaPackageSymbol],
     pending_patches: @mutable [AlphaCallPatch]
 ) -> RelocatablePackageOutcome {
+    let order: SymbolOrder = check_symbols(imports);
     mutable t: |tape|::Tape;
     mutable patch_cursor: PatchCursor;
     transition {
-        !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || !imports_valid(program, imports, 0u64) -> RelocatablePackageOutcome::Unsupported,
+        !program_shape_valid(program) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, imports, order, 0u64) ->
+            RelocatablePackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> RelocatablePackageOutcome::SymbolBufferTooSmall,
         _ -> {
             t.base_address = base_address;
@@ -185,7 +191,8 @@ public machine encode_package_relocatable(
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, imports, true, pending_patches, @mutable patch_cursor, 0u64) -> RelocatablePackageOutcome::Unsupported,
+                !functions(@mutable t, out, program, imports, order, true, pending_patches, @mutable patch_cursor, 0u64) ->
+                    RelocatablePackageOutcome::Unsupported,
                 t.length < base_address -> RelocatablePackageOutcome::Unsupported,
                 t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: t.length },
                 patch_cursor.count > pending_patches.length -> RelocatablePackageOutcome::PatchBufferTooSmall,
@@ -198,7 +205,7 @@ public machine encode_package_relocatable(
                     t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
-                    transition functions(@mutable t, out, program, imports, true, pending_patches, @mutable patch_cursor, 0u64) && t.length == end_address
+                    transition functions(@mutable t, out, program, imports, order, true, pending_patches, @mutable patch_cursor, 0u64) && t.length == end_address
                             && patch_cursor.count == expected_patches {
                         false -> RelocatablePackageOutcome::Unsupported,
                         true -> {
@@ -226,15 +233,17 @@ public machine patch_package_calls(
     patches: @[AlphaCallPatch],
     symbols: @[AlphaPackageSymbol]
 ) -> bool8 {
-    transition base_address > |tape|::MAX_BYTES || !symbols_table_valid(symbols, 0u64) || !validate_call_patches(
+    let order: SymbolOrder = check_symbols(symbols);
+    transition base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !validate_call_patches(
             tape.length,
             base_address,
             patches,
             symbols,
+            order,
             0u64
         ) {
         true -> false,
-        false -> apply_call_patches(tape, base_address, patches, symbols, 0u64)
+        false -> apply_call_patches(tape, base_address, patches, symbols, order, 0u64)
     }
 }
 
@@ -286,74 +295,84 @@ machine program_shape_valid(
     }
 }
 
-machine import_conflicts_local(
-    program: @|bound|::BoundFramedMachineProgram,
-    machine_id: u64,
-    index: u64
-) -> bool8
-    requires index <= |bound|::MAX_BOUND_FUNCTIONS
-    terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
-    transition {
-        index >= program.function_count || index >= program.functions.length -> false,
-        program.functions[index].machine_id == machine_id -> true,
-        _ -> import_conflicts_local(program, machine_id, index + 1u64)
-    }
+// Batches normally export strictly increasing IDs. Validate once, then
+// share the order across sizing and emission, or preflight and patching.
+// Independently assembled packages may supply arbitrary symbol order.
+data SymbolOrder [copy] {
+    case Invalid;
+    case Increasing;
+    case Unordered;
 }
 
-machine import_has_duplicate(
-    imports: @[AlphaPackageSymbol],
-    machine_id: u64,
-    index: u64
-) -> bool8
-    requires index <= imports.length
-    terminates by imports.length - index {
-    transition {
-        index >= imports.length -> false,
-        imports[index].machine_id == machine_id -> true,
-        _ -> import_has_duplicate(imports, machine_id, index + 1u64)
-    }
-}
+machine check_symbols(
+    rows: @[AlphaPackageSymbol]
+) -> SymbolOrder {
+    check(rows, 0u64, SymbolOrder::Increasing)
 
-machine imports_valid(
-    program: @|bound|::BoundFramedMachineProgram,
-    imports: @[AlphaPackageSymbol],
-    index: u64
-) -> bool8
-    requires index <= imports.length
-    terminates by imports.length - index {
-    transition index >= imports.length {
-        true -> true,
-        false -> {
-            let entry: AlphaPackageSymbol = imports[index];
-            transition entry.address >= |tape|::MAX_BYTES || entry.parameter_count > |bound|::MAX_PARAMETERS || import_conflicts_local(
-                    program,
-                    entry.machine_id,
-                    0u64
-                ) || import_has_duplicate(imports, entry.machine_id, index + 1u64) {
-                true -> false,
-                false -> imports_valid(program, imports, index + 1u64)
+    machine check(
+        rows: @[AlphaPackageSymbol],
+        index: u64,
+        prefix: SymbolOrder
+    ) -> SymbolOrder
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index == rows.length {
+            true -> prefix,
+            false -> {
+                let entry: AlphaPackageSymbol = rows[index];
+                transition {
+                    entry.address >= |tape|::MAX_BYTES || entry.parameter_count > |bound|::MAX_PARAMETERS -> SymbolOrder::Invalid,
+                    index == 0u64 || (prefix in SymbolOrder::Increasing && rows[index - 1u64].machine_id < entry.machine_id) ->
+                        check(rows, index + 1u64, prefix),
+                    find_import(@rows[..index], prefix, entry.machine_id).found -> SymbolOrder::Invalid,
+                    _ -> check(rows, index + 1u64, SymbolOrder::Unordered)
+                }
             }
         }
     }
 }
 
-machine symbols_table_valid(
-    symbols: @[AlphaPackageSymbol],
+machine imports_disjoint(
+    program: @|bound|::BoundFramedMachineProgram,
+    imports: @[AlphaPackageSymbol],
+    order: SymbolOrder,
     index: u64
 ) -> bool8
-    requires index <= symbols.length
-    terminates by symbols.length - index {
-    transition index >= symbols.length {
-        true -> true,
-        false -> {
-            let entry: AlphaPackageSymbol = symbols[index];
-            transition entry.address >= |tape|::MAX_BYTES || entry.parameter_count > |bound|::MAX_PARAMETERS || import_has_duplicate(
-                    symbols,
-                    entry.machine_id,
-                    index + 1u64
-                ) {
-                true -> false,
-                false -> symbols_table_valid(symbols, index + 1u64)
+    requires index <= program.functions.length
+    terminates by program.functions.length - index {
+    transition {
+        index >= program.function_count || imports.length == 0u64 -> true,
+        index >= program.functions.length -> false,
+        find_import(imports, order, program.functions[index].machine_id).found -> false,
+        _ -> imports_disjoint(program, imports, order, index + 1u64)
+    }
+}
+
+machine find_import(
+    rows: @[AlphaPackageSymbol],
+    order: SymbolOrder,
+    id: u64
+) -> ResolvedCallee
+    terminates by rows.length {
+    let pivot: u64 = match order {
+        SymbolOrder::Increasing -> rows.length / 2u64,
+        SymbolOrder::Unordered -> 0u64,
+        SymbolOrder::Invalid -> rows.length
+    };
+    transition pivot < rows.length {
+        false -> ResolvedCallee { .. },
+        true -> {
+            let entry: AlphaPackageSymbol = rows[pivot];
+            transition {
+                id == entry.machine_id ->
+                    ResolvedCallee {
+                        found: true,
+                        parameter_count: entry.parameter_count,
+                        indirect_result: entry.indirect_result,
+                        address: entry.address
+                    },
+                order in SymbolOrder::Increasing && id < entry.machine_id -> find_import(@rows[..pivot], order, id),
+                _ -> find_import(@rows[pivot + 1u64..], order, id)
             }
         }
     }
@@ -364,6 +383,7 @@ machine validate_call_patches(
     base_address: u64,
     patches: @[AlphaCallPatch],
     symbols: @[AlphaPackageSymbol],
+    order: SymbolOrder,
     index: u64
 ) -> bool8
     requires index <= patches.length
@@ -372,7 +392,7 @@ machine validate_call_patches(
         true -> true,
         false -> {
             let patch: AlphaCallPatch = patches[index];
-            let resolved: ResolvedCallee = find_import(symbols, patch.target_machine_id, 0u64);
+            let resolved: ResolvedCallee = find_import(symbols, order, patch.target_machine_id);
             transition {
                 !resolved.found || resolved.parameter_count != patch.parameter_count || resolved.indirect_result != patch.indirect_result -> false,
                 patch.patch_offset < base_address -> false,
@@ -380,7 +400,7 @@ machine validate_call_patches(
                     let rel: u64 = patch.patch_offset - base_address;
                     transition rel > tape_length || tape_length - rel < 8u64 {
                         true -> false,
-                        false -> validate_call_patches(tape_length, base_address, patches, symbols, index + 1u64)
+                        false -> validate_call_patches(tape_length, base_address, patches, symbols, order, index + 1u64)
                     }
                 }
             }
@@ -409,6 +429,7 @@ machine apply_call_patches(
     base_address: u64,
     patches: @[AlphaCallPatch],
     symbols: @[AlphaPackageSymbol],
+    order: SymbolOrder,
     index: u64
 ) -> bool8
     requires index <= patches.length
@@ -417,7 +438,7 @@ machine apply_call_patches(
         true -> true,
         false -> {
             let patch: AlphaCallPatch = patches[index];
-            let resolved: ResolvedCallee = find_import(symbols, patch.target_machine_id, 0u64);
+            let resolved: ResolvedCallee = find_import(symbols, order, patch.target_machine_id);
             transition !resolved.found || patch.patch_offset < base_address {
                 true -> false,
                 false -> {
@@ -426,7 +447,7 @@ machine apply_call_patches(
                         true -> false,
                         false -> {
                             write_word_le(tape, rel, resolved.address);
-                            apply_call_patches(tape, base_address, patches, symbols, index + 1u64)
+                            apply_call_patches(tape, base_address, patches, symbols, order, index + 1u64)
                         }
                     }
                 }
@@ -456,34 +477,11 @@ machine record_call_patch(
     }
 }
 
-machine find_import(
-    imports: @[AlphaPackageSymbol],
-    machine_id: u64,
-    index: u64
-) -> ResolvedCallee
-    requires index <= imports.length
-    terminates by imports.length - index {
-    transition index >= imports.length {
-        true -> ResolvedCallee { .. },
-        false -> {
-            let entry: AlphaPackageSymbol = imports[index];
-            transition entry.machine_id == machine_id {
-                true -> ResolvedCallee {
-                        found: true,
-                        parameter_count: entry.parameter_count,
-                        indirect_result: entry.indirect_result,
-                        address: entry.address
-                    },
-                false -> find_import(imports, machine_id, index + 1u64)
-            }
-        }
-    }
-}
-
 machine resolve_direct_callee(
     t: @|tape|::Tape,
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
+    order: SymbolOrder,
     id: u64
 ) -> ResolvedCallee {
     let local_index: u64 = target (t, program, id);
@@ -497,7 +495,7 @@ machine resolve_direct_callee(
                 address: t.functions[local_index]
             }
         },
-        false -> find_import(imports, id, 0u64)
+        false -> find_import(imports, order, id)
     }
 }
 
@@ -1081,6 +1079,7 @@ machine instructions(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
+    order: SymbolOrder,
     allow_unresolved: bool8,
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor,
@@ -1114,6 +1113,7 @@ machine instructions(
                                 out,
                                 program,
                                 imports,
+                                order,
                                 allow_unresolved,
                                 patches,
                                 patch_cursor,
@@ -1135,6 +1135,7 @@ machine instructions(
                                 out,
                                 program,
                                 imports,
+                                order,
                                 allow_unresolved,
                                 patches,
                                 patch_cursor,
@@ -1149,7 +1150,7 @@ machine instructions(
                     }
                 },
                 _ -> {
-                    let callee: ResolvedCallee = resolve_direct_callee(@$t, program, imports, op.call_target_id);
+                    let callee: ResolvedCallee = resolve_direct_callee(@$t, program, imports, order, op.call_target_id);
                     let deferred: bool8 = !callee.found && allow_unresolved;
                     let indirect: bool8 = op.result_storage_bytes != 0u16;
                     let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
@@ -1254,6 +1255,7 @@ machine instructions(
                                                 out,
                                                 program,
                                                 imports,
+                                                order,
                                                 allow_unresolved,
                                                 patches,
                                                 patch_cursor,
@@ -1277,7 +1279,7 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, imports: @[AlphaPackageSymbol], allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
+    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
     -> bool8
     terminates by remaining {
     transition {
@@ -1299,6 +1301,7 @@ machine
                     out,
                     program,
                     imports,
+                    order,
                     allow_unresolved,
                     patches,
                     patch_cursor,
@@ -1309,7 +1312,7 @@ machine
                     block.instructions_start,
                     block.instructions_len
                 ) {
-                true -> blocks (t, out, program, imports, allow_unresolved, patches, patch_cursor, func, blocks_sorted, index + 1, remaining - 1),
+                true -> blocks (t, out, program, imports, order, allow_unresolved, patches, patch_cursor, func, blocks_sorted, index + 1, remaining - 1),
                 false -> false
             }
         }
@@ -1321,6 +1324,7 @@ machine functions(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
+    order: SymbolOrder,
     allow_unresolved: bool8,
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor,
@@ -1356,9 +1360,9 @@ machine functions(
                     transition {
                         program.blocks[func.blocks_start].block_id != func.entry_block_id && !jump(t, out, program, @func, blocks_sorted, func.entry_block_id, false) ->
                             false,
-                        !blocks (t, out, program, imports, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len) ->
+                        !blocks (t, out, program, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len) ->
                             false,
-                        _ -> functions(t, out, program, imports, allow_unresolved, patches, patch_cursor, index + 1)
+                        _ -> functions(t, out, program, imports, order, allow_unresolved, patches, patch_cursor, index + 1)
                     }
                 }
             }
@@ -1370,7 +1374,8 @@ machine generate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
-    imports: @[AlphaPackageSymbol]
+    imports: @[AlphaPackageSymbol],
+    order: SymbolOrder
 ) -> bool8 {
     let entry: u64 = target (t, program, program.entry_machine_id);
     transition entry < program.functions.length && program.functions[entry].parameter_count == 0 && !program.functions[entry].indirect_result {
@@ -1385,7 +1390,7 @@ machine generate(
             t.r2_is_eight = true;
             t.const_tracking = true;
             |tape|::reset_const_cache(t);
-            let ok: bool8 = functions(t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0);
+            let ok: bool8 = functions(t, out, program, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0);
             t.const_tracking = false;
             ok
         }
