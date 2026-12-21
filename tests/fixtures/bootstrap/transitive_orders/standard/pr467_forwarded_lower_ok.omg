@@ -1,0 +1,14 @@
+const HEADER: u64 = 24u64;
+machine round_up(value: u64, alignment: u64) -> u64
+    requires value <= 2147483648u64 && alignment <= 65536u64
+    ensures result >= value && result <= value + alignment {
+    value
+}
+machine size(length: u64) -> u64
+    requires length <= 2147483615u64
+    ensures result >= HEADER + length + 1u64 && result <= 2147483648u64 {
+    round_up(HEADER + length + 1u64, 8u64)
+}
+public machine main() -> u8 {
+    match size(17u64) == 42u64 { true -> 42u8, false -> 0u8 }
+}

@@ -1528,7 +1528,23 @@ machine OmegaScalarCompiler::prove_difference_const_fact(
     transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
         (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
         true -> 1
-        _ -> inherited()
+        _ -> remainder()
+    }
+    machine remainder() {
+        transition (max_high == 0) && (max_low >= 0) && (self.cell_types[98304 + arg_a] == 64) &&
+            (self.cell_types[98304 + arg_b] == 64) {
+            true -> descriptor(self.immutable_value_source(arg_a))
+            _ -> inherited()
+        }
+    }
+    machine descriptor(length: i32) {
+        let slot: i32 = self.place_roots[length];
+        transition (slot >= 0) && (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) &&
+            (self.slice_length_operand(length, slot) == 1) &&
+            (self.returned_slice_remainder(self.immutable_value_source(arg_b), slot, max_low) == 1) {
+            true -> 1
+            _ -> inherited()
+        }
     }
     machine inherited() {
         let acell: i32 = self.ordered_scalar_cell(source, state_index, before, arg_a, 1, 1);

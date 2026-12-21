@@ -847,6 +847,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
         OmegaGuardGoal::SliceTerm{state, term, slice, slice_offset, bindings, width, strength} ->
+            ((width == 64) && (slice_offset == 8) &&
+                (self.guard_covers_slice_sum(term, bindings, subject, strength, 0) == 1) &&
+                ((self.slice_length_operand(other, slice) == 1) ||
+                 ((depth > 0) && (self.transitive_guard_ordered(other, slice, 8, 0, 0, scope, scope_truth, use_active, stable_only) == 1)))) ||
             ((strict >= strength) && (self.guard_slice_term(state, term, slice, slice_offset, bindings, width, subject, other) == 1)) ||
                 ((width == 64) && (slice_offset == 8) && (strict >= strength) &&
                     (self.guard_doubled_extent(state, term, slice, bindings, subject, other) == 1)) ||
@@ -903,6 +907,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             OmegaGuardGoal::FieldVariableSum{state, a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, reverse, strength} ->
                 (strict >= strength) && (self.guard_field_variable_sum(state, a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, reverse, subject, other) == 1)
             OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
+                ((self.guard_covers_offset(index, strength, subject, 0) == 1) &&
+                    ((self.slice_length_operand(other, slice) == 1) ||
+                     ((depth > 0) && (self.transitive_guard_ordered(other, slice, 8, 0, 0, scope, scope_truth, use_active, stable_only) == 1)))) ||
                 ((((strict >= strength) &&
                     (self.slice_length_operand(other, slice) == 1)) ||
                     ((strict == 1) && (strength == 0) &&
@@ -2531,15 +2538,88 @@ machine OmegaScalarCompiler::unwrap_unsigned_widening(@mutable self, expression:
     }
 }
 
+// Repeated checked casts preserve equality only for the same signed expression.
+// Visit corresponding operands once. Reject mutable reads and unlike carriers.
+machine OmegaScalarCompiler::same_signed_expression(@mutable self, left: i32, right: i32, budget: i32) -> i32 {
+    transition (budget > 0) && (left >= 0) && (right >= 0) &&
+        (self.value_states[left] >= 0) && (self.value_states[left] == self.value_states[right]) &&
+        (self.cell_types[98304 + left] == self.cell_types[98304 + right]) &&
+        (omega_signed_width(self.cell_types[98304 + left]) > 0) {
+        true -> dispatch()
+        _ -> 0
+    }
+    machine dispatch() {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::Literal -> self.same_unsigned_atom(left, right)
+            OmegaCheckedValueKind::WideLiteral -> self.same_unsigned_atom(left, right)
+            OmegaCheckedValueKind::ExactSignedArithmetic -> arithmetic()
+            _ -> 0
+        }
+    }
+    machine place() {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::Place -> (self.index_plans[left].schema == 0) && (self.index_plans[right].schema == 0) &&
+                (self.place_roots[left] == self.place_roots[right]) &&
+                (self.place_fields[left] == self.place_fields[right]) &&
+                (self.place_offsets[left] == self.place_offsets[right]) &&
+                (self.place_indirect[left] == self.place_indirect[right]) &&
+                (self.immutable_integer_place(self.value_states[left], left) == 1) &&
+                (self.immutable_integer_place(self.value_states[right], right) == 1)
+            _ -> 0
+        }
+    }
+    machine arithmetic() {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::ExactSignedArithmetic -> compare(
+                self.parser.binary_expressions[self.parser.expressions[left].payload0],
+                self.parser.binary_expressions[self.parser.expressions[right].payload0])
+            _ -> 0
+        }
+    }
+    machine compare(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition first.operator {
+            OmegaBinaryOperatorKind::Add -> addition(first, second)
+            OmegaBinaryOperatorKind::Subtract -> subtraction(first, second)
+            _ -> 0
+        }
+    }
+    machine addition(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition second.operator {
+            OmegaBinaryOperatorKind::Add -> operands(first, second)
+            _ -> 0
+        }
+    }
+    machine subtraction(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition second.operator {
+            OmegaBinaryOperatorKind::Subtract -> operands(first, second)
+            _ -> 0
+        }
+    }
+    machine operands(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        return (self.same_signed_expression(first.left, second.left, budget - 1) == 1) &&
+            (self.same_signed_expression(first.right, second.right, budget - 1) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right: i32) -> i32 {
     let a: i32 = self.unwrap_unsigned_widening(left);
     let b: i32 = self.unwrap_unsigned_widening(right);
     transition self.value_kinds[a] {
+        OmegaCheckedValueKind::RepresentationCast -> signed_cast(a, b)
         OmegaCheckedValueKind::Place -> place(a, b)
         OmegaCheckedValueKind::Literal -> literal(a, b)
         OmegaCheckedValueKind::WideLiteral -> wide_literal(a, b)
         OmegaCheckedValueKind::SliceRead -> slice_read(a, b)
         _ -> 0
+    }
+    machine signed_cast(first: i32, second: i32) {
+        transition self.value_kinds[second] {
+            OmegaCheckedValueKind::RepresentationCast -> (omega_unsigned_width(self.cell_types[98304 + first]) > 0) &&
+                (self.cell_types[98304 + first] == self.cell_types[98304 + second]) &&
+                (self.same_signed_expression(self.value_payloads[first], self.value_payloads[second], 8) == 1)
+            _ -> 0
+        }
     }
     machine slice_read(a: i32, b: i32) {
         transition self.value_kinds[b] {
@@ -2922,6 +3002,12 @@ machine OmegaScalarCompiler::guard_shifted_sub_order(
     machine check_left(k: i32) {
         transition (self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1) {
             true -> strictness <= k + strict
+            _ -> left_offset(k)
+        }
+    }
+    machine left_offset(k: i32) {
+        transition self.guard_covers_offset(left, strictness, subject, k) {
+            1 -> 1
             _ -> left_add(k, self.immutable_value_source(left))
         }
     }
@@ -3744,6 +3830,47 @@ machine OmegaScalarCompiler::guard_slice_term_from_diff(
     }
 }
 
+// A checked subrange can consume a smaller reservation than the one in
+// the guard. Use its exact length, with immutable operands on both sides.
+machine OmegaScalarCompiler::subrange_fits_reservation(
+    @mutable self, state: i32, term: i32, bindings: OmegaEquationBindings, reserved: i32, use_active: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::SliceLength{slot} -> argument(slot)
+        _ -> 0
+    }
+    machine argument(slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Call{first, count, target} -> checked(self.equation_argument(slot, first, count, target))
+            _ -> 0
+        }
+    }
+    machine checked(value: i32) {
+        transition (value >= 0) && (self.value_states[value] == state) {
+            true -> view(value)
+            _ -> 0
+        }
+    }
+    machine view(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::SliceSubrange -> length(value, self.subrange_exact_length_expr(state, self.slice_subranges[value]))
+            _ -> 0
+        }
+    }
+    machine length(value: i32, size: i32) {
+        transition (size >= 0) && (self.cell_types[98304 + size] == 64) &&
+            (self.cell_types[98304 + reserved] == 64) &&
+            (self.stable_predicate(state, size) == 1) && (self.stable_predicate(state, reserved) == 1) {
+            true -> order(value, OmegaGuardGoal::ValueOrder(state, size, reserved, 0))
+            _ -> 0
+        }
+    }
+    machine order(value: i32, goal: OmegaGuardGoal) {
+        return (self.statement_arm_direct_stable_goal(state, self.value_befores[value], goal) == 1) ||
+            ((use_active == 1) && (self.guard_implies_direct(goal, self.value_guard.condition, self.value_guard.truth) == 1));
+    }
+}
+
 // Monotone substitution on residual capacity: when `subject <=/< slice - second`
 // and the guard scope proves `arg <= subject` (including `arg == subject`), then
 // `arg + second <=/< slice`.
@@ -3776,8 +3903,15 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
             ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
             ((self.extent_endpoint_operand(row.left, slice, slice_offset) == 1) ||
              (self.transitive_guard_ordered(row.left, slice, slice_offset, 0, 0, scope, scope_truth, use_active, stable_only) == 1)) {
-            true -> term_add(row.right)
+            true -> diff_offset(row.right, self.interval_literal(row.right))
             _ -> 0
+        }
+    }
+    machine diff_offset(second: i32, amount: i32) {
+        transition ((amount > 0) && (self.guard_covers_slice_sum(term, bindings, subject, 0, amount) == 1)) ||
+            (self.guard_covers_remainder(state, term, bindings, subject, second) == 1) {
+            true -> 1
+            _ -> term_add(second)
         }
     }
     machine term_add(second: i32) {
@@ -3787,7 +3921,8 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
         }
     }
     machine try_side(bound_term: i32, match_term: i32, second: i32, retry: i32) {
-        transition self.match_equation_term(state, match_term, OmegaEquationValue::Checked(second), bindings) {
+        transition (self.match_equation_term(state, match_term, OmegaEquationValue::Checked(second), bindings) == 1) ||
+            (self.subrange_fits_reservation(state, match_term, bindings, second, use_active) == 1) {
             1 -> resolve_bound(bound_term, match_term, second, retry, 0)
             _ -> try_const_slack(bound_term, match_term, second, retry, self.interval_literal(second))
         }
@@ -4208,7 +4343,8 @@ machine OmegaScalarCompiler::guard_sum_at_length(
         let m: i32 = self.interval_literal(row.right);
         let ms: i32 = self.interval_literal(subject);
         let gap: i32 = (strength == 1) && (base_strict == 0);
-        transition ((m >= 0) && (m >= gap) && (self.match_diff_offset(index, subject, m - gap) == 1)) ||
+        transition ((m > 0) && (self.guard_covers_offset(index, gap, subject, m) == 1)) ||
+            ((m >= 0) && (m >= gap) && (self.match_diff_offset(index, subject, m - gap) == 1)) ||
             ((ms >= 0) && (ms >= gap) && (self.match_diff_offset(index, row.right, ms - gap) == 1)) {
             true -> 1
             _ -> symbolic_sum(row, base_strict)
@@ -6178,11 +6314,42 @@ machine OmegaScalarCompiler::same_bool_predicate(
     }
     machine dispatch_a() {
         transition self.value_kinds[a] {
+            OmegaCheckedValueKind::SignedComparison -> signed_comparison()
             OmegaCheckedValueKind::Place -> place_a()
             OmegaCheckedValueKind::MatchPatternTest -> eq_a(self.parser.expressions[a].payload0, self.parser.expressions[a].payload1, 1)
             OmegaCheckedValueKind::BooleanBinary -> bin_a(self.parser.binary_expressions[self.value_payloads[a]])
             _ -> 0
         }
+    }
+    machine signed_comparison() {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::SignedComparison -> same_order(self.parser.binary_expressions[self.value_payloads[a]],
+                self.parser.binary_expressions[self.value_payloads[b]])
+            _ -> 0
+        }
+    }
+    machine same_order(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition first.operator {
+            OmegaBinaryOperatorKind::GreaterEqual -> at_least(first, second)
+            OmegaBinaryOperatorKind::Less -> below(first, second)
+            _ -> 0
+        }
+    }
+    machine at_least(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition second.operator {
+            OmegaBinaryOperatorKind::GreaterEqual -> signed_operands(first, second)
+            _ -> 0
+        }
+    }
+    machine below(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition second.operator {
+            OmegaBinaryOperatorKind::Less -> signed_operands(first, second)
+            _ -> 0
+        }
+    }
+    machine signed_operands(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        return (flip == 0) && (self.same_signed_expression(first.left, second.left, 8) == 1) &&
+            (self.same_signed_expression(first.right, second.right, 8) == 1);
     }
     machine place_a() {
         transition self.value_kinds[b] {
@@ -6609,5 +6776,219 @@ machine OmegaScalarCompiler::covers_guard_alternatives(
         return (self.stable_predicate(state, condition) == 1) &&
             ((self.predicate_implies_in_scope(goal, condition, 1, -1, 0, 0, 0, 1) == 1) ||
              (self.predicate_implies_in_scope(order_goal, condition, 1, -1, 0, 0, 0, 1) == 1));
+    }
+}
+
+// Compare an index plus required space with a checked sum in the guard.
+// Only stable bases can relate a captured argument to a later read.
+machine OmegaScalarCompiler::guard_covers_offset(
+    @mutable self, index: i32, space: i32, subject: i32, credit: i32
+) -> i32 {
+    return self.guard_covers_span(index, space, subject, credit, -1);
+}
+
+machine OmegaScalarCompiler::guard_covers_span(
+    @mutable self, index: i32, space: i32, subject: i32, credit: i32, extent_slot: i32
+) -> i32 {
+    let constant: i32 = self.const_add_offset(subject, 4);
+    transition (constant >= 0) && (credit >= 0) && (constant <= 2147483647 - credit) {
+        true -> capacity(constant + credit)
+        _ -> 0
+    }
+    machine capacity(available: i32) {
+        transition (space >= 0) && ((available > 0) || (extent_slot >= 0)) && (available >= space) &&
+            (self.cell_types[98304 + subject] == 64) && (self.cell_types[98304 + index] == 64) {
+            true -> saved(available - space)
+            _ -> 0
+        }
+    }
+    machine saved(room: i32) {
+        transition (credit >= space) && (self.immutable_integer_place(self.value_states[subject], subject) == 1) &&
+            (self.position_offset(index, space, OmegaPositionGoal::Guard(subject, credit), 64, 2) >= 0) {
+            true -> 1
+            _ -> compare(self.const_add_base(subject, 4), self.const_add_base(index, 4),
+                room, self.const_add_offset(index, 4))
+        }
+    }
+    machine compare(base: i32, value: i32, room: i32, used: i32) {
+        transition (used >= 0) && (used <= room) &&
+            (self.stable_predicate(self.value_states[base], base) == 1) {
+            true -> position(base, value, room - used)
+            _ -> 0
+        }
+    }
+    machine position(base: i32, value: i32, room: i32) {
+        transition self.position_offset(value, 0, OmegaPositionGoal::Guard(base, room), 64, 2) >= 0 {
+            true -> 1
+            _ -> compare_base(base, value, room)
+        }
+    }
+    machine compare_base(base: i32, value: i32, room: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Call -> call(base, room, self.value_payloads[value],
+                self.parser.call_expressions[self.parser.expressions[value].payload0])
+            _ -> (self.stable_predicate(self.value_states[value], value) == 1) &&
+                (self.same_unsigned_value(value, base) == 1)
+        }
+    }
+    machine call(base: i32, room: i32, callee: i32, row: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> scan(base, room, row, self.result_field_bound_first[callee], self.result_field_bound_count[callee])
+            _ -> 0
+        }
+    }
+    machine scan(base: i32, room: i32, row: OmegaCallExpressionSyntax, cursor: i32, count: i32) {
+        transition count > 0 {
+            true -> summary(base, room, row, cursor, count, self.result_field_bounds[cursor])
+            _ -> 0
+        }
+    }
+    machine summary(base: i32, room: i32, row: OmegaCallExpressionSyntax, cursor: i32, count: i32, bound: OmegaResultFieldBound) {
+        transition (bound.field == -1) && (bound.is_slice_len == 39) &&
+            (bound.outer_field >= 0) && (bound.outer_field < row.argument_count) &&
+            (bound.param_offset >= 0) && (bound.param_offset < row.argument_count) {
+            true -> operands(base, room, bound.guard_value, self.parser.call_arguments[row.first_argument + bound.outer_field],
+                self.parser.call_arguments[row.first_argument + bound.param_offset])
+            _ -> scan(base, room, row, cursor + 1, count - 1)
+        }
+    }
+    machine operands(base: i32, room: i32, mask: i32, left: i32, right: i32) {
+        transition mask {
+            1 -> slice_sum(base, room, left, right)
+            2 -> slice_sum(base, room, right, left)
+            _ -> 0
+        }
+    }
+    machine slice_sum(base: i32, room: i32, slice: i32, scalar: i32) {
+        let slot: i32 = self.arg_slice_param_slot(slice);
+        transition (slot >= 0) && (self.checked_slice_length_slot(base) == slot) &&
+            (self.immutable_slice_length_cell(self.value_states[base], slot, 8, -1) == 1) {
+            true -> literal(room, self.literal_offset_upper(scalar))
+            _ -> span(base, scalar, room, slice, slot)
+        }
+    }
+    machine span(base: i32, scalar: i32, room: i32, slice: i32, slot: i32) {
+        transition (slot >= 0) && (slot == extent_slot) &&
+            (self.immutable_slice_length_cell(self.value_states[base], slot, 8, -1) == 1) {
+            true -> self.position_offset(scalar, 0, OmegaPositionGoal::Guard(base, room), 64, 2) >= 0
+            _ -> fixed_slice(base, scalar, room, self.checked_known_slice_length(slice))
+        }
+    }
+    machine fixed_slice(base: i32, scalar: i32, room: i32, extent: i32) {
+        transition (extent >= 0) && (extent <= room) {
+            true -> compare(base, self.const_add_base(scalar, 4), room - extent, self.const_add_offset(scalar, 4))
+            _ -> 0
+        }
+    }
+    machine literal(room: i32, upper: i32) {
+        return (upper >= 0) && (upper <= room);
+    }
+}
+
+// Compare a callee's scalar + known slice extent requirement against
+// the same stable base and constant headroom as an index expression.
+machine OmegaScalarCompiler::guard_covers_slice_sum(
+    @mutable self, term: i32, bindings: OmegaEquationBindings, subject: i32, strength: i32, credit: i32
+) -> i32 {
+    transition bindings {
+        OmegaEquationBindings::Call{first, count, target} -> terms(first, count, target, self.equation_terms[term])
+        _ -> 0
+    }
+    machine terms(first: i32, count: i32, target: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} ->
+                choose(first, count, target, self.equation_terms[left], self.equation_terms[right])
+            _ -> 0
+        }
+    }
+    machine choose(first: i32, count: i32, target: i32, left: OmegaEquationTerm, right: OmegaEquationTerm) {
+        transition left {
+            OmegaEquationTerm::Parameter{slot} -> size(first, count, target,
+                self.equation_argument(slot, first, count, target), right)
+            _ -> pair(first, count, target, right, left)
+        }
+    }
+    machine pair(first: i32, count: i32, target: i32, left: OmegaEquationTerm, right: OmegaEquationTerm) {
+        transition left {
+            OmegaEquationTerm::Parameter{slot} -> size(first, count, target,
+                self.equation_argument(slot, first, count, target), right)
+            _ -> 0
+        }
+    }
+    machine size(first: i32, count: i32, target: i32, scalar: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::SliceLength{slot} -> slice_size(scalar, self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::Constant{value} -> fit(scalar, value)
+            _ -> 0
+        }
+    }
+    machine slice_size(scalar: i32, slice: i32) {
+        transition slice >= 0 {
+            true -> fit(scalar, self.checked_known_slice_length(slice))
+            _ -> 0
+        }
+    }
+    machine fit(scalar: i32, amount: i32) {
+        return (scalar >= 0) && (amount >= 0) && (amount <= 2147483647 - strength) &&
+            (self.guard_covers_offset(scalar, amount + strength, subject, credit) == 1);
+    }
+}
+
+// If base + capacity fits, a position bounded by base + used leaves
+// room for capacity - used. Both reads must refer to stable values.
+machine OmegaScalarCompiler::guard_covers_remainder(
+    @mutable self, state: i32, term: i32, bindings: OmegaEquationBindings, base: i32, capacity: i32
+) -> i32 {
+    transition bindings {
+        OmegaEquationBindings::Call{first, count, target} -> sum(first, count, target, self.equation_terms[term])
+        _ -> 0
+    }
+    machine sum(first: i32, count: i32, target: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> pair(first, count, target, left, right)
+            _ -> 0
+        }
+    }
+    machine pair(first: i32, count: i32, target: i32, left: i32, right: i32) {
+        let position: i32 = self.term_slot(left);
+        let remainder: i32 = self.term_slot(right);
+        transition (position >= 0) && (remainder >= 0) {
+            true -> arguments(self.equation_argument(position, first, count, target),
+                self.equation_argument(remainder, first, count, target))
+            _ -> 0
+        }
+    }
+    machine arguments(left: i32, right: i32) {
+        return (left >= 0) && (right >= 0) && (self.stable_predicate(state, capacity) == 1) &&
+            ((self.position_plus_remainder(state, left, right, base, capacity) == 1) ||
+             (self.position_plus_remainder(state, right, left, base, capacity) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::position_plus_remainder(
+    @mutable self, state: i32, position: i32, remainder: i32, base: i32, capacity: i32
+) -> i32 {
+    let value: i32 = self.immutable_value_source(remainder);
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> difference(self.parser.binary_expressions[self.parser.expressions[value].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> difference(self.parser.binary_expressions[self.parser.expressions[value].payload0])
+        _ -> 0
+    }
+    machine difference(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> stable(row)
+            _ -> 0
+        }
+    }
+    machine stable(row: OmegaBinaryExpressionSyntax) {
+        let used: i32 = self.immutable_value_source(row.right);
+        transition (self.cell_types[98304 + remainder] == 64) &&
+            (self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, used) == 1) &&
+            (self.same_unsigned_value(row.left, capacity) == 1) {
+            true -> self.guard_covers_span(position, 0, base, self.const_add_offset(used, 4),
+                self.checked_slice_length_slot(self.const_add_base(used, 4)))
+            _ -> 0
+        }
     }
 }

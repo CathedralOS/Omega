@@ -1,0 +1,39 @@
+machine advance(out: @mutable [u8], position: u64, count: u64) -> u64
+    requires count <= out.length && position <= out.length - count
+    ensures result == position + count {
+    position + count
+}
+
+machine copy_bytes(out: @mutable [u8], position: u64, path: @[u8]) -> u64
+    requires path.length <= out.length && position <= out.length - path.length
+    ensures result == position + path.length {
+    position + path.length
+}
+
+machine write(out: @mutable [u8], position: u64, path: @[u8], size: u64) -> u64
+    requires position <= out.length && path.length <= 256u64
+    ensures result <= out.length {
+    let used: u64 = 4u64 + path.length;
+    match size >= used && size <= out.length && position <= out.length - size && out.length >= 4u64 && position <= out.length - 4u64 {
+        false -> position,
+        true -> {
+            let header: u64 = position + 4u64;
+            match path.length <= out.length && header <= out.length - path.length {
+                false -> position,
+                true -> {
+                    let copied: u64 = copy_bytes(out, header, path);
+                    let padding: u64 = size - used;
+                    advance(out, copied, padding)
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable out: [u8; 42];
+    mutable path: [u8; 4];
+    match write(@mutable out[..], 2u64, @path[..], 40u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

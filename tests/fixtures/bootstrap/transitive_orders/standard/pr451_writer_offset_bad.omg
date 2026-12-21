@@ -1,0 +1,35 @@
+machine append_word(output: @mutable [u8], position: u64) -> u64
+    requires output.length >= 4u64 && position <= output.length - 4u64
+    ensures result == position + 4u64 {
+    output[position + 3u64] = 42u8;
+    position + 4u64
+}
+
+machine fill(output: @mutable [u8]) -> u64 {
+    match output.length < 47u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = append_word(output, 0u64);
+            let second: u64 = append_word(output, first);
+            let third: u64 = append_word(output, second);
+            let fourth: u64 = append_word(output, third);
+            let fifth: u64 = append_word(output, fourth);
+            let sixth: u64 = append_word(output, fifth);
+            let seventh: u64 = append_word(output, sixth);
+            let eighth: u64 = append_word(output, seventh);
+            let ninth: u64 = append_word(output, eighth);
+            let tenth: u64 = append_word(output, ninth);
+            let eleventh: u64 = append_word(output, tenth);
+            append_word(output, eleventh)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable output: [u8; 48];
+    let end: u64 = fill(@mutable output[..]);
+    match end == 48u64 {
+        true -> output[47u64],
+        _ -> 1u8
+    }
+}

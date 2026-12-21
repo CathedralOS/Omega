@@ -143,6 +143,7 @@ machine OmegaScalarCompiler::check_typed_local(
 
     machine local_value() {
         self.local_befores[local_index] = statement_offset;
+        self.local_word_uppers[local_index] = OmegaWordUpper::Unbounded;
         self.record_local_guard(local_index);
         let kind: i32 = self.scalar_type(source, local.type_reference);
         transition (local.has_initial_value == 0) && (self.uninhabited_type(kind) == 1) {
@@ -166,8 +167,21 @@ machine OmegaScalarCompiler::check_typed_local(
         let kind: i32 = self.scalar_type(source, local.type_reference);
         transition (self.inhabited_sum(kind) == 1) && (self.type_copy(source, kind) == 0) {
             true -> sum_initial(kind, self.loan_count)
-            _ -> self.check_local_initial_value(source, index, state_index, statement_offset, local, kind)
+            _ -> checked_local(kind, self.check_local_initial_value(source, index, state_index, statement_offset, local, kind))
         }
+    }
+    // Capture the bound at the declaration, while the initializer's own
+    // guard and entry facts apply. Later guards can narrow this snapshot.
+    machine checked_local(kind: i32, ok: i32) {
+        transition (ok == 1) && (kind == 64) && (local.is_mutable == 0) {
+            true -> remember()
+            _ -> ok
+        }
+    }
+    machine remember() {
+        self.local_word_uppers[local_index] = self.expr_u64_upper(source, state_index, statement_offset,
+            local.initial_value, self.local_guard_conditions[local_index] - 1, self.local_guard_truths[local_index], 16);
+        return 1;
     }
     machine sum_initial(kind: i32, floor: i32) {
         let checked: i32 = self.check_sum_transfer(source, index, state_index, statement_offset, local.initial_value, kind);
