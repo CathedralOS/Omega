@@ -5,7 +5,6 @@ use {wire}/codec_bytes.omg as cb;
 use {native_stack_demand}/model/linux_stack.omg;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
 use {backend_target}/target_profile.omg as tp;
-use {native_image}/region_extent.omg as re;
 use dynamic/relocation.omg as rel;
 
 public const ELF_HEADER_SIZE: u64 = 64u64;
@@ -155,8 +154,9 @@ public machine plan_elf_sections(
         false -> {
             let page_size: u64 = elf_page_size(arch);
             let header_end: u64 = ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * STATIC_PROGRAM_HEADER_COUNT;
-            let text_offset: u64 = |re|::align_to_u64(header_end, TEXT_OFFSET_ALIGNMENT);
-            match text_len > 18446744073709551615u64 - text_offset {
+            let offset: |cb|::OptU64 = checked_align_u64(header_end, TEXT_OFFSET_ALIGNMENT);
+            let text_offset: u64 = offset.value;
+            match !offset.some || text_len > 18446744073709551615u64 - text_offset {
                 true -> empty,
                 _ -> {
                     let text_end: u64 = text_offset + text_len;

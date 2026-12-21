@@ -2,7 +2,6 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use relocations.omg as rel;
 use dirty_buffer.omg as db;
-use region_extent.omg as re;
 use imports_and_thunks.omg as it;
 use final_image/symbol_digest_and_builder.omg as sdb;
 use final_image/exports_and_layout.omg as fel;
@@ -192,72 +191,33 @@ public machine test_text_and_data_relocation_envelopes(
     require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @bad_kind_relocs[..]) == |rel|::REL_ERR_ARCH_MISMATCH);
 }
 
-public machine test_section_alignment_and_exports(
+public machine test_final_image_symbol_addresses(
     _bufs: @mutable ImageTestBufs
 )
     satisfies ImageTests::run
     crashes? Trap {
-    require_ok(|re|::align_to_u64(0u64, 16u64) == 0u64);
-    require_ok(|re|::align_to_u64(17u64, 16u64) == 32u64);
-    require_ok(|re|::align_to_u64(32u64, 16u64) == 32u64);
-
-    let layout: |re|::FinalImageLayout = |re|::FinalImageLayout {
+    let layout: |fel|::FinalImageLayoutRecord = |fel|::FinalImageLayoutRecord {
         text_address: 4096u64,
         data_address: 8192u64,
         bss_address: 12288u64
     };
-    let syms: [|re|::FinalImageSymbol; 3] = [
-        |re|::FinalImageSymbol {
-            valid: true,
-            kind: |re|::SYM_KIND_FUNCTION,
-            section: |rel|::SEC_TEXT,
-            offset: 16u64,
-            size: 32u64
-        },
-        |re|::FinalImageSymbol {
-            valid: true,
-            kind: |re|::SYM_KIND_OBJECT,
-            section: |rel|::SEC_DATA,
-            offset: 0u64,
-            size: 16u64
-        },
-        |re|::FinalImageSymbol {
-            valid: true,
-            kind: |re|::SYM_KIND_OBJECT,
-            section: |rel|::SEC_BSS,
-            offset: 0u64,
-            size: 8u64
-        }
-    ];
-    let addr0: |re|::OptAddr = |re|::final_image_symbol_address(syms[0u64], layout);
-    require_ok(addr0.some && addr0.address == 4112u64);
-
-    let names: [u8; 8] = "foo\0barx";
-    let ok_exports: [|re|::SharedLibraryExport; 2] = [
-        |re|::SharedLibraryExport {
-            symbol_index: 0u64,
-            name_start: 0u64,
-            name_len: 3u64,
-            has_ordinal: true,
-            ordinal: 1u16
-        },
-        |re|::SharedLibraryExport {
-            symbol_index: 1u64,
-            name_start: 4u64,
-            name_len: 3u64,
-            has_ordinal: true,
-            ordinal: 2u16
-        }
-    ];
-    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @ok_exports[..], true) == |re|::EXP_OK);
-    // Disallowing ordinals refuses ordinal-tagged export.
-    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @ok_exports[..], false) == |re|::EXP_ERR_BAD_ORDINAL);
-    // Exporting a BSS object is refused.
-    let bss_export: [|re|::SharedLibraryExport; 1] = [|re|::SharedLibraryExport { symbol_index: 2u64, name_start: 4u64, name_len: 3u64, has_ordinal: false, ordinal: 0u16 }];
-    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @bss_export[..], false) == |re|::EXP_ERR_INVALID_SYMBOL);
-    // NUL byte inside export name is refused.
-    let nul_export: [|re|::SharedLibraryExport; 1] = [|re|::SharedLibraryExport { symbol_index: 0u64, name_start: 0u64, name_len: 4u64, has_ordinal: false, ordinal: 0u16 }];
-    require_ok(|re|::validate_shared_library_exports(@syms[..], 64u64, 32u64, @names[..], @nul_export[..], false) == |re|::EXP_ERR_NUL_IN_NAME);
+    let handle: |it|::ImportSymbolHandle = |it|::ImportSymbolHandle { valid: true, slot: 0u32, generation: 1u32 };
+    mutable symbols: [|sdb|::DigestSymbolRow; 1] = [|sdb|::DigestSymbolRow { handle: handle, name_start: 0u64, name_len: 3u64, section: |sdb|::BUILD_SEC_TEXT, offset: 16u64, size: 4u64, kind: |sdb|::BUILD_SYM_FUNCTION }];
+    let addr: |fel|::SectionAddressLookup = |fel|::final_image_symbol_address(@symbols[..], handle, layout);
+    require_ok(addr.has_address && addr.address == 4112u64);
+    let stale: |it|::ImportSymbolHandle = |it|::ImportSymbolHandle { valid: true, slot: 0u32, generation: 2u32 };
+    let absent: |it|::ImportSymbolHandle = |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 1u32 };
+    require_ok(!|fel|::final_image_symbol_address(@symbols[..], stale, layout).has_address);
+    require_ok(!|fel|::final_image_symbol_address(@symbols[..], absent, layout).has_address);
+    symbols[0u64].section = |sdb|::BUILD_SEC_NONE;
+    require_ok(!|fel|::final_image_symbol_address(@symbols[..], handle, layout).has_address);
+    symbols[0u64].section = |sdb|::BUILD_SEC_BSS;
+    symbols[0u64].kind = |sdb|::BUILD_SYM_OBJECT;
+    require_ok(|fel|::final_image_symbol_address(@symbols[..], handle, layout).address == 12304u64);
+    symbols[0u64].offset = 18446744073709551615u64 - 12288u64;
+    require_ok(|fel|::final_image_symbol_address(@symbols[..], handle, layout).address == 18446744073709551615u64);
+    symbols[0u64].offset = 18446744073709551615u64 - 12287u64;
+    require_ok(!|fel|::final_image_symbol_address(@symbols[..], handle, layout).has_address);
 }
 
 public machine test_imports_thunks_digest_and_builder(
@@ -631,6 +591,9 @@ public machine test_final_image_exports_layout_and_state_digests(
     require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @valid_exports[..], @name_pool[..], true) == |fel|::EXPORT_VALID);
     require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @valid_exports[..], @name_pool[..], false) == |fel|::EXPORT_ERR_INVALID_ORDINAL);
 
+    mutable stale_export: [|fel|::SharedLibraryExportRow; 1] = [valid_exports[0u64]];
+    stale_export[0u64].symbol_handle.generation = 2u32;
+    require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @stale_export[..], @name_pool[..], true) == |fel|::EXPORT_ERR_INVALID_HANDLE);
     let nul_name_export: [|fel|::SharedLibraryExportRow; 1] = [|fel|::SharedLibraryExportRow { symbol_handle: fn_handle, name_start: 10u64, name_length: 5u64, has_ordinal: false, ordinal: 0u16 }];
     require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @nul_name_export[..], @name_pool[..], false) == |fel|::EXPORT_ERR_NUL_IN_NAME);
 
@@ -723,73 +686,6 @@ public machine test_final_image_exports_layout_and_state_digests(
         }
     ];
     require_ok(|fel|::validate_shared_library_exports(@syms[..], 16u64, 8u64, @non_adjacent_dup_name_exports[..], @name_pool[..], false) == |fel|::EXPORT_ERR_DUPLICATE_NAME);
-
-    // Same non-adjacent duplicate checks on `region_extent::validate_shared_library_exports`.
-    let re_syms: [|re|::FinalImageSymbol; 2] = [
-        |re|::FinalImageSymbol {
-            valid: true,
-            kind: |re|::SYM_KIND_FUNCTION,
-            section: |rel|::SEC_TEXT,
-            offset: 0u64,
-            size: 16u64
-        },
-        |re|::FinalImageSymbol {
-            valid: true,
-            kind: |re|::SYM_KIND_OBJECT,
-            section: |rel|::SEC_DATA,
-            offset: 0u64,
-            size: 8u64
-        }
-    ];
-    let re_non_adj_ord: [|re|::SharedLibraryExport; 3] = [
-        |re|::SharedLibraryExport {
-            symbol_index: 0u64,
-            name_start: 0u64,
-            name_len: 5u64,
-            has_ordinal: true,
-            ordinal: 7u16
-        },
-        |re|::SharedLibraryExport {
-            symbol_index: 1u64,
-            name_start: 5u64,
-            name_len: 5u64,
-            has_ordinal: true,
-            ordinal: 3u16
-        },
-        |re|::SharedLibraryExport {
-            symbol_index: 0u64,
-            name_start: 10u64,
-            name_len: 3u64,
-            has_ordinal: true,
-            ordinal: 7u16
-        }
-    ];
-    require_ok(|re|::validate_shared_library_exports(@re_syms[..], 16u64, 8u64, @name_pool[..], @re_non_adj_ord[..], true) == |re|::EXP_ERR_DUP_ORDINAL);
-
-    let re_non_adj_name: [|re|::SharedLibraryExport; 3] = [
-        |re|::SharedLibraryExport {
-            symbol_index: 1u64,
-            name_start: 5u64,
-            name_len: 5u64,
-            has_ordinal: false,
-            ordinal: 0u16
-        },
-        |re|::SharedLibraryExport {
-            symbol_index: 0u64,
-            name_start: 0u64,
-            name_len: 5u64,
-            has_ordinal: false,
-            ordinal: 0u16
-        },
-        |re|::SharedLibraryExport {
-            symbol_index: 1u64,
-            name_start: 5u64,
-            name_len: 5u64,
-            has_ordinal: false,
-            ordinal: 0u16
-        }
-    ];
-    require_ok(|re|::validate_shared_library_exports(@re_syms[..], 16u64, 8u64, @name_pool[..], @re_non_adj_name[..], false) == |re|::EXP_ERR_DUP_NAME);
 
     let regs_a: [|fel|::RegisterWireEntry; 2] = [
         |fel|::RegisterWireEntry { register_class: 1u8, register_index: 0u8 },
@@ -1339,10 +1235,9 @@ public machine test_image_primitives(
 )
     satisfies ImageTests::run
     crashes? Trap {
-    // 1. dirty_buffer + region_extent + unwind_and_line_tables
+    // 1. dirty_buffer +  unwind_and_line_tables
     let dr: |db|::DirtyRangeState = |db|::dirty_range_init();
     require_ok(dr.dirty_end == 0u64);
-    require_ok(|re|::align_to_u64(17u64, 16u64) == 32u64);
     let ue: |ult|::UnwindEntry = |ult|::unwind_entry_zero();
     require_ok(ue.frame_bytes == 0u32);
 
