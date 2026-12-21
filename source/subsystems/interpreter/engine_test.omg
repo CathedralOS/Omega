@@ -14,6 +14,7 @@
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -548,7 +549,7 @@ machine fixture_operation(
     let frame: |st|::CallFrame = vm.frames[fidx];
     let used: u64 = vm.work.usage.total_units;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.op_offset };
-    let site: |eng|::OperationSite = |eng|::read_operation(@mutable reader, semantic);
+    let site: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
     let ordinary: |eng|::OpOutcome = |eng|::exec_one_op(semantic, summary, tables, vm);
     transition site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8 {
         false -> ordinary,
@@ -561,11 +562,11 @@ machine fixture_operation(
                     crash Trap;
                 },
                 true -> {
-                    let charged: |eng|::OpOutcome = |eng|::charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
+                    let charged: |eng|::OpOutcome = |eng|::charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
                     require_ok(charged.kind == 0u8);
                     vm.frames[fidx].op_offset = reader.offset;
                     vm.frames[fidx].ops_remaining = frame.ops_remaining - 1u64;
-                    reader.offset = site.payload;
+                    reader.offset = site.payload_start;
                     match site.tag == 35u8 {
                         true ->
                             |eng|::exec_boundary_call_op(
@@ -577,11 +578,11 @@ machine fixture_operation(
                                 @tables.structural_types[..count],
                                 vm,
                                 fidx,
-                                site.has_scalar,
-                                site.scalar_id,
-                                site.scalar_type,
-                                site.has_place,
-                                site.place_id
+                                site.scalar.identity != 0,
+                                site.scalar.identity,
+                                site.scalar.scalar_type,
+                                site.place != 0,
+                                site.place
                             ),
                         false ->
                             |eng|::exec_atomic_access_op(
@@ -590,11 +591,11 @@ machine fixture_operation(
                                 @tables.structural_types[..count],
                                 vm,
                                 site.tag == 131u8,
-                                site.has_scalar,
-                                site.scalar_id,
-                                site.scalar_type,
-                                site.has_place,
-                                site.place_id
+                                site.scalar.identity != 0,
+                                site.scalar.identity,
+                                site.scalar.scalar_type,
+                                site.place != 0,
+                                site.place
                             )
                     }
                 }

@@ -23,6 +23,7 @@ use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
@@ -79,13 +80,6 @@ public data CapturedExecution [copy] {
     can_exit: bool8;
 }
 
-data ValueDecl [copy] {
-    status: u8;
-    id: u64;
-    ty: |places|::ScalarTypeWire;
-    qualifications: u64;
-}
-
 data PathRead [copy] {
     status: u8;
     path: |st|::PathKey;
@@ -122,35 +116,6 @@ machine pushed_op(
 // ============================================================================
 // Wire helpers
 // ============================================================================
-
-machine read_value_decl(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> ValueDecl {
-    let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    let id_r: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    match id_r.status != |codec|::CODEC_OK {
-        true -> ValueDecl { status: id_r.status, id: 0u64, ty: zero_ty, .. },
-        false -> {
-            let ty_r: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, semantic);
-            match ty_r.status != |codec|::CODEC_OK {
-                true -> ValueDecl { status: ty_r.status, id: 0u64, ty: zero_ty, .. },
-                false -> {
-                    let quals: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
-                    match quals.status != |codec|::CODEC_OK {
-                        true -> ValueDecl { status: quals.status, id: 0u64, ty: zero_ty, .. },
-                        false -> ValueDecl {
-                                status: |codec|::CODEC_OK,
-                                id: id_r.value,
-                                ty: ty_r.value,
-                                qualifications: quals.value
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
 
 machine skip_optional_u32(
     reader: @mutable |wire|::WireReader,
@@ -222,108 +187,18 @@ machine local_terminator(
     tag == 2u8 || tag == 4u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 18u8
 }
 
-// Both indexing and dispatch use the same head, result, payload span and
-// suspension trailer. The reader finishes at the following instruction.
-data OperationSite [copy] {
-    status: u8;
-    id: u64;
-    tag: u8;
-    payload: u64;
-    trailer_offset: u64;
-    crossing: bool8;
-    has_scalar: bool8;
-    scalar_id: u64;
-    scalar_type: |places|::ScalarTypeWire;
-    scalar_qualifications: u64;
-    has_place: bool8;
-    place_id: u64;
-    place_type: u64;
-    multiplicity: u8;
-}
-
-machine read_operation(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> OperationSite {
-    mutable site: OperationSite;
-    let id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    site.id = id.value;
-    site.status = match {
-        id.status != |codec|::CODEC_OK -> id.status,
-        skip_optional_u32(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |wire|::read_optional_id(reader, semantic).status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> {
-            let result: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            match {
-                result.status != |codec|::CODEC_OK -> result.status,
-                result.value == 0u8 -> |codec|::CODEC_OK,
-                result.value == 1u8 -> {
-                    let decl: ValueDecl = read_value_decl(reader, semantic);
-                    site.has_scalar = true;
-                    site.scalar_id = decl.id;
-                    site.scalar_type = decl.ty;
-                    site.scalar_qualifications = decl.qualifications;
-                    decl.status
-                },
-                result.value == 2u8 -> {
-                    let start: u64 = reader.offset;
-                    let place: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-                    let ty: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-                    let multiplicity: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                    reader.offset = start;
-                    site.has_place = true;
-                    site.multiplicity = multiplicity.value;
-                    site.place_id = place.value;
-                    site.place_type = ty.value;
-                    match {
-                        place.status != |codec|::CODEC_OK -> place.status,
-                        ty.status != |codec|::CODEC_OK -> ty.status,
-                        multiplicity.status != |codec|::CODEC_OK -> multiplicity.status,
-                        _ -> |machine_body|::skip_operation_structural_result_pub(reader, semantic)
-                    }
-                },
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    };
-    match site.status == |codec|::CODEC_OK {
-        false -> site,
-        true -> {
-            let kind: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            site.tag = kind.value;
-            site.payload = reader.offset;
-            let payload_status: u8 = match kind.status == |codec|::CODEC_OK {
-                true -> |machine_body|::skip_operation_kind_payload_pub(reader, semantic, kind.value),
-                false -> kind.status
-            };
-            match payload_status == |codec|::CODEC_OK {
-                false -> {
-                    site.status = payload_status;
-                },
-                true -> {
-                    site.trailer_offset = reader.offset;
-                    let trailer: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, semantic);
-                    site.status = trailer.status;
-                    site.crossing = trailer.present;
-                }
-            };
-            site
-        }
-    }
-}
-
 machine admitted_operation(
-    site: OperationSite,
+    site: |operations|::Operation,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     transition {
-        site.status != |codec|::CODEC_OK || site.crossing -> false,
-        site.tag == 139u8 -> !site.has_place && |dispatch|::scalar_payload(semantic, site.payload, site.trailer_offset),
+        site.error != |codec|::CODEC_OK || site.crossing -> false,
+        site.tag == 139u8 -> site.place == 0 && |dispatch|::scalar_payload(semantic, site.payload_start, site.payload_end),
         direct_operation(site.tag) -> {
-            mutable call: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
+            mutable call: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
             let callee: |wire|::ReadU64Result = |wire|::read_id(@mutable call, semantic);
-            callee.status == |codec|::CODEC_OK && call.offset <= site.trailer_offset && |st|::find_machine_index(machines, callee.value).found
+            callee.status == |codec|::CODEC_OK && call.offset <= site.payload_end && |st|::find_machine_index(machines, callee.value).found
         },
         _ -> local_operation(site.tag)
     }
@@ -416,12 +291,12 @@ machine skip_ops_for_index(
     transition remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let site: OperationSite = read_operation(reader, semantic);
+            let site: |operations|::Operation = |operations|::read_operation(reader, semantic);
             // The package's synthetic handler tests also build this index.
             // Only admitted_operation can authorize actual dispatch.
             let synthetic: bool8 = site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8;
             transition {
-                site.status != |codec|::CODEC_OK -> site.status,
+                site.error != |codec|::CODEC_OK -> site.error,
                 site.crossing -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !synthetic && !admitted_operation(site, semantic, machines) -> |codec|::CODEC_ERR_INVALID_TAG,
                 calls.length > 0 && synthetic && !index_request(semantic, machine_id, site, calls, seen) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -432,14 +307,13 @@ machine skip_ops_for_index(
 }
 
 machine supported_request(
-    site: OperationSite
+    site: |operations|::Operation
 ) -> bool8 {
     transition {
-        site.tag != 35 || site.crossing -> false,
-        site.has_place ->
-            !site.has_scalar && site.place_id != 0 && site.place_type != 0 && (site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || site.multiplicity == |tags|::MULTIPLICITY_AFFINE),
-        site.has_scalar -> site.scalar_id != 0 && site.scalar_qualifications == 0 && |requests|::is_unsigned_word(site.scalar_type),
-        _ -> true
+        site.identity == 0 || site.tag != 35 || site.crossing || site.claims.count != 0 -> false,
+        site.place != 0 ->
+            site.scalar.identity == 0 && site.structural_type != 0 && (site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || site.multiplicity == |tags|::MULTIPLICITY_AFFINE),
+        _ -> site.scalar.identity == 0 || (site.scalar.qualifications == 0 && |requests|::is_unsigned_word(site.scalar.scalar_type))
     }
 }
 
@@ -448,7 +322,7 @@ machine supported_request(
 machine index_request(
     semantic: @[u8],
     machine_id: u64,
-    site: OperationSite,
+    site: |operations|::Operation,
     calls: @[|requests|::Site],
     seen: @mutable u64
 ) -> bool8 {
@@ -458,11 +332,11 @@ machine index_request(
         at >= calls.length -> false,
         _ -> {
             let row: |requests|::Site = calls[at];
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
             let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             transition {
-                boundary.status != |codec|::CODEC_OK || reader.offset > site.trailer_offset -> false,
-                row.machine_id != machine_id || row.operation_id != site.id || row.boundary_id != boundary.value -> false,
+                boundary.status != |codec|::CODEC_OK || reader.offset > site.payload_end -> false,
+                row.machine_id != machine_id || row.operation_id != site.identity || row.boundary_id != boundary.value -> false,
                 !|requests|::selected(calls, row) -> false,
                 _ -> {
                     $seen = at + 1;
@@ -1224,12 +1098,12 @@ machine bind_value_decl_params_loop(
     transition idx >= total {
         true -> true,
         false -> {
-            let d: ValueDecl = read_value_decl(reader, semantic);
+            let d: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(reader, semantic);
             transition d.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
                 false -> false,
                 true -> {
                     let v: |vals|::ScalarVal = vm.tmp_scalars[idx];
-                    match |st|::frame_set_scalar(vm, d.id, v) {
+                    match |st|::frame_set_scalar(vm, d.identity, v) {
                         false -> false,
                         true -> bind_value_decl_params_loop(reader, semantic, vm, idx + 1u64, total)
                     }
@@ -2851,10 +2725,10 @@ machine exec_with_requests(
             let frame: |st|::CallFrame = vm.frames[fidx];
             let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
             mutable r: |wire|::WireReader = |wire|::WireReader { offset: frame.op_offset };
-            let site: OperationSite = read_operation(@mutable r, semantic);
+            let site: |operations|::Operation = |operations|::read_operation(@mutable r, semantic);
             transition {
                 frame.ops_remaining == 0u64 -> yield_op(RunEvent::Malformed { code: 2u8 }),
-                site.status != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 6u8 }),
+                site.error != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 6u8 }),
                 !frame_contains(frame, machines, vm, r.offset) -> yield_op(RunEvent::Malformed { code: 6u8 }),
                 site.tag == 35u8 && calls.length != 0 ->
                     stage_request(
@@ -2869,33 +2743,17 @@ machine exec_with_requests(
                         calls,
                         pending
                     ),
-                site.tag == 35u8 && (vm.provider_count == 0 || site.crossing || site.has_place) -> yield_op(RunEvent::SynchronizationRefused),
+                site.tag == 35u8 && (vm.provider_count == 0 || site.crossing || site.place != 0) -> yield_op(RunEvent::SynchronizationRefused),
                 site.tag != 35u8 && !admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
                 _ -> {
-                    let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
+                    let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
                     transition charged.kind != 0u8 {
                         true -> charged,
                         false -> {
                             vm.frames[fidx].op_offset = r.offset;
                             vm.frames[fidx].ops_remaining = frame.ops_remaining - 1u64;
-                            r.offset = site.payload;
-                            exec_op_payload(
-                                @mutable r,
-                                semantic,
-                                summary,
-                                tables,
-                                @tables.structural_types[..stcount],
-                                vm,
-                                fidx,
-                                site.tag,
-                                site.has_scalar,
-                                site.scalar_id,
-                                site.scalar_type,
-                                site.has_place,
-                                site.place_id,
-                                site.place_type,
-                                site.multiplicity
-                            )
+                            r.offset = site.payload_start;
+                            exec_op_payload(@mutable r, semantic, summary, tables, @tables.structural_types[..stcount], vm, fidx, site)
                         }
                     }
                 }
@@ -3011,16 +2869,17 @@ machine exec_op_payload(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
-    tag: u8,
-    has_sres: bool8,
-    sres_id: u64,
-    sres_ty: |places|::ScalarTypeWire,
-    has_pres: bool8,
-    pres_id: u64,
-    pres_ty: u64,
-    multiplicity: u8
+    site: |operations|::Operation
 ) -> OpOutcome
     requires fidx < |st|::MAX_CALL_DEPTH {
+    let tag: u8 = site.tag;
+    let sres_id: u64 = site.scalar.identity;
+    let has_sres: bool8 = sres_id != 0;
+    let sres_ty: |places|::ScalarTypeWire = site.scalar.scalar_type;
+    let pres_id: u64 = site.place;
+    let has_pres: bool8 = pres_id != 0;
+    let pres_ty: u64 = site.structural_type;
+    let multiplicity: u8 = site.multiplicity;
     match tag {
         // 1: IntegerConstant
         1u8 -> {
@@ -5608,7 +5467,7 @@ machine establish_stored_reference(
     reference: u64,
     multiplicity: u8
 ) -> OpOutcome {
-    // OperationSite.payload starts immediately after the opcode. The
+    // Operation.payload_start starts immediately after the opcode. The
     // declaration codec consumes the opcode as well as the storage view.
     mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset -| 1 };
     mutable operation: |references|::EstablishReference;
@@ -6506,17 +6365,17 @@ machine stage_request(
     count: u64,
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
-    site: OperationSite,
+    site: |operations|::Operation,
     after: u64,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
 ) -> OpOutcome
     requires fidx < |st|::MAX_CALL_DEPTH {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
+    mutable r: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
     let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
     let key: |requests|::Site = |requests|::Site {
         machine_id: vm.frames[fidx].machine_id,
-        operation_id: site.id,
+        operation_id: site.identity,
         boundary_id: boundary.value
     };
     let remaining: u64 = vm.frames[fidx].ops_remaining;
@@ -6525,8 +6384,8 @@ machine stage_request(
         !supported_request(site) -> refused,
         boundary.status != |codec|::CODEC_OK || count > tables.boundary_machines.length || remaining == 0 -> refused,
         !|requests|::selected(calls, key) -> refused,
-        site.has_place && |st|::frame_get_place(vm, site.place_id).found -> refused,
-        site.has_scalar && |st|::frame_get_scalar(vm, site.scalar_id).found -> refused,
+        site.place != 0 && |st|::frame_get_place(vm, site.place).found -> refused,
+        site.scalar.identity != 0 && |st|::frame_get_scalar(vm, site.scalar.identity).found -> refused,
         _ -> {
             let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..count], boundary.value);
             transition found.found && found.index < count {
@@ -6534,29 +6393,29 @@ machine stage_request(
                 true -> {
                     let row: |access_calling|::BoundaryMachineRow = tables.boundary_machines[found.index];
                     let tag: u8 = match {
-                        site.has_place -> |tags|::CALL_RESULT_STRUCTURAL,
-                        site.has_scalar -> |tags|::CALL_RESULT_SCALAR,
+                        site.place != 0 -> |tags|::CALL_RESULT_STRUCTURAL,
+                        site.scalar.identity != 0 -> |tags|::CALL_RESULT_SCALAR,
                         _ -> |tags|::CALL_RESULT_UNIT
                     };
-                    let affine: bool8 = site.has_place && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
-                    let scoped: bool8 = affine && |resident|::target (stypes, site.place_type) != 0;
+                    let affine: bool8 = site.place != 0 && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
+                    let scoped: bool8 = affine && |resident|::target (stypes, site.structural_type) != 0;
                     let result_ok: bool8 = match {
-                        !affine -> |requests|::accepts_result(semantic, row, tag, site.place_type),
-                        !|requests|::result_matches(semantic, row, tag, site.place_type, site.multiplicity, scoped) -> false,
-                        scoped -> |resident|::release_distance(semantic, after, remaining -| 1, site.place_id) != 0,
-                        _ -> |aggregates|::shape(stypes, site.place_type).found
+                        !affine -> |requests|::accepts_result(semantic, row, tag, site.structural_type),
+                        !|requests|::result_matches(semantic, row, tag, site.structural_type, site.multiplicity, scoped) -> false,
+                        scoped -> |resident|::release_distance(semantic, after, remaining -| 1, site.place) != 0,
+                        _ -> |aggregates|::shape(stypes, site.structural_type).found
                     };
                     transition !result_ok {
                         true -> refused,
                         false -> {
-                            let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
+                            let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
                             transition charged.kind != 0 {
                                 true -> charged,
                                 false -> {
                                     let args: CallCounts = evaluate_boundary_arguments(@mutable r, semantic, stypes, vm);
                                     transition {
                                         !args.ok || args.scalars != row.scalar_parameter_count || args.structural != row.structural_parameter_count -> refused,
-                                        !|requests|::zero_count(@mutable r, semantic) || !|requests|::zero_count(@mutable r, semantic) || r.offset != site.trailer_offset ->
+                                        !|requests|::zero_count(@mutable r, semantic) || !|requests|::zero_count(@mutable r, semantic) || r.offset != site.payload_end ->
                                             refused,
                                         _ -> {
                                             vm.frames[fidx].op_offset = after;
@@ -6569,9 +6428,9 @@ machine stage_request(
                                                 result_tag: tag,
                                                 aggregate: affine && !scoped,
                                                 scoped_reference: scoped,
-                                                result_scalar: site.scalar_id,
-                                                result_place: site.place_id,
-                                                result_type: site.place_type,
+                                                result_scalar: site.scalar.identity,
+                                                result_place: site.place,
+                                                result_type: site.structural_type,
                                                 ..
                                             };
                                             yield_op(RunEvent::Unavailable)

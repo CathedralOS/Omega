@@ -1,6 +1,7 @@
 // A scoped host reply lends a fresh zeroed record until its root release.
 // The activation retains the backing cells after the carrier is retired.
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
@@ -68,17 +69,17 @@ machine release_distance(
             place == 0 || remaining == 0 || offset >= semantic.length -> 0,
             _ -> {
                 mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-                let site: |eng|::OperationSite = |eng|::read_operation(@mutable reader, semantic);
+                let site: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
                 let next: u64 = reader.offset;
                 transition {
-                    site.status != |codec|::CODEC_OK || site.crossing || next <= offset || (site.has_place && site.place_id == place) -> 0,
+                    site.error != |codec|::CODEC_OK || site.crossing || next <= offset || (site.place != 0 && site.place == place) -> 0,
                     site.tag != |ops|::OP_RELEASE_REFERENCE -> scan(semantic, next, remaining - 1, place, prior +| 1),
-                    site.has_scalar || site.has_place -> 0,
+                    site.scalar.identity != 0 || site.place != 0 -> 0,
                     _ -> {
-                        reader.offset = site.payload;
+                        reader.offset = site.payload_start;
                         let operand: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
                         transition {
-                            operand.status != |codec|::CODEC_OK || reader.offset != site.trailer_offset -> 0,
+                            operand.status != |codec|::CODEC_OK || reader.offset != site.payload_end -> 0,
                             operand.value == place -> prior +| 1,
                             _ -> scan(semantic, next, remaining - 1, place, prior +| 1)
                         }

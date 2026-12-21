@@ -1,4 +1,4 @@
-// A streaming view of OperationRow for analysis and observation profiles.
+// A streaming view of OperationRow for inspection and interpretation.
 // The reader consumes the result, payload and optional suspension crossing.
 // Consumers can inspect the payload without moving the row cursor.
 use {psi_declaration_encoding}/wire.omg;
@@ -18,6 +18,9 @@ public data Operation [copy] {
     scalar: |contracts|::ScalarDeclaration;
     place: u64;
     structural_type: u64;
+    multiplicity: u8;
+    claims: |body|::ClaimBindings;
+    crossing: bool8;
     tag: u8;
     payload_start: u64;
     payload_end: u64;
@@ -85,6 +88,8 @@ public machine read_operation(
                     let result: |body|::StructuralResult = |body|::read_structural_result(reader, semantic);
                     operation.place = result.place;
                     operation.structural_type = result.structural_type;
+                    operation.multiplicity = result.multiplicity;
+                    operation.claims = result.claims;
                     result.status
                 },
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
@@ -118,7 +123,11 @@ machine read_payload(
     };
     operation.payload_end = reader.offset;
     transition status == |codec|::CODEC_OK {
-        true -> |wire|::read_optional_id(reader, semantic).status,
+        true -> {
+            let trailer: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, semantic);
+            operation.crossing = trailer.present;
+            trailer.status
+        },
         false -> status
     }
 }
