@@ -3,6 +3,7 @@
 // multi-file same-package, and cross-package demand-driven compilation.
 
 use alpha_entry.omg as entry;
+use suppliers.omg;
 use installed_core.omg as installed;
 use {pm_bundled_build_store}/member.omg;
 use {standalone_request}/standalone_request.omg as standalone;
@@ -783,6 +784,39 @@ machine reject_snapshot_paths(
     require_ok(response[16u64] == expected && response[17u64] == 0u8 && response[18u64] == 0u8 && response[19u64] == 0u8);
 }
 
+machine check_suppliers(
+    bytes: @[u8],
+    sources: @|entry|::BuildSources
+)
+    reaches none
+    crashes? Trap {
+    let workspace: |suppliers|::Source = |suppliers|::Source::Workspace;
+    let product: |suppliers|::Scope = |suppliers|::Scope::Product;
+    let build: |suppliers|::Scope = |suppliers|::Scope::Build;
+    require_ok(
+        match |suppliers|::select(bytes, sources, 1, product, workspace, "shared", "") {
+            |suppliers|::Selection::Selected { supplier, edge,.. } -> supplier == 0 && edge == 0,
+            _ -> false
+        }
+    );
+    require_ok(
+        match |suppliers|::select(bytes, sources, 2, build, workspace, "shared", "shared") {
+            |suppliers|::Selection::Selected { supplier,.. } -> supplier == 0,
+            _ -> false
+        }
+    );
+    require_ok(|suppliers|::select(bytes, sources, 2, product, workspace, "shared", "") in |suppliers|::Selection::Missing);
+    require_ok(|suppliers|::select(bytes, sources, 1, product, workspace, "shared", "wrong") in |suppliers|::Selection::Missing);
+    require_ok(|suppliers|::select(bytes, sources, 1, product, |suppliers|::Source::Bundled, "shared", "") in |suppliers|::Selection::Missing);
+    require_ok(|suppliers|::select(bytes, sources, 3, product, workspace, "left", "right") in |suppliers|::Selection::Missing);
+    require_ok(
+        match |suppliers|::select(bytes, sources, 3, build, workspace, "left", "") {
+            |suppliers|::Selection::Selected { supplier, edge,.. } -> supplier == 1 && edge == 1,
+            _ -> false
+        }
+    );
+}
+
 machine check_owner_graph(
     workspace: @mutable |entry|::AlphaCompileWorkspace,
     response: @mutable [u8],
@@ -799,6 +833,69 @@ machine check_owner_graph(
     require_ok(workspace.builds.owners[0u64].first == 0u64 && workspace.builds.owners[0u64].end == 1u64);
     require_ok(workspace.builds.owners[3u64].first == 3u64 && workspace.builds.owners[3u64].end == 4u64);
     require_ok(workspace.builds.members[0u64].limit < workspace.builds.members[3u64].start);
+
+    require_ok(|entry|::matches_supplier(@buffer[..diamond], workspace.builds.owners[0u64], "shared"));
+    require_ok(!|entry|::matches_supplier(@buffer[..diamond], workspace.builds.owners[0u64], "left"));
+    require_ok(!|entry|::matches_supplier(@buffer[..diamond], workspace.builds.owners[0u64], "share"));
+    require_ok(!|entry|::matches_supplier(@buffer[..0u64], workspace.builds.owners[0u64], "shared"));
+
+    check_suppliers(@buffer[..diamond], @workspace.builds);
+    let shared: |entry|::BuildRange = workspace.builds.owners[0u64];
+    // Computed independently from the encoded workspace lineage.
+    let expected: [u8; 32] = [
+        54,
+        25,
+        213,
+        7,
+        237,
+        235,
+        95,
+        11,
+        149,
+        98,
+        216,
+        98,
+        233,
+        35,
+        246,
+        21,
+        43,
+        149,
+        203,
+        41,
+        116,
+        66,
+        158,
+        254,
+        30,
+        34,
+        80,
+        181,
+        253,
+        10,
+        226,
+        99
+    ];
+    require_ok(
+        match |suppliers|::acquire(@buffer[..diamond], shared) {
+            |suppliers|::Acquired::Directory { root, limit, key, bundled } ->
+                !bundled && root < limit && limit <= diamond && |entry|::equal_bytes(@buffer[root..limit], "shared") && |entry|::equal_bytes(
+                    @key[..],
+                    @expected[..]
+                ),
+            _ -> false
+        }
+    );
+    require_ok(|suppliers|::acquire(@buffer[..0], shared) in |suppliers|::Acquired::Unavailable);
+    let digest: u64 = match |suppliers|::directory(@buffer[..diamond], shared) {
+        |suppliers|::Directory::Workspace { digest as offset,.. } -> offset,
+        _ -> diamond
+    };
+    require_ok(digest < diamond && digest < buffer.length);
+    // The path alone cannot join a supplier in a different workspace.
+    buffer[digest] = 1u8;
+    require_ok(|suppliers|::select(@buffer[..diamond], @workspace.builds, 1u32, |suppliers|::Scope::Product, |suppliers|::Source::Workspace, "shared", "") in |suppliers|::Selection::Missing);
+    buffer[digest] = 0u8;
 
     let cycle: u64 = build_owner_graph(buffer, 2u32, 1u32, 2u32);
     let cyclic: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..cycle], false, workspace, response);
@@ -875,8 +972,8 @@ machine check_cross_package_and_refusals(
     require_ok(xp_out.encoded && xp_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && xp_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[xp_out.response_length - 1u64] == 20u8);
 
-    require_ok(workspace.build_edges[0u64].scope == |standalone|::EDGE_SCOPE_BUILD && workspace.build_edges[0u64].target == 0u32);
-    require_ok(workspace.product_edges[0u64].alias_start < workspace.build_edges[0u64].alias_start);
+    require_ok(workspace.builds.build_edges[0u64].requester_package == 1u32 && workspace.builds.build_edges[0u64].target_package == 0u32);
+    require_ok(workspace.builds.product_edges[0u64].alias_start < workspace.builds.build_edges[0u64].alias_start);
 
     // Repeating the same Build alias is invalid even when the Product
     // would run without importing it.
