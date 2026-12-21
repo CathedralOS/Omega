@@ -6161,19 +6161,22 @@ public machine rewrite_selected_instructions(
     let arch: u8 = program.target_arch;
     let alpha: bool8 = arch == |selected_ir|::SEL_ARCH_ALPHA;
     let blocks: u64 = program.block_count;
-    let rewrite_opt_mask: u128 = |catalog|::OPT_PHASE_MASK_PRE_ALLOCATION | |catalog|::OPT_PHASE_MASK_TARGET_OPERATIONS | |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING | |catalog|::OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT;
+    // Selection has already produced the program. Only incoming selected
+    // lowering and pre-allocation rules can request optional rewrites here.
+    let incoming: |selections|::OptimizationSelections = |selections|::opt_selections_for_phase(selections, |catalog|::OPT_PHASE_SELECTED_LOWERING);
+    let pre_allocation: |selections|::OptimizationSelections = |selections|::opt_selections_for_phase(selections, |catalog|::OPT_PHASE_PRE_ALLOCATION);
     transition {
         !program.admitted -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0),
         !alpha && arch != |selected_ir|::SEL_ARCH_X86_64 && arch != |selected_ir|::SEL_ARCH_AARCH64 ->
             record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET, arch as u64),
         blocks > |selected_ir|::MAX_SELECTED_BLOCKS -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
         pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-        (selections.mask & rewrite_opt_mask) == 0u128 -> finish_rewrite(program),
+        |selections|::opt_selections_is_empty(incoming) && |selections|::opt_selections_is_empty(pre_allocation) -> finish_rewrite(program),
         _ -> {
             mutable constants: ConstantTrackTable;
             init_constant_track(@mutable constants);
-            constants.fold_booleans = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD) == true;
-            constants.fold_branches = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD) == true;
+            constants.fold_booleans = |selections|::opt_selections_contains(pre_allocation, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD);
+            constants.fold_branches = |selections|::opt_selections_contains(pre_allocation, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD);
             // Alpha shares control flow and liveness but has no hosted
             // addressing modes, flags or conditional selects.
             let status: u32 = match alpha {
