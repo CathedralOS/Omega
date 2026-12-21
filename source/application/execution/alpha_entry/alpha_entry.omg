@@ -571,23 +571,10 @@ machine order_dependencies(
                 false -> false,
                 true -> {
                     let row: OwnerDependencies = owners[owner];
-                    transition row.build.first <= row.build.end && row.build.end <= sources.build_edges.length && row.product.first <= row.product.end
-                            && row.product.end <= sources.product_edges.length {
-                        false -> false,
-                        true -> {
-                            let next: u64 = release_suppliers(
-                                @sources.product_edges[row.product.first..row.product.end],
-                                @sources.build_edges[row.build.first..row.build.end],
-                                owners,
-                                order,
-                                row.outgoing,
-                                ready
-                            );
-                            transition next == 0u64 {
-                                true -> false,
-                                false -> order_dependencies(sources, owners, order, head + 1u64, next)
-                            }
-                        }
+                    let next: u64 = release_suppliers(sources, row, owners, order, row.outgoing, ready);
+                    transition next == 0 {
+                        true -> false,
+                        false -> order_dependencies(sources, owners, order, head + 1, next)
                     }
                 }
             }
@@ -595,11 +582,31 @@ machine order_dependencies(
     }
 }
 
-// Both tables retain request offsets. Consume their heads in wire order,
-// including when an alias occurs once in each scope.
+// Each head's alias offset gives its original position in the request.
+// This preserves the order even when one alias occurs in both scopes.
+machine take_supplier(
+    sources: @BuildSources,
+    row: @mutable OwnerDependencies
+) -> |multi_file|::MultiFileProductEdge
+    reaches none {
+    let p: u64 = row.product.first;
+    let b: u64 = row.build.first;
+    transition {
+        p < row.product.end && p < sources.product_edges.length && (b == row.build.end || (b < sources.build_edges.length && sources.product_edges[p].alias_start < sources.build_edges[b].alias_start)) -> {
+            row.product.first = p + 1;
+            sources.product_edges[p]
+        },
+        b < row.build.end && b < sources.build_edges.length -> {
+            row.build.first = b + 1;
+            sources.build_edges[b]
+        },
+        _ -> |multi_file|::MultiFileProductEdge { .. }
+    }
+}
+
 machine release_suppliers(
-    product: @[|multi_file|::MultiFileProductEdge],
-    build: @[|multi_file|::MultiFileProductEdge],
+    sources: @BuildSources,
+    row: OwnerDependencies,
     owners: @mutable [OwnerDependencies],
     order: @mutable [u32],
     remaining: u64,
@@ -607,40 +614,28 @@ machine release_suppliers(
 ) -> u64
     reaches none
     terminates by remaining {
-    transition {
-        product.length == 0 && build.length == 0 ->
-            match remaining == 0 {
+    transition remaining == 0 {
+        true ->
+            match row.product.first == row.product.end && row.build.first == row.build.end {
                 true -> ready,
                 false -> 0
             },
-        remaining == 0 -> 0,
-        _ -> {
-            mutable p: u64 = 0;
-            mutable b: u64 = 0;
-            let supplier: u32 = match {
-                product.length > 0 && (build.length == 0 || product[0].alias_start < build[0].alias_start) -> {
-                    p = 1;
-                    product[0].target_package
-                },
-                build.length > 0 -> {
-                    b = 1;
-                    build[0].target_package
-                },
-                _ -> 0
-            };
-            let target: u64 = supplier as u64;
+        false -> {
+            mutable next: OwnerDependencies = row;
+            let edge: |multi_file|::MultiFileProductEdge = take_supplier(sources, @mutable next);
+            let target: u64 = edge.target_package as u64;
             transition {
-                p > product.length || b > build.length || (p == 0 && b == 0) -> 0,
-                target >= owners.length || owners[target].incoming == 0 -> 0,
+                edge.alias_len == 0 || target >= owners.length -> 0,
+                owners[target].incoming == 0 -> 0,
                 _ -> {
                     let incoming: u64 = owners[target].incoming - 1;
                     owners[target].incoming = incoming;
                     transition {
-                        incoming > 0 -> release_suppliers(@product[p..], @build[b..], owners, order, remaining - 1, ready),
+                        incoming > 0 -> release_suppliers(sources, next, owners, order, remaining - 1, ready),
                         ready >= order.length -> 0,
                         _ -> {
-                            order[order.length - ready - 1] = supplier;
-                            release_suppliers(@product[p..], @build[b..], owners, order, remaining - 1, ready + 1)
+                            order[order.length - ready - 1] = edge.target_package;
+                            release_suppliers(sources, next, owners, order, remaining - 1, ready + 1)
                         }
                     }
                 }
