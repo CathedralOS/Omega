@@ -42,7 +42,8 @@ machine send_test(
     _ = Test::post(window.handle, 258, 0xD83D, 1);
     _ = Test::post(window.handle, 258, 0xDE00, 1);
     // Shift on motion, Control on press, neither on release, both on scroll.
-    _ = Test::post(window.handle, 512, 4, 0x0011000C);
+    _ = Test::post(window.handle, 512, 0x35, 0x0011000C);
+    _ = Test::post(window.handle, 512, 0, 0x0011000D);
     _ = Test::post(window.handle, 513, 9, 0x0011000C);
     _ = Test::post(window.handle, 514, 0, 0x0011000C);
     _ = Test::post(window.handle, 522, 0x0078000C, 0x0011FFF4);
@@ -81,7 +82,7 @@ machine drain(
     _ = |api|::WindowHost::poll(window, @mutable event);
     let seen: u32 = found | checked(window.handle, @event);
     transition {
-        seen == 127 -> true,
+        seen == 255 -> true,
         remaining > 0 -> drain(window, seen, remaining - 1),
         _ -> false
     }
@@ -103,12 +104,16 @@ machine checked(
     handle: u64,
     event: @|api|::Event
 ) -> u32 {
+    let buttons: |input|::PointerButtons = event.input.motion_buttons;
     let keys: u32 = event.input.modifiers & (|input|::SHIFT | |input|::CONTROL);
     transition {
         event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
         event.kind == |input|::TEXT && event.input.scalar == 0x1F600 && !event.input.repeated -> 2,
         event.kind == |input|::TEXT && event.input.scalar == 32 && event.input.repeated -> 64,
-        event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 && keys == |input|::SHIFT -> 4,
+        event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 && keys == |input|::SHIFT && buttons.left && buttons.middle && !buttons.right && buttons.side_one && !buttons.side_two ->
+            4,
+        event.kind == |input|::MOTION && event.input.horizontal == 13.0 && !buttons.left && !buttons.right && !buttons.middle && !buttons.side_one && !buttons.side_two ->
+            128,
         event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && keys == |input|::CONTROL -> 8,
         event.kind == |input|::SCROLL && event.input.vertical == 1.0 && keys == (|input|::SHIFT | |input|::CONTROL) && wheel_at_expected_point(handle, event.input.scroll_position) ->
             16,

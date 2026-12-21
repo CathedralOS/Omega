@@ -135,6 +135,15 @@ public machine decode(
             transition kind == 6 {
                 true -> {
                     event.kind = |input|::MOTION;
+                    // Core X11 reports buttons 1-5, with 4 and 5 used for
+                    // scroll. Side buttons 8 and 9 have no motion mask.
+                    event.input.motion_buttons = |input|::PointerButtons {
+                        left: (mask & 256) != 0,
+                        right: (mask & 1024) != 0,
+                        middle: (mask & 512) != 0,
+                        side_one: state.buttons.side_one,
+                        side_two: state.buttons.side_two
+                    };
                     true
                 },
                 false -> {
@@ -148,6 +157,7 @@ public machine decode(
                         _ -> 0
                     };
                     event.input.pressed = kind == 4;
+                    |input|::set_button(@mutable state.buttons, event.input.button, event.input.pressed);
                     true
                 }
             }

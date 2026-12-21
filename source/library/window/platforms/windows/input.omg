@@ -144,6 +144,13 @@ public machine decode(
             transition kind == 512 {
                 true -> {
                     event.kind = |input|::MOTION;
+                    event.input.motion_buttons = |input|::PointerButtons {
+                        left: (key & 1) != 0,
+                        right: (key & 2) != 0,
+                        middle: (key & 16) != 0,
+                        side_one: (key & 32) != 0,
+                        side_two: (key & 64) != 0
+                    };
                     true
                 },
                 false -> {

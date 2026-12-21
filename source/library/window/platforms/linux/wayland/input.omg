@@ -18,11 +18,13 @@ public machine pointer(
     event.input.modifiers = window.input.modifiers;
     transition {
         words[1] == 0x180000 && words[3] == 7 -> {
+            window.input.buttons = |input|::PointerButtons { .. };
             window.pointer_inside = true;
             motion(window, event, words[4], words[5]);
         },
         words[1] == 0x100001 -> {
             window.pointer_inside = false;
+            window.input.buttons = |input|::PointerButtons { .. };
         },
         !window.pointer_inside -> {},
         words[1] == 0x140002 -> {
@@ -43,6 +45,7 @@ public machine pointer(
                 276 -> 5,
                 _ -> 0
             };
+            |input|::set_button(@mutable window.input.buttons, event.input.button, event.input.pressed);
         },
         words[1] == 0x140004 && words[3] <= 1 -> {
             event.kind = |input|::SCROLL;
@@ -72,6 +75,7 @@ machine motion(
     window.input.vertical = coordinate(vertical);
     event.input.horizontal = window.input.horizontal;
     event.input.vertical = window.input.vertical;
+    event.input.motion_buttons = window.input.buttons;
     event.kind = |input|::MOTION;
 }
 

@@ -18,7 +18,17 @@ public const STEPS: u32 = 1;
 public const PIXELS: u32 = 2;
 public const SURFACE: u32 = 3;
 
+// One motion event can carry more than one pressed button.
+public data PointerButtons [copy] {
+    left: bool;
+    right: bool;
+    middle: bool;
+    side_one: bool;
+    side_two: bool;
+}
+
 public data State {
+    buttons: PointerButtons;
     focused: bool;
     modifiers: u32;
     high_surrogate: u32;
@@ -45,8 +55,36 @@ public data Details {
     horizontal: f64;
     vertical: f64;
     unit: u32;
+    motion_buttons: PointerButtons;
     scroll_position: ScrollPosition;
     focused: bool;
+}
+
+// Providers without a complete per-event button mask track transitions in
+// queue order. External button numbers are normalized before this call.
+public machine set_button(
+    buttons: @mutable PointerButtons,
+    button: u32,
+    pressed: bool
+) {
+    transition {
+        button == LEFT -> {
+            buttons.left = pressed;
+        },
+        button == RIGHT -> {
+            buttons.right = pressed;
+        },
+        button == MIDDLE -> {
+            buttons.middle = pressed;
+        },
+        button == 4 -> {
+            buttons.side_one = pressed;
+        },
+        button == 5 -> {
+            buttons.side_two = pressed;
+        },
+        _ -> {}
+    }
 }
 
 public machine pc_position(

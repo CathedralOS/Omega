@@ -69,12 +69,13 @@ machine input_test(
     words[4] = 3200;
     words[5] = 4352;
     |seat|::pointer(window, @mutable event, @words);
-    let motion: bool = event.kind == |input|::MOTION && event.input.horizontal == 12.5 && event.input.vertical == 17.0;
+    let motion: bool = event.kind == |input|::MOTION && !event.input.motion_buttons.left && event.input.horizontal == 12.5 && event.input.vertical == 17.0;
     words[1] = 0x180003;
     words[4] = 272;
     words[5] = 1;
     |seat|::pointer(window, @mutable event, @words);
     let click: bool = event.kind == |input|::BUTTON && event.input.pressed && event.input.button == 1;
+    let buttons: bool = drag_buttons(window, @mutable event, @mutable words);
     words[1] = 0x140004;
     words[3] = 0;
     words[4] = 0xFFFFFF00;
@@ -83,7 +84,48 @@ machine input_test(
         |input|::ScrollPosition::Client { x, y } -> x == 12.5 && y == 17.0,
         |input|::ScrollPosition::Unavailable -> false
     };
-    focused && key && text && motion && click && event.kind == |input|::SCROLL && event.input.vertical == 1.0 && positioned
+    focused && key && text && motion && click && buttons && event.kind == |input|::SCROLL && event.input.vertical == 1.0 && positioned
+}
+
+// Press right alongside left, release just left, then leave and re-enter
+// without receiving another release. Reuse the same event storage.
+machine drag_buttons(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    words: @mutable [u32; 1024]
+) -> bool {
+    words[1] = 0x180003;
+    words[4] = 273;
+    words[5] = 1;
+    |seat|::pointer(window, event, words);
+    let chord: bool = motion_has(window, event, words, true, true);
+    words[1] = 0x180003;
+    words[4] = 272;
+    words[5] = 0;
+    |seat|::pointer(window, event, words);
+    let released: bool = motion_has(window, event, words, false, true);
+    words[1] = 0x100001;
+    |seat|::pointer(window, event, words);
+    words[1] = 0x180000;
+    words[3] = 7;
+    words[4] = 3200;
+    words[5] = 4352;
+    |seat|::pointer(window, event, words);
+    chord && released && event.kind == |input|::MOTION && !event.input.motion_buttons.left && !event.input.motion_buttons.right
+
+    machine motion_has(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event,
+        words: @mutable [u32; 1024],
+        left: bool,
+        right: bool
+    ) -> bool {
+        words[1] = 0x140002;
+        words[3] = 3200;
+        words[4] = 4352;
+        |seat|::pointer(window, event, words);
+        event.kind == |input|::MOTION && event.input.motion_buttons.left == left && event.input.motion_buttons.right == right
+    }
 }
 
 machine receive_layout(

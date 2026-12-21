@@ -159,6 +159,12 @@ public machine focus(
     event: @mutable Event,
     focused: bool
 ) -> bool {
+    match !focused {
+        true -> {
+            state.buttons = |input|::PointerButtons { .. };
+        },
+        false -> {}
+    };
     state.focused = focused;
     state.high_surrogate = 0;
     state.modifiers = 0;
