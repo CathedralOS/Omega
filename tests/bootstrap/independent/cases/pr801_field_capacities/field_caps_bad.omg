@@ -1,0 +1,15 @@
+data TailRec [copy] { arr: [u8; 2]; v: u8; }
+
+machine read_rec(r: @TailRec, bytes: @[u8]) -> u8 {
+    transition bytes.length >= 2u64 {
+        true -> bytes[bytes.length],
+        _ -> r.v
+    }
+}
+machine main() -> u8 {
+    mutable rec: TailRec;
+    rec.arr = [1u8, 2u8];
+    rec.v = 42u8;
+    let buf: [u8; 2] = [1u8, 2u8];
+    read_rec(@rec, @buf[..])
+}

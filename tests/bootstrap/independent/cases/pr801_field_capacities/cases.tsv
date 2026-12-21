@@ -1,0 +1,2 @@
+field_caps_ok	exit	42
+field_caps_bad	refuse	2	0	bytes[bytes.length]

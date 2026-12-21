@@ -3941,7 +3941,7 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
         }
     }
     machine check_call_payload(base: i32, cursor: i32, callee: i32, call_idx: i32) {
-        transition (callee >= 0) && (callee < self.program_state_count()) && (callee < 32768) && (call_idx >= 0) {
+        transition (callee >= 0) && (callee < self.program_state_count()) && (callee < 65536) && (call_idx >= 0) {
             true -> check_call_row(base, cursor, callee, self.parser.call_expressions[call_idx])
             _ -> step(base, cursor - 1)
         }
@@ -3956,7 +3956,7 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
         }
     }
     machine check_stmt_call_row(base: i32, cursor: i32, callee: i32, cstmt: OmegaCallStatementSyntax) {
-        transition (callee >= 0) && (callee < self.program_state_count()) && (callee < 32768) &&
+        transition (callee >= 0) && (callee < self.program_state_count()) && (callee < 65536) &&
             (cstmt.receiver_member_count == 0) && (cstmt.receiver_starts_at_self == 0) &&
             (cstmt.first_argument >= 0) && (self.result_field_bound_first[callee] >= 0) {
             true -> call_post_scan(base, cursor, callee, cstmt.first_argument, cstmt.argument_count, 0)
