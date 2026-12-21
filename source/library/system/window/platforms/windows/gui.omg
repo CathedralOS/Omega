@@ -1,3 +1,4 @@
+use text/platforms/windows/utf8.omg;
 use filesystem/platforms/posix/filesystem_host.omg as raw_fs;
 use window/platforms/windows/gui_host.omg as gui;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
@@ -33,6 +34,29 @@ public boundary trait WindowsGuiIo {
         creation_data: u64
     ) -> u64
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
+    machine create_window_wide(
+        extended_style: u32,
+        class_name: @[u16; 4096],
+        title: @[u16; 4096],
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: u64,
+        menu: u64,
+        instance: u64,
+        creation_data: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
+
+    // The return value is the previous visibility, zero on first show.
+    machine show_window(
+        window: u64,
+        command: i32
+    ) -> i32
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
 
     machine foreground_window(
     ) -> u64
@@ -302,26 +326,60 @@ machine windows_gui_native_window_create_client(
     height: i32
 ) -> u64
     reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    let size: FrameSize = frame_size(style, width, height);
+    transition size.width > 0 && size.height > 0 {
+        true -> windows_gui_native_window_create(class_name, title, style, x, y, size.width, size.height),
+        false -> 0
+    }
+}
+
+// UTF-8 class and caption, without trailing NUL bytes.
+public machine window_create_client_utf8(
+    class_name: @[u8],
+    title: @[u8],
+    style: u32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32
+) -> u64 {
+    let size: FrameSize = frame_size(style, width, height);
+    mutable wide_class: [u16; 4096];
+    mutable wide_title: [u16; 4096];
+    transition size.width > 0 && size.height > 0 && |utf8|::to_terminated_utf16(class_name, @mutable wide_class[..]) > 1 && |utf8|::to_terminated_utf16(
+            title,
+            @mutable wide_title[..]
+        ) > 0 {
+        true -> WindowsGuiIo::create_window_wide(0, @wide_class, @wide_title, style, x, y, size.width, size.height, 0, 0, 0, 0),
+        false -> 0
+    }
+}
+
+data FrameSize [copy] {
+    width: i32;
+    height: i32;
+}
+
+machine frame_size(
+    style: u32,
+    width: i32,
+    height: i32
+) -> FrameSize {
     mutable rectangle: |gui|::WindowsRectangle = |gui|::WindowsRectangle { left: 0, top: 0, right: width, bottom: height };
     let adjusted: i32 = WindowsGuiIo::adjust_rectangle(@mutable rectangle, style, 0, 0);
     let outer_width: i64 = (rectangle.right as i64) - (rectangle.left as i64);
     let outer_height: i64 = (rectangle.bottom as i64) - (rectangle.top as i64);
     transition adjusted != 0 && width > 0 && height > 0 && outer_width > 0 && outer_width <= 0x7fff_ffff && outer_height > 0 && outer_height <= 0x7fff_ffff {
-        true -> create(class_name, title, style, x, y, outer_width, outer_height),
-        _ -> (0)
+        true -> narrow(outer_width, outer_height),
+        false -> FrameSize { .. }
     }
 
-    machine create(
-        class_name: @[u8],
-        title: @[u8],
-        style: u32,
-        x: i32,
-        y: i32,
+    machine narrow(
         width: i64,
         height: i64
-    ) -> u64
+    ) -> FrameSize
         requires width > 0 && width <= 0x7fff_ffff && height > 0 && height <= 0x7fff_ffff {
-        windows_gui_native_window_create(class_name, title, style, x, y, width as i32, height as i32)
+        FrameSize { width: width as i32, height: height as i32 }
     }
 }
 

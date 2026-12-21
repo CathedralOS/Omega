@@ -1,3 +1,4 @@
+use {system}/window/platforms/windows/gui.omg;
 use {system}/window/desktop.omg;
 use {system}/input/platforms/windows/input.omg as native;
 use platforms/windows/input.omg as events;
@@ -21,21 +22,31 @@ public machine open_client(
         false -> false,
         true -> {
             window.handle = |win|::WindowsGuiHost::window_create_client(class_name, title, style, left, top, width as i32, height as i32);
-            transition window.handle != 0 {
-                false -> false,
-                true -> {
-                    window.width = width;
-                    window.height = height;
-                    window.client_width = width;
-                    window.client_height = height;
-                    mutable fresh: |input|::State;
-                    window.input = fresh;
-                    window.win32_dispatched = false;
-                    window.display_size = |desktop|::Desktop::primary_display();
-                    window.backend = 3;
-                    true
-                }
-            }
+            adopt(window, width, height, false)
+        }
+    }
+}
+
+machine adopt(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32,
+    hidden: bool8
+) -> bool8 {
+    transition window.handle != 0 {
+        false -> false,
+        true -> {
+            window.hidden = hidden;
+            window.width = width;
+            window.height = height;
+            window.client_width = width;
+            window.client_height = height;
+            mutable fresh: |input|::State;
+            window.input = fresh;
+            window.win32_dispatched = false;
+            window.display_size = |desktop|::Desktop::primary_display();
+            window.backend = 3;
+            true
         }
     }
 }
@@ -118,6 +129,45 @@ public Win32WindowHost satisfies |api|::WindowHost {
         open_client(window, @class_name[..], @title[..], 0x10CF0000, 100, 100, width, height)
     }
 
+    machine open_hidden(
+        window: @mutable |api|::Window,
+        title: @[u8],
+        bounds: |api|::WindowBounds
+    ) -> bool8
+        terminates? {
+        transition |api|::valid_start(window, title, bounds) {
+            false -> false,
+            true -> {
+                // WS_OVERLAPPEDWINDOW and SS_NOTIFY deliver pointer
+                // notifications without revealing the client during setup.
+                window.handle = |gui|::window_create_client_utf8(
+                    "STATIC",
+                    title,
+                    0x00CF0100,
+                    bounds.left,
+                    bounds.top,
+                    bounds.width as i32,
+                    bounds.height as i32
+                );
+                adopt(window, bounds.width, bounds.height, true)
+            }
+        }
+    }
+
+    machine show(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        transition {
+            window.backend != 3 || !|win|::WindowsGuiHost::is_window(window.handle) -> false,
+            !window.hidden -> true,
+            _ -> {
+                _ = |gui|::WindowsGuiIo::show_window(window.handle, 5);
+                window.hidden = false;
+                |win|::WindowsGuiHost::is_window(window.handle)
+            }
+        }
+    }
+
     machine poll(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
@@ -193,6 +243,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
                 window.win32_dispatched = false;
                 window.display_size.width = 0;
                 window.display_size.height = 0;
+                window.hidden = false;
                 window.backend = 0;
             },
             false -> {}

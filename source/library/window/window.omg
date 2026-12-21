@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/window/desktop.omg;
 use {system}/window/platforms/windows/gui_host.omg as win32;
 use {system}/input/platforms/darwin/input.omg as mac_input;
@@ -36,6 +37,7 @@ public data Window {
     width: u32;
     height: u32;
     backend: u32;
+    hidden: bool8;
     handle: u64;
     display: u64;
     display_size: |desktop|::Size;
@@ -105,6 +107,26 @@ public const RESIZED: u32 = 2;
 public const CLOSE_REQUESTED: u32 = 3;
 public const DISCONNECTED: u32 = 4;
 
+// Initial client dimensions. Placement is a hint and depends on the desktop.
+public data WindowBounds [copy] {
+    left: i32;
+    top: i32;
+    width: u32;
+    height: u32;
+}
+
+// A Wayland string includes the NUL byte and its 12-byte request header
+// must fit in the same 4096-byte message. Never truncate a UTF-8 sequence.
+public machine valid_start(
+    window: @Window,
+    title: @[u8],
+    bounds: WindowBounds
+) -> bool8
+    ensures !result || (bounds.width <= 8192 && bounds.height <= 8192 && title.length <= 4083) {
+    window.backend == 0 && bounds.width > 0 && bounds.width <= 8192 && bounds.height > 0 && bounds.height <= 8192 && title.length <= 4083 && |bytes|::no_nul(title)
+        && |bytes|::valid_utf8(title)
+}
+
 public boundary trait WindowHost {
     machine open(
         window: @mutable Window,
@@ -113,6 +135,19 @@ public boundary trait WindowHost {
     ) -> bool8
         reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
+
+    machine open_hidden(
+        window: @mutable Window,
+        title: @[u8],
+        bounds: WindowBounds
+    ) -> bool8
+        reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+        terminates?;
+
+    machine show(
+        window: @mutable Window
+    ) -> bool8
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
 
     machine poll(
         window: @mutable Window,

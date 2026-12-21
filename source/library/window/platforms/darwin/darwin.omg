@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg;
 use {system}/window/desktop.omg;
 use input.omg;
 use {system}/input/platforms/darwin/input.omg as native;
@@ -12,28 +13,29 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         height: u32
     ) -> bool8
         terminates? {
-        transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
-            false -> false,
-            true -> {
-                let class_name: [u8; 7] = "#32770\0";
-                let title: [u8; 6] = "Omega\0";
-                window.mac = |cocoa|::macos_window_create::<6>(class_name, @title, 0, 100, 100, (width as i32) + 16, (height as i32) + 39);
-                window.handle = window.mac.window;
-                transition window.handle != 0 {
-                    false -> false,
-                    true -> {
-                        window.width = width;
-                        window.height = height;
-                        mutable fresh: |input|::State;
-                        window.input = fresh;
-                        window.text_index = 0;
-                        window.text_length = 0;
-                        |native|::configure(@mutable window.selectors, window.handle);
-                        window.display_size = |desktop|::Desktop::primary_display();
-                        window.backend = 4;
-                        true
-                    }
-                }
+        let bounds: |api|::WindowBounds = |api|::WindowBounds { left: 100, top: 100, width: width, height: height };
+        create(window, "Omega", bounds, true)
+    }
+
+    machine open_hidden(
+        window: @mutable |api|::Window,
+        title: @[u8],
+        bounds: |api|::WindowBounds
+    ) -> bool8
+        terminates? {
+        create(window, title, bounds, false)
+    }
+
+    machine show(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        transition {
+            window.backend != 4 || window.handle == 0 -> false,
+            !window.hidden -> true,
+            _ -> {
+                |cocoa|::macos_window_show(window.mac.app, window.handle);
+                window.hidden = false;
+                true
             }
         }
     }
@@ -47,7 +49,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         event.kind = 0;
         let focused: bool8 = window.backend == 4 && |cocoa|::ObjectiveC::send(window.mac.app, window.mac.ksel) == window.handle;
         transition {
-            window.backend != 4 -> false,
+            window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> |events|::next_scalar(window, event),
             focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
             |cocoa|::macos_window_msg_peek(@mutable window.mac, message) == 0 -> false,
@@ -70,7 +72,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
     ) -> bool8
         blocks? {
         transition {
-            window.backend != 4 -> false,
+            window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> true,
             |cocoa|::macos_window_is_window(@window.mac, window.handle) == 0 -> true,
             (|cocoa|::ObjectiveC::send(window.mac.app, window.mac.ksel) == window.handle) != window.input.focused -> true,
@@ -107,9 +109,46 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                 |cocoa|::macos_window_destroy(previous);
                 window.display_size.width = 0;
                 window.display_size.height = 0;
+                window.handle = 0;
+                window.hidden = false;
                 window.backend = 0;
             },
             false -> {}
+        }
+    }
+}
+
+machine create(
+    window: @mutable |api|::Window,
+    title: @[u8],
+    bounds: |api|::WindowBounds,
+    visible: bool8
+) -> bool8 {
+    mutable name: [u8; 4096];
+    let width: u32 = bounds.width;
+    let height: u32 = bounds.height;
+    transition |api|::valid_start(window, title, bounds) && |slice|::copy_range::<u8>(title, @mutable name[..], 0, 0, title.length) {
+        false -> false,
+        true -> {
+            name[4095] = 0;
+            window.mac = |cocoa|::macos_window_prepare::<4096>(@name, bounds.left, bounds.top, (width as i32) + 16, (height as i32) + 39, visible);
+            window.handle = window.mac.window;
+            transition window.handle != 0 {
+                false -> false,
+                true -> {
+                    window.hidden = !visible;
+                    window.width = width;
+                    window.height = height;
+                    mutable fresh: |input|::State;
+                    window.input = fresh;
+                    window.text_index = 0;
+                    window.text_length = 0;
+                    |native|::configure(@mutable window.selectors, window.handle);
+                    window.display_size = |desktop|::Desktop::primary_display();
+                    window.backend = 4;
+                    true
+                }
+            }
         }
     }
 }

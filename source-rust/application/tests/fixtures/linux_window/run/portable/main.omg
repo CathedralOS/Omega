@@ -32,7 +32,7 @@ public machine main()
             let correct: bool8 = resized && !woke && idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && !|api|::WindowHost::resize_surface(@mutable window, 64, 48) && window.backend == 0 && window.display_size.width == 0
-                    && window.display_size.height == 0 {
+                    && window.display_size.height == 0 && startup(@mutable window) {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -75,6 +75,47 @@ machine check_keyboard()
         true -> {},
         false -> {
             crash Trap;
+        }
+    }
+}
+
+machine fill_title(
+    title: @mutable [u8],
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining > 0 && remaining <= title.length {
+        true -> {
+            title[remaining - 1] = 65;
+            fill_title(title, remaining - 1)
+        },
+        false -> {}
+    }
+}
+
+machine startup(
+    window: @mutable |api|::Window
+) -> bool8
+    terminates? {
+    let bounds: |api|::WindowBounds = |api|::WindowBounds { left: 100, top: 100, width: 128, height: 96 };
+    let malformed: [u8; 1] = [255];
+    mutable long_title: [u8; 4084];
+    fill_title(@mutable long_title[..], 4084);
+    transition {
+        |api|::WindowHost::show(window) -> false,
+        |api|::WindowHost::open_hidden(window, "bad\0title", bounds) -> false,
+        |api|::WindowHost::open_hidden(window, @malformed[..], bounds) -> false,
+        !|api|::valid_start(window, @long_title[0..4083], bounds) -> false,
+        |api|::WindowHost::open_hidden(window, @long_title[..], bounds) -> false,
+        !|api|::WindowHost::open_hidden(window, "Omega Δ", bounds) -> false,
+        _ -> {
+            mutable pixels: [u32; 12288];
+            let prepared: bool8 = window.hidden && window.width == 128 && window.height == 96 && !|api|::WindowHost::open_hidden(window, "replacement", bounds)
+                && (window.backend != 1 || !|api|::WindowHost::present(window, @pixels[..]));
+            let shown: bool8 = |api|::WindowHost::show(window) && !window.hidden && |api|::WindowHost::show(window);
+            let submitted: bool8 = |api|::WindowHost::present(window, @pixels[..]);
+            |api|::WindowHost::close(window);
+            prepared && shown && submitted && window.backend == 0 && !window.hidden && !|api|::WindowHost::show(window)
         }
     }
 }
