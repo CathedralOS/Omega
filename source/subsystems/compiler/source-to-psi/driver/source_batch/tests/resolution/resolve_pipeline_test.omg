@@ -1,4 +1,5 @@
 // Source text through resolution, checking and canonical publication.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program_to_psi}/retained_program_test.omg as verify;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {omega_source_text}/source_text.omg as text;
@@ -4804,4 +4805,26 @@ public machine test_bounded_distance_requires_a_strict_step_before_the_endpoint(
     require_ok(|envelope|::parse_through_check_text(strict, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     refuse_cycle(same, @mutable workspace);
     refuse_cycle(clamped, @mutable workspace);
+}
+
+public machine test_case_payload_comparison_uses_declared_integer_domain()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let plain: @[u8] = "data Item { case Tagged(tag: i64); case Empty; } machine matches(item: @Item, number: u64) -> bool { transition item { Item::Tagged { tag as code } -> code == number, _ -> false } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(plain, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let qualified: @[u8] = "domain i64::Qualified; data Item { case Tagged(tag: i64 in Qualified); case Empty; } machine matches(item: @Item, number: u64) -> bool { transition item { Item::Tagged { tag as code } -> code == number, _ -> false } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(qualified, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    require_ok(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public machine test_mutable_call_preserves_only_unrelated_field_bounds()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let independent: @[u8] = "data Counter { count: u64; } machine fill(destination: @mutable Counter) { destination.count = 18446744073709551615u64; } machine bump(other: @mutable Counter, tracked: @mutable Counter) requires tracked.count < 10u64 { fill(other); tracked.count = tracked.count + 1u64; }";
+    require_ok(|envelope|::parse_through_check_text(independent, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let invalidated: @[u8] = "data Counter { count: u64; } machine fill(destination: @mutable Counter) { destination.count = 18446744073709551615u64; } machine bump(other: @mutable Counter, tracked: @mutable Counter) requires tracked.count < 10u64 { fill(tracked); tracked.count = tracked.count + 1u64; }";
+    require_ok(|envelope|::parse_through_check_text(invalidated, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }

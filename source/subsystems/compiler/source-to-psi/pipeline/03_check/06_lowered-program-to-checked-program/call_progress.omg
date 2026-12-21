@@ -1324,10 +1324,12 @@ public machine permits_requirement(
 ) -> bool8 {
     let at: u64 = (application as u64) -| 1;
     transition {
-        application == 0 || at >= facts.boundary_applications.length || caller == 0 -> false,
+        application == 0 || at >= facts.boundary_count || at >= facts.boundary_applications.length || caller == 0 || caller > program.machine_count || (caller as u64) > program.progress.length -> false,
         _ -> {
-            let id: u64 = |ir|::requirement_id(program, facts.boundary_applications[at].symbol);
-            id == 0 || permits(@program.reach, @program.requirement_reach, |ceilings|::AXIS_REACH, (caller as u64) -| 1, id -| 1)
+            let member: u32 = facts.boundary_applications[at].symbol;
+            let slot: u64 = member as u64;
+            let id: u64 = |ir|::requirement_id(program, member);
+            slot > 0 && slot <= facts.callable_contracts.length && (!facts.callable_contracts[slot - 1].may_diverge || program.progress[(caller as u64) -| 1].may_diverge) && (id == 0 || permits(@program.reach, @program.requirement_reach, |ceilings|::AXIS_REACH, (caller as u64) -| 1, id -| 1))
         }
     }
 }

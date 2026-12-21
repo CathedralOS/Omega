@@ -888,6 +888,7 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     satisfies BuildExecutionInputsTests::run
     crashes? Trap {
     mutable requests: |authored|::EntryImports;
+    require_true(!request("use {omega}/language/core/cryptography/siphash_missing.omg;", 38, 7, @mutable requests));
     require_true(!request("use {omega}/language/core/cryptography/sha_256_missing.omg;", 38, 2, @mutable requests));
     require_true(requests.count == 0 && requests.local_count == 0);
     require_true(request("use {omega}/language/core/cryptography/blake3.omg;", 38, 1, @mutable requests));
@@ -896,11 +897,12 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     require_true(request("use {omega}/language/core/collections/byte_observation.omg;", 37, 4, @mutable requests));
     require_true(request("use {omega}/language/core/memory/allocator.omg;", 32, 5, @mutable requests));
     require_true(request("use {omega}/language/core/sandbox/streams.omg;", 33, 6, @mutable requests));
-    require_true(requests.count == 6 && requests.local_count == 0);
+    require_true(request("use {omega}/language/core/cryptography/siphash.omg;", 38, 7, @mutable requests));
+    require_true(requests.count == 7 && requests.local_count == 0);
 
-    // The six direct imports pull in numeric_conversion and process_authority.
+    // The seven direct imports pull in numeric_conversion and process_authority.
     // Their other dependencies already belong to the installed core.
-    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT + 8];
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT + 9];
     mutable pool: [u8; 393216];
     files[0].origin = |custody|::SOURCE_ORIGIN_USER;
     files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
@@ -925,6 +927,7 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
     _ = edge(@prepared, @files[..], @pool[..], 0, 4, "language/core/collections/byte_observation.omg");
     let allocator: u64 = edge(@prepared, @files[..], @pool[..], 0, 5, "language/core/memory/allocator.omg");
     let streams: u64 = edge(@prepared, @files[..], @pool[..], 0, 6, "language/core/sandbox/streams.omg");
+    _ = edge(@prepared, @files[..], @pool[..], 0, 7, "language/core/cryptography/siphash.omg");
 
     _ = edge(@prepared, @files[..], @pool[..], blake, 0, "language/core/math/nat.omg");
     _ = edge(@prepared, @files[..], @pool[..], sha, 0, "language/core/numeric/numeric_conversion.omg");
