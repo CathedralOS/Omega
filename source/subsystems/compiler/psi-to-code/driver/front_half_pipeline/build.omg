@@ -21,7 +21,7 @@ machine build(
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/01_select/02_selected-instructions-to-selected-instructions" })
+        |dependency|::from_source(Source::Path { location: "../../pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions" }));

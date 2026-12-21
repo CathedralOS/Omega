@@ -3,7 +3,7 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use rewrite_pipeline.omg as stage02;
-use rewrite_pipeline_entrypoints.omg as rpep;
+use pack_selected_blocks.omg as packing;
 
 public data RewriteTestBufs {
     selected_program: |selected_ir|::SelectedInstructionProgram;
@@ -7074,7 +7074,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
 }
 
 // Compile the group once. Each case still starts with fresh local storage.
-public machine test_rewrite_pipeline_entrypoints(
+public machine test_pack_spans_and_refuse_unadmitted_program(
     bufs: @mutable RewriteTestBufs
 )
     crashes? Trap {
@@ -7087,18 +7087,29 @@ public machine test_rewrite_pipeline_entrypoints(
     blocks[0u64].instructions_len = 1u64;
     blocks[1u64].instructions_start = 2u64;
     blocks[1u64].instructions_len = 1u64;
-    let packed: |rpep|::PackOutcome = |rpep|::pack_selected_blocks(@mutable blocks[..], @mutable insts[..]);
-    require_ok(packed.ok && packed.count == 2u64 && blocks[1u64].instructions_start == 1u64 && insts[1u64].opcode == |selected_ir|::SEL_OP_SUB_RR);
+    let packed: |packing|::Result = |packing|::pack(@mutable blocks[..], @mutable insts[..]);
+    require_ok(
+        match packed {
+            |packing|::Result::Packed { count } -> count == 2u64,
+            |packing|::Result::Invalid { .. } -> false
+        }
+    );
+    require_ok(blocks[1u64].instructions_start == 1u64 && insts[1u64].opcode == |selected_ir|::SEL_OP_SUB_RR);
 
-    // Negative: overlapping second block span fails closed with invalid_block == 1
+    // Report the second block as the first overlapping span.
     blocks[1u64].instructions_start = 0u64;
     blocks[1u64].instructions_len = 1u64;
-    let aliased: |rpep|::PackOutcome = |rpep|::pack_selected_blocks(@mutable blocks[..], @mutable insts[..]);
-    require_ok(!aliased.ok && aliased.invalid_block == 1u64);
+    let aliased: |packing|::Result = |packing|::pack(@mutable blocks[..], @mutable insts[..]);
+    require_ok(
+        match aliased {
+            |packing|::Result::Invalid { block } -> block == 1u64,
+            |packing|::Result::Packed { .. } -> false
+        }
+    );
 
     // rewrite_pipeline: unadmitted zeroed program fails closed on both rewrite and DCE
-    require_ok(|rpep|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) != 0u32);
-    require_ok(|rpep|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) != 0u32);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) != 0u32);
+    require_ok(|stage02|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) != 0u32);
 }
 
 public machine test_rewrite_empty_selections_is_identity(
@@ -7256,5 +7267,5 @@ public machine test_rewrite_pipeline_cases(
     run_rewrite_subtest::<test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu>();
     run_rewrite_subtest::<test_rewrite_packs_surviving_spans_and_rejects_aliases>();
     run_rewrite_subtest::<test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits>();
-    run_rewrite_subtest::<test_rewrite_pipeline_entrypoints>();
+    run_rewrite_subtest::<test_pack_spans_and_refuse_unadmitted_program>();
 }
