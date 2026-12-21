@@ -3078,7 +3078,11 @@ impl<'a> Permissions<'_, 'a> {
                                             terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                                                 language_core::sealed_intrinsics::ActivationOperation::LeaseGet
                                                     | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
-                                            )
+                                            ) | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                                                language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                                                    | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                                                    | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                                            ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                                         )
                                     })
                             })

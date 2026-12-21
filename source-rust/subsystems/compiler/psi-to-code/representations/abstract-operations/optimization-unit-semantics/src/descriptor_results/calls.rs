@@ -345,6 +345,33 @@ where
                         projection: Projection::new(&[]),
                     },
                 ));
+            } else if declaration.declaration.as_ref().is_some_and(|head| {
+                matches!(
+                    head.execution,
+                    terminal_psi::CheckedBoundaryExecution::CoreResident(
+                        language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                            | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                    ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                )
+            }) && matches!(
+                self.types
+                    .iter()
+                    .find(|row| row.id == result.structural_type)
+                    .map(|row| &row.shape),
+                Some(terminal_psi::StructuralTypeShape::Reference { .. })
+            ) {
+                self.graph.native_address_borrow(
+                    self.types,
+                    position,
+                    step,
+                    operation.psi_operation()?,
+                    result,
+                    std::iter::empty(),
+                    false,
+                    Vec::new(),
+                    true,
+                )?;
             }
         }
         let mut declarations = self
@@ -386,8 +413,25 @@ where
                     )
                 )
             });
+        let is_core_resident_borrow = self
+            .boundaries
+            .iter()
+            .find(|row| row.id == boundary)
+            .and_then(|decl| decl.declaration.as_ref())
+            .is_some_and(|head| {
+                matches!(
+                    head.execution,
+                    terminal_psi::CheckedBoundaryExecution::CoreResident(
+                        language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+                            | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                    ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                )
+            });
         let preserved = preserved
             || is_lease_get
+            || is_core_resident_borrow
             || is_run_slice
             || (self.slot_kind.tracks_references()
                 && (self.preserves_boundary)(self.function, node));
@@ -427,7 +471,11 @@ where
                                 terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                                     language_core::sealed_intrinsics::ActivationOperation::LeaseGet
                                         | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
-                                )
+                                ) | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                                    language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                                        | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                                        | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                                ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                             )
                     }))
             {

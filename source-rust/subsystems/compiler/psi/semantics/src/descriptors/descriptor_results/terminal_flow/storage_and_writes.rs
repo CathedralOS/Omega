@@ -458,6 +458,13 @@ impl FlowAdapter<'_> {
                                         language_core::sealed_intrinsics::ActivationOperation::LeaseGet
                                             | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
                                     )
+                                    | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                                        language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+                                            | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                                    )
+                                    | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                             )
                         })
                         && boundary_call_write_effect(self.module, self.machine, operation)

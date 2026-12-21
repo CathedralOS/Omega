@@ -190,7 +190,17 @@ impl<'input> SideTableTyper<'input> {
                         .map_or(0, TypeId::raw),
                 );
             }
-            let bindings = generic_bindings_for_owner(&self.generic_params, domain.raw(), &types);
+            let bindings: Vec<(u32, TypeId)> = if let Some(index_syms) =
+                self.domain_index_param_symbols.get(domain.raw())
+            {
+                index_syms
+                    .iter()
+                    .zip(types.iter())
+                    .filter_map(|(&param_sym, &arg_raw)| Some((param_sym?, TypeId::new(arg_raw)?)))
+                    .collect()
+            } else {
+                generic_bindings_for_owner(&self.generic_params, domain.raw(), &types)
+            };
             substitute_type(&mut self.typed.type_pool, required, &bindings)
         };
         let carrier_matches = self
@@ -198,7 +208,7 @@ impl<'input> SideTableTyper<'input> {
             .type_pool
             .unify_types(required, carrier)
             .is_some()
-            || (arguments.is_empty() && self.generic_carrier_matches(required, carrier, 0));
+            || self.generic_carrier_matches(required, carrier, 0);
         if !self.is_generic_parameter_type(carrier) && !carrier_matches {
             let mut message = self.refusal_message(
                 TypeRefusalKind::TypeMismatch,

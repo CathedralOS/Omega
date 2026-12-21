@@ -38,6 +38,8 @@ mod constant_domain_qualifications;
 mod content_projection_domains;
 #[path = "domains/core_memory_regions.rs"]
 mod core_memory_regions;
+#[path = "domains/core_memory_resident.rs"]
+mod core_memory_resident;
 #[path = "domains/domain_access_field_observations.rs"]
 mod domain_access_field_observations;
 #[path = "domains/erased_custody_and_issuance.rs"]

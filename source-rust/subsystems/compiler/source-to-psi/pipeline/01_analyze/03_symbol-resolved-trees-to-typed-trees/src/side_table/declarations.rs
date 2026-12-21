@@ -1572,12 +1572,22 @@ impl<'input> SideTableTyper<'input> {
         {
             self.domain_carrier_types.insert(owner_sym, carrier_ty);
         }
-        for &arg in self
+        let index_handles = self
             .ast
             .type_references
-            .type_reference_handles(domain.index_arguments)
-        {
-            let _ = self.lower_type_reference(arg, domain.name.source_span());
+            .type_reference_handles(domain.index_arguments);
+        let mut index_param_syms = Vec::with_capacity(index_handles.len());
+        for &arg in index_handles {
+            let lowered = self.lower_type_reference(arg, domain.name.source_span());
+            let param_sym = lowered.and_then(|ty| {
+                let row = self.typed.type_pool.row(ty)?;
+                (row.kind == TypeKind::GenericParam).then_some(row.data_first)
+            });
+            index_param_syms.push(param_sym);
+        }
+        if owner_sym != 0 && !index_param_syms.is_empty() {
+            self.domain_index_param_symbols
+                .insert(owner_sym, index_param_syms);
         }
         if let Some(domain_sym) = symbol {
             for fact in self.ast.items.proof_facts(domain.facts) {

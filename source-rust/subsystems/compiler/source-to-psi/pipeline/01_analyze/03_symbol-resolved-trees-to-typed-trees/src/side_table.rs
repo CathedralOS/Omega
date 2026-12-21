@@ -376,6 +376,7 @@ fn new_typer<'input>(
         pending_operational_refinement_checks: Vec::new(),
         pending_selection_checks: Vec::new(),
         domain_carrier_types: FlatFnvMap::new(),
+        domain_index_param_symbols: FlatFnvMap::new(),
         owner_lifetime_counts: FlatFnvMap::new(),
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
@@ -901,6 +902,7 @@ struct SideTableTyper<'input> {
     pending_operational_refinement_checks: Vec<(SymbolId, SymbolId, SourceSpan)>,
     pending_selection_checks: Vec<(SymbolId, SymbolId, Vec<TypeId>, SourceSpan)>,
     domain_carrier_types: FlatFnvMap<u32, TypeId>,
+    domain_index_param_symbols: FlatFnvMap<u32, Vec<Option<u32>>>,
 
     // Active state lifetime and return-type tracking.
     owner_lifetime_counts: FlatFnvMap<u32, u32>,

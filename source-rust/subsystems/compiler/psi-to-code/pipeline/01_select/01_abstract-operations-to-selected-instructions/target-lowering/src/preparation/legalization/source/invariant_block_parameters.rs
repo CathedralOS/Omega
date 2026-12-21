@@ -1393,6 +1393,27 @@ fn audit_instruction_places(
         | Kind::DecomposeStructuralValue { subject: source } => {
             reject_if_candidate(source.place, rejected);
         }
+        Kind::CoreResidentStore {
+            value: target_operations::CoreResidentValueSource::Structural { source, .. },
+            ..
+        }
+        | Kind::CoreResidentProject {
+            address_source:
+                target_operations::CoreResidentAddressSource::PinnedField { source, .. }
+                | target_operations::CoreResidentAddressSource::PlaceAddress { source, .. },
+            ..
+        } => {
+            reject_if_candidate(source.place, rejected);
+        }
+        Kind::CoreResidentStore {
+            value: target_operations::CoreResidentValueSource::Scalar { .. },
+            ..
+        }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject {
+            address_source: target_operations::CoreResidentAddressSource::ScalarAddress(_),
+            ..
+        } => {}
         Kind::MergeActivationClaim { lower, upper, .. } => {
             reject_if_candidate(lower.place, rejected);
             reject_if_candidate(upper.place, rejected);
@@ -1783,6 +1804,9 @@ fn rewrite_instruction_places(
         | Kind::MergeRun { .. }
         | Kind::InitializeByteRun { .. }
         | Kind::EstablishRunSlice { .. }
+        | Kind::CoreResidentStore { .. }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject { .. }
         | Kind::EstablishAccessReference { .. }
         | Kind::UpgradeMutability { .. }
         | Kind::EstablishReference { .. }
@@ -2483,6 +2507,27 @@ fn audit_unsupported_scalar_uses(
         | Kind::DecomposeStructuralValue { subject: source } => {
             reject_path(&source.path, rejected);
         }
+        Kind::CoreResidentStore {
+            value: target_operations::CoreResidentValueSource::Structural { source, .. },
+            ..
+        }
+        | Kind::CoreResidentProject {
+            address_source:
+                target_operations::CoreResidentAddressSource::PinnedField { source, .. }
+                | target_operations::CoreResidentAddressSource::PlaceAddress { source, .. },
+            ..
+        } => {
+            reject_path(&source.path, rejected);
+        }
+        Kind::CoreResidentStore {
+            value: target_operations::CoreResidentValueSource::Scalar { .. },
+            ..
+        }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject {
+            address_source: target_operations::CoreResidentAddressSource::ScalarAddress(_),
+            ..
+        } => {}
         Kind::MergeActivationClaim { lower, upper, .. } => {
             reject_path(&lower.path, rejected);
             reject_path(&upper.path, rejected);
@@ -3140,6 +3185,22 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::NormalizedForeignCall(_)
             | Kind::InitializeByteRun { .. }
             | Kind::EstablishRunSlice { .. } => {}
+            Kind::CoreResidentStore { address, value, .. } => {
+                remap_val(address, map);
+                if let target_operations::CoreResidentValueSource::Scalar { value, .. } = value {
+                    remap_val(value, map);
+                }
+            }
+            Kind::CoreResidentLoad { address, .. } => {
+                remap_val(address, map);
+            }
+            Kind::CoreResidentProject { address_source, .. } => {
+                if let target_operations::CoreResidentAddressSource::ScalarAddress(address) =
+                    address_source
+                {
+                    remap_val(address, map);
+                }
+            }
         }
     }
 

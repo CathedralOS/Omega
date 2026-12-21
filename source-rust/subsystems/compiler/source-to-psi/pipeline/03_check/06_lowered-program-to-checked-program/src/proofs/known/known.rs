@@ -2335,6 +2335,34 @@ impl<'source> Known<'source> {
                     self.integer_equalities(emitted, defined);
                     continue;
                 }
+                if let Proposition::Equal(
+                    ScalarTerm::Application {
+                        application,
+                        scalar_type,
+                    },
+                    rhs,
+                ) = self.facts[derived].proposition()
+                    && matches!(
+                        rhs,
+                        semantic_vocabulary::scalar_integer_literal!()
+                            | ScalarTerm::Boolean(_)
+                            | ScalarTerm::IeeeFloatLiteral(_)
+                    )
+                    && !self.equations.iter().any(|&eq_idx| {
+                        matches!(
+                            self.facts[eq_idx].proposition(),
+                            Proposition::Equal(
+                                ScalarTerm::Application {
+                                    application: existing_app,
+                                    scalar_type: existing_ty,
+                                },
+                                _
+                            ) if existing_app == application && existing_ty == scalar_type
+                        )
+                    })
+                {
+                    self.equations.push(derived);
+                }
                 if let Some(value) = self
                     .add_literal(derived, defined)
                     .or_else(|| self.add_integer_alias(derived, defined, values))

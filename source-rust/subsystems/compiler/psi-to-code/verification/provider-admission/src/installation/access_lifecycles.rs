@@ -325,6 +325,14 @@ pub(crate) fn settle_empty_releases<'execution>(
                     target_vocabulary::BoundaryRealization::ZeroedRun { element },
                 )
             }
+            Some(CheckedBoundaryExecution::CoreResident(operation)) => (
+                CompilerIntrinsicExecutionIdentity::CoreResident(operation),
+                target_vocabulary::BoundaryRealization::CoreResident(operation),
+            ),
+            Some(CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner, field }) => (
+                CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut,
+                target_vocabulary::BoundaryRealization::CoreResidentPinnedFieldMut { owner, field },
+            ),
             Some(CheckedBoundaryExecution::AlphaConsoleReadByte) => {
                 if profile != target::TargetProfile::AlphaBootstrap {
                     return Err(vec![

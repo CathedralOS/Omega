@@ -287,6 +287,9 @@ pub(super) fn collect_backed_non_exact_facts(
                 | LegalizedScalarInstructionKind::MergeRun { .. }
                 | LegalizedScalarInstructionKind::InitializeByteRun { .. }
                 | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                | LegalizedScalarInstructionKind::CoreResidentStore { .. }
+                | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                | LegalizedScalarInstructionKind::CoreResidentProject { .. }
                 | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
                 | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
                 | LegalizedScalarInstructionKind::MachineAddress { .. }

@@ -868,6 +868,74 @@ fn byte_run_returns_memberships(
     })
 }
 
+fn core_resident_returns_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+    result: &terminal_psi::BoundaryStructuralResultDeclaration,
+) -> bool {
+    let Some(callable) = &boundary.declaration else {
+        return false;
+    };
+    if !matches!(
+        callable.execution,
+        terminal_psi::CheckedBoundaryExecution::CoreResident(
+            language_core::sealed_intrinsics::CoreResidentOperation::Initialize
+                | language_core::sealed_intrinsics::CoreResidentOperation::InitializePinned
+                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+        )
+    ) {
+        return false;
+    }
+    let declaration = &callable.source;
+    let (issuer, identity) = declaration.specialization.as_ref().map_or(
+        (declaration.semantic_declaration, declaration.callable),
+        |applied| {
+            (
+                applied.template_semantic_declaration,
+                applied.template_callable,
+            )
+        },
+    );
+    result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        if domain.carrier != result.structural_type {
+            return false;
+        }
+        let unconditional = domain.complete_predicate_theory
+            && domain
+                .predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            && domain.byte_predicate.is_none();
+        let prerequisites = domain.missing_membership_requirements(
+            &module.types.structural_domains,
+            &result.qualifications,
+        );
+        let authorized = domain.establishment_routes.as_ref().is_some_and(|routes| {
+            routes.iter().any(|route| match route {
+                terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+                    declaration,
+                    machine_identity,
+                } => {
+                    (declaration.identity() == issuer && *machine_identity == identity)
+                        || (declaration.identity() == issuer
+                            && *machine_identity == boundary.identity)
+                }
+                terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                    requirement_identity,
+                    ..
+                } => {
+                    *requirement_identity == identity || *requirement_identity == boundary.identity
+                }
+                terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. } => false,
+            })
+        });
+        unconditional && authorized && prerequisites.is_some_and(|missing| missing.is_empty())
+    })
+}
+
 /// Releasing an empty run returns the stored extent. Memberships on that exact
 /// field travel with it. Any new membership must name this release as an issuer.
 fn run_partition_returns_memberships(
@@ -1105,6 +1173,7 @@ pub(crate) fn invocation_with_inputs<'a>(
                     && !empty_release_returns_memberships(module, boundary)
                     && !run_partition_returns_memberships(module, boundary)
                     && !byte_run_returns_memberships(module, boundary)
+                    && !core_resident_returns_memberships(module, boundary, result)
                     && !provider_forwards_result_memberships(module, boundary, result))
             {
                 return Err(crate::refusal(

@@ -1065,54 +1065,77 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arguments.push(lowered_val);
             }
         }
-        if let CallTarget::Boundary { boundary, .. } = callee
-            && let Some(sig_handle) = self
+        if let CallTarget::Boundary { boundary, .. } = callee {
+            let boundary_tparam_span = self
                 .context
                 .lowered_requirements
                 .iter()
                 .find(|row| row.boundary == boundary)
-                .map(|row| row.requirement.signature)
-        {
-            let state_sig = self.context.syntax.items.state_signature(sig_handle);
-            let target_tparams = self
-                .context
-                .syntax
-                .items
-                .type_parameters(state_sig.type_parameters);
-            let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
-                if !call.machine_arguments.is_empty() {
-                    call.machine_arguments.to_vec()
-                } else if call.callee.is_valid()
-                    && let ExpressionNode::Name {
-                        application: Some(application),
-                        ..
-                    } = self.context.syntax.expressions.expression(call.callee)
-                {
-                    application.arguments.to_vec()
-                } else {
-                    Vec::new()
-                };
-            for (tp_index, tparam) in target_tparams.iter().enumerate() {
-                if !matches!(
-                    tparam.kind,
-                    syntax_trees::item::TypeParameterKind::Value { .. }
-                ) {
-                    continue;
+                .map(|row| {
+                    self.context
+                        .syntax
+                        .items
+                        .state_signature(row.requirement.signature)
+                        .type_parameters
+                })
+                .or_else(|| {
+                    let symbol = self
+                        .context
+                        .effective_expression_symbol(self.active_spec, handle)
+                        .or_else(|| {
+                            call.callee
+                                .is_valid()
+                                .then(|| {
+                                    self.context
+                                        .effective_expression_symbol(self.active_spec, call.callee)
+                                })
+                                .flatten()
+                        })?;
+                    let item_handle = self.context.item_for_symbol(symbol.raw())?;
+                    let syntax_trees::declarations::Item::Machine(machine_decl) =
+                        self.context.syntax.items.item(item_handle)
+                    else {
+                        return None;
+                    };
+                    Some(machine_decl.type_parameters)
+                });
+            if let Some(tparam_span) = boundary_tparam_span {
+                let target_tparams = self.context.syntax.items.type_parameters(tparam_span);
+                let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                    if !call.machine_arguments.is_empty() {
+                        call.machine_arguments.to_vec()
+                    } else if call.callee.is_valid()
+                        && let ExpressionNode::Name {
+                            application: Some(application),
+                            ..
+                        } = self.context.syntax.expressions.expression(call.callee)
+                    {
+                        application.arguments.to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                for (tp_index, tparam) in target_tparams.iter().enumerate() {
+                    if !matches!(
+                        tparam.kind,
+                        syntax_trees::item::TypeParameterKind::Value { .. }
+                    ) {
+                        continue;
+                    }
+                    let expected_ty = callee_sig_info
+                        .as_ref()
+                        .and_then(|(params, _)| params.get(arguments.len()).copied());
+                    let Some(static_arg) = static_args.get(tp_index) else {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Call("missing runtime value generic argument at call"),
+                        ));
+                    };
+                    let lowered_val =
+                        self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                    call_arg_texts.push(self.static_argument_display_name(static_arg));
+                    arguments.push(lowered_val);
                 }
-                let expected_ty = callee_sig_info
-                    .as_ref()
-                    .and_then(|(params, _)| params.get(arguments.len()).copied());
-                let Some(static_arg) = static_args.get(tp_index) else {
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Call("missing runtime value generic argument at call"),
-                    ));
-                };
-                let lowered_val =
-                    self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
-                call_arg_texts.push(self.static_argument_display_name(static_arg));
-                arguments.push(lowered_val);
             }
         }
         let mut proof_arguments: Vec<crate::body::ProofSupply> = Vec::new();

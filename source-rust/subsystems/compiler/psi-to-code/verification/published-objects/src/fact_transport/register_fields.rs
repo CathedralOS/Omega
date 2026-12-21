@@ -295,6 +295,9 @@ fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: 
         | Kind::MergeRun { .. }
         | Kind::InitializeByteRun { .. }
         | Kind::EstablishRunSlice { .. }
+        | Kind::CoreResidentStore { .. }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject { .. }
         | Kind::EstablishNativeCodeLayout { .. }
         | Kind::ObserveStorageLocation { .. }
         | Kind::ActivateTaskRegister { .. }
@@ -467,6 +470,9 @@ fn matching_full_word_field_read(
         | LegalizedScalarInstructionKind::MergeRun { .. }
         | LegalizedScalarInstructionKind::InitializeByteRun { .. }
         | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+        | LegalizedScalarInstructionKind::CoreResidentStore { .. }
+        | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+        | LegalizedScalarInstructionKind::CoreResidentProject { .. }
         | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
         | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
         | LegalizedScalarInstructionKind::MachineAddress { .. }

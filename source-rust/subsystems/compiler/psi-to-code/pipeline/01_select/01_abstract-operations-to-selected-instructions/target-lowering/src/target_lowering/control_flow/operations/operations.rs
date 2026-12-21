@@ -1065,6 +1065,29 @@ pub(crate) fn lower_operation(
                     )
                 }
                 BoundarySettlementRealization::Builtin(
+                    BoundaryRealization::CoreResident(resident_op),
+                ) => {
+                    let declaration = boundary_machines
+                        .get(boundary)
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                    super::core_resident::lower(
+                        operation,
+                        site,
+                        declaration,
+                        settlement,
+                        *resident_op,
+                    )
+                }
+                BoundarySettlementRealization::Builtin(
+                    BoundaryRealization::CoreResidentPinnedFieldMut { owner, field },
+                ) => super::core_resident::lower_pinned_field_mut(
+                    operation,
+                    site,
+                    settlement,
+                    *owner,
+                    *field,
+                ),
+                BoundarySettlementRealization::Builtin(
                     BoundaryRealization::StaticInterrupt {
                         operation:
                             language_core::static_interrupts::StaticInterruptOperation::Install,

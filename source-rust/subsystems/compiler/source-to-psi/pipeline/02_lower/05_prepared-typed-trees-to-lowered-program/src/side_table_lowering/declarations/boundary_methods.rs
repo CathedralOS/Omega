@@ -1676,9 +1676,13 @@ fn ensure_native_callback_inbound_boundaries(
 pub(super) fn checked_boundary_execution_from_intrinsic(
     intrinsic: symbol_resolved_trees::side_table::SealedBoundaryIntrinsic,
     zeroed_element: Option<semantic_vocabulary::StructuralTypeId>,
+    pinned_field: Option<(
+        semantic_vocabulary::StructuralTypeId,
+        semantic_vocabulary::StructuralFieldId,
+    )>,
 ) -> Option<terminal_psi::CheckedBoundaryExecution> {
     use language_core::sealed_intrinsics::{
-        ByteRunOperation, RunPartitionOperation, RunSliceOperation,
+        ByteRunOperation, CoreResidentOperation, RunPartitionOperation, RunSliceOperation,
     };
     use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic as Intrinsic;
     use terminal_psi::CheckedBoundaryExecution;
@@ -1746,6 +1750,40 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::ZeroedRun => CheckedBoundaryExecution::ZeroedRun {
             element: zeroed_element?,
         },
+        Intrinsic::CoreResidentInitialize => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Initialize)
+        }
+        Intrinsic::CoreResidentInitializePinned => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::InitializePinned)
+        }
+        Intrinsic::CoreResidentMoveOut => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::MoveOut)
+        }
+        Intrinsic::CoreResidentDestroyTake => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::DestroyTake)
+        }
+        Intrinsic::CoreResidentBorrowShared => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowShared)
+        }
+        Intrinsic::CoreResidentBorrowMut => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowMut)
+        }
+        Intrinsic::CoreResidentBorrowPinnedMut => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowPinnedMut)
+        }
+        Intrinsic::CoreResidentPinnedAsRef => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::PinnedAsRef)
+        }
+        Intrinsic::CoreResidentPinnedFieldMut => {
+            let (owner, field) = pinned_field?;
+            CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner, field }
+        }
+        Intrinsic::CoreResidentStackBackingOpen => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingOpen)
+        }
+        Intrinsic::CoreResidentStackBackingClose => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingClose)
+        }
         Intrinsic::LayoutTargetFacts => CheckedBoundaryExecution::LayoutTargetFacts,
         Intrinsic::StaticInterruptInstall => CheckedBoundaryExecution::StaticInterruptInstall,
         Intrinsic::StaticInterruptContext => CheckedBoundaryExecution::StaticInterruptContext,

@@ -1122,6 +1122,9 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::MergeRun { .. }
                     | LegalizedScalarInstructionKind::InitializeByteRun { .. }
                     | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentStore { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentProject { .. }
                     | LegalizedScalarInstructionKind::StaticInterrupt { .. }
                     | LegalizedScalarInstructionKind::AccessLifecycle { .. }
                     | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }

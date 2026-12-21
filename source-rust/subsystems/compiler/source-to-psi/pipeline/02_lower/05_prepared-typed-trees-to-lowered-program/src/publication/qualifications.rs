@@ -759,6 +759,10 @@ impl Qualifications {
                                 encoding::{atom, compound},
                                 vocabulary::IndexForm,
                             };
+                            let revision_bytes = caller
+                                .revision_source
+                                .as_deref()
+                                .unwrap_or(b"side-table-v1");
                             if caller.bodies.is_empty() {
                                 let owner_str =
                                     caller.declaration.as_deref().ok_or_else(unsupported)?;
@@ -783,7 +787,7 @@ impl Qualifications {
                                         [
                                             path.into_bytes(),
                                             applied.into_bytes(),
-                                            b"side-table-v1".to_vec(),
+                                            revision_bytes.to_vec(),
                                         ],
                                     ),
                                     StructuralEstablishmentRoute::ExactMachine {
@@ -821,7 +825,7 @@ impl Qualifications {
                                             [
                                                 semantic_str.into_bytes(),
                                                 applied.into_bytes(),
-                                                b"side-table-v1".to_vec(),
+                                                revision_bytes.to_vec(),
                                             ],
                                         ),
                                         StructuralEstablishmentRoute::ExactMachine {
@@ -842,6 +846,10 @@ impl Qualifications {
                                 caller.declaration.as_deref().ok_or_else(unsupported)?;
                             let owner_id = identities.intern(owner_str);
                             let semantic_str = format!("side_table::boundary::{}", caller.name);
+                            let revision_bytes = caller
+                                .revision_source
+                                .as_deref()
+                                .unwrap_or(b"side-table-v1");
                             let mut add_boundary_caller = |callable_str: &str| {
                                 let callable_id = identities.intern(callable_str);
                                 let applied = compound(
@@ -858,7 +866,7 @@ impl Qualifications {
                                         [
                                             semantic_str.as_bytes().to_vec(),
                                             applied.into_bytes(),
-                                            b"side-table-v1".to_vec(),
+                                            revision_bytes.to_vec(),
                                         ],
                                     ),
                                     StructuralEstablishmentRoute::ExactMachine {

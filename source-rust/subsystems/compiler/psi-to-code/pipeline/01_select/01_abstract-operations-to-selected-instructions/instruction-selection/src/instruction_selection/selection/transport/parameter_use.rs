@@ -165,6 +165,18 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 | LegalizedScalarInstructionKind::EstablishRunSlice { source, .. }
                 | LegalizedScalarInstructionKind::InitializeByteRun { source, .. }
                 | LegalizedScalarInstructionKind::SplitRun { source, .. }
+                | LegalizedScalarInstructionKind::CoreResidentStore {
+                    value: target_vocabulary::CoreResidentValueSource::Structural { source, .. },
+                    ..
+                }
+                | LegalizedScalarInstructionKind::CoreResidentProject {
+                    address_source:
+                        target_vocabulary::CoreResidentAddressSource::PinnedField { source, .. }
+                        | target_vocabulary::CoreResidentAddressSource::PlaceAddress {
+                            source, ..
+                        },
+                    ..
+                }
                 | LegalizedScalarInstructionKind::ElementViewRead { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewWrite {
                     destination: source,
@@ -265,7 +277,16 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 | LegalizedScalarInstructionKind::BitwiseXor { .. }
                 | LegalizedScalarInstructionKind::BitwiseNot { .. }
                 | LegalizedScalarInstructionKind::BitOp { .. }
-                | LegalizedScalarInstructionKind::Compare { .. } => false,
+                | LegalizedScalarInstructionKind::Compare { .. }
+                | LegalizedScalarInstructionKind::CoreResidentStore {
+                    value: target_vocabulary::CoreResidentValueSource::Scalar { .. },
+                    ..
+                }
+                | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                | LegalizedScalarInstructionKind::CoreResidentProject {
+                    address_source: target_vocabulary::CoreResidentAddressSource::ScalarAddress(_),
+                    ..
+                } => false,
             })
     })
 }

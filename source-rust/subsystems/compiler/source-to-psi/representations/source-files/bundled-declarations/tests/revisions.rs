@@ -64,6 +64,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::REGION,
         ),
         (
+            BundledFile::CoreResident,
+            &["memory", "resident.omg"][..],
+            core_revision::RESIDENT,
+        ),
+        (
             BundledFile::CoreLayout,
             &["memory", "layout.omg"],
             core_revision::LAYOUT,

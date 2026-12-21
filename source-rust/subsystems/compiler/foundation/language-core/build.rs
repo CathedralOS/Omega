@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("PROGRAM_LAUNCH", &["process", "program_launch.omg"]),
         ("REGION", &["memory", "region.omg"]),
         ("REPLY", &["concurrency", "reply.omg"]),
+        ("RESIDENT", &["memory", "resident.omg"]),
         ("SYNCHRONIZATION", &["concurrency", "synchronization.omg"]),
         (
             "UEFI_HANDOFF_TERMINATION",

@@ -13,10 +13,10 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 use super::UnclassifiedTerminalMechanism;
 
-// 73 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
+// 84 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
 // (excluding source special forms); asserted against `closed_policy_mechanisms().len()`.
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 73;
+    let mut count = 84;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -69,6 +69,23 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
         .map(CompilerIntrinsicExecutionIdentity::ByteRun),
     );
     mechanisms.push(CompilerIntrinsicExecutionIdentity::ZeroedRun);
+    use language_core::sealed_intrinsics::CoreResidentOperation as CoreResOp;
+    mechanisms.extend(
+        [
+            CoreResOp::Initialize,
+            CoreResOp::InitializePinned,
+            CoreResOp::MoveOut,
+            CoreResOp::DestroyTake,
+            CoreResOp::BorrowShared,
+            CoreResOp::BorrowMut,
+            CoreResOp::BorrowPinnedMut,
+            CoreResOp::PinnedAsRef,
+            CoreResOp::StackBackingOpen,
+            CoreResOp::StackBackingClose,
+        ]
+        .map(CompilerIntrinsicExecutionIdentity::CoreResident),
+    );
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut);
     use language_core::sealed_intrinsics::ActivationOperation as Op;
     mechanisms.extend(
         [
@@ -160,6 +177,8 @@ pub(super) fn classify_compiler_intrinsic(
         | CompilerIntrinsicExecutionIdentity::RunSlice(_)
         | CompilerIntrinsicExecutionIdentity::ByteRun(_)
         | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        | CompilerIntrinsicExecutionIdentity::CoreResident(_)
+        | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
         | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
         | CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
@@ -215,6 +234,8 @@ pub(super) fn is_committed_policy_mechanism(mechanism: CompilerIntrinsicExecutio
         | CompilerIntrinsicExecutionIdentity::RunSlice(_)
         | CompilerIntrinsicExecutionIdentity::ByteRun(_)
         | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        | CompilerIntrinsicExecutionIdentity::CoreResident(_)
+        | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
         | CompilerIntrinsicExecutionIdentity::FixedActivation(_)
         | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead

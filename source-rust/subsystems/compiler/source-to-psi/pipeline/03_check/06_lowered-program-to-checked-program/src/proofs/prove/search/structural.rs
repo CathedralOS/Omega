@@ -651,7 +651,7 @@ impl<'a> Prover<'a> {
                 {
                     return Ok(flipped);
                 }
-                if let Some(proof) = self.closed_ref(goal) {
+                if let Some(proof) = self.closed_ref(goal).or_else(|| self.by_transport(goal)) {
                     return Ok(proof);
                 }
                 if left.scalar_type() != right.scalar_type()
@@ -670,9 +670,6 @@ impl<'a> Prover<'a> {
                         .or_else(|| self.linear_equality(goal))
                         .or_else(|| self.guarded_saturating_cancellation(goal))
                 {
-                    return Ok(proof);
-                }
-                if let Some(proof) = self.by_transport(goal) {
                     return Ok(proof);
                 }
                 self.antisymmetry(

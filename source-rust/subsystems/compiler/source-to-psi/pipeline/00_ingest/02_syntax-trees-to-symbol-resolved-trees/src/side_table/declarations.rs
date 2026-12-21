@@ -1117,6 +1117,24 @@ fn sealed_boundary_intrinsic(
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ZeroedRun) => {
             SealedBoundaryIntrinsic::ZeroedRun
         }
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(operation)) => {
+            use language_core::sealed_intrinsics::CoreResidentOperation as Op;
+            match operation {
+                Op::Initialize => SealedBoundaryIntrinsic::CoreResidentInitialize,
+                Op::InitializePinned => SealedBoundaryIntrinsic::CoreResidentInitializePinned,
+                Op::MoveOut => SealedBoundaryIntrinsic::CoreResidentMoveOut,
+                Op::DestroyTake => SealedBoundaryIntrinsic::CoreResidentDestroyTake,
+                Op::BorrowShared => SealedBoundaryIntrinsic::CoreResidentBorrowShared,
+                Op::BorrowMut => SealedBoundaryIntrinsic::CoreResidentBorrowMut,
+                Op::BorrowPinnedMut => SealedBoundaryIntrinsic::CoreResidentBorrowPinnedMut,
+                Op::PinnedAsRef => SealedBoundaryIntrinsic::CoreResidentPinnedAsRef,
+                Op::StackBackingOpen => SealedBoundaryIntrinsic::CoreResidentStackBackingOpen,
+                Op::StackBackingClose => SealedBoundaryIntrinsic::CoreResidentStackBackingClose,
+            }
+        }
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResidentPinnedFieldMut) => {
+            SealedBoundaryIntrinsic::CoreResidentPinnedFieldMut
+        }
         SealedIntrinsic::LayoutTargetFacts => SealedBoundaryIntrinsic::LayoutTargetFacts,
         SealedIntrinsic::FloatOperationRequirement => SealedBoundaryIntrinsic::NumericPrimitive,
         SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install) => {

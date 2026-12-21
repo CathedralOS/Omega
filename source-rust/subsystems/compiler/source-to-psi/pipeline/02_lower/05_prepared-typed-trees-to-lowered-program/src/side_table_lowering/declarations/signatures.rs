@@ -481,8 +481,9 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     }
     if let Some(intrinsic) = SymbolId::new(symbol_id)
         .and_then(|symbol| context.resolved.sealed_boundary_intrinsic(symbol))
-        && let Some(execution) =
-            super::boundary_methods::checked_boundary_execution_from_intrinsic(intrinsic, None)
+        && let Some(execution) = super::boundary_methods::checked_boundary_execution_from_intrinsic(
+            intrinsic, None, None,
+        )
         && (has_lifecycle_plan
             || !matches!(
                 execution,

@@ -550,7 +550,7 @@ impl<'input> SideTableTyper<'input> {
         }
         let mut lowered_arguments = Vec::with_capacity(application.arguments.len());
         for (argument_index, nested_argument) in application.arguments.iter().enumerate() {
-            let expected_const_type = self
+            let expected_param = self
                 .generic_params
                 .iter()
                 .find(|entry| {
@@ -558,11 +558,14 @@ impl<'input> SideTableTyper<'input> {
                         && entry.param_index == argument_index as u32
                         && entry.is_const
                 })
-                .and_then(|entry| entry.const_type);
+                .map(|entry| (entry.const_type, entry.is_value_param));
+            let expected_const_type = expected_param.and_then(|(ty, _)| ty);
+            let is_value_param = expected_param.is_some_and(|(_, value)| value);
             self.type_argument_depth += 1;
             let lowered = self.lower_static_machine_argument_with_expected(
                 nested_argument,
                 expected_const_type,
+                is_value_param,
                 span,
             );
             self.type_argument_depth -= 1;
@@ -739,18 +742,6 @@ impl<'input> SideTableTyper<'input> {
         generic_owner: Option<u32>,
         span: SourceSpan,
     ) -> Vec<u32> {
-        let expected_const_for =
-            |params: &[GenericParamEntry], arg_index: usize| -> Option<TypeId> {
-                let owner = generic_owner?;
-                params
-                    .iter()
-                    .find(|entry| {
-                        entry.owner_symbol == owner
-                            && entry.param_index == arg_index as u32
-                            && entry.is_const
-                    })
-                    .and_then(|entry| entry.const_type)
-            };
         let arguments = if call.machine_arguments.is_empty()
             && call.callee.is_valid()
             && let ExpressionNode::Name {
@@ -762,9 +753,40 @@ impl<'input> SideTableTyper<'input> {
         } else {
             &call.machine_arguments[..]
         };
+        let (public_count, const_count) = generic_owner.map_or((0, 0), |owner| {
+            let mut public_count = 0usize;
+            let mut const_count = 0usize;
+            for entry in self.generic_params.for_owner(owner) {
+                if entry.public_index.is_some() {
+                    public_count += 1;
+                    const_count += usize::from(entry.is_const);
+                }
+            }
+            (public_count, const_count)
+        });
+        let const_only = arguments.len() < public_count && arguments.len() == const_count;
+        let expected_param_for = |params: &super::generics::GenericParameters,
+                                  arg_index: usize|
+         -> Option<(Option<TypeId>, bool)> {
+            let owner = generic_owner?;
+            if const_only {
+                params
+                    .for_owner(owner)
+                    .filter(|entry| entry.public_index.is_some() && entry.is_const)
+                    .nth(arg_index)
+                    .map(|entry| (entry.const_type, entry.is_value_param))
+            } else {
+                params
+                    .for_owner(owner)
+                    .find(|entry| entry.param_index == arg_index as u32 && entry.is_const)
+                    .map(|entry| (entry.const_type, entry.is_value_param))
+            }
+        };
         let mut explicit_args = Vec::with_capacity(arguments.len());
         for (ordinal, argument) in arguments.iter().enumerate() {
-            let expected_const = expected_const_for(&self.generic_params, ordinal);
+            let expected_param = expected_param_for(&self.generic_params, ordinal);
+            let expected_const = expected_param.and_then(|(ty, _)| ty);
+            let is_value_param = expected_param.is_some_and(|(_, value)| value);
             // Validate static enum/data-carrier arguments (e.g. `Other::Fixed` passed to
             // `const Plan: Storage`, or forwarded `const Plan: OtherStorage` passed to
             // `const Plan: ActivationStorage`) against the parameter's declared carrier.
@@ -829,9 +851,12 @@ impl<'input> SideTableTyper<'input> {
                     );
                 }
             }
-            if let Some(argument_type) =
-                self.lower_static_machine_argument_with_expected(argument, expected_const, span)
-            {
+            if let Some(argument_type) = self.lower_static_machine_argument_with_expected(
+                argument,
+                expected_const,
+                is_value_param,
+                span,
+            ) {
                 if !argument.type_reference.is_valid()
                     && ((argument.application.is_some()
                         && self.typed.type_pool.kind(argument_type)
@@ -1253,13 +1278,14 @@ impl<'input> SideTableTyper<'input> {
         argument: &StaticMachineArgument,
         span: SourceSpan,
     ) -> Option<TypeId> {
-        self.lower_static_machine_argument_with_expected(argument, None, span)
+        self.lower_static_machine_argument_with_expected(argument, None, false, span)
     }
 
     pub(super) fn lower_static_machine_argument_with_expected(
         &mut self,
         argument: &StaticMachineArgument,
         expected_const_type: Option<TypeId>,
+        is_value_param: bool,
         span: SourceSpan,
     ) -> Option<TypeId> {
         if let Some(literal) = &argument.const_literal
@@ -1476,6 +1502,25 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return Some(expanded);
                 }
+            }
+            if is_value_param
+                && argument.application.is_none()
+                && let Some(symbol) = self
+                    .resolved
+                    .static_argument_symbol(self.dense_index, argument)
+                && let Some(actual_type) = self.symbol_type(symbol)
+            {
+                if let Some(expected_type) = expected_const_type
+                    && !self.types_compatible_with_generic_expected(expected_type, actual_type, 0)
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::TypeMismatch,
+                        ident.source_span(),
+                        Some(expected_type),
+                        Some(actual_type),
+                    );
+                }
+                return Some(actual_type);
             }
             if self.type_argument_depth > 0 && argument.path.len() == 1 {
                 let mut declarations = self.ast.roots.items.iter().filter_map(|&item| {

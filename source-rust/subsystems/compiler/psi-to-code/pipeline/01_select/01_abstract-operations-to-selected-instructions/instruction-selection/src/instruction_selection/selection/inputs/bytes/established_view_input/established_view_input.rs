@@ -507,6 +507,9 @@ pub(crate) fn descriptor_home<'input>(
         } | LegalizedScalarInstructionKind::EstablishRunSlice {
             result: established,
             ..
+        } | LegalizedScalarInstructionKind::CoreResidentProject {
+            result: established,
+            ..
         } | LegalizedScalarInstructionKind::BorrowAt {
             result: established,
             element_count: Some(_),

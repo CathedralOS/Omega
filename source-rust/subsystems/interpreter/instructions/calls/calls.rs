@@ -335,6 +335,17 @@ impl<'artifact> TerminalExecution<'artifact> {
                     self.zeroed_run(operation, element, boundary_declaration, handler)?;
                     return Ok(OperationFlow::Advance);
                 }
+                terminal_psi::CheckedBoundaryExecution::CoreResident(resident_op) => {
+                    self.execute_core_resident(operation, resident_op, boundary_declaration)?;
+                    return Ok(OperationFlow::Advance);
+                }
+                terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut {
+                    owner: _,
+                    field,
+                } => {
+                    self.execute_core_resident_pinned_field_mut(operation, field)?;
+                    return Ok(OperationFlow::Advance);
+                }
                 _ if execution.static_interrupt_operation().is_some() => {
                     return Err(malformed());
                 }

@@ -649,6 +649,37 @@ pub struct TargetScalarBlockValue {
     pub scalar_type: ScalarType,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoreResidentValueSource {
+    Scalar {
+        value: semantic_vocabulary::ValueId,
+        scalar_type: semantic_vocabulary::ScalarType,
+        byte_size: u32,
+    },
+    Structural {
+        source: terminal_psi::StructuralArgument,
+        pointer_offsets: Vec<u32>,
+        byte_offset: u32,
+        byte_size: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoreResidentAddressSource {
+    ScalarAddress(semantic_vocabulary::ValueId),
+    PinnedField {
+        source: terminal_psi::StructuralArgument,
+        pointer_offsets: Vec<u32>,
+        addr_offset: u32,
+        field_byte_offset: u32,
+    },
+    PlaceAddress {
+        source: terminal_psi::StructuralArgument,
+        pointer_offsets: Vec<u32>,
+        byte_offset: u32,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

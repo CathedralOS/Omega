@@ -286,9 +286,17 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::UpgradeMutability { source, .. }
                 | LegalizedScalarInstructionKind::EstablishAccessReference { source, .. }
                 | LegalizedScalarInstructionKind::EstablishElementView { source, .. }
-                | LegalizedScalarInstructionKind::EstablishRunSlice { source, .. } => {
-                    mark(source.place)
+                | LegalizedScalarInstructionKind::EstablishRunSlice { source, .. }
+                | LegalizedScalarInstructionKind::CoreResidentStore {
+                    value: target_vocabulary::CoreResidentValueSource::Structural { source, .. },
+                    ..
                 }
+                | LegalizedScalarInstructionKind::CoreResidentProject {
+                    address_source:
+                        target_vocabulary::CoreResidentAddressSource::PinnedField { source, .. }
+                        | target_vocabulary::CoreResidentAddressSource::PlaceAddress { source, .. },
+                    ..
+                } => mark(source.place),
                 LegalizedScalarInstructionKind::AtomicAccess { location, .. } => {
                     mark(location.place)
                 }
@@ -468,7 +476,16 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::BitwiseXor { .. }
                 | LegalizedScalarInstructionKind::BitwiseNot { .. }
                 | LegalizedScalarInstructionKind::BitOp { .. }
-                | LegalizedScalarInstructionKind::Compare { .. } => {}
+                | LegalizedScalarInstructionKind::Compare { .. }
+                | LegalizedScalarInstructionKind::CoreResidentStore {
+                    value: target_vocabulary::CoreResidentValueSource::Scalar { .. },
+                    ..
+                }
+                | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                | LegalizedScalarInstructionKind::CoreResidentProject {
+                    address_source: target_vocabulary::CoreResidentAddressSource::ScalarAddress(_),
+                    ..
+                } => {}
             }
         }
     }

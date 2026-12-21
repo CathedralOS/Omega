@@ -619,7 +619,8 @@ pub(crate) fn lower_declarations_and_signatures(
         }
         if let Some(intrinsic) = SymbolId::new(symbol_id)
             .and_then(|symbol| context.resolved.sealed_boundary_intrinsic(symbol))
-            && let Some(execution) = checked_boundary_execution_from_intrinsic(intrinsic, None)
+            && let Some(execution) =
+                checked_boundary_execution_from_intrinsic(intrinsic, None, None)
             && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
         {
             boundary.execution = Some(execution);

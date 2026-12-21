@@ -457,6 +457,8 @@ fn classify_parameterized_intrinsic(
         | CompilerIntrinsicExecutionIdentity::RunSlice(_)
         | CompilerIntrinsicExecutionIdentity::ByteRun(_)
         | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        | CompilerIntrinsicExecutionIdentity::CoreResident(_)
+        | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
         | CompilerIntrinsicExecutionIdentity::BuiltinFunction(_)
         | CompilerIntrinsicExecutionIdentity::PrimitiveFloatBinary { .. }
         | CompilerIntrinsicExecutionIdentity::NamedFloatNegation(_) => None,

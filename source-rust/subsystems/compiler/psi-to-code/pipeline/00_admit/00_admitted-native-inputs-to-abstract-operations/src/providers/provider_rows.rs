@@ -297,6 +297,8 @@ pub fn direct_compiler_primitive_leaves(
             | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
             | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
             | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
+            | terminal_psi::CheckedBoundaryExecution::CoreResident(_)
+            | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
             | terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion

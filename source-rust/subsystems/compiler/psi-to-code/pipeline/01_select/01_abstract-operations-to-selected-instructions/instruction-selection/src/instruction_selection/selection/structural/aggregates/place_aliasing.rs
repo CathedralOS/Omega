@@ -438,11 +438,47 @@ impl PlaceAliasingFacts {
                         result,
                         source: src,
                         ..
+                    }
+                    | Kind::CoreResidentStore {
+                        result,
+                        value:
+                            target_vocabulary::CoreResidentValueSource::Structural {
+                                source: src, ..
+                            },
+                        ..
+                    }
+                    | Kind::CoreResidentProject {
+                        result,
+                        address_source:
+                            target_vocabulary::CoreResidentAddressSource::PinnedField {
+                                source: src,
+                                ..
+                            }
+                            | target_vocabulary::CoreResidentAddressSource::PlaceAddress {
+                                source: src,
+                                ..
+                            },
+                        ..
                     } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
                         mutated.push(src.place);
                         other_mutated.push(src.place);
+                    }
+                    Kind::CoreResidentStore {
+                        result,
+                        value: target_vocabulary::CoreResidentValueSource::Scalar { .. },
+                        ..
+                    }
+                    | Kind::CoreResidentLoad { result, .. }
+                    | Kind::CoreResidentProject {
+                        result,
+                        address_source:
+                            target_vocabulary::CoreResidentAddressSource::ScalarAddress(_),
+                        ..
+                    } => {
+                        mutated.push(result.place);
+                        other_mutated.push(result.place);
                     }
                     Kind::EstablishElementView {
                         result,
@@ -2625,6 +2661,9 @@ fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstruction) -> b
         | Kind::SplitRun { .. }
         | Kind::InitializeByteRun { .. }
         | Kind::EstablishRunSlice { .. }
+        | Kind::CoreResidentStore { .. }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject { .. }
         | Kind::EstablishElementView { .. }
         | Kind::BorrowAt { .. }
         | Kind::EstablishActivationClaim { .. }

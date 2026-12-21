@@ -42,6 +42,8 @@ pub enum CompilerIntrinsicExecutionIdentity {
     RunSlice(language_core::sealed_intrinsics::RunSliceOperation),
     ByteRun(language_core::sealed_intrinsics::ByteRunOperation),
     ZeroedRun,
+    CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
+    CoreResidentPinnedFieldMut,
     AccessorScalarAccess {
         contract: [u8; 32], // Domain-separated BLAKE3 digest from `compiler_accessor_scalar_contract_identity`.
         placement_commitment: [u8; 32], // Hash binding the scalar's physical placement within its container.
@@ -262,6 +264,8 @@ enum IntrinsicTag {
     WasmAtomicNotify = 27,
     AlphaConsoleReadByte = 28,
     AlphaConsoleWriteByte = 29,
+    CoreResident = 30,
+    CoreResidentPinnedFieldMut = 31,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -295,6 +299,8 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         | Execution::RunSlice(_)
         | Execution::ByteRun(_)
         | Execution::ZeroedRun
+        | Execution::CoreResident(_)
+        | Execution::CoreResidentPinnedFieldMut
         | Execution::BuiltinFunction(_)
         | Execution::PrimitiveFloatBinary { .. }
         | Execution::NamedFloatNegation(_) => 8,
@@ -429,6 +435,11 @@ pub fn compiler_intrinsic_execution_identity_bytes(
             bytes.extend_from_slice(&target.canonical_encoding());
             IntrinsicTag::NamedFloatConversion
         }
+        Execution::CoreResident(operation) => {
+            bytes[1] = operation as u8;
+            IntrinsicTag::CoreResident
+        }
+        Execution::CoreResidentPinnedFieldMut => IntrinsicTag::CoreResidentPinnedFieldMut,
     };
     bytes[0] = tag as u8;
     bytes

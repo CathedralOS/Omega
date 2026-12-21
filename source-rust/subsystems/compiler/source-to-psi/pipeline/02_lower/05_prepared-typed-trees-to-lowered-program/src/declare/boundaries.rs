@@ -225,7 +225,16 @@ impl BoundaryNamespace {
             if has_result_reference_sources
                 && !matches!(
                     execution,
-                    CheckedBoundaryExecution::AccessView | CheckedBoundaryExecution::RunSlice(_)
+                    CheckedBoundaryExecution::AccessView
+                        | CheckedBoundaryExecution::RunSlice(_)
+                        | CheckedBoundaryExecution::CoreResident(
+                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+                                | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                                | language_core::sealed_intrinsics::CoreResidentOperation::StackBackingOpen
+                        )
+                        | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                 )
             {
                 return Err(refusal(
@@ -373,6 +382,8 @@ impl BoundaryNamespace {
                 ) | CheckedBoundaryExecution::RunSlice(_)
                     | CheckedBoundaryExecution::ByteRun(_)
                     | CheckedBoundaryExecution::ZeroedRun { .. }
+                    | CheckedBoundaryExecution::CoreResident(_)
+                    | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                     | CheckedBoundaryExecution::EmptyRunRelease
                     | CheckedBoundaryExecution::RunPartition(_)
                     | CheckedBoundaryExecution::AccessView

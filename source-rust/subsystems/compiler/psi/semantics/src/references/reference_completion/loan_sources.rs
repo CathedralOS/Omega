@@ -520,6 +520,12 @@ pub(crate) fn provider_loan_access_indexed(
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                             language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
                         )
+                        | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                            language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                                | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                        )
+                        | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                 )
             });
             // Only a result that is itself the reference reborrows the input;

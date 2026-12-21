@@ -100,6 +100,9 @@ mod program_image;
 
 mod row;
 
+#[path = "operations/system/core_resident.rs"]
+mod core_resident;
+
 #[path = "operations/system/run_custody.rs"]
 mod run_custody;
 
