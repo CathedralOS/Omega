@@ -144,38 +144,48 @@ impl PackageCompilationInputs {
 
         // Directory handoffs retain their logical package paths for imports and
         // diagnostics. Compare the original acquisitions for physical overlap.
-        let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
-            Vec::with_capacity(roots.len());
-        for (_, identity) in &roots {
-            let pkg_index = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
-                existing.cmp(identity)
-            })
-            .expect("package root recorded from canonical_packages");
-            let acquired = canonical_packages[pkg_index].1.acquired_root();
-            let normalized_acquired = normalize_root_for_comparison(acquired);
-            if acquired_roots
-                .last()
-                .is_some_and(|(last, _)| *last < normalized_acquired)
-                || acquired_roots.is_empty()
-            {
-                acquired_roots.push((normalized_acquired, *identity));
-            } else {
-                match super::search_sorted_by(&acquired_roots, |(existing, _)| {
-                    existing.cmp(&normalized_acquired)
-                }) {
-                    Ok(index) => {
-                        let first = std::mem::replace(&mut acquired_roots[index].1, *identity);
-                        errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                            first,
-                            duplicate: *identity,
-                            path: acquired.to_owned(),
-                        });
+        if errors.is_empty()
+            && canonical_packages
+                .iter()
+                .all(|(_, record)| record.preparing_source.is_none())
+        {
+            append_overlapping_source_roots(&roots, &canonical_packages, &mut errors);
+        } else {
+            let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
+                Vec::with_capacity(roots.len());
+            for (_, identity) in &roots {
+                let pkg_index = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                    existing.cmp(identity)
+                })
+                .expect("package root recorded from canonical_packages");
+                let acquired = canonical_packages[pkg_index].1.acquired_root();
+                let normalized_acquired = normalize_root_for_comparison(acquired);
+                if acquired_roots
+                    .last()
+                    .is_some_and(|(last, _)| *last < normalized_acquired)
+                    || acquired_roots.is_empty()
+                {
+                    acquired_roots.push((normalized_acquired, *identity));
+                } else {
+                    match super::search_sorted_by(&acquired_roots, |(existing, _)| {
+                        existing.cmp(&normalized_acquired)
+                    }) {
+                        Ok(index) => {
+                            let first = std::mem::replace(&mut acquired_roots[index].1, *identity);
+                            errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                                first,
+                                duplicate: *identity,
+                                path: acquired.to_owned(),
+                            });
+                        }
+                        Err(index) => {
+                            acquired_roots.insert(index, (normalized_acquired, *identity))
+                        }
                     }
-                    Err(index) => acquired_roots.insert(index, (normalized_acquired, *identity)),
                 }
             }
+            append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
         }
-        append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
 
         let root_index =
             super::lookup_sorted_by(&canonical_packages, |(existing, _)| existing.cmp(&root));
@@ -446,15 +456,14 @@ pub(super) fn append_overlapping_source_roots(
     packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
     errors: &mut Vec<PackageCompilationInputError>,
 ) {
-    let mut overlaps = Vec::new();
-    for (root, identity) in roots {
-        for ancestor in root.ancestors().skip(1) {
-            let Some(ancestor_index) =
-                super::lookup_sorted_by(roots, |(candidate, _)| candidate.as_path().cmp(ancestor))
-            else {
-                continue;
+    // Path ordering compares components. Every descendant immediately follows
+    // its ancestor in one contiguous range, including grandchildren. Visit
+    // each real overlap once, in diagnostic order, plus one stop per root.
+    for (index, (ancestor_root, ancestor_identity)) in roots.iter().enumerate() {
+        for (root, identity) in &roots[index + 1..] {
+            let Ok(relative) = root.strip_prefix(ancestor_root) else {
+                break;
             };
-            let (ancestor_root, ancestor_identity) = &roots[ancestor_index];
             let ancestor_pkg =
                 super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(ancestor_identity))
                     .map(|index| &packages[index].1);
@@ -464,32 +473,18 @@ pub(super) fn append_overlapping_source_roots(
             if let (Some(parent), Some(child)) = (
                 ancestor_pkg.and_then(acquired_tree),
                 child_pkg.and_then(acquired_tree),
-            ) {
-                let relative = root
-                    .strip_prefix(ancestor_root)
-                    .expect("ancestor is a component prefix");
-                if compatible_nested_capture(parent, relative, child) {
-                    continue;
-                }
+            ) && compatible_nested_capture(parent, relative, child)
+            {
+                continue;
             }
-            overlaps.push((ancestor_root, root, ancestor_identity, identity));
+            errors.push(PackageCompilationInputError::OverlappingSourceRoots {
+                first: *ancestor_identity,
+                first_root: ancestor_root.clone(),
+                second: *identity,
+                second_root: root.clone(),
+            });
         }
     }
-    if overlaps.len() > 1 && !overlaps.is_sorted_by_key(|(first, second, _, _)| (*first, *second)) {
-        overlaps.sort_unstable_by_key(|(first, second, _, _)| (*first, *second));
-    }
-    errors.extend(
-        overlaps
-            .into_iter()
-            .map(|(first_root, second_root, first, second)| {
-                PackageCompilationInputError::OverlappingSourceRoots {
-                    first: *first,
-                    first_root: first_root.clone(),
-                    second: *second,
-                    second_root: second_root.clone(),
-                }
-            }),
-    );
 }
 
 fn acquired_tree(
@@ -592,6 +587,52 @@ pub(super) fn is_snake_case(value: &str) -> bool {
 mod tests {
     use super::*;
     use platform_custody::temporary_directory::TemporaryDirectory;
+    #[test]
+    fn overlap_walk_visits_every_nested_pair_and_skips_similar_siblings() {
+        let mut roots: Vec<_> = [
+            "kit",
+            "kit-old",
+            "kit/sub",
+            "kit/sub/lib",
+            "kit/submarine",
+            "other",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| {
+            (
+                PathBuf::from(path),
+                PackageKeyIdentity::from_digest([(index + 1) as u8; 32]).unwrap(),
+            )
+        })
+        .collect();
+        roots.sort();
+        let mut errors = Vec::new();
+        append_overlapping_source_roots(&roots, &[], &mut errors);
+        let pairs: Vec<_> = errors
+            .iter()
+            .map(|error| {
+                let PackageCompilationInputError::OverlappingSourceRoots {
+                    first_root,
+                    second_root,
+                    ..
+                } = error
+                else {
+                    panic!("unexpected error {error:?}")
+                };
+                (first_root.as_path(), second_root.as_path())
+            })
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                (Path::new("kit"), Path::new("kit/sub")),
+                (Path::new("kit"), Path::new("kit/sub/lib")),
+                (Path::new("kit"), Path::new("kit/submarine")),
+                (Path::new("kit/sub"), Path::new("kit/sub/lib"))
+            ]
+        );
+    }
 
     #[test]
     fn nested_captures_accept_disjoint_inventories_and_require_matching_shared_contents() {

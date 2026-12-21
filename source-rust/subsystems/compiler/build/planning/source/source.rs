@@ -334,7 +334,14 @@ impl PlannedProduct {
         )?;
         let lookup = timings.is_enabled().then(std::time::Instant::now);
         let cache = source_compiler::core_artifact_backend().and_then(|backend| {
-            handoff_cache::Entry::new(backend, &self.source.parsed, &handoff, build)
+            handoff_cache::Entry::new(
+                backend,
+                &self.source.parsed,
+                &handoff,
+                build,
+                &self.handoff_writes,
+                timings,
+            )
         });
         if let Some(entry) = &cache
             && let Some(saved) = entry.load()
@@ -926,6 +933,9 @@ impl PlanningSource {
         inputs: Option<&PackageCompilationInputs>,
     ) -> Result<PendingProduct, CompileFailure> {
         self.preparation = self.preparation.fork_catalogue()?;
+        if let Some(project) = self.handoff_writes.upgrade() {
+            project.remember_catalogue(&*self.preparation.catalogue()?);
+        }
         self.open_pending_scoped(evaluated, inputs, true)
     }
 
