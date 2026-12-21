@@ -138,7 +138,7 @@ machine emit_and_execute_native(
                 },
                 false -> {
                     let result: |results|::Native = match emitted {
-                        |executable|::Outcome::Ready { length, wit_length as _ } -> {
+                        |executable|::Outcome::Ready { length, wit_length as _, entry_machine_id as _ } -> {
                             let bytes: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
                             match length > 0 && length <= bytes.length {
                                 false -> |results|::Native::EmissionFailed,

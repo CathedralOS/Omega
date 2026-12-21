@@ -526,10 +526,10 @@ public machine resolve_type_shapes(
     )
         requires rows.length == shapes.length
         terminates by remaining {
-        transition {
-            remaining == 0 -> {},
-            resolve_pass(semantic, rows, shapes, 0, false) -> resolve_passes(semantic, rows, shapes, remaining - 1),
-            _ -> {}
+        // Stop at the fixed point or after one pass per type.
+        transition remaining > 0 && resolve_pass(semantic, rows, shapes, 0, false) {
+            true -> resolve_passes(semantic, rows, shapes, remaining - 1),
+            false -> {}
         }
     }
 

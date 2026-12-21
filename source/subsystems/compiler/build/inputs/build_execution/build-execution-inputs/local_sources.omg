@@ -4,12 +4,12 @@
 use build_imports.omg as authored;
 use source_bytes.omg;
 use {build_inputs}/dependency_graph.omg as graph;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {compiler_facade_build_inputs}/imports.omg as ids;
 use {build_inputs_import_resolution}/file_imports.omg as routes;
 use prelude_sources.omg as prelude;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade_build_inputs}/selection.omg as sources;
 
 // Register the entry before discovering imports. Its path participates
 // in lookup without taking a slot in the queue of additional files.
@@ -464,10 +464,10 @@ machine collect_core(
                 !bind_slices(edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, private_count, 0) ->
                     false,
                 _ -> {
-                    output.roots.private_count = private_count;
+                    |sources|::set_private_count(@mutable output.roots, private_count);
                     match pages.count > count || private_count > 0 {
                         true -> {
-                            output.roots.deferred_bodies = |sources|::DeferredBodies::Installed;
+                            |sources|::defer_installed(@mutable output.roots);
                         },
                         false -> {}
                     };
@@ -802,14 +802,10 @@ machine bind_slices(
             };
             transition {
                 source >= max_files || target >= max_files || edge.ordinal >= max_ordinal -> false,
-                index > 0 && rows[index - 1].importer_source_id > source -> false,
-                index > 0 && rows[index - 1].importer_source_id == source && rows[index - 1].import_ordinal >= edge.ordinal -> false,
+                index > 0 && |sources|::importer(rows[index - 1]) > source -> false,
+                index > 0 && |sources|::importer(rows[index - 1]) == source && |sources|::ordinal(rows[index - 1]) >= edge.ordinal -> false,
                 _ -> {
-                    rows[index] = |sources|::SourceImportBinding {
-                        importer_source_id: source,
-                        import_ordinal: edge.ordinal,
-                        declaration_source_id: target
-                    };
+                    rows[index] = |sources|::binding(source, edge.ordinal, target);
                     let next: u64 = match target <= total && target > reached {
                         true -> target,
                         false -> reached

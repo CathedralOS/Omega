@@ -1,0 +1,179 @@
+// Build supplies the file selection and import identities before resolution.
+use {symbol_table}/source_selection.omg as inputs;
+
+public data SourceSelection = |inputs|::SourceSelection;
+public data SourceImportBinding = |inputs|::SourceImportBinding;
+public data SourceNamespace = |inputs|::SourceNamespace;
+public data SourceRoots = |inputs|::SourceRoots;
+public data DeferredBodies = |inputs|::DeferredBodies;
+public const SRC_MAX_FILES: u64 = |inputs|::SRC_MAX_FILES;
+public const SRC_MAX_IMPORTS: u64 = |inputs|::SRC_MAX_IMPORTS;
+public const SEL_ALL: u8 = |inputs|::SEL_ALL;
+public const SEL_EXPLICIT: u8 = |inputs|::SEL_EXPLICIT;
+
+public machine kind(
+    selection: @SourceSelection
+) -> u8 {
+    selection.kind
+}
+
+public machine length(
+    selection: @SourceSelection
+) -> u64 {
+    selection.flag_len
+}
+
+public machine flags(
+    selection: @SourceSelection
+) -> @[bool8] {
+    @selection.flags[..]
+}
+
+public machine flags_mut(
+    selection: @mutable SourceSelection
+) -> @mutable [bool8] {
+    @mutable selection.flags[..]
+}
+
+public machine resize(
+    selection: @mutable SourceSelection,
+    length: u64
+) {
+    selection.flag_len = length;
+}
+
+public machine explicit(
+    selection: @mutable SourceSelection,
+    length: u64
+)
+    requires length <= SRC_MAX_FILES {
+    selection.kind = SEL_EXPLICIT;
+    selection.flag_len = length;
+}
+
+public machine set(
+    selection: @mutable SourceSelection,
+    index: u64,
+    active: bool8
+)
+    requires index < SRC_MAX_FILES {
+    selection.flags[index] = active;
+}
+
+public machine active(
+    selection: @SourceSelection,
+    index: u64
+) -> bool8
+    requires index < SRC_MAX_FILES {
+    selection.flags[index]
+}
+
+public machine binding(
+    importer: u64,
+    ordinal: u64,
+    declaration: u64
+) -> SourceImportBinding {
+    SourceImportBinding {
+        importer_source_id: importer,
+        import_ordinal: ordinal,
+        declaration_source_id: declaration
+    }
+}
+
+public machine importer(
+    row: SourceImportBinding
+) -> u64 {
+    row.importer_source_id
+}
+
+public machine ordinal(
+    row: SourceImportBinding
+) -> u64 {
+    row.import_ordinal
+}
+
+public machine declaration(
+    row: SourceImportBinding
+) -> u64 {
+    row.declaration_source_id
+}
+
+public machine set_private_count(
+    roots: @mutable SourceRoots,
+    count: u64
+) {
+    roots.private_count = count;
+}
+
+public machine defer_installed(
+    roots: @mutable SourceRoots
+) {
+    roots.deferred_bodies = DeferredBodies::Installed;
+}
+
+public machine share_prelude(
+    roots: @mutable SourceRoots
+) {
+    roots.deferred_bodies = DeferredBodies::Imported;
+    roots.shared_count = 1;
+}
+
+public machine retain_namespace(
+    roots: @mutable SourceRoots,
+    slot: u64,
+    source_id: u64,
+    start: u64,
+    end: u64
+) -> bool8 {
+    transition slot > 0 && slot <= roots.namespaces.length && start < end {
+        false -> false,
+        true -> {
+            roots.namespaces[slot - 1] = SourceNamespace { source_id: source_id, name_start: start, name_end: end };
+            roots.namespace_count = slot;
+            true
+        }
+    }
+}
+
+public machine deferred(
+    roots: @SourceRoots
+) -> DeferredBodies {
+    roots.deferred_bodies
+}
+
+public machine shared_count(
+    roots: @SourceRoots
+) -> u64 {
+    roots.shared_count
+}
+
+public machine private_count(
+    roots: @SourceRoots
+) -> u64 {
+    roots.private_count
+}
+
+public machine namespace_count(
+    roots: @SourceRoots
+) -> u64 {
+    roots.namespace_count
+}
+
+public data Namespace [copy] {
+    source_id: u64;
+    name_start: u64;
+    name_end: u64;
+}
+
+public machine namespace_at(
+    roots: @SourceRoots,
+    index: u64
+) -> Namespace
+    requires index < SRC_MAX_FILES {
+    let row: SourceNamespace = roots.namespaces[index];
+    Namespace {
+        source_id: row.source_id,
+        name_start: row.name_start,
+        name_end: row.name_end
+    }
+}

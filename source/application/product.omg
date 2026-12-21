@@ -48,6 +48,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/manifest-planner" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade/build_entry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bounded-process" }));
@@ -137,7 +138,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/identities/applications/display_and_package_apps" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/analysis" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/analyze/geometry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade/geometry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/complexity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/rewrite" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/rewrite/analysis" }));

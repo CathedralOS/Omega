@@ -13,6 +13,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "application_test_groups" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../entry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/test_support" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }));
     _ = Build::dependency(
@@ -45,39 +46,14 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi" })
-    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/requests" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations"
-        })
-    );
-    // The test allocates the host session, publication and parsed pages.
-    // Their fixed storage bounds belong to these packages.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/tokens" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/prepared-source" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/lowered-program" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/planning/registered-tests" }));

@@ -74,6 +74,9 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
             _ => false,
         };
     }
+    if consumer == "facade/geometry" && provider == "source/subsystems/source/analysis" {
+        return reads(&["layout/ordering.omg"]);
+    }
     let Some(input) = provider.strip_prefix(COMPILER) else {
         return false;
     };
@@ -164,23 +167,25 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
             reads_from("/bindings/unused_generic_import.omg", module)
                 || reads_from("/provider_review_test.omg", module)
         }
-        // Build retains the admitted source and its two side tables. It does
+        // Build owns the source selection and consumes published binding paths. It does
         // not resolve names or run type checking.
         (
             "build" | EXECUTION_INPUTS | SELECTION,
             "source-to-psi/representations/source-files/custody",
         ) => reads(&["custody.omg"]),
-        ("build" | EXECUTION_INPUTS, SYMBOLS) => {
+        ("build", "facade/build_inputs") => reads(&["selection.omg"]),
+        (EXECUTION_INPUTS, "facade/build_inputs") => reads(&["selection.omg", "imports.omg"]),
+        ("facade/build_inputs" | "facade/build_entry", SYMBOLS) => {
             reads(&["resolved_syntax_side_table.omg", "source_selection.omg"])
         }
         // Executed bindings copy selected paths out of the publication name
         // pool before its storage is reused. They never select source roots.
-        (BUILD_RESULT, SYMBOLS) => {
+        (BUILD_RESULT, "facade/build_inputs") => {
             imported.is_none()
                 || (matches!(
                     file.strip_prefix(owner),
                     Some("/executed_bindings.omg" | "/executed_bindings_test.omg")
-                ) && reads(&["resolved_syntax_side_table.omg"]))
+                ) && reads(&["binding_names.omg"]))
         }
         // Registered handoff reads the selected declarations, never the frontier.
         // Pure calls charge the Build account under the scalar receipt policy.
@@ -191,10 +196,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         (PURE_CALL, "build/build-time") => reads(&["receipts.omg"]),
         (HANDOFF, DEMANDS) => reads(&["demands.omg"]),
         (
-            "build" | EXECUTION_INPUTS,
+            "facade/build_entry",
             "source-to-psi/representations/typed-trees/type_records/type_system_indices",
         ) => reads(&["typed_syntax_side_table.omg"]),
-        (EXECUTION_INPUTS, "source-to-psi/representations/syntax-trees") => {
+        ("facade/build_inputs", "source-to-psi/representations/syntax-trees") => {
             reads(&["names/identifiers.omg", "storage/relocation.omg"])
         }
         (EXECUTION_INPUTS, "source-to-psi/representations/source-files/bundled-declarations") => {
@@ -296,6 +301,38 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
 
         // Native compilation starts at the public driver. Only its wire-format
         // test fixtures construct blocks directly.
+        ("facade/test_support", "source-to-psi") => {
+            reads(&["driver/source_batch/entry/test_entry.omg"])
+        }
+        ("facade/test_support", PUBLISH) => reads(&["production/build_requests.omg"]),
+        ("facade/test_support", SYMBOLS) => reads(&["resolved_syntax_side_table.omg"]),
+        (
+            "facade/test_support",
+            "source-to-psi/representations/checked-program"
+            | "source-to-psi/representations/lowered-program"
+            | "source-to-psi/representations/typed-trees/type_records/type_system_indices",
+        ) => imported.is_none(),
+        ("facade", "psi-to-code") => reads(&["driver/psi_to_native.omg"]),
+        ("facade/build_entry", EXECUTION_INPUTS) => reads(&["execution_and_snapshot.omg"]),
+        ("facade/build_entry", "source-to-psi/representations/syntax-trees") => {
+            reads(&["storage/relocation.omg"])
+        }
+        ("facade/geometry", "psi-to-code/targets/calling-conventions") => {
+            reads(&["vocabulary.omg", "layout/terminal_layout.omg"])
+        }
+        ("facade/geometry", "psi/artifact/declaration-encoding") => reads(&[
+            "declarations/places.omg",
+            "error.omg",
+            "tags.omg",
+            "terms/integer_values.omg",
+            "wire.omg",
+        ]),
+        ("facade/geometry", "psi/artifact/wire/codecs/structural/field_wire") => {
+            reads(&["structural_field_wire.omg"])
+        }
+        ("facade/geometry", "psi/artifact/wire/codecs/structural/type_wire") => {
+            reads(&["structural_type_wire.omg"])
+        }
         ("facade", NATIVE) => reads(&[
             "canonical_native_pipeline.omg",
             "psiart_to_canonical_native.omg",
@@ -579,10 +616,43 @@ mod tests {
     }
 
     #[test]
+    fn build_cannot_register_or_import_frontend_storage() {
+        for package in ["build", EXECUTION_INPUTS, BUILD_RESULT] {
+            let owner = format!("{COMPILER}{package}");
+            for (provider, module) in [
+                (SYMBOLS, "resolved_syntax_side_table.omg"),
+                (SYMBOLS, "source_selection.omg"),
+                (
+                    "source-to-psi/representations/syntax-trees",
+                    "storage/relocation.omg",
+                ),
+                (
+                    "source-to-psi/representations/typed-trees/type_records/type_system_indices",
+                    "typed_syntax_side_table.omg",
+                ),
+            ] {
+                let input = format!("{COMPILER}{provider}");
+                assert!(!permits(
+                    &owner,
+                    &input,
+                    &format!("{owner}/build.omg"),
+                    None
+                ));
+                assert!(!permits(
+                    &owner,
+                    &input,
+                    &format!("{owner}/executed_bindings.omg"),
+                    Some(module)
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn executed_bindings_can_copy_names_but_cannot_select_roots() {
         let owner = format!("{COMPILER}{BUILD_RESULT}");
-        let symbols = format!("{COMPILER}{SYMBOLS}");
-        let names = Some("resolved_syntax_side_table.omg");
+        let symbols = format!("{COMPILER}facade/build_inputs");
+        let names = Some("binding_names.omg");
         assert!(permits(
             &owner,
             &symbols,
@@ -592,12 +662,7 @@ mod tests {
         for name in ["executed_bindings.omg", "executed_bindings_test.omg"] {
             let file = format!("{owner}/{name}");
             assert!(permits(&owner, &symbols, &file, names));
-            assert!(!permits(
-                &owner,
-                &symbols,
-                &file,
-                Some("source_selection.omg")
-            ));
+            assert!(!permits(&owner, &symbols, &file, Some("selection.omg")));
         }
         assert!(!permits(
             &owner,

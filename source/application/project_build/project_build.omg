@@ -6149,7 +6149,7 @@ machine publish_product(
                 false -> failure("omega: invalid portable artifact length")
             }
         },
-        |executable|::Outcome::Ready { length, wit_length } ->
+        |executable|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
             match length > 0 && length <= image.length {
                 true -> blocks? |output|::publish(directory, @image[..length], wit_length, from_saved),
                 false -> failure("omega: invalid target output length")

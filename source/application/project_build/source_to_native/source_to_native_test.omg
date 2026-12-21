@@ -5,9 +5,7 @@ use {compiler_facade}/installed_publication.omg as publication_api;
 // executable images.
 
 use {backend_target}/target_profile.omg as target_profile_mod;
-use {compiler_psi_to_code}/driver/psi_to_native.omg as native_driver;
-use {canonical_native_pipeline}/canonical_native_pipeline.omg as native;
-use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
+use {compiler_facade}/native_image.omg as native;
 use application_image.omg as application;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
@@ -82,14 +80,14 @@ machine compile_target(
     artifact: |frontend|::CanonicalPsiartResult,
     target: u8,
     buffers: @mutable SourceToNativeTestBuffers
-) -> |native|::CanonicalNativeResult
+) -> |native|::Emission
     crashes? Trap {
     require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.application_workspace.artifact.length);
-    let emitted: |native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_to_native(
+    let emitted: |native|::Emission = |native|::compile_saved_psi_to_native(
         @buffers.application_workspace.artifact[..artifact.written],
         |closed|::default_load_limits(),
         target,
-        |psiart_bridge|::no_imports(),
+        |native|::no_imports(),
         @mutable buffers.application_workspace.backend_workspace,
         @mutable buffers.image_output[..],
         @mutable buffers.application_workspace.verification.ids[..],
@@ -109,7 +107,7 @@ public machine test_source_to_all_four_native_executables(
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
 
     // 1. Linux x86-64 ELF64 static executable.
-    let linux_x64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
+    let linux_x64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
     require_ok(linux_x64.admitted);
     require_ok(artifact.written > 0u64);
     require_ok(linux_x64.entry_machine_id == 1u64);
@@ -121,7 +119,7 @@ public machine test_source_to_all_four_native_executables(
     require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
 
     // 2. Linux ARM64 ELF64 static executable.
-    let linux_arm64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_ARM64, buffers);
+    let linux_arm64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_ARM64, buffers);
     require_ok(linux_arm64.admitted);
     require_ok(linux_arm64.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(linux_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
@@ -129,7 +127,7 @@ public machine test_source_to_all_four_native_executables(
     require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
 
     // 3. Windows x86-64 PE64 executable.
-    let windows_x64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_WINDOWS_X64, buffers);
+    let windows_x64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_WINDOWS_X64, buffers);
     require_ok(windows_x64.admitted);
     require_ok(windows_x64.object_format == |target_profile_mod|::FMT_COFF);
     require_ok(windows_x64.architecture == |target_profile_mod|::ARCH_X86_64);
@@ -138,7 +136,7 @@ public machine test_source_to_all_four_native_executables(
     require_ok(buffers.image_output[128u64] == 80u8 && buffers.image_output[129u64] == 69u8 && buffers.image_output[130u64] == 0u8 && buffers.image_output[131u64] == 0u8);
 
     // 4. macOS ARM64 ad-hoc signed Mach-O executable.
-    let macos_arm64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
+    let macos_arm64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
     require_ok(macos_arm64.admitted);
     require_ok(macos_arm64.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(macos_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
@@ -154,12 +152,12 @@ public machine test_source_with_scalar_operations_to_native(
     crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
-    let elf_res: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
+    let elf_res: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
     require_ok(elf_res.admitted);
     require_ok(elf_res.abstract_operation_count >= 3u64);
     require_ok(elf_res.text_byte_length > 0u64);
 
-    let macho_res: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
+    let macho_res: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
     require_ok(macho_res.admitted);
     require_ok(macho_res.abstract_operation_count >= 3u64);
     require_ok(macho_res.text_byte_length > 0u64);
@@ -186,10 +184,10 @@ public machine test_refuses_unsupported_target_after_psi_publish(
     crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    42u64\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
-    let bad_target: |native|::CanonicalNativeResult = compile_target(artifact, 99u8, buffers);
+    let bad_target: |native|::Emission = compile_target(artifact, 99u8, buffers);
     require_ok(!bad_target.admitted);
     require_ok(artifact.written > 0u64);
-    require_ok(bad_target.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+    require_ok(bad_target.status_code == |native|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
     require_ok(bad_target.image_byte_length == 0u64);
 }
 
@@ -554,18 +552,22 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::PublicationFailed);
-    require_ok(|application|::emit_bound_application(
-        @buffers.frontend,
-        linux,
-        "chosen",
-        2,
-        false,
-        @mutable installed_policy,
-        @mutable buffers.application_workspace,
-        @mutable buffers.image_output[..]
-    ) in |application|::Outcome::Ready);
+    match |application|::emit_bound_application(
+            @buffers.frontend,
+            linux,
+            "chosen",
+            2,
+            false,
+            @mutable installed_policy,
+            @mutable buffers.application_workspace,
+            @mutable buffers.image_output[..]
+        ) {
+        |application|::Outcome::Ready { length as _, wit_length as _, entry_machine_id } -> require_ok(entry_machine_id == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
     require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).service_count == 0);
-    require_ok(buffers.application_workspace.backend_workspace.input_program.entry_machine_id == 2);
     require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
 }
 
@@ -609,14 +611,18 @@ public machine test_saved_binding_retains_the_selected_machine(
         }
     };
     let bytes: @[u8] = retained_bytes(@buffers.retained);
-    require_ok(|application|::emit_saved_application(
-        bytes,
-        buffers.retained.manifest,
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable buffers.application_workspace,
-        @mutable buffers.image_output[..]
-    ) in |application|::Outcome::Ready);
-    require_ok(buffers.application_workspace.backend_workspace.input_program.entry_machine_id == 2);
+    match |application|::emit_saved_application(
+            bytes,
+            buffers.retained.manifest,
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable buffers.application_workspace,
+            @mutable buffers.image_output[..]
+        ) {
+        |application|::Outcome::Ready { length as _, wit_length as _, entry_machine_id } -> require_ok(entry_machine_id == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
     require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
 }
 
@@ -1107,7 +1113,7 @@ public machine test_published_program_reaches_each_native_stage(
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
 
     // 1. Full 13-stage canonical compilation: Omega source -> Stages 00-07 PSIART v4 -> Stages 00-04 Linux x86-64 ELF64.
-    let linux_x64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
+    let linux_x64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
     require_ok(linux_x64.admitted);
     require_ok(artifact.written > 0u64);
     require_ok(linux_x64.abstract_operation_count >= 3u64);
@@ -1119,16 +1125,16 @@ public machine test_published_program_reaches_each_native_stage(
     require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
 
     // 2. Full 13-stage canonical compilation: exact same Omega source -> macOS ARM64 ad-hoc signed Mach-O.
-    let macos_arm64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
+    let macos_arm64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
     require_ok(macos_arm64.admitted);
     require_ok(macos_arm64.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[2u64] == 237u8 && buffers.image_output[3u64] == 254u8);
 
     // 3. Negative twin: unsupported target profile fails closed at canonical native bridge decode.
-    let bad_target: |native|::CanonicalNativeResult = compile_target(artifact, 255u8, buffers);
+    let bad_target: |native|::Emission = compile_target(artifact, 255u8, buffers);
     require_ok(!bad_target.admitted);
-    require_ok(bad_target.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
-    require_ok(bad_target.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+    require_ok(bad_target.failed_stage == |native|::BRIDGE_STAGE_DECODE);
+    require_ok(bad_target.status_code == |native|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
     require_ok(bad_target.image_byte_length == 0u64);
 }
 
@@ -1140,32 +1146,32 @@ public machine test_published_call_and_match_all_six_targets(
     let source: @[u8] = "machine add_pair(left: u64, right: u64) -> u64 {\n    left +% right\n}\npublic machine main() -> u64 {\n    let sum: u64 = add_pair(19u64, 23u64);\n    match sum == 42u64 {\n        true -> sum,\n        false -> 0u64\n    }\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
 
-    let linux_x64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
+    let linux_x64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
     require_ok(linux_x64.admitted);
     require_ok(linux_x64.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[18u64] == 62u8);
 
-    let macos_x64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_X64, buffers);
+    let macos_x64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_X64, buffers);
     require_ok(macos_x64.admitted);
     require_ok(macos_x64.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[4u64] == 7u8);
 
-    let windows_x64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_WINDOWS_X64, buffers);
+    let windows_x64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_WINDOWS_X64, buffers);
     require_ok(windows_x64.admitted);
     require_ok(windows_x64.object_format == |target_profile_mod|::FMT_COFF);
     require_ok(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
 
-    let linux_arm64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_ARM64, buffers);
+    let linux_arm64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_ARM64, buffers);
     require_ok(linux_arm64.admitted);
     require_ok(linux_arm64.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[18u64] == 183u8);
 
-    let macos_arm64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
+    let macos_arm64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_MACOS_ARM64, buffers);
     require_ok(macos_arm64.admitted);
     require_ok(macos_arm64.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[4u64] == 12u8);
 
-    let windows_arm64: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_WINDOWS_ARM64, buffers);
+    let windows_arm64: |native|::Emission = compile_target(artifact, |target_profile_mod|::PROFILE_WINDOWS_ARM64, buffers);
     require_ok(windows_arm64.admitted);
     require_ok(windows_arm64.object_format == |target_profile_mod|::FMT_COFF);
     require_ok(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
@@ -1198,7 +1204,7 @@ public machine test_checked_alpha_application(
             @mutable buffers.application_workspace,
             @mutable buffers.image_output[..]
         ) {
-        |application|::Outcome::Ready { length, wit_length } -> {
+        |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } -> {
             require_ok(wit_length == 0);
             // The first instruction of main follows two immediates, a call and halt.
             require_ok(length == 42 && buffers.image_output[0] == 1 && buffers.image_output[20] == 19 && buffers.image_output[21] == 31);
@@ -1217,7 +1223,7 @@ public machine test_checked_alpha_application(
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     // The application path reaches allocation, including a real direct call.
-    let allocation: |native|::AllocationSummary = |native|::allocation_summary(@buffers.application_workspace.backend_workspace.pipeline_workspace);
+    let allocation: |native|::AllocationSummary = |native|::allocation_summary(@buffers.application_workspace.backend_workspace);
     require_ok(allocation.admitted);
     require_ok(allocation.function_count == 2);
     require_ok(allocation.allocated_vreg_count > 0);
@@ -1281,7 +1287,7 @@ public machine test_alpha_bitwise_and_publication(
             @mutable buffers.application_workspace,
             @mutable buffers.image_output[..]
         ) {
-        |application|::Outcome::Ready { length, wit_length } ->
+        |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
             require_ok(length > 1 && length <= buffers.image_output.length && wit_length == 0 && buffers.image_output[0] == 1),
         _ -> require_ok(false)
     };
@@ -1312,39 +1318,39 @@ public machine native_refusal_preserves_stage_code_and_site()
     satisfies NativeDiagnosticTests::run
     crashes? Trap {
     mutable message: [u8; 160];
-    let decode: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
-        failed_stage: |psiart_bridge|::BRIDGE_STAGE_DECODE,
-        status_code: |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_OP,
+    let decode: |native|::Emission = |native|::Emission {
+        failed_stage: |native|::BRIDGE_STAGE_DECODE,
+        status_code: |native|::BRIDGE_ERR_UNSUPPORTED_OP,
         refusal_site: 91u64,
         ..
     };
     check_message(decode, @mutable message[..], "omega: native build failed during decode (stage 10, code 503, block 91)");
-    let allocation: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
+    let allocation: |native|::Emission = |native|::Emission {
         failed_stage: |native|::STAGE_ALLOCATE,
         status_code: 137u32,
         refusal_site: 18446744073709551615u64,
         ..
     };
     check_message(allocation, @mutable message[..], "omega: native build failed during register allocation (stage 4, code 137, site 18446744073709551615)");
-    let profile: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
-        failed_stage: |psiart_bridge|::BRIDGE_STAGE_DECODE,
-        status_code: |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE,
+    let profile: |native|::Emission = |native|::Emission {
+        failed_stage: |native|::BRIDGE_STAGE_DECODE,
+        status_code: |native|::BRIDGE_ERR_UNSUPPORTED_PROFILE,
         ..
     };
     check_message(profile, @mutable message[..], "omega: native build failed during decode (stage 10, code 504, profile 0)");
 
-    let full: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
+    let full: |native|::Emission = |native|::Emission {
         failed_stage: |native|::STAGE_EMIT,
         status_code: |native|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
         ..
     };
     require_ok(|application|::native_outcome(full, 0, 0, full.program_fingerprint, 0) in |application|::Outcome::ImageBufferTooSmall);
-    let complete: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult { admitted: true, image_byte_length: 1, .. };
+    let complete: |native|::Emission = |native|::Emission { admitted: true, image_byte_length: 1, .. };
     require_ok(|application|::native_outcome(complete, 0, 0, complete.program_fingerprint, 1) in |application|::Outcome::Ready);
     require_ok(|application|::native_outcome(complete, 0, 1, complete.program_fingerprint, 1) in |application|::Outcome::IdentityMismatch);
 
     let p2: u8 = |target_profile_mod|::PROFILE_WASM32_WASI_P2;
-    mutable component: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
+    mutable component: |native|::Emission = |native|::Emission {
         admitted: true,
         target_profile: p2,
         image_byte_length: 256,
@@ -1355,12 +1361,12 @@ public machine native_refusal_preserves_stage_code_and_site()
     require_ok(|application|::native_outcome(component, p2, 0, complete.program_fingerprint, 256) in |application|::Outcome::EmissionFailed);
     component.wit_byte_length = 93;
     match |application|::native_outcome(component, p2, 0, complete.program_fingerprint, 256) {
-        |application|::Outcome::Ready { length, wit_length } -> require_ok(length == 256 && wit_length == 93),
+        |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } -> require_ok(length == 256 && wit_length == 93),
         _ -> require_ok(false)
     };
 
     machine check_message(
-        result: |native|::CanonicalNativeResult,
+        result: |native|::Emission,
         output: @mutable [u8],
         expected: @[u8]
     )

@@ -1,0 +1,19 @@
+use {omega}/build/dependency.omg;
+use build_entry_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_facade_build_entry" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/build_execution/build-execution-inputs" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/symbol-resolved-trees/symbol-table" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/typed-trees/type_records/type_system_indices" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/syntax-trees" }));
+    _ = builder.tests.group::<|tests|::BuildEntryTests::run>();
+}

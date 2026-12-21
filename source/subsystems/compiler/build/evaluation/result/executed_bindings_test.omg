@@ -1,7 +1,7 @@
 use {build_evaluation_host_results}/service_catalog.omg as reflection;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade_build_inputs}/binding_names.omg as symbols;
 use executed_bindings.omg as bindings;
 
 public trait ExecutedBindingTests {
@@ -100,18 +100,16 @@ public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     other.invocation = 9;
     check(!|bindings|::retain(@host, other, @names, @mutable result));
     check(|bindings|::retain(@host, owner, @names, @mutable result));
-    names.bytes[7] = 0;
-    names.count = 0;
-    check(result.count == 3 && result.names.count == 3);
+    |symbols|::clear(@mutable names);
+    _ = |symbols|::intern_name(@mutable names, "overwritten path");
+    check(result.count == 3 && |symbols|::count(@result.names) == 3);
     check(result.rows[0].source_id == 5 && result.rows[0].start == 37 && result.rows[0].end == 41);
     check(|symbols|::name_equals(@result.names, result.rows[0].slot, "macos_arm64::ProgramEntry") == true);
     check(|symbols|::name_equals(@result.names, result.rows[1].slot, "linux_x86_64::ProgramEntry") == true);
     check(|symbols|::name_equals(@result.names, result.rows[2].implementation, "|app|::main") == true);
     check(result.rows[2].slot == result.rows[0].slot && result.rows[1].source_id == 0);
-    names.count = 4;
-    names.lengths[1] = 0;
     check(!|bindings|::retain(@host, owner, @names, @mutable result));
-    check(result.count == 0 && result.names.count == 0 && result.names.byte_len == 0);
+    check(result.count == 0 && |symbols|::empty(@result.names));
     |tickets|::begin(@mutable host, owner, original);
     check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
     check(!|bindings|::retain(@host, owner, @names, @mutable result));

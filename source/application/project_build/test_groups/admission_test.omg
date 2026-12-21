@@ -1,3 +1,4 @@
+use {compiler_facade_test_support}/registration.omg as fixture;
 use preflight.omg;
 use roster.omg;
 use results.omg as outcomes;
@@ -13,7 +14,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 
 use {build_entry}/activation/returned_groups.omg as returned;
-use {checked_program_to_psi}/production/build_requests.omg as publication;
+use {compiler_facade}/build_publication.omg as publication;
 use {build_entry}/host/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
@@ -228,7 +229,7 @@ machine prepare_test_product(
     binding: @|resolution|::ResolvedPage,
     pages: @[|typing|::TypedPage]
 ) -> bool8 {
-    workspace.verdict.admitted = false;
+    |fixture|::revoke(workspace);
     let additional: [|batch|::ParsedSource; 0] = [];
     let bindings: [|resolution|::ResolvedPage; 0] = [];
     mutable facts: [|preparation|::PreparedPage; 1];
@@ -405,12 +406,10 @@ machine check_entries(
     check(!publish(session, pool, build, product, 1, helper, @mutable workspace, @mutable bytes[..]).ok);
     let beta: |frontend|::ApplicationPublication = publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]);
     let second: u64 = beta.entry_machine_id;
-    check(beta.ok && beta.written > 0 && second > 0 && second <= product.workspace.lowered.machines.length);
-    check(product.workspace.lowered.machines[second - 1].sym_id == right);
+    check(beta.ok && beta.written > 0 && |fixture|::published_symbol(@product.workspace, second) == right);
     let alpha: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);
     let first: u64 = alpha.entry_machine_id;
-    check(alpha.ok && alpha.written > 0 && first != second && first > 0 && first <= product.workspace.lowered.machines.length);
-    check(product.workspace.lowered.machines[first - 1].sym_id == left);
+    check(alpha.ok && alpha.written > 0 && first != second && |fixture|::published_symbol(@product.workspace, first) == left);
     mutable identities: [|prefix|::IdentitySlot; 128];
     mutable declarations: [u8; 65536];
     mutable metadata: |inspection|::EntryMetadataBuffer;
@@ -453,28 +452,24 @@ machine check_entries(
     product.binding.type_syms[0] = owner;
 
     // Proven clauses never authorize a leftover proof obligation.
-    check(first <= product.workspace.lowered.residual_requires.length && first <= product.workspace.lowered.residual_ensures.length);
-    product.workspace.lowered.residual_requires[first - 1] = true;
+    check(|fixture|::leave_obligation(@mutable product.workspace, first, |fixture|::Clause::Precondition));
     check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
-    product.workspace.lowered.residual_requires[first - 1] = false;
-    product.workspace.lowered.residual_ensures[first - 1] = true;
+    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
+    check(|fixture|::leave_obligation(@mutable product.workspace, first, |fixture|::Clause::Postcondition));
     check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
-    product.workspace.lowered.residual_ensures[first - 1] = false;
+    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
 
     // A matching name cannot replace the checked satisfaction edge.
-    check(second <= product.workspace.lowered.machine_requirement.length);
-    let required: u32 = product.workspace.lowered.machine_requirement[second - 1];
-    check(required != 0);
-    product.workspace.lowered.machine_requirement[second - 1] = 0;
+    check(|fixture|::remove_requirement(@mutable product.workspace, second));
     check(!|frontend|::publish_checked_application("test_helper", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
     check(!publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]).ok);
-    product.workspace.lowered.machine_requirement[second - 1] = required;
+    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
 
     // A missing input page rejects preparation before lowering. The old
     // test must no longer publish, even with its original binding.
-    check(product.workspace.verdict.admitted == true);
+    check(|fixture|::admitted(@product.workspace) == true);
     check(!prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..0]));
-    check(!product.workspace.verdict.admitted);
+    check(!|fixture|::admitted(@product.workspace));
     let stale: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);
     check(!stale.ok && stale.written == 0);
 }
@@ -516,15 +511,8 @@ machine exercise_product(
     // Beta expects bytes from a test that traps without writing. Alpha has no expectation.
     check(|streams|::set(@mutable session.host.roots.streams, 0, |streams|::STDOUT, "42"));
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
-    mutable companion: |publication|::Companions;
-    companion.fingerprint = owner.fingerprint;
-    companion.groups.count = 2;
-    companion.groups.rows[0].selecting_machine = build.workspace.resolved.machine_name_spans[(issuer - 1) as u64];
-    companion.groups.rows[1].selecting_machine = companion.groups.rows[0].selecting_machine;
-    companion.groups.rows[0].request = build.workspace.typed.selections[0].operands;
-    companion.groups.rows[1].request = build.workspace.typed.selections[1].operands;
-    companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable companion.groups.names, "|suite|::Tests::alpha");
-    companion.groups.rows[1].request.subject.name = |symbols|::intern_name(@mutable companion.groups.names, "|suite|::Tests::beta");
+    mutable companion: |publication|::Sites;
+    check(|fixture|::group_sites(@build.workspace, issuer, owner.fingerprint, "|suite|::Tests::alpha", "|suite|::Tests::beta", @mutable companion));
     check(|returned|::retain(@companion, @session.host.roots, 1, 9, 1, @mutable session.groups));
     let trait_name: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, "Tests");
     let parent: u32 = |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);

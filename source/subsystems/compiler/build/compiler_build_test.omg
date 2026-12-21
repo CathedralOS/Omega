@@ -1,7 +1,7 @@
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade_build_inputs}/selection.omg as sources;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 use compiler_build.omg as root_build;
@@ -48,9 +48,8 @@ public machine test_selected_build_prepares_its_prelude()
     files[0].source = |custody|::TextSpan { start: 9, len: 18 };
     let entry: @[u8] = "build.omgmachine build() {}";
     seed(@mutable pool[..], entry, 0);
-    selection.kind = |sources|::SEL_EXPLICIT;
-    selection.flag_len = 1;
-    selection.flags[0] = true;
+    |sources|::explicit(@mutable selection, 1);
+    |sources|::set(@mutable selection, 0, true);
     let stage: |manifest_planner|::SelectedStage = |manifest_planner|::select_stage(
         |manifest_planner|::manifest_entries(@manifest),
         "pkg/build.omg",
@@ -76,7 +75,7 @@ public machine test_selected_build_prepares_its_prelude()
         @mutable selection
     );
     require_true(refused.units.status == |prelude|::PRELUDE_INVALID_SOURCE && refused.units.count == 0);
-    require_true(selection.flag_len == 1 && selection.flags[0]);
+    require_true(|sources|::length(@selection) == 1 && |sources|::active(@selection, 0));
     let missing: |prelude|::PreparedSources = |root_build|::prepare_build_sources(
         @no_imports,
         @stage,
@@ -87,7 +86,7 @@ public machine test_selected_build_prepares_its_prelude()
         @mutable selection
     );
     require_true(missing.units.status != |prelude|::PRELUDE_OK && missing.units.count == 0);
-    require_true(selection.flag_len == 1 && selection.flags[0]);
+    require_true(|sources|::length(@selection) == 1 && |sources|::active(@selection, 0));
     let prepared: |prelude|::PreparedSources = |root_build|::prepare_build_sources(
         @no_imports,
         @stage,
@@ -98,7 +97,7 @@ public machine test_selected_build_prepares_its_prelude()
         @mutable selection
     );
     require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == files.length && prepared.byte_count > entry.length);
-    require_true(prepared.units.count == |prelude|::PRELUDE_UNIT_COUNT && selection.flag_len == prepared.file_count && |prelude|::prelude_selected(
+    require_true(prepared.units.count == |prelude|::PRELUDE_UNIT_COUNT && |sources|::length(@selection) == prepared.file_count && |prelude|::prelude_selected(
         @prepared.units,
         @selection
     ));
