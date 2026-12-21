@@ -13,6 +13,7 @@ use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
+use {application_source_to_native}/entry_candidates.omg;
 
 public domain<T> T::ParsedSlabMemory;
 public domain<T> T::ResolvedSlabMemory;
@@ -21,6 +22,7 @@ public domain<T> T::PreparedSlabMemory;
 public domain<T> T::Stage03SlabMemory;
 public domain<T> T::Stage06SlabMemory;
 public domain<T> T::EmissionSlabMemory;
+public domain<T> T::InstalledPolicySlabMemory;
 
 public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
 public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
@@ -488,6 +490,58 @@ public machine allocate_emission(
                                     EmissionAllocation::Failed
                                 },
                                 false -> EmissionAllocation::Ready { storage: move storage }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- entry_candidates::InstalledProjection slab -----------------------------
+
+public data InstalledPolicyAllocation {
+    case Ready(storage: |run|::Run<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> in |run|::Run::Live<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection>);
+    case Failed;
+}
+
+public machine release_installed_policy(
+    storage: |run|::Run<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> in |run|::Run::Live<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+public machine allocate_installed_policy(
+) -> InstalledPolicyAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let size: u64 = size_of::<|entry_candidates|::InstalledProjection>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition size == 0 || rounded < size || rounded == 0 {
+        true -> InstalledPolicyAllocation::Failed,
+        false -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> InstalledPolicyAllocation::Failed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    transition extent.length == 0 || extent.length < size {
+                        true -> {
+                            |vm|::VirtualMemoryHost::deallocate(move extent);
+                            InstalledPolicyAllocation::Failed
+                        },
+                        false -> {
+                            let storage: |run|::Run<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> in |run|::Run::Live<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> = |run|::Run::initialize_zeroed::<|entry_candidates|::InstalledProjection in InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection>(move extent);
+                            transition storage.count < 1 {
+                                true -> {
+                                    release_installed_policy(move storage);
+                                    InstalledPolicyAllocation::Failed
+                                },
+                                false -> InstalledPolicyAllocation::Ready { storage: move storage }
                             }
                         }
                     }
