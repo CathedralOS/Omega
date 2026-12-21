@@ -167,13 +167,13 @@ public machine select_entry(
     let count: u64 = program.machine_count as u64;
     transition count > 0 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
         false -> 0u64,
-        true -> select(resolved, program, entry_name, 0, count, 0)
+        true -> select(program, |resolved_table|::lookup_name_id(@resolved.names, entry_name), entry_name.length == 0, 0, count, 0)
     }
 
     machine select(
-        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         program: @|lowered_ir|::LoweredProgram,
-        name: @[u8],
+        name: u32,
+        unbound: bool,
         slot: u64,
         count: u64,
         selected: u64
@@ -181,14 +181,14 @@ public machine select_entry(
         requires slot <= count && count <= program.machines.length
         terminates by count - slot {
         transition {
-            slot == count && selected == 0 && name.length == 0 -> count,
+            slot == count && selected == 0 && unbound -> count,
             slot == count -> selected,
             _ -> {
                 let row: |lowered_ir|::LoweredMachine = program.machines[slot];
                 transition {
-                    !matches_entry(name, resolved, row.sym_id) -> select(resolved, program, name, slot + 1, count, selected),
-                    name.length > 0 && (selected != 0 || row.param_count != 0 || row.return_type != |typed_table|::TYPE_UNIT) -> 0u64,
-                    _ -> select(resolved, program, name, slot + 1, count, slot + 1)
+                    !matches_entry(program, row.sym_id, name, unbound) -> select(program, name, unbound, slot + 1, count, selected),
+                    !unbound && (selected != 0 || row.param_count != 0 || row.return_type != |typed_table|::TYPE_UNIT) -> 0u64,
+                    _ -> select(program, name, unbound, slot + 1, count, slot + 1)
                 }
             }
         }
@@ -314,25 +314,16 @@ public machine select_application_entry(
 }
 
 machine matches_entry(
-    entry_name: @[u8],
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    symbol_id: u32
+    program: @|lowered_ir|::LoweredProgram,
+    symbol: u32,
+    requested: u32,
+    unbound: bool
 ) -> bool {
-    transition symbol_id == 0u32 {
-        true -> false,
-        false -> {
-            let symbol_slot: u64 = (symbol_id - 1u32) as u64;
-            transition symbol_slot < |resolved_table|::MAX_SYMBOLS {
-                true ->
-                    match entry_name.length == 0 {
-                        true -> |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], "main"),
-                        false ->
-                            resolved.symbol_parent[symbol_slot] == |resolved_table|::ROOT_SYMBOL && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE
-                                && |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], entry_name)
-                    },
-                false -> false
-            }
-        }
+    let key: u64 = symbol as u64;
+    transition {
+        key == 0 || key > program.types.declarations.length -> false,
+        unbound -> program.types.declarations[key - 1].default_entry,
+        _ -> requested != 0 && program.types.declarations[key - 1].entry_name == requested
     }
 }
 

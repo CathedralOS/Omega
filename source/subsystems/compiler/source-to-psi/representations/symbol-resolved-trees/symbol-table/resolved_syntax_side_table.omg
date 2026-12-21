@@ -2900,3 +2900,11 @@ public machine intern_build_names(
     names.member_write_log = intern_name(pool, "write_log");
     names.member_x86_deployment_features = intern_name(pool, "x86_deployment_features");
 }
+
+// The default application name belongs to resolution. The name need not
+// exist in a library or a module compiled only for inspection.
+public machine default_entry_name(
+    names: @NamePool
+) -> u32 {
+    lookup_name_id(names, "main")
+}

@@ -1,6 +1,8 @@
 # Publishing checked programs
 
 [Canonical publication](publish_canonical_psiart.omg) maps the admitted lowered program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg) to Psi machine bodies and proof evidence.
+[Entry selection](publish_canonical_psiart.omg) resolves a requested spelling once and matches the resulting name ID against lowered root machines. [Build requests](production/build_requests.omg) use the member role assigned during lowering. The canonical artifact path still uses resolved and typed data for provider and storage decisions.
+
 
 ## Publication path
 

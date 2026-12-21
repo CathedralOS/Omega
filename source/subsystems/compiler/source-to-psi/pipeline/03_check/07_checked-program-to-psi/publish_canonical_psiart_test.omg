@@ -1,3 +1,4 @@
+use {lowered_program_names}/lowered_types.omg as lowered;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_wire_block_wire}/block_wire.omg;
@@ -51,6 +52,9 @@ public data CanonicalPsiartTestBufs {
 }
 
 public trait PublishCanonicalPsiartTests {
+    machine callable_ids()
+        crashes? Trap;
+
     machine capacities()
         crashes? Trap;
 
@@ -144,6 +148,12 @@ machine build_constant_add_program(
     |typed_table|::init_typed_side_table(typed);
 
     |lowered_ir|::init_lowered_program(program);
+    match main_sym > 0 && (main_sym as u64) <= program.types.declarations.length {
+        true -> {
+            program.types.declarations[(main_sym - 1) as u64] = |lowered|::Declaration { entry_name: main_name, default_entry: true, .. };
+        },
+        false -> {}
+    };
     let entry_block: u32 = |lowered_ir|::append_block(program);
     let left_const: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 19u64);
     let right_const: u32 = |lowered_ir|::append_inst(program, entry_block, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 23u64);
@@ -1032,6 +1042,7 @@ public machine test_publish_selected_build_receiver_before_main()
     let selected: u32 = insert(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build");
     let builder: u32 = insert(@mutable resolved, |resolved_table|::KIND_PARAMETER, selected, "builder");
     let application: u32 = insert(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "main");
+    fixture_entry(@mutable program, application, |resolved_table|::lookup_name_id(@resolved.names, "main"), true);
     require_ok(plan > 0 && (plan as u64) <= program.records.length && (plan as u64) <= typed.sym_types.length);
     require_ok(marker > 0 && (marker as u64) <= typed.sym_types.length && selected > 0 && (selected as u64) <= typed.sym_types.length);
     require_ok(builder > 0 && (builder as u64) <= typed.sym_types.length && application > 0 && (application as u64) <= typed.sym_types.length);
@@ -5105,7 +5116,7 @@ public machine test_path_bindings_pair_only_their_own_activations()
 }
 
 public machine test_dependency_requests_require_the_installed_signature()
-    satisfies PublishCanonicalPsiartTests::run
+    satisfies PublishCanonicalPsiartTests::callable_ids
     crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -5134,11 +5145,11 @@ public machine test_dependency_requests_require_the_installed_signature()
     let bundled: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_bundled_dependency", first, result);
     let path: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_path_dependency", first, result);
     let git: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_git_dependency", first, result);
-    require_ok(action(@resolved, @typed, bundled) in |requests|::Request::Unsupported);
+    require_ok(action(@resolved, @typed, bundled, |lowered|::RequestMember::RegisterBundledDependency) in |requests|::Request::Unsupported);
     resolved.request_protocol = owner;
-    require_ok(action(@resolved, @typed, bundled) in |requests|::Request::RegisterBundled);
-    require_ok(action(@resolved, @typed, path) in |requests|::Request::RegisterPath);
-    require_ok(action(@resolved, @typed, git) in |requests|::Request::Unsupported);
+    require_ok(action(@resolved, @typed, bundled, |lowered|::RequestMember::RegisterBundledDependency) in |requests|::Request::RegisterBundled);
+    require_ok(action(@resolved, @typed, path, |lowered|::RequestMember::RegisterPathDependency) in |requests|::Request::RegisterPath);
+    require_ok(action(@resolved, @typed, git, |lowered|::RequestMember::RegisterGitDependency) in |requests|::Request::Unsupported);
 
     let git_first: u32 = typed.pool.args_count;
     require_ok(|typed_table|::append_type_arg(@mutable typed.pool, builder));
@@ -5151,7 +5162,7 @@ public machine test_dependency_requests_require_the_installed_signature()
     require_ok(|typed_table|::append_type_arg(@mutable typed.pool, options));
     require_ok(|typed_table|::append_type_arg(@mutable typed.pool, view));
     let selected: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_git_dependency", git_first, result);
-    require_ok(action(@resolved, @typed, selected) in |requests|::Request::RegisterGit);
+    require_ok(action(@resolved, @typed, selected, |lowered|::RequestMember::RegisterGitDependency) in |requests|::Request::RegisterGit);
 
     let service: u32 = record(@mutable resolved, @mutable typed, "BoundaryServiceReference");
     let reach_first: u32 = typed.pool.args_count;
@@ -5161,13 +5172,13 @@ public machine test_dependency_requests_require_the_installed_signature()
     let extend: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "extend_reach", reach_first, options);
     let wrong_result: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "extend_reach", reach_first, result);
     let wrong_name: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "add_binding", reach_first, options);
-    require_ok(action(@resolved, @typed, extend) in |requests|::Request::ExtendReach);
-    require_ok(action(@resolved, @typed, wrong_result) in |requests|::Request::Unsupported);
-    require_ok(action(@resolved, @typed, wrong_name) in |requests|::Request::Unsupported);
+    require_ok(action(@resolved, @typed, extend, |lowered|::RequestMember::ExtendReach) in |requests|::Request::ExtendReach);
+    require_ok(action(@resolved, @typed, wrong_result, |lowered|::RequestMember::ExtendReach) in |requests|::Request::Unsupported);
+    require_ok(action(@resolved, @typed, wrong_name, |lowered|::RequestMember::Other) in |requests|::Request::Unsupported);
     let service_symbol: u32 = |typed_table|::type_data_a(@typed.pool, service);
     require_ok(service_symbol > 0 && service_symbol as u64 <= resolved.build_prelude_data.length);
     resolved.build_prelude_data[(service_symbol - 1) as u64] = false;
-    require_ok(action(@resolved, @typed, extend) in |requests|::Request::Unsupported);
+    require_ok(action(@resolved, @typed, extend, |lowered|::RequestMember::ExtendReach) in |requests|::Request::Unsupported);
 
     // Two invocations of the same boundary retain distinct machine sites.
     bufs.workspace.boundaries.requests = zero_value::<|requests|::Companions>();
@@ -5175,7 +5186,7 @@ public machine test_dependency_requests_require_the_installed_signature()
         machine_id: 2,
         operation_id: 3,
         boundary_id: 1,
-        request: action(@resolved, @typed, bundled)
+        request: action(@resolved, @typed, bundled, |lowered|::RequestMember::RegisterBundledDependency)
     };
     |requests|::retain(@mutable bufs.workspace.boundaries.requests, call);
     mutable next: |requests|::Call = call;
@@ -5189,7 +5200,7 @@ public machine test_dependency_requests_require_the_installed_signature()
     let symbol: u32 = |typed_table|::type_data_a(@typed.pool, options);
     require_ok(symbol > 0 && symbol as u64 <= resolved.build_prelude_data.length);
     resolved.build_prelude_data[(symbol - 1) as u64] = false;
-    require_ok(action(@resolved, @typed, bundled) in |requests|::Request::Unsupported);
+    require_ok(action(@resolved, @typed, bundled, |lowered|::RequestMember::RegisterBundledDependency) in |requests|::Request::Unsupported);
     resolved.build_prelude_data[(symbol - 1) as u64] = true;
     let slot: u64 = (first as u64) + 5;
     let loan: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, filesystem, |typed_table|::REF_ACCESS_MUTABLE, 0);
@@ -5201,19 +5212,20 @@ public machine test_dependency_requests_require_the_installed_signature()
             crash Trap;
         }
     };
-    next.request = action(@resolved, @typed, path);
+    next.request = action(@resolved, @typed, path, |lowered|::RequestMember::RegisterPathDependency);
     |requests|::retain(@mutable bufs.workspace.boundaries.requests, next);
     require_ok(bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.requests.count == 2);
 
     machine action(
         symbols: @|resolved_table|::ResolvedSyntaxSideTable,
         types: @|typed_table|::TypedSyntaxSideTable,
-        application: u32
+        application: u32,
+        role: |lowered|::RequestMember
     ) -> |requests|::Request
         crashes? Trap {
         require_ok(application != 0 && (application as u64) <= types.boundary_applications.length);
         let member: u32 = types.boundary_applications[(application - 1) as u64].symbol;
-        |requests|::classify(symbols, types, member, |typed_table|::applied_boundary_signature(types, application))
+        |requests|::classify(symbols, types, role, member, |typed_table|::applied_boundary_signature(types, application))
     }
 }
 
@@ -9378,6 +9390,7 @@ public machine test_suspending_application_allows_bound_nonwaiting_internal_prov
     |lowered_ir|::init_lowered_program(@mutable program);
 
     let entry_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "entry_start");
+    fixture_entry(@mutable program, entry_sym, |resolved_table|::lookup_name_id(@resolved.names, "entry_start"), false);
     let trait_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "Scheduler");
     let park_req: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_STATE, trait_sym, "park");
     let conf_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, |resolved_table|::ROOT_SYMBOL, "InlineScheduler");
@@ -11680,4 +11693,43 @@ public machine test_publication_workspace_covers_canonical_tables()
     require_ok(bufs.workspace.input.name_pool.length >= |canonical_publish|::CANONICAL_MAX_NAMES);
     require_ok(bufs.workspace.input.structural_types.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES);
     require_ok(bufs.workspace.input.structural_fields.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_FIELDS);
+}
+
+machine fixture_entry(
+    program: @mutable |lowered_ir|::LoweredProgram,
+    symbol: u32,
+    name: u32,
+    preferred: bool
+)
+    crashes? Trap {
+    transition symbol > 0 && (symbol as u64) <= program.types.declarations.length {
+        true -> {
+            program.types.declarations[(symbol - 1) as u64] = |lowered|::Declaration { entry_name: name, default_entry: preferred, .. };
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_entry_identity_is_frozen_before_publication()
+    satisfies PublishCanonicalPsiartTests::callable_ids
+    crashes? Trap {
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |lowered_ir|::init_lowered_program(@mutable program);
+    let name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "start");
+    let other: u32 = |resolved_table|::intern_name(@mutable resolved.names, "other");
+    require_ok(name != 0 && other != 0 && name != other);
+    program.machines[0] = |lowered_ir|::LoweredMachine { sym_id: 1, return_type: |typed_table|::TYPE_UNIT, .. };
+    program.machines[1] = |lowered_ir|::LoweredMachine { sym_id: 2, return_type: |typed_table|::TYPE_UNIT, .. };
+    program.machine_count = 2;
+    fixture_entry(@mutable program, 1, name, true);
+    fixture_entry(@mutable program, 2, other, false);
+    require_ok(|canonical_stage07|::select_entry(@resolved, @program, "start") == 1);
+    require_ok(|canonical_stage07|::select_entry(@resolved, @program, "") == 1);
+    require_ok(|canonical_stage07|::select_entry(@resolved, @program, "missing") == 0);
+    fixture_entry(@mutable program, 2, name, false);
+    require_ok(|canonical_stage07|::select_entry(@resolved, @program, "start") == 0);
 }
