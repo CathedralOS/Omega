@@ -493,21 +493,20 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
             e.out.push(Instruction::Return);
         }
         AlphaRuntimeHelper::CopyWords => {
-            // IN: TEMP1 = dst, TEMP2 = src, TEMP3 = full_words.
-            // Advances TEMP1 and TEMP2; preserves TEMP5..TEMP7, AUXILIARY, R128..R255.
+            // TEMP1 = dst, TEMP2 = src, TEMP3 = nonzero whole-word byte span.
+            // A successful first store bounds dst to Alpha memory, so the
+            // exclusive end (dst + a u32 span) fits the signed comparison.
+            // Both cursors reach the first tail byte. Preserve TEMP5..TEMP7,
+            // AUXILIARY and R128..R255.
             let loop_label = e.label();
-            let done = e.label();
             e.out.extend([
-                Instruction::Imm(TEMP4, 1),
+                Instruction::Add(TEMP3, TEMP1),
                 Instruction::Label(loop_label),
-                Instruction::JumpZero(TEMP3, done),
                 Instruction::Load(RIGHT_SCRATCH, TEMP2),
                 Instruction::Store(TEMP1, RIGHT_SCRATCH),
                 Instruction::Add(TEMP1, STRIDE),
                 Instruction::Add(TEMP2, STRIDE),
-                Instruction::Sub(TEMP3, TEMP4),
-                Instruction::Jump(loop_label),
-                Instruction::Label(done),
+                Instruction::JumpLess(TEMP1, TEMP3, loop_label),
                 Instruction::Return,
             ]);
         }

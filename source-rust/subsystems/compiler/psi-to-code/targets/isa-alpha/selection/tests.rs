@@ -1594,8 +1594,8 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
             .is_err()
     );
 
-    // Zeroing: both unrolled (<= 8 words: 24 bytes) and looped (> 8 words: 80 bytes).
-    for byte_size in [24u32, 80u32] {
+    // Cross the eight-word threshold, including a partial final word.
+    for byte_size in [24u32, 64, 65, 80] {
         let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
         let mut sel_zero = selector();
         sel_zero.locals = vec![(p(1), 0)];
@@ -2332,27 +2332,37 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         (-777i64) as u64
     );
 
-    // Looped copy (> 4 words + 5 trailing bytes = 45 bytes) verifies both word loop and tail bytes.
-    let mut sel_big = selector();
-    sel_big.locals = vec![(p(1), 0), (p(2), 6)];
-    sel_big.local_address(p(1)).unwrap();
-    sel_big.code.extend([
-        Instruction::Imm(RIGHT_SCRATCH, 44),
-        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-        Instruction::Imm(AUXILIARY, 0xab),
-        Instruction::StoreByte(SCRATCH, AUXILIARY),
-    ]);
-    sel_big.copy_local_bytes(p(2), 0, p(1), 0, 45).unwrap();
-    sel_big.local_address(p(2)).unwrap();
-    sel_big.code.extend([
-        Instruction::Imm(RIGHT_SCRATCH, 44),
-        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-        Instruction::LoadByte(Value(v(1)), SCRATCH),
-    ]);
-    assert_eq!(
-        eval_selected_with_locals(&sel_big.code, &[], v(1), 12).unwrap(),
-        0xab
-    );
+    // Exercise both sides of the unroll threshold and a partial final
+    // word. The last copied byte and the following sentinel must survive.
+    for size in [16u32, 24, 40, 45, 47] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 6)];
+        for (place, offset, byte) in [(p(1), size - 1, 0xab), (p(2), size, 0xcd)] {
+            sel.local_address(place).unwrap();
+            sel.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Imm(AUXILIARY, byte),
+                Instruction::StoreByte(SCRATCH, AUXILIARY),
+            ]);
+        }
+        sel.copy_local_bytes(p(2), 0, p(1), 0, size).unwrap();
+        sel.local_address(p(2)).unwrap();
+        sel.code.extend([
+            Instruction::Imm(RIGHT_SCRATCH, u64::from(size - 1)),
+            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            Instruction::LoadByte(Value(v(1)), SCRATCH),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            Instruction::LoadByte(RIGHT_SCRATCH, SCRATCH),
+            Instruction::Add(Value(v(1)), RIGHT_SCRATCH),
+        ]);
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &[], v(1), 12).unwrap(),
+            0xab + 0xcd,
+            "copy of {size} bytes"
+        );
+    }
 
     // Fail-closed controls: non-zero whole-local store offset, field store geometry mismatch, invalid ZeroSentinel tag.
     assert!(
