@@ -236,16 +236,28 @@ public machine trim_trailing_trivia(
     }
 }
 
+// Input::compact_kinds. The bounded raw sequence includes trivia, so
+// consecutive punctuation entries always touch in the source.
+public machine compact_kinds(
+    stream: @|cm|::CompactTokenStream,
+    cursor: ParserCursor
+) -> @[u8] {
+    let limit: u64 = token_limit(stream, cursor.end);
+    match cursor.pos < limit {
+        true -> @stream.kinds[cursor.pos..limit],
+        false -> @stream.kinds[..0]
+    }
+}
+
 // Return the raw token offset from the cursor, including intervening trivia.
 public machine find_top_level_punctuation(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor,
     delimiter_code: u8
 ) -> OptionalTokenOffset {
-    let limit: u64 = token_limit(stream, cursor.end);
-    match cursor.pos < limit && |cm|::compact_is_punctuation(delimiter_code) {
+    let kinds: @[u8] = compact_kinds(stream, cursor);
+    match kinds.length > 0 && |cm|::compact_is_punctuation(delimiter_code) {
         true -> {
-            let kinds: @[u8] = @stream.kinds[cursor.pos..limit];
             let offset: u64 = |delimiters|::scan_top_level(kinds, delimiter_code, |delimiters|::ScanScope::Input);
             match offset < kinds.length {
                 true -> OptionalTokenOffset { found: true, offset: offset },
@@ -326,10 +338,10 @@ public machine leading_paren_group_has_top_level_comma(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> bool {
-    let limit: u64 = token_limit(stream, cursor.end);
-    match cursor.pos < limit && stream.kinds[cursor.pos] == PUNCT_LEFT_PAREN {
+    let kinds: @[u8] = compact_kinds(stream, cursor);
+    match kinds.length > 0 && kinds[0] == PUNCT_LEFT_PAREN {
         true -> {
-            let body: @[u8] = @stream.kinds[cursor.pos + 1u64..limit];
+            let body: @[u8] = @kinds[1..];
             |delimiters|::scan_top_level(body, PUNCT_COMMA, |delimiters|::ScanScope::LeadingGroup) < body.length
         },
         false -> false

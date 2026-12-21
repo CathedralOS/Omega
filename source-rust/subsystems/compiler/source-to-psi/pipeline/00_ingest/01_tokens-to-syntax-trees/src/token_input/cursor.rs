@@ -193,10 +193,17 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
-    /// Borrow exactly the first `count` raw tokens, without trailing trivia.
-    pub(crate) fn raw_prefix_text(self, count: usize) -> &'tokens str {
+    /// Raw prefixes count trivia and end at the next token's start.
+    pub(crate) fn raw_prefix_span(self, count: usize) -> SourceSpan {
         assert!(count <= self.len());
-        let span = self.raw_span_before(self.start + count as u32);
+        SourceSpan::new(
+            self.source_id,
+            self.raw_span_before(self.start + count as u32),
+        )
+    }
+
+    pub(crate) fn raw_prefix_text(self, count: usize) -> &'tokens str {
+        let span = self.raw_prefix_span(count).span;
         &self.stream.source_text()[span.start..span.end]
     }
 
@@ -711,37 +718,6 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn at_numeric(&self) -> bool {
         self.start < self.end && self.stream.compact_kind(self.start as usize).is_numeric()
-    }
-
-    /// A right shift is two `>` with no byte between them; `> >` is not one
-    /// (wiki/spec/language/expressions.md). Returns the span of the pair and
-    /// the cursor after it.
-    pub(crate) fn take_right_shift(self) -> Option<(SourceSpan, Self)> {
-        if self.start + 1 >= self.end {
-            return None;
-        }
-        const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
-        let first_index = self.start as usize;
-        let second_index = first_index + 1;
-        let kinds = self.stream.kinds_raw();
-        let starts = self.stream.starts();
-        // The lexer emits separate `>` tokens so nested generics (`Vec<Vec<u8>>`)
-        // do not collide with `>>`; zero bytes between the two tokens confirms a shift.
-        if kinds[first_index] == GREATER
-            && kinds[second_index] == GREATER
-            && starts[first_index + 1] == starts[second_index]
-        {
-            let span = Span::new(
-                starts[first_index] as usize,
-                starts[second_index + 1] as usize,
-            );
-            Some((
-                SourceSpan::new(self.source_id, span),
-                self.advanced_range(self.start + 2, self.end),
-            ))
-        } else {
-            None
-        }
     }
 
     pub(crate) fn at_expression_arguments(&self) -> bool {

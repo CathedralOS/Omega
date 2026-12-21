@@ -10,7 +10,7 @@ use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableUnaryExpression,
     UnaryOperator,
 };
-use tokens::PunctuationKind;
+use tokens::{CompactTokenKind, PunctuationKind};
 
 use language_core::ReferenceAccess;
 
@@ -175,34 +175,35 @@ pub(crate) const fn lookup_arithmetic_operator(
     })
 }
 
-/// Right shift has no token, so that a nested static argument list can
-/// close one `>` at a time. Its policy suffix is the `%`, `|` or `!`
-/// written immediately after the second `>`, with no space, so `a >>! b`
-/// traps while `a >> !b` shifts by a negation.
-pub(crate) fn take_right_shift_policy<'tokens, 'source>(
-    shift: source_text::SourceSpan,
+/// Raw kinds include whitespace and comments, so only adjacent tokens
+/// form a shift or attach a policy. The operator span covers just the two
+/// angles. Advance past the whole spelling before skipping trailing trivia.
+pub(crate) fn take_right_shift<'tokens, 'source>(
     input: Input<'tokens, 'source>,
-) -> Result<(ArithmeticDomain, Input<'tokens, 'source>), crate::ParseError> {
-    let Some(token) = input.first_token() else {
-        return Ok((ArithmeticDomain::Exact, input));
+) -> Option<(
+    source_text::SourceSpan,
+    ArithmeticDomain,
+    Input<'tokens, 'source>,
+)> {
+    const GREATER: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Greater);
+    const PERCENT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Percent);
+    const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
+    const EXCLAMATION: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Exclamation);
+
+    let [GREATER, GREATER, tail @ ..] = input.compact_kinds() else {
+        return None;
     };
-    let (punctuation, label, policy) = match token.punctuation() {
-        Some(PunctuationKind::Percent) => {
-            (PunctuationKind::Percent, "%", ArithmeticDomain::Wrapping)
-        }
-        Some(PunctuationKind::Pipe) => (PunctuationKind::Pipe, "|", ArithmeticDomain::Saturating),
-        Some(PunctuationKind::Exclamation) => (
-            PunctuationKind::Exclamation,
-            "!",
-            ArithmeticDomain::Trapping,
-        ),
-        _ => return Ok((ArithmeticDomain::Exact, input)),
+    let (policy, token_count) = match tail {
+        [PERCENT, ..] => (ArithmeticDomain::Wrapping, 3),
+        [PIPE, ..] => (ArithmeticDomain::Saturating, 3),
+        [EXCLAMATION, ..] => (ArithmeticDomain::Trapping, 3),
+        _ => (ArithmeticDomain::Exact, 2),
     };
-    let suffix = input.source_span(token);
-    if suffix.source_id == shift.source_id && suffix.span.start == shift.span.end {
-        return Ok((policy, input.take_punctuation(punctuation, label)?));
-    }
-    Ok((ArithmeticDomain::Exact, input))
+    Some((
+        input.raw_prefix_span(2),
+        policy,
+        input.after_raw_prefix(token_count),
+    ))
 }
 
 pub(crate) fn insert_binary_expression(
