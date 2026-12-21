@@ -145,9 +145,18 @@ A literal-pattern comparison introduces no predicate fact. [Match bounds](../../
 
 Inside a transition block, `env.depth > 0` can justify
 `env.depth = env.depth - 1`. The guard applies while the assignment evaluates
-its operands. A write ends a guard over mutable storage, and an effectful
-operand ends it before the operand runs. Guards over immutable scalar inputs
-survive later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
+its operands. A guard on a mutable local `u64` count can survive a call that
+writes elsewhere. Assignment to the count or a call that may write through a
+loan of it invalidates the guard. Guards over immutable scalar inputs survive
+later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
+
+At a call, `files <= index` and `index < entries.length` leave room to
+increment `files`. A strict `count < offsets.length` also proves
+`count + 1u64 <= offsets.length`. Equality alone supplies no such room.
+For recursion ranked by `high - low`, keeping `low` and passing a checked
+immutable `middle` as the new upper endpoint proves progress when
+`low <= middle && middle < high`.
+[Count and rank cases](../../../tests/fixtures/bootstrap/transitive_orders/standard/cases.tsv)
 
 In a guard such as `end > start && marker(tag)`, the true arm can use
 `end - start` when both offsets are immutable. The marker runs normally.

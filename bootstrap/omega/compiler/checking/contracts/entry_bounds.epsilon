@@ -9350,6 +9350,21 @@ machine OmegaScalarCompiler::prove_call_word_ceiling(
         transition (self.place_offsets[argument] == 0) && (self.place_fields[argument] < 0) &&
             (self.place_indirect[argument] == 0) && (root >= 65536) && (root < 81920) {
             true -> check_decl(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> formal_headroom(root, max_lo ^ -1)
+        }
+    }
+    // A ceiling of UINT64_MAX - amount requires the same headroom as
+    // checked addition. In particular, base <= cursor < length leaves
+    // room for one increment even when length itself has no smaller cap.
+    machine formal_headroom(root: i32, amount: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (max_hi == -1) && (amount > 0) &&
+            (root >= first) && (root - first < self.state_parameter_count(state_index)) &&
+            (self.place_types[argument] == 64) && (self.place_offsets[argument] == 0) &&
+            (self.place_fields[argument] < 0) && (self.place_indirect[argument] == 0) &&
+            (self.index_plans[argument].schema == 0) &&
+            (self.immutable_integer_cell(state_index, root, 64) == 1) {
+            true -> self.guard_implies(OmegaGuardGoal::U64BelowMax(state_index, before, argument, amount), guard, truth)
             _ -> 0
         }
     }
@@ -12864,8 +12879,22 @@ machine OmegaScalarCompiler::prove_call_slice_slack_order(
     machine check_req(rslot: i32, r_strict: i32, pslot: i32, k_req: i32) {
         let p_arg: i32 = self.equation_argument(pslot, first_argument, count, target);
         transition (p_arg >= 0) && (k_req >= 0) && (k_req <= 65535) {
-            true -> scan_bounds(rslot, p_arg, k_req + r_strict, 0)
+            true -> unit_slack(rslot, p_arg, k_req + r_strict)
             _ -> 0
+        }
+    }
+    // A strict order already supplies one unit of slack. The descriptor
+    // length is a u64, so adding that unit cannot overflow at this width.
+    machine unit_slack(rslot: i32, p_arg: i32, req_total: i32) {
+        transition (req_total == 1) && (width == 64) &&
+            (self.immutable_integer_place(state_index, p_arg) == 1) &&
+            (self.place_types[p_arg] == 64) && (self.place_indirect[p_arg] == 0) &&
+            (self.place_fields[p_arg] < 0) && (self.place_offsets[p_arg] == 0) &&
+            (self.index_plans[p_arg].schema == 0) &&
+            (self.parameter_order(source, state_index, before, self.place_roots[p_arg], 0,
+                rslot, 8, guard, truth, 1) == 1) {
+            true -> 1
+            _ -> scan_bounds(rslot, p_arg, req_total, 0)
         }
     }
     machine scan_bounds(rslot: i32, p_arg: i32, req_total: i32, idx: i32) {

@@ -377,9 +377,8 @@ machine OmegaScalarCompiler::expire_volatile_facts(@mutable self, state: i32) {
     }
 }
 
-// A pure predicate over scalars and @mutable Record fields remains valid at
-// statement `before` when every non-statically-immutable field read belongs to
-// a @mutable Record parameter whose exact field bytes are preserved since entry.
+// Retain a pure predicate for one more statement only when every read is
+// stable or the statement preserves the exact storage it observed.
 machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, before: i32, expression: i32, depth: i32) -> i32 {
     transition (expression < 0) || (depth <= 0) {
         true -> 0
@@ -448,8 +447,18 @@ machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, b
     }
     machine mut_record_field() {
         transition self.value_kinds[expression] {
-            OmegaCheckedValueKind::Place -> field_check(self.place_roots[expression], self.place_offsets[expression])
+            OmegaCheckedValueKind::Place -> place_check(self.place_roots[expression], self.place_offsets[expression])
             _ -> 0
+        }
+    }
+    machine place_check(root: i32, offset: i32) {
+        transition (root >= 65536) && (root < 81920) && (offset == 0) &&
+            (self.place_fields[expression] < 0) && (self.place_indirect[expression] == 0) &&
+            (self.index_plans[expression].schema == 0) && (self.place_extent[expression] == 8) &&
+            (self.place_types[expression] == 64) && (self.cell_types[root] == 64) &&
+            (self.parser.local_data_statements[root - 65536].is_mutable == 1) {
+            true -> self.statement_preserves_place(state, before, root, 0, 8)
+            _ -> field_check(root, offset)
         }
     }
     machine field_check(root: i32, offset: i32) {

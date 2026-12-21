@@ -1,0 +1,39 @@
+public machine consume(data: @[u8], count: u64, index: u64) -> u8
+    requires count <= data.length && index <= count {
+    42u8
+}
+
+machine set_count(count: @mutable u64, value: u64) -> u8 {
+    $count = value;
+    0u8
+}
+
+machine forward(first: @mutable [u8], second: @mutable [u8], value: u64) -> u8 {
+    mutable used: u64 = 0u64;
+    mutable other: u64 = 0u64;
+    let status: u8 = set_count(@mutable used, value);
+    transition status != 0u8 {
+        true -> 0u8,
+        _ -> {
+            transition other > first.length || used > second.length {
+                true -> 0u8,
+                _ -> {
+                    let result_code: u8 = set_count(@mutable used, value);
+                    transition result_code != 0u8 {
+                        true -> 0u8,
+                        _ -> {
+                            let answer: u8 = consume(@second[..], used, 0u64);
+                            answer
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable data: [u8; 2] = [1u8, 2u8];
+    mutable buffer: [u8; 1] = [0u8];
+    forward(@mutable data[..], @mutable buffer[..], 1u64)
+}

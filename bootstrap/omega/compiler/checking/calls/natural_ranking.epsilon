@@ -6116,6 +6116,27 @@ machine OmegaScalarCompiler::base_rank_change(
     machine difference_param_guard(value: i32, current: i32, caller_limit: i32, raw_limit: i32) {
         transition self.guard_diff_rank(caller, target, before, first, guard, truth, 4, raw_limit, caller_limit, current) {
             1 -> OmegaRankChange::Strict
+            _ -> guarded_limit(value, current, caller_limit, raw_limit)
+        }
+    }
+    // Keep the guarded local's identity before unfolding its initializer.
+    // With the same lower endpoint, lo <= next_hi < hi strictly decreases
+    // hi - lo. Both entry endpoints must still denote their original values.
+    machine guarded_limit(value: i32, current: i32, caller_limit: i32, raw_limit: i32) {
+        transition (self.entry_rank_operand(actual, current) == 1) &&
+            (self.index_plans[actual].schema == 0) && (self.place_indirect[actual] == 0) &&
+            (omega_unsigned_width(self.parameter_types[current]) > 0) &&
+            (self.parameter_types[current] == self.parameter_types[caller_limit]) &&
+            (self.preserve_entry_place(caller, before, current, 0) == 1) &&
+            (self.immutable_integer_place(caller, raw_limit) == 1) &&
+            (self.place_indirect[raw_limit] == 0) && (self.place_fields[raw_limit] < 0) &&
+            (self.place_offsets[raw_limit] == 0) && (self.index_plans[raw_limit].schema == 0) &&
+            (self.place_types[raw_limit] == self.parameter_types[caller_limit]) &&
+            (self.parameter_order(source, caller, before, current, 0, self.place_roots[raw_limit], 0,
+                guard, truth, 0) == 1) &&
+            (self.parameter_order(source, caller, before, self.place_roots[raw_limit], 0, caller_limit, 0,
+                guard, truth, 1) == 1) {
+            true -> OmegaRankChange::Strict
             _ -> difference_param_limit(value, current, caller_limit, self.immutable_value_source(raw_limit))
         }
     }
