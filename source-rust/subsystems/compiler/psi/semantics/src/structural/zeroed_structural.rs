@@ -311,7 +311,12 @@ fn zeroed_declaration_graph<'types>(
             return false;
         }
         let (fields, cases) = match &declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(_) => (&[][..], None),
+            StructuralTypeShape::PrimitiveScalar(_) => {
+                if !crate::scalar_declaration_accepts_zero(declaration) {
+                    return false;
+                }
+                (&[][..], None)
+            }
             StructuralTypeShape::AtomicCell(cell) => {
                 if !cell.is_supported() || !crate::scalar_field_accepts_zero(&(*cell).into()) {
                     return false;
@@ -757,6 +762,9 @@ fn walk_zeroed_leaves<'types>(
                 leaves.selection(&path, declaration.id, selected.id, tag_type);
                 for field in &selected.fields {
                     if let Some(member) = field.field_type.as_structural() {
+                        if modulo_references && is_reference(declarations, member) {
+                            continue;
+                        }
                         let mut member_path = path.clone();
                         member_path.push(StructuralPathSegment::Case(selected.id));
                         member_path.push(StructuralPathSegment::Field(field.identity));
@@ -1071,4 +1079,136 @@ pub fn zeroed_projected_byte_qualifications_hold<'a>(
                 std::iter::once((row.path.as_slice(), row.domain)),
             )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        CallableContractId, IntegerType, StructuralFieldId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, StructuralAccess, StructuralCaseDeclaration,
+        StructuralMultiplicity, StructuralRecordStorage,
+    };
+
+    fn ty(raw: u64) -> StructuralTypeId {
+        StructuralTypeId::new(raw).unwrap()
+    }
+
+    fn decl(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: ty(raw),
+            identity: TerminalIdentityIndex(raw as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn zeroed_structural_rejects_callable_primitive_scalars_and_arrays() {
+        let callable = ScalarType::Callable(CallableContractId::new(1).unwrap());
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let types = [
+            decl(1, StructuralTypeShape::PrimitiveScalar(callable)),
+            decl(2, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+            decl(
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: ty(1),
+                    length: ArrayExtent::Literal(2),
+                },
+            ),
+            decl(
+                4,
+                StructuralTypeShape::FixedArray {
+                    element: ty(1),
+                    length: ArrayExtent::Literal(0),
+                },
+            ),
+            decl(
+                5,
+                StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralFieldId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(1),
+                        field_type: StructuralFieldType::Structural(ty(1)),
+                        storage: None,
+                        inline_carrier: None,
+                        relevance: BindingRelevance::Relevant,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+
+        assert!(!crate::scalar_declaration_accepts_zero(&types[0]));
+        assert!(crate::scalar_declaration_accepts_zero(&types[1]));
+        assert!(!zeroed_structural_shape(types.iter(), ty(1)));
+        assert!(zeroed_structural_shape(types.iter(), ty(2)));
+        assert!(!zeroed_structural_shape(types.iter(), ty(3)));
+        assert!(zeroed_structural_leaves(types.iter(), ty(3)).is_none());
+        assert!(zeroed_structural_shape(types.iter(), ty(4)));
+        assert!(!zeroed_structural_shape(types.iter(), ty(5)));
+    }
+
+    #[test]
+    fn zeroed_structural_leaves_modulo_references_skips_zero_case_reference_fields() {
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let types = [
+            decl(1, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+            decl(
+                2,
+                StructuralTypeShape::Reference {
+                    referent: ty(1),
+                    access: StructuralAccess::SharedBorrow,
+                },
+            ),
+            decl(
+                3,
+                StructuralTypeShape::Sum {
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(10),
+                        fields: vec![
+                            StructuralFieldDeclaration {
+                                declaration_identity: Default::default(),
+                                id: StructuralFieldId::new(1).unwrap(),
+                                identity: TerminalIdentityIndex(11),
+                                field_type: StructuralFieldType::Structural(ty(2)),
+                                storage: None,
+                                inline_carrier: None,
+                                relevance: BindingRelevance::Relevant,
+                            },
+                            StructuralFieldDeclaration {
+                                declaration_identity: Default::default(),
+                                id: StructuralFieldId::new(2).unwrap(),
+                                identity: TerminalIdentityIndex(12),
+                                field_type: StructuralFieldType::Scalar(u32_scalar),
+                                storage: None,
+                                inline_carrier: None,
+                                relevance: BindingRelevance::Relevant,
+                            },
+                        ],
+                    }],
+                },
+            ),
+        ];
+
+        assert!(zeroed_structural_leaves(types.iter(), ty(3)).is_none());
+        let leaves = zeroed_structural_leaves_modulo_references(types.iter(), ty(3))
+            .expect("zero-case reference should be skipped modulo references");
+        assert_eq!(leaves.len(), 2);
+    }
 }

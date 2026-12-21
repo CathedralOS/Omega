@@ -4,7 +4,10 @@
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 
 pub(crate) fn scalar_declaration_accepts_zero(declaration: &StructuralTypeDeclaration) -> bool {
-    matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(_))
+    let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape else {
+        return false;
+    };
+    !matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
         && declaration
             .scalar_restriction
             .as_ref()
