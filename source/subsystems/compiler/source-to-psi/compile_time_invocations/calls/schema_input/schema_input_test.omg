@@ -162,10 +162,10 @@ public machine test_admit_record_array_runs_sum_and_clauses()
     // 0: root struct (bindings 0..3)
     // 1: int 16 (size)
     // 2: array of 4 u8s: [7, 7, 7, 9] -> 2 adjacent duplicates skipped!
-    // 3: int 7 (hash 7)
-    // 4: int 7 (hash 7)
-    // 5: int 7 (hash 7)
-    // 6: int 9 (hash 9)
+    // 3: int 7
+    // 4: int 7
+    // 5: int 7
+    // 6: int 9
     // 7: sum case 200 (bindings 3..4)
     // 8: int 8 (align)
     let values: [|si|::SchemaValueNode; 9] = [
@@ -174,72 +174,63 @@ public machine test_admit_record_array_runs_sum_and_clauses()
             int_bits: 0i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 3u64,
-            content_hash: 1000u64
+            child_len: 3u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_INT,
             int_bits: 16i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 16u64
+            child_len: 0u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_ARRAY,
             int_bits: 0i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 4u64,
-            content_hash: 2000u64
+            child_len: 4u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_INT,
             int_bits: 7i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 7u64
+            child_len: 0u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_INT,
             int_bits: 7i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 7u64
+            child_len: 0u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_INT,
             int_bits: 7i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 7u64
+            child_len: 0u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_INT,
             int_bits: 9i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 9u64
+            child_len: 0u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_CASE,
             int_bits: 0i64,
             variant_identity: 200u64,
             child_start: 3u64,
-            child_len: 1u64,
-            content_hash: 3000u64
+            child_len: 1u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_INT,
             int_bits: 8i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 8u64
+            child_len: 0u64
         }
     ];
     let array_items: [u32; 4] = [3u32, 4u32, 5u32, 6u32];
@@ -251,7 +242,7 @@ public machine test_admit_record_array_runs_sum_and_clauses()
     ];
 
     mutable work: [|si|::WorkEntry; 9];
-    mutable visited: [bool; 9];
+    mutable visited: [|si|::Visit; 9];
     let ok_out: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @formals[..],
         @types[..],
@@ -288,23 +279,21 @@ public machine test_admit_refusals()
             int_bits: 0i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 1u64,
-            content_hash: 1u64
+            child_len: 1u64
         },
         |si|::SchemaValueNode {
             kind: |si|::VAL_INT,
             int_bits: 3i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 3u64
+            child_len: 0u64
         }
     ];
     let array_items: [u32; 1] = [0u32];
     let bindings: [|si|::SchemaFieldBinding; 1] = [|si|::SchemaFieldBinding { label_identity: 10u64, value_idx: 1u32 }];
 
     mutable work: [|si|::WorkEntry; 2];
-    mutable visited: [bool; 2];
+    mutable visited: [|si|::Visit; 2];
     let r1: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
         @qualified_formals[..],
         @types[..],
@@ -355,8 +344,7 @@ machine fill_array_values_loop(
                 int_bits: elem_bits,
                 variant_identity: 0u64,
                 child_start: 0u64,
-                child_len: 0u64,
-                content_hash: val_idx
+                child_len: 0u64
             };
             items[idx] = val_idx as u32;
             fill_array_values_loop(values, items, idx + 1u64, count)
@@ -365,7 +353,7 @@ machine fill_array_values_loop(
 }
 
 machine dirty_visited_loop(
-    visited: @mutable [bool],
+    visited: @mutable [|si|::Visit],
     idx: u64
 )
     requires idx <= visited.length
@@ -373,7 +361,7 @@ machine dirty_visited_loop(
     transition idx < visited.length {
         false -> {},
         true -> {
-            visited[idx] = true;
+            visited[idx] = |si|::Visit::Checked { type_id: 0 };
             dirty_visited_loop(visited, idx + 1u64)
         }
     }
@@ -436,14 +424,13 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
         int_bits: 0i64,
         variant_identity: 0u64,
         child_start: 0u64,
-        child_len: 100u64,
-        content_hash: 9999u64
+        child_len: 100u64
     };
     mutable items: [u32; 100];
     fill_array_values_loop(@mutable values[..], @mutable items[..], 0u64, 100u64);
 
     mutable work: [|si|::WorkEntry; 101];
-    mutable visited: [bool; 101];
+    mutable visited: [|si|::Visit; 101];
     dirty_visited_loop(@mutable visited[..], 0u64);
 
     let ok_wide: |si|::SchemaAdmitOutcome = |si|::admit_schema_input(
@@ -456,7 +443,7 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
         @items[..],
         @bindings[0u64..0u64],
         0u32,
-        @mutable work[..],
+        @mutable work[..100],
         @mutable visited[..]
     );
     require_true(ok_wide.error == |si|::SCHEMA_OK);
@@ -512,4 +499,158 @@ public machine test_admit_unbounded_array_and_scratch_reuse()
         @mutable visited[0u64..100u64]
     );
     require_true(small_visited.error == |si|::SCHEMA_ERR_CAPACITY);
+}
+
+machine admit(
+    types: @[|si|::SchemaTypeDecl],
+    fields: @[|si|::SchemaFieldDecl],
+    values: @[|si|::SchemaValueNode],
+    items: @[u32],
+    bindings: @[|si|::SchemaFieldBinding]
+) -> |si|::SchemaAdmitOutcome {
+    let formals: [|si|::EntryFormalParam; 1] = [|si|::EntryFormalParam { access: |si|::ACCESS_OWNED,.. }];
+    mutable cases: [|si|::SchemaCaseDecl; 1];
+    mutable clauses: [|si|::SchemaClause; 1];
+    mutable work: [|si|::WorkEntry; 8];
+    mutable visited: [|si|::Visit; 5];
+    |si|::admit_schema_input(@formals[..], types, @cases[..0], fields, @clauses[..0], values, items, bindings, 0, @mutable work[..], @mutable visited[..])
+}
+
+public machine test_distinct_adjacent_values_must_both_fit()
+    satisfies CompileTimeCallsSchemaInputTests::run
+    crashes? Trap {
+    let types: [|si|::SchemaTypeDecl; 2] = [
+        |si|::SchemaTypeDecl {
+            identity: 1,
+            no_code_affine_cleanup: true,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY,
+            array_element_type: 1,
+            array_has_literal_len: true,
+            array_literal_len: 2,
+            ..
+        },
+        |si|::SchemaTypeDecl {
+            identity: 2,
+            no_code_affine_cleanup: true,
+            shape_kind: |si|::SHAPE_PRIMITIVE_INT,
+            prim_int_spec: |si|::IntSpec { width_bits: 8, .. },
+            ..
+        }
+    ];
+    mutable fields: [|si|::SchemaFieldDecl; 1];
+    mutable bindings: [|si|::SchemaFieldBinding; 1];
+    mutable values: [|si|::SchemaValueNode; 3];
+    values[0] = |si|::SchemaValueNode { kind: |si|::VAL_ARRAY, child_len: 2, .. };
+    values[1] = |si|::SchemaValueNode { kind: |si|::VAL_INT, int_bits: 7, .. };
+    values[2] = |si|::SchemaValueNode { kind: |si|::VAL_INT, int_bits: 256, .. };
+    let items: [u32; 2] = [1, 2];
+    require_true(admit(@types[..], @fields[..0], @values[..], @items[..], @bindings[..0]).error == |si|::SCHEMA_ERR_SHAPE_MISMATCH);
+    values[2].int_bits = 7;
+    let equal: |si|::SchemaAdmitOutcome = admit(@types[..], @fields[..0], @values[..], @items[..], @bindings[..0]);
+    require_true(equal.error == |si|::SCHEMA_OK && equal.skipped_array_runs == 1);
+}
+
+public machine test_shared_values_must_fit_each_field_type()
+    satisfies CompileTimeCallsSchemaInputTests::run
+    crashes? Trap {
+    let types: [|si|::SchemaTypeDecl; 3] = [
+        |si|::SchemaTypeDecl {
+            identity: 1,
+            no_code_affine_cleanup: true,
+            shape_kind: |si|::SHAPE_RECORD,
+            field_len: 2,
+            ..
+        },
+        |si|::SchemaTypeDecl {
+            identity: 2,
+            no_code_affine_cleanup: true,
+            shape_kind: |si|::SHAPE_PRIMITIVE_INT,
+            prim_int_spec: |si|::IntSpec { width_bits: 8, .. },
+            ..
+        },
+        |si|::SchemaTypeDecl {
+            identity: 3,
+            no_code_affine_cleanup: true,
+            shape_kind: |si|::SHAPE_PRIMITIVE_INT,
+            prim_int_spec: |si|::IntSpec { width_bits: 16, .. },
+            ..
+        }
+    ];
+    let fields: [|si|::SchemaFieldDecl; 2] = [
+        |si|::SchemaFieldDecl {
+            field_id: 1,
+            identity: 10,
+            field_type_kind: |si|::FIELD_TYPE_STRUCTURAL,
+            structural_type: 1,
+            ..
+        },
+        |si|::SchemaFieldDecl {
+            field_id: 2,
+            identity: 20,
+            field_type_kind: |si|::FIELD_TYPE_STRUCTURAL,
+            structural_type: 2,
+            ..
+        }
+    ];
+    let bindings: [|si|::SchemaFieldBinding; 2] = [
+        |si|::SchemaFieldBinding { label_identity: 10, value_idx: 1 },
+        |si|::SchemaFieldBinding { label_identity: 20, value_idx: 1 }
+    ];
+    mutable items: [u32; 1];
+    mutable values: [|si|::SchemaValueNode; 2];
+    values[0] = |si|::SchemaValueNode { kind: |si|::VAL_STRUCT, child_len: 2, .. };
+    values[1] = |si|::SchemaValueNode { kind: |si|::VAL_INT, int_bits: 256, .. };
+    require_true(admit(@types[..], @fields[..], @values[..], @items[..0], @bindings[..]).error == |si|::SCHEMA_ERR_SHAPE_MISMATCH);
+    values[1].int_bits = 255;
+    require_true(admit(@types[..], @fields[..], @values[..], @items[..0], @bindings[..]).error == |si|::SCHEMA_OK);
+}
+
+public machine test_self_referential_array_has_no_finite_schema_value()
+    satisfies CompileTimeCallsSchemaInputTests::run
+    crashes? Trap {
+    let types: [|si|::SchemaTypeDecl; 1] = [|si|::SchemaTypeDecl { identity: 1, no_code_affine_cleanup: true, shape_kind: |si|::SHAPE_FIXED_ARRAY, array_element_type: 0, array_has_literal_len: true, array_literal_len: 1,.. }];
+    mutable fields: [|si|::SchemaFieldDecl; 1];
+    mutable bindings: [|si|::SchemaFieldBinding; 1];
+    let values: [|si|::SchemaValueNode; 1] = [|si|::SchemaValueNode { kind: |si|::VAL_ARRAY, child_len: 1,.. }];
+    let items: [u32; 1] = [0];
+    require_true(admit(@types[..], @fields[..0], @values[..], @items[..], @bindings[..0]).error == |si|::SCHEMA_ERR_SHAPE_MISMATCH);
+}
+
+public machine test_repeated_record_checks_children_before_reuse()
+    satisfies CompileTimeCallsSchemaInputTests::run
+    crashes? Trap {
+    let types: [|si|::SchemaTypeDecl; 2] = [
+        |si|::SchemaTypeDecl {
+            identity: 1,
+            no_code_affine_cleanup: true,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY,
+            array_element_type: 1,
+            array_has_literal_len: true,
+            array_literal_len: 4,
+            ..
+        },
+        |si|::SchemaTypeDecl {
+            identity: 2,
+            no_code_affine_cleanup: true,
+            shape_kind: |si|::SHAPE_RECORD,
+            field_len: 1,
+            ..
+        }
+    ];
+    let fields: [|si|::SchemaFieldDecl; 1] = [|si|::SchemaFieldDecl { field_id: 1, identity: 10, field_type_kind: |si|::FIELD_TYPE_SCALAR_INT, int_spec: |si|::IntSpec { width_bits: 8,.. },.. }];
+    let bindings: [|si|::SchemaFieldBinding; 2] = [
+        |si|::SchemaFieldBinding { label_identity: 10, value_idx: 3 },
+        |si|::SchemaFieldBinding { label_identity: 10, value_idx: 4 }
+    ];
+    let items: [u32; 4] = [1, 2, 1, 1];
+    mutable values: [|si|::SchemaValueNode; 5];
+    values[0] = |si|::SchemaValueNode { kind: |si|::VAL_ARRAY, child_len: 4, .. };
+    values[1] = |si|::SchemaValueNode { kind: |si|::VAL_STRUCT, child_len: 1, .. };
+    values[2] = |si|::SchemaValueNode { kind: |si|::VAL_STRUCT, child_start: 1, child_len: 1, .. };
+    values[3] = |si|::SchemaValueNode { kind: |si|::VAL_INT, int_bits: 7, .. };
+    values[4] = |si|::SchemaValueNode { kind: |si|::VAL_INT, int_bits: 256, .. };
+    require_true(admit(@types[..], @fields[..], @values[..], @items[..], @bindings[..]).error == |si|::SCHEMA_ERR_FIELD_VALUE);
+    values[4].int_bits = 8;
+    let valid: |si|::SchemaAdmitOutcome = admit(@types[..], @fields[..], @values[..], @items[..], @bindings[..]);
+    require_true(valid.error == |si|::SCHEMA_OK && valid.checked_nodes == 3 && valid.skipped_array_runs == 1);
 }

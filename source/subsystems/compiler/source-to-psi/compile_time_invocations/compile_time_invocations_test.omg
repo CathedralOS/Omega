@@ -860,7 +860,7 @@ machine check_call(
     mutable planned_targets: [|calls_exec_pkg|::InvocationTarget; 16];
     mutable merged_scalars: [u64; 32];
     mutable schema_work: [|schema_input_pkg|::WorkEntry; 2];
-    mutable schema_visited: [bool; 2];
+    mutable schema_visited: [|schema_input_pkg|::Visit; 2];
     |calls_stage|::orchestrate_compile_time_calls(
         sel_input,
         @proof_callables[..],
@@ -962,16 +962,14 @@ public machine test_compile_time_calls_selection_schema_rounds_and_execution_twi
             int_bits: 0i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 1u64,
-            content_hash: 1u64
+            child_len: 1u64
         },
         |schema_input_pkg|::SchemaValueNode {
             kind: |schema_input_pkg|::VAL_INT,
             int_bits: 8i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 8u64
+            child_len: 0u64
         }
     ];
     let scope_supplies: [|calls_prog_pkg|::ScopeSupplySpec; 0] = [];
@@ -1083,8 +1081,7 @@ public machine test_compile_time_calls_selection_schema_rounds_and_execution_twi
             int_bits: 2i64,
             variant_identity: 0u64,
             child_start: 0u64,
-            child_len: 0u64,
-            content_hash: 2u64
+            child_len: 0u64
         }
     ];
     let schema_outcome: |calls_stage|::CallsPipelineOutcome = check_call(
@@ -3282,8 +3279,7 @@ machine fill_schema_elements(
                 int_bits: elem_bits,
                 variant_identity: 0u64,
                 child_start: 0u64,
-                child_len: 0u64,
-                content_hash: val_idx
+                child_len: 0u64
             };
             items[idx] = val_idx as u32;
             fill_schema_elements(values, items, idx + 1u64, count)
@@ -3436,14 +3432,13 @@ machine wide_calls(
         int_bits: 0i64,
         variant_identity: 0u64,
         child_start: 0u64,
-        child_len: 100u64,
-        content_hash: 9999u64
+        child_len: 100u64
     };
     mutable schema_array_items: [u32; 100];
     fill_schema_elements(@mutable schema_values[..], @mutable schema_array_items[..], 0u64, 100u64);
 
     mutable schema_work: [|schema_input_pkg|::WorkEntry; 101];
-    mutable schema_visited: [bool; 101];
+    mutable schema_visited: [|schema_input_pkg|::Visit; 101];
     let prog_input: |calls_stage|::CallProgramCheckInput = |calls_stage|::CallProgramCheckInput {
         target_layout_application_count: 1u64,
         scalar_declaration_count: 0u64,
