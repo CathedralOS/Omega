@@ -995,4 +995,30 @@ fn fail_open_pattern_ratchet_counts_rust_and_omega_violations() {
         }
     "#;
     assert_eq!(count_fail_open_patterns_omega(omega_sample), 1);
+
+    use super::ratchets::{count_fail_open_is_none_or_rust, count_fail_open_silent_drops_omega};
+    let rust_is_none_or = r#"
+        fn f(a: Option<u32>) -> bool {
+            // a.is_none_or(|x| x == 0)
+            let s = "a.is_none_or(|x| x == 0)";
+            let _ = s;
+            a.is_none_or(|x| x == 0)
+        }
+    "#;
+    assert_eq!(count_fail_open_is_none_or_rust(rust_is_none_or), 1);
+
+    let omega_silent = r#"
+        machine f(tag: u8) -> u32 {
+            // _ -> {} _ -> ERR_OK
+            match tag {
+                0u8 -> {},
+                _ -> {}
+            };
+            match tag {
+                0u8 -> ERR_BAD,
+                _ -> |tw|::PROVED
+            }
+        }
+    "#;
+    assert_eq!(count_fail_open_silent_drops_omega(omega_silent), 2);
 }
