@@ -164,6 +164,38 @@ public machine test_structural_requirements_preserve_order_and_extent()
     assert_check(|w|::read_u8(@mutable reader, bytes).value == 170);
 }
 
+// Rust --emit-psi for a record with four u64 fields (key, size, align,
+// count) and clauses align >= 1, align <= 16, count <= 64.
+public machine test_encode_u64_field_bounds()
+    satisfies FinalCodecsTests::run
+    crashes? Trap {
+    let expected: @[u8] = "\x03\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    mutable bounds: [|clauses|::U64FieldBound; 3];
+    bounds[0] = |clauses|::U64FieldBound::AtLeast { field: 3, limit: 1 };
+    bounds[1] = |clauses|::U64FieldBound::AtMost { field: 3, limit: 16 };
+    bounds[2] = |clauses|::U64FieldBound::AtMost { field: 4, limit: 64 };
+    mutable bytes: [u8; 183];
+    bytes[0] = 17;
+    bytes[182] = 18;
+    mutable writer: |w|::WireWriter = |w|::writer_new();
+    writer.offset = 1;
+    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..181], @bounds[..]) == |err|::CODEC_ERR_UNEXPECTED_END);
+    assert_check(writer.offset == 1);
+    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..182], @bounds[..]) == |err|::CODEC_OK);
+    assert_check(writer.offset == 182 && bytes[0] == 17 && bytes[182] == 18);
+    assert_check(slices_equal(@bytes[1..182], expected));
+    mutable scratch: [|sf|::CanonicalStructuralSegment; 1];
+    mutable reader: |w|::WireReader = |w|::WireReader { offset: 1 };
+    let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, @bytes[..], @mutable scratch[..]);
+    assert_check(span.status == |err|::CODEC_OK && span.clause_count == 3 && span.start == 1 && span.end == writer.offset);
+
+    writer.offset = 1;
+    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..], @bounds[..0]) == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bounds[2] = |clauses|::U64FieldBound::AtMost { field: 0, limit: 64 };
+    assert_check(|clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..], @bounds[..]) == |err|::CODEC_ERR_ZERO_IDENTITY);
+    assert_check(writer.offset == 1);
+}
+
 public machine test_requirement_connectives_and_membership()
     satisfies FinalCodecsTests::run
     crashes? Trap {

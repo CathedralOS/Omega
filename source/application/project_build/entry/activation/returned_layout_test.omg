@@ -3,6 +3,7 @@ use {omega_interpreter}/engine.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use activation/schema_input.omg;
+use activation/schema_publication_test.omg as declarations;
 use activation/schema_fields.omg as inputs;
 use {omega}/language/core/types/option.omg;
 use activation/receiver_inputs_test.omg as fixtures;
@@ -785,18 +786,12 @@ public machine test_complete_schema_stages_once_and_rolls_back_on_exhaustion(
     check(|storage|::cell_get(@buffers.vm, root, member(tail, 3)).val.lo == 1);
 }
 
-// Publish a closed two-argument function returning its first parameter.
-// The word fixture exercises artifact binding and result ownership without
-// pretending a plain record can stand in for the gated core Schema.
 machine returning_word(
     buffers: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
     crashes? Trap {
     |publish|::reset_publish_input(@mutable buffers.input);
-    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
-    let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::echo");
     let record: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Word");
-    let target: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Target");
     let payload: u64 = |publish|::push_name_bytes(@mutable buffers.input, "payload");
     buffers.input.structural_fields[0] = |publish|::PublishedStructuralField {
         id: 1,
@@ -818,8 +813,24 @@ machine returning_word(
         field_count: 1,
         ..
     };
-    buffers.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
-        id: 2,
+    buffers.input.structural_type_count = 1;
+    publish_echo(buffers, 1)
+}
+
+// A closed two-argument function returning its first parameter, with the
+// opaque target declared immediately after that parameter's type.
+machine publish_echo(
+    buffers: @mutable |fixtures|::Buffers,
+    owner: u64
+) -> |publish|::CanonicalPublishResult
+    requires owner < |publish|::CANONICAL_MAX_STRUCTURAL_TYPES
+    crashes? Trap {
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::echo");
+    let target: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Target");
+    check(owner == buffers.input.structural_type_count);
+    buffers.input.structural_types[owner] = |publish|::PublishedStructuralTypeSpec {
+        id: owner + 1,
         name_start: target,
         name_len: 11,
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
@@ -828,11 +839,11 @@ machine returning_word(
         shape_tag: |types|::TAG_OPAQUE,
         ..
     };
-    buffers.input.structural_type_count = 2;
+    buffers.input.structural_type_count = owner + 1;
     check(|publish|::push_parameter_order(@mutable buffers.input, true));
     check(|publish|::push_parameter_order(@mutable buffers.input, true));
-    check(|publish|::push_parameter_place(@mutable buffers.input, 0, 1, |tags|::ACCESS_OWNED, false) == 1);
-    check(|publish|::push_parameter_place(@mutable buffers.input, 0, 2, |tags|::ACCESS_OWNED, false) == 2);
+    check(|publish|::push_parameter_place(@mutable buffers.input, 0, owner, |tags|::ACCESS_OWNED, false) == 1);
+    check(|publish|::push_parameter_place(@mutable buffers.input, 0, owner + 1, |tags|::ACCESS_OWNED, false) == 2);
     check(|publish|::push_result_place(@mutable buffers.input) == 3);
     buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
     buffers.input.blocks.count = 1;
@@ -851,7 +862,7 @@ machine returning_word(
         result_kind: |callable|::MACHINE_RESULT_STRUCTURAL,
         result_multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         result_place_id: 3,
-        result_structural_type: 1,
+        result_structural_type: owner,
         block_ext_count: 1,
         param_order_count: 2,
         structural_place_count: 3,
@@ -860,6 +871,104 @@ machine returning_word(
     };
     buffers.input.machine_count = 1;
     |fixtures|::publish_program(buffers)
+}
+
+public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedLayoutTests::run
+    terminates?
+    crashes? Trap {
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |declarations|::declare_schema(@mutable buffers.input);
+    let owner: u64 = |declarations|::SCHEMA;
+    let published: |publish|::CanonicalPublishResult = publish_echo(buffers, owner);
+    let size: u64 = published.written;
+    transition size <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let prepared: |engine|::RecordPreparation = |engine|::prepare_record_value(
+                @buffers.artifact[..size],
+                published.fingerprint,
+                1,
+                owner,
+                owner + 1,
+                10000,
+                @mutable buffers.identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.metadata,
+                @mutable buffers.tables,
+                @mutable buffers.vm
+            );
+            match prepared {
+                |engine|::RecordPreparation::Ready { summary } -> {
+                    let start: u64 = summary.sections.semantic_start;
+                    let length: u64 = summary.sections.semantic_len;
+                    let names: u64 = summary.identity_count;
+                    let count: u64 = summary.counts.structural_type_count;
+                    transition {
+                        start > size || length > size - start || names > buffers.identities.length || count != owner + 1 || count > buffers.tables.structural_types.length -> {
+                            crash Trap;
+                        },
+                        _ -> {
+                            check(buffers.tables.structural_types[4].clause_count == 2 && buffers.tables.structural_types[7].clause_count == 2
+                                && buffers.tables.structural_types[11].clause_count == 4);
+                            let input: |layout|::Schema = schema_value();
+                            let semantic: @[u8] = @buffers.artifact[start..start + length];
+                            let identities: @[|prefix|::IdentitySlot] = @buffers.identities[..names];
+                            let records: @[|catalog|::StructuralRow] = @buffers.tables.structural_types[..count];
+                            let root: u64 = |schema_input|::stage(semantic, identities, records, @mutable buffers.vm, owner, @input);
+                            check(root != 0 && buffers.vm.cell_count == 4552 && buffers.vm.case_count == 3296);
+                            check(|engine|::run_record_value(@buffers.artifact[..size], root, @buffers.tables, @mutable buffers.vm) in |engine|::RunEvent::CompleteNonUnit);
+                            check_returned_schema(semantic, identities, records, @buffers.vm, owner);
+                        }
+                    }
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+// Storage paths use the published name identities. The bound propositions
+// instead refer to declaration-local field IDs.
+machine check_returned_schema(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    owner: u64
+)
+    crashes? Trap {
+    let schema: |schema_input|::Members = |schema_input|::members(semantic, identities, records, vm, owner);
+    let item: |schema_input|::CaseMembers = |schema_input|::case_members(semantic, identities, records, vm, schema.cases.element);
+    let field: |inputs|::Binding = |inputs|::bind(semantic, identities, records, schema.fields.element);
+    check(|schema_input|::complete(schema, item) && |inputs|::complete(field));
+    match vm.entry_result {
+        |storage|::EntryResult::Structural { binding } -> {
+            check(binding.type_id == owner && binding.access == |tags|::ACCESS_OWNED && vm.frame_depth == 0);
+            let returned: u64 = binding.root_id;
+            let home: |storage|::PathKey = |storage|::empty_path();
+            check(|storage|::cell_get(vm, returned, member(home, schema.count)).val.lo == 2);
+            check(|storage|::cell_get(vm, returned, indexed(home, schema.order, 0)).val.lo == 1);
+            let first: |storage|::PathKey = indexed(home, schema.cases.identity, 0);
+            let payload: |storage|::PathKey = indexed(first, item.payload.identity, 0);
+            let identity: |storage|::PathKey = member(payload, field.identity);
+            check(|storage|::case_get(vm, returned, identity).case_id == field.some.id);
+            check(|storage|::cell_get(vm, returned, |storage|::path_append(identity, |storage|::SEG_KIND_CASE_FIELD, field.some.payload)).val.lo == 52);
+            check(|storage|::cell_get(vm, returned, indexed(first, item.retired, 0)).val.lo == 314);
+            let tail: |storage|::PathKey = indexed(indexed(home, schema.cases.identity, 31), item.payload.identity, 31);
+            check(|storage|::case_get(vm, returned, member(tail, field.identity)).case_id == field.none);
+            check(|storage|::cell_get(vm, returned, member(tail, field.align)).val.lo == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
 }
 
 machine word_input(
