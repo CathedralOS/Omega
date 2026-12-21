@@ -993,6 +993,7 @@ public machine lower_with_entry(
             mutable prior_facts: |prepare|::PreparedPage;
             |typing|::save_page(typed, @mutable prior);
             |prepare|::save_page(prepared, @mutable prior_facts);
+            mutable scratch: |syntax|::ParsedText;
             let records: ModuleResult = run_pass(
                 Pass::Records,
                 source,
@@ -1006,11 +1007,28 @@ public machine lower_with_entry(
                 resolved,
                 typed,
                 prepared,
-                program
+                program,
+                @mutable scratch
             );
             let lowered: ModuleResult = match records in ModuleResult::Complete {
                 false -> records,
-                true -> run_pass(Pass::Machines, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program)
+                true ->
+                    run_pass(
+                        Pass::Machines,
+                        source,
+                        parsed,
+                        entry,
+                        bytes,
+                        additional,
+                        bindings,
+                        pages,
+                        facts,
+                        resolved,
+                        typed,
+                        prepared,
+                        program,
+                        @mutable scratch
+                    )
             };
             let result: ModuleResult = match lowered in ModuleResult::Complete {
                 false -> lowered,
@@ -1054,13 +1072,14 @@ machine run_pass(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram
+    program: @mutable |lpir|::LoweredProgram,
+    restored: @mutable |syntax|::ParsedText
 ) -> ModuleResult
     requires pages.length > 0 && facts.length > 0 {
     let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
     transition first in ModuleResult::Complete {
         false -> first,
-        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0, 0)
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, restored, 0, 0)
     }
 
     machine walk(
@@ -1074,6 +1093,7 @@ machine run_pass(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
+        restored: @mutable |syntax|::ParsedText,
         index: u64,
         offset: u64
     ) -> ModuleResult
@@ -1086,14 +1106,13 @@ machine run_pass(
                 let start: u64 = |packed|::source_file(additional, index).source.start;
                 let len: u64 = |packed|::source_file(additional, index).source.len;
                 let end: u64 = start +| len;
-                mutable restored: |batch|::ParsedSource;
                 let previous: |typing|::PageIdentity = |typing|::identity(pages, index);
                 transition {
-                    !|packed|::read(additional, index, @mutable restored.parsed) || id != bindings[index].source_id || !previous.present || id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || len != end - start ->
+                    !|packed|::read(additional, index, restored) || id != bindings[index].source_id || !previous.present || id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || len != end - start ->
                         ModuleResult::InvalidPage { source_id: id },
                     _ -> {
                         let next: u64 = index + 1;
-                        let count: u64 = restored.parsed.roots.tables.expressions.count;
+                        let count: u64 = restored.roots.tables.expressions.count;
                         mutable page: |prepare|::PreparedPage;
                         mutable types: |typing|::TypedPage;
                         let result: ModuleResult = match |typing|::unpack(@pages[1..], index, offset, count, @mutable types) && |prepare|::unpack(
@@ -1104,12 +1123,12 @@ machine run_pass(
                                 @mutable page
                             ) {
                             false -> ModuleResult::InvalidPage { source_id: id },
-                            true -> visit(pass, @bytes[start..end], @restored.parsed, @bindings[index], @types, @page, resolved, typed, prepared, program)
+                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], @types, @page, resolved, typed, prepared, program)
                         };
                         transition {
                             offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
                             !(result in ModuleResult::Complete) -> result,
-                            _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next, offset + count)
+                            _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, restored, next, offset + count)
                         }
                     }
                 }
