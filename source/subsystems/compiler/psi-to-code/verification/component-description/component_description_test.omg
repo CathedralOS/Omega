@@ -1970,3 +1970,97 @@ public machine test_verification_malformed_obligations_zero_seal_and_conflicting
         @mutable scratch[..]
     ) == |ver|::VER_OK);
 }
+
+public machine test_checked_export_package_flags_and_wire_reset_hardening(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap {
+    require_true(bufs.wire.length == 4096u64);
+
+    // 1. Checked-export optional package comparison ignores stale IDs when absent and rejects >1 tags.
+    mutable plan_in: |rp|::ProviderPlanInput;
+    plan_in.status = |rp|::STATUS_OK;
+    plan_in.provider_id = 77u64;
+    plan_in.has_provider_package = 0u64;
+    plan_in.provider_package_id = 111u64;
+    plan_in.has_origin_package = 0u64;
+    plan_in.origin_package_id = 222u64;
+
+    mutable plan_sum: |rp|::ProviderPlanSummary;
+    plan_sum.status = |rp|::STATUS_OK;
+    plan_sum.provider_id = 77u64;
+    plan_sum.has_provider_package = 0u64;
+    plan_sum.provider_package_id = 111u64;
+    plan_sum.has_origin_package = 0u64;
+    plan_sum.origin_package_id = 222u64;
+
+    let absent_row: |rp|::RetainedPlanRow = |rp|::RetainedPlanRow {
+        requirement_id: 90u64,
+        declared_requirement_id: 90u64,
+        has_calling_signature: 0u64,
+        calling_signature: 0u64,
+        has_checked_adapter: 1u64,
+        adapter_machine_id: 300u64,
+        has_adapter_package: 0u64,
+        adapter_package_id: 333u64
+    };
+    let absent_candidates: [|ver|::CheckedExportCandidate; 1] = [|ver|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
+    require_true(|ver|::is_checked_export(@plan_in, absent_row, @absent_candidates[..]));
+    require_true(|ver|::is_checked_export_summary(@plan_sum, absent_row, @absent_candidates[..]));
+
+    // Non-boolean has_checked_adapter == 2 is rejected.
+    mutable bad_adapter_row: |rp|::RetainedPlanRow = absent_row;
+    bad_adapter_row.has_checked_adapter = 2u64;
+    require_true(!|ver|::is_checked_export(@plan_in, bad_adapter_row, @absent_candidates[..]));
+    require_true(!|ver|::is_checked_export_summary(@plan_sum, bad_adapter_row, @absent_candidates[..]));
+
+    // Non-boolean has_*_package == 2 is rejected even when equal across plan, row, and candidate.
+    plan_in.has_provider_package = 2u64;
+    plan_in.provider_package_id = 500u64;
+    plan_in.has_origin_package = 2u64;
+    plan_in.origin_package_id = 500u64;
+    plan_sum.has_provider_package = 2u64;
+    plan_sum.provider_package_id = 500u64;
+    plan_sum.has_origin_package = 2u64;
+    plan_sum.origin_package_id = 500u64;
+    mutable bad_pkg_row: |rp|::RetainedPlanRow = absent_row;
+    bad_pkg_row.has_adapter_package = 2u64;
+    bad_pkg_row.adapter_package_id = 500u64;
+    let bad_pkg_candidates: [|ver|::CheckedExportCandidate; 1] = [|ver|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 2u64, package_id: 500u64, body_matches_candidate: true }];
+    require_true(!|ver|::is_checked_export(@plan_in, bad_pkg_row, @bad_pkg_candidates[..]));
+    require_true(!|ver|::is_checked_export_summary(@plan_sum, bad_pkg_row, @bad_pkg_candidates[..]));
+
+    // 2. Wire encode_realization failure reports written == 0, and decoding a portable
+    // description into a reused buffer clears stale realization_identity bytes.
+    mutable src_desc: |r|::ComponentDescription;
+    src_desc.schema = |r|::COMPONENT_DESCRIPTION_SCHEMA;
+    src_desc.frontier = |r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE;
+    src_desc.has_realization_identity = true;
+    src_desc.realization_identity = make_digest(77u8);
+
+    let full_enc: |wf|::EncodeResult = |wf|::encode_component_description(@src_desc, @mutable bufs.wire[..]);
+    require_true(full_enc.ok && full_enc.written > 32u64 && full_enc.written <= bufs.wire.length);
+
+    // Buffer too small by 1 byte inside realization digest must fail with written == 0.
+    mutable short_buf: [u8; 256];
+    let short_len: u64 = full_enc.written - 1u64;
+    match short_len <= short_buf.length {
+        true -> {
+            let short_enc: |wf|::EncodeResult = |wf|::encode_component_description(@src_desc, @mutable short_buf[0u64..short_len]);
+            require_true(!short_enc.ok && short_enc.written == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // Decode native description, then reuse same dst_desc to decode a portable description.
+    mutable dst_desc: |r|::ComponentDescription;
+    require_true(|wf|::decode_component_description(@bufs.wire[0u64..full_enc.written], @mutable dst_desc) == |r|::DEC_OK);
+    require_true(dst_desc.has_realization_identity && !|ver|::digest32_is_zero(@dst_desc.realization_identity[..]));
+
+    src_desc.has_realization_identity = false;
+    let portable_enc: |wf|::EncodeResult = |wf|::encode_component_description(@src_desc, @mutable bufs.wire[..]);
+    require_true(portable_enc.ok && portable_enc.written > 0u64 && portable_enc.written <= bufs.wire.length);
+    require_true(|wf|::decode_component_description(@bufs.wire[0u64..portable_enc.written], @mutable dst_desc) == |r|::DEC_OK);
+    require_true(!dst_desc.has_realization_identity && |ver|::digest32_is_zero(@dst_desc.realization_identity[..]));
+}
