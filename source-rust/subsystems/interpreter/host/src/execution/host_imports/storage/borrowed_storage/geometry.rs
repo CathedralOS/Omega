@@ -52,11 +52,13 @@ impl NativeCell<'_> {
                 Ok(encode(value, stored_scalar)?[..self.byte_size()?].to_vec())
             }
             (NativeCellKind::Case(discriminator), TerminalStorageContents::Case(case)) => {
-                let mapping = layout
+                let mut matches = layout
                     .discriminator_cases(discriminator)
-                    .find(|mapping| mapping.case == case)
-                    .ok_or_else(invalid_operands)?;
-                Ok(mapping.native_tag.to_le_bytes()[..self.byte_size()?].to_vec())
+                    .filter(|mapping| mapping.case == case);
+                let (Some(mapping), None) = (matches.next(), matches.next()) else {
+                    return Err(invalid_operands());
+                };
+                encode_discriminator_tag(mapping.native_tag, self.byte_size()?)
             }
             _ => Err(invalid_operands()),
         }
@@ -70,7 +72,7 @@ pub(super) fn expand(
     for field in layout.fields() {
         expand_coordinates(
             layout.field_path(field).collect(),
-            field.byte_offset as usize,
+            usize::try_from(field.byte_offset).map_err(|_| invalid_operands())?,
             layout.field_repetitions(field),
             &mut |path, byte_offset| {
                 cells.push(NativeCell {
@@ -85,7 +87,7 @@ pub(super) fn expand(
     for discriminator in layout.discriminators() {
         expand_coordinates(
             layout.discriminator_path(discriminator).collect(),
-            discriminator.byte_offset as usize,
+            usize::try_from(discriminator.byte_offset).map_err(|_| invalid_operands())?,
             layout.discriminator_repetitions(discriminator),
             &mut |path, byte_offset| {
                 cells.push(NativeCell {
@@ -110,7 +112,7 @@ pub(super) fn input_coverage(
         let mut path: Vec<Path> = layout.opaque_region_path(region).collect();
         expand_coordinates_in_place(
             &mut path,
-            region.byte_offset as usize,
+            usize::try_from(region.byte_offset).map_err(|_| invalid_operands())?,
             layout.opaque_region_repetitions(region),
             &mut |path, offset| {
                 if offset < byte_count && region.byte_size != 0 && is_active(path, values)? {
@@ -228,4 +230,39 @@ pub(super) fn is_active(
         }
     }
     Ok(true)
+}
+
+fn encode_discriminator_tag(
+    native_tag: u64,
+    byte_size: usize,
+) -> Result<Vec<u8>, TerminalEffectRejection> {
+    if !(1..=8).contains(&byte_size) {
+        return Err(invalid_operands());
+    }
+    if byte_size < 8 && (native_tag >> (byte_size * 8)) != 0 {
+        return Err(invalid_operands());
+    }
+    Ok(native_tag.to_le_bytes()[..byte_size].to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_discriminator_tag;
+
+    #[test]
+    fn discriminator_tag_encoding_rejects_truncation_and_invalid_widths() {
+        assert_eq!(encode_discriminator_tag(0xff, 1).unwrap(), vec![0xff]);
+        assert_eq!(
+            encode_discriminator_tag(0x1234, 2).unwrap(),
+            vec![0x34, 0x12]
+        );
+        assert_eq!(
+            encode_discriminator_tag(u64::MAX, 8).unwrap(),
+            u64::MAX.to_le_bytes().to_vec()
+        );
+        assert!(encode_discriminator_tag(0x100, 1).is_err());
+        assert!(encode_discriminator_tag(0x1_0000, 2).is_err());
+        assert!(encode_discriminator_tag(0, 0).is_err());
+        assert!(encode_discriminator_tag(0, 9).is_err());
+    }
 }
