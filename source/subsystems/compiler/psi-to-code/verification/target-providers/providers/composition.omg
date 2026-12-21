@@ -133,20 +133,35 @@ machine find_service_decl_loop(
     start: u64,
     len: u64,
     service_id: u64,
-    i: u64
+    i: u64,
+    found_count: u64,
+    found_index: u64
 ) -> u64
     requires start <= services.length && len <= services.length - start && i <= len
     terminates by len - i {
-    transition i < len {
-        true -> {
-            transition services[start + i].service_id == service_id {
+    transition service_id == 0u64 {
+        true -> services.length,
+        _ -> {
+            transition i < len {
                 true -> {
-                    start + i
+                    transition services[start + i].service_id == service_id {
+                        true -> {
+                            transition found_count == 0u64 {
+                                true -> find_service_decl_loop(services, start, len, service_id, i + 1u64, 1u64, start + i),
+                                _ -> services.length
+                            }
+                        },
+                        _ -> find_service_decl_loop(services, start, len, service_id, i + 1u64, found_count, found_index)
+                    }
                 },
-                _ -> find_service_decl_loop(services, start, len, service_id, i + 1u64)
+                _ -> {
+                    transition found_count == 1u64 {
+                        true -> found_index,
+                        _ -> services.length
+                    }
+                }
             }
-        },
-        _ -> services.length
+        }
     }
 }
 
@@ -285,7 +300,7 @@ public machine resolve_service_entry_identity(
     transition svc_start > services.length || svc_len > services.length - svc_start {
         true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_entry },
         _ -> {
-            let idx: u64 = find_service_decl_loop(services, svc_start, svc_len, service_id, 0u64);
+            let idx: u64 = find_service_decl_loop(services, svc_start, svc_len, service_id, 0u64, 0u64, 0u64);
             transition idx >= services.length {
                 true -> ServiceEntryResult { status: COMP_ERR_UNKNOWN_SERVICE, entry: empty_entry },
                 _ -> {
@@ -836,20 +851,35 @@ machine find_boundary_decl_loop(
     start: u64,
     len: u64,
     boundary_id: u64,
-    i: u64
+    i: u64,
+    found_count: u64,
+    found_index: u64
 ) -> u64
     requires start <= boundaries.length && len <= boundaries.length - start && i <= len
     terminates by len - i {
-    transition i < len {
-        true -> {
-            transition boundaries[start + i].boundary_id == boundary_id {
+    transition boundary_id == 0u64 {
+        true -> boundaries.length,
+        _ -> {
+            transition i < len {
                 true -> {
-                    start + i
+                    transition boundaries[start + i].boundary_id == boundary_id {
+                        true -> {
+                            transition found_count == 0u64 {
+                                true -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64, 1u64, start + i),
+                                _ -> boundaries.length
+                            }
+                        },
+                        _ -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64, found_count, found_index)
+                    }
                 },
-                _ -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64)
+                _ -> {
+                    transition found_count == 1u64 {
+                        true -> found_index,
+                        _ -> boundaries.length
+                    }
+                }
             }
-        },
-        _ -> boundaries.length
+        }
     }
 }
 
@@ -931,7 +961,7 @@ machine collect_machine_boundaries_loop(
     transition bi < b_len {
         true -> {
             let bid: u64 = boundary_ids[b_start + bi];
-            let idx: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_len, bid, 0u64);
+            let idx: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_len, bid, 0u64, 0u64, 0u64);
             transition idx >= boundaries.length {
                 true -> COMP_ERR_UNKNOWN_BOUNDARY,
                 _ -> {
