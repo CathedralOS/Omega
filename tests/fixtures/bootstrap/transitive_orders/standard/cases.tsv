@@ -2035,3 +2035,9 @@ loan-cleared	refuse	1	0	graph);
 loan-sibling	refuse	1	0	graph);
 loan-root	refuse	1	0	graph);
 loan-samecall	refuse	1	0	graph);
+guarded-mut-graph	exit	42
+guarded-mut-inverse	exit	42
+guarded-mut-stale	refuse	1	0	graph); },
+guarded-mut-parent	refuse	1	0	machine apply(workspace:
+guarded-mut-readonly	refuse	1	0	graph),
+guarded-mut-bound	refuse	2	0	machine apply(workspace:

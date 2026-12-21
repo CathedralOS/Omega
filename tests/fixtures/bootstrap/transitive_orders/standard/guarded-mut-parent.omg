@@ -1,0 +1,46 @@
+data Graph {
+    count: u8;
+}
+
+data State {
+    case Idle;
+    case Active(graph: Graph);
+}
+
+data Worker {
+    current: State;
+}
+
+data Workspace {
+    worker: Worker;
+}
+
+machine update(first: @mutable Worker, graph: @mutable Graph) {
+    graph.count = 42u8;
+}
+
+machine apply(workspace: @mutable Workspace) {
+    match workspace.worker.current in State::Active {
+        true -> update(@mutable workspace.worker, @mutable workspace.worker.current.graph),
+        false -> {}
+    };
+}
+
+machine visit(graph: @Graph) -> u8 {
+    graph.count
+}
+
+machine read(workspace: @Workspace) -> u8 {
+    transition workspace.worker.current in State::Active {
+        true -> visit(@workspace.worker.current.graph),
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable workspace: Workspace;
+    apply(@mutable workspace);
+    workspace.worker.current = State::Active { graph: Graph { count: 1u8 } };
+    apply(@mutable workspace);
+    read(@workspace)
+}
