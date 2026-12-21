@@ -2,6 +2,7 @@ use {omega}/language/core/memory/layout.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/entry/application_values.omg as application;
+use driver/source_batch/entry/closed_contracts.omg;
 use driver/source_batch/entry/test_entry.omg as tests;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/entry/build_receiver.omg;
@@ -798,7 +799,7 @@ machine direct_application(
     requires index <= roots.count
     terminates by roots.count - index {
     transition {
-        index == roots.count -> supported_helpers(roots, 0) && supported_statements(roots, workspace, 0),
+        index == roots.count -> supported_helpers(workspace, 0) && supported_statements(roots, workspace, 0),
         index >= roots.items.length -> false,
         _ -> {
             let root: |parser|::Root = roots.items[index];
@@ -842,7 +843,7 @@ machine supported_root_machine(
     let slot: u64 = index as u64;
     transition {
         declaration.satisfies_clause.arena_index == 0 ->
-            supported_machine(roots, declaration) || specialized_machine(roots, workspace, index, declaration) || borrowed_result(
+            supported_machine(workspace, declaration) || specialized_machine(roots, workspace, index, declaration) || borrowed_result(
                 roots,
                 workspace,
                 index,
@@ -850,15 +851,14 @@ machine supported_root_machine(
             ),
         entries.length != 0 ->
             slot < entries.length && entries[slot].root == slot && entries[slot].machine_id != 0 && entries[slot].requirement != 0 && supported_shape(
-                roots,
+                workspace,
                 declaration,
                 0,
-                0,
-                entries[slot].direct
+                0
             ),
         _ ->
             |tests|::application_sibling(roots, @workspace.resolved, @workspace.typed, @workspace.prepared, @workspace.lowered, declaration, index, entry_name)
-                && supported_shape(roots, declaration, 0, 0, true)
+                && supported_shape(workspace, declaration, 0, 0)
     }
 }
 
@@ -892,7 +892,7 @@ machine specialized_machine(
     declaration: |machine_decl|::Machine
 ) -> bool8 {
     let arity: u32 = declaration.generics.type_parameters.count;
-    transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, arity, 0, false) {
+    transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(workspace, declaration, arity, 0) {
         false -> false,
         true -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
@@ -1024,19 +1024,19 @@ machine supported_constant(
 // including uncalled siblings. Their bodies share the file's statement
 // and expression tables, and entry selection still requires a root symbol.
 machine supported_helpers(
-    roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
     index: u64
 ) -> bool8
-    requires index <= roots.tables.nested_machines.items.length
-    terminates by roots.tables.nested_machines.items.length - index {
+    requires index <= workspace.parsed.roots.tables.nested_machines.items.length
+    terminates by workspace.parsed.roots.tables.nested_machines.items.length - index {
     transition {
-        index == roots.tables.nested_machines.used as u64 -> true,
-        index >= roots.tables.nested_machines.items.length -> false,
+        index == workspace.parsed.roots.tables.nested_machines.used as u64 -> true,
+        index >= workspace.parsed.roots.tables.nested_machines.items.length -> false,
         _ -> {
-            let helper: |machine_decl|::Machine = roots.tables.nested_machines.items[index];
-            transition helper.is_public || !supported_machine(roots, helper) {
+            let helper: |machine_decl|::Machine = workspace.parsed.roots.tables.nested_machines.items[index];
+            transition helper.is_public || !supported_machine(workspace, helper) {
                 true -> false,
-                false -> supported_helpers(roots, index + 1)
+                false -> supported_helpers(workspace, index + 1)
             }
         }
     }
@@ -1156,7 +1156,7 @@ machine supported_conformance(
                 let ok: bool8 = match member {
                     |machine_decl|::ConformanceMember::Selection { .. } -> true,
                     |machine_decl|::ConformanceMember::Machine { declaration as method,.. } ->
-                        supported_machine(roots, method) && (!has_abort_crash_clause(
+                        supported_machine(workspace, method) && (!has_abort_crash_clause(
                             @roots.clauses,
                             method.clauses.start.arena_index as u64,
                             method.clauses.count as u64,
@@ -1173,10 +1173,10 @@ machine supported_conformance(
 }
 
 machine supported_machine(
-    roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
     declaration: |machine_decl|::Machine
 ) -> bool8 {
-    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0, 0, false)
+    declaration.satisfies_clause.arena_index == 0 && supported_shape(workspace, declaration, 0, 0)
 }
 
 // Stage 06 checks each return against the parameters named by the
@@ -1189,7 +1189,7 @@ machine borrowed_result(
 ) -> bool8 {
     let lifetimes: u32 = declaration.generics.lifetime_parameters.count;
     transition {
-        lifetimes == 0 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(roots, declaration, 0, lifetimes, false) -> false,
+        lifetimes == 0 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(workspace, declaration, 0, lifetimes) -> false,
         _ -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
             let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
@@ -1247,35 +1247,32 @@ machine borrowed_result(
 }
 
 machine supported_shape(
-    roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
     declaration: |machine_decl|::Machine,
     static_arity: u32,
-    lifetime_arity: u32,
-    proven: bool8
+    lifetime_arity: u32
 ) -> bool8 {
+    let roots: @|parser|::ParsedRootItems = @workspace.parsed.roots;
     let children: |rel|::PageHandleSpan = declaration.nested_machines;
     let first: u64 = children.start.arena_index as u64;
     let used: u64 = roots.tables.nested_machines.used as u64;
     let valid_children: bool8 = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
     valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
-        && supported_clauses(
-        @roots.clauses,
-        declaration.clauses.start.arena_index as u64,
-        declaration.clauses.count as u64,
-        proven || declaration.parameters.count > 0
-    ) && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == lifetime_arity
+        && supported_clauses(workspace, declaration.clauses.start.arena_index as u64, declaration.clauses.count as u64, declaration.parameters.count > 0)
+        && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == lifetime_arity
 }
 
 // Unguarded crash clauses (both `crashes?` and `crashes`), operational
 // ceilings, and helper contracts checked by Stage 06 are admitted.
-// A parameterless satisfier needs a direct proof before it can carry requires.
+// With no parameters there are no caller facts to assume.
 machine supported_clauses(
-    page: @|machine_decl|::ClausePage,
+    workspace: @Stage06Workspace,
     first: u64,
     count: u64,
-    allow_requires: bool8
+    has_parameters: bool8
 ) -> bool8
     terminates by count {
+    let page: @|machine_decl|::ClausePage = @workspace.parsed.roots.clauses;
     transition {
         count == 0 -> true,
         first == 0 || first > page.used as u64 || first > page.items.length -> false,
@@ -1285,7 +1282,8 @@ machine supported_clauses(
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
                     (modality == |semantics|::MODALITY_MAY || modality == |semantics|::MODALITY_MUST) && (cause == |lpir|::CRASH_TRAP || cause == |lpir|::CRASH_ABORT),
                 |machine_decl|::ClauseKind::Invokes -> true,
-                |machine_decl|::ClauseKind::Requires -> allow_requires,
+                |machine_decl|::ClauseKind::Requires ->
+                    has_parameters || |closed_contracts|::proven(@workspace.parsed.roots, @workspace.typed, @workspace.prepared, clause.facts),
                 |machine_decl|::ClauseKind::Ensures -> true,
                 |machine_decl|::ClauseKind::ReachesNone -> true,
                 |machine_decl|::ClauseKind::Reaches -> true,
@@ -1296,7 +1294,7 @@ machine supported_clauses(
                 _ -> false
             };
             transition supported {
-                true -> supported_clauses(page, first + 1, count - 1, allow_requires),
+                true -> supported_clauses(workspace, first + 1, count - 1, has_parameters),
                 false -> false
             }
         }

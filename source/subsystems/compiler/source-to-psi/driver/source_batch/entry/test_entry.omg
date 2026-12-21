@@ -6,7 +6,7 @@ use driver/source_batch/resolve_source_batch.omg as resolution;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/expressions/values.omg;
+use driver/source_batch/entry/closed_contracts.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/types/types.omg as references;
@@ -41,58 +41,6 @@ machine name(
     }
 }
 
-// The runner has no caller facts. A bodyless requirement can have a
-// literal with no prepared row. For a computed predicate, use only the
-// Boolean folded for this exact fact in the checked source page.
-machine proven_fact(
-    roots: @|parser|::ParsedRootItems,
-    typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
-    slot: u64,
-    value: |syntax|::PageHandle
-) -> bool8 {
-    let id: u64 = value.arena_index as u64;
-    transition {
-        value.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.expressions.count || id > roots.tables.expressions.nodes.length ->
-            false,
-        _ ->
-            match roots.tables.expressions.nodes[id - 1] {
-                |values|::ExpressionNode::Boolean { value as literal } -> literal,
-                _ ->
-                    slot < typed.fact_values.length && typed.fact_values[slot].arena_index == value.arena_index && typed.fact_values[slot].generation == value.generation
-                        && id <= typed.expr_types.length && |types|::is_boolean_type(@typed.pool, typed.expr_types[id - 1]) && id <= prepared.expr_const.length
-                        && prepared.expr_const[id - 1].kind == |preparation|::CONST_BOOL && prepared.expr_const[id - 1].bool_val
-            }
-    }
-}
-
-machine proven_contract(
-    roots: @|parser|::ParsedRootItems,
-    typed: @|types|::TypedSyntaxSideTable,
-    prepared: @|preparation|::PreparedSyntaxSideTable,
-    facts: |syntax|::PageHandleSpan,
-    remaining: u32
-) -> bool8
-    terminates by remaining {
-    let first: u64 = facts.start.arena_index as u64;
-    let slot: u64 = (first -| 1) + ((facts.count -| remaining) as u64);
-    transition {
-        facts.count == 0 || first == 0 || facts.start.generation != roots.tables.text.sources[0].generation -> false,
-        remaining == 0 -> true,
-        slot >= roots.clauses.fact_count as u64 || slot >= roots.clauses.facts.length -> false,
-        _ -> {
-            let proven: bool8 = match roots.clauses.facts[slot] {
-                |machines|::ProofFact::Expression { value } -> proven_fact(roots, typed, prepared, slot, value),
-                _ -> false
-            };
-            transition proven {
-                true -> proven_contract(roots, typed, prepared, facts, remaining - 1),
-                false -> false
-            }
-        }
-    }
-}
-
 // These checked clauses impose no obligations on the runner. In
 // particular, permitting a wait or opting out of a termination guarantee
 // does not grant an input, a service, or an unbounded execution budget.
@@ -110,8 +58,8 @@ machine direct_clauses(
         _ -> {
             let clause: |machines|::OperationalClause = roots.clauses.items[first - 1];
             let allowed: bool8 = match clause.kind {
-                |machines|::ClauseKind::Requires -> proven_contract(roots, typed, prepared, clause.facts, clause.facts.count),
-                |machines|::ClauseKind::Ensures -> proven_contract(roots, typed, prepared, clause.facts, clause.facts.count),
+                |machines|::ClauseKind::Requires -> |closed_contracts|::proven(roots, typed, prepared, clause.facts),
+                |machines|::ClauseKind::Ensures -> |closed_contracts|::proven(roots, typed, prepared, clause.facts),
                 |machines|::ClauseKind::ReachesNone -> true,
                 |machines|::ClauseKind::TerminatesQuestion -> true,
                 |machines|::ClauseKind::TerminatesBy -> true,
