@@ -150,7 +150,6 @@ public machine call_preserves_parameter(
     }
 }
 
-
 public machine is_disjoint_write_root(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,

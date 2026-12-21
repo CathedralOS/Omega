@@ -480,7 +480,13 @@ public machine test_exclusive_call_preserves_only_separate_inputs()
     mutable program: |lpir|::LoweredProgram;
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
-    let reference: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, |lowered_types|::TYPE_U64, |lowered_types|::REF_ACCESS_MUTABLE, 0);
+    let reference: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0
+    );
     _ = |lpir|::append_local(@mutable program, 1, reference, true, false);
     let observed: u32 = |lpir|::append_local(@mutable program, 2, reference, true, false);
     let separate: u32 = |lpir|::append_local(@mutable program, 3, reference, true, false);

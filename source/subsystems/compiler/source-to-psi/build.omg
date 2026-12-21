@@ -247,6 +247,7 @@ machine build(
     _ = builder.tests.group::<|qualified_machines_test|::QualifiedMachineTests::run>();
     _ = builder.tests.group::<|direct_call_overloads_test|::DirectCallOverloadTests::run>();
     _ = builder.tests.group::<|resolve_pipeline_test|::ResolvePipelineTests::run>();
+    _ = builder.tests.group::<|resolve_pipeline_test|::CallContractTests::run>();
     _ = builder.tests.group::<|resolve_pipeline_test|::ProjectedArrayTests::run>();
     _ = builder.tests.group::<|symbol_resolution_pipeline_test|::SymbolResolutionTests::run>();
     _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();
