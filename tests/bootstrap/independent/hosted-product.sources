@@ -2101,12 +2101,10 @@ package	psi_default_integer_layouts	source/subsystems/compiler/psi/semantics/def
 package	psi_effect_contracts	source/subsystems/compiler/psi/machines/effect-contracts
 package	psi_execution	source/subsystems/compiler/psi/execution
 package	psi_identities_table	source/subsystems/compiler/psi/identities/table
-package	psi_interfaces_boundary_machines	source/subsystems/compiler/psi/interfaces/boundary-machines
 package	psi_interfaces_service_contracts	source/subsystems/compiler/psi/interfaces/service-contracts
 package	psi_layouts_geometry	source/subsystems/compiler/psi/layouts/geometry
 package	psi_layouts_native_layouts	source/subsystems/compiler/psi/layouts/native-layouts
 package	psi_layouts_overlays	source/subsystems/compiler/psi/layouts/overlays
-package	psi_machine_operations	source/subsystems/compiler/psi/machines/operations
 package	psi_machine_primitives	source/subsystems/compiler/psi/machines/primitives
 package	psi_machines_core	source/subsystems/compiler/psi/machines/core
 package	psi_optimization_selections	source/subsystems/compiler/psi/artifact/optimization-selections
