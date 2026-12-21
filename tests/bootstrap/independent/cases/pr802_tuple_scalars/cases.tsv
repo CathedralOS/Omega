@@ -1,0 +1,2 @@
+pr802_tuple_ok	exit	42
+pr802_tuple_bad	refuse	2	56	length

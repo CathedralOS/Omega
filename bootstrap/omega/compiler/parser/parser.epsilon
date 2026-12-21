@@ -6999,6 +6999,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition site {
             OmegaIntegerPatternSite::Match -> retain_integer_match_pattern()
             OmegaIntegerPatternSite::Transition -> retain_integer_transition_guard(self.expression_result_start)
+            OmegaIntegerPatternSite::TupleFirst -> retain_tuple_first_integer_pattern(self.match_depth - 1)
+            OmegaIntegerPatternSite::TupleSecond -> retain_tuple_second_integer_pattern(self.match_depth - 1)
         }
     }
 
@@ -7722,6 +7724,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition site {
             OmegaIntegerPatternSite::Transition -> selected_guard()
             OmegaIntegerPatternSite::Match -> retain_selected_pattern(self.match_depth - 1)
+            OmegaIntegerPatternSite::TupleFirst -> incomplete_root()
+            OmegaIntegerPatternSite::TupleSecond -> incomplete_root()
         }
     }
     // The arrow is already current. Preserve the selected name's span
@@ -8208,8 +8212,28 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine tuple_pattern_first_token() {
         transition self.reference_token(source) {
             OmegaTokenKind::Identifier -> tuple_pattern_first_id()
+            OmegaTokenKind::Integer -> integer_pattern(OmegaIntegerPatternSite::TupleFirst, OmegaPatternSign::UnsignedSpelling)
+            OmegaTokenKind::Punctuation -> tuple_pattern_first_punct()
             _ -> incomplete_root()
         }
+    }
+    machine tuple_pattern_first_punct() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Minus -> negative_pattern(OmegaIntegerPatternSite::TupleFirst)
+            _ -> incomplete_root()
+        }
+    }
+    machine retain_tuple_first_integer_pattern(frame: i32) {
+        self.match_frames[frame].pending_pattern.kind = OmegaTransitionGuardKind::Integer;
+        self.match_frames[frame].pending_pattern.expression = self.expression_result;
+        self.match_frames[frame].pending_pattern.boolean = 0;
+        self.match_frames[frame].pending_pattern.start = self.expression_result_start;
+        self.match_frames[frame].pending_pattern.end = self.scan.token_end;
+        self.match_frames[frame].pending_pattern.path_member_count = 0;
+        self.match_frames[frame].pending_pattern.pattern_field_count = 0;
+        self.match_frames[frame].pending_pattern.has_rest = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(262) }
     }
     machine tuple_pattern_first_id() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
@@ -8250,8 +8274,28 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine tuple_pattern_second_token() {
         transition self.reference_token(source) {
             OmegaTokenKind::Identifier -> tuple_pattern_second_id()
+            OmegaTokenKind::Integer -> integer_pattern(OmegaIntegerPatternSite::TupleSecond, OmegaPatternSign::UnsignedSpelling)
+            OmegaTokenKind::Punctuation -> tuple_pattern_second_punct()
             _ -> incomplete_root()
         }
+    }
+    machine tuple_pattern_second_punct() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Minus -> negative_pattern(OmegaIntegerPatternSite::TupleSecond)
+            _ -> incomplete_root()
+        }
+    }
+    machine retain_tuple_second_integer_pattern(frame: i32) {
+        self.match_frames[frame].pending_second_pattern.kind = OmegaTransitionGuardKind::Integer;
+        self.match_frames[frame].pending_second_pattern.expression = self.expression_result;
+        self.match_frames[frame].pending_second_pattern.boolean = 0;
+        self.match_frames[frame].pending_second_pattern.start = self.expression_result_start;
+        self.match_frames[frame].pending_second_pattern.end = self.scan.token_end;
+        self.match_frames[frame].pending_second_pattern.path_member_count = 0;
+        self.match_frames[frame].pending_second_pattern.pattern_field_count = 0;
+        self.match_frames[frame].pending_second_pattern.has_rest = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(264) }
     }
     machine tuple_pattern_second_id() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {

@@ -1,0 +1,20 @@
+machine pick(length: u64, first: u8, signed: i32) -> u8 {
+    let a: u8 = match (length, first) {
+        (2u64, 97u8) -> 10u8,
+        (2u64, _) -> 1u8,
+        (4294967298u64, 66u8) -> 20u8,
+        _ -> 2u8
+    };
+    let b: u8 = match (signed, first) {
+        (-3i32, 97u8) -> 12u8,
+        _ -> 3u8
+    };
+    a + b + 20u8
+}
+
+public machine main() -> u8 {
+    let x: u8 = pick(2u64, 97u8, -3i32);
+    let y: u8 = pick(4294967298u64, 66u8, 0i32);
+    let z: u8 = pick(9u64, 99u8, 1i32);
+    match x == 42u8 && y == 43u8 && z == 25u8 { true -> 42u8, _ -> 1u8 }
+}
