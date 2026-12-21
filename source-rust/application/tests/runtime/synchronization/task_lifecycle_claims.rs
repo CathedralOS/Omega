@@ -468,3 +468,491 @@ suspends? blocks? crashes? Trap crashes? Abort {
         "missing TaskRuntime provider should be refused:\n{report}"
     );
 }
+
+fn check_psi(source: &str) -> (bool, String) {
+    let project = project::stage("task-lifecycle-psi", &[("main.omg", source)]);
+    let output = project::observe(
+        project.path(),
+        &["psi", "inspect", "--machine", "main", "main.omg"],
+    );
+    (
+        output.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    )
+}
+
+#[test]
+fn task_pool_capacity_admits_distinct_pools_and_rejects_same_or_cyclic_pools() {
+    let distinct_pools = r#"
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/concurrency/synchronization.omg as sync;
+
+data ChildJob {
+    auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized;
+}
+
+machine leaf(x: u32) -> u32 reaches none {
+    x +% 1u32
+}
+
+machine parent(job: ChildJob) -> u32
+reaches |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let child: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |sync|::spawn::<u32, u32, leaf, |task|::ActivationStorage::Fixed>(job.auth, 41u32);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move child);
+    match outcome {
+        |task|::TaskOutcome::Returned { value } -> value,
+        |task|::TaskOutcome::Failed { .. } -> 0u32,
+        |task|::TaskOutcome::Cancelled -> 0u32
+    }
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth1: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let auth2: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(2u64, 1u64);
+    let job: ChildJob = ChildJob { auth: auth2 };
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, ChildJob, parent, |task|::ActivationStorage::Fixed>(auth1, move job);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+}
+"#;
+    let (accepted, report) = check_psi(distinct_pools);
+    assert!(
+        accepted,
+        "distinct parent/child pools should be admitted:\n{report}"
+    );
+
+    // Same-pool parent -> child wait exhausts finite worker-pool capacity.
+    let same_pool = distinct_pools.replace("ChildJob { auth: auth2 }", "ChildJob { auth: auth1 }");
+    let (accepted, report) = check_psi(&same_pool);
+    assert!(
+        !accepted && report.contains("exhaust the finite capacity"),
+        "same-pool nested spawn/finish must report CapacityExhausted:\n{report}"
+    );
+
+    // Two-pool cycle: parent on auth1 awaits mid on auth2, which awaits leaf on auth1.
+    let cyclic_pools = r#"
+use {omega}/language/core/concurrency/task.omg;
+
+data HopJob {
+    next_auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized;
+    return_auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized;
+}
+
+data LeafJob {
+    auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized;
+}
+
+machine leaf(x: u32) -> u32 reaches none {
+    x
+}
+
+machine mid(job: LeafJob) -> u32
+reaches |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let t: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, leaf, |task|::ActivationStorage::Fixed>(job.auth, 1u32);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t);
+    match outcome {
+        |task|::TaskOutcome::Returned { value } -> value,
+        |task|::TaskOutcome::Failed { .. } -> 0u32,
+        |task|::TaskOutcome::Cancelled -> 0u32
+    }
+}
+
+machine parent(job: HopJob) -> u32
+reaches |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let inner: LeafJob = LeafJob { auth: job.return_auth };
+    let t: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, LeafJob, mid, |task|::ActivationStorage::Fixed>(job.next_auth, move inner);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t);
+    match outcome {
+        |task|::TaskOutcome::Returned { value } -> value,
+        |task|::TaskOutcome::Failed { .. } -> 0u32,
+        |task|::TaskOutcome::Cancelled -> 0u32
+    }
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth1: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let auth2: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(2u64, 1u64);
+    let hop: HopJob = HopJob { next_auth: auth2, return_auth: auth1 };
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, HopJob, parent, |task|::ActivationStorage::Fixed>(auth1, move hop);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+}
+"#;
+    let (accepted, report) = check_psi(cyclic_pools);
+    assert!(
+        !accepted && report.contains("exhaust the finite capacity"),
+        "two-pool cycle (auth1 -> auth2 -> auth1) must report CapacityExhausted:\n{report}"
+    );
+}
+
+#[test]
+fn task_circular_completion_and_lock_inversion_are_refused() {
+    // Mutual completion cycle across distinct pools: task_a awaits task_b and task_b awaits task_a.
+    let mutual_cycle = r#"
+use {omega}/language/core/concurrency/task.omg;
+
+data PairAuth {
+    a: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized;
+    b: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized;
+}
+
+machine task_a(pair: PairAuth) -> u32
+reaches |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let next: PairAuth = PairAuth { a: pair.a, b: pair.b };
+    let tb: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, PairAuth, task_b, |task|::ActivationStorage::Fixed>(pair.b, move next);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move tb);
+    match outcome {
+        |task|::TaskOutcome::Returned { value } -> value,
+        |task|::TaskOutcome::Failed { .. } -> 0u32,
+        |task|::TaskOutcome::Cancelled -> 0u32
+    }
+}
+
+machine task_b(pair: PairAuth) -> u32
+reaches |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let next: PairAuth = PairAuth { a: pair.a, b: pair.b };
+    let ta: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, PairAuth, task_a, |task|::ActivationStorage::Fixed>(pair.a, move next);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move ta);
+    match outcome {
+        |task|::TaskOutcome::Returned { value } -> value,
+        |task|::TaskOutcome::Failed { .. } -> 0u32,
+        |task|::TaskOutcome::Cancelled -> 0u32
+    }
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth_a: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let auth_b: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(2u64, 1u64);
+    let pair: PairAuth = PairAuth { a: auth_a, b: auth_b };
+    let t: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, PairAuth, task_a, |task|::ActivationStorage::Fixed>(auth_a, move pair);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t);
+}
+"#;
+    let (accepted, report) = check_psi(mutual_cycle);
+    assert!(
+        !accepted && report.contains("mutually dependent completion obligations"),
+        "mutual task completion cycle must report CircularCompletion:\n{report}"
+    );
+
+    // Lock + TaskCompletion cycle: caller holds Guard(L) while finishing worker that acquires Lock(L).
+    let lock_release_before_finish = r#"
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/concurrency/synchronization.omg as sync;
+use {omega}/language/core/concurrency/wait_wake.omg as ww;
+
+data LockJob<'l> {
+    lock: @'l |sync|::Lock<u64> in |sync|::Lock::Initialized<u64>;
+}
+
+machine lock_worker<'l>(job: LockJob<'l>) -> u64
+reaches |ww|::WaitWake
+blocks? {
+    let guard: |sync|::Guard<'l, u64> in |sync|::Guard::Held<u64> =
+        blocks? |sync|::acquire::<u64>(job.lock);
+    let value: u64 = |sync|::protected_value::<u64>(@guard);
+    |sync|::release::<u64>(move guard);
+    value
+}
+
+machine run_with_lock<'l>(
+    lock: @'l |sync|::Lock<u64> in |sync|::Lock::Initialized<u64>,
+    auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized
+)
+reaches |ww|::WaitWake + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let job: LockJob<'l> = LockJob { lock: lock };
+    let task: |task|::Task<u64> in |task|::Task::Live<u64> =
+        blocks? |task|::TaskRuntime::start::<u64, LockJob<'l>, lock_worker, |task|::ActivationStorage::Fixed>(auth, move job);
+    let guard: |sync|::Guard<'l, u64> in |sync|::Guard::Held<u64> =
+        blocks? |sync|::acquire::<u64>(lock);
+    // RELEASE_BEFORE_FINISH
+    |sync|::release::<u64>(move guard);
+    let _outcome: |task|::TaskOutcome<u64> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u64>(move task);
+}
+
+public machine main()
+reaches |ww|::WaitWake + |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let lock: |sync|::Lock<u64> in |sync|::Lock::Initialized<u64> = |sync|::new_lock::<u64>(7u64);
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    suspends? blocks? run_with_lock(@lock, auth);
+}
+"#;
+    let (accepted, report) = check_psi(lock_release_before_finish);
+    assert!(
+        accepted,
+        "releasing Guard before TaskLifecycle::finish should be admitted:\n{report}"
+    );
+
+    let lock_held_across_finish = lock_release_before_finish.replace(
+        "    // RELEASE_BEFORE_FINISH\n    |sync|::release::<u64>(move guard);\n    let _outcome: |task|::TaskOutcome<u64> =\n        suspends? blocks? |task|::TaskLifecycle::finish::<u64>(move task);",
+        "    let _outcome: |task|::TaskOutcome<u64> =\n        suspends? blocks? |task|::TaskLifecycle::finish::<u64>(move task);\n    |sync|::release::<u64>(move guard);",
+    );
+    let (accepted, report) = check_psi(&lock_held_across_finish);
+    assert!(
+        !accepted && report.contains("mutually dependent completion obligations"),
+        "holding Guard(L) across TaskLifecycle::finish when worker acquires Lock(L) must report CircularCompletion:\n{report}"
+    );
+
+    // try_start StartOutcome::Started.task preserves pool identity and rejects same-pool finish.
+    let try_start_same_pool = r#"
+use {omega}/language/core/concurrency/task.omg;
+
+data ChildJob {
+    auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized;
+}
+
+machine leaf(x: u32) -> u32 reaches none { x }
+
+machine parent(job: ChildJob) -> u32
+reaches |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    match blocks? |task|::TaskRuntime::try_start::<u32, u32, leaf, |task|::ActivationStorage::Fixed>(job.auth, 1u32) {
+        |task|::StartOutcome::Started { task } -> {
+            let outcome: |task|::TaskOutcome<u32> =
+                suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+            match outcome {
+                |task|::TaskOutcome::Returned { value } -> value,
+                |task|::TaskOutcome::Failed { .. } -> 0u32,
+                |task|::TaskOutcome::Cancelled -> 0u32
+            }
+        },
+        |task|::StartOutcome::Rejected { .. } -> 0u32
+    }
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let job: ChildJob = ChildJob { auth: auth };
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, ChildJob, parent, |task|::ActivationStorage::Fixed>(auth, move job);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+}
+"#;
+    let (accepted, report) = check_psi(try_start_same_pool);
+    assert!(
+        !accepted && report.contains("exhaust the finite capacity"),
+        "try_start Started.task on the same pool must report CapacityExhausted:\n{report}"
+    );
+}
+
+#[test]
+fn task_worker_trap_settlement_and_diverging_worker_progress_rules() {
+    // A worker trapping without holding concrete sync tokens settles via TaskOutcome::Failed.
+    let trapping_worker = r#"
+use {omega}/language/core/concurrency/task.omg;
+
+machine trap_worker(x: u32) -> u32
+reaches none
+crashes? Trap {
+    match x == 0u32 {
+        true -> { crash Trap; },
+        false -> x
+    }
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, trap_worker, |task|::ActivationStorage::Fixed>(auth, 0u32);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+}
+"#;
+    let (accepted, report) = check_psi(trapping_worker);
+    assert!(
+        accepted,
+        "trapping worker without held sync tokens should settle cleanly:\n{report}"
+    );
+
+    // A worker holding a concrete Guard across a recoverable Trap is still refused with TokenCrash.
+    let guard_trap_worker = r#"
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/concurrency/synchronization.omg as sync;
+use {omega}/language/core/concurrency/wait_wake.omg as ww;
+
+machine may_trap(v: u64) -> u64
+reaches none
+crashes? Trap {
+    match v == 0u64 {
+        true -> { crash Trap; },
+        false -> v
+    }
+}
+
+machine bad_worker(x: u64) -> u64
+reaches |ww|::WaitWake
+blocks? crashes? Trap {
+    let lock: |sync|::Lock<u64> in |sync|::Lock::Initialized<u64> = |sync|::new_lock::<u64>(x);
+    let guard: |sync|::Guard<u64> in |sync|::Guard::Held<u64> = blocks? |sync|::acquire::<u64>(@lock);
+    let v: u64 = may_trap(|sync|::protected_value::<u64>(@guard));
+    |sync|::release::<u64>(move guard);
+    v
+}
+
+public machine main()
+reaches |ww|::WaitWake + |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let task: |task|::Task<u64> in |task|::Task::Live<u64> =
+        blocks? |task|::TaskRuntime::start::<u64, u64, bad_worker, |task|::ActivationStorage::Fixed>(auth, 0u64);
+    let _outcome: |task|::TaskOutcome<u64> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u64>(move task);
+}
+"#;
+    let (accepted, report) = check_psi(guard_trap_worker);
+    assert!(
+        !accepted && report.contains("recoverable crash can strand"),
+        "worker trapping while holding Guard must report TokenCrash:\n{report}"
+    );
+
+    // An awaited worker with an unranked terminates? back-edge can hang finish forever.
+    let diverging_worker = r#"
+use {omega}/language/core/concurrency/task.omg;
+
+machine spin(n: u32) -> u32
+reaches none
+terminates? {
+    transition n == 0u32 {
+        true -> done(),
+        false -> spin(n)
+    }
+
+    machine done() -> u32 { 0u32 }
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, spin, |task|::ActivationStorage::Fixed>(auth, 1u32);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+}
+"#;
+    let (accepted, report) = check_psi(diverging_worker);
+    assert!(
+        !accepted && report.contains("unranked terminates? back-edge"),
+        "diverging worker with unranked terminates? back-edge must be refused:\n{report}"
+    );
+
+    // Ranked worker twin is admitted.
+    let ranked_worker = r#"
+use {omega}/language/core/concurrency/task.omg;
+
+machine countdown(n: u32) -> u32
+reaches none
+terminates by n {
+    transition n == 0u32 {
+        true -> done(),
+        false -> countdown(n -% 1u32)
+    }
+
+    machine done() -> u32 { 0u32 }
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap crashes? Abort {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 1u64);
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, countdown, |task|::ActivationStorage::Fixed>(auth, 3u32);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+}
+"#;
+    let (accepted, report) = check_psi(ranked_worker);
+    assert!(
+        accepted,
+        "ranked terminating worker should be admitted:\n{report}"
+    );
+}

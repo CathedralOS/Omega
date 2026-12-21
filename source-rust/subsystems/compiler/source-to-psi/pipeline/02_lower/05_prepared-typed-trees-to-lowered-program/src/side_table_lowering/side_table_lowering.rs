@@ -5000,6 +5000,60 @@ fn lower_from_side_tables_internal(
     }
     let activation_steps = activation::publish(&context, &mut elaboration.module)
         .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Machine(reason)))?;
+    for method in &context.specialized_boundary_methods {
+        let is_core_task_start = context
+            .item_for_symbol(method.requirement.owner.raw())
+            .is_some_and(|item| match context.syntax.items.item(item) {
+                syntax_trees::item::Item::Trait(trait_def)
+                    if context.sources.and_then(|sources| {
+                        sources.bundled_core_file(trait_def.name.source_span().source_id)
+                    }) == Some(language_core::bundled_files::BundledFile::CoreTask)
+                        && trait_def.name.as_str(context.syntax) == "TaskRuntime" =>
+                {
+                    let name = context
+                        .syntax
+                        .items
+                        .state_signature(method.requirement.signature)
+                        .name
+                        .as_str(context.syntax);
+                    matches!(name, "start" | "try_start")
+                }
+                _ => false,
+            });
+        if !is_core_task_start {
+            continue;
+        }
+        let Some(&worker_arg) = method.type_args.get(2) else {
+            continue;
+        };
+        let Some(worker_id) = context.callback_machine(worker_arg, &method.type_args) else {
+            continue;
+        };
+        let Some((identity, contract_commitment)) = elaboration
+            .module
+            .machine(worker_id)
+            .and_then(|machine| machine.declaration.as_ref())
+            .map(|decl| (decl.semantic_declaration, decl.contract))
+        else {
+            continue;
+        };
+        if let Some(declaration) = elaboration
+            .module
+            .interfaces
+            .boundary_machines
+            .iter_mut()
+            .find(|boundary| boundary.id == method.boundary_id)
+            .and_then(|boundary| boundary.declaration.as_mut())
+            && declaration.method_arguments.is_empty()
+        {
+            declaration
+                .method_arguments
+                .push(terminal_psi::ClosedReachArgument::Machine {
+                    identity,
+                    contract_commitment,
+                });
+        }
+    }
     if !context.disambiguated_boundaries.is_empty() {
         use application_identity::conformance_identity::{
             MachineOperandSelectionIdentity, requirement_application_commitment,

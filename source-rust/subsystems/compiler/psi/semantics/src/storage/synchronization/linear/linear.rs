@@ -65,6 +65,9 @@ struct Snapshot {
     operation: OperationId,
     live: Vec<Held>,
     action: Action,
+    /// True for sites instantiated from an asynchronously spawned `TaskWorker`.
+    /// Spawner stack tokens never propagate onto already-spawned concurrent tasks.
+    spawned: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -72,6 +75,8 @@ pub struct TokenSummary {
     sites: Vec<Snapshot>,
     handlers: Vec<PlacePath>,
     inputs: usize,
+    returned_origin: Option<PlacePath>,
+    returned_task_pool: Option<PlacePath>,
 }
 
 fn unknown() -> PlacePath {
@@ -181,6 +186,8 @@ impl TokenSummary {
             }
             Failure::UnknownCallback => ProgressFailure::UnknownCallback,
             Failure::Cycle => ProgressFailure::LockOrderCycle,
+            Failure::CircularCompletion => ProgressFailure::CircularCompletion,
+            Failure::CapacityExhausted => ProgressFailure::CapacityExhausted,
             Failure::UnprovedAlias => ProgressFailure::TokenAlias,
         }))
     }

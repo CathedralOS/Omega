@@ -161,6 +161,27 @@ public machine test_linear_summary_scope_and_rules()
         @mutable edges[..]
     );
     require_true(imp_verdict.failed && imp_verdict.machine_id == 7u64 && imp_verdict.operation_id == 9u64 && imp_verdict.cause == |vd|::FAIL_UNPROVED_IMPORT);
+
+    // 6. Task completion and finite worker-pool capacity cycles map to their exact verdict causes.
+    let completion_cycle: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 4u64, kind: |tw|::TASK_COMPLETION, held: make_path(30u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: false, may_suspend: false, internal_suspend: false, internal_wait: true, target: make_path(30u64), target_role: |tw|::TARGET_ROLE_TASK_COMPLETION, paired_channel_endpoint: false }];
+    let comp_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @completion_cycle[..],
+        @ordered_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(comp_verdict.failed && comp_verdict.cause == |vd|::FAIL_CIRCULAR_COMPLETION);
+
+    let capacity_cycle: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 5u64, kind: |tw|::WORKER_CAPACITY, held: make_path(40u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: false, may_suspend: false, internal_suspend: false, internal_wait: true, target: make_path(40u64), target_role: |tw|::TARGET_ROLE_WORKER_CAPACITY, paired_channel_endpoint: false }];
+    let cap_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @capacity_cycle[..],
+        @ordered_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(cap_verdict.failed && cap_verdict.cause == |vd|::FAIL_CAPACITY_EXHAUSTED);
 }
 
 public machine test_readiness_continuation_validation()

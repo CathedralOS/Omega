@@ -148,6 +148,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::UEFI_HANDOFF_TERMINATION,
         ),
         (
+            BundledFile::CoreTask,
+            &["concurrency", "task.omg"],
+            core_revision::TASK,
+        ),
+        (
             BundledFile::CoreWaitWake,
             &["concurrency", "wait_wake.omg"],
             core_revision::WAIT_WAKE,

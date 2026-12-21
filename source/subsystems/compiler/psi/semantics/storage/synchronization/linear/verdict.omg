@@ -80,6 +80,8 @@ public machine map_token_wait_status(
         |tw|::TOKEN_SUSPEND -> FAIL_TOKEN_SUSPEND,
         |tw|::MASKED_BLOCKING -> FAIL_MASKED_WAIT,
         |tw|::WAIT_CYCLE -> FAIL_LOCK_ORDER_CYCLE,
+        |tw|::CIRCULAR_COMPLETION -> FAIL_CIRCULAR_COMPLETION,
+        |tw|::CAPACITY_EXHAUSTED -> FAIL_CAPACITY_EXHAUSTED,
         _ ->
             match missing_import {
                 true -> FAIL_UNPROVED_IMPORT,
