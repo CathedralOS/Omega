@@ -526,6 +526,7 @@ pub fn prepare(
 }
 
 pub struct AssembledPlanningStage {
+    build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     handoff_writes: HandoffWrites,
     root: std::path::PathBuf,
     preparations: super::super::BuildPreparations,
@@ -673,6 +674,7 @@ pub fn assemble_in_project(
         );
     }
     Ok(AssembledPlanningStage {
+        build_catalog: Arc::clone(&project_core.build_catalog),
         handoff_writes: Arc::downgrade(&project_core.handoff_writes),
         root: request.root.to_path_buf(),
         preparations,
@@ -693,6 +695,7 @@ pub fn finish_assembled_in_project(
     stage: AssembledPlanningStage,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
     let AssembledPlanningStage {
+        build_catalog,
         handoff_writes,
         root,
         mut preparations,
@@ -710,9 +713,18 @@ pub fn finish_assembled_in_project(
     let build_source = assembled
         .build_source
         .ok_or_else(|| refusal("Build stage requires a selected declaration".into()))?;
-    let stage = assembled
+    let mut stage = assembled
         .build_stage_source()
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+    let new_catalog =
+        if !execution.interpreter_providers.is_empty() || !stage.pending_imports.is_empty() {
+            None
+        } else if let Some(checked) = build_catalog.get() {
+            stage.reuse_build_catalog(checked);
+            None
+        } else {
+            stage.implicit_build_catalog()
+        };
     let interval = stage
         .prepare_side_table(&execution.interpreter_providers, &mut timings)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
@@ -747,6 +759,9 @@ pub fn finish_assembled_in_project(
             &mut timings,
         )
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
+    if let Some(catalog) = new_catalog {
+        let _ = build_catalog.set(catalog);
+    }
     let query_authors = judgment
         .invocation
         .accepted
@@ -1217,6 +1232,7 @@ machine build() -> u64 { PORT }
             None,
             &retained,
             &Default::default(),
+            crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck,
             &mut timings,
         )
         .expect("rejoin_build_stage succeeds");
@@ -1279,6 +1295,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             None,
             &declaration,
             &Default::default(),
+            crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck,
             &mut recheck_timings,
         )
         .expect("rejoin build stage via side tables without TypedTrees");

@@ -19,6 +19,7 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::ConstantRead;
 use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
+mod prelude;
 use source_text::{SourceId, Span};
 use std::sync::Arc;
 
@@ -339,6 +340,29 @@ impl SideTableBuildInterval {
         publication: terminal_codec::TerminalPublication,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
+        self.judge_entry(entry, publication, None, timings)
+    }
+
+    /// A whole-subject recheck and its retained activation have identical
+    /// source and provider inputs. They diverge only at the lowering roots.
+    pub fn check_subject_and_publish(
+        self,
+        entry: BuildEntry<'_>,
+        publication: terminal_codec::TerminalPublication,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
+        let prepared = self.prepare_bodies(timings)?;
+        self.lower_subject(&prepared, timings)?.check(timings)?;
+        self.judge_entry(entry, publication, Some(prepared), timings)
+    }
+
+    fn judge_entry(
+        self,
+        entry: BuildEntry<'_>,
+        publication: terminal_codec::TerminalPublication,
+        prepared: Option<prepared_source::side_table::PreparedSideTable>,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
         use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
         use prepared_source::side_table::SpecId;
@@ -392,6 +416,10 @@ impl SideTableBuildInterval {
             })?;
         let rejoinable_constants = self.rejoinable_const_declarations();
 
+        let prepared = match prepared {
+            Some(prepared) => prepared,
+            None => self.prepare_bodies(timings)?,
+        };
         let Self {
             providers,
             program,
@@ -406,40 +434,6 @@ impl SideTableBuildInterval {
         stats.record_syntax(&program.ast);
         stats.record_resolved_side_table(&program.resolved);
         stats.record_typed_side_table(&program.typed);
-        let typed_nodes = stats.typed.total_node_count;
-
-        // Stage 04: prepare additive side-table over frozen SyntaxTrees.
-        let prepared = timings.record_result_counted(
-            artifacts::compile_timings::source::PREPARE,
-            || {
-                let prepared =
-                    typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
-                        &program.ast,
-                        &program.dense_index,
-                        &program.resolved,
-                        &program.typed,
-                        &[],
-                    );
-                if !prepared.is_ok() {
-                    return Err(
-                        crate::driver::prepare_typed_source::preparation_diagnostics(&prepared),
-                    );
-                }
-                Ok(prepared)
-            },
-            |result| match result {
-                Ok(prepared) => artifacts::compile_timings::BoundaryCounts::new(
-                    typed_nodes,
-                    "typed_nodes",
-                    crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
-                        .machine_count,
-                    "prepared_bodies",
-                ),
-                Err(_) => {
-                    artifacts::compile_timings::BoundaryCounts::input(typed_nodes, "typed_nodes")
-                }
-            },
-        )?;
         stats.record_prepared_side_table(&prepared);
 
         let evaluated_constants = collect_evaluated_constant_reads(
@@ -717,26 +711,22 @@ impl SideTableBuildInterval {
         self,
         timings: &mut CompileTimings,
     ) -> Result<(Vec<ConstantRead>, crate::DeclarationUsageAdvisories), Vec<Diagnostic>> {
-        use diagnostics::DiagnosticStage;
-        use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
-        use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, lower_from_side_tables_with_providers_and_publication,
-        };
+        let prepared = self.prepare_bodies(timings)?;
+        let subject = self.lower_subject(&prepared, timings)?;
+        drop(prepared);
+        drop(self);
+        subject.check(timings)
+    }
 
-        let Self {
-            providers: _,
-            program,
-            files,
-            build_sources: _,
-            entry,
-            build_file_aliases: _,
-            imports: _,
-        } = self;
-
+    fn prepare_bodies(
+        &self,
+        timings: &mut CompileTimings,
+    ) -> Result<prepared_source::side_table::PreparedSideTable, Vec<Diagnostic>> {
+        let program = &self.program;
         let typed_nodes =
             crate::driver::frontend_stats::TypedStageCounts::from_side_table(&program.typed)
                 .total_node_count;
-        let prepared = timings.record_result_counted(
+        timings.record_result_counted(
             artifacts::compile_timings::source::PREPARE,
             || {
                 let prepared =
@@ -766,13 +756,30 @@ impl SideTableBuildInterval {
                     artifacts::compile_timings::BoundaryCounts::input(typed_nodes, "typed_nodes")
                 }
             },
-        )?;
+        )
+    }
 
+    fn lower_subject(
+        &self,
+        prepared: &prepared_source::side_table::PreparedSideTable,
+        timings: &mut CompileTimings,
+    ) -> Result<LoweredBuildSubject, Vec<Diagnostic>> {
+        use diagnostics::DiagnosticStage;
+        use prepared_typed_trees_to_lowered_program::{
+            SideTableLoweringInput, lower_from_side_tables_with_providers_and_publication,
+        };
+
+        let Self {
+            program,
+            files,
+            entry,
+            ..
+        } = self;
         let evaluated_constants = collect_evaluated_constant_reads(
             &program.ast,
             &program.dense_index,
             &program.resolved,
-            &prepared,
+            prepared,
             files.as_ref(),
         );
         let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
@@ -780,13 +787,13 @@ impl SideTableBuildInterval {
             &program.ast,
             &program.dense_index,
             &program.resolved,
-            &prepared,
+            prepared,
             files.as_ref(),
             crate::driver::declaration_usage::AdvisoryRoots::Build(entry.source_id),
         );
 
         let prepared_bodies =
-            crate::driver::frontend_stats::PreparedStageCounts::from_side_table(&prepared)
+            crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
                 .machine_count;
         let publication = terminal_codec::TerminalPublication::Invocation;
         let elaboration = timings
@@ -799,7 +806,7 @@ impl SideTableBuildInterval {
                             dense_index: &program.dense_index,
                             resolved: &program.resolved,
                             typed: &program.typed,
-                            prepared: &prepared,
+                            prepared,
                             entry_specialization: None,
                         },
                         files.as_ref(),
@@ -825,16 +832,39 @@ impl SideTableBuildInterval {
             )
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
         let lowered_instructions = elaboration.lowered_instruction_count();
-
-        // Drop all frontend AST and side-table memory at the Stage 05 cliff so
-        // Stage 06 checking and Stage 07 publication stay source-free and bounded.
-        drop(prepared);
-        drop(program);
-
         let lowered =
             crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
                 elaboration,
             );
+        Ok(LoweredBuildSubject {
+            lowered,
+            lowered_instructions,
+            evaluated_constants,
+            declaration_usage,
+        })
+    }
+}
+
+struct LoweredBuildSubject {
+    lowered: crate::driver::side_table_pipeline::SideTableLoweredCompilation,
+    lowered_instructions: u64,
+    evaluated_constants: Vec<ConstantRead>,
+    declaration_usage: crate::DeclarationUsageAdvisories,
+}
+
+impl LoweredBuildSubject {
+    fn check(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<(Vec<ConstantRead>, crate::DeclarationUsageAdvisories), Vec<Diagnostic>> {
+        use diagnostics::DiagnosticStage;
+        use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
+        let Self {
+            lowered,
+            lowered_instructions,
+            evaluated_constants,
+            declaration_usage,
+        } = self;
         let (_checked, _advisories) = timings
             .record_result_counted(
                 artifacts::compile_timings::source::CHECK,
@@ -1305,10 +1335,12 @@ fn resolve_and_type_stage_via_side_tables(
     let imports = parsed.imports;
     let syntax_nodes = crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&syntax)
         .total_node_count;
+    // Only a deferred import can require a second resolution from pristine syntax.
+    let retry = (!deferred.is_empty()).then(|| (syntax.clone(), imports.clone()));
     let resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
-        syntax: syntax.clone(),
+        syntax,
         sources: Some(Arc::clone(&files)),
-        top_level_bindings: imports.clone(),
+        top_level_bindings: imports,
     };
     let resolved = timings.record_scope_counted(
         artifacts::compile_timings::source::RESOLVE,
@@ -1326,10 +1358,12 @@ fn resolve_and_type_stage_via_side_tables(
         },
     );
     if !resolved.is_ok() {
-        if deferred.is_empty() || !deferred.all_refusals_are_deferred(&resolved) {
+        let Some((syntax, imports)) =
+            retry.filter(|_| deferred.all_refusals_are_deferred(&resolved))
+        else {
             return Err(diagnostics::DiagnosticStage::Checking
                 .attribute(deferred.resolution_diagnostics(&resolved)));
-        }
+        };
         let program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
         let pruned = prune_unreachable_deferred_build_declarations(
             syntax,

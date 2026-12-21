@@ -50,6 +50,8 @@ use toolchain::{append_build_prelude, seed_core_vocabulary};
 /// captured library here. A package supplied by the caller can never seed it.
 #[derive(Default)]
 pub struct ProjectCore {
+    /// Only files in a successfully judged implicit catalog, never a Build result.
+    pub build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     /// Only the project walk holds a strong reference. Products may outlive
     /// the walk, so they submit through a weak handle.
     pub handoff_writes: Arc<HandoffWrites>,

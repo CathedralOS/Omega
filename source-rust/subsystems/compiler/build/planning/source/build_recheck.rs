@@ -124,17 +124,12 @@ impl BuildRecheck {
         // Recheck only Build-scope sources and attach file/line/column locations.
         let checked = (|| -> Result<SourceCompletionAccounting, CompileFailure> {
             let stage = self.stage?.prepare(timings)?;
-            if self.subject_validation != BuildSubjectValidation::EntryOnly {
-                stage
-                    .clone()
-                    .prepare_side_table(&self.interpreter_providers, timings)?
-                    .check_whole_subject_with_timings(timings)?;
-            }
             let judgment = rejoin_build_stage(
                 stage,
                 subject,
                 declaration,
                 &self.interpreter_providers,
+                self.subject_validation,
                 timings,
             )?;
             if judgment
@@ -382,19 +377,21 @@ pub fn rejoin_build_stage(
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     declaration: &source_admission::RetainedDeclaration,
     providers: &source_compiler::InterpretedProviderSelections,
+    validation: BuildSubjectValidation,
     timings: &mut CompileTimings,
 ) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
-    stage
-        .prepare_side_table(providers, timings)?
-        .judge_and_publish(
-            source_compiler::BuildEntry::Retained {
-                subject,
-                declaration,
-            },
-            terminal_codec::TerminalPublication::Invocation,
-            timings,
-        )
-        .map_err(Into::into)
+    let interval = stage.prepare_side_table(providers, timings)?;
+    let entry = source_compiler::BuildEntry::Retained {
+        subject,
+        declaration,
+    };
+    let publication = terminal_codec::TerminalPublication::Invocation;
+    if validation == BuildSubjectValidation::EntryOnly {
+        interval.judge_and_publish(entry, publication, timings)
+    } else {
+        interval.check_subject_and_publish(entry, publication, timings)
+    }
+    .map_err(Into::into)
 }
 
 /// Runs `body` on the invocation's worker budget so spawned rechecks use
