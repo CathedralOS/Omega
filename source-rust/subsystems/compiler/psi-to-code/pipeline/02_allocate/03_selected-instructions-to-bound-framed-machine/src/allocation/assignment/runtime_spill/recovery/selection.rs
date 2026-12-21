@@ -838,7 +838,7 @@ impl FunctionRoster {
     }
 
     #[inline]
-    fn active_position(&self, register: VirtualRegisterId) -> Option<u32> {
+    pub(super) fn active_position(&self, register: VirtualRegisterId) -> Option<u32> {
         self.pos_by_reg
             .get(register.0 as usize)
             .copied()
