@@ -102,26 +102,24 @@
                         (bytes_concat expression (bytes_concat sp (bytes_concat (epsilon_pool_decimal pool coordinate) (bytes_concat cont_val
                           (bytes_concat fields (bytes_concat rp_sp (bytes_concat continuation stop_val)))))))))))))))))))))
 
-; A bound integer and a computed integer have the same success and stop
-; continuations. Only the arguments to the runtime step differ.
+; The continuation already names the current store and output. Only
+; bind the checked integer here, even when it follows an effectful operand.
 (def epsilon_emit_stored_binding_scalar ((pool EpsilonDeltaPool) (value Bytes) (coordinate Int)
-  (store Bytes) (output Bytes) (continuation Bytes)) Bytes
+  (continuation Bytes)) Bytes
   (match pool
     ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
       (match bind
         ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
-          (epsilon_emit_scalar_step pool coordinate binding_step
-            (epsilon_pool_spaced pool value (epsilon_pool_spaced pool store output)) continuation))))))
+          (match binding_step
+            ((EpsilonPoolBindingStepAt opening next stop)
+              (match steps2
+                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
+                  (bytes_concat opening (bytes_concat
+                    (epsilon_pool_spaced pool value (epsilon_pool_decimal pool coordinate))
+                    (bytes_concat next (bytes_concat (epsilon_emit_coordinate coordinate)
+                      (bytes_concat rp_sp (bytes_concat continuation stop)))))))))))))))
 
 (def epsilon_emit_stored_scalar_then ((pool EpsilonDeltaPool) (coordinate Int) (expression Bytes) (continuation Bytes)) Bytes
-  (match pool
-    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
-      (match steps
-        ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
-          (epsilon_emit_scalar_step pool coordinate sc_step expression continuation))))))
-
-(def epsilon_emit_scalar_step ((pool EpsilonDeltaPool) (coordinate Int) (opening Bytes)
-  (arguments Bytes) (continuation Bytes)) Bytes
   (let coord Bytes (epsilon_emit_coordinate coordinate)
     (match pool
       ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
@@ -131,7 +129,7 @@
               ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
                 (match steps2
                   ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
-                    (bytes_concat opening (bytes_concat arguments (bytes_concat sp
+                    (bytes_concat sc_step (bytes_concat expression (bytes_concat sp
                       (bytes_concat (epsilon_pool_decimal pool coordinate) (bytes_concat cont_sc (bytes_concat coord
                         (bytes_concat sp_ep_store (bytes_concat coord (bytes_concat sp_ep_output
                           (bytes_concat coord (bytes_concat rp_sp (bytes_concat continuation stop_sc))))))))))))))))))))))

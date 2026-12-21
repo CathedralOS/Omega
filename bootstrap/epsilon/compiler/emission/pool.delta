@@ -95,7 +95,7 @@
                 ") " " EpsilonRuntimeStore " " Bytes "
                 "(epsilon_evaluator_integer " "(EpsilonEvaluatorInternal ")
                 (let bind EpsilonPoolBind (EpsilonPoolBindAt
-                  "(match(stepB "
+                  (EpsilonPoolBindingStepAt "(match(stepB " ")((NextB x" ")((StopB z)z))")
                   "(let u" " (let w"
                   "(def " ") EpsilonEvaluatorOutcome\n  "
                   "1" "(EpsilonEvaluatorResultless ")
