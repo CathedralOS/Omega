@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 function-identity = { path = "../../function-identity" }
 legalized-operations = { path = "../legalized-operations" }
 optimization-core = { path = "../../optimization-records" }

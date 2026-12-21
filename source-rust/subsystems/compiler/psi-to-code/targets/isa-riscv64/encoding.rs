@@ -495,7 +495,7 @@ impl Text {
     }
 }
 
-pub(crate) fn encode(program: FramedProgram) -> Result<Vec<u8>, String> {
+pub(crate) fn encode(program: FramedProgram) -> Result<(Vec<u8>, super::Publication), String> {
     let mut text = Text::default();
     // Entry stub: call the entry machine, forward its `a0` return value to
     // Linux `exit_group(a0)` (syscall 94), and trap if the kernel ever returns.
@@ -505,7 +505,7 @@ pub(crate) fn encode(program: FramedProgram) -> Result<Vec<u8>, String> {
     for instruction in program.code {
         text.emit(instruction)?;
     }
-    text.finish(program.data)
+    Ok((text.finish(program.data)?, program.publication))
 }
 
 #[cfg(test)]

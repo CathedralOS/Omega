@@ -383,6 +383,17 @@ pub fn admit_prepared_native_realization<'execution>(
         providers.check_isolated_execution_grant(grant)?;
     }
     let mut input = input;
+    if matches!(
+        request.providers.target().architecture,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64
+    ) {
+        input.bind_stack_abi(&providers).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        })?;
+    }
     input.retain_admitted_native_callbacks(providers.take_native_callbacks());
     let installed_interrupts = providers.take_installed_interrupts();
     if installed_interrupts.psi() != input.plan().psi {

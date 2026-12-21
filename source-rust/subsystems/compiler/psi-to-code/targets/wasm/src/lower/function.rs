@@ -7,13 +7,12 @@ use abstract_operations::{
     AbstractOperationPlan,
 };
 use diagnostics::Diagnostic;
-use provider_admission::AdmittedNativeProviders;
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, CanonicalStructuralPathSegment, IntegerSign, InvocationSite,
     MachineId, PlaceId, ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId, ValueId,
 };
-use target_vocabulary::{BoundarySettlementRealization, NormalizedForeignCallMechanism};
-use terminal_psi::{StructuralPathSegment, TerminalAffineCleanupAction, TerminalModule};
+
+use terminal_psi::{StructuralPathSegment, TerminalAffineCleanupAction};
 
 use crate::wasm::cfg::{
     CfgBlock, CfgBlockId, CfgEdge, CfgTerminator, emit_structured_cfg, structure_cfg,
@@ -44,9 +43,7 @@ pub struct CompiledFunctionMeta {
 /// Lowers all functions in `AbstractOperationPlan` into Wasm `DefinedFunction`s plus
 /// indirect-dispatch table slot assignments.
 pub(crate) fn lower_plan_functions(
-    plan: &AbstractOperationPlan,
-    module: &TerminalModule,
-    providers: &AdmittedNativeProviders<'_>,
+    plan: &target_lowering::stack::StackBodyPlan<'_>,
     import_plan: &WasmImportPlan,
     layouts: &WasmLayouts,
     arena: &mut MemoryArena,
@@ -65,24 +62,15 @@ pub(crate) fn lower_plan_functions(
     let addr_ty = arena.addr_val_type();
     let imported_count = import_plan.imports.len() as u32;
 
-    let needs_inhabitation = plan
-        .functions
-        .iter()
-        .any(|func| matches!(func.result, AbstractFunctionResult::Structural(_)));
-    let inhabitation = needs_inhabitation
-        .then(|| {
-            let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
-                &module.types.structural_types,
-            );
-            terminal_semantics::inhabitation::Inhabitation::prepare(&contracts).ok()
-        })
-        .flatten();
     let mut fn_metas = FlatIdMap::new();
     for (idx, func) in plan.functions.iter().enumerate() {
         let meta = compute_function_meta(
             func,
             layouts,
-            inhabitation.as_ref(),
+            plan.abi()
+                .function(func.machine)
+                .ok_or_else(|| vec![Diagnostic::error("missing stack function ABI")])?
+                .1,
             imported_count + idx as u32,
             types,
         );
@@ -96,7 +84,7 @@ pub(crate) fn lower_plan_functions(
         for blk in &func.blocks {
             for op in &blk.operations {
                 if let AbstractOperation::SelectMachine { descriptor, .. } = op {
-                    if let Some(mid) = machine_for_descriptor(module, *descriptor)
+                    if let Some(mid) = machine_for_descriptor(plan, *descriptor)
                         && !table_slot_by_machine.contains_key(&mid)
                         && let Some(meta) = fn_metas.get(&mid)
                     {
@@ -118,36 +106,21 @@ pub(crate) fn lower_plan_functions(
 
     let mut fixed_activations = FlatIdMap::new();
     let mut compiler_builtins = FlatIdMap::new();
-    for s in &providers.settlements {
-        if let BoundarySettlementRealization::NormalizedForeignCall(b) = &s.realization
-            && let NormalizedForeignCallMechanism::FixedActivation(call) = &b.mechanism
-        {
-            fixed_activations.insert(s.boundary, *call);
-        }
-        if let provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(builtin) =
-            &s.execution
-        {
-            compiler_builtins.insert(s.boundary, builtin.execution());
-        }
+    for &(boundary, call) in plan.abi().fixed() {
+        fixed_activations.insert(boundary, call);
+    }
+    for &(boundary, builtin) in plan.abi().builtins() {
+        compiler_builtins.insert(boundary, builtin);
     }
     let mut installed_calls: FlatIdMap<
         MachineId,
         Vec<(InvocationSite, BoundaryMachineId, MachineId)>,
     > = FlatIdMap::new();
-    if let Some(installation) = &providers.installation {
-        for call in installation.installed_provider_calls() {
-            let entries = installed_calls.or_insert(call.caller, Vec::new());
-            if let Some(existing) = entries
-                .iter_mut()
-                .find(|(s, b, _)| *s == call.invocation_site && *b == call.boundary)
-            {
-                existing.2 = call.provider.candidate;
-            } else {
-                entries.push((call.invocation_site, call.boundary, call.provider.candidate));
-            }
-        }
+    for &(caller, site, boundary, candidate) in plan.abi().installed() {
+        installed_calls
+            .or_insert(caller, Vec::new())
+            .push((site, boundary, candidate));
     }
-
     // Collect & topologically sort `suspends?` / `FixedActivation` worker coroutines so inner
     // workers are lowered before callers, producing exact `WorkerCoroutineLayout` sizes.
     let worker_order =
@@ -183,8 +156,7 @@ pub(crate) fn lower_plan_functions(
             meta,
             step_idx,
             step_type_idx,
-            module,
-            providers,
+            plan,
             import_plan,
             &fixed_activations,
             &compiler_builtins,
@@ -222,10 +194,9 @@ pub(crate) fn lower_plan_functions(
         }
         let def = lower_single_function(
             func,
-            vector_plan,
+            vector_plan.map(|body| &**body),
             meta,
-            module,
-            providers,
+            plan,
             import_plan,
             &fixed_activations,
             &compiler_builtins,
@@ -253,11 +224,10 @@ pub(crate) fn lower_plan_functions(
 }
 
 pub(super) fn machine_for_descriptor(
-    module: &TerminalModule,
+    body_plan: &target_lowering::stack::StackBodyPlan<'_>,
     descriptor: semantic_vocabulary::MachineDescriptorId,
 ) -> Option<MachineId> {
-    module
-        .execution
+    body_plan
         .callables
         .descriptors
         .iter()
@@ -268,7 +238,7 @@ pub(super) fn machine_for_descriptor(
 pub(super) fn compute_function_meta(
     func: &AbstractFunction,
     layouts: &WasmLayouts,
-    inhabitation: Option<&terminal_semantics::inhabitation::Inhabitation>,
+    uninhabited: bool,
     wasm_func_idx: u32,
     types: &mut Vec<FuncType>,
 ) -> CompiledFunctionMeta {
@@ -299,10 +269,6 @@ pub(super) fn compute_function_meta(
             None,
         ),
         AbstractFunctionResult::Structural(s) => {
-            let uninhabited = inhabitation.is_some_and(|inh| {
-                inh.status(s.structural_type)
-                    == terminal_semantics::inhabitation::Status::ProvedEmpty
-            });
             if uninhabited {
                 (Vec::new(), None, None)
             } else {
@@ -331,8 +297,7 @@ pub(super) fn compute_function_meta(
 pub(super) struct FnLowerCtx<'a> {
     // Module-level inputs shared across the function being lowered.
     pub(super) meta: &'a CompiledFunctionMeta,
-    pub(super) module: &'a TerminalModule,
-    pub(super) providers: &'a AdmittedNativeProviders<'a>,
+    pub(super) body_plan: &'a target_lowering::stack::StackBodyPlan<'a>,
     pub(super) import_plan: &'a WasmImportPlan,
     pub(super) fixed_activations:
         &'a FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
@@ -520,12 +485,7 @@ impl<'a> FnLowerCtx<'a> {
         scalar_opt: Option<ScalarType>,
     ) -> Option<ScalarType> {
         if let Some(tid) = tid
-            && let Some(decl) = self
-                .module
-                .types
-                .structural_types
-                .iter()
-                .find(|t| t.id == tid)
+            && let Some(decl) = self.body_plan.structural_types.iter().find(|t| t.id == tid)
             && let terminal_psi::StructuralTypeShape::AtomicCell(cell) = &decl.shape
         {
             return Some(cell.scalar_type());
@@ -617,12 +577,8 @@ impl<'a> FnLowerCtx<'a> {
                 }
                 StructuralPathSegment::Field(ident_idx) => {
                     if let Some(tid) = cur_ty
-                        && let Some(decl) = self
-                            .module
-                            .types
-                            .structural_types
-                            .iter()
-                            .find(|t| t.id == tid)
+                        && let Some(decl) =
+                            self.body_plan.structural_types.iter().find(|t| t.id == tid)
                         && let Some((_c, fdecl)) = decl.shape.fields_with_case().find(|(c, f)| {
                             f.identity == *ident_idx
                                 && (cur_case.is_none()
@@ -714,13 +670,7 @@ impl<'a> FnLowerCtx<'a> {
         let Some(tid) = cur_ty else {
             return (None, None);
         };
-        let Some(decl) = self
-            .module
-            .types
-            .structural_types
-            .iter()
-            .find(|t| t.id == tid)
-        else {
+        let Some(decl) = self.body_plan.structural_types.iter().find(|t| t.id == tid) else {
             return (None, None);
         };
         if let terminal_psi::StructuralTypeShape::Reference { referent, .. } = &decl.shape {
@@ -747,8 +697,7 @@ impl<'a> FnLowerCtx<'a> {
         // Returns `(stride, elem_ty, elem_scalar, is_indirect_view, inline_data_offset)`
         let tid = cur_ty?;
         let decl = self
-            .module
-            .types
+            .body_plan
             .structural_types
             .iter()
             .find(|t| t.id == tid)?;
@@ -907,8 +856,7 @@ pub(super) fn lower_single_function(
     func: &AbstractFunction,
     vector_plan: Option<&AbstractOperationPlan>,
     meta: &CompiledFunctionMeta,
-    module: &TerminalModule,
-    providers: &AdmittedNativeProviders<'_>,
+    body_plan: &target_lowering::stack::StackBodyPlan<'_>,
     import_plan: &WasmImportPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
     compiler_builtins: &FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
@@ -926,8 +874,7 @@ pub(super) fn lower_single_function(
     let param_count = meta.sig.params.len() as u32;
     let mut ctx = FnLowerCtx {
         meta,
-        module,
-        providers,
+        body_plan,
         import_plan,
         fixed_activations,
         compiler_builtins,

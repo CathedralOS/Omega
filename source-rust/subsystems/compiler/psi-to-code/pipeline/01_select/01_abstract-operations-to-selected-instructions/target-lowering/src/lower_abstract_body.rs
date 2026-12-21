@@ -53,6 +53,7 @@ mod abstract_input;
 mod descriptor_input;
 mod emission_facts;
 mod preparation;
+pub mod stack;
 #[path = "target_lowering/target_lowering.rs"]
 mod target_lowering;
 mod target_replay;

@@ -9,85 +9,7 @@ use crate::wasm::component::model::{
     ExternName, InstanceDecl, TypeBound,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum WasiP2Interface {
-    IoError,
-    IoPoll,
-    IoStreams,
-    ClocksWallClock,
-    ClocksMonotonicClock,
-    CliExit,
-    CliEnvironment,
-    CliStdin,
-    CliStdout,
-    CliStderr,
-    FilesystemTypes,
-    FilesystemPreopens,
-}
-
-impl WasiP2Interface {
-    pub const COUNT: usize = 12;
-
-    pub const ALL: [Self; Self::COUNT] = [
-        Self::IoError,
-        Self::IoPoll,
-        Self::IoStreams,
-        Self::ClocksWallClock,
-        Self::ClocksMonotonicClock,
-        Self::CliExit,
-        Self::CliEnvironment,
-        Self::CliStdin,
-        Self::CliStdout,
-        Self::CliStderr,
-        Self::FilesystemTypes,
-        Self::FilesystemPreopens,
-    ];
-
-    #[inline]
-    pub const fn index(self) -> usize {
-        self as usize
-    }
-
-    #[inline]
-    pub const fn bit(self) -> u16 {
-        1u16 << (self as u8)
-    }
-
-    pub fn from_module_name(name: &str) -> Option<Self> {
-        match name {
-            "wasi:io/error@0.2.0" => Some(Self::IoError),
-            "wasi:io/poll@0.2.0" => Some(Self::IoPoll),
-            "wasi:io/streams@0.2.0" => Some(Self::IoStreams),
-            "wasi:clocks/wall-clock@0.2.0" => Some(Self::ClocksWallClock),
-            "wasi:clocks/monotonic-clock@0.2.0" => Some(Self::ClocksMonotonicClock),
-            "wasi:cli/exit@0.2.0" => Some(Self::CliExit),
-            "wasi:cli/environment@0.2.0" => Some(Self::CliEnvironment),
-            "wasi:cli/stdin@0.2.0" => Some(Self::CliStdin),
-            "wasi:cli/stdout@0.2.0" => Some(Self::CliStdout),
-            "wasi:cli/stderr@0.2.0" => Some(Self::CliStderr),
-            "wasi:filesystem/types@0.2.0" => Some(Self::FilesystemTypes),
-            "wasi:filesystem/preopens@0.2.0" => Some(Self::FilesystemPreopens),
-            _ => None,
-        }
-    }
-
-    pub fn interface_name(self) -> &'static str {
-        match self {
-            Self::IoError => "wasi:io/error@0.2.0",
-            Self::IoPoll => "wasi:io/poll@0.2.0",
-            Self::IoStreams => "wasi:io/streams@0.2.0",
-            Self::ClocksWallClock => "wasi:clocks/wall-clock@0.2.0",
-            Self::ClocksMonotonicClock => "wasi:clocks/monotonic-clock@0.2.0",
-            Self::CliExit => "wasi:cli/exit@0.2.0",
-            Self::CliEnvironment => "wasi:cli/environment@0.2.0",
-            Self::CliStdin => "wasi:cli/stdin@0.2.0",
-            Self::CliStdout => "wasi:cli/stdout@0.2.0",
-            Self::CliStderr => "wasi:cli/stderr@0.2.0",
-            Self::FilesystemTypes => "wasi:filesystem/types@0.2.0",
-            Self::FilesystemPreopens => "wasi:filesystem/preopens@0.2.0",
-        }
-    }
-}
+use host_provider_inputs::wasm::WasiP2Interface;
 
 /// Zero-allocation O(1) bitset over the 12 WASI Preview 2 interfaces.
 /// Mirrors `source/subsystems/compiler/psi-to-code/targets/wasm/components/wit_and_wasi_p2.omg`.
@@ -196,7 +118,7 @@ pub struct PlannedLoweredImport {
 pub fn collect_required_interfaces(core_imports: &[Import]) -> WasiP2InterfaceSet {
     let mut set = WasiP2InterfaceSet::new();
     for imp in core_imports {
-        if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
+        if let Some(iface) = imp.provider.interface {
             set.insert(iface);
         }
     }
@@ -286,7 +208,7 @@ pub fn emit_component_imports(
                 imp.module, imp.name
             )
         })?;
-        if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
+        if let Some(iface) = imp.provider.interface {
             used_funcs_by_iface.insert(iface, imp.name.as_str());
         } else {
             custom_by_module
@@ -383,7 +305,7 @@ pub fn emit_component_imports(
             continue;
         };
         let core_sig = core_types[tidx as usize].clone();
-        if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
+        if let Some(iface) = imp.provider.interface {
             if let Some(resource) = WasiResource::drop_import(iface, &imp.name) {
                 let res_name = resource.export_name();
                 let res_type_idx = *reg.types_by_name.get(&(iface, res_name)).ok_or_else(|| {
@@ -1473,6 +1395,7 @@ mod tests {
 
     fn func_import(module: &str, name: &str, type_index: u32) -> Import {
         Import {
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(module, name),
             module: module.to_owned(),
             name: name.to_owned(),
             desc: ImportDesc::Func(type_index),

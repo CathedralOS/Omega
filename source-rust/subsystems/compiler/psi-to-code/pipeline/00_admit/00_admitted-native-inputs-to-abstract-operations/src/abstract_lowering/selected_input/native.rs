@@ -438,6 +438,13 @@ impl VerifiedNativeArtifactInput {
         self.optimization_input.seal_native_calls(installation)
     }
 
+    pub(crate) fn bind_stack_abi(
+        &mut self,
+        providers: &provider_admission::AdmittedNativeProviders<'_>,
+    ) -> Result<(), &'static str> {
+        self.optimization_input.bind_stack_abi(providers)
+    }
+
     pub(crate) fn retain_admitted_native_callbacks(
         &mut self,
         callbacks: provider_admission::AdmittedNativeCallbackCohort,

@@ -830,8 +830,7 @@ pub(super) fn lower_operation(
             out.push(Instruction::LocalSet(ctx.tmp_addr_a));
 
             let mut decl_shape = cur_ty.and_then(|tid| {
-                ctx.module
-                    .types
+                ctx.body_plan
                     .structural_types
                     .iter()
                     .find(|t| t.id == tid)
@@ -844,8 +843,7 @@ pub(super) fn lower_operation(
                 emit_addr_load(0, ctx.is_memory64, out);
                 out.push(Instruction::LocalSet(ctx.tmp_addr_a));
                 decl_shape = ctx
-                    .module
-                    .types
+                    .body_plan
                     .structural_types
                     .iter()
                     .find(|t| t.id == referent_id)
@@ -1494,7 +1492,7 @@ pub(super) fn lower_operation(
         AbstractOperation::SelectMachine {
             result, descriptor, ..
         } => {
-            let slot = machine_for_descriptor(ctx.module, *descriptor)
+            let slot = machine_for_descriptor(ctx.body_plan, *descriptor)
                 .and_then(|mid| ctx.table_slots.get(&mid).copied())
                 .unwrap_or(0);
             let dst = ctx.bind_value(result.value, ValType::I32);

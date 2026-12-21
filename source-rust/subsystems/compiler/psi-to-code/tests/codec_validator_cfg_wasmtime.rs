@@ -215,6 +215,7 @@ fn validator_positive_and_negative_twins() {
     with_ambient.imports.push(Import {
         module: "env".into(),
         name: "ambient_leak".into(),
+        provider: host_provider_inputs::wasm::WasmProvider::for_import("env", "ambient_leak"),
         desc: ImportDesc::Func(0),
     });
     with_ambient.exports[1].index = 1;
@@ -1223,11 +1224,19 @@ fn wasi_hello_world_with_explicit_imports_runs_in_wasmtime() {
             Import {
                 module: "wasi_snapshot_preview1".into(),
                 name: "fd_write".into(),
+                provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                    "wasi_snapshot_preview1",
+                    "fd_write",
+                ),
                 desc: ImportDesc::Func(0),
             },
             Import {
                 module: "wasi_snapshot_preview1".into(),
                 name: "proc_exit".into(),
+                provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                    "wasi_snapshot_preview1",
+                    "proc_exit",
+                ),
                 desc: ImportDesc::Func(1),
             },
         ],

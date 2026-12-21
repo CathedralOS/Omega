@@ -146,6 +146,7 @@ pub(crate) fn bind(program: Program) -> Result<(FramedProgram, u64), String> {
     let count = code.len() as u64;
     Ok((
         FramedProgram {
+            publication: program.publication,
             entry: program.entry,
             code,
             data: program.data,

@@ -561,6 +561,7 @@ fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
     let mut func_indices = Vec::<u32>::with_capacity(sigs.len());
 
     imports.push(Import {
+        provider: Default::default(),
         module: "mod".to_owned(),
         name: "$imports".to_owned(),
         desc: ImportDesc::Table(TableType {
@@ -577,6 +578,7 @@ fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
     for (shim_i, sig) in sigs.iter().enumerate() {
         let type_idx = crate::wasm::lower::imports_exports::intern_type_ref(&mut types, sig);
         imports.push(Import {
+            provider: Default::default(),
             module: "mod".to_owned(),
             name: format!("f{shim_i}"),
             desc: ImportDesc::Func(type_idx),
@@ -624,6 +626,7 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
         },
     ];
     let imports = vec![Import {
+        provider: Default::default(),
         module: "mod".to_owned(),
         name: "memory".to_owned(),
         desc: ImportDesc::Memory(MemoryType {

@@ -14,6 +14,7 @@
 #[path = "../issuer/src/lib.rs"]
 pub mod issuer;
 
+use semantic_vocabulary::{MachineDescriptorId, MachineId};
 use target_vocabulary::publication::SemanticEmissionFacts;
 
 /// Only target lowering issues the instructions and obligations for a body together.
@@ -24,6 +25,7 @@ use target_vocabulary::publication::SemanticEmissionFacts;
 /// }
 /// ```
 pub struct NativeBodyPlan {
+    descriptors: Vec<(MachineDescriptorId, MachineId)>,
     selection: legalized_operations::PreparedInstructionSelection,
     facts: SemanticEmissionFacts, // Carries the target audit token until `release_audit_token` or `into_selection`.
     private_references: Vec<function_identity::MachineFunctionIdentity>, // Private callees referenced by `selection`; kept private so callers cannot drop them.
@@ -35,12 +37,19 @@ impl NativeBodyPlan {
         selection: legalized_operations::PreparedInstructionSelection,
         facts: SemanticEmissionFacts,
         private_references: Vec<function_identity::MachineFunctionIdentity>,
+        descriptors: Vec<(MachineDescriptorId, MachineId)>,
     ) -> Self {
         Self {
+            descriptors,
             selection,
             facts,
             private_references,
         }
+    }
+
+    /// Machine targets in descriptor ID order for indirect call selection.
+    pub fn callable_descriptors(&self) -> &[(MachineDescriptorId, MachineId)] {
+        &self.descriptors
     }
 
     pub const fn semantic_facts(&self) -> &SemanticEmissionFacts {

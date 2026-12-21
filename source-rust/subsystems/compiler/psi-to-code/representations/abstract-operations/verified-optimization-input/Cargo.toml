@@ -14,6 +14,7 @@ language-core = { path = "../../../../foundation/language-core" }
 [dependencies]
 optimization-unit-semantics = { path = "../optimization-unit-semantics" }
 terminal-work = { path = "../../../../psi/semantics/work" }
+host-provider-inputs = { path = "../../admitted-native-inputs/host-providers" }
 abstract-operations = { path = ".." }
 build-providers = { path = "../../../../build/providers" }
 calling-conventions = { path = "../../../targets/calling-conventions" }

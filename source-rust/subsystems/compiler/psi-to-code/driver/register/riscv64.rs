@@ -26,22 +26,18 @@ pub(super) fn produce<'contract>(
             "linux_riscv64 cannot link native providers or callbacks",
         )]);
     }
-    // Preserve the fresh publication origin only for an explicit stage audit.
-    let publication = root
-        .replay
-        .as_ref()
-        .map(|_| Box::new(root.plan.semantic_facts().clone()));
     let (framed, retained) = prepare_register_body(
         root,
         observation,
         String::from,
-        |body| isa_riscv64::select(body.execution_plan().plan()),
+        isa_riscv64::select,
         |program| Ok(program.optimize()),
         isa_riscv64::bind,
     )
     .map_err(|reason| vec![Diagnostic::error(reason)])?;
     observation.enter(NativePipelineStage::SelectedFormEncoding);
-    let text = isa_riscv64::encode(framed).map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let (text, publication) =
+        isa_riscv64::encode(framed).map_err(|reason| vec![Diagnostic::error(reason)])?;
     let providers = NativeImageProviders::from_admission(
         planned.providers,
         planning.admission.providers.selected_provider_plans,

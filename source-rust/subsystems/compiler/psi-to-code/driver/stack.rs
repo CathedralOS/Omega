@@ -20,8 +20,10 @@ pub(super) fn produce(
         .entry_settlement
         .as_ref()
         .and_then(|s| s.physical_entry_machine());
-    let plan = realization.admitted.input.plan();
-    let module = realization.admitted.input.module();
+    let plan = target_lowering::stack::StackBodyPlan::lower(
+        realization.admitted.input.optimization_input(),
+    )
+    .map_err(|reason| vec![Diagnostic::error(reason)])?;
 
     let product_name_owned = match image_request {
         target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) => Some(
@@ -38,11 +40,9 @@ pub(super) fn produce(
         }
     };
     let emitted = crate::wasm::emit_wasm_module(crate::wasm::WasmEmitRequest {
-        plan,
-        module,
+        plan: &plan,
         target_profile,
         native_target,
-        providers: &realization.admitted.providers,
         entry_machine,
         image_request,
         emit_name_section: true,

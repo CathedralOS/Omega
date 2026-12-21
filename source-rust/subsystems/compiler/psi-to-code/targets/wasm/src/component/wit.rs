@@ -2,9 +2,9 @@
 
 use crate::wasm::id_table::{FlatMap, FlatSet};
 
-use abstract_operations::{AbstractFunction, AbstractFunctionResult, AbstractOperationPlan};
+use abstract_operations::{AbstractFunction, AbstractFunctionResult};
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralTypeId};
-use terminal_psi::{BoundaryParameterKind, StructuralTypeShape, TerminalModule};
+use terminal_psi::{BoundaryParameterKind, StructuralTypeShape};
 
 use crate::wasm::codec::{DefinedFunction, FuncType, Instruction, MemArg, ValType};
 use crate::wasm::component::model::{ComponentFuncType, ComponentPrimType, ComponentValType};
@@ -337,7 +337,7 @@ pub fn scalar_to_wit_type(scalar: ScalarType, is_memory64: bool) -> WitType {
 
 pub fn structural_to_wit_type(
     struct_id: StructuralTypeId,
-    module: &TerminalModule,
+    module: &target_lowering::stack::StackBodyPlan<'_>,
     layouts: &WasmLayouts,
     is_memory64: bool,
     visiting: &mut Vec<StructuralTypeId>,
@@ -544,8 +544,7 @@ impl<'a, T> AbstractFunctionIndex<'a, T> {
 /// `list<u8>`, `record`), or has `> 16` flat parameters.
 pub(crate) fn prepare_wit_exports(
     export_specs: &[WasmExportSpec],
-    plan: &AbstractOperationPlan,
-    module: &TerminalModule,
+    plan: &target_lowering::stack::StackBodyPlan<'_>,
     layouts: &WasmLayouts,
     fn_metas: &crate::wasm::id_table::FlatIdMap<
         semantic_vocabulary::MachineId,
@@ -559,7 +558,7 @@ pub(crate) fn prepare_wit_exports(
     functions: &mut Vec<DefinedFunction>,
     core_exports: &mut Vec<crate::wasm::codec::Export>,
     exported_names: &mut FlatSet<String>,
-) -> Vec<WitExportSpec> {
+) -> Result<Vec<WitExportSpec>, Vec<diagnostics::Diagnostic>> {
     let mut out = Vec::new();
     let mut used_wit_names = FlatSet::new();
     let fn_index = AbstractFunctionIndex::new(&plan.functions, export_specs.len(), |f| f.machine);
@@ -584,28 +583,10 @@ pub(crate) fn prepare_wit_exports(
             }
         }
 
-        let machine = module.machine(spec.machine_id);
-        let param_order: Vec<BoundaryParameterKind> = machine
-            .map(|m| m.contract.parameter_order.clone())
-            .filter(|ord| {
-                let s_cnt = ord
-                    .iter()
-                    .filter(|k| **k == BoundaryParameterKind::Scalar)
-                    .count();
-                let st_cnt = ord
-                    .iter()
-                    .filter(|k| **k == BoundaryParameterKind::Structural)
-                    .count();
-                s_cnt == abs_fn.parameters.len() && st_cnt == abs_fn.structural_parameters.len()
-            })
-            .unwrap_or_else(|| {
-                let total = abs_fn.parameters.len() + abs_fn.structural_parameters.len();
-                let mut v = Vec::with_capacity(total);
-                v.resize(abs_fn.parameters.len(), BoundaryParameterKind::Scalar);
-                v.resize(total, BoundaryParameterKind::Structural);
-                v
-            });
-
+        let (param_order, _) = plan
+            .abi()
+            .function(spec.machine_id)
+            .ok_or_else(|| vec![diagnostics::Diagnostic::error("missing WIT export ABI")])?;
         let mut wit_params = Vec::with_capacity(param_order.len());
         let mut scalar_idx = 0usize;
         let mut struct_idx = 0usize;
@@ -628,7 +609,7 @@ pub(crate) fn prepare_wit_exports(
                     let mut visiting = Vec::new();
                     if let Some(wty) = structural_to_wit_type(
                         sp.structural_type,
-                        module,
+                        plan,
                         layouts,
                         is_memory64,
                         &mut visiting,
@@ -660,7 +641,7 @@ pub(crate) fn prepare_wit_exports(
                     None
                 } else if let Some(wty) = structural_to_wit_type(
                     s.structural_type,
-                    module,
+                    plan,
                     layouts,
                     is_memory64,
                     &mut visiting,
@@ -773,7 +754,7 @@ pub(crate) fn prepare_wit_exports(
         });
     }
 
-    out
+    Ok(out)
 }
 
 fn val_type_to_wit(vt: ValType) -> WitType {
