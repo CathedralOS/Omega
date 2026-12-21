@@ -64,13 +64,13 @@ machine prepare(
     product_start: u64,
     output: @mutable Entry
 )
-    requires product_start <= pool.length
+    requires 24 <= product_start && product_start <= pool.length
     crashes? Trap {
     // The Build has two additional toolchain pages. The Product entry
     // resolves its logical filename in the package's own storage.
     let bytes: @[u8] = match build {
         true ->
-            "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Tests { disabled: bool8; } public data Inputs { private_filesystem: bool8; } public data Settings { disabled: bool8; inputs: Inputs; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }",
+            "<build-prelude>/Build/mod.omgpublic data Marker {}public data BuildPlan { tests: BuildTests; } public data BuildTests { disabled: bool8; } public data TestInvocationInputs { private_filesystem: bool8; } public data TestGroupSettings { disabled: bool8; inputs: TestInvocationInputs; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @BuildTests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable TestGroupSettings reaches none; } public machine build_selection_receiver(b: @mutable BuildPlan) -> @mutable BuildPlan { b }",
         false -> pool
     };
     mutable additional: [|batch|::ParsedSource; 2];
@@ -79,7 +79,7 @@ machine prepare(
     match build {
         true -> {
             output.file.path = |custody|::TextSpan { start: 0, len: 12 };
-            output.file.source = |custody|::TextSpan { start: 24, len: 141 };
+            output.file.source = |custody|::TextSpan { start: 24, len: product_start - 24 };
             output.file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
             check(bytes.length > 50);
             additional[0].file.source_id.index = 1;
@@ -116,7 +116,35 @@ machine prepare(
     let entry: @[u8] = @pool[start..start + len];
     check(|syntax|::parse_text(entry, @mutable output.workspace.parsed) in |syntax|::ParseResult::Complete);
     match build {
-        true -> resolve_and_type(entry, bytes, selection, @additional[..], @mutable bindings[..], output),
+        true -> {
+            resolve_and_type(entry, bytes, selection, @additional[..], @mutable bindings[..], output);
+            mutable facts: [|preparation|::PreparedPage; 3];
+            check(|preparation|::prepare_with_entry(
+                @output.workspace.parsed.roots,
+                @output.binding,
+                @additional[..],
+                @bindings[..],
+                @output.page[..],
+                @mutable output.workspace.resolved,
+                @mutable output.workspace.typed,
+                @mutable output.workspace.prepared,
+                @mutable facts[..]
+            ) in |preparation|::ModuleResult::Complete);
+            check(|lowering|::lower_with_entry(
+                entry,
+                @output.workspace.parsed,
+                @output.binding,
+                bytes,
+                @additional[..],
+                @bindings[..],
+                @output.page[..],
+                @facts[..],
+                @mutable output.workspace.resolved,
+                @mutable output.workspace.typed,
+                @mutable output.workspace.prepared,
+                @mutable output.workspace.lowered
+            ) in |lowering|::ModuleResult::Complete);
+        },
         false -> resolve_and_type(entry, bytes, selection, @additional[..0], @mutable bindings[..0], output)
     }
 }
@@ -497,42 +525,61 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     satisfies RegistrationTests::run
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() requires 1u32 == 1u32 ensures !false reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha requires true ensures true reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable BuildPlan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() requires 1u32 == 1u32 ensures !false reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha requires true ensures true reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
     mutable build: Entry;
-    prepare(pool, true, 165, @mutable build);
-    exercise_product(pool, @build)
+    prepare(pool, true, 170, @mutable build);
+    let name: u32 = |symbols|::lookup_name_id(@build.workspace.resolved.names, "build");
+    let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build.workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
+    check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
+    check(build.workspace.typed.selection_count == 2 && build.workspace.resolved.build_plan != 0);
+    mutable workspace: |frontend|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(
+        issuer as u64,
+        @build.binding,
+        1,
+        @mutable build.workspace,
+        @mutable workspace,
+        @mutable bytes[..]
+    );
+    match result {
+        |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
+            check(machine_symbol == issuer && written > 0);
+            exercise_product(pool, @build, issuer, fingerprint, |publication|::sites(@workspace))
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
 }
 
 // Keep the two compiler workspaces in separate frames. The combined
 // frame exceeds the addressable range of the native test runner.
 machine exercise_product(
     pool: @[u8],
-    build: @Entry
+    build: @Entry,
+    issuer: u32,
+    fingerprint: [u8; 32],
+    companion: @|publication|::Sites
 )
-    requires pool.length > 165
+    requires pool.length > 170
     terminates?
     crashes? Trap {
     mutable product: Entry;
-    prepare(pool, false, 165, @mutable product);
-    let name: u32 = |symbols|::lookup_name_id(@build.workspace.resolved.names, "build");
-    let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build.workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
-    check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
-    check(build.workspace.typed.selection_count == 2);
+    prepare(pool, false, 170, @mutable product);
     mutable session: |installed|::Session;
     session.last_activation = 1;
     session.host.registrations.owner.activation_id = 1;
     mutable owner: |tickets|::Owner;
     owner.invocation = 1;
-    owner.fingerprint[0] = 9;
+    owner.fingerprint = fingerprint;
     install(@mutable session, owner);
     execute(@mutable session, 1, 0);
     execute(@mutable session, 0, 1);
     // Beta expects bytes from a test that traps without writing. Alpha has no expectation.
     check(|streams|::set(@mutable session.host.roots.streams, 0, |streams|::STDOUT, "42"));
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
-    mutable companion: |publication|::Sites;
-    check(|fixture|::group_sites(@build.workspace, issuer, owner.fingerprint, "|suite|::Tests::alpha", "|suite|::Tests::beta", @mutable companion));
-    check(|returned|::retain(@companion, @session.host.roots, 1, 9, 1, @mutable session.groups));
+    check(|returned|::retain(companion, @session.host.roots, 1, 9, 1, @mutable session.groups));
     let trait_name: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, "Tests");
     let parent: u32 = |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
     let first: u32 = |symbols|::find_child_by_name_and_kind(
@@ -571,7 +618,7 @@ machine exercise_product(
     execute(@mutable session, 1, 0);
     execute(@mutable session, 1, 1);
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(@companion, @session.host.roots, 2, 9, 1, @mutable session.groups));
+    check(|returned|::retain(companion, @session.host.roots, 2, 9, 1, @mutable session.groups));
     let duplicate: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..]);
     check(duplicate.status == |policy|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
     owner.invocation = 3;
@@ -581,7 +628,7 @@ machine exercise_product(
     // Only the second registration ran. It becomes the first event.
     execute(@mutable session, 1, 0);
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(@companion, @session.host.roots, 3, 9, 1, @mutable session.groups));
+    check(|returned|::retain(companion, @session.host.roots, 3, 9, 1, @mutable session.groups));
     let single: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..1]);
     check(single.status == |policy|::DECL_OK && single.count == 1);
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));

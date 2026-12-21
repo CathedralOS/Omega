@@ -7,17 +7,4 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/checked-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/lowered-program" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/symbol-resolved-trees/symbol-table" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/typed-trees/type_records/type_system_indices" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi/pipeline/03_check/07_checked-program-to-psi" }));
 }
