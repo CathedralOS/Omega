@@ -145,7 +145,7 @@
 1 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/expression_queries.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/lower_syntax.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/coverage/match_rows.omg
-2 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/proofs/numeric_policy.omg
+1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/proofs/numeric_policy.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/publication/publication.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/blocks.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/crash_routes.omg

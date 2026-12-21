@@ -9,6 +9,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects}/ceilings.omg;
+use call_preconditions.omg;
 
 public const MAX_CALL_EDGES: u64 = |checked|::MAX_CALL_EDGES;
 
@@ -50,6 +51,9 @@ data Rank [copy] {
     upper_parameter: u64;
     upper_carrier: u32;
     upper_is_length: bool;
+    bounded_distance: bool;
+    fixed_limit: u64;
+    positive_at_entry: bool;
     scale: u64;
     offset: u64;
 }
@@ -71,10 +75,21 @@ machine rank(
             let ty: u32 = local.type_id;
             let is_unsigned_scalar: bool = ty == |types|::TYPE_U8 || ty == |types|::TYPE_U16 || ty == |types|::TYPE_U32 || ty == |types|::TYPE_U64;
             let upper_id: u64 = prog.rank_upper_local as u64;
-            transition upper_id != 0u64 {
+            transition prog.bounded_distance || upper_id != 0u64 {
                 true -> {
                     transition {
                         !local.is_param || local.is_mutable || !is_unsigned_scalar || prog.rank_scale == 0u64 -> Rank { .. },
+                        prog.bounded_distance && (prog.rank_scale != 1 || prog.rank_offset != 0) -> Rank { .. },
+                        prog.bounded_distance && upper_id == 0 && !prog.rank_upper_is_length && prog.fixed_limit > 0 ->
+                            Rank {
+                                local: id as u32,
+                                parameter: (id - 1) - start,
+                                carrier: ty,
+                                scale: 1,
+                                bounded_distance: true,
+                                fixed_limit: prog.fixed_limit,
+                                ..
+                            },
                         upper_id <= start || upper_id > program.locals.length || upper_id > program.local_count as u64 || upper_id - start > owner.param_count as u64 ->
                             Rank { .. },
                         _ -> {
@@ -98,6 +113,18 @@ machine rank(
                                         upper_parameter: (upper_id - 1) - start,
                                         upper_carrier: upper_ty,
                                         upper_is_length: prog.rank_upper_is_length,
+                                        bounded_distance: prog.bounded_distance,
+                                        fixed_limit: 0,
+                                        positive_at_entry: prog.bounded_distance && |call_preconditions|::inherited_comparison(
+                                            program,
+                                            (slot + 1) as u32,
+                                            ty,
+                                            |ir|::ParameterRelation::Less,
+                                            id as u32,
+                                            false,
+                                            upper_id as u32,
+                                            prog.rank_upper_is_length
+                                        ),
                                         scale: prog.rank_scale,
                                         offset: prog.rank_offset
                                     },
@@ -269,18 +296,24 @@ machine compare_affine_difference(
 ) -> Comparison {
     let cursor_arg: u64 = (call.arg_b as u64) +| target.parameter;
     let upper_arg: u64 = (call.arg_b as u64) +| target.upper_parameter;
+    let fixed: bool = source.bounded_distance && source.upper_local == 0;
     transition {
-        source.upper_local == 0 || target.upper_local == 0 || source.scale == 0 || source.scale != target.scale || source.upper_is_length != target.upper_is_length || source.carrier != target.carrier || target.parameter >= call.imm_u64 || target.upper_parameter >= call.imm_u64 || cursor_arg >= program.args.length || cursor_arg >= program.arg_count as u64 || upper_arg >= program.args.length || upper_arg >= program.arg_count as u64 ->
+        source.bounded_distance != target.bounded_distance || source.fixed_limit != target.fixed_limit || source.scale == 0 || source.scale != target.scale || source.upper_is_length != target.upper_is_length || source.carrier != target.carrier || target.parameter >= call.imm_u64 || cursor_arg >= program.args.length || cursor_arg >= program.arg_count as u64 ->
+            Comparison::Unknown,
+        !fixed && (source.upper_local == 0 || target.upper_local == 0 || target.upper_parameter >= call.imm_u64 || upper_arg >= program.args.length || upper_arg >= program.arg_count as u64) ->
             Comparison::Unknown,
         _ -> {
-            let upper_id: u64 = immutable_producer(graph, program, program.args[upper_arg] as u64);
+            let upper_id: u64 = match fixed {
+                true -> 0,
+                false -> immutable_producer(graph, program, program.args[upper_arg] as u64)
+            };
             let upper_slot: u64 = upper_id -| 1u64;
             let cursor_id: u64 = immutable_producer(graph, program, program.args[cursor_arg] as u64);
             let cursor_slot: u64 = cursor_id -| 1u64;
-            transition upper_id > 0 && upper_slot < program.insts.length && upper_slot < program.inst_count as u64 && reads_upper(
+            transition (fixed || (upper_id > 0 && upper_slot < program.insts.length && upper_slot < program.inst_count as u64 && reads_upper(
                     program.insts[upper_slot],
                     source
-                ) && cursor_id > 0 && cursor_slot < program.insts.length && cursor_slot < program.inst_count as u64 {
+                ))) && cursor_id > 0 && cursor_slot < program.insts.length && cursor_slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
                 true -> {
                     let value: |ir|::LoweredInst = program.insts[cursor_slot];
@@ -299,6 +332,13 @@ machine compare_affine_difference(
                                 right > 0 && right <= program.insts.length && reads_rank(program.insts[right - 1], source) -> left,
                                 _ -> 0u64
                             };
+                            let base: u64 = match step_id == right {
+                                true -> left,
+                                false -> right
+                            };
+                            let positive: bool = source.positive_at_entry || (fixed && base > 0 && base <= verdict.ranges.length && verdict.ranges[base - 1].known
+                                && verdict.ranges[base - 1].minimum >= 0 && verdict.ranges[base - 1].minimum <= verdict.ranges[base - 1].maximum
+                                && verdict.ranges[base - 1].maximum < source.fixed_limit as i128);
                             let step_min: u64 = match {
                                 step_id > 0 && step_id <= program.insts.length && program.insts[step_id - 1].op == |ir|::OP_CONST_UINT && program.insts[step_id - 1].type_id == source.carrier ->
                                     program.insts[step_id - 1].imm_u64,
@@ -308,6 +348,8 @@ machine compare_affine_difference(
                             };
                             transition {
                                 step_min == 0u64 -> Comparison::Unknown,
+                                // Clamped distance stays zero after the endpoint.
+                                source.bounded_distance && !positive -> Comparison::NonIncreasing,
                                 _ -> {
                                     // Drop in measure = source.scale * step_min + source.offset - target.offset.
                                     let gain: u64 = source.scale *| step_min;
@@ -340,7 +382,8 @@ machine compare(
 ) -> Comparison {
     let argument: u64 = (call.arg_b as u64) +| target.parameter;
     transition {
-        source.upper_local != 0 || target.upper_local != 0 -> compare_affine_difference(graph, program, verdict, source, target, call),
+        source.bounded_distance || target.bounded_distance || source.upper_local != 0 || target.upper_local != 0 ->
+            compare_affine_difference(graph, program, verdict, source, target, call),
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
         _ -> {

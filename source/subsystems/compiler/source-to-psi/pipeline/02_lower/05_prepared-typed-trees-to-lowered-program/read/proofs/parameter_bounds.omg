@@ -1249,7 +1249,7 @@ machine collect(
                         _ -> {
                             let lhs: u64 = a - 1;
                             let rhs: u64 = b - 1;
-                            compound(source, tables, resolved, typed, prepared, target, id - 1, program) || compare(
+                            compound(tables, resolved, typed, prepared, target, id - 1, program) || compare(
                                 source,
                                 tables,
                                 resolved,
@@ -3345,10 +3345,7 @@ machine narrow_boundary_result(
         member == 0u32 || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length -> false,
         resolved.result_owner[variable] != member || !(tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name) -> false,
         _ -> {
-            let ty: u32 = match |tside|::type_kind(@typed.pool, return_type) == |tside|::TY_KIND_POLICY_INTEGER {
-                true -> |tside|::type_data_a(@typed.pool, return_type),
-                false -> return_type
-            };
+            let ty: u32 = |tside|::runtime_carrier(typed, return_type);
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
             let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
             let scalar_ok: bool = (kind == |tside|::TY_KIND_INT && width > 0u64 && width <= 64u64) || (!is_ne && kind == |tside|::TY_KIND_BOOL);
@@ -3492,10 +3489,7 @@ machine narrow(
                 variable >= typed.expr_types.length || parameter.type_id != typed.expr_types[variable] -> |tside|::TYPE_NONE,
                 _ -> |tside|::TYPE_U64
             };
-            let ty: u32 = match |tside|::type_kind(@typed.pool, raw_ty) == |tside|::TY_KIND_POLICY_INTEGER {
-                true -> |tside|::type_data_a(@typed.pool, raw_ty),
-                false -> raw_ty
-            };
+            let ty: u32 = |tside|::runtime_carrier(typed, raw_ty);
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
             let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
             let is_float: bool = ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64;
@@ -4457,26 +4451,7 @@ machine natural(
     }
 }
 
-machine subject_policy(
-    source: @|spelling_pool|::StringPool,
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
-    slot: u64,
-    operand: |ir|::GuardSubject
-) -> u8 {
-    let local: u64 = operand.local as u64;
-    match {
-        local == 0 || local > program.locals.length -> 0,
-        operand.field == 0 -> program.locals[local - 1].numeric_policy,
-        slot < typed.member_fields.length -> |policies|::field_policy_from_symbol(source, tables, resolved, typed.member_fields[slot]),
-        _ -> 0
-    }
-}
-
 machine compound(
-    source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -4554,12 +4529,12 @@ machine compound(
                 endpoint < 0 || endpoint > 18446744073709551615i128 || scale < 0 || scale > 18446744073709551615i128 || product.left >= typed.expr_types.length || sum.right >= typed.expr_types.length ->
                     false,
                 _ -> {
-                    let carrier: u32 = typed.expr_types[product.left];
+                    let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, typed.expr_types[product.left]);
+                    let carrier: u32 = runtime.carrier;
                     let factor: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, product.left);
                     let addend: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, sum.right);
-                    let policy: u8 = subject_policy(source, tables, resolved, typed, program, product.left, factor);
-                    let other: u8 = subject_policy(source, tables, resolved, typed, program, sum.right, addend);
-                    factor.local != 0 && addend.local != 0 && policy == other && policy <= 1 && carrier == typed.expr_types[sum.right] && |tside|::type_kind(
+                    let policy: u8 = runtime.policy;
+                    factor.local != 0 && addend.local != 0 && policy <= 1 && typed.expr_types[product.left] == typed.expr_types[sum.right] && |tside|::type_kind(
                         @typed.pool,
                         carrier
                     ) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, carrier) <= 64 && retain_guard(

@@ -714,128 +714,6 @@ machine check_preconditions(
         }
     }
 
-    machine inherited_comparison(
-        program: @|lpir|::LoweredProgram,
-        caller_machine_idx: u32,
-        carrier: u32,
-        relation: |lpir|::ParameterRelation,
-        left_local: u32,
-        left_length: bool,
-        right_local: u32,
-        right_length: bool
-    ) -> bool {
-        transition caller_machine_idx == 0u32 || left_local == |lpir|::LOCAL_NONE || right_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
-                || program.comparison_count > program.comparisons.length {
-            true -> false,
-            false -> {
-                transition |lpir|::comparison_index_ready(program) {
-                    true ->
-                        scan_caller_chain(
-                            program,
-                            carrier,
-                            relation,
-                            left_local,
-                            left_length,
-                            right_local,
-                            right_length,
-                            |lpir|::first_comparison_for_owner(program, (caller_machine_idx - 1u32) as u64),
-                            |lpir|::MAX_PARAMETER_COMPARISONS
-                        ),
-                    false ->
-                        scan_caller(
-                            program,
-                            (caller_machine_idx - 1u32) as u64,
-                            carrier,
-                            relation,
-                            left_local,
-                            left_length,
-                            right_local,
-                            right_length,
-                            program.comparison_count
-                        )
-                }
-            }
-        }
-
-        machine scan_caller_chain(
-            program: @|lpir|::LoweredProgram,
-            carrier: u32,
-            relation: |lpir|::ParameterRelation,
-            left_local: u32,
-            left_length: bool,
-            right_local: u32,
-            right_length: bool,
-            slot_one_based: u64,
-            fuel: u64
-        ) -> bool
-            terminates by fuel {
-            transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
-                true -> false,
-                false -> {
-                    let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
-                    let direct_match: bool = pair.carrier == carrier && pair.left == left_local && pair.right == right_local && pair.left_length == left_length
-                        && pair.right_length == right_length;
-                    let sym_eq: bool = pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
-                        && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
-                    let entails: bool = match relation {
-                        |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
-                        |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
-                        |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
-                    };
-                    transition entails {
-                        true -> true,
-                        false ->
-                            scan_caller_chain(
-                                program,
-                                carrier,
-                                relation,
-                                left_local,
-                                left_length,
-                                right_local,
-                                right_length,
-                                |lpir|::next_comparison_for_owner(program, slot_one_based),
-                                fuel - 1u64
-                            )
-                    }
-                }
-            }
-        }
-
-        machine scan_caller(
-            program: @|lpir|::LoweredProgram,
-            owner: u64,
-            carrier: u32,
-            relation: |lpir|::ParameterRelation,
-            left_local: u32,
-            left_length: bool,
-            right_local: u32,
-            right_length: bool,
-            remaining: u64
-        ) -> bool
-            requires remaining <= program.comparisons.length
-            terminates by remaining {
-            transition remaining == 0u64 {
-                true -> false,
-                false -> {
-                    let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                    let direct_match: bool = pair.owner == owner && pair.carrier == carrier && pair.left == left_local && pair.right == right_local
-                        && pair.left_length == left_length && pair.right_length == right_length;
-                    let sym_eq: bool = pair.owner == owner && pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
-                        && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
-                    let entails: bool = match relation {
-                        |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
-                        |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
-                        |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
-                    };
-                    transition entails {
-                        true -> true,
-                        false -> scan_caller(program, owner, carrier, relation, left_local, left_length, right_local, right_length, remaining - 1u64)
-                    }
-                }
-            }
-        }
-    }
-
     // A dominating edge can order the two arguments even when their
     // independent intervals overlap. Only reuse immutable bindings (or
     // immutable slice-length parameters).
@@ -980,6 +858,128 @@ machine check_preconditions(
                     }
                 };
                 prove(program, facts, base, callee, first, count, offset + 1, machine_idx, block_idx, inst_id, workspace, verdict)
+            }
+        }
+    }
+}
+
+public machine inherited_comparison(
+    program: @|lpir|::LoweredProgram,
+    caller_machine_idx: u32,
+    carrier: u32,
+    relation: |lpir|::ParameterRelation,
+    left_local: u32,
+    left_length: bool,
+    right_local: u32,
+    right_length: bool
+) -> bool {
+    transition caller_machine_idx == 0u32 || left_local == |lpir|::LOCAL_NONE || right_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
+            || program.comparison_count > program.comparisons.length {
+        true -> false,
+        false -> {
+            transition |lpir|::comparison_index_ready(program) {
+                true ->
+                    scan_caller_chain(
+                        program,
+                        carrier,
+                        relation,
+                        left_local,
+                        left_length,
+                        right_local,
+                        right_length,
+                        |lpir|::first_comparison_for_owner(program, (caller_machine_idx - 1u32) as u64),
+                        |lpir|::MAX_PARAMETER_COMPARISONS
+                    ),
+                false ->
+                    scan_caller(
+                        program,
+                        (caller_machine_idx - 1u32) as u64,
+                        carrier,
+                        relation,
+                        left_local,
+                        left_length,
+                        right_local,
+                        right_length,
+                        program.comparison_count
+                    )
+            }
+        }
+    }
+
+    machine scan_caller_chain(
+        program: @|lpir|::LoweredProgram,
+        carrier: u32,
+        relation: |lpir|::ParameterRelation,
+        left_local: u32,
+        left_length: bool,
+        right_local: u32,
+        right_length: bool,
+        slot_one_based: u64,
+        fuel: u64
+    ) -> bool
+        terminates by fuel {
+        transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+            true -> false,
+            false -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                let direct_match: bool = pair.carrier == carrier && pair.left == left_local && pair.right == right_local && pair.left_length == left_length
+                    && pair.right_length == right_length;
+                let sym_eq: bool = pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local && pair.right == left_local
+                    && pair.left_length == right_length && pair.right_length == left_length;
+                let entails: bool = match relation {
+                    |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
+                    |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
+                    |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
+                };
+                transition entails {
+                    true -> true,
+                    false ->
+                        scan_caller_chain(
+                            program,
+                            carrier,
+                            relation,
+                            left_local,
+                            left_length,
+                            right_local,
+                            right_length,
+                            |lpir|::next_comparison_for_owner(program, slot_one_based),
+                            fuel - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_caller(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        carrier: u32,
+        relation: |lpir|::ParameterRelation,
+        left_local: u32,
+        left_length: bool,
+        right_local: u32,
+        right_length: bool,
+        remaining: u64
+    ) -> bool
+        requires remaining <= program.comparisons.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
+                let direct_match: bool = pair.owner == owner && pair.carrier == carrier && pair.left == left_local && pair.right == right_local
+                    && pair.left_length == left_length && pair.right_length == right_length;
+                let sym_eq: bool = pair.owner == owner && pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
+                    && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
+                let entails: bool = match relation {
+                    |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
+                    |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
+                    |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
+                };
+                transition entails {
+                    true -> true,
+                    false -> scan_caller(program, owner, carrier, relation, left_local, left_length, right_local, right_length, remaining - 1u64)
+                }
             }
         }
     }

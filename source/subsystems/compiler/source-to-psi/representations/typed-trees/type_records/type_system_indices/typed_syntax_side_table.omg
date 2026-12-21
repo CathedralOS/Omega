@@ -217,6 +217,7 @@ public data DomainPredicate [copy] {
     direct_const_indices: bool;
     // Sealed whole-subject observation retained for an installed byte domain.
     byte_mask: u8;
+    arithmetic_policy: u8;
     subject: u32;
     facts: |rel|::PageHandleSpan;
 }
@@ -847,22 +848,48 @@ public machine zero_typed_metrics(
     }
 }
 
-// Policy operators keep their selected domain. SSA values and storage use
-// the fixed-width integer beneath it, including at array boundaries.
+// Preserve domain identity through typing. Only the runtime boundary may
+// compare a qualified declaration to its unqualified SSA carrier.
+public data RuntimeType [copy] {
+    carrier: u32;
+    domain: u32;
+}
+
+public machine runtime_type(
+    pool: @TypePool,
+    instance: u32
+) -> RuntimeType {
+    transition type_kind(pool, instance) == TY_KIND_POLICY_INTEGER {
+        false -> RuntimeType { carrier: instance, domain: 0 },
+        true -> {
+            let carrier: u32 = type_data_a(pool, instance);
+            let domain: u32 = type_data_b(pool, instance);
+            let width: u32 = type_data_b(pool, carrier);
+            match type_kind(pool, carrier) == TY_KIND_INT && width > 0 && width <= (|integers|::MAX_INTEGER_BITS as u32) && type_data_a(pool, carrier) <= 1
+                    && domain != 0 {
+                true -> RuntimeType { carrier: carrier, domain: domain },
+                false -> RuntimeType { carrier: TYPE_NONE, domain: 0 }
+            }
+        }
+    }
+}
+
 public machine runtime_carrier(
     typed: @TypedSyntaxSideTable,
     instance: u32
 ) -> u32 {
-    transition type_kind(@typed.pool, instance) == TY_KIND_POLICY_INTEGER {
-        false -> instance,
-        true -> {
-            let carrier: u32 = type_data_a(@typed.pool, instance);
-            match type_kind(@typed.pool, carrier) == TY_KIND_INT && type_data_b(@typed.pool, carrier) > 0 && type_data_a(@typed.pool, carrier) <= 1
-                    && type_data_b(@typed.pool, instance) != 0 {
-                true -> carrier,
-                false -> TYPE_NONE
-            }
-        }
+    runtime_type(@typed.pool, instance).carrier
+}
+
+public machine runtime_types_compatible(
+    pool: @TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    let required: RuntimeType = runtime_type(pool, expected);
+    transition type_kind(pool, expected) == TY_KIND_POLICY_INTEGER {
+        true -> required.carrier != TYPE_NONE && (actual == expected || actual == required.carrier),
+        false -> types_compatible(pool, expected, actual)
     }
 }
 
@@ -1483,6 +1510,14 @@ public machine reference_access_forms(
     lent: u32
 ) -> bool {
     parent <= REF_ACCESS_WRITE_ONLY && lent <= REF_ACCESS_WRITE_ONLY && |semantics|::ref_access_forms(parent as u8, lent as u8)
+}
+
+public machine accepts_runtime_argument(
+    pool: @TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    runtime_types_compatible(pool, formal, actual) || lends_shared_argument(pool, formal, actual)
 }
 
 public machine accepts_call_argument(

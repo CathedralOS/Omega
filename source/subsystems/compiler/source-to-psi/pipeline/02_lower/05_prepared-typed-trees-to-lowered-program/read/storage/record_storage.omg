@@ -30,6 +30,9 @@ machine default_application(
     let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
     let first: u64 = binders.start.arena_index as u64;
     transition {
+        // Lifetime arguments select an interned application with no type slots.
+        definition.generics.lifetime_parameters.count > 0 && binders.count == 0 && facts.count == 0 ->
+            |types|::find_type(@typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, 0, 0),
         generation == 0 || binders.count != 1 || binders.start.generation != generation || first == 0 || first >(tables.generics.type_count as u64) || first > tables.generics.types.length ->
             0,
         !(tables.generics.types[first - 1].kind in |decl|::TypeParameterKind::Const) -> 0,
@@ -491,6 +494,7 @@ public machine close_records(
                 }
             },
             kind == |types|::TY_KIND_DATA -> |ir|::can_zero_record(program, |types|::type_data_a(pool, value)),
+            kind == |types|::TY_KIND_GENERIC_INSTANCE -> |ir|::can_zero_application(program, |types|::type_data_a(pool, value), value),
             _ ->
                 value == |types|::TYPE_BOOL || value == |types|::TYPE_F32 || value == |types|::TYPE_F64 || kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_POLICY_INTEGER
         }
@@ -511,8 +515,9 @@ public machine plain_storage(
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (definition.generics.type_parameters.count == 0
-        || (defaulting && application != 0)) && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
-        && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
+        || (defaulting && application != 0)) && (definition.generics.lifetime_parameters.count == 0 || (defaulting && application != 0 && definition.generics.type_parameters.count == 0
+        && definition.requires_facts.count == 0)) && definition.cleanup_selection.arena_index == 0 && definition.quotient.carrier.arena_index == 0
+        && definition.retired.count == 0;
     transition {
         !plain -> false,
         count == 0 ->
@@ -645,7 +650,10 @@ machine direct_field(
             _ -> {
                 let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
                 transition node {
-                    |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, context),
+                    |references|::TypeReferenceNode::Named { .. } ->
+                        named(tables, resolved, typed, ref, ty, context) || lifetime_field(tables, resolved, typed, ref, ty, context),
+                    |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
+                        arguments.count == 0 && lifetime_arguments.count > 0 && lifetime_field(tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::Constrained { .. } -> policy_field(policy_enabled, tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                         transition depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation
@@ -693,11 +701,9 @@ machine direct_field(
                     |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                         let index: u64 = constraints.start.arena_index as u64;
                         let generation: u32 = tables.text.sources[0].generation;
-                        let tagged: bool = |types|::type_kind(@typed.pool, field_type) == |types|::TY_KIND_POLICY_INTEGER;
-                        let carrier: u32 = match tagged {
-                            true -> |types|::type_data_a(@typed.pool, field_type),
-                            false -> field_type
-                        };
+                        let runtime: |types|::RuntimeType = |types|::runtime_type(@typed.pool, field_type);
+                        let tagged: bool = runtime.domain != 0;
+                        let carrier: u32 = runtime.carrier;
                         transition {
                             generation == 0 || base_type.generation != generation || constraints.start.generation != generation || constraints.count != 1 ->
                                 false,
@@ -712,7 +718,7 @@ machine direct_field(
                                         reference <= resolved.type_syms.length && resolved.type_syms[reference - 1] == |types|::type_data_b(
                                             @typed.pool,
                                             field_type
-                                        ) && |policies|::numeric_policy_from_type_id(resolved, typed, field_type) != 0,
+                                        ) && |policies|::lower_type(typed, field_type).policy != 0,
                                     false ->
                                         policy_enabled && context in FieldUse::Default && !resolved.has_file_selection && |policies|::numeric_policy_from_constraint(
                                             @tables.spellings,
@@ -736,6 +742,20 @@ machine direct_field(
             (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) -> value == extent,
             _ -> false
         }
+    }
+
+    machine lifetime_field(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        reference: u64,
+        instance: u32,
+        context: FieldUse
+    ) -> bool {
+        let owner: u64 = |types|::type_data_a(@typed.pool, instance) as u64;
+        context in FieldUse::Default && reference > 0 && reference <= resolved.type_syms.length && reference <= tables.type_references.count && owner > 0
+            && owner <= resolved.data_lifetime_count.length && resolved.data_lifetime_count[owner - 1] > 0 && resolved.type_syms[reference - 1] as u64 == owner
+            && |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_c(@typed.pool, instance) == 0
     }
 
     machine named(

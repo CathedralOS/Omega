@@ -1405,8 +1405,7 @@ machine check_instruction(
                         true -> |lowered_types|::type_data_a(@facts.pool, ty),
                         false -> |lowered_types|::TYPE_NONE
                     };
-                    let elem_carrier: u32 = |lowered_types|::runtime_carrier(facts, elem_ty);
-                    match is_collection && elem_carrier != |lowered_types|::TYPE_NONE && (elem_ty == inst.type_id || elem_carrier == inst.type_id) {
+                    match is_collection && |lowered_types|::runtime_types_equal(facts, elem_ty, inst.type_id) {
                         true -> {
                             |borrow_checks|::record_projection(program, facts, inst, inst_slot, base - 1, workspace);
                             match bit_width > 0u32 && bit_width <= 64u32 {
@@ -1725,8 +1724,8 @@ machine check_instruction(
                     let param_start: u64 = |lowered_types|::type_data_a(@facts.pool, sig_ty) as u64;
                     let param_count: u64 = |lowered_types|::type_data_b(@facts.pool, sig_ty) as u64;
                     let ret_ty: u32 = |lowered_types|::type_data_c(@facts.pool, sig_ty);
-                    match sig_ty != |lowered_types|::TYPE_NONE && inst.imm_u64 == param_count && |lowered_types|::types_compatible(
-                            @facts.pool,
+                    match sig_ty != |lowered_types|::TYPE_NONE && inst.imm_u64 == param_count && |lowered_types|::runtime_types_compatible(
+                            facts,
                             ret_ty,
                             inst.type_id
                         ) {

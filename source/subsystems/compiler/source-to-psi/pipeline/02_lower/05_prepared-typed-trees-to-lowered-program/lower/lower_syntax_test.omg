@@ -25,6 +25,11 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
+public trait PolicyLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
 public trait LowerSyntaxTests {
     machine build_prelude()
         crashes? Trap;
@@ -260,6 +265,7 @@ public machine test_lower_add_machine_to_ssa()
     // Operator selection is a call, even when the spelling is primitive.
     // Missing preparation must never silently switch back to addition.
     typed.call_targets[last] = add_sym;
+    typed.domain_predicates[6].arithmetic_policy = 1;
     typed.expr_types[last] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, 7, 0);
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, source);
@@ -1561,6 +1567,7 @@ public machine test_declared_scalar_zero_is_a_local_store()
         match carrier == |tside|::TYPE_I8 {
             false -> {},
             true -> {
+                typed.domain_predicates[6].arithmetic_policy = 1;
                 let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, carrier, 7, 0);
                 set_sym_type(@mutable typed, local, tagged);
                 typed.type_ref_types[1] = tagged;
@@ -2003,7 +2010,7 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
 }
 
 public machine test_policy_integer_signature_uses_runtime_carrier()
-    satisfies LowerSyntaxTests::run
+    satisfies PolicyLoweringTests::run
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -2016,6 +2023,14 @@ public machine test_policy_integer_signature_uses_runtime_carrier()
     require_ok(domain > 0);
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
+    match domain > 0 && (domain as u64) <= typed.domain_predicates.length {
+        true -> {
+            typed.domain_predicates[(domain as u64) - 1].arithmetic_policy = 3;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I8, domain, 0);
     typed.pool.args[0] = tagged;
     typed.pool.args_count = 1;
@@ -2051,7 +2066,7 @@ public machine test_policy_integer_signature_uses_runtime_carrier()
 }
 
 public machine test_numeric_policy_propagation_and_removal_cast()
-    satisfies LowerSyntaxTests::run
+    satisfies PolicyLoweringTests::run
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -2154,9 +2169,21 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     prepared.expr_const[0] = |pside|::const_uint(10);
     typed.expr_types[1] = |tside|::TYPE_U64;
     prepared.expr_const[1] = |pside|::const_uint(20);
-    typed.expr_types[2] = |tside|::TYPE_U64;
-    typed.expr_types[3] = |tside|::TYPE_U64;
-    typed.expr_types[4] = |tside|::TYPE_U64;
+    let policy: u32 = |rside|::intern_name(@mutable resolved.names, "Saturating");
+    let domain: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, policy, true, 0, 15, 25);
+    let slot: u64 = (domain as u64) -| 1;
+    match domain != 0 && slot < typed.domain_predicates.length {
+        true -> {
+            typed.domain_predicates[slot].arithmetic_policy = 2;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, domain, 0);
+    typed.expr_types[2] = tagged;
+    typed.expr_types[3] = tagged;
+    typed.expr_types[4] = tagged;
     typed.expr_types[5] = |tside|::TYPE_U64;
     typed.expr_types[6] = |tside|::TYPE_U64;
 
@@ -2182,9 +2209,6 @@ public machine test_numeric_policy_propagation_and_removal_cast()
 
     // A policy on the exact selected domain constrains the type. A scalar
     // refinement on the same carrier still needs a value proof.
-    let policy: u32 = |rside|::intern_name(@mutable resolved.names, "Saturating");
-    let domain: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, policy, true, 0, 15, 25);
-    let slot: u64 = (domain as u64) -| 1;
     match domain != 0 && slot < typed.domain_predicates.length {
         true -> {
             typed.domain_predicates[slot].facts = make_span(0, 1);
@@ -2195,7 +2219,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     };
     typed.membership_domains[2] = domain;
     typed.membership_domains[3] = domain;
-    typed.expr_types[2] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, domain, 0);
+    typed.expr_types[3] = |tside|::TYPE_U64;
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, src);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);

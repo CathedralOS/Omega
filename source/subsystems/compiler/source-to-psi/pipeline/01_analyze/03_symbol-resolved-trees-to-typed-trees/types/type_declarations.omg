@@ -1769,6 +1769,27 @@ machine scalar_alias_target(
 
 // Collect domain signatures before any bodies. The implicit subject is
 // independent of the indices written after the domain name.
+// Resolve the arithmetic tag once, only for the authenticated policy module.
+machine arithmetic_policy(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    domain: u32
+) -> u8 {
+    let index: u64 = domain as u64;
+    transition index > 0 && index <= resolved.symbol_name.length && is_policy_domain(resolved, typed, domain) {
+        false -> 0,
+        true -> {
+            let name: u32 = resolved.symbol_name[index - 1];
+            match {
+                |rside|::name_equals(@resolved.names, name, "Wrapping") -> 1,
+                |rside|::name_equals(@resolved.names, name, "Saturating") -> 2,
+                |rside|::name_equals(@resolved.names, name, "Trapping") -> 3,
+                _ -> 0
+            }
+        }
+    }
+}
+
 public machine type_domain_declaration(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1814,7 +1835,9 @@ public machine type_domain_declaration(
             retain_cleanup_selection(tables, resolved, declaration.cleanup_selection, symbol, target, typed);
             bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             let kind: u8 = |tside|::type_kind(@typed.pool, target);
+            let policy: u8 = arithmetic_policy(resolved, typed, symbol);
             typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate {
+                arithmetic_policy: policy,
                 indices: declaration.index_arguments,
                 byte_mask: match (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(@typed.pool, target) == |tside|::TYPE_U8 {
                     true -> byte_mask,

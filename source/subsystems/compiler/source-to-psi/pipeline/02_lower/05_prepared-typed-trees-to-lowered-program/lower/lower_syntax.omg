@@ -130,8 +130,6 @@ data ExprValueMap {
     bindings: [u32; |tside|::MAX_TYPED_SYMBOLS];
     fact_result: u32;
     values: [u32; |pside|::MAX_PREPARED_EXPRS];
-    expr_policy: [u8; |pside|::MAX_PREPARED_EXPRS];
-    sym_policy: [u8; |tside|::MAX_TYPED_SYMBOLS];
 }
 
 machine domain_symbol_from_type_ref(
@@ -184,42 +182,6 @@ machine domain_symbol_from_type_ref(
             }
         }
     }
-}
-
-machine get_expr_policy(
-    val_map: @ExprValueMap,
-    handle: |rel|::PageHandle
-) -> u8 {
-    let idx: u64 = handle.arena_index as u64;
-    match idx > 0u64 && idx <= |pside|::MAX_PREPARED_EXPRS {
-        true -> val_map.expr_policy[idx - 1u64],
-        false -> 0u8
-    }
-}
-
-machine get_sym_policy(
-    val_map: @ExprValueMap,
-    sym: u32
-) -> u8 {
-    let idx: u64 = sym as u64;
-    match idx > 0u64 && idx <= |tside|::MAX_TYPED_SYMBOLS {
-        true -> val_map.sym_policy[idx - 1u64],
-        false -> 0u8
-    }
-}
-
-machine set_sym_policy(
-    val_map: @mutable ExprValueMap,
-    sym: u32,
-    policy: u8
-) {
-    let idx: u64 = sym as u64;
-    match idx > 0u64 && idx <= |tside|::MAX_TYPED_SYMBOLS {
-        true -> {
-            val_map.sym_policy[idx - 1u64] = policy;
-        },
-        false -> {}
-    };
 }
 
 data MachineLowerItem [copy] {
@@ -1853,6 +1815,7 @@ machine can_zero_declaration(
                             let symbol: u32 = resolved.type_syms[index - 1];
                             transition {
                                 kind == |tside|::TY_KIND_DATA -> symbol == owner && |lpir|::can_zero_record(program, owner),
+                                kind == |tside|::TY_KIND_GENERIC_INSTANCE -> symbol == owner && |lpir|::can_zero_application(program, owner, ty),
                                 kind == |tside|::TY_KIND_BOOL || |tside|::is_numeric_type(@typed.pool, ty) ->
                                     can_zero_named_scalar(resolved, typed, name, symbol, ty),
                                 _ -> false
@@ -2342,7 +2305,8 @@ machine finish_lower_expr(
                         true -> specialized_result(resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
                         false -> instance_type(@val_map.substitutions, declared, program)
                     };
-                    let expr_ty: u32 = |tside|::runtime_carrier(typed, instance);
+                    let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
+                    let expr_ty: u32 = runtime.carrier;
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
@@ -2427,11 +2391,6 @@ machine finish_lower_expr(
                                     let ordering_code: u8 = match is_builtin_ordering_sym && expr_ty == |tside|::TYPE_U8 {
                                         true -> ordering_literal_code(source, tables, name, members),
                                         false -> 0u8
-                                    };
-                                    let name_policy: u8 = get_sym_policy(val_map, sym);
-                                    val_map.expr_policy[slot] = match name_policy != 0u8 {
-                                        true -> name_policy,
-                                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
                                     };
                                     let bound: u32 = predicate_value(val_map, sym);
                                     let sym_const: |pside|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, val_map.owner_spec, sym);
@@ -2527,7 +2486,6 @@ machine finish_lower_expr(
                                         |exprs|::UnaryOperator::LogicalNot ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_LOG_NOT, expr_ty, operand_val, 0u32, 0u64),
                                         |exprs|::UnaryOperator::Dereference -> {
-                                            val_map.expr_policy[slot] = get_expr_policy(val_map, operand_handle);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_DEREF, expr_ty, operand_val, 0u32, 0u64)
                                         },
                                         |exprs|::UnaryOperator::BitwiseNot -> {
@@ -2630,19 +2588,11 @@ machine finish_lower_expr(
                                                 },
                                                 false -> {}
                                             };
-                                            let lhs_policy: u64 = get_expr_policy(val_map, expression.left) as u64;
-                                            let rhs_policy: u64 = get_expr_policy(val_map, expression.right) as u64;
+                                            // The selected result owns the policy. A shift count has an independent type.
                                             let effective_suffix: u64 = match {
                                                 suffix != 0u64 -> suffix,
-                                                strict_op != 0u64 && lhs_policy != 0u64 && (op == |lpir|::OP_SHL || op == |lpir|::OP_SHR || rhs_policy == 0u64 || rhs_policy == lhs_policy) ->
-                                                    lhs_policy,
+                                                strict_op != 0u64 && !comparison -> runtime.policy as u64,
                                                 _ -> 0u64
-                                            };
-                                            // A written suffix selects this instruction only. Its
-                                            // normal result carries no policy domain.
-                                            val_map.expr_policy[slot] = match suffix != 0 || comparison {
-                                                true -> 0u8,
-                                                false -> effective_suffix as u8
                                             };
                                             let is_float_negation: bool = expression.negation && op == |lpir|::OP_SUB && (expr_ty == |tside|::TYPE_F32
                                                 || expr_ty == |tside|::TYPE_F64);
@@ -2675,18 +2625,6 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::Cast { expression } -> {
                                     let src_val: u32 = get_expr_val(val_map, expression.value);
                                     let is_domain_add: bool = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
-                                    let is_domain_remove: bool = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE;
-                                    val_map.expr_policy[slot] = match {
-                                        is_domain_add -> |policies|::numeric_policy_from_constraint(source, @tables.type_references, expression.semantic_domain),
-                                        is_domain_remove -> 0u8,
-                                        _ -> {
-                                            let ty_policy: u8 = |policies|::numeric_policy_from_type_id(resolved, typed, instance);
-                                            match ty_policy != 0u8 {
-                                                true -> ty_policy,
-                                                false -> get_expr_policy(val_map, expression.value)
-                                            }
-                                        }
-                                    };
                                     let dom_sym: u32 = match is_domain_add && slot < typed.membership_domains.length {
                                         true -> typed.membership_domains[slot],
                                         false -> 0u32
@@ -2707,11 +2645,6 @@ machine finish_lower_expr(
                                             && expr_ty == |tside|::TYPE_U64 {
                                         true -> |lpir|::append_inst(program, block_id, |lpir|::OP_COLLECTION_LENGTH, expr_ty, recv_val, 0, 0),
                                         false -> {
-                                            let fpol: u8 = |policies|::field_policy_from_symbol(source, tables, resolved, typed.member_fields[slot]);
-                                            val_map.expr_policy[slot] = match fpol != 0u8 {
-                                                true -> fpol,
-                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
-                                            };
                                             let field_offset: u32 = member_field_offset(resolved, typed, prepared, slot, program);
                                             let variant: u64 = projection_case(typed, resolved, slot);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, variant)
@@ -2744,11 +2677,6 @@ machine finish_lower_expr(
                                     match selector(tables, expression.index) {
                                         Index::Window { bounds } -> emit_window(program, block_id, coll_val, expr_ty, bounds, val_map),
                                         Index::Element -> {
-                                            let ipol: u8 = get_expr_policy(val_map, expression.collection);
-                                            val_map.expr_policy[slot] = match ipol != 0u8 {
-                                                true -> ipol,
-                                                false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
-                                            };
                                             let idx_val: u32 = collection_index(program, block_id, val_map, expression.index);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
                                         }
@@ -2872,11 +2800,6 @@ machine finish_lower_expr(
                                                                         val_map,
                                                                         program
                                                                     );
-                                                                    val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(
-                                                                        resolved,
-                                                                        typed,
-                                                                        instance
-                                                                    );
                                                                     match target {
                                                                         |pside|::CallTarget::Value { symbol,.. } if symbol > 0 && (symbol as u64) <= typed.callable_contracts.length -> {
                                                                             val_map.calls_open_callable = val_map.calls_open_callable || typed.callable_contracts[(symbol as u64) - 1].may_diverge;
@@ -2928,7 +2851,6 @@ machine finish_lower_expr(
                                                         val_map,
                                                         program
                                                     );
-                                                    val_map.expr_policy[slot] = |policies|::numeric_policy_from_type_id(resolved, typed, instance);
                                                     let call: |pside|::PreparedCall = prepared.calls[slot];
                                                     match append_value_arguments(
                                                             @tables.expressions,
@@ -2961,7 +2883,6 @@ machine finish_lower_expr(
                                     }
                                 },
                                 |exprs|::ExpressionNode::Block { value } -> {
-                                    val_map.expr_policy[slot] = get_expr_policy(val_map, value.tail);
                                     get_expr_val(val_map, value.tail)
                                 },
                                 _ -> {
@@ -3829,17 +3750,15 @@ machine expand_local(
         _ -> {
             let symbol: u32 = |rside|::local_symbol(resolved, (statement.arena_index - 1) as u64);
             let instance: u32 = instance_type(@values.substitutions, get_sym_type(typed, symbol), program);
-            let carrier: u32 = |tside|::runtime_carrier(typed, instance);
-            let policy: u8 = |policies|::numeric_policy_from_type_ref(source, tables, local.type_reference);
-            set_sym_policy(
-                values,
-                symbol,
-                match policy != 0u8 {
-                    true -> policy,
-                    false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
-                }
-            );
+            let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
+            let carrier: u32 = runtime.carrier;
             let id: u32 = |lpir|::append_local(program, symbol, carrier, false, local.is_mutable);
+            match id > 0 && (id as u64) <= program.locals.length {
+                true -> {
+                    program.locals[(id as u64) - 1].numeric_policy = runtime.policy;
+                },
+                false -> {}
+            };
             match local.initial_value.arena_index == 0 {
                 true -> initialize_local(tables, resolved, typed, statement, local, block, id, instance, program),
                 false -> {
@@ -5538,7 +5457,8 @@ machine lower_instance(
                 let mutable_input: bool = offset < ordinary && pslot < parameters.items.length && parameters.items[pslot].is_mutable;
                 let declared: u32 = get_sym_type(typed, param_sym);
                 let instance: u32 = instance_type(@val_map.substitutions, declared, program);
-                let param_ty: u32 = |tside|::runtime_carrier(typed, instance);
+                let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
+                let param_ty: u32 = runtime.carrier;
                 match val_map.substitutions.active && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE && declared == |tside|::type_data_c(
                         @typed.pool,
                         get_sym_type(typed, machine_sym)
@@ -5546,15 +5466,6 @@ machine lower_instance(
                     true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
                     false -> {}
                 };
-                let param_pol: u8 = |policies|::numeric_policy_from_type_ref(source, tables, reference);
-                set_sym_policy(
-                    val_map,
-                    param_sym,
-                    match param_pol != 0u8 {
-                        true -> param_pol,
-                        false -> |policies|::numeric_policy_from_type_id(resolved, typed, instance)
-                    }
-                );
                 transition {
                     param_sym == 0 || (offset >= ordinary && (param_ty == |tside|::TYPE_NONE || reference.arena_index == 0)) ->
                         |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
@@ -5568,7 +5479,7 @@ machine lower_instance(
                         let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, writable_param);
                         match local_id > 0 && (local_id as u64) <= program.locals.length {
                             true -> {
-                                program.locals[(local_id as u64) - 1].numeric_policy = get_sym_policy(val_map, param_sym);
+                                program.locals[(local_id as u64) - 1].numeric_policy = runtime.policy;
                             },
                             false -> {}
                         };

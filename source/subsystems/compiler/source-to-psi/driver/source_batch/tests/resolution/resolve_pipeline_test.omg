@@ -4782,3 +4782,26 @@ public machine test_ranked_forward_result()
     let invalid: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (-1i32), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
     require_ok(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
+
+public machine test_lifetime_record_defaults_require_a_zeroable_active_case()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let empty: @[u8] = "data Slot<'input> { case Missing; case Present(values: @'input [u8]); } data List<'input> { slots: [Slot<'input>; 2]; } machine main() { let items: List; let copy: List = items; }";
+    require_ok(|envelope|::parse_through_check_text(empty, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let borrowed: @[u8] = "data Slot<'input> { case Present(values: @'input [u8]); case Missing; } data List<'input> { slots: [Slot<'input>; 2]; } machine main() { let items: List; let copy: List = items; }";
+    require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+}
+
+public machine test_bounded_distance_requires_a_strict_step_before_the_endpoint()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let strict: @[u8] = "machine walk(cursor: u64) -> u64 requires cursor <= 4 terminates by (cursor, 4) -> Nat::BoundedDistance { transition cursor < 4 { true -> step(cursor), false -> cursor } } machine step(cursor: u64) -> u64 requires cursor < 4 terminates by (cursor, 4) -> Nat::BoundedDistance { walk(cursor + 1) } machine main() {}";
+    let same: @[u8] = "machine walk(cursor: u64) -> u64 requires cursor <= 4 terminates by (cursor, 4) -> Nat::BoundedDistance { transition cursor < 4 { true -> step(cursor), false -> cursor } } machine step(cursor: u64) -> u64 requires cursor < 4 terminates by (cursor, 4) -> Nat::BoundedDistance { walk(cursor) } machine main() {}";
+    let clamped: @[u8] = "machine walk(cursor: u64) -> u64 requires cursor <= 4 terminates by (cursor, 3) -> Nat::BoundedDistance { transition cursor < 4 { true -> step(cursor), false -> cursor } } machine step(cursor: u64) -> u64 requires cursor < 4 terminates by (cursor, 3) -> Nat::BoundedDistance { walk(cursor + 1) } machine main() {}";
+    require_ok(|envelope|::parse_through_check_text(strict, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refuse_cycle(same, @mutable workspace);
+    refuse_cycle(clamped, @mutable workspace);
+}

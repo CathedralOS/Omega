@@ -59,7 +59,7 @@ machine indirect_args_match(
                         true -> {
                             let formal_ty: u32 = facts.pool.args[p_idx];
                             let actual_ty: u32 = program.insts[actual_slot].type_id;
-                            transition |lowered_types|::types_compatible(@facts.pool, formal_ty, actual_ty) {
+                            transition |lowered_types|::runtime_types_compatible(facts, formal_ty, actual_ty) {
                                 false -> false,
                                 true -> indirect_args_match(program, facts, param_start, arg_start, offset + 1u64, count)
                             }
@@ -184,31 +184,17 @@ machine valid_record_projection(
                                         facts.sym_types[id - 1] != field.type_id -> false,
                                         _ -> {
                                             let expected: u32 = |lowered_types|::applied_field_type(facts, ty, field.symbol);
-                                            // Stage 05 uses the unwrapped integer carrier for SSA reads and
-                                            // writes of policy-integer fields (see lower_syntax.omg:runtime_carrier).
-                                            let carrier_expected: u32 = match |lowered_types|::type_kind(@facts.pool, expected) == |lowered_types|::TY_KIND_POLICY_INTEGER {
-                                                true -> |lowered_types|::type_data_a(@facts.pool, expected),
-                                                false -> expected
-                                            };
                                             let recv_ty: u32 = program.insts[receiver - 1].type_id;
                                             let borrowed_read: bool = inst.op == |lpir|::OP_FIELD_READ && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
                                                 && |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_REFERENCE
                                                 && (|lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::REF_ACCESS_SHARED
                                                 || |lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::type_data_b(@facts.pool, recv_ty))
-                                                && (|lowered_types|::types_compatible(
-                                                @facts.pool,
+                                                && |lowered_types|::runtime_types_compatible(
+                                                facts,
                                                 expected,
                                                 |lowered_types|::type_data_a(@facts.pool, inst.type_id)
-                                            ) || |lowered_types|::types_compatible(
-                                                @facts.pool,
-                                                carrier_expected,
-                                                |lowered_types|::type_data_a(@facts.pool, inst.type_id)
-                                            ));
-                                            |lowered_types|::types_compatible(@facts.pool, expected, inst.type_id) || |lowered_types|::types_compatible(
-                                                @facts.pool,
-                                                carrier_expected,
-                                                inst.type_id
-                                            ) || borrowed_read
+                                            );
+                                            |lowered_types|::runtime_types_compatible(facts, expected, inst.type_id) || borrowed_read
                                         }
                                     }
                                 }
@@ -458,7 +444,7 @@ machine arguments_match(
                     let accepted: bool = match expected {
                         ArgumentTypes::Call { first } -> {
                             let at: u64 = first +| offset;
-                            at < facts.pool.args.length && |lowered_types|::accepts_call_argument(@facts.pool, facts.pool.args[at], actual)
+                            at < facts.pool.args.length && |lowered_types|::accepts_call_argument(facts, facts.pool.args[at], actual)
                         },
                         ArgumentTypes::Payload { receiver, first } -> {
                             let at: u64 = first +| offset;
@@ -468,12 +454,8 @@ machine arguments_match(
                                     let field: |lpir|::SourceField = program.fields[at];
                                     let field_id: u64 = field.symbol as u64;
                                     let declared: u32 = |lowered_types|::applied_field_type(facts, receiver, field.symbol);
-                                    // Stage 05 emits the integer carrier after the source policy is checked.
-                                    // Keep explicit qualifications distinct and require an exact carrier match.
-                                    let carrier: u32 = |lowered_types|::runtime_carrier(facts, declared);
                                     field_id > 0 && field_id <= facts.sym_types.length && field.type_id != |lowered_types|::TYPE_NONE && facts.sym_types[field_id - 1] == field.type_id
-                                        && carrier != |lowered_types|::TYPE_NONE && (|lowered_types|::types_compatible(@facts.pool, declared, actual)
-                                        || actual == carrier)
+                                        && |lowered_types|::runtime_types_compatible(facts, declared, actual)
                                 }
                             }
                         }

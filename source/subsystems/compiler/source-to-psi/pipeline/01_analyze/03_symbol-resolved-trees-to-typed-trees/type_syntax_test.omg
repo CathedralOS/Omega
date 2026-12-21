@@ -1183,7 +1183,7 @@ public machine test_type_alias_cycle_refusal()
 }
 
 public machine test_mixed_policy_comparison_requires_the_declared_operand_order()
-    satisfies TypeSyntaxTests::run
+    satisfies PolicyBoundaryTests::run
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
@@ -4510,7 +4510,7 @@ public machine test_nested_unspecialized_const_generic_constructor_infers_string
 }
 
 public machine test_policy_shift_and_combined_cast_twins()
-    satisfies TypeSyntaxTests::run
+    satisfies PolicyBoundaryTests::run
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -4555,7 +4555,7 @@ public machine test_policy_shift_and_combined_cast_twins()
 }
 
 public machine test_combined_carrier_and_policy_cast_twins()
-    satisfies TypeSyntaxTests::run
+    satisfies PolicyBoundaryTests::run
     crashes? Trap {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
@@ -5121,4 +5121,40 @@ public machine test_policy_untyped_expr_operand_twins()
     };
     typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
     require_ok(|domains|::policy_operand(@tables, make_handle(2), |tside|::TYPE_UNTYPED_INT, policy_i32, @mutable typed) == |tside|::TYPE_UNTYPED_INT);
+}
+
+public trait PolicyBoundaryTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_policy_operator_and_argument_boundaries()
+    satisfies PolicyBoundaryTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let wrapping: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U32, 7, 0);
+    let saturating: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U32, 8, 0);
+    let nested: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, wrapping, 8, 0);
+    let add: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        operator: |exprs|::BinaryOperator::Add,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    typed.policy_operators[10] = |tside|::PolicyOperator {
+        owner: 7,
+        right_owner: 0,
+        spelling: |semantics|::OP_ADD,
+        left: true,
+        right: true
+    };
+    require_ok(|policy_operators|::select(add, wrapping, wrapping, 0, @mutable typed) == wrapping);
+    require_ok(|policy_operators|::select(add, wrapping, saturating, 1, @mutable typed) == 0);
+    require_ok(|tside|::accepts_call_argument(@typed.pool, wrapping, wrapping));
+    require_ok(!|tside|::accepts_call_argument(@typed.pool, wrapping, |tside|::TYPE_U32));
+    require_ok(|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_U32));
+    require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_I32));
+    require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, |tside|::TYPE_U64));
+    require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, saturating));
+    require_ok(!|tside|::accepts_runtime_argument(@typed.pool, nested, nested));
 }
