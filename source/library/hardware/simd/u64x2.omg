@@ -9,7 +9,7 @@ use simd/simd.omg;
 // Portable 2-lane unsigned 64-bit SIMD operations.
 
 machine bool_to_u64_mask(
-    flag: bool
+    flag: bool8
 ) -> u64 {
     transition flag {
         true -> (18446744073709551615u64),

@@ -78,7 +78,7 @@ public machine initialize_struct_type(
     descriptor: @mutable [u64; 3],
     field_types: @[u64; 17],
     field_count: u64
-) -> bool
+) -> bool8
     terminates? {
     transition field_count > 0 && field_count < 17 && field_types[field_count] == 0 && populated_fields(field_types, field_count, 0) {
         true -> {
@@ -94,7 +94,7 @@ public machine initialize_struct_type(
         field_types: @[u64; 17],
         field_count: u64,
         field_index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             field_index == field_count -> true,
@@ -114,7 +114,7 @@ public machine invoke_provider_abi(
     argument_count: u32,
     argument_types: @[u64; 16],
     argument_values: @[u64; 16]
-) -> bool
+) -> bool8
     reaches |authority|::ForeignCodeExecution
     terminates? {
     mutable call_interface: [u64; 8];
@@ -133,7 +133,7 @@ public machine invoke_provider_abi(
         argument_values: @[u64; 16],
         argument_count: u64,
         argument_index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             argument_index == argument_count -> true,
@@ -149,7 +149,7 @@ public machine invoke_provider_frame(
     entry_address: u64,
     argument_roster_address: u64,
     result_home_address: u64
-) -> bool
+) -> bool8
     reaches |authority|::ForeignCodeExecution
     terminates? {
     mutable frame: [u64; 2] = [argument_roster_address, result_home_address];

@@ -165,20 +165,20 @@ machine frame_fields(
     }
 }
 
-// Converts a supported scalar (`bool`, signed, or unsigned integer) into its
-// encoded `u64` wire word (zigzag for signed types, `0`/`1` for `bool`).
+// Converts a supported scalar (`bool8`, signed, or unsigned integer) into its
+// encoded `u64` wire word (zigzag for signed types, `0`/`1` for `bool8`).
 machine compact_scalar_word<Kind>(
     value: @Kind
 ) -> u64
-    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
+    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
     transition {
-        Kind == bool -> boolean(value),
+        Kind == bool8 -> boolean(value),
         Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 -> signed(value),
         _ -> ($value as u64)
     }
 
     machine boolean(
-        value: @bool
+        value: @bool8
     ) -> u64 {
         transition $value {
             true -> 1u64,
@@ -199,7 +199,7 @@ public machine scalar_field<Kind>(
     info: @|reflect|::FieldInfo,
     value: @Kind
 )
-    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
+    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
     transition context.valid && info.has_stable_number && context.count < context.fields.length {
         true -> tag(context, info, value),
         false -> invalid(context)
@@ -211,7 +211,7 @@ public machine scalar_field<Kind>(
         value: @Kind
     )
         requires context.count < context.fields.length
-            && (Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64) {
+            && (Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64) {
         let start: u64 = context.used;
         let word: u64 = compact_scalar_word::<Kind>(value);
         transition write_unsigned(@mutable context.storage[..], start, info.stable_number) {
@@ -310,7 +310,7 @@ machine flush_fields(
         cursor: u64,
         remaining: u64,
         previous: u64,
-        has_previous: bool,
+        has_previous: bool8,
         remaining_steps: u64
     ) -> |wire|::EncodeResult
         terminates by remaining_steps
@@ -329,10 +329,10 @@ machine flush_fields(
         cursor: u64,
         remaining: u64,
         previous: u64,
-        has_previous: bool,
+        has_previous: bool8,
         slot: u64,
         best: u64,
-        found: bool,
+        found: bool8,
         number: u64,
         remaining_steps: u64
     ) -> |wire|::EncodeResult
@@ -355,10 +355,10 @@ machine flush_fields(
         cursor: u64,
         remaining: u64,
         previous: u64,
-        has_previous: bool,
+        has_previous: bool8,
         slot: u64,
         best: u64,
-        found: bool,
+        found: bool8,
         number: u64,
         remaining_steps: u64
     ) -> |wire|::EncodeResult
@@ -584,7 +584,7 @@ public machine read_blob_field<'input>(
 // surrogates, and out-of-range code points).
 public machine valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length == 0u64 {
         true -> true,
         false -> scan(bytes, 0u64, bytes.length)
@@ -594,7 +594,7 @@ public machine valid_utf8(
         bytes: @[u8],
         cursor: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_steps
         requires remaining_steps > 0u64 {
         transition {
@@ -608,7 +608,7 @@ public machine valid_utf8(
         bytes: @[u8],
         cursor: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires cursor < bytes.length && remaining_steps > 0u64 {
         let byte: u8 = bytes[cursor];
         let remaining: u64 = bytes.length - cursor;
@@ -623,7 +623,7 @@ public machine valid_utf8(
 
     machine continuation(
         byte: u8
-    ) -> bool {
+    ) -> bool8 {
         byte >= 128u8 && byte <= 191u8
     }
 
@@ -631,7 +631,7 @@ public machine valid_utf8(
         bytes: @[u8],
         cursor: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires bytes.length >= 2u64 && cursor <= bytes.length - 2u64 && remaining_steps > 0u64 {
         transition continuation(bytes[cursor + 1u64]) {
             true -> advance(bytes, cursor + 2u64, remaining_steps),
@@ -644,7 +644,7 @@ public machine valid_utf8(
         cursor: u64,
         remaining_steps: u64,
         byte: u8
-    ) -> bool
+    ) -> bool8
         requires bytes.length >= 3u64 && cursor <= bytes.length - 3u64 && remaining_steps > 0u64 {
         let second: u8 = bytes[cursor + 1u64];
         transition continuation(second) && continuation(bytes[cursor + 2u64]) && (byte != 224u8 || second >= 160u8) && (byte != 237u8 || second <= 159u8) {
@@ -658,7 +658,7 @@ public machine valid_utf8(
         cursor: u64,
         remaining_steps: u64,
         byte: u8
-    ) -> bool
+    ) -> bool8
         requires bytes.length >= 4u64 && cursor <= bytes.length - 4u64 && remaining_steps > 0u64 {
         let second: u8 = bytes[cursor + 1u64];
         transition continuation(second) && continuation(bytes[cursor + 2u64]) && continuation(bytes[cursor + 3u64]) && (byte != 240u8 || second >= 144u8)
@@ -672,7 +672,7 @@ public machine valid_utf8(
         bytes: @[u8],
         next: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires next <= bytes.length && remaining_steps > 0u64 {
         transition {
             next == bytes.length -> true,
@@ -705,7 +705,7 @@ machine compact_signed_maximum<Kind>(
 machine compact_unsigned_maximum<Kind>(
 ) -> u64 {
     transition {
-        Kind == bool -> 1u64,
+        Kind == bool8 -> 1u64,
         Kind == u8 -> 255u64,
         Kind == u16 -> 65535u64,
         Kind == u32 -> 4294967295u64,
@@ -719,7 +719,7 @@ public machine plan_scalar<Kind>(
     context: @mutable |wire|::ScalarPlanContext,
     field: @|reflect|::FieldInfo
 )
-    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
+    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
     let slot: |wire|::ScalarSlot = |wire|::ScalarSlot {
         number: field.stable_number,
         is_signed: Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64,
@@ -804,7 +804,7 @@ public machine read_payload_fields(
         cursor: u64,
         remaining: u64,
         previous: u64,
-        has_previous: bool,
+        has_previous: bool8,
         remaining_steps: u64
     ) -> |wire|::FrameRead
         terminates by remaining_steps
@@ -822,10 +822,10 @@ public machine read_payload_fields(
         cursor: u64,
         remaining: u64,
         previous: u64,
-        has_previous: bool,
+        has_previous: bool8,
         slot: u64,
         best: u64,
-        found: bool,
+        found: bool8,
         number: u64,
         remaining_steps: u64
     ) -> |wire|::FrameRead
@@ -847,10 +847,10 @@ public machine read_payload_fields(
         cursor: u64,
         remaining: u64,
         previous: u64,
-        has_previous: bool,
+        has_previous: bool8,
         slot: u64,
         best: u64,
-        found: bool,
+        found: bool8,
         number: u64,
         remaining_steps: u64
     ) -> |wire|::FrameRead
@@ -1127,7 +1127,7 @@ public machine packed_field<Kind, Element, const N: u64>(
     value: @[Element; N]
 )
     requires Kind == [Element; N]
-        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
+        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool8 || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
     compact_packed_field::<Element>(context, info, @value[..]);
 }
 
@@ -1137,7 +1137,7 @@ public machine packed_slice_field<Kind, Element>(
     value: @@[Element]
 )
     requires Kind == @[Element]
-        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
+        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool8 || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
     compact_packed_field::<Element>(context, info, @value[..]);
 }
 
@@ -1183,7 +1183,7 @@ machine compact_measure_words<Element>(
 ) -> CompactMeasure
     terminates by remaining_steps
     requires remaining_steps > 0u64
-        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
+        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool8 || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
     transition {
         index == items.length -> CompactMeasure::Measured { bytes: total, remaining_steps: remaining_steps },
         index < items.length && remaining_steps > 1u64 -> measure(items, index, total, remaining_steps),
@@ -1198,7 +1198,7 @@ machine compact_measure_words<Element>(
     ) -> CompactMeasure
         requires index < items.length
             && remaining_steps > 1u64
-            && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
+            && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool8 || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
         let size: u64 = compact_word_width(compact_scalar_word::<Element>(@items[index]));
         transition size <= 18446744073709551615u64 - total {
             true -> compact_measure_words::<Element>(items, index + 1u64, total + size, remaining_steps - 1u64),
@@ -1216,7 +1216,7 @@ machine compact_write_words<Element>(
 ) -> CompactCopy
     terminates by remaining_steps
     requires remaining_steps > 0u64
-        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
+        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool8 || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
     transition {
         index == items.length -> CompactCopy::Copied { next: cursor, remaining_steps: remaining_steps },
         index < items.length && remaining_steps > 1u64 -> write(items, index, out, cursor, remaining_steps),
@@ -1232,7 +1232,7 @@ machine compact_write_words<Element>(
     ) -> CompactCopy
         requires index < items.length
             && remaining_steps > 1u64
-            && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
+            && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool8 || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
         let word: u64 = compact_scalar_word::<Element>(@items[index]);
         transition write_unsigned(out, cursor, word) {
             |wire|::EncodeResult::Encoded { next } -> compact_write_words::<Element>(items, index + 1u64, out, next, remaining_steps - 1u64),
@@ -1353,7 +1353,7 @@ public machine compact_packed_field<Element>(
         || Element == u16
         || Element == u32
         || Element == u64
-        || Element == bool
+        || Element == bool8
         || Element == i8
         || Element == i16
         || Element == i32
@@ -1369,7 +1369,7 @@ machine compact_measure_packed<Element>(
         || Element == u16
         || Element == u32
         || Element == u64
-        || Element == bool
+        || Element == bool8
         || Element == i8
         || Element == i16
         || Element == i32
@@ -1390,7 +1390,7 @@ machine compact_write_packed<Element>(
         || Element == u16
         || Element == u32
         || Element == u64
-        || Element == bool
+        || Element == bool8
         || Element == i8
         || Element == i16
         || Element == i32
@@ -1439,9 +1439,9 @@ public machine scalar_bound<const Inspect: ScalarBoundInspector>(
 
 machine compact_scalar_width<Kind>(
 ) -> u64
-    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
+    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
     transition {
-        Kind == bool -> 1u64,
+        Kind == bool8 -> 1u64,
         Kind == u8 || Kind == i8 -> 2u64,
         Kind == u16 || Kind == i16 -> 3u64,
         Kind == u32 || Kind == i32 -> 5u64,
@@ -1453,7 +1453,7 @@ public machine max_scalar_field<Kind>(
     bound: @mutable |wire|::ScalarBound,
     field: @|reflect|::FieldInfo
 )
-    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
+    requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool8 || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64 {
     let tag: u64 = compact_word_width(field.stable_number);
     let value: u64 = compact_scalar_width::<Kind>();
     transition bound.valid && field.has_stable_number && !field.is_erased && tag <= 18446744073709551615u64 - bound.bytes {

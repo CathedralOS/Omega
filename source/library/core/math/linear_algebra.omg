@@ -19,7 +19,7 @@ use numeric/numeric_policy.omg;
 
 machine is_finite_f64(
     value: f64
-) -> bool {
+) -> bool8 {
     let difference: f64 = value - value;
     difference == 0.0
 }
@@ -28,7 +28,7 @@ public machine try_dot_f64(
     left: @[f64],
     right: @[f64],
     output: @mutable f64
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> step(left, right, output, 0 as + |numeric_policy|::Wrapping, 0.0),
         _ -> (false)
@@ -40,7 +40,7 @@ public machine try_dot_f64(
         output: @mutable f64,
         index: u64 in |numeric_policy|::Wrapping,
         total: f64
-    ) -> bool
+    ) -> bool8
         terminates by (index, left.length) -> Nat::BoundedDistance {
         transition index < left.length && index < right.length {
             true -> add(left, right, output, index, total),
@@ -54,12 +54,12 @@ public machine try_dot_f64(
         output: @mutable f64,
         index: u64 in |numeric_policy|::Wrapping,
         total: f64
-    ) -> bool
+    ) -> bool8
         requires index < left.length && index < right.length
         terminates by (index, left.length) -> Nat::BoundedDistance {
         let product: f64 = left[index as - |numeric_policy|::Wrapping] * right[index as - |numeric_policy|::Wrapping];
         let next: f64 = total + product;
-        let valid: bool = is_finite_f64(left[index as - |numeric_policy|::Wrapping]) && is_finite_f64(right[index as - |numeric_policy|::Wrapping])
+        let valid: bool8 = is_finite_f64(left[index as - |numeric_policy|::Wrapping]) && is_finite_f64(right[index as - |numeric_policy|::Wrapping])
             && is_finite_f64(product) && is_finite_f64(next);
         transition valid {
             true -> step(left, right, output, index + 1, next),
@@ -70,7 +70,7 @@ public machine try_dot_f64(
     machine finish(
         output: @mutable f64,
         total: f64
-    ) -> bool {
+    ) -> bool8 {
         $output = total;
         true
     }
@@ -82,7 +82,7 @@ public machine try_dot_f64(
 public machine try_scaled_norm_f64(
     values: @[f64],
     output: @mutable f64
-) -> bool {
+) -> bool8 {
     transition {
         _ -> step(values, output, 0 as + |numeric_policy|::Wrapping, 0.0, 1.0)
     }
@@ -93,7 +93,7 @@ public machine try_scaled_norm_f64(
         index: u64 in |numeric_policy|::Wrapping,
         scale: f64,
         squares: f64
-    ) -> bool
+    ) -> bool8
         terminates by (index, values.length) -> Nat::BoundedDistance {
         transition index < values.length {
             true -> inspect(values, output, index, scale, squares),
@@ -107,14 +107,14 @@ public machine try_scaled_norm_f64(
         index: u64 in |numeric_policy|::Wrapping,
         scale: f64,
         squares: f64
-    ) -> bool
+    ) -> bool8
         requires index < values.length
         terminates by (index, values.length) -> Nat::BoundedDistance {
         let value: f64 = |float_operations|::F64::maximum(
             values[index as - |numeric_policy|::Wrapping],
             |float_operations|::F64::negate(values[index as - |numeric_policy|::Wrapping])
         );
-        let valid: bool = is_finite_f64(values[index as - |numeric_policy|::Wrapping]);
+        let valid: bool8 = is_finite_f64(values[index as - |numeric_policy|::Wrapping]);
         transition valid {
             false -> (false),
             _ -> update(values, output, index, scale, squares, value)
@@ -128,7 +128,7 @@ public machine try_scaled_norm_f64(
         scale: f64,
         squares: f64,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires index < values.length
         terminates by (index, values.length) -> Nat::BoundedDistance {
         transition {
@@ -145,7 +145,7 @@ public machine try_scaled_norm_f64(
         scale: f64,
         squares: f64,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires index < values.length
         terminates by (index, values.length) -> Nat::BoundedDistance {
         let ratio: f64 = scale / value;
@@ -162,7 +162,7 @@ public machine try_scaled_norm_f64(
         scale: f64,
         squares: f64,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires index < values.length
         terminates by (index, values.length) -> Nat::BoundedDistance {
         let ratio: f64 = value / scale;
@@ -176,9 +176,9 @@ public machine try_scaled_norm_f64(
         output: @mutable f64,
         scale: f64,
         squares: f64
-    ) -> bool {
+    ) -> bool8 {
         let result: f64 = scale * |float_operations|::F64::square_root(squares);
-        let valid: bool = is_finite_f64(result);
+        let valid: bool8 = is_finite_f64(result);
         transition valid {
             true -> publish(output, result),
             _ -> (false)
@@ -188,7 +188,7 @@ public machine try_scaled_norm_f64(
     machine publish(
         output: @mutable f64,
         result: f64
-    ) -> bool {
+    ) -> bool8 {
         $output = result;
         true
     }
@@ -201,8 +201,8 @@ public machine try_axpy_f64(
     alpha: f64,
     input: @[f64],
     output: @mutable [f64]
-) -> bool {
-    let valid: bool = is_finite_f64(alpha) && input.length == output.length;
+) -> bool8 {
+    let valid: bool8 = is_finite_f64(alpha) && input.length == output.length;
     transition valid {
         true -> validate(alpha, input, output, 0 as + |numeric_policy|::Wrapping),
         _ -> (false)
@@ -213,7 +213,7 @@ public machine try_axpy_f64(
         input: @[f64],
         output: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates by (index, input.length) -> Nat::BoundedDistance {
         transition index < input.length && index < output.length {
             true -> inspect(alpha, input, output, index),
@@ -226,12 +226,12 @@ public machine try_axpy_f64(
         input: @[f64],
         output: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index < input.length && index < output.length
         terminates by (index, input.length) -> Nat::BoundedDistance {
         let product: f64 = alpha * input[index as - |numeric_policy|::Wrapping];
         let result: f64 = product + output[index as - |numeric_policy|::Wrapping];
-        let valid: bool = is_finite_f64(input[index as - |numeric_policy|::Wrapping]) && is_finite_f64(output[index as - |numeric_policy|::Wrapping])
+        let valid: bool8 = is_finite_f64(input[index as - |numeric_policy|::Wrapping]) && is_finite_f64(output[index as - |numeric_policy|::Wrapping])
             && is_finite_f64(product) && is_finite_f64(result);
         transition valid {
             true -> validate(alpha, input, output, index + 1),
@@ -244,7 +244,7 @@ public machine try_axpy_f64(
         input: @[f64],
         output: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates by (index, input.length) -> Nat::BoundedDistance {
         transition index < input.length && index < output.length {
             true -> store(alpha, input, output, index),
@@ -257,7 +257,7 @@ public machine try_axpy_f64(
         input: @[f64],
         output: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index < input.length && index < output.length
         terminates by (index, input.length) -> Nat::BoundedDistance {
         let product: f64 = alpha * input[index as - |numeric_policy|::Wrapping];
@@ -274,8 +274,8 @@ public machine try_axpy_f64(
 public machine try_axpy_self_f64(
     alpha: f64,
     values: @mutable [f64]
-) -> bool {
-    let valid: bool = is_finite_f64(alpha);
+) -> bool8 {
+    let valid: bool8 = is_finite_f64(alpha);
     transition valid {
         true -> validate(alpha, values, 0 as + |numeric_policy|::Wrapping),
         _ -> (false)
@@ -285,7 +285,7 @@ public machine try_axpy_self_f64(
         alpha: f64,
         values: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates by (index, values.length) -> Nat::BoundedDistance {
         transition index < values.length {
             true -> inspect(alpha, values, index),
@@ -297,12 +297,12 @@ public machine try_axpy_self_f64(
         alpha: f64,
         values: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index < values.length
         terminates by (index, values.length) -> Nat::BoundedDistance {
         let product: f64 = alpha * values[index as - |numeric_policy|::Wrapping];
         let result: f64 = product + values[index as - |numeric_policy|::Wrapping];
-        let valid: bool = is_finite_f64(values[index as - |numeric_policy|::Wrapping]) && is_finite_f64(product) && is_finite_f64(result);
+        let valid: bool8 = is_finite_f64(values[index as - |numeric_policy|::Wrapping]) && is_finite_f64(product) && is_finite_f64(result);
         transition valid {
             true -> validate(alpha, values, index + 1),
             _ -> (false)
@@ -313,7 +313,7 @@ public machine try_axpy_self_f64(
         alpha: f64,
         values: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates by (index, values.length) -> Nat::BoundedDistance {
         transition index < values.length {
             true -> store(alpha, values, index),
@@ -325,7 +325,7 @@ public machine try_axpy_self_f64(
         alpha: f64,
         values: @mutable [f64],
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index < values.length
         terminates by (index, values.length) -> Nat::BoundedDistance {
         let product: f64 = alpha * values[index as - |numeric_policy|::Wrapping];

@@ -75,7 +75,7 @@ machine copy_argument(
     ptr: u32,
     len: u64,
     pos: u64,
-    stop_at_nul: bool
+    stop_at_nul: bool8
 ) -> u64
     requires pos <= output.length, pos <= len, len <= 4294967295u64
     ensures result <= output.length
@@ -128,7 +128,7 @@ machine copy_prefix(
     output: @mutable [u8],
     count: u64,
     i: u64,
-    stop_at_nul: bool
+    stop_at_nul: bool8
 ) -> u64
     requires count <= 4096u64, count <= output.length, i <= count
     ensures result <= count

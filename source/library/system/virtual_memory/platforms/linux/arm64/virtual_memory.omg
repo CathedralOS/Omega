@@ -87,7 +87,7 @@ public LinuxArm64Pages satisfies |pages|::NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         false
     }
@@ -116,7 +116,7 @@ public LinuxArm64Pages satisfies |pages|::NativePages {
     machine writable(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         LinuxArm64VirtualMemoryIo::mprotect(base, length, 3) == 0
     }
@@ -125,7 +125,7 @@ public LinuxArm64Pages satisfies |pages|::NativePages {
         base: u64,
         length: u64,
         protection: |pages|::Protection
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         transition protection {
             |pages|::Protection::Decommit ->
@@ -138,7 +138,7 @@ public LinuxArm64Pages satisfies |pages|::NativePages {
     machine release(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         LinuxArm64VirtualMemoryIo::munmap(base, length) == 0
     }

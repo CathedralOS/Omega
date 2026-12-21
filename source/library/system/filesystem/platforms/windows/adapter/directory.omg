@@ -265,7 +265,7 @@ data WindowsDirectoryCursorState {
     handle: u64;
     offset: u64;
     length: u64;
-    finished: bool;
+    finished: bool8;
 }
 
 machine windows_filesystem_read_dir_next(
@@ -356,7 +356,7 @@ machine windows_filesystem_read_dir_next(
         entry.attributes = attributes;
         windows_directory_copy_characters(records, name, @mutable entry, 0, units);
         state.offset = next_offset;
-        let dot: bool = |native_entry|::windows_directory_entry_dot(@entry, units);
+        let dot: bool8 = |native_entry|::windows_directory_entry_dot(@entry, units);
         finish_page(state, next_offset);
         transition dot {
             true -> blocks? next(state, records),

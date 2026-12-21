@@ -60,8 +60,8 @@ machine open_command_line<const File: ArgumentFile>(
 data Scan {
     skip: u64;
     length: u64;
-    found: bool;
-    overflow: bool;
+    found: bool8;
+    overflow: bool8;
 }
 
 machine read_argument<const File: ArgumentFile>(

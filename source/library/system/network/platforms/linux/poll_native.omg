@@ -61,7 +61,7 @@ boundary trait X64Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
 public X64Poll satisfies |poll|::PollHost {
     machine in_progress(
         status: i32
-    ) -> bool
+    ) -> bool8
         reaches none {
         status == -115
     }
@@ -86,8 +86,8 @@ public X64Poll satisfies |poll|::PollHost {
 
     machine no_delay(
         socket: u64,
-        enabled: bool
-    ) -> bool
+        enabled: bool8
+    ) -> bool8
         reaches |authority|::Network {
         let flag: i32 = match enabled {
             true -> 1,
@@ -98,7 +98,7 @@ public X64Poll satisfies |poll|::PollHost {
 
     machine end_send(
         socket: u64
-    ) -> bool
+    ) -> bool8
         reaches |authority|::NetworkSend {
         socket > 0 && socket <= 2147483648 && X64Io::shutdown((socket - 1) as i32, 1) == 0
     }
@@ -106,7 +106,7 @@ public X64Poll satisfies |poll|::PollHost {
     machine set_mode(
         socket: u64,
         mode: @mutable u32
-    ) -> bool
+    ) -> bool8
         reaches |authority|::Network {
         transition socket > 0 && socket <= 2147483648 {
             true -> X64Io::ioctl((socket - 1) as i32, 21537, mode) == 0,
@@ -180,7 +180,7 @@ boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
 public Arm64Poll satisfies |poll|::PollHost {
     machine in_progress(
         status: i32
-    ) -> bool
+    ) -> bool8
         reaches none {
         status == -115
     }
@@ -205,8 +205,8 @@ public Arm64Poll satisfies |poll|::PollHost {
 
     machine no_delay(
         socket: u64,
-        enabled: bool
-    ) -> bool
+        enabled: bool8
+    ) -> bool8
         reaches |authority|::Network {
         let flag: i32 = match enabled {
             true -> 1,
@@ -217,7 +217,7 @@ public Arm64Poll satisfies |poll|::PollHost {
 
     machine end_send(
         socket: u64
-    ) -> bool
+    ) -> bool8
         reaches |authority|::NetworkSend {
         socket > 0 && socket <= 2147483648 && Arm64Io::shutdown((socket - 1) as i32, 1) == 0
     }
@@ -225,7 +225,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     machine set_mode(
         socket: u64,
         mode: @mutable u32
-    ) -> bool
+    ) -> bool8
         reaches |authority|::Network {
         transition socket > 0 && socket <= 2147483648 {
             true -> Arm64Io::ioctl((socket - 1) as i32, 21537, mode) == 0,

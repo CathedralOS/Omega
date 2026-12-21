@@ -16,10 +16,10 @@ use numeric/numeric_policy.omg;
 
 public data FloatClass [copy] {
     case NaN;
-    case Infinity(negative: bool);
-    case Normal(negative: bool);
-    case Subnormal(negative: bool);
-    case Zero(negative: bool);
+    case Infinity(negative: bool8);
+    case Normal(negative: bool8);
+    case Subnormal(negative: bool8);
+    case Zero(negative: bool8);
 }
 
 // Maps runtime `f32`/`f64` values to proof-level `FloatMeaning` values.
@@ -229,32 +229,32 @@ public machine FloatSemantics::maximum(
 public machine FloatSemantics::equal(
     left: |float_meaning|::FloatMeaning,
     right: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::not_equal(
     left: |float_meaning|::FloatMeaning,
     right: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::less(
     left: |float_meaning|::FloatMeaning,
     right: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::less_or_equal(
     left: |float_meaning|::FloatMeaning,
     right: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::greater(
     left: |float_meaning|::FloatMeaning,
     right: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::greater_or_equal(
     left: |float_meaning|::FloatMeaning,
     right: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::classify(
     format: |float_format|::FloatFormat,
@@ -263,25 +263,25 @@ public machine FloatSemantics::classify(
 
 public machine FloatSemantics::is_finite(
     value: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::is_nan(
     value: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::is_infinite(
     value: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::is_normal(
     format: |float_format|::FloatFormat,
     value: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::is_subnormal(
     format: |float_format|::FloatFormat,
     value: |float_meaning|::FloatMeaning
-) -> bool;
+) -> bool8;
 
 public machine FloatSemantics::add_toward_zero(
     format: |float_format|::FloatFormat,
@@ -446,73 +446,73 @@ public boundary machine / Float::divide(
 public boundary machine == Float::equal(
     left: f32,
     right: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::equal(Float::meaning32(left), Float::meaning32(right));
 
 public boundary machine == Float::equal(
     left: f64,
     right: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::equal(Float::meaning64(left), Float::meaning64(right));
 
 public boundary machine != Float::not_equal(
     left: f32,
     right: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::not_equal(Float::meaning32(left), Float::meaning32(right));
 
 public boundary machine != Float::not_equal(
     left: f64,
     right: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::not_equal(Float::meaning64(left), Float::meaning64(right));
 
 public boundary machine < Float::less(
     left: f32,
     right: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::less(Float::meaning32(left), Float::meaning32(right));
 
 public boundary machine < Float::less(
     left: f64,
     right: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::less(Float::meaning64(left), Float::meaning64(right));
 
 public boundary machine <= Float::less_or_equal(
     left: f32,
     right: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::less_or_equal(Float::meaning32(left), Float::meaning32(right));
 
 public boundary machine <= Float::less_or_equal(
     left: f64,
     right: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::less_or_equal(Float::meaning64(left), Float::meaning64(right));
 
 public boundary machine > Float::greater(
     left: f32,
     right: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::greater(Float::meaning32(left), Float::meaning32(right));
 
 public boundary machine > Float::greater(
     left: f64,
     right: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::greater(Float::meaning64(left), Float::meaning64(right));
 
 public boundary machine >= Float::greater_or_equal(
     left: f32,
     right: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::greater_or_equal(Float::meaning32(left), Float::meaning32(right));
 
 public boundary machine >= Float::greater_or_equal(
     left: f64,
     right: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::greater_or_equal(Float::meaning64(left), Float::meaning64(right));
 
 // Named float operations. `multiply_then_add` and `fused_multiply_add` are
@@ -975,52 +975,52 @@ public boundary machine F64::classify(
 
 public boundary machine F32::is_finite(
     value: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_finite(Float::meaning32(value));
 
 public boundary machine F64::is_finite(
     value: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_finite(Float::meaning64(value));
 
 public boundary machine F32::is_nan(
     value: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_nan(Float::meaning32(value));
 
 public boundary machine F64::is_nan(
     value: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_nan(Float::meaning64(value));
 
 public boundary machine F32::is_infinite(
     value: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_infinite(Float::meaning32(value));
 
 public boundary machine F64::is_infinite(
     value: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_infinite(Float::meaning64(value));
 
 public boundary machine F32::is_normal(
     value: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_normal(|float_format|::FloatFormat::BINARY32, Float::meaning32(value));
 
 public boundary machine F64::is_normal(
     value: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_normal(|float_format|::FloatFormat::BINARY64, Float::meaning64(value));
 
 public boundary machine F32::is_subnormal(
     value: f32
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_subnormal(|float_format|::FloatFormat::BINARY32, Float::meaning32(value));
 
 public boundary machine F64::is_subnormal(
     value: f64
-) -> bool
+) -> bool8
     ensures result == FloatSemantics::is_subnormal(|float_format|::FloatFormat::BINARY64, Float::meaning64(value));
 
 public boundary machine F32::add_toward_zero(

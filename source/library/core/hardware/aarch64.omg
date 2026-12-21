@@ -9,5 +9,5 @@ public data Feature [copy] {
 
 public machine cpu_supports(
     feature: Feature
-) -> bool
+) -> bool8
     reaches none;

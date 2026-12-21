@@ -109,7 +109,7 @@ machine stdin_read_error<const Io: WindowsStdioIo>(
 }
 
 data WindowsChunkWrite {
-    ok: bool;
+    ok: bool8;
     count: u64;
     kind: |filesystem|::ErrorKind;
 }

@@ -10,7 +10,7 @@ use {omega}/language/core/types/reflect.omg;
 public data Region {
     origin: u64;
     mapped_length: u64;
-    writable: bool;
+    writable: bool8;
     base: u64;
     length: u64;
 }
@@ -65,7 +65,7 @@ boundary trait NativeMapping {
     machine store_bytes(
         base: u64,
         source: @[u8]
-    ) -> bool
+    ) -> bool8
         requires source.length > 0
         blocks?
         reaches |authority|::FilesystemContentWrite;
@@ -73,14 +73,14 @@ boundary trait NativeMapping {
     machine flush(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::FilesystemContentWrite;
 
     machine copy_bytes(
         base: u64,
         destination: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires destination.length > 0
         blocks?
         reaches |authority|::FilesystemContentRead;
@@ -88,7 +88,7 @@ boundary trait NativeMapping {
     machine release(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory;
 }
@@ -154,7 +154,7 @@ machine map_checked(
     file: |fs|::File,
     offset: u64,
     requested: u64,
-    whole: bool
+    whole: bool8
 ) -> MapResult
     blocks?
     reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery {
@@ -194,7 +194,7 @@ machine install_view(
     mapped_length: u64,
     length: u64,
     skip: u64,
-    writable: bool
+    writable: bool8
 ) -> MapResult
     blocks?
     reaches |vm|::OsPageMemory {
@@ -223,7 +223,7 @@ public machine write(
     mapping: @mutable Mapping,
     offset: u64,
     source: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |authority|::FilesystemContentWrite {
     transition {
@@ -237,7 +237,7 @@ public machine write(
 
 public machine flush(
     mapping: @Mapping
-) -> bool
+) -> bool8
     blocks?
     reaches |authority|::FilesystemContentWrite {
     transition mapping.region.writable {
@@ -258,7 +258,7 @@ public machine read(
     mapping: @Mapping,
     offset: u64,
     destination: @mutable [u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |authority|::FilesystemContentRead {
     transition {
@@ -273,10 +273,10 @@ public machine read(
 // The mapping is consumed even on OS failure; report any lost capacity.
 public machine unmap(
     mapping: Mapping
-) -> bool
+) -> bool8
     blocks?
     reaches |vm|::OsPageMemory {
-    let released: bool = blocks? NativeMapping::release(mapping.region.origin, mapping.region.mapped_length);
+    let released: bool8 = blocks? NativeMapping::release(mapping.region.origin, mapping.region.mapped_length);
     let Mapping { region } = move mapping;
     released
 }

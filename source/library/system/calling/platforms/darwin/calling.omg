@@ -13,7 +13,7 @@ public DarwinArm64ScalarCalling satisfies |abi|::CallingPolicy {
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan = darwin_arm64_entry();
-        let accepted: bool = darwin_arm64_scalar_signature(@signature, @mutable plan);
+        let accepted: bool8 = darwin_arm64_scalar_signature(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
             _ ->
@@ -29,7 +29,7 @@ public DarwinArm64ScalarCalling satisfies |abi|::CallingPolicy {
 machine darwin_arm64_scalar_signature(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
-) -> bool {
+) -> bool8 {
     transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 32 && signature.callback_binder_count == 0
             && signature.callback_demand_count == 0 {
         true -> result(signature, plan),
@@ -39,7 +39,7 @@ machine darwin_arm64_scalar_signature(
     machine result(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool {
+    ) -> bool8 {
         plan.call.parameter_count = signature.parameter_count;
         transition signature.has_result {
             true -> result_index(signature, plan),
@@ -50,7 +50,7 @@ machine darwin_arm64_scalar_signature(
     machine result_index(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool {
+    ) -> bool8 {
         transition signature.result < signature.shape_count && signature.result < 256 {
             true -> result_shape(signature, plan, @signature.shapes[signature.result]),
             _ -> false
@@ -61,7 +61,7 @@ machine darwin_arm64_scalar_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         transition shape.class {
             |abi|::ValueClass::Integer -> result_integer(signature, plan, shape),
             _ -> false
@@ -72,7 +72,7 @@ machine darwin_arm64_scalar_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
             true -> result_place(signature, plan, shape),
             _ -> false
@@ -83,7 +83,7 @@ machine darwin_arm64_scalar_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         plan.call.has_result = true;
         plan.call.result.shape = |abi|::AbiValueShape {
             class: |abi|::AbiValueClass::Integer,
@@ -102,7 +102,7 @@ machine darwin_arm64_scalar_signature(
 
 machine darwin_arm64_integer_shape(
     shape: @|abi|::ValueShape
-) -> bool {
+) -> bool8 {
     (shape.byte_size == 1 || shape.byte_size == 2 || shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size
 }
 
@@ -112,7 +112,7 @@ machine darwin_arm64_scalar_parameters(
     ordinal: u64,
     stack: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires stack <= 256
     terminates by remaining {
     let next_stack: u64 = darwin_arm64_scalar_parameter(signature, plan, ordinal, stack);

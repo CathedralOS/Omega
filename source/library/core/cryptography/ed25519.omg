@@ -754,7 +754,7 @@ public data Ed25519ExpandedKey [copy] {
 }
 
 public data Ed25519Keypair [copy] {
-    ready: bool;
+    ready: bool8;
     seed: [u8; 32];
     key: Ed25519ExpandedKey;
 }

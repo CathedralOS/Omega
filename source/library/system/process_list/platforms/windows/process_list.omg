@@ -26,7 +26,7 @@ public DesktopWindowOwners satisfies |listing|::ProcessWindowHost {
     machine mark_visible(
         entries: @mutable [|listing|::ProcessEntry],
         visit_limit: u64
-    ) -> bool
+    ) -> bool8
         reaches |presentation|::WindowManagement {
         reset(entries, 0);
         walk(entries, |window_management|::WindowsAndMessaging::get_top_window(0), visit_limit)
@@ -54,7 +54,7 @@ machine walk(
     entries: @mutable [|listing|::ProcessEntry],
     window: u64,
     remaining: u64
-) -> bool
+) -> bool8
     reaches |presentation|::WindowManagement
     terminates by remaining {
     transition {

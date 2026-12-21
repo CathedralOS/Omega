@@ -235,11 +235,11 @@ public machine validate_uefi_application_grants(
         table_base: u64,
         table_last: u64
     ) -> ValidatedUefiApplicationGrants {
-        let image_storage_disjoint: bool = image_last < storage_base || storage_last < image_base;
-        let stack_outside_image: bool = live_stack < image_base || live_stack > usable_image_last;
-        let stack_outside_storage: bool = live_stack < storage_base || live_stack > storage_last;
-        let table_outside_image: bool = table_last < image_base || usable_image_last < table_base;
-        let table_outside_storage: bool = table_last < storage_base || storage_last < table_base;
+        let image_storage_disjoint: bool8 = image_last < storage_base || storage_last < image_base;
+        let stack_outside_image: bool8 = live_stack < image_base || live_stack > usable_image_last;
+        let stack_outside_storage: bool8 = live_stack < storage_base || live_stack > storage_last;
+        let table_outside_image: bool8 = table_last < image_base || usable_image_last < table_base;
+        let table_outside_storage: bool8 = table_last < storage_base || storage_last < table_base;
         transition live_stack != 0u64 && image_storage_disjoint && stack_outside_image && stack_outside_storage && table_outside_image && table_outside_storage {
             true ->
                 (ValidatedUefiApplicationGrants::Valid {

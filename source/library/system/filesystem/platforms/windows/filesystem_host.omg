@@ -54,7 +54,7 @@ public data WindowsFileMetadata [copy] {
     access_ticks: u64;
     write_ticks: u64;
     change_ticks: u64;
-    has_file_id: bool;
+    has_file_id: bool8;
     volume_serial_number: u64;
     file_id_low: u64;
     file_id_high: u64;
@@ -122,8 +122,8 @@ public boundary trait WindowsFilesystemHost {
     // not move the cursor, change access rights, or reopen the handle.
     machine lock_file(
         handle: u64,
-        exclusive: bool,
-        nonblocking: bool
+        exclusive: bool8,
+        nonblocking: bool8
     ) -> i32
         reaches none
         blocks?;
@@ -203,14 +203,14 @@ public boundary trait WindowsFilesystemHost {
 
     machine set_handle_readonly(
         handle: u64,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
         blocks?;
 
     machine set_path_readonly(
         path: @[u8] in |paths|::Path,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
         blocks?;
@@ -225,7 +225,7 @@ public boundary trait WindowsFilesystemHost {
     // this needs no content or namespace mutation reach.
     machine read_metadata(
         path: @[u8] in |paths|::Path,
-        no_follow: bool
+        no_follow: bool8
     ) -> WindowsMetadataResult
         reaches |authority|::FilesystemMetadataQuery
         blocks?;

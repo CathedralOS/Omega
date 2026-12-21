@@ -172,7 +172,7 @@ Provider satisfies |desktop|::Desktop {
     machine write_text(
         owner: u64,
         text: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |desktop|::ClipboardWrite {
         transition text.length > 0 && text.length <= 2147483647 && |desktop|::valid_text(text) {
@@ -180,7 +180,7 @@ Provider satisfies |desktop|::Desktop {
                 let data: u64 = blocks? Native::data (0, address_of(@text[0]) as u64, text.length);
                 transition data != 0 {
                     true -> {
-                        let written: bool = blocks? publish(data);
+                        let written: bool8 = blocks? publish(data);
                         blocks? Native::release(data);
                         written
                     },
@@ -268,7 +268,7 @@ machine read_data(
 
 machine publish(
     data: u64
-) -> bool
+) -> bool8
     blocks?
     reaches |desktop|::ClipboardWrite {
     let board: u64 = blocks? general_board();

@@ -21,7 +21,7 @@ use float/float_operations.omg;
 // rejected non-finite inputs distinct from magnitude overflow.
 machine admitted_finite(
     classification: |float_accuracy|::NumericClass
-) -> bool {
+) -> bool8 {
     transition classification {
         |float_accuracy|::NumericClass::Finite -> true,
         |float_accuracy|::NumericClass::PositiveZero -> true,
@@ -90,8 +90,8 @@ public machine norm_squared_f32(
 public machine try_magnitude_f32(
     input: @Complex<f32>
 ) -> ComplexMagnitude<f32> {
-    let real_finite: bool = admitted_finite(|float_accuracy|::classify_f32(input.real));
-    let imaginary_finite: bool = admitted_finite(|float_accuracy|::classify_f32(input.imaginary));
+    let real_finite: bool8 = admitted_finite(|float_accuracy|::classify_f32(input.real));
+    let imaginary_finite: bool8 = admitted_finite(|float_accuracy|::classify_f32(input.imaginary));
     transition real_finite && imaginary_finite {
         true -> absolute(input.real, input.imaginary),
         _ -> (ComplexMagnitude::NonFiniteInput)
@@ -154,7 +154,7 @@ public machine try_magnitude_f32(
         let square: f32 = ratio * ratio;
         let factor: f32 = |float_operations|::F32::square_root(1.0 + square);
         let magnitude: f32 = high * factor;
-        let finite: bool = admitted_finite(|float_accuracy|::classify_f32(magnitude));
+        let finite: bool8 = admitted_finite(|float_accuracy|::classify_f32(magnitude));
         transition finite {
             true -> (ComplexMagnitude::Value { value: magnitude }),
             _ -> (ComplexMagnitude::Overflow)
@@ -209,8 +209,8 @@ public machine norm_squared_f64(
 public machine try_magnitude_f64(
     input: @Complex<f64>
 ) -> ComplexMagnitude<f64> {
-    let real_finite: bool = admitted_finite(|float_accuracy|::classify_f64(input.real));
-    let imaginary_finite: bool = admitted_finite(|float_accuracy|::classify_f64(input.imaginary));
+    let real_finite: bool8 = admitted_finite(|float_accuracy|::classify_f64(input.real));
+    let imaginary_finite: bool8 = admitted_finite(|float_accuracy|::classify_f64(input.imaginary));
     transition real_finite && imaginary_finite {
         true -> absolute(input.real, input.imaginary),
         _ -> (ComplexMagnitude::NonFiniteInput)
@@ -273,7 +273,7 @@ public machine try_magnitude_f64(
         let square: f64 = ratio * ratio;
         let factor: f64 = |float_operations|::F64::square_root(1.0 + square);
         let magnitude: f64 = high * factor;
-        let finite: bool = admitted_finite(|float_accuracy|::classify_f64(magnitude));
+        let finite: bool8 = admitted_finite(|float_accuracy|::classify_f64(magnitude));
         transition finite {
             true -> (ComplexMagnitude::Value { value: magnitude }),
             _ -> (ComplexMagnitude::Overflow)

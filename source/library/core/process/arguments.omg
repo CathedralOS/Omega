@@ -9,7 +9,7 @@ public data OptionValue<'input> {
 
 public data BoolArgument {
     case Missing;
-    case Parsed(value: bool);
+    case Parsed(value: bool8);
     case Invalid;
     case Duplicate;
 }
@@ -25,7 +25,7 @@ public data U64Argument {
 machine same_bytes(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> compare(left, right, left.length),
         false -> false
@@ -35,7 +35,7 @@ machine same_bytes(
         left: @[u8],
         right: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= left.length && remaining <= right.length
         terminates by remaining {
         transition remaining > 0 {
@@ -51,7 +51,7 @@ machine same_bytes(
 
 machine option_prefix(
     token: @[u8]
-) -> bool {
+) -> bool8 {
     transition token.length >= 2 {
         true -> (token[0] == 45 && token[1] == 45),
         false -> false
@@ -63,7 +63,7 @@ machine option_prefix(
 machine named(
     token: @[u8],
     name: @[u8]
-) -> bool {
+) -> bool8 {
     transition option_prefix(token) && token.length >= 2 && name.length <= token.length - 2 {
         true ->
             match name.length + 2 == token.length || token[name.length + 2] == 61 {

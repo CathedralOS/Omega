@@ -46,7 +46,7 @@ boundary trait NativeLoader {
 
     machine release(
         handle: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
 }
@@ -84,10 +84,10 @@ public machine symbol(
 
 public machine close(
     library: Library
-) -> bool
+) -> bool8
     blocks?
     reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
-    let released: bool = blocks? NativeLoader::release(library.module.handle);
+    let released: bool8 = blocks? NativeLoader::release(library.module.handle);
     let Library { module } = move library;
     released
 }

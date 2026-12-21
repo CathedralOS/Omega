@@ -6,16 +6,16 @@ use {omega}/language/core/authority/process_authority.omg as process;
 
 data Search {
     matched: u64;
-    skipping: bool;
-    in_value: bool;
+    skipping: bool8;
+    in_value: bool8;
     length: u64;
-    found: bool;
+    found: bool8;
 }
 
 machine valid_name(
     name: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= name.length
     terminates by name.length - index {
     transition {

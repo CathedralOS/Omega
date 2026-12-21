@@ -45,7 +45,7 @@ machine windows_filesystem_native_metadata(
 
 machine windows_filesystem_native_read_metadata(
     path: @[u8] in |paths|::Path,
-    no_follow: bool
+    no_follow: bool8
 ) -> |win_fs|::WindowsMetadataResult
     reaches |authority|::FilesystemMetadataQuery
     blocks? {
@@ -59,7 +59,7 @@ machine windows_filesystem_native_read_metadata(
 
     machine select(
         wide: [u16; 32768] in |win_io|::WindowsNativePath,
-        no_follow: bool
+        no_follow: bool8
     ) -> |win_fs|::WindowsMetadataResult
         blocks? {
         transition no_follow {
@@ -264,7 +264,7 @@ machine windows_query_metadata(
         basic: |metadata_io|::WindowsNativeFileBasicInfo,
         standard: |metadata_io|::WindowsNativeFileStandardInfo,
         tag: |metadata_io|::WindowsNativeFileAttributeTagInfo,
-        has_file_id: bool,
+        has_file_id: bool8,
         volume_serial_number: u64,
         file_id_low: u64,
         file_id_high: u64

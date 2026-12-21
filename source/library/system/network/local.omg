@@ -24,7 +24,7 @@ public boundary trait LocalStreams {
 // than shorten a name; Darwin has 104 path bytes, Linux and Winsock 108.
 machine encode(
     path: @[u8],
-    darwin: bool,
+    darwin: bool8,
     output: @mutable [u8; 110]
 ) -> u64 {
     transition path.length != 0 && path.length <= 107 && (!darwin || path.length <= 103) {

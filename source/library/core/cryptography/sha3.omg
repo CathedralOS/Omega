@@ -18,7 +18,7 @@ public data Sponge {
     rate: u64;
     position: u64;
     domain_separator: u8;
-    squeezing: bool;
+    squeezing: bool8;
 }
 
 machine rotl64(

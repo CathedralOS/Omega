@@ -484,7 +484,7 @@ machine posix_error_write_byte<const Raw: PosixErrorRawOperations>(
 
 machine error_write_bytes<const Bytes: ErrorByteOperations>(
     bytes: @[u8],
-    newline: bool
+    newline: bool8
 )
     terminates by bytes -> Slice::Length
     reaches |process|::StandardError {
@@ -496,7 +496,7 @@ machine error_write_bytes<const Bytes: ErrorByteOperations>(
     machine emit(
         byte: u8,
         bytes: @[u8],
-        newline: bool
+        newline: bool8
     )
         terminates by bytes -> Slice::Length {
         mutable output: u8 = byte;
@@ -508,7 +508,7 @@ machine error_write_bytes<const Bytes: ErrorByteOperations>(
     }
 
     machine finish(
-        newline: bool
+        newline: bool8
     ) {
         transition newline {
             true -> emit_newline(10),
@@ -542,7 +542,7 @@ machine posix_error_kind(
 }
 
 data ErrorChunkWrite {
-    ok: bool;
+    ok: bool8;
     count: u64;
     kind: |filesystem|::ErrorKind;
 }

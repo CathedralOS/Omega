@@ -70,7 +70,7 @@ public machine directory_record(
         at: u64,
         remaining: u64,
         dtype: u8,
-        dots: bool
+        dots: bool8
     ) -> DirectoryRecord
         terminates by remaining {
         transition at < next && at < bytes.length && at < 1024 && remaining > 0 {
@@ -86,7 +86,7 @@ public machine directory_record(
         at: u64,
         remaining: u64,
         dtype: u8,
-        dots: bool
+        dots: bool8
     ) -> DirectoryRecord
         requires at < bytes.length && at < 1024 && remaining > 0
         terminates by remaining {
@@ -102,7 +102,7 @@ public machine directory_record(
         start: u64,
         at: u64,
         dtype: u8,
-        dots: bool
+        dots: bool8
     ) -> DirectoryRecord {
         transition at > start {
             true -> classify(next, start, at, dtype, dots),
@@ -115,7 +115,7 @@ public machine directory_record(
         start: u64,
         at: u64,
         dtype: u8,
-        dots: bool
+        dots: bool8
     ) -> DirectoryRecord
         requires at > start {
         let length: u64 = at - start;

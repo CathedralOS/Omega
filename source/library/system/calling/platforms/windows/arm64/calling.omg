@@ -26,7 +26,7 @@ public WindowsArm64ByteViewCalling satisfies |abi|::CallingPolicy {
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan = windows_arm64_call_entry();
-        let accepted: bool = |byte_views|::posix_byte_view_parameters(@signature, @mutable plan);
+        let accepted: bool8 = |byte_views|::posix_byte_view_parameters(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
             _ ->

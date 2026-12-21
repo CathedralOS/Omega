@@ -18,10 +18,10 @@ public LinuxArm64CCalling satisfies |abi|::CallingPolicy {
 
 public machine aapcs64_c_plan(
     signature: |abi|::BoundarySignature,
-    is_darwin: bool
+    is_darwin: bool8
 ) -> |abi|::BoundaryPlanResult {
     mutable plan: |abi|::BoundaryEntryPlan = aapcs64_c_entry();
-    let accepted: bool = aapcs64_c_signature(@signature, @mutable plan, is_darwin);
+    let accepted: bool8 = aapcs64_c_signature(@signature, @mutable plan, is_darwin);
     transition accepted {
         true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
         _ ->
@@ -81,7 +81,7 @@ data Aarch64Classified [copy] {
 
 machine is_power_of_two_alignment(
     alignment: u64
-) -> bool {
+) -> bool8 {
     alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8 || alignment == 16 || alignment == 32 || alignment == 64 || alignment == 128
         || alignment == 256 || alignment == 512 || alignment == 1024 || alignment == 2048 || alignment == 4096 || alignment == 8192 || alignment == 16384
         || alignment == 32768
@@ -178,7 +178,7 @@ machine aarch64_to_abi_shape(
 machine aarch64_classify_root(
     signature: @|abi|::BoundarySignature,
     root: u64,
-    is_darwin: bool
+    is_darwin: bool8
 ) -> Aarch64Classified {
     transition root < signature.shape_count && root < 256 {
         true -> check_shape(signature, root, @signature.shapes[root], is_darwin),
@@ -194,7 +194,7 @@ machine aarch64_classify_root(
         signature: @|abi|::BoundarySignature,
         root: u64,
         shape: @|abi|::ValueShape,
-        is_darwin: bool
+        is_darwin: bool8
     ) -> Aarch64Classified {
         transition shape.byte_size <= 65535 && is_power_of_two_alignment(shape.alignment) {
             true -> check_zero(signature, root, shape, is_darwin),
@@ -206,7 +206,7 @@ machine aarch64_classify_root(
         signature: @|abi|::BoundarySignature,
         root: u64,
         shape: @|abi|::ValueShape,
-        is_darwin: bool
+        is_darwin: bool8
     ) -> Aarch64Classified {
         transition shape.byte_size == 0 {
             true -> zero_shape(shape),
@@ -236,7 +236,7 @@ machine aarch64_classify_root(
         signature: @|abi|::BoundarySignature,
         root: u64,
         shape: @|abi|::ValueShape,
-        is_darwin: bool
+        is_darwin: bool8
     ) -> Aarch64Classified {
         transition shape.class {
             |abi|::ValueClass::Integer -> Aarch64Classified {
@@ -275,7 +275,7 @@ machine aarch64_classify_root(
         signature: @|abi|::BoundarySignature,
         root: u64,
         shape: @|abi|::ValueShape,
-        is_darwin: bool
+        is_darwin: bool8
     ) -> Aarch64Classified {
         transition shape.byte_size <= 32 && (shape.alignment == 4 || shape.alignment == 8) {
             true -> try_hfa(signature, root, shape, is_darwin),
@@ -287,7 +287,7 @@ machine aarch64_classify_root(
         signature: @|abi|::BoundarySignature,
         root: u64,
         shape: @|abi|::ValueShape,
-        is_darwin: bool
+        is_darwin: bool8
     ) -> Aarch64Classified {
         mutable state: Aarch64HfaState;
         state.status = 0;
@@ -311,7 +311,7 @@ machine aarch64_classify_root(
 
     machine non_hfa(
         shape: @|abi|::ValueShape,
-        is_darwin: bool
+        is_darwin: bool8
     ) -> Aarch64Classified {
         transition is_darwin {
             true -> Aarch64Classified {
@@ -636,7 +636,7 @@ machine aarch64_push_record_tasks(
 // ---------------------------------------------------------------------------
 
 data Aarch64PlacementState [copy] {
-    ok: bool;
+    ok: bool8;
     integer_index: u64;
     float_index: u64;
     stack_offset: u64;
@@ -645,8 +645,8 @@ data Aarch64PlacementState [copy] {
 machine aapcs64_c_signature(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan,
-    is_darwin: bool
-) -> bool {
+    is_darwin: bool8
+) -> bool8 {
     transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 32 && signature.callback_binder_count == 0
             && signature.callback_demand_count == 0 {
         true -> start(signature, plan, is_darwin),
@@ -656,12 +656,12 @@ machine aapcs64_c_signature(
     machine start(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
-        is_darwin: bool
-    ) -> bool
+        is_darwin: bool8
+    ) -> bool8
         requires signature.parameter_count <= 32 {
         plan.call.parameter_count = signature.parameter_count;
         plan.call.callback_materialization_count = 0;
-        let result_ok: bool = aapcs64_place_result(signature, plan, is_darwin);
+        let result_ok: bool8 = aapcs64_place_result(signature, plan, is_darwin);
         transition result_ok {
             true -> place_params(signature, plan, is_darwin),
             _ -> false
@@ -671,8 +671,8 @@ machine aapcs64_c_signature(
     machine place_params(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
-        is_darwin: bool
-    ) -> bool
+        is_darwin: bool8
+    ) -> bool8
         requires signature.parameter_count <= 32 {
         mutable st: Aarch64PlacementState = Aarch64PlacementState { ok: true, integer_index: 0, float_index: 0, stack_offset: 0 };
         aapcs64_place_parameters(signature, plan, @mutable st, 0, is_darwin, 32);
@@ -686,7 +686,7 @@ machine aapcs64_c_signature(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable Aarch64PlacementState,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= 32 {
         aapcs64_reserve_indirect_copies(plan, st, 0, count, 32);
         st.ok
@@ -696,8 +696,8 @@ machine aapcs64_c_signature(
 machine aapcs64_place_result(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan,
-    is_darwin: bool
-) -> bool {
+    is_darwin: bool8
+) -> bool8 {
     transition signature.has_result {
         false -> no_result(plan),
         true -> classify(signature, plan, aarch64_classify_root(signature, signature.result, is_darwin))
@@ -705,7 +705,7 @@ machine aapcs64_place_result(
 
     machine no_result(
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool {
+    ) -> bool8 {
         plan.call.has_result = false;
         true
     }
@@ -714,7 +714,7 @@ machine aapcs64_place_result(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool {
+    ) -> bool8 {
         transition c.kind == 0 {
             true -> false,
             _ -> place(plan, c)
@@ -724,7 +724,7 @@ machine aapcs64_place_result(
     machine place(
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool {
+    ) -> bool8 {
         plan.call.has_result = true;
         plan.call.result.shape = aarch64_to_abi_shape(c);
         transition {
@@ -739,7 +739,7 @@ machine aapcs64_place_result(
 
     machine place_zero(
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool {
+    ) -> bool8 {
         plan.call.result.location_count = 0;
         true
     }
@@ -747,7 +747,7 @@ machine aapcs64_place_result(
     machine place_float(
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool {
+    ) -> bool8 {
         plan.call.result.location_count = 1;
         plan.call.result.locations[0] = |abi|::ValueLocation::Register {
             register: |abi|::MachineRegister::Aarch64V { index: 0 },
@@ -760,7 +760,7 @@ machine aapcs64_place_result(
     machine place_hfa(
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool {
+    ) -> bool8 {
         transition c.members >= 1 && c.members <= 4 {
             true -> write_hfa(plan, c),
             _ -> false
@@ -770,7 +770,7 @@ machine aapcs64_place_result(
     machine write_hfa(
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool
+    ) -> bool8
         requires c.members >= 1, c.members <= 4 {
         let member_size: u64 = c.byte_size / c.members;
         transition member_size <= 8 {
@@ -782,7 +782,7 @@ machine aapcs64_place_result(
             plan: @mutable |abi|::BoundaryEntryPlan,
             members: u64,
             member_size: u64
-        ) -> bool
+        ) -> bool8
             requires members >= 1, members <= 4, member_size <= 8 {
             plan.call.result.location_count = members;
             aapcs64_write_v_fragments(@mutable plan.call.result, 0, 0, member_size, members, 4);
@@ -793,7 +793,7 @@ machine aapcs64_place_result(
     machine place_indirect(
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool {
+    ) -> bool8 {
         plan.call.result.location_count = 1;
         plan.call.result.locations[0] = |abi|::ValueLocation::Indirect {
             pointer: |abi|::IndirectPointerLocation::Register { register: |abi|::MachineRegister::Aarch64X { index: 8 } },
@@ -808,7 +808,7 @@ machine aapcs64_place_result(
     machine place_int_pair(
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool
+    ) -> bool8
         requires c.byte_size > 8, c.byte_size <= 16 {
         plan.call.result.location_count = 2;
         plan.call.result.locations[0] = |abi|::ValueLocation::Register {
@@ -827,7 +827,7 @@ machine aapcs64_place_result(
     machine place_int_single(
         plan: @mutable |abi|::BoundaryEntryPlan,
         c: Aarch64Classified
-    ) -> bool {
+    ) -> bool8 {
         plan.call.result.location_count = 1;
         plan.call.result.locations[0] = |abi|::ValueLocation::Register {
             register: |abi|::MachineRegister::Aarch64X { index: 0 },
@@ -880,7 +880,7 @@ machine aapcs64_place_parameters(
     plan: @mutable |abi|::BoundaryEntryPlan,
     st: @mutable Aarch64PlacementState,
     ordinal: u64,
-    is_darwin: bool,
+    is_darwin: bool8,
     remaining: u64
 )
     requires signature.parameter_count <= 32
@@ -906,7 +906,7 @@ machine aapcs64_place_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -923,7 +923,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -942,7 +942,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -959,7 +959,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -986,7 +986,7 @@ machine aapcs64_place_parameters(
         ordinal: u64,
         c: Aarch64Classified,
         needed: u64,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, needed >= 1, needed <= 4, st.float_index <= 8, st.float_index + needed <= 8, remaining > 0 {
@@ -1005,7 +1005,7 @@ machine aapcs64_place_parameters(
         c: Aarch64Classified,
         needed: u64,
         member_size: u64,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, needed >= 1, needed <= 4, member_size <= 8, st.float_index <= 8, st.float_index + needed <= 8, remaining > 0 {
@@ -1024,7 +1024,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -1039,7 +1039,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -1055,7 +1055,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, st.integer_index < 8, remaining > 0 {
@@ -1082,7 +1082,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -1098,7 +1098,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, st.stack_offset <= 16777216, remaining > 0 {
@@ -1124,7 +1124,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, c.byte_size > 8, c.byte_size <= 16, remaining > 0 {
@@ -1139,7 +1139,7 @@ machine aapcs64_place_parameters(
 
     machine round_even_if_needed(
         idx: u64,
-        is_darwin: bool,
+        is_darwin: bool8,
         alignment: u64
     ) -> u64 {
         transition !is_darwin && alignment >= 16 && (idx % 2) == 1 && idx < 8 {
@@ -1155,7 +1155,7 @@ machine aapcs64_place_parameters(
         ordinal: u64,
         c: Aarch64Classified,
         first_reg: u64,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, c.byte_size > 8, c.byte_size <= 16, first_reg <= 6, remaining > 0 {
@@ -1183,7 +1183,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, c.byte_size > 8, c.byte_size <= 16, remaining > 0 {
@@ -1200,7 +1200,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, c.byte_size > 8, c.byte_size <= 16, st.stack_offset <= 16777216, remaining > 0 {
@@ -1232,7 +1232,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -1248,7 +1248,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, st.integer_index < 8, remaining > 0 {
@@ -1271,7 +1271,7 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
@@ -1287,12 +1287,12 @@ machine aapcs64_place_parameters(
         st: @mutable Aarch64PlacementState,
         ordinal: u64,
         c: Aarch64Classified,
-        is_darwin: bool,
+        is_darwin: bool8,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, st.stack_offset <= 16777216, c.alignment > 0
             && c.alignment <= 32768, c.byte_size <= 65535, remaining > 0 {
-        let natural_pack: bool = is_darwin && c.kind != 2;
+        let natural_pack: bool8 = is_darwin && c.kind != 2;
         let slot_align: u64 = stack_slot_align(natural_pack, c.alignment);
         let offset: u64 = align_up(st.stack_offset, slot_align);
         let loc_align: u64 = min_u64(c.alignment, 16);
@@ -1312,7 +1312,7 @@ machine aapcs64_place_parameters(
     }
 
     machine stack_slot_align(
-        natural_pack: bool,
+        natural_pack: bool8,
         alignment: u64
     ) -> u64
         requires alignment > 0 && alignment <= 32768
@@ -1324,7 +1324,7 @@ machine aapcs64_place_parameters(
     }
 
     machine stack_advance(
-        natural_pack: bool,
+        natural_pack: bool8,
         byte_size: u64
     ) -> u64
         requires byte_size <= 65535
@@ -1410,7 +1410,7 @@ machine aapcs64_reserve_indirect_copies(
 }
 
 data Aarch64IndirectInfo [copy] {
-    has_copy: bool;
+    has_copy: bool8;
     byte_size: u64;
     alignment: u64;
 }

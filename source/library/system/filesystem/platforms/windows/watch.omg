@@ -109,7 +109,7 @@ boundary trait Events {
 machine queue(
     handle: u64,
     request: u64
-) -> bool
+) -> bool8
     blocks?
     reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     transition request > 0 && request <= 18446744073709535199u64 {
@@ -294,7 +294,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
 
     machine close(
         watch: |watch|::Watch
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         // CancelIoEx requests cancellation; wait for final completion before

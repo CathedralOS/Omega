@@ -260,7 +260,7 @@ machine wasi_p2_error_kind(
 }
 
 data WasiP2PathCopy [copy] {
-    ok: bool;
+    ok: bool8;
     len: u32;
 }
 
@@ -398,7 +398,7 @@ machine wasi_p2_first_preopen(
 
 machine wasi_p2_encode_file_handle(
     desc: u32,
-    is_append: bool
+    is_append: bool8
 ) -> u64 {
     let base: u64 = (desc as u64) + 1u64;
     match is_append {
@@ -473,7 +473,7 @@ machine wasi_p2_open_impl(
     path: @[u8] in |paths|::Path,
     open_flags: i32,
     desc_flags: i32,
-    is_append: bool
+    is_append: bool8
 ) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks? {
@@ -488,7 +488,7 @@ machine wasi_p2_open_impl(
         path: @[u8] in |paths|::Path,
         open_flags: i32,
         desc_flags: i32,
-        is_append: bool
+        is_append: bool8
     ) -> |filesystem|::OpenResult
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
         blocks? {
@@ -1105,7 +1105,7 @@ public Wasm32WasiP2Filesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             blocks?
             reaches |authority|::FilesystemContentWrite {
-            let is_append: bool = (file.handle / 4294967296u64) > 0u64;
+            let is_append: bool8 = (file.handle / 4294967296u64) > 0u64;
             let desc: u32 = wasi_p2_decode_desc(file);
             transition is_append {
                 true -> blocks? append_at_end(file, desc, bytes),
@@ -1464,7 +1464,7 @@ public Wasm32WasiP2Filesystem satisfies |filesystem|::Filesystem {
 
     machine exists(
         path: @[u8] in |paths|::Path
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::FilesystemMetadataQuery {
         let res: |filesystem|::MetadataResult = blocks? wasi_p2_metadata_path_impl(path);

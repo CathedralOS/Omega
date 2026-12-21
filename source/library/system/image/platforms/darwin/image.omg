@@ -55,7 +55,7 @@ public boundary trait MacosImageObjects {
         bitmap_info: u32,
         provider: u64,
         decode: u64,
-        interpolate: bool,
+        interpolate: bool8,
         intent: u32
     ) -> u64
         reaches none;
@@ -113,7 +113,7 @@ boundary trait DarwinArm64ImageObjects: |abi|::Calling<|darwin_abi|::DarwinArm64
         bitmap_info: u32,
         provider: u64,
         decode: u64,
-        interpolate: bool,
+        interpolate: bool8,
         intent: u32
     ) -> u64
         reaches none;
@@ -153,7 +153,7 @@ boundary trait DarwinX86ImageObjects: |abi|::Calling<|macos_x86_abi|::MacosX86_6
         bitmap_info: u32,
         provider: u64,
         decode: u64,
-        interpolate: bool,
+        interpolate: bool8,
         intent: u32
     ) -> u64
         reaches none;
@@ -223,7 +223,7 @@ public DarwinArm64ImageObjectsProvider satisfies MacosImageObjects {
         bitmap_info: u32,
         provider: u64,
         decode: u64,
-        interpolate: bool,
+        interpolate: bool8,
         intent: u32
     ) -> u64
         reaches none {
@@ -285,7 +285,7 @@ public DarwinX86ImageObjectsProvider satisfies MacosImageObjects {
         bitmap_info: u32,
         provider: u64,
         decode: u64,
-        interpolate: bool,
+        interpolate: bool8,
         intent: u32
     ) -> u64
         reaches none {

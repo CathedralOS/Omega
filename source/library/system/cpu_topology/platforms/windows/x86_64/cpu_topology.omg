@@ -237,7 +237,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             let cache_size: u64 = (w2 >> 32u64) & 4294967295u64;
             let cache_type: u64 = w3 & 4294967295u64;
             // CacheUnified = 0, CacheInstruction = 1, CacheData = 2.
-            let is_data_or_unified: bool = cache_type == 0u64 || cache_type == 2u64;
+            let is_data_or_unified: bool8 = cache_type == 0u64 || cache_type == 2u64;
             let next_line: u64 = match line == 0u64 && line_size > 0u64 {
                 true -> line_size,
                 false -> line

@@ -33,7 +33,7 @@ machine windows_filesystem_read_link(
 
 machine windows_filesystem_extended_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     transition path.length >= 4 {
         true -> prefix(path),
         false -> false
@@ -41,7 +41,7 @@ machine windows_filesystem_extended_path(
 
     machine prefix(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires path.length >= 4 {
         path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92
     }
@@ -53,7 +53,7 @@ machine windows_filesystem_extended_path(
 machine windows_filesystem_separator(
     path: @[u8],
     character: u8
-) -> bool {
+) -> bool8 {
     character == 92 || (character == 47 && !windows_filesystem_extended_path(path))
 }
 
@@ -91,7 +91,7 @@ machine windows_filesystem_root_length(
         path: @[u8]
     ) -> u64
         requires path.length >= 2 {
-        let has_drive_letter: bool = (path[0] >= 65 && path[0] <= 90) || (path[0] >= 97 && path[0] <= 122);
+        let has_drive_letter: bool8 = (path[0] >= 65 && path[0] <= 90) || (path[0] >= 97 && path[0] <= 122);
         transition has_drive_letter && path[1] == 58 {
             true -> drive(path),
             false -> network(path)

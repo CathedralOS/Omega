@@ -45,7 +45,7 @@ public boundary trait Desktop {
     machine write_text(
         owner: u64,
         text: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches ClipboardWrite;
 }
@@ -66,6 +66,6 @@ machine byte_count(
 
 machine valid_text(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     |bytes|::no_nul(text) && |bytes|::valid_utf8(text)
 }

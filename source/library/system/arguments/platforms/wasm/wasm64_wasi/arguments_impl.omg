@@ -20,7 +20,7 @@ public boundary trait Wasm64WasiArgumentsIo: |abi|::Calling<|wasm64_abi|::Wasm64
 
 machine wasi64_arg_in_range(
     raw: u64
-) -> bool {
+) -> bool8 {
     raw != 0u64 && raw <= 4294967295u64
 }
 
@@ -76,7 +76,7 @@ machine wasi64_read_command_line_slice(
         out_line: @mutable [u8],
         src: u64,
         dst: u64,
-        last_was_space: bool
+        last_was_space: bool8
     ) -> u64
         requires src <= buf_size, buf_size <= 4096u64, dst <= out_line.length
         ensures result <= out_line.length

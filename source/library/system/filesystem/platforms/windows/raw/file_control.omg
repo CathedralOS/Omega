@@ -68,7 +68,7 @@ machine windows_filesystem_native_set_file_length(
 
 machine windows_filesystem_native_set_handle_readonly(
     handle: u64,
-    readonly: bool
+    readonly: bool8
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     blocks? {
@@ -85,7 +85,7 @@ machine windows_filesystem_native_set_handle_readonly(
 
     machine update(
         duplicate: u64,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         blocks? {
         blocks? windows_set_readonly_owned(duplicate, readonly)
@@ -94,7 +94,7 @@ machine windows_filesystem_native_set_handle_readonly(
 
 machine windows_filesystem_native_set_path_readonly(
     path: @[u8] in |paths|::Path,
-    readonly: bool
+    readonly: bool8
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     blocks? {
@@ -108,7 +108,7 @@ machine windows_filesystem_native_set_path_readonly(
 
     machine acquire(
         wide: [u16; 32768] in |win_io|::WindowsNativePath,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         blocks? {
         let raw: i64 = blocks? |control_io|::WindowsFilesystemFileControlIo::open_attributes(@wide, 384, 7, 0, 3, 34603008, 0);
@@ -126,7 +126,7 @@ machine windows_filesystem_native_set_path_readonly(
 
     machine update(
         handle: u64,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         blocks? {
         blocks? windows_set_readonly_owned(handle, readonly)
@@ -135,7 +135,7 @@ machine windows_filesystem_native_set_path_readonly(
 
 machine windows_set_readonly_owned(
     handle: u64,
-    readonly: bool
+    readonly: bool8
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     blocks? {
@@ -146,7 +146,7 @@ machine windows_set_readonly_owned(
 
 machine windows_update_readonly(
     handle: u64,
-    readonly: bool
+    readonly: bool8
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     blocks? {
@@ -163,7 +163,7 @@ machine windows_update_readonly(
 
     machine query(
         handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0
         blocks? {
@@ -180,7 +180,7 @@ machine windows_update_readonly(
     machine select(
         handle: i64,
         attributes: u32,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         blocks? {
         transition readonly {

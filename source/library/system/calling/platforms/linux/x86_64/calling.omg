@@ -24,7 +24,7 @@ machine sysv_amd64_c_plan(
     plan.state.permitted_transitive_use.instruction_pointer = true;
     plan.state.permitted_transitive_use.stack_pointer = true;
     plan.state.permitted_transitive_use.control_state = true;
-    let accepted: bool = sysv_amd64_c_signature(@signature, @mutable plan);
+    let accepted: bool8 = sysv_amd64_c_signature(@signature, @mutable plan);
     transition accepted {
         true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
         _ ->
@@ -47,14 +47,14 @@ data SysvLeafTask [copy] {
 }
 
 data SysvScanState [copy] {
-    ok: bool;
+    ok: bool8;
     leaf_count: u64;
-    hfa_ok: bool;
+    hfa_ok: bool8;
     hfa_member_size: u64;
-    has_eb0: bool;
-    eb0_sse: bool;
-    has_eb1: bool;
-    eb1_sse: bool;
+    has_eb0: bool8;
+    eb0_sse: bool8;
+    has_eb1: bool8;
+    eb1_sse: bool8;
     top: u64;
     stack: [SysvLeafTask; 64];
 }
@@ -63,15 +63,15 @@ data SysvScanState [copy] {
 data SysvClassified [copy] {
     kind: u64;
     members: u64;
-    first_sse: bool;
-    second_sse: bool;
+    first_sse: bool8;
+    second_sse: bool8;
     byte_size: u64;
     alignment: u64;
 }
 
 machine sysv_is_power_of_two(
     alignment: u64
-) -> bool {
+) -> bool8 {
     alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8 || alignment == 16 || alignment == 32 || alignment == 64 || alignment == 128
         || alignment == 256 || alignment == 512 || alignment == 1024 || alignment == 2048 || alignment == 4096 || alignment == 8192 || alignment == 16384
         || alignment == 32768
@@ -127,7 +127,7 @@ machine sysv_max(
 }
 
 machine sysv_eightbyte_class(
-    is_sse: bool
+    is_sse: bool8
 ) -> |abi|::SystemVEightbyteClass {
     transition is_sse {
         true -> |abi|::SystemVEightbyteClass::Sse,
@@ -330,7 +330,7 @@ machine sysv_classify_root(
         shape: @|abi|::ValueShape
     ) -> SysvClassified
         requires shape.byte_size >= 1, shape.byte_size <= 16 {
-        let is_hfa: bool = st.hfa_ok && st.leaf_count >= 1 && st.leaf_count <= 4 && (st.hfa_member_size == 4 || st.hfa_member_size == 8) && shape.byte_size == st.leaf_count * st.hfa_member_size
+        let is_hfa: bool8 = st.hfa_ok && st.leaf_count >= 1 && st.leaf_count <= 4 && (st.hfa_member_size == 4 || st.hfa_member_size == 8) && shape.byte_size == st.leaf_count * st.hfa_member_size
             && shape.alignment == st.hfa_member_size;
         transition {
             is_hfa && st.leaf_count > 1 ->
@@ -368,8 +368,8 @@ machine sysv_classify_root(
 
     machine second_sse_flag(
         byte_size: u64,
-        eb1_sse: bool
-    ) -> bool {
+        eb1_sse: bool8
+    ) -> bool8 {
         transition byte_size > 8 {
             true -> eb1_sse,
             _ -> false
@@ -377,8 +377,8 @@ machine sysv_classify_root(
     }
 
     machine resolve_eightbytes(
-        first: bool,
-        second: bool,
+        first: bool8,
+        second: bool8,
         shape: @|abi|::ValueShape
     ) -> SysvClassified
         requires shape.byte_size >= 1, shape.byte_size <= 16 {
@@ -466,7 +466,7 @@ machine sysv_scan_leaves(
         st: @mutable SysvScanState,
         offset: u64,
         size: u64,
-        is_float: bool,
+        is_float: bool8,
         next_fuel: u64
     ) {
         transition size >= 1 && size <= 16 && offset <= 16 {
@@ -480,7 +480,7 @@ machine sysv_scan_leaves(
         st: @mutable SysvScanState,
         offset: u64,
         size: u64,
-        is_float: bool,
+        is_float: bool8,
         next_fuel: u64
     )
         requires size >= 1, size <= 16, offset <= 16 {
@@ -497,7 +497,7 @@ machine sysv_scan_leaves(
         st: @mutable SysvScanState,
         offset: u64,
         size: u64,
-        is_float: bool,
+        is_float: bool8,
         eb: u64,
         next_fuel: u64
     )
@@ -513,7 +513,7 @@ machine sysv_scan_leaves(
             st: @mutable SysvScanState,
             offset: u64,
             size: u64,
-            is_float: bool
+            is_float: bool8
         ) {
             transition st.hfa_ok {
                 true -> update_hfa(st, offset, size, is_float),
@@ -525,7 +525,7 @@ machine sysv_scan_leaves(
             st: @mutable SysvScanState,
             offset: u64,
             size: u64,
-            is_float: bool
+            is_float: bool8
         ) {
             transition {
                 !is_float || !(size == 4 || size == 8) || st.leaf_count >= 4 -> clear_hfa(st),
@@ -551,7 +551,7 @@ machine sysv_scan_leaves(
         machine update_eb(
             st: @mutable SysvScanState,
             eb: u64,
-            is_float: bool
+            is_float: bool8
         ) {
             transition eb == 0 {
                 true -> update_eb0(st, is_float),
@@ -561,9 +561,9 @@ machine sysv_scan_leaves(
 
         machine update_eb0(
             st: @mutable SysvScanState,
-            is_float: bool
+            is_float: bool8
         ) {
-            let next: bool = st.eb0_sse && is_float;
+            let next: bool8 = st.eb0_sse && is_float;
             transition st.has_eb0 {
                 true -> set_eb0(st, next),
                 _ -> init_eb0(st, is_float)
@@ -572,7 +572,7 @@ machine sysv_scan_leaves(
 
         machine init_eb0(
             st: @mutable SysvScanState,
-            is_float: bool
+            is_float: bool8
         ) {
             st.has_eb0 = true;
             st.eb0_sse = is_float;
@@ -580,16 +580,16 @@ machine sysv_scan_leaves(
 
         machine set_eb0(
             st: @mutable SysvScanState,
-            val: bool
+            val: bool8
         ) {
             st.eb0_sse = val;
         }
 
         machine update_eb1(
             st: @mutable SysvScanState,
-            is_float: bool
+            is_float: bool8
         ) {
-            let next: bool = st.eb1_sse && is_float;
+            let next: bool8 = st.eb1_sse && is_float;
             transition st.has_eb1 {
                 true -> set_eb1(st, next),
                 _ -> init_eb1(st, is_float)
@@ -598,7 +598,7 @@ machine sysv_scan_leaves(
 
         machine init_eb1(
             st: @mutable SysvScanState,
-            is_float: bool
+            is_float: bool8
         ) {
             st.has_eb1 = true;
             st.eb1_sse = is_float;
@@ -606,7 +606,7 @@ machine sysv_scan_leaves(
 
         machine set_eb1(
             st: @mutable SysvScanState,
-            val: bool
+            val: bool8
         ) {
             st.eb1_sse = val;
         }
@@ -836,7 +836,7 @@ machine sysv_int_ret_reg(
 }
 
 data SysvPlacementState [copy] {
-    ok: bool;
+    ok: bool8;
     integer_index: u64;
     float_index: u64;
     stack_offset: u64;
@@ -845,7 +845,7 @@ data SysvPlacementState [copy] {
 machine sysv_amd64_c_signature(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
-) -> bool {
+) -> bool8 {
     transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 32 && signature.callback_binder_count == 0
             && signature.callback_demand_count == 0 {
         true -> start(signature, plan),
@@ -855,7 +855,7 @@ machine sysv_amd64_c_signature(
     machine start(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count <= 32 {
         plan.call.parameter_count = signature.parameter_count;
         plan.call.callback_materialization_count = 0;
@@ -871,7 +871,7 @@ machine sysv_amd64_c_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable SysvPlacementState
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count <= 32 {
         sysv_place_parameters(signature, plan, st, 0, 32);
         st.ok
@@ -1004,7 +1004,7 @@ machine sysv_place_result(
     }
 
     machine ret_reg_for_eb(
-        is_sse: bool,
+        is_sse: bool8,
         int_idx: u64,
         sse_idx: u64
     ) -> |abi|::MachineRegister {
@@ -1015,7 +1015,7 @@ machine sysv_place_result(
     }
 
     machine bool_to_u64(
-        flag: bool
+        flag: bool8
     ) -> u64 {
         transition flag {
             true -> 1,
@@ -1218,7 +1218,7 @@ machine sysv_place_parameters(
     }
 
     machine flag_u64(
-        flag: bool
+        flag: bool8
     ) -> u64
         ensures result <= 1 {
         transition flag {
@@ -1228,7 +1228,7 @@ machine sysv_place_parameters(
     }
 
     machine arg_reg_for_eb(
-        is_sse: bool,
+        is_sse: bool8,
         int_idx: u64,
         sse_idx: u64
     ) -> |abi|::MachineRegister {

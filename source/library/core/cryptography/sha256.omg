@@ -15,7 +15,7 @@ use numeric/numeric_conversion.omg as convert;
 use numeric/numeric_policy.omg;
 
 public data Sha256 {
-    bad: bool;
+    bad: bool8;
     h: [u32 in |numeric_policy|::Wrapping; 8];
     w: [u32 in |numeric_policy|::Wrapping; 64];
     block: [u8; 64];

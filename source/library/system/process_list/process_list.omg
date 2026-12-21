@@ -6,7 +6,7 @@ public data ProcessEntry [copy] {
     name_start: u64;
     name_end: u64;
     // False until ProcessWindowHost marks the visible owners.
-    has_visible_window: bool;
+    has_visible_window: bool8;
 }
 
 public data ProcessListResult [copy] {
@@ -49,6 +49,6 @@ public boundary trait ProcessWindowHost {
     machine mark_visible(
         entries: @mutable [ProcessEntry],
         visit_limit: u64
-    ) -> bool
+    ) -> bool8
         reaches |presentation|::WindowManagement;
 }

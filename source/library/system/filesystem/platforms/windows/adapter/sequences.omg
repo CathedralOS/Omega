@@ -41,7 +41,7 @@ machine windows_filesystem_finish_read(
 }
 
 data WindowsWriteChunk {
-    ok: bool;
+    ok: bool8;
     written: u64;
     error_code: i64;
 }

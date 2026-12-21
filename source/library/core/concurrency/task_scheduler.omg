@@ -67,7 +67,7 @@ public machine yield_now<'slot>(
 
 public machine is_cancelled<'slot>(
     point: @YieldPoint<'slot>
-) -> bool
+) -> bool8
     reaches none {
     point.cancel.requested.load(Receive) != 0u32
 }

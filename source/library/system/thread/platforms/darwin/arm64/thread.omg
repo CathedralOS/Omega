@@ -169,7 +169,7 @@ public DarwinThreadHost satisfies |thread|::ThreadHost {
     }
 
     machine set_high_priority_hint(
-    ) -> bool
+    ) -> bool8
         reaches |core_wait|::WaitWake {
         let rc: i32 = DarwinThreadIo::pthread_set_qos_class_self_np(33u32, 0i32);
         rc == 0i32

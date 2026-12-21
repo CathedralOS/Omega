@@ -857,7 +857,7 @@ public machine update_field_span_checked(
     data: @[u8],
     start: u64,
     len: u64
-) -> bool
+) -> bool8
     reaches none {
     transition start <= data.length && len <= data.length - start {
         true -> {

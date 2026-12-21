@@ -27,7 +27,7 @@ use calling/calling.omg as abi;
 machine hosted_entry_integer_shape(
     shape: @|abi|::ValueShape,
     bytes: u64
-) -> bool {
+) -> bool8 {
     transition shape.class {
         |abi|::ValueClass::Integer -> integer(shape, bytes),
         _ -> no()
@@ -36,12 +36,12 @@ machine hosted_entry_integer_shape(
     machine integer(
         shape: @|abi|::ValueShape,
         bytes: u64
-    ) -> bool {
+    ) -> bool8 {
         shape.byte_size == bytes && shape.alignment == bytes
     }
 
     machine no(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -49,7 +49,7 @@ machine hosted_entry_integer_shape(
 machine hosted_entry_extent_shape(
     shape: |abi|::ValueShape,
     signature: @|abi|::BoundarySignature
-) -> bool {
+) -> bool8 {
     transition shape.class {
         |abi|::ValueClass::Record { first_field, field_count } -> record(shape, first_field, field_count, signature),
         _ -> no()
@@ -60,7 +60,7 @@ machine hosted_entry_extent_shape(
         first_field: u64,
         field_count: u64,
         signature: @|abi|::BoundarySignature
-    ) -> bool {
+    ) -> bool8 {
         transition shape.byte_size == 16 && shape.alignment == 8 && field_count == 2 {
             true -> record_bounded(signature, first_field),
             _ -> no()
@@ -70,7 +70,7 @@ machine hosted_entry_extent_shape(
     machine record_bounded(
         signature: @|abi|::BoundarySignature,
         first_field: u64
-    ) -> bool {
+    ) -> bool8 {
         transition first_field < 255 {
             true -> field_range(signature, first_field),
             _ -> no()
@@ -80,7 +80,7 @@ machine hosted_entry_extent_shape(
     machine field_range(
         signature: @|abi|::BoundarySignature,
         first_field: u64
-    ) -> bool
+    ) -> bool8
         requires first_field <= 254 {
         let second_field: u64 = first_field + 1;
         transition second_field < signature.field_count {
@@ -93,7 +93,7 @@ machine hosted_entry_extent_shape(
         signature: @|abi|::BoundarySignature,
         base: @|abi|::ValueField,
         length: @|abi|::ValueField
-    ) -> bool {
+    ) -> bool8 {
         transition base.byte_offset == 0 && length.byte_offset == 8 && base.shape < 256 && length.shape < 256 && base.shape < signature.shape_count
                 && length.shape < signature.shape_count {
             true -> words(@signature.shapes[base.shape], @signature.shapes[length.shape]),
@@ -104,12 +104,12 @@ machine hosted_entry_extent_shape(
     machine words(
         base: @|abi|::ValueShape,
         length: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         hosted_entry_integer_shape(base, 8) && hosted_entry_integer_shape(length, 8)
     }
 
     machine no(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

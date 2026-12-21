@@ -5,8 +5,8 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/float/float_operations.omg as floats;
 
 machine modifiers(
-    shift: bool,
-    control: bool
+    shift: bool8,
+    control: bool8
 ) -> u32 {
     mutable flags: u32 = 0;
     flags = flags | match shift {
@@ -93,7 +93,7 @@ public machine decode(
     kind: u64,
     word: u64,
     parameter: u64
-) -> bool {
+) -> bool8 {
     let key: u32 = |numeric|::narrow_u64_to_u32_wrapping(word);
     let packed: u32 = |numeric|::narrow_u64_to_u32_wrapping(parameter);
     transition {

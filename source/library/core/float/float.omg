@@ -243,7 +243,7 @@ public machine sign<T>(
 
 public machine is_nan<T>(
     value: f32
-) -> bool
+) -> bool8
     requires T == f32
     ensures (result && value != value) || (!result && value == value) {
     value != value
@@ -251,7 +251,7 @@ public machine is_nan<T>(
 
 public machine is_finite<T>(
     value: f32
-) -> bool
+) -> bool8
     requires T == f32
     ensures result == (value > negative_infinity::<T>() && value < infinity::<T>()) {
     value > negative_infinity::<T>() && value < infinity::<T>()
@@ -259,7 +259,7 @@ public machine is_finite<T>(
 
 public machine is_signaling_nan<T>(
     value: f32
-) -> bool
+) -> bool8
     requires T == f32
     ensures (result && value != value && (to_bits(value) & 0x0040_0000u32) == 0u32)
         || (!result && (value == value || (to_bits(value) & 0x0040_0000u32) != 0u32)) {
@@ -347,7 +347,7 @@ public machine sign<T>(
 
 public machine is_nan<T>(
     value: f64
-) -> bool
+) -> bool8
     requires T == f64
     ensures (result && value != value) || (!result && value == value) {
     value != value
@@ -355,7 +355,7 @@ public machine is_nan<T>(
 
 public machine is_finite<T>(
     value: f64
-) -> bool
+) -> bool8
     requires T == f64
     ensures result == (value > negative_infinity::<T>() && value < infinity::<T>()) {
     value > negative_infinity::<T>() && value < infinity::<T>()
@@ -363,7 +363,7 @@ public machine is_finite<T>(
 
 public machine is_signaling_nan<T>(
     value: f64
-) -> bool
+) -> bool8
     requires T == f64
     ensures (result && value != value && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64)
         || (!result && (value == value || (to_bits(value) & 0x0008_0000_0000_0000u64) != 0u64)) {

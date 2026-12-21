@@ -4,7 +4,7 @@ use {system}/audio/audio.omg as sound;
 
 machine describe(
     format: |pcm|::Format,
-    unsigned8: bool
+    unsigned8: bool8
 ) -> |device_api|::Description
     requires format.channels <= 2 {
     let stride: u32 = match unsigned8 {
@@ -52,11 +52,11 @@ PcmOutput satisfies |pcm|::NativeOutput {
     machine open(
         device: |pcm|::Device,
         format: |pcm|::Format,
-        unsigned8: bool
+        unsigned8: bool8
     ) -> |pcm|::Opened
         blocks?
         reaches |sound|::AudioOutput {
-        let available: bool = match device {
+        let available: bool8 = match device {
             |pcm|::Device::Default -> true,
             _ -> false
         };
@@ -254,7 +254,7 @@ PcmInput satisfies |pcm|::NativeInput {
     ) -> |pcm|::Opened
         blocks?
         reaches |sound|::AudioInput {
-        let available: bool = match device {
+        let available: bool8 = match device {
             |pcm|::Device::Default -> true,
             _ -> false
         };

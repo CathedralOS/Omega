@@ -16,12 +16,12 @@ public data WaylandSelection {
     manager: u32;
     manager_id: u32;
     serial: u32;
-    can_offer: bool;
+    can_offer: bool8;
     active: u32;
     first_source: u32;
     second_source: u32;
-    first_free: bool;
-    second_free: bool;
+    first_free: bool8;
+    second_free: bool8;
     writer: i32;
     device: u32;
     pending: u32;
@@ -49,7 +49,7 @@ public data Window {
     seat: u32;
     pointer_id: u32;
     keyboard_id: u32;
-    pointer_inside: bool;
+    pointer_inside: bool8;
     key_state: u64;
     plain_state: u64;
     keyboard_library: u64;
@@ -60,7 +60,7 @@ public data Window {
     text_string: u64;
     text_index: u64;
     text_length: u64;
-    text_repeated: bool;
+    text_repeated: bool8;
     mac: |cocoa|::Window;
     protocols: u64;
     delete_window: u64;
@@ -70,10 +70,10 @@ public data Window {
     compositor: u32;
     shell: u32;
     shared_memory: u32;
-    configured: bool;
-    busy: [bool; 2];
+    configured: bool8;
+    busy: [bool8; 2];
     // Only inspect the native message when this poll dispatched one.
-    win32_dispatched: bool;
+    win32_dispatched: bool8;
     win32_message: |win32|::WindowsMessage;
     // Win32 client size last reported to the caller. Independent of the pixel surface.
     client_width: u32;
@@ -110,14 +110,14 @@ public boundary trait WindowHost {
         window: @mutable Window,
         width: u32,
         height: u32
-    ) -> bool
+    ) -> bool8
         reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
 
     machine poll(
         window: @mutable Window,
         event: @mutable Event
-    ) -> bool
+    ) -> bool8
         reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
 
@@ -140,7 +140,7 @@ public boundary trait WindowHost {
     machine present(
         window: @mutable Window,
         pixels: @[u32]
-    ) -> bool
+    ) -> bool8
         reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
 
@@ -173,12 +173,12 @@ public machine resize_borrowed_surface(
 public boundary trait DragCapture {
     machine begin(
         window: @mutable Window
-    ) -> bool
+    ) -> bool8
         reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch + |presentation|::WindowEventObservation;
 
     machine release(
         window: @mutable Window
-    ) -> bool
+    ) -> bool8
         reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch + |presentation|::WindowEventObservation;
 }
 
@@ -187,7 +187,7 @@ public boundary trait DragCapture {
 public ImplicitDragCapture satisfies DragCapture {
     machine begin(
         window: @mutable Window
-    ) -> bool {
+    ) -> bool8 {
         transition window.backend != 0 && |input|::any_pressed(window.input.buttons) {
             true -> {
                 window.input.drag_capture = true;
@@ -199,8 +199,8 @@ public ImplicitDragCapture satisfies DragCapture {
 
     machine release(
         window: @mutable Window
-    ) -> bool {
-        let active: bool = window.input.drag_capture;
+    ) -> bool8 {
+        let active: bool8 = window.input.drag_capture;
         window.input.drag_capture = false;
         active && window.backend != 0
     }
@@ -211,7 +211,7 @@ public ImplicitDragCapture satisfies DragCapture {
 public machine pending_text(
     state: @mutable |input|::State,
     event: @mutable Event
-) -> bool {
+) -> bool8 {
     let scalar: u32 = state.pending;
     state.pending = 0;
     event.kind = 0;
@@ -230,8 +230,8 @@ public machine pending_text(
 public machine focus(
     state: @mutable |input|::State,
     event: @mutable Event,
-    focused: bool
-) -> bool {
+    focused: bool8
+) -> bool8 {
     match !focused {
         true -> {
             state.buttons = |input|::PointerButtons { .. };

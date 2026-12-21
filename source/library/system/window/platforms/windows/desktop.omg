@@ -133,7 +133,7 @@ Provider satisfies |desktop|::Desktop {
     machine write_text(
         owner: u64,
         text: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |desktop|::ClipboardWrite {
         transition owner != 0 && text.length > 0 && text.length <= 2147483647 && |desktop|::valid_text(text) {
@@ -145,7 +145,7 @@ Provider satisfies |desktop|::Desktop {
                 let handle: u64 = blocks? Native::allocate(66, (text.length + 1) * 2);
                 transition handle != 0 {
                     true -> {
-                        let published: bool = blocks? publish(owner, handle, source, count);
+                        let published: bool8 = blocks? publish(owner, handle, source, count);
                         match published {
                             true -> {},
                             false -> {
@@ -165,7 +165,7 @@ Provider satisfies |desktop|::Desktop {
             handle: u64,
             source: u64,
             count: i32
-        ) -> bool
+        ) -> bool8
             blocks?
             reaches |desktop|::ClipboardWrite {
             let output: u64 = blocks? Native::lock(handle);
@@ -185,7 +185,7 @@ Provider satisfies |desktop|::Desktop {
         machine transfer(
             owner: u64,
             handle: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             reaches |desktop|::ClipboardWrite {
             let opened: i32 = blocks? Native::open(owner);

@@ -43,8 +43,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
 
     machine lock_file(
         handle: u64,
-        exclusive: bool,
-        nonblocking: bool
+        exclusive: bool8,
+        nonblocking: bool8
     ) -> i32
         blocks? {
         blocks? |lock|::windows_filesystem_native_lock_file(handle, exclusive, nonblocking)
@@ -135,7 +135,7 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
 
     machine set_handle_readonly(
         handle: u64,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
         blocks? {
@@ -144,7 +144,7 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
 
     machine set_path_readonly(
         path: @[u8] in |paths|::Path,
-        readonly: bool
+        readonly: bool8
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
         blocks? {
@@ -161,7 +161,7 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
 
     machine read_metadata(
         path: @[u8] in |paths|::Path,
-        no_follow: bool
+        no_follow: bool8
     ) -> |win_fs|::WindowsMetadataResult
         reaches |authority|::FilesystemMetadataQuery
         blocks? {

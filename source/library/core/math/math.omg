@@ -584,7 +584,7 @@ public machine cos(
 
 public machine is_finite(
     x: f64
-) -> bool {
+) -> bool8 {
     // `x - x == 0.0` holds if and only if `x` is finite (both `inf - inf` and
     // `NaN - NaN` yield NaN, which compares unequal to 0.0).
     let d: f64 = x - x;
@@ -594,12 +594,12 @@ public machine is_finite(
     }
 
     machine yes(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine no(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

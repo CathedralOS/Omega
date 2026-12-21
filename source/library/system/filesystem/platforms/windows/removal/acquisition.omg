@@ -63,7 +63,7 @@ machine windows_removal_acquire_root(
 machine windows_removal_component(
     name: @[u16; 4096],
     length: u64
-) -> bool
+) -> bool8
     requires length > 0 && length < 4096 {
     transition length <= 2 {
         true -> dot(name, length),
@@ -73,7 +73,7 @@ machine windows_removal_component(
     machine dot(
         name: @[u16; 4096],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length > 0 && length < 4096 {
         transition name[0] == 46 {
             true -> second(name, length),
@@ -84,7 +84,7 @@ machine windows_removal_component(
     machine second(
         name: @[u16; 4096],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length > 0 && length < 4096 {
         transition length == 1 {
             true -> false,
@@ -95,7 +95,7 @@ machine windows_removal_component(
     machine pair(
         name: @[u16; 4096],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length > 1 && length < 4096 {
         transition name[1] == 46 {
             true -> false,
@@ -108,7 +108,7 @@ machine windows_removal_component(
         length: u64,
         position: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires length > 0 && length < 4096 && position <= length && rem == length - position
         terminates by rem {
         transition position < length && rem > 0 {
@@ -122,7 +122,7 @@ machine windows_removal_component(
         length: u64,
         position: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires length > 0 && length < 4096 && position < length && rem > 0 && rem == length - position
         terminates by rem {
         let unit: u16 = name[position];

@@ -12,7 +12,7 @@ public trait Order<T> {
     machine before(
         left: T,
         right: T
-    ) -> bool;
+    ) -> bool8;
 }
 
 machine f32_total_order_key(
@@ -38,7 +38,7 @@ machine f64_total_order_key(
 public machine F32::TotalOrder(
     left: f32,
     right: f32
-) -> bool satisfies Order<f32>::before {
+) -> bool8 satisfies Order<f32>::before {
     let left_bits: @u32 = @left as @u32;
     let right_bits: @u32 = @right as @u32;
     let left_key: u32 = f32_total_order_key(left_bits);
@@ -49,7 +49,7 @@ public machine F32::TotalOrder(
 public machine F64::TotalOrder(
     left: f64,
     right: f64
-) -> bool satisfies Order<f64>::before {
+) -> bool8 satisfies Order<f64>::before {
     let left_bits: @u64 = @left as @u64;
     let right_bits: @u64 = @right as @u64;
     let left_key: u64 = f64_total_order_key(left_bits);

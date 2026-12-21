@@ -114,7 +114,7 @@ machine windows_filesystem_metadata(
 
 machine windows_filesystem_metadata_path(
     path: @[u8] in |paths|::Path,
-    no_follow: bool
+    no_follow: bool8
 ) -> |filesystem|::MetadataResult
     reaches |authority|::FilesystemMetadataQuery
     blocks? {
@@ -124,7 +124,7 @@ machine windows_filesystem_metadata_path(
 
 machine windows_filesystem_exists(
     path: @[u8] in |paths|::Path
-) -> bool
+) -> bool8
     reaches |authority|::FilesystemMetadataQuery
     blocks? {
     let outcome: |filesystem|::MetadataResult = blocks? windows_filesystem_metadata_path(path, false);
@@ -258,7 +258,7 @@ machine windows_filesystem_set_permissions(
 
     machine update(
         path: @[u8] in |paths|::Path,
-        readonly: bool
+        readonly: bool8
     ) -> |filesystem|::UnitResult
         blocks? {
         let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_path_readonly(path, readonly);
@@ -291,7 +291,7 @@ machine windows_filesystem_set_file_permissions(
 
     machine update(
         file: |filesystem|::File,
-        readonly: bool
+        readonly: bool8
     ) -> |filesystem|::UnitResult
         blocks? {
         let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_handle_readonly(file.handle, readonly);

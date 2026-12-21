@@ -183,7 +183,7 @@ machine windows_directory_decode_entry(
 machine windows_directory_entry_dot(
     output: @|directory_io|::WindowsNativeDirectoryEntryInfo,
     length: u64
-) -> bool {
+) -> bool8 {
     transition length == 1 || length == 2 {
         true -> first(output, length),
         false -> false
@@ -192,7 +192,7 @@ machine windows_directory_entry_dot(
     machine first(
         output: @|directory_io|::WindowsNativeDirectoryEntryInfo,
         length: u64
-    ) -> bool {
+    ) -> bool8 {
         transition output.characters[0] == 46 {
             true -> second(output, length),
             false -> false
@@ -202,7 +202,7 @@ machine windows_directory_entry_dot(
     machine second(
         output: @|directory_io|::WindowsNativeDirectoryEntryInfo,
         length: u64
-    ) -> bool {
+    ) -> bool8 {
         length == 1 || output.characters[1] == 46
     }
 }

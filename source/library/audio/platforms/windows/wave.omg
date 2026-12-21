@@ -5,7 +5,7 @@ use {system}/audio/audio.omg as sound;
 // WAVEFORMATEX in native little-endian words, with cbSize zero.
 machine wave_format(
     format: |pcm|::Format,
-    unsigned8: bool
+    unsigned8: bool8
 ) -> [u32; 5]
     requires format.rate <= 1073741823 && format.channels <= 2 {
     let alignment: u32 = match unsigned8 {
@@ -29,11 +29,11 @@ PcmOutput satisfies |pcm|::NativeOutput {
     machine open(
         device: |pcm|::Device,
         format: |pcm|::Format,
-        unsigned8: bool
+        unsigned8: bool8
     ) -> |pcm|::Opened
         blocks?
         reaches |sound|::AudioOutput {
-        let available: bool = match device {
+        let available: bool8 = match device {
             |pcm|::Device::Default -> true,
             _ -> false
         };
@@ -86,7 +86,7 @@ PcmOutput satisfies |pcm|::NativeOutput {
                             false -> -1
                         };
 
-                        let completed: bool = match queued == 0 {
+                        let completed: bool8 = match queued == 0 {
                             true -> (blocks? |device_api|::Event::wait(completion, 4294967295)) == 0,
                             false -> false
                         };
@@ -147,7 +147,7 @@ PcmInput satisfies |pcm|::NativeInput {
     ) -> |pcm|::Opened
         blocks?
         reaches |sound|::AudioInput {
-        let available: bool = match device {
+        let available: bool8 = match device {
             |pcm|::Device::Default -> true,
             _ -> false
         };
@@ -205,7 +205,7 @@ PcmInput satisfies |pcm|::NativeInput {
                             true -> blocks? |device_api|::WaveInput::start(handle),
                             false -> queued
                         };
-                        let completed: bool = match started == 0 {
+                        let completed: bool8 = match started == 0 {
                             true -> (blocks? |device_api|::Event::wait(completion, 4294967295)) == 0,
                             false -> false
                         };

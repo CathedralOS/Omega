@@ -165,7 +165,7 @@ machine windows_directory_decode(
 machine windows_directory_dot(
     output: @|directory_io|::WindowsNativeDirectoryNameInfo,
     length: u64
-) -> bool {
+) -> bool8 {
     transition length == 1 || length == 2 {
         true -> first(output, length),
         false -> false
@@ -174,7 +174,7 @@ machine windows_directory_dot(
     machine first(
         output: @|directory_io|::WindowsNativeDirectoryNameInfo,
         length: u64
-    ) -> bool {
+    ) -> bool8 {
         transition output.characters[0] == 46 {
             true -> second(output, length),
             false -> false
@@ -184,14 +184,14 @@ machine windows_directory_dot(
     machine second(
         output: @|directory_io|::WindowsNativeDirectoryNameInfo,
         length: u64
-    ) -> bool {
+    ) -> bool8 {
         length == 1 || output.characters[1] == 46
     }
 }
 
 machine windows_directory_count_names(
     path: @[u8] in |paths|::Path,
-    first_only: bool
+    first_only: bool8
 ) -> |win_fs|::WindowsDirectoryCountResult
     blocks?
     terminates?
@@ -204,7 +204,7 @@ machine windows_directory_count_names(
 
     machine start(
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-        first_only: bool
+        first_only: bool8
     ) -> |win_fs|::WindowsDirectoryCountResult
         requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
@@ -233,7 +233,7 @@ machine windows_directory_scan_names(
     handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
     output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo,
     count: u64,
-    first_only: bool
+    first_only: bool8
 ) -> |win_fs|::WindowsDirectoryCountResult
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
     blocks?
@@ -251,7 +251,7 @@ machine windows_directory_scan_names(
         output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo,
         count: u64,
         length: u64,
-        first_only: bool
+        first_only: bool8
     ) -> |win_fs|::WindowsDirectoryCountResult
         requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
@@ -266,7 +266,7 @@ machine windows_directory_scan_names(
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo,
         count: u64,
-        first_only: bool
+        first_only: bool8
     ) -> |win_fs|::WindowsDirectoryCountResult
         requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?

@@ -13,7 +13,7 @@ public UefiBootServicesCalling satisfies |abi|::CallingPolicy {
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan = |x64|::windows_x64_call_entry();
         plan.state.permitted_transitive_use.control_state = true;
-        let accepted: bool = uefi_boot_services_signature(@signature, @mutable plan);
+        let accepted: bool8 = uefi_boot_services_signature(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
             _ ->
@@ -29,7 +29,7 @@ public UefiBootServicesCalling satisfies |abi|::CallingPolicy {
 machine uefi_boot_services_signature(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
-) -> bool {
+) -> bool8 {
     transition signature.parameter_count >= 2 && signature.parameter_count <= 6 && signature.parameter_count == signature.native_parameter_count
             && signature.has_result && signature.callback_binder_count == 0 && signature.callback_demand_count == 0 {
         true -> dispatch_table(signature, plan, signature.parameters[0]),
@@ -40,7 +40,7 @@ machine uefi_boot_services_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         table_root: u64
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count >= 2, signature.parameter_count <= 6 {
         transition table_root < signature.shape_count && table_root < 256 {
             true -> check_table(signature, plan, @signature.shapes[table_root]),
@@ -52,7 +52,7 @@ machine uefi_boot_services_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count >= 2, signature.parameter_count <= 6 {
         transition shape.class {
             |abi|::ValueClass::Reference -> check_table_size(signature, plan, shape),
@@ -64,7 +64,7 @@ machine uefi_boot_services_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count >= 2, signature.parameter_count <= 6 {
         transition shape.byte_size == 8 && shape.alignment == 8 {
             true -> result_index(signature, plan),
@@ -75,7 +75,7 @@ machine uefi_boot_services_signature(
     machine result_index(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count >= 2, signature.parameter_count <= 6 {
         transition signature.result < signature.shape_count && signature.result < 256 {
             true -> result_shape(signature, plan, @signature.shapes[signature.result]),
@@ -87,7 +87,7 @@ machine uefi_boot_services_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count >= 2, signature.parameter_count <= 6 {
         transition shape.class {
             |abi|::ValueClass::Integer -> result_size(signature, plan, shape),
@@ -99,7 +99,7 @@ machine uefi_boot_services_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count >= 2, signature.parameter_count <= 6 {
         transition shape.byte_size == 8 && shape.alignment == 8 {
             true -> place_result(signature, plan),
@@ -110,7 +110,7 @@ machine uefi_boot_services_signature(
     machine place_result(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count >= 2, signature.parameter_count <= 6 {
         plan.table_arguments = |abi|::TableArguments::DispatchOnly { parameter: signature.native_parameters[0].identity };
         plan.call.parameter_count = signature.parameter_count - 1;
@@ -125,7 +125,7 @@ machine uefi_boot_services_parameters(
     plan: @mutable |abi|::BoundaryEntryPlan,
     ordinal: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires ordinal >= 1
     terminates by remaining {
     transition {
@@ -140,7 +140,7 @@ machine uefi_boot_services_parameters(
         ordinal: u64,
         remaining: u64,
         root: u64
-    ) -> bool
+    ) -> bool8
         requires ordinal >= 1, ordinal < 6, remaining > 0 {
         transition root < signature.shape_count && root < 256 {
             true -> shape(signature, plan, ordinal, remaining, @signature.shapes[root]),
@@ -154,7 +154,7 @@ machine uefi_boot_services_parameters(
         ordinal: u64,
         remaining: u64,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires ordinal >= 1, ordinal < 6, remaining > 0 {
         transition shape.class {
             |abi|::ValueClass::Integer -> integer(signature, plan, ordinal, remaining, shape),
@@ -169,7 +169,7 @@ machine uefi_boot_services_parameters(
         ordinal: u64,
         remaining: u64,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires ordinal >= 1, ordinal < 6, remaining > 0 {
         transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
             true -> place(signature, plan, ordinal, remaining, shape.byte_size),
@@ -183,7 +183,7 @@ machine uefi_boot_services_parameters(
         ordinal: u64,
         remaining: u64,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires ordinal >= 1, ordinal < 6, remaining > 0 {
         transition shape.byte_size == 8 && shape.alignment == 8 {
             true -> place(signature, plan, ordinal, remaining, 8),
@@ -197,7 +197,7 @@ machine uefi_boot_services_parameters(
         ordinal: u64,
         remaining: u64,
         bytes: u64
-    ) -> bool
+    ) -> bool8
         requires ordinal >= 1, ordinal < 6, remaining > 0 {
         let slot: u64 = ordinal - 1;
         transition slot < 4 {
@@ -213,7 +213,7 @@ machine uefi_boot_services_parameters(
         remaining: u64,
         slot: u64,
         bytes: u64
-    ) -> bool
+    ) -> bool8
         requires ordinal >= 1, ordinal < 6, slot < 4, remaining > 0 {
         plan.call.parameters[slot] = |x64|::windows_x64_register_place(bytes, |x64|::windows_x64_scalar_argument_register(slot));
         uefi_boot_services_parameters(signature, plan, ordinal + 1, remaining - 1)
@@ -226,7 +226,7 @@ machine uefi_boot_services_parameters(
         remaining: u64,
         slot: u64,
         bytes: u64
-    ) -> bool
+    ) -> bool8
         requires ordinal >= 1, ordinal < 6, slot >= 4, slot < 5, remaining > 0 {
         mutable stack_place: |abi|::ValuePlacement;
         stack_place.shape = |abi|::AbiValueShape {

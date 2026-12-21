@@ -23,12 +23,12 @@ public StaticInterruptAcknowledgementRepresentation satisfies |representation|::
 // before installation. Returning `true` certifies the policy on `table` before
 // the table is published; returning `false` aborts installation without
 // entering `Work`. Validation cannot crash and does not have to terminate.
-public data StaticInterruptTablePredicate<Table> = machine(accepted: bool, table: @Table) -> bool reaches none;
+public data StaticInterruptTablePredicate<Table> = machine(accepted: bool8, table: @Table) -> bool8 reaches none;
 
 public boundary trait StaticInterruptTableValidation<Table, const Valid: StaticInterruptTablePredicate<Table>> {
     machine validate(
         table: @Table
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates?
         ensures Valid(result, table);
@@ -108,7 +108,7 @@ public boundary machine X86StaticInterruptScope::run<Table, Context, const Valid
     stacks: @mutable [StaticInterruptStack],
     arrivals: @[StaticInterruptArrival],
     context: @Context
-) -> bool
+) -> bool8
     requires GdtEntries >= 2 && GdtEntries <= 8192
     reaches |assembly|::MachineControl + |assembly|::PortIo
     invokes StaticInterruptTableValidation<Table, Valid>
@@ -129,7 +129,7 @@ public boundary machine X86StaticInterruptScope::run_with_state<Table, Context, 
     arrivals: @[StaticInterruptArrival],
     context: @Context,
     state: @mutable State
-) -> bool
+) -> bool8
     requires GdtEntries >= 2 && GdtEntries <= 8192
     reaches |assembly|::MachineControl + |assembly|::PortIo
     invokes StaticInterruptTableValidation<Table, Valid>

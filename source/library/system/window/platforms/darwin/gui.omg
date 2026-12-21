@@ -25,7 +25,7 @@ public domain[u8]::CString requires |bytes|::no_nul(@self [..]);
 // `libobjc`; class names do not dynamically load frameworks.
 public boundary trait AppKit {
     machine load(
-    ) -> bool
+    ) -> bool8
         reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
 }
 
@@ -144,7 +144,7 @@ public boundary trait CoreGraphics {
     )
         reaches none;
 
-    // `CGEventSourceKeyState(state_id, keycode) -> bool`: check whether a
+    // `CGEventSourceKeyState(state_id, keycode) -> bool8`: check whether a
     // physical key is down (backs `macos_key_state` below).
     machine event_source_key_state(
         state_id: u64,
@@ -161,7 +161,7 @@ machine macos_objc_class(
 ) -> u64
     reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     mutable terminated: [u8; 256];
-    let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     terminated[255] = 0;
     transition fits {
         true -> ObjectiveC::get_class(@terminated),
@@ -174,7 +174,7 @@ public machine macos_objc_selector(
 ) -> u64
     reaches none {
     mutable terminated: [u8; 256];
-    let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     terminated[255] = 0;
     transition fits {
         true -> ObjectiveC::register_selector(@terminated),
@@ -216,7 +216,7 @@ public machine macos_window_create<const Count: u64>(
     requires Count > 0
     requires title[Count - 1] == 0
     reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-    let loaded: bool = AppKit::load();
+    let loaded: bool8 = AppKit::load();
     let rx: f64 = |float_operations|::F64::from_i32(x);
     let ry: f64 = |float_operations|::F64::from_i32(y);
     mutable rw: f64 = |float_operations|::F64::from_i32(width);

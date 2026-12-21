@@ -71,7 +71,7 @@ public boundary trait UserInput {
 
 public machine pump(
     message: @mutable |gui|::WindowsMessage
-) -> bool {
+) -> bool8 {
     transition UserInput::peek_message(message, 0, 0, 0, 1) != 0 {
         true -> {
             _ = |gui_calls|::WindowsGuiIo::translate_message(message);

@@ -150,7 +150,7 @@ public machine close_requested(
     event: @Event,
     window: u64,
     atoms: @Protocols
-) -> bool {
+) -> bool8 {
     event_type(event) == 33 && event_window(event) == window && event.words[5] == atoms.protocols && (event.words[6] & 0xFFFF_FFFF) == 32 && event.words[7] == atoms.delete_window
 }
 
@@ -195,7 +195,7 @@ public machine selection_event(
     native: @Event,
     owner: u64,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     transition {
         native.words[4] != owner -> false,
         event_type(native) == 30 && (native.words[2] & 0xFFFF_FFFF) == 0 -> {

@@ -22,17 +22,17 @@ public const SURFACE: u32 = 3;
 
 // One motion event can carry more than one pressed button.
 public data PointerButtons [copy] {
-    left: bool;
-    right: bool;
-    middle: bool;
-    side_one: bool;
-    side_two: bool;
+    left: bool8;
+    right: bool8;
+    middle: bool8;
+    side_one: bool8;
+    side_two: bool8;
 }
 
 public data State {
     buttons: PointerButtons;
-    drag_capture: bool;
-    focused: bool;
+    drag_capture: bool8;
+    focused: bool8;
     modifiers: u32;
     high_surrogate: u32;
     pending: u32;
@@ -54,8 +54,8 @@ public data Details {
     logical: u32;
     native_code: u32;
     modifiers: u32;
-    pressed: bool;
-    repeated: bool;
+    pressed: bool8;
+    repeated: bool8;
     scalar: u32;
     button: u32;
     // Native press count, or zero for releases and uncounted presses.
@@ -65,12 +65,12 @@ public data Details {
     unit: u32;
     motion_buttons: PointerButtons;
     scroll_position: ScrollPosition;
-    focused: bool;
+    focused: bool8;
 }
 
 public machine any_pressed(
     buttons: PointerButtons
-) -> bool {
+) -> bool8 {
     buttons.left || buttons.right || buttons.middle || buttons.side_one || buttons.side_two
 }
 
@@ -79,7 +79,7 @@ public machine any_pressed(
 public machine set_button(
     buttons: @mutable PointerButtons,
     button: u32,
-    pressed: bool
+    pressed: bool8
 ) {
     transition {
         button == LEFT -> {
@@ -393,7 +393,7 @@ public machine logical(
 
 public machine printable(
     scalar: u32
-) -> bool {
+) -> bool8 {
     scalar >= 32 && (scalar < 127 || scalar >= 160) && (scalar < 0xD800 || scalar > 0xDFFF) && scalar <= 0x10FFFF
 }
 

@@ -51,11 +51,11 @@ public data ModeResult {
 
 public boundary trait TerminalInfo {
     machine input_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardInput;
 
     machine output_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardOutput;
 
     machine output_size(
@@ -66,7 +66,7 @@ public boundary trait TerminalInfo {
 boundary trait NativeMode {
     machine capture(
         state: @mutable State
-    ) -> bool
+    ) -> bool8
         reaches TerminalControl + |process|::StandardInput;
 
     machine make_raw(
@@ -76,7 +76,7 @@ boundary trait NativeMode {
 
     machine apply(
         state: @State
-    ) -> bool
+    ) -> bool8
         reaches TerminalControl + |process|::StandardInput;
 }
 
@@ -101,9 +101,9 @@ public machine enter_raw(
 
 public machine restore(
     token: Restore
-) -> bool
+) -> bool8
     reaches TerminalControl + |process|::StandardInput {
-    let applied: bool = NativeMode::apply(@token.original.mode);
+    let applied: bool8 = NativeMode::apply(@token.original.mode);
     let { original } = token;
     applied
 }

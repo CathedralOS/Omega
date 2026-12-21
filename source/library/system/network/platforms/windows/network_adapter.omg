@@ -49,7 +49,7 @@ machine wsa_err_from_i32(
 machine encode_win_sockaddr(
     addr: @|net|::EndpointAddress,
     out: @mutable WinSockAddrBuf
-) -> bool
+) -> bool8
     reaches none {
     out.len = 0;
     transition addr.family {
@@ -61,7 +61,7 @@ machine encode_win_sockaddr(
     machine encode_v4(
         addr: @|net|::EndpointAddress,
         out: @mutable WinSockAddrBuf
-    ) -> bool {
+    ) -> bool8 {
         out.bytes[0] = 2;
         out.bytes[1] = 0;
         out.bytes[2] = ((addr.port >> 8) & 255) as u8;
@@ -77,7 +77,7 @@ machine encode_win_sockaddr(
     machine encode_v6(
         addr: @|net|::EndpointAddress,
         out: @mutable WinSockAddrBuf
-    ) -> bool {
+    ) -> bool8 {
         out.bytes[0] = 23;
         out.bytes[1] = 0;
         out.bytes[2] = ((addr.port >> 8) & 255) as u8;
@@ -168,7 +168,7 @@ machine win_family_domain(
 machine bytes_eq_lit(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length == b.length {
         true -> walk(a, b, a.length),
@@ -179,7 +179,7 @@ machine bytes_eq_lit(
         a: @[u8],
         b: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && remaining <= a.length
         terminates by remaining {
         transition remaining > 0 {
@@ -194,7 +194,7 @@ machine bytes_eq_lit(
 }
 
 data WinIpv4Parse [copy] {
-    ok: bool;
+    ok: bool8;
     octets: [u8; 4];
 }
 
@@ -219,7 +219,7 @@ machine parse_ipv4_literal(
         acc: u64,
         digits: u64,
         out: @mutable WinIpv4Parse
-    ) -> bool
+    ) -> bool8
         requires slot < 4 && acc <= 255
         terminates by fuel {
         transition i < s.length && fuel > 0 {
@@ -258,7 +258,7 @@ machine parse_ipv4_literal(
 
 machine is_valid_hostname(
     host: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition host.length > 0 && host.length <= 253 {
         true -> walk(host, host.length),
@@ -268,13 +268,13 @@ machine is_valid_hostname(
     machine walk(
         host: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= host.length
         terminates by remaining {
         transition remaining > 0 {
             true -> {
                 let b: u8 = host [remaining - 1];
-                let ok: bool = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 58;
+                let ok: bool8 = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 58;
                 match ok {
                     true -> walk(host, remaining - 1),
                     false -> false

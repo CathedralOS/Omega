@@ -6,7 +6,7 @@ use firmware/platforms/uefi/x86_64/tables.omg;
 public machine validate_system_table(
     table: @|tables|::EfiSystemTable,
     minimum_revision: u32
-) -> bool {
+) -> bool8 {
     let storage: @[u8; 120] = table as @[u8; 120];
     let bytes: @[u8] = storage[..];
     validate_table(bytes, 0x5453595320494249u64, minimum_revision, 120u32)
@@ -17,7 +17,7 @@ public machine validate_table(
     signature: u64,
     minimum_revision: u32,
     minimum_size: u32
-) -> bool {
+) -> bool8 {
     transition bytes.length >= 24 {
         true -> header(bytes, signature, minimum_revision, minimum_size),
         _ -> (false)
@@ -28,7 +28,7 @@ public machine validate_table(
         signature: u64,
         minimum_revision: u32,
         minimum_size: u32
-    ) -> bool
+    ) -> bool8
         requires bytes.length >= 24 {
         let signature_low: u32 = |integrity|::read_u32(bytes);
         let signature_high: u32 = |integrity|::read_u32(bytes[4..]);
@@ -48,7 +48,7 @@ public machine validate_table(
         bytes: @[u8],
         header_size: u64,
         expected_crc: u32
-    ) -> bool
+    ) -> bool8
         requires header_size <= bytes.length {
         let computed: u32 = |integrity|::table_crc(bytes[..header_size], 0, 0xFFFFFFFF, header_size);
         computed == expected_crc

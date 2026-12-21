@@ -171,7 +171,7 @@ machine linux_x86_64_entry_plan(
 
     machine finish(
         output: |abi|::BoundaryEntryPlan,
-        supervisor: bool
+        supervisor: bool8
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan = output;
         plan.call.stack_alignment = 16;

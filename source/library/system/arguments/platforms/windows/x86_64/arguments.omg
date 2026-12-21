@@ -24,7 +24,7 @@ boundary trait WindowsX64CommandLineIo: |abi|::Calling<|windows_abi|::WindowsX64
 
 data ChunkStep {
     copied: u64;
-    more: bool;
+    more: bool8;
 }
 
 public WindowsX64CommandLine satisfies |arguments|::CommandLine {

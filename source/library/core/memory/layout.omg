@@ -120,7 +120,7 @@ public data LayoutPlan {
     entries: [FieldEntry; 64];
     entry_count: u64;
     size_fixed: u64;
-    size_is_dynamic: bool;
+    size_is_dynamic: bool8;
     align: u64;
 }
 
@@ -210,18 +210,18 @@ public data AtomicTryExchangeOnceOutcome<T> {
 }
 
 public data AtomicOperations [copy] {
-    load: bool;
-    store: bool;
-    fetch_add: bool;
-    fetch_sub: bool;
-    fetch_xor: bool;
-    fetch_or: bool;
-    fetch_and: bool;
-    swap: bool;
-    compare_exchange: bool;
-    compare_exchange_once: bool;
-    try_exchange: bool;
-    try_exchange_once: bool;
+    load: bool8;
+    store: bool8;
+    fetch_add: bool8;
+    fetch_sub: bool8;
+    fetch_xor: bool8;
+    fetch_or: bool8;
+    fetch_and: bool8;
+    swap: bool8;
+    compare_exchange: bool8;
+    compare_exchange_once: bool8;
+    try_exchange: bool8;
+    try_exchange_once: bool8;
 }
 
 // Required access width (in bits) and alignment (in bytes). Field offsets come
@@ -236,8 +236,8 @@ public data TransferRule [copy] {
 // resource profile.
 public data FieldAccess {
     case Inaccessible;
-    case Stable(read: bool, take: bool, write: bool, swap: bool, exposure: Exposure);
-    case External(read: ExternalRead, write: bool, exposure: Exposure);
+    case Stable(read: bool8, take: bool8, write: bool8, swap: bool8, exposure: Exposure);
+    case External(read: ExternalRead, write: bool8, exposure: Exposure);
     case Atomic(operations: AtomicOperations, exposure: Exposure);
 }
 
@@ -336,7 +336,7 @@ public data TransferRules
 
 public data ExternalCapability {
     case None;
-    case Access(read: ExternalReadBehavior, write: bool, transfers: TransferRules);
+    case Access(read: ExternalReadBehavior, write: bool8, transfers: TransferRules);
 }
 
 public data AtomicTransferRule {
@@ -551,7 +551,7 @@ public data LayoutTargetFacts<'target> [copy] {
     profile: @'target [u8];
     pointer_size: u64;
     pointer_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
 }
 
 // Reads `LayoutTargetFacts` from the compiler-supplied `LayoutTarget` during

@@ -22,7 +22,7 @@ public machine exp_billionths(
 // digits keep the error in the multiple of ln(2) small even at i64::MIN.
 machine reduce(
     magnitude: u64,
-    negative: bool
+    negative: bool8
 ) -> Scaled
     requires magnitude <= 9223372036854775808
     ensures result.coefficient >= 1000000000000000000, result.coefficient <= 3000000000000000000, result.power >= -14000000001, result.power <= 14000000000 {

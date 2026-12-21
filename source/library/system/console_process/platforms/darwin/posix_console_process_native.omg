@@ -156,7 +156,7 @@ public trait DarwinPosixConsoleProcessIo {
 }
 
 data PackState [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
@@ -270,7 +270,7 @@ public machine make_cloexec_pipe<const Io: DarwinPosixConsoleProcessIo>(
 machine copy_nul_path(
     src: @[u8],
     dst: @mutable [u8; 4096]
-) -> bool
+) -> bool8
     reaches none {
     transition src.length < PATH_BUF_CAP {
         true -> {
@@ -531,10 +531,10 @@ machine child_wire_stream<const Io: DarwinPosixConsoleProcessIo>(
 machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
     exe_buf: @[u8; 4096],
     cwd_buf: @[u8; 4096],
-    has_cwd: bool,
+    has_cwd: bool8,
     argv_ptrs: @[u64; 129],
     envp_ptrs: @[u64; 65],
-    inherit_env: bool,
+    inherit_env: bool8,
     stdin_mode: i32,
     stdout_mode: i32,
     stderr_mode: i32,
@@ -611,9 +611,9 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     reaches |authority|::ProgramLaunch {
     mutable exe_buf: [u8; 4096];
     mutable cwd_buf: [u8; 4096];
-    let has_cwd: bool = working_directory.length > 0;
-    let exe_ok: bool = copy_nul_path(executable, @mutable exe_buf);
-    let cwd_ok: bool = match has_cwd {
+    let has_cwd: bool8 = working_directory.length > 0;
+    let exe_ok: bool8 = copy_nul_path(executable, @mutable exe_buf);
+    let cwd_ok: bool8 = match has_cwd {
         true -> copy_nul_path(working_directory, @mutable cwd_buf),
         false -> true
     };
@@ -642,7 +642,7 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     machine pack_and_fork(
         exe_buf: @[u8; 4096],
         cwd_buf: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         slab: @mutable [u8; 32768],
         slab_base: u64,
         executable: @[u8],
@@ -657,7 +657,7 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
         reaches |authority|::ProgramLaunch {
         mutable argv_ptrs: [u64; 129];
         mutable envp_ptrs: [u64; 65];
-        let inherit_env: bool = environment.length == 0;
+        let inherit_env: bool8 = environment.length == 0;
         let a_st: PackState = pack_argv_ptrs(slab, slab_base, 0, executable, arguments, @mutable argv_ptrs);
         let e_st: PackState = match a_st.ok && a_st.pos <= SLAB_CAP {
             true ->
@@ -676,10 +676,10 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     machine open_pipes_and_fork(
         exe_buf: @[u8; 4096],
         cwd_buf: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         argv_ptrs: @[u64; 129],
         envp_ptrs: @[u64; 65],
-        inherit_env: bool,
+        inherit_env: bool8,
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
@@ -734,10 +734,10 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     machine do_fork(
         exe_buf: @[u8; 4096],
         cwd_buf: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         argv_ptrs: @[u64; 129],
         envp_ptrs: @[u64; 65],
-        inherit_env: bool,
+        inherit_env: bool8,
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
@@ -810,7 +810,7 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
 
 public machine darwin_wait_raw<const Io: DarwinPosixConsoleProcessIo>(
     pid: i32,
-    blocking: bool
+    blocking: bool8
 ) -> |raw_cp|::PosixWaitRaw
     reaches none {
     let opts: i32 = match blocking {

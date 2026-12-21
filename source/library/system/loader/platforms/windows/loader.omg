@@ -53,7 +53,7 @@ WindowsLoader satisfies |loader|::NativeLoader {
 
     machine release(
         handle: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
         let status: i32 = blocks? Imports::close(handle);

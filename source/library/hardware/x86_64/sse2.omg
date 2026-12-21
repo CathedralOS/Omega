@@ -212,7 +212,7 @@ public machine mm_cmplt_epi8(
     mm_cmpgt_epi8(right, left)
 }
 
-// --- Bitwise, movemask, and flag-to-bool wrappers ---
+// --- Bitwise, movemask, and flag-to-Boolean wrappers ---
 
 public machine mm_and_si128(
     left: @|reg|::M128i,
@@ -338,11 +338,11 @@ asm machine vmovmskpd(
     ret;
 }
 
-// Flag-to-bool ergonomic wrapper: returns true iff `(left & right) == 0` across all 128 bits.
+// Flag-to-Boolean ergonomic wrapper: returns true iff `(left & right) == 0` across all 128 bits.
 public machine mm_testz_si128(
     left: @|reg|::M128i,
     right: @|reg|::M128i
-) -> bool {
+) -> bool8 {
     let product: |reg|::M128i = mm_and_si128(left, right);
     let zero: |reg|::M128i = |reg|::mm_setzero_si128();
     let equal_mask: |reg|::M128i = mm_cmpeq_epi8(@product, @zero);

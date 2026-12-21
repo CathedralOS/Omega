@@ -11,7 +11,7 @@ data Word [copy] {
 
 machine separator(
     unit: u16
-) -> bool {
+) -> bool8 {
     unit == 32 || unit == 9
 }
 
@@ -36,9 +36,9 @@ machine word(
     line: @mutable [u16],
     pos: u64,
     end: u64,
-    quoted: bool,
+    quoted: bool8,
     slashes: u64,
-    program: bool,
+    program: bool8,
     fuel: u64
 ) -> Word
     terminates by fuel {
@@ -57,9 +57,9 @@ machine word(
                         true -> end - remove,
                         false -> end
                     };
-                    let escaped: bool = !program && slashes % 2 == 1;
+                    let escaped: bool8 = !program && slashes % 2 == 1;
                     let next: u64 = pos + 1;
-                    let doubled: bool = !program && quoted && !escaped && next < line.length && line[next] == 34;
+                    let doubled: bool8 = !program && quoted && !escaped && next < line.length && line[next] == 34;
                     transition (escaped || doubled) && write < line.length && write < 32768 {
                         true -> {
                             line[write] = 34;
@@ -121,7 +121,7 @@ machine select_word(
     start: u64,
     remaining: u64,
     index: u64,
-    program: bool,
+    program: bool8,
     output: @mutable [u8]
 ) -> |arguments|::ArgumentRead
     terminates by remaining {

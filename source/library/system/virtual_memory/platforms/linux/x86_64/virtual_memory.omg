@@ -81,7 +81,7 @@ public LinuxX64Pages satisfies |pages|::NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         // MADV_DONTNEED restores demand-zero pages on private anonymous mappings.
         LinuxX64VirtualMemoryIo::madvise(base, length, 4) == 0
@@ -108,7 +108,7 @@ public LinuxX64Pages satisfies |pages|::NativePages {
     machine writable(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         LinuxX64VirtualMemoryIo::mprotect(base, length, 3) == 0
     }
@@ -117,7 +117,7 @@ public LinuxX64Pages satisfies |pages|::NativePages {
         base: u64,
         length: u64,
         protection: |pages|::Protection
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         transition protection {
             |pages|::Protection::Decommit -> LinuxX64VirtualMemoryIo::mprotect(base, length, 0) == 0 && LinuxX64VirtualMemoryIo::madvise(base, length, 4) == 0,
@@ -129,7 +129,7 @@ public LinuxX64Pages satisfies |pages|::NativePages {
     machine release(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         LinuxX64VirtualMemoryIo::munmap(base, length) == 0
     }

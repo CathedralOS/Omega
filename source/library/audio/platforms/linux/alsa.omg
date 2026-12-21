@@ -96,7 +96,7 @@ PcmOutput satisfies |pcm|::NativeOutput {
     machine open(
         device: |pcm|::Device,
         format: |pcm|::Format,
-        unsigned8: bool
+        unsigned8: bool8
     ) -> |pcm|::Opened
         blocks?
         reaches |output|::AudioOutput {

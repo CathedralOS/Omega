@@ -98,7 +98,7 @@ public machine present(
     width: u32,
     height: u32,
     damage: @Rectangle
-) -> bool
+) -> bool8
     reaches |presentation|::SurfacePresentation {
     // Keep every coordinate in signed X11 range and every byte offset in a C int.
     let pixel_count: u64 = (width as u64) * (height as u64);

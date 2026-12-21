@@ -93,7 +93,7 @@ machine write_frames(
 // Canonical PCM WAVE: one 16-byte fmt chunk and one nonempty data chunk.
 public machine valid_wave(
     image: @[u8]
-) -> bool {
+) -> bool8 {
     transition image.length > 44 && image.length <= 2147483647 {
         true -> header(image),
         false -> false
@@ -101,7 +101,7 @@ public machine valid_wave(
 
     machine header(
         image: @[u8]
-    ) -> bool
+    ) -> bool8
         requires image.length > 44 && image.length <= 2147483647 {
         let riff: u32 = |bytes|::load_u32_le(image, 0);
         let wave: u32 = |bytes|::load_u32_le(image, 8);

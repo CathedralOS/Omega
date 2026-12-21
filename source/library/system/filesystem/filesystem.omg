@@ -54,8 +54,8 @@ public data DirStatsResult {
 public data DirEntry [copy] {
     name: [u8; 765];
     name_len: u64;
-    is_dir: bool;
-    is_file: bool;
+    is_dir: bool8;
+    is_file: bool8;
 }
 
 // The target keeps both its open handle and unconsumed native records here.
@@ -66,7 +66,7 @@ public data DirectoryCursor {
     offset: u64;
     length: u64;
     position: i64;
-    finished: bool;
+    finished: bool8;
 }
 
 // An open stream keeps its descriptor and enumeration state together.
@@ -131,13 +131,13 @@ public data TryLockResult {
 }
 
 public data OpenOptions [copy] {
-    read: bool;
-    write: bool;
-    append: bool;
-    truncate: bool;
+    read: bool8;
+    write: bool8;
+    append: bool8;
+    truncate: bool8;
 
-    create: bool;
-    create_new: bool;
+    create: bool8;
+    create_new: bool8;
 }
 
 // Every target refuses truncation it cannot carry out as a random-access write.
@@ -146,7 +146,7 @@ public data OpenOptions [copy] {
 // this before it reaches the OS, so a refused request leaves the file intact.
 machine open_options_truncate_conflict(
     options: OpenOptions
-) -> bool {
+) -> bool8 {
     options.truncate && (!options.write || options.append) && !options.create_new
 }
 
@@ -156,13 +156,13 @@ machine open_options_truncate_conflict(
 // not a fictional Windows ACL or an encoding of its read-only attribute.
 public data Permissions [copy] {
     case Default;
-    case Readonly(value: bool);
+    case Readonly(value: bool8);
     case Posix(mode: u32);
 }
 
 public machine permissions_readonly(
     permissions: @Permissions
-) -> bool {
+) -> bool8 {
     transition permissions {
         Permissions::Default -> false,
         Permissions::Readonly { value } -> (value),
@@ -172,7 +172,7 @@ public machine permissions_readonly(
 
 public machine permissions_set_readonly(
     permissions: @mutable Permissions,
-    readonly: bool
+    readonly: bool8
 ) {
     transition permissions {
         Permissions::Posix { mode } -> posix(permissions, mode, readonly),
@@ -182,7 +182,7 @@ public machine permissions_set_readonly(
     machine posix(
         permissions: @mutable Permissions,
         mode: u32,
-        readonly: bool
+        readonly: bool8
     ) {
         let updated: u32 = posix_mode_with_readonly(mode, readonly);
         $permissions = Permissions::Posix { mode: updated };
@@ -190,7 +190,7 @@ public machine permissions_set_readonly(
 
     machine portable(
         permissions: @mutable Permissions,
-        readonly: bool
+        readonly: bool8
     ) {
         $permissions = Permissions::Readonly { value: readonly };
     }
@@ -200,7 +200,7 @@ public machine permissions_set_readonly(
 // POSIX adapter uses the same operation for a portable read-only request.
 machine posix_mode_with_readonly(
     mode: u32,
-    readonly: bool
+    readonly: bool8
 ) -> u32 {
     transition readonly {
         true -> (mode & 4294967149),
@@ -273,7 +273,7 @@ public data Metadata [copy] {
 
 public machine metadata_is_file(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     transition metadata.kind {
         FileKind::File -> true,
         _ -> false
@@ -282,7 +282,7 @@ public machine metadata_is_file(
 
 public machine metadata_is_dir(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     transition metadata.kind {
         FileKind::Directory -> true,
         _ -> false
@@ -291,7 +291,7 @@ public machine metadata_is_dir(
 
 public machine metadata_is_symlink(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     transition metadata.kind {
         FileKind::Symlink -> true,
         _ -> false
@@ -300,7 +300,7 @@ public machine metadata_is_symlink(
 
 public machine metadata_is_char_device(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     transition metadata.kind {
         FileKind::CharacterDevice -> true,
         _ -> false
@@ -309,7 +309,7 @@ public machine metadata_is_char_device(
 
 public machine metadata_is_block_device(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     transition metadata.kind {
         FileKind::BlockDevice -> true,
         _ -> false
@@ -318,7 +318,7 @@ public machine metadata_is_block_device(
 
 public machine metadata_is_fifo(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     transition metadata.kind {
         FileKind::Fifo -> true,
         _ -> false
@@ -327,7 +327,7 @@ public machine metadata_is_fifo(
 
 public machine metadata_is_socket(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     transition metadata.kind {
         FileKind::Socket -> true,
         _ -> false
@@ -336,7 +336,7 @@ public machine metadata_is_socket(
 
 public machine metadata_readonly(
     metadata: @Metadata
-) -> bool {
+) -> bool8 {
     permissions_readonly(@metadata.permissions)
 }
 
@@ -473,7 +473,7 @@ public boundary trait Filesystem {
 
     machine exists(
         path: @[u8] in |paths|::Path
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::FilesystemMetadataQuery;
 

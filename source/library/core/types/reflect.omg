@@ -234,7 +234,7 @@ public machine node_declaration_position<'graph>(
 
 public machine node_has_stable_number<'graph>(
     node: @SchemaNode<'graph>
-) -> bool
+) -> bool8
     crashes? Trap {
     schema_word(node.storage, 16u64) != 0u64
 }
@@ -248,7 +248,7 @@ public machine node_stable_number<'graph>(
 
 public machine node_is_erased<'graph>(
     node: @SchemaNode<'graph>
-) -> bool
+) -> bool8
     crashes? Trap {
     schema_word(node.storage, 32u64) != 0u64
 }
@@ -270,7 +270,7 @@ public machine node_shape<'graph>(
 
 public machine node_identity_is_hermetic<'graph>(
     node: @SchemaNode<'graph>
-) -> bool
+) -> bool8
     crashes? Trap {
     schema_word(node.storage, 56u64) != 0u64
 }
@@ -568,8 +568,8 @@ public data FieldInfo<'text> {
     name: @'text [u8];
     qualified_type: @'text [u8];
     declaration_position: u64;
-    has_stable_number: bool;
-    is_erased: bool;
+    has_stable_number: bool8;
+    is_erased: bool8;
     stable_number: u64;
     source_revision: @'text [u8];
 }
@@ -743,7 +743,7 @@ public data CaseInfo<'text> {
     owner_application: @'text [u8];
     name: @'text [u8];
     declaration_position: u64;
-    has_stable_number: bool;
+    has_stable_number: bool8;
     stable_number: u64;
 }
 

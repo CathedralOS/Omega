@@ -15,7 +15,7 @@ public boundary trait CodeSegmentControl {
     machine reload<const Entries: u64>(
         gdt: @mutable [u64; Entries],
         selector: u16
-    ) -> bool
+    ) -> bool8
         requires Entries >= 1 && Entries <= 8192
         reaches |assembly|::MachineControl;
 
@@ -29,7 +29,7 @@ public X86CodeSegmentControl satisfies CodeSegmentControl {
     machine reload<const Entries: u64>(
         gdt: @mutable [u64; Entries],
         selector: u16
-    ) -> bool
+    ) -> bool8
         requires Entries >= 1 && Entries <= 8192
         reaches |assembly|::MachineControl {
         mutable observed: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

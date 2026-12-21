@@ -152,7 +152,7 @@ public boundary trait PosixNetworkTarget {
         reaches none;
 
     machine sockaddr_has_len_byte(
-    ) -> bool
+    ) -> bool8
         reaches none;
 
     machine error_kind(
