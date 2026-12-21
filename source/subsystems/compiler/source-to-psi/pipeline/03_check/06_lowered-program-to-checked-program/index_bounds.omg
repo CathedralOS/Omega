@@ -826,12 +826,13 @@ machine guarded_read(
                 }
             }
         };
-        by_local || by_sum_diff || |projection_bounds|::guarded_field_below_length(
+        by_local || by_sum_diff || |projection_bounds|::guarded_field_length(
             program,
             facts,
             @workspace.history,
             field_index,
             target_receiver,
+            |projection_bounds|::LengthUse::Index,
             @workspace.branches[..],
             @workspace.dominators[block].positive,
             @workspace.dominators[block].negative

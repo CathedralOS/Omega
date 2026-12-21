@@ -627,6 +627,60 @@ machine identity(
     }
 }
 
+public machine test_guarded_field_length_subtraction()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { path.start > bytes.length -> 0, _ -> bytes.length - path.start } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { bytes.length >= path.start -> bytes.length - path.start, _ -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { path.start < bytes.length -> bytes[path.start], _ -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { path.start <= bytes.length -> bytes[path.start], _ -> 0 } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; end: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { path.start <= bytes.length -> bytes.length - path.end, _ -> 0 } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], other: @[u64], path: Path) -> u64 { transition { path.start <= other.length -> bytes.length - path.start, _ -> 0 } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], path: @mutable Path) -> u64 { transition { path.start <= bytes.length -> { path.start = 8; bytes.length - path.start }, _ -> 0 } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { path.start <= bytes.length -> { let n: u64 = bytes.length; n - path.start }, _ -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { path.start <= bytes.length -> { let start: u64 = path.start; bytes.length - start }, _ -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+}
+
 public machine test_shared_slice_length_belongs_to_the_checked_parameter()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

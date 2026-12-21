@@ -675,33 +675,43 @@ public machine narrow_local_field(
     }
 }
 
-// Prove that an unchanged single-field projection `(root_local, field_offset)`
-// is strictly below `receiver_local`'s length on a dominating branch edge.
-public machine guarded_field_below_length(
+// An index must be strictly below the length. Subtracting an endpoint
+// from the length also permits equality, which yields a zero remainder.
+public data LengthUse [copy] {
+    case Index;
+    case Subtraction;
+}
+
+public machine guarded_field_length(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
-    index_value: u32,
+    field_value: u32,
     receiver_local: u32,
+    purpose: LengthUse,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let idx_slot: u64 = index_value as u64;
+    let allow_equal: bool8 = match purpose {
+        LengthUse::Index -> false,
+        LengthUse::Subtraction -> true
+    };
+    let field_slot: u64 = field_value as u64;
     transition {
-        receiver_local == 0u32 || idx_slot == 0u64 || idx_slot >(program.inst_count as u64) || idx_slot > program.insts.length || idx_slot > history.previous.length ->
+        receiver_local == 0u32 || field_slot == 0u64 || field_slot >(program.inst_count as u64) || field_slot > program.insts.length || field_slot > history.previous.length ->
             false,
         _ -> {
-            let row: |ir|::LoweredInst = program.insts[idx_slot - 1u64];
+            let row: |ir|::LoweredInst = program.insts[field_slot - 1u64];
             let root_local: u32 = match row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 {
                 true -> local_subject(program, row.arg_a),
                 false -> 0u32
             };
             transition {
                 root_local == 0u32 -> false,
-                !unchanged_with_types(program, facts, history, history.latest, history.previous[idx_slot - 1u64], root_local, (row.arg_b as u64) + 1u64, history.previous.length) ->
+                !unchanged_with_types(program, facts, history, history.latest, history.previous[field_slot - 1u64], root_local, (row.arg_b as u64) + 1u64, history.previous.length) ->
                     false,
-                _ -> walk(program, facts, history, root_local, row.arg_b, receiver_local, branches, positive, negative, 0u64)
+                _ -> walk(program, facts, history, root_local, row.arg_b, receiver_local, allow_equal, branches, positive, negative, 0u64)
             }
         }
     }
@@ -741,6 +751,7 @@ public machine guarded_field_below_length(
         root_local: u32,
         field_offset: u32,
         receiver_local: u32,
+        allow_equal: bool8,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
@@ -757,28 +768,22 @@ public machine guarded_field_below_length(
                     false -> false,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let left_strict_less: bool8 = (yes && branch.op == |ir|::OP_LT) || (!yes && branch.op == |ir|::OP_GE);
-                        let right_strict_less: bool8 = (yes && branch.op == |ir|::OP_GT) || (!yes && branch.op == |ir|::OP_LE);
-                        (left_strict_less && branch.right.local == receiver_local && branch.right.delta == 0i128 && matches_unchanged_field(
-                            program,
-                            facts,
-                            history,
-                            root_local,
-                            field_offset,
-                            branch.left_value
-                        )) || (right_strict_less && branch.left.local == receiver_local && branch.left.delta == 0i128 && matches_unchanged_field(
-                            program,
-                            facts,
-                            history,
-                            root_local,
-                            field_offset,
-                            branch.right_value
-                        ))
+                        let edge: |bounds|::Order = |bounds|::order(branch.op, yes, true);
+                        let usable: bool8 = (edge.less || edge.equal || edge.greater) && (allow_equal || !edge.equal);
+                        let left_bound: bool8 = usable && !edge.greater;
+                        let right_bound: bool8 = usable && !edge.less;
+                        transition {
+                            left_bound && branch.right.local == receiver_local && branch.right.delta == 0i128 ->
+                                matches_unchanged_field(program, facts, history, root_local, field_offset, branch.left_value),
+                            right_bound && branch.left.local == receiver_local && branch.left.delta == 0i128 ->
+                                matches_unchanged_field(program, facts, history, root_local, field_offset, branch.right_value),
+                            _ -> false
+                        }
                     }
                 };
                 transition proved {
                     true -> true,
-                    false -> walk(program, facts, history, root_local, field_offset, receiver_local, branches, positive, negative, slot + 1u64)
+                    false -> walk(program, facts, history, root_local, field_offset, receiver_local, allow_equal, branches, positive, negative, slot + 1u64)
                 }
             }
         }
