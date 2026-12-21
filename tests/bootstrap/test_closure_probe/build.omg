@@ -29,6 +29,8 @@ machine build(
     ];
     let cases_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../independent/cases/compiler_cases" });
     _ = |dependency|::add(builder, cases_dep, @allowed[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../independent/construct/lib" }), @allowed[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../independent/construct/host" }), @allowed[..]);
     let compiled_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../lib/compiled" });
     _ = |dependency|::add(builder, compiled_dep, @allowed[..]);
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
