@@ -559,7 +559,6 @@
 3 source/subsystems/compiler/psi-to-code/verification/target-providers/providers/synchronous_invocations.omg
 2 source/subsystems/compiler/psi-to-code/verification/target-providers/target_providers.omg
 1 source/subsystems/compiler/psi/access/extents/extents.omg
-3 source/subsystems/compiler/psi/access/validated-placements/plan/plan_policy.omg
 1 source/subsystems/compiler/psi/artifact/authorization/authorization.omg
 15 source/subsystems/compiler/psi/artifact/authorization/selection_questions.omg
 1 source/subsystems/compiler/psi/artifact/callable-encoding/contracts.omg

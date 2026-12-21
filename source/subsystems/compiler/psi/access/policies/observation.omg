@@ -1,5 +1,5 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi/access/policies/observation.rs`.
-// Observation demands, snapshot-compatible stored permission codec, and canonical ordering.
+// Observation demand variants and their canonical order.
 
 use fields.omg as fld;
 
@@ -16,16 +16,6 @@ public data ObservationDemand [copy] {
     ext_read: u8;
     ext_write: bool8;
     atomic: |fld|::AtomicPermissions;
-}
-
-public data StoredObservationPermissions [copy] {
-    tag: u8;
-    flags: |fld|::AccessPermissions;
-}
-
-public data ObservationDemandResult [copy] {
-    valid: bool8;
-    demand: ObservationDemand;
 }
 
 public machine demand_stable(
@@ -85,17 +75,7 @@ public machine demand_same(
     b: ObservationDemand
 ) -> bool8
     reaches none {
-    transition a.kind != b.kind {
-        true -> false,
-        _ -> {
-            transition {
-                a.kind == DEMAND_STABLE ->
-                    (a.stable_read == b.stable_read && a.stable_take == b.stable_take && a.stable_write == b.stable_write && a.stable_swap == b.stable_swap),
-                a.kind == DEMAND_EXTERNAL -> (a.ext_read == b.ext_read && a.ext_write == b.ext_write),
-                _ -> (a.atomic.mask == b.atomic.mask)
-            }
-        }
-    }
+    demand_cmp(a, b) == 1u8
 }
 
 public machine demand_any(
@@ -109,99 +89,42 @@ public machine demand_any(
     }
 }
 
-public machine demand_stored_permissions(
-    d: ObservationDemand
-) -> StoredObservationPermissions
-    reaches none {
-    transition {
-        d.kind == DEMAND_STABLE -> {
-            let tag: u8 = match d.stable_swap {
-                true -> 3u8,
-                _ -> 0u8
-            };
-            StoredObservationPermissions {
-                tag: tag,
-                flags: |fld|::AccessPermissions {
-                    read: d.stable_read,
-                    take: d.stable_take,
-                    write: d.stable_write,
-                    swap: false,
-                    atomic: |fld|::atomic_perms_empty()
-                }
-            }
-        },
-        d.kind == DEMAND_EXTERNAL ->
-            StoredObservationPermissions {
-                tag: 1u8,
-                flags: |fld|::AccessPermissions {
-                    read: d.ext_read == |fld|::EXT_READ_READ,
-                    take: d.ext_read == |fld|::EXT_READ_TAKE,
-                    write: d.ext_write,
-                    swap: false,
-                    atomic: |fld|::atomic_perms_empty()
-                }
-            },
-        _ ->
-            StoredObservationPermissions {
-                tag: 2u8,
-                flags: |fld|::AccessPermissions {
-                    read: false,
-                    take: false,
-                    write: false,
-                    swap: false,
-                    atomic: d.atomic
-                }
-            }
-    }
-}
-
-public machine demand_from_stored_permissions(
-    tag: u8,
-    flags: |fld|::AccessPermissions
-) -> ObservationDemandResult
-    reaches none {
-    let has_atomic: bool8 = |fld|::atomic_perms_any(flags.atomic);
-    transition {
-        flags.swap -> ObservationDemandResult {
-                valid: false,
-                demand: demand_stable(false, false, false, false)
-            },
-        (tag == 0u8 || tag == 3u8) && !has_atomic ->
-            ObservationDemandResult {
-                valid: true,
-                demand: demand_stable(flags.read, flags.take, flags.write, tag == 3u8)
-            },
-        tag == 1u8 && !has_atomic && !(flags.read && flags.take) -> {
-            let ext_read: u8 = match flags.read {
-                true -> |fld|::EXT_READ_READ,
-                _ ->
-                    match flags.take {
-                        true -> |fld|::EXT_READ_TAKE,
-                        _ -> |fld|::EXT_READ_NONE
-                    }
-            };
-            ObservationDemandResult { valid: true, demand: demand_external(ext_read, flags.write) }
-        },
-        tag == 2u8 && !(flags.read || flags.take || flags.write) -> ObservationDemandResult { valid: true, demand: demand_atomic(flags.atomic) },
-        _ -> ObservationDemandResult {
-                valid: false,
-                demand: demand_stable(false, false, false, false)
-            }
-    }
-}
-
-// Canonical comparison matching `Ord for ObservationDemand`: compares `(tag, flags)` lexicographically.
-// Returns 0 if a < b, 1 if a == b, 2 if a > b.
+// Compare only the selected family, in the declaration order used by Rust.
 public machine demand_cmp(
     a: ObservationDemand,
     b: ObservationDemand
 ) -> u8
     reaches none {
-    let sa: StoredObservationPermissions = demand_stored_permissions(a);
-    let sb: StoredObservationPermissions = demand_stored_permissions(b);
     transition {
-        sa.tag < sb.tag -> 0u8,
-        sa.tag > sb.tag -> 2u8,
-        _ -> |fld|::access_perms_cmp(sa.flags, sb.flags)
+        a.kind < b.kind -> 0u8,
+        a.kind > b.kind -> 2u8,
+        a.kind == DEMAND_STABLE -> {
+            transition {
+                a.stable_read != b.stable_read -> compare_flag(a.stable_read),
+                a.stable_take != b.stable_take -> compare_flag(a.stable_take),
+                a.stable_write != b.stable_write -> compare_flag(a.stable_write),
+                a.stable_swap != b.stable_swap -> compare_flag(a.stable_swap),
+                _ -> 1u8
+            }
+        },
+        a.kind == DEMAND_EXTERNAL -> {
+            transition {
+                a.ext_read < b.ext_read -> 0u8,
+                a.ext_read > b.ext_read -> 2u8,
+                a.ext_write != b.ext_write -> compare_flag(a.ext_write),
+                _ -> 1u8
+            }
+        },
+        _ -> |fld|::atomic_perms_cmp(a.atomic, b.atomic)
+    }
+
+    machine compare_flag(
+        left: bool8
+    ) -> u8
+        reaches none {
+        match left {
+            true -> 2u8,
+            false -> 0u8
+        }
     }
 }

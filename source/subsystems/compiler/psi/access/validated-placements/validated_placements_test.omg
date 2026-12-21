@@ -338,6 +338,30 @@ public machine test_policy_and_unit_overlap_rules()
         && partial_ext_wr == |af|::ADM_PARTIAL_EXTERNAL_WRITE && single_atomic == |af|::ADM_OK && stable_only == |af|::ADM_OK);
 }
 
+machine verify_permissions(
+    stable: |af|::FieldAccessSpec,
+    region: |af|::FieldAccessSpec,
+    mask: u8
+)
+    requires mask <= 16u8
+    terminates by 16u8 - mask
+    crashes? Trap {
+    transition (mask < 16u8) {
+        false -> {},
+        true -> {
+            mutable scalar: |af|::FieldAccessSpec = stable;
+            mutable repeated: |af|::FieldAccessSpec = region;
+            scalar.permissions = make_perms((mask & 1u8) != 0, (mask & 4u8) != 0, (mask & 2u8) != 0, (mask & 8u8) != 0, 0u16);
+            repeated.permissions = scalar.permissions;
+            let one: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(scalar);
+            let many: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(repeated);
+            require_true(one.bytes[9] == mask % 2u8 && one.bytes[10] == (mask / 2u8) % 2u8 && one.bytes[11] == (mask / 4u8) % 2u8 && one.bytes[12] == mask / 8u8);
+            require_true(one.bytes[9] == many.bytes[26] && one.bytes[10] == many.bytes[27] && one.bytes[11] == many.bytes[28] && one.bytes[12] == many.bytes[29]);
+            verify_permissions(stable, region, mask + 1u8)
+        }
+    }
+}
+
 // Verifies stack canonical encoding of all 5 FieldAccess kinds and deterministic fingerprints.
 public machine test_canonical_encoding_and_fingerprints()
     satisfies PsiValidatedPlacementsTests::run
@@ -387,6 +411,11 @@ public machine test_canonical_encoding_and_fingerprints()
         byte_alignment: 8u64
     };
 
+    verify_permissions(st_take, reg_spec, 0u8);
+    mutable invalid: [|af|::FieldAccessSpec; 1] = [reg_spec];
+    invalid[0].kind = 255;
+    require_true(|pp|::access_plan_compatibility_fingerprint(42, @invalid[..]) == 0);
+
     let enc_inac: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(inac);
     let enc_take: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(st_take);
     let enc_reg: |pp|::EncodedFieldAccess = |pp|::encode_field_access_bytes(reg_spec);
@@ -403,9 +432,13 @@ public machine test_canonical_encoding_and_fingerprints()
     let pl_take: u64 = |pp|::placement_compatibility_fingerprint(fp_take, @reach[..]);
     let pl_swap: u64 = |pp|::placement_compatibility_fingerprint(fp_swap, @reach[..]);
 
-    require_true(enc_inac.len == 1u64 && enc_inac.bytes[0] == 0u8 && enc_take.len == 12u64 && enc_take.bytes[0] == 1u8 && enc_take.bytes[1] == 64u8
-        && enc_take.bytes[10] == 2u8 && enc_reg.len == 30u64 && enc_reg.bytes[0] == 5u8 && enc_reg.bytes[28] == 6u8 && fp_take > 0u64 && fp_swap > 0u64
-        && fp_take != fp_swap && pl_take > 0u64 && pl_swap > 0u64 && pl_take != pl_swap);
+    // Shared with Rust. Layout 42, field slot 0, u64 transfer, exported,
+    // with either take or swap and exactly one service (identity 7).
+    require_true(fp_take == 16767005902041965377u64 && pl_take == 12860639443964745701u64);
+    require_true(fp_swap == 5240247129144035801u64 && pl_swap == 17813347861185619689u64);
+    require_true(enc_inac.len == 1u64 && enc_inac.bytes[0] == 0u8 && enc_take.len == 14u64 && enc_take.bytes[0] == 1u8 && enc_take.bytes[1] == 64u8
+        && enc_take.bytes[10] == 1u8 && enc_reg.len == 31u64 && enc_reg.bytes[0] == 5u8 && enc_reg.bytes[27] == 1u8 && enc_reg.bytes[28] == 0u8
+        && enc_reg.bytes[29] == 1u8 && fp_take > 0u64 && fp_swap > 0u64 && fp_take != fp_swap && pl_take > 0u64 && pl_swap > 0u64 && pl_take != pl_swap);
 }
 
 // Verifies BaseCongruence accumulation, conflicts, and effective supply selection.

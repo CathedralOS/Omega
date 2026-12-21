@@ -11,7 +11,7 @@ use {wire}/hashes/fnv1a.omg as fnv;
 use loading_and_sections.omg as loading;
 
 const SEMANTIC_MAGIC: [u8; 8] = "PSITERM\0";
-const FORMAT_MARKER: u16 = 326u16;
+const FORMAT_MARKER: u16 = 327u16;
 const VOCABULARY_MARKER: u16 = 143u16;
 const SEMANTIC_MARKERS: u32 = (FORMAT_MARKER as u32) | ((VOCABULARY_MARKER as u32) << 16u32);
 

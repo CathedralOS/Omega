@@ -100,48 +100,6 @@ machine write_domain_caller(
     write_route(writer, buffer, route_tag, declaration_identity, target_identity);
 }
 
-machine write_atomic_flags(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    set_first_flag: bool8,
-    set_ninth_flag: bool8
-)
-    crashes? Trap {
-    require_ok(|wire|::write_bool(writer, buffer, set_first_flag));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, set_ninth_flag));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-    require_ok(|wire|::write_bool(writer, buffer, false));
-}
-
-machine write_observation(
-    writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8],
-    family: u8,
-    allows_read: bool8,
-    allows_take: bool8,
-    allows_write: bool8,
-    allows_atomic_load: bool8,
-    allows_atomic_compare_exchange: bool8,
-    exposure: u8
-)
-    crashes? Trap {
-    require_ok(|wire|::write_bool(writer, buffer, true));
-    require_ok(|wire|::write_u8(writer, buffer, family));
-    require_ok(|wire|::write_bool(writer, buffer, allows_read));
-    require_ok(|wire|::write_bool(writer, buffer, allows_take));
-    require_ok(|wire|::write_bool(writer, buffer, allows_write));
-    write_atomic_flags(writer, buffer, allows_atomic_load, allows_atomic_compare_exchange);
-    require_ok(|wire|::write_u8(writer, buffer, exposure));
-}
-
 machine expect_single_domain_status(
     bytes: @[u8],
     expected_status: u8
@@ -615,7 +573,7 @@ public machine test_domain_access_policy_and_observations()
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
     write_domain_caller(@mutable writer, @mutable buffer[..], true, "w", "", "", |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT, 6u32, 7u32);
 
-    // observations: 5 entries covering None, Stable, StableSwap, External, Atomic
+    // observations: 5 entries covering None, Stable with and without swap, External, Atomic
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
     // Entry 0: None
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
@@ -625,61 +583,21 @@ public machine test_domain_access_policy_and_observations()
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
     let stable_obs_offset: u64 = writer.offset;
-    write_observation(
-        @mutable writer,
-        @mutable buffer[..],
-        |domain_catalog|::OBSERVATION_FAMILY_STABLE,
-        true,
-        false,
-        true,
-        false,
-        false,
-        |domain_catalog|::EXPOSURE_EXPORTED
-    );
-    // Entry 2: StableSwap { read: true, take: true, write: false }, BindingPrivate
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], "\x01\x00\x01\x00\x01\x00\x00"));
+    // Entry 2: Stable { read: true, take: true, write: false, swap: true }, BindingPrivate
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
-    write_observation(
-        @mutable writer,
-        @mutable buffer[..],
-        |domain_catalog|::OBSERVATION_FAMILY_STABLE_SWAP,
-        true,
-        true,
-        false,
-        false,
-        false,
-        |domain_catalog|::EXPOSURE_BINDING_PRIVATE
-    );
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], "\x01\x00\x01\x01\x00\x01\x01"));
     // Entry 3: External { read: false, take: true, write: true }, Exported
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
     let external_obs_offset: u64 = writer.offset;
-    write_observation(
-        @mutable writer,
-        @mutable buffer[..],
-        |domain_catalog|::OBSERVATION_FAMILY_EXTERNAL,
-        false,
-        true,
-        true,
-        false,
-        false,
-        |domain_catalog|::EXPOSURE_EXPORTED
-    );
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], "\x01\x01\x02\x01\x00"));
     // Entry 4: Atomic { load: true, compare_exchange: true }, BindingPrivate
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
     let atomic_obs_offset: u64 = writer.offset;
-    write_observation(
-        @mutable writer,
-        @mutable buffer[..],
-        |domain_catalog|::OBSERVATION_FAMILY_ATOMIC,
-        false,
-        false,
-        false,
-        true,
-        true,
-        |domain_catalog|::EXPOSURE_BINDING_PRIVATE
-    );
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], "\x01\x02\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01"));
 
     // reach services: [501, 502]
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
@@ -707,33 +625,26 @@ public machine test_domain_access_policy_and_observations()
             expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             buffer[reader_path_second_seg_offset] = |places|::SEG_REFERENT;
 
-            // Stable observation with an atomic permission set (offset +5 is atomic.load).
-            buffer[stable_obs_offset + 5u64] = 1u8;
-            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-            // Invalid boolean inside atomic permissions.
+            // The fourth Stable operation is a Boolean. There is no separate swap family.
             buffer[stable_obs_offset + 5u64] = 2u8;
             expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
             buffer[stable_obs_offset + 5u64] = 0u8;
-
-            // Invalid exposure tag (offset +17).
-            buffer[stable_obs_offset + 17u64] = 2u8;
+            buffer[stable_obs_offset + 6u64] = 2u8;
             expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
-            buffer[stable_obs_offset + 17u64] = |domain_catalog|::EXPOSURE_EXPORTED;
-
-            // Unknown observation family tag (offset +1).
-            buffer[stable_obs_offset + 1u64] = 4u8;
+            buffer[stable_obs_offset + 6u64] = |domain_catalog|::EXPOSURE_EXPORTED;
+            buffer[stable_obs_offset + 1u64] = 3u8;
             expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
             buffer[stable_obs_offset + 1u64] = |domain_catalog|::OBSERVATION_FAMILY_STABLE;
 
-            // External observation with both read and take set (offset +2 is read, +3 is take).
-            buffer[external_obs_offset + 2u64] = 1u8;
-            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-            buffer[external_obs_offset + 2u64] = 0u8;
-
-            // Atomic observation with ordinary read set (offset +2 is read).
+            buffer[external_obs_offset + 2u64] = 3u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[external_obs_offset + 2u64] = 2u8;
+            buffer[external_obs_offset + 3u64] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            buffer[external_obs_offset + 3u64] = 1u8;
+            buffer[atomic_obs_offset + 2u64] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
             buffer[atomic_obs_offset + 2u64] = 1u8;
-            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-            buffer[atomic_obs_offset + 2u64] = 0u8;
 
             // Zero reach service ID.
             let saved_reach_low: u8 = buffer[reach_first_service_offset];

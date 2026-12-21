@@ -75,71 +75,30 @@ public machine test_field_permissions_bitmask_and_stored_flags()
 
     let sp: |fld|::StablePermissions = |fld|::StablePermissions { read: false, take: true, write: false, swap: true };
     let sup: |fld|::SupplyRequirements = |fld|::stable_perms_supply_requirements(sp);
-    let flg: |fld|::StoredStableFlags = |fld|::stable_perms_stored_flags(sp);
-    let dec: |fld|::StablePermissionsResult = |fld|::stable_perms_from_stored_flags(flg.reads, flg.writes);
-    let bad_dec: |fld|::StablePermissionsResult = |fld|::stable_perms_from_stored_flags(4u8, 0u8);
-    let reg_ok: |fld|::AccessPermissionsResult = |fld|::access_perms_from_region_flags(true, false, 3u8);
-    let reg_bad: |fld|::AccessPermissionsResult = |fld|::access_perms_from_region_flags(true, false, 4u8);
-
+    let ordinary: |fld|::StablePermissions = |fld|::access_perms_ordinary(|fld|::AccessPermissions {
+        read: false,
+        take: true,
+        write: false,
+        swap: true,
+        atomic: granted_ap
+    });
     require_true(!|fld|::atomic_perms_any(empty_ap) && |fld|::atomic_perms_any(granted_ap) && |fld|::atomic_perms_contains(granted_ap, req_ok_ap)
-        && !|fld|::atomic_perms_contains(granted_ap, req_bad_ap) && sup.needs_read && sup.needs_write && flg.reads == 2u8 && flg.writes == 2u8
-        && dec.valid && !dec.perms.read && dec.perms.take && !dec.perms.write && dec.perms.swap && !bad_dec.valid && |fld|::stable_perms_operation_count(sp) == 2u64
-        && reg_ok.valid && reg_ok.perms.read && reg_ok.perms.write && reg_ok.perms.swap && !reg_bad.valid);
+        && !|fld|::atomic_perms_contains(granted_ap, req_bad_ap) && sup.needs_read && sup.needs_write && !ordinary.read && ordinary.take && !ordinary.write
+        && ordinary.swap && |fld|::stable_perms_operation_count(ordinary) == 2u64);
 }
 
-// 1:1 port of `observation.rs::tests::stored_domain_observations_preserve_existing_snapshots`
-public machine test_observation_demand_codec_and_canonical_order()
+public machine test_observation_demand_canonical_order()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap {
-    let ext_take_wr: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_TAKE, true);
-    let stored: |obs|::StoredObservationPermissions = |obs|::demand_stored_permissions(ext_take_wr);
-    let restored: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(stored.tag, stored.flags);
-
-    let st_swap: |obs|::ObservationDemand = |obs|::demand_stable(true, false, true, true);
-    let stored_swap: |obs|::StoredObservationPermissions = |obs|::demand_stored_permissions(st_swap);
-    let restored_swap: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(stored_swap.tag, stored_swap.flags);
-
-    let ext_take: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_TAKE, false);
+    let empty: |obs|::ObservationDemand = |obs|::demand_stable(false, false, false, false);
+    let swap: |obs|::ObservationDemand = |obs|::demand_stable(false, false, false, true);
     let ext_read: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_READ, false);
-
-    // Invalid combinations fail closed (swap flag set, external read+take both set, atomic with read set).
-    let bad_swap_flag: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(
-        0u8,
-        |fld|::AccessPermissions {
-            read: true,
-            take: false,
-            write: false,
-            swap: true,
-            atomic: |fld|::atomic_perms_empty()
-        }
-    );
-    let bad_ext_both: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(
-        1u8,
-        |fld|::AccessPermissions {
-            read: true,
-            take: true,
-            write: false,
-            swap: false,
-            atomic: |fld|::atomic_perms_empty()
-        }
-    );
-    let bad_atomic_read: |obs|::ObservationDemandResult = |obs|::demand_from_stored_permissions(
-        2u8,
-        |fld|::AccessPermissions {
-            read: true,
-            take: false,
-            write: false,
-            swap: false,
-            atomic: |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD)
-        }
-    );
-
-    require_true(stored.tag == 1u8 && !stored.flags.read && stored.flags.take && stored.flags.write && restored.valid && |obs|::demand_same(
-        restored.demand,
-        ext_take_wr
-    ) && stored_swap.tag == 3u8 && restored_swap.valid && |obs|::demand_same(restored_swap.demand, st_swap) && |obs|::demand_cmp(ext_take, ext_read) == 0u8
-        && |obs|::demand_any(ext_take_wr) && !|obs|::demand_any(|obs|::demand_stable(false, false, false, false)) && !bad_swap_flag.valid && !bad_ext_both.valid
-        && !bad_atomic_read.valid);
+    let ext_take: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_TAKE, false);
+    let atomic: |obs|::ObservationDemand = |obs|::demand_atomic(|fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD));
+    require_true(!|obs|::demand_any(empty) && |obs|::demand_any(swap) && !|obs|::demand_same(empty, swap));
+    require_true(|obs|::demand_cmp(empty, swap) == 0u8 && |obs|::demand_cmp(swap, ext_read) == 0u8);
+    require_true(|obs|::demand_cmp(ext_read, ext_take) == 0u8 && |obs|::demand_cmp(ext_take, ext_read) == 2u8);
+    require_true(|obs|::demand_cmp(ext_take, atomic) == 0u8 && |obs|::demand_same(atomic, atomic));
 }
 
 public machine test_boundary_reach_and_resource_capabilities()

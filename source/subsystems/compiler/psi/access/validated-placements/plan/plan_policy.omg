@@ -4,12 +4,11 @@
 
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 use access/access_fields.omg as af;
+use {wire}/hashes/fnv1a.omg as fnv;
+use {wire}/codec_bytes.omg as bytes;
 
 const LOCAL_U64_MAX: u64 = 18446744073709551615u64;
 const LOCAL_MAX_BYTE_FOR_BITS: u64 = 2305843009213693951u64;
-
-public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
-public const FNV1A_PRIME: u64 = 1099511628211u64;
 
 public data PolicyValidationResult [copy] {
     status: u8;
@@ -715,29 +714,29 @@ public machine validate_unit_exclusivity(
     }
 }
 
-// Zero-allocation canonical byte encoding matching `canonical_field_access_bytes` in `plan_policy.rs`.
+// Zero-allocation canonical byte encoding matching `encode_field_access_bytes` in `plan_policy.rs`.
 public machine encode_field_access_bytes(
     spec: |af|::FieldAccessSpec
 ) -> EncodedFieldAccess
     reaches none {
-    mutable encoded_bytes: [u8; 32];
-    zero_32(@mutable encoded_bytes[..], 0u64);
+    mutable encoded_bytes: [u8; 32] = zero_value::<[u8; 32]>();
+    let region: bool8 = spec.kind == |af|::FIELD_ACCESS_REGION;
+    let width_position: u64 = match region {
+        true -> 17,
+        false -> 1
+    };
+    let width: u64 = spec.transfer_width_bits as u64;
     transition {
-        spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE -> {
-            encoded_bytes[0] = 0u8;
-            EncodedFieldAccess { len: 1u64, bytes: encoded_bytes }
-        },
+        spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE -> EncodedFieldAccess { len: 1u64, bytes: encoded_bytes },
+        !|bytes|::write_u64(@mutable encoded_bytes[..], width_position, width).ok -> EncodedFieldAccess { .. },
         spec.kind == |af|::FIELD_ACCESS_STABLE -> {
             encoded_bytes[0] = 1u8;
-            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.transfer_width_bits as u64);
-            encoded_bytes[9] = |af|::stable_reads_flag(spec.permissions);
-            encoded_bytes[10] = |af|::stable_writes_flag(spec.permissions);
-            encoded_bytes[11] = spec.exposure;
-            EncodedFieldAccess { len: 12u64, bytes: encoded_bytes }
+            write_permissions(@mutable encoded_bytes[9..13], spec.permissions);
+            encoded_bytes[13] = spec.exposure;
+            EncodedFieldAccess { len: 14u64, bytes: encoded_bytes }
         },
         spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
             encoded_bytes[0] = 2u8;
-            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.transfer_width_bits as u64);
             encoded_bytes[9] = spec.external_read;
             encoded_bytes[10] = match spec.external_write {
                 true -> 1u8,
@@ -748,45 +747,42 @@ public machine encode_field_access_bytes(
         },
         spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
             encoded_bytes[0] = 3u8;
-            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.transfer_width_bits as u64);
             write_atomic_bits(@mutable encoded_bytes[..], spec.permissions.atomic_mask, 0u64);
             encoded_bytes[21] = spec.exposure;
             EncodedFieldAccess { len: 22u64, bytes: encoded_bytes }
         },
-        _ -> {
+        region && |bytes|::write_u64(@mutable encoded_bytes[..], 1, spec.byte_length).ok && |bytes|::write_u64(@mutable encoded_bytes[..], 9, spec.byte_alignment).ok -> {
             encoded_bytes[0] = 5u8;
-            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.byte_length);
-            put_le_u64(@mutable encoded_bytes[..], 9u64, spec.byte_alignment);
-            put_le_u64(@mutable encoded_bytes[..], 17u64, spec.transfer_width_bits as u64);
             encoded_bytes[25] = spec.observation;
-            encoded_bytes[26] = match spec.permissions.read {
-                true -> 1u8,
-                false -> 0u8
-            };
-            encoded_bytes[27] = match spec.permissions.take {
-                true -> 1u8,
-                false -> 0u8
-            };
-            encoded_bytes[28] = |af|::stable_writes_flag(spec.permissions);
-            encoded_bytes[29] = spec.exposure;
-            EncodedFieldAccess { len: 30u64, bytes: encoded_bytes }
-        }
+            write_permissions(@mutable encoded_bytes[26..30], spec.permissions);
+            encoded_bytes[30] = spec.exposure;
+            EncodedFieldAccess { len: 31u64, bytes: encoded_bytes }
+        },
+        _ -> EncodedFieldAccess { .. }
     }
 
-    machine zero_32(
+    machine write_permissions(
         buffer: @mutable [u8],
-        byte_index: u64
+        permissions: |af|::AccessPermissionsSpec
     )
-        requires byte_index <= 32u64, buffer.length == 32u64
-        reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true -> {
-                buffer[byte_index] = 0u8;
-                zero_32(buffer, byte_index + 1u64)
-            },
-            _ -> {}
-        }
+        requires buffer.length == 4
+        reaches none {
+        buffer[0] = match permissions.read {
+            true -> 1u8,
+            false -> 0u8
+        };
+        buffer[1] = match permissions.take {
+            true -> 1u8,
+            false -> 0u8
+        };
+        buffer[2] = match permissions.write {
+            true -> 1u8,
+            false -> 0u8
+        };
+        buffer[3] = match permissions.swap {
+            true -> 1u8,
+            false -> 0u8
+        };
     }
 
     machine write_atomic_bits(
@@ -807,153 +803,45 @@ public machine encode_field_access_bytes(
                 };
                 write_atomic_bits(buffer, atomic_mask, bit_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
 
-machine put_le_u64(
-    output: @mutable [u8],
-    offset: u64,
-    value: u64
-)
-    reaches none {
-    put_step(output, offset, value, 0u64);
-
-    machine put_step(
-        output_bytes: @mutable [u8],
-        base_offset: u64,
-        word_value: u64,
-        byte_index: u64
-    )
-        requires byte_index <= 8u64
-        reaches none
-        terminates by 8u64 - byte_index {
-        transition byte_index < 8u64 && base_offset <= output_bytes.length && byte_index < output_bytes.length - base_offset {
-            true -> {
-                let bit_shift: u64 = byte_index * 8u64;
-                output_bytes[base_offset + byte_index] = ((word_value >> bit_shift) & 255u64) as u8;
-                put_step(output_bytes, base_offset, word_value, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-// Wrapping FNV-1a helpers matching `wire::fnv1a::Fnv1a`.
-public machine fnv1a_byte(
-    hash_state: u64,
-    byte_value: u8
-) -> u64
-    reaches none {
-    let xored: u64 = hash_state ^ (byte_value as u64);
-    wrapping_mul_u64(xored, FNV1A_PRIME)
-}
-
-// Exact 64-bit wrapping multiplication using 32-bit half-products (no overflow trap).
-machine wrapping_mul_u64(
-    left_factor: u64,
-    right_factor: u64
-) -> u64
-    reaches none {
-    let mask32: u64 = 4294967295u64;
-    let left_low: u64 = left_factor & mask32;
-    let left_high: u64 = left_factor >> 32u64;
-    let right_low: u64 = right_factor & mask32;
-    let right_high: u64 = right_factor >> 32u64;
-    let low_product: u64 = left_low * right_low;
-    let cross_low_high: u64 = (left_low * right_high) & mask32;
-    let cross_high_low: u64 = (left_high * right_low) & mask32;
-    let high_sum: u64 = ((low_product >> 32u64) + cross_low_high + cross_high_low) & mask32;
-    (high_sum << 32u64) | (low_product & mask32)
-}
-
-public machine fnv1a_bytes(
-    hash_state: u64,
-    bytes: @[u8]
-) -> u64
-    reaches none {
-    step(hash_state, bytes, 0u64)
-
-    machine step(
-        running_hash: u64,
-        byte_slice: @[u8],
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= byte_slice.length
-        reaches none
-        terminates by byte_slice.length - byte_index {
-        transition byte_index < byte_slice.length {
-            false -> running_hash,
-            true -> step(fnv1a_byte(running_hash, byte_slice[byte_index]), byte_slice, byte_index + 1u64)
-        }
-    }
-}
-
-public machine fnv1a_u64(
-    hash_state: u64,
-    value: u64
-) -> u64
-    reaches none {
-    step(hash_state, value, 0u64)
-
-    machine step(
-        running_hash: u64,
-        word_value: u64,
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= 8u64
-        reaches none
-        terminates by 8u64 - byte_index {
-        transition byte_index < 8u64 {
-            false -> running_hash,
-            true -> {
-                let bit_shift: u64 = byte_index * 8u64;
-                let current_byte: u8 = ((word_value >> bit_shift) & 255u64) as u8;
-                step(fnv1a_byte(running_hash, current_byte), word_value, byte_index + 1u64)
-            }
-        }
-    }
-}
-
-machine fnv1a_nonzero(
-    hash_value: u64
-) -> u64
-    reaches none {
-    transition hash_value == 0u64 {
-        true -> 1u64,
-        _ -> hash_value
-    }
-}
-
+// The layout gives each entry its zero-based slot. Length zero signals a
+// rejected field kind, so it must never be hashed as an absent field.
 public machine access_plan_compatibility_fingerprint(
     layout_report_fingerprint: u64,
     entries: @[|af|::FieldAccessSpec]
-) -> u64
-    reaches none {
-    let domain_hash: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.access-plan.v5");
-    let layout_hash: u64 = fnv1a_u64(domain_hash, layout_report_fingerprint);
-    let count_hash: u64 = fnv1a_u64(layout_hash, entries.length);
-    fnv1a_nonzero(hash_entries(count_hash, entries, 0u64))
+) -> u64 {
+    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable hasher, "omega.access-plan.v6");
+    |fnv|::fnv1a_u64(@mutable hasher, layout_report_fingerprint);
+    |fnv|::fnv1a_u64(@mutable hasher, entries.length);
+    transition (hash_entries(@mutable hasher, entries, 0u64)) {
+        true -> |fnv|::fnv1a_finish_or(hasher, 1u64),
+        false -> 0u64
+    }
 
     machine hash_entries(
-        running_hash: u64,
-        entry_list: @[|af|::FieldAccessSpec],
-        entry_index: u64
-    ) -> u64
-        requires entry_index <= entry_list.length
-        reaches none
-        terminates by entry_list.length - entry_index {
-        transition entry_index < entry_list.length {
-            false -> running_hash,
+        state: @mutable |fnv|::Fnv1a,
+        fields: @[|af|::FieldAccessSpec],
+        slot: u64
+    ) -> bool8
+        requires slot <= fields.length
+        terminates by fields.length - slot {
+        transition (slot < fields.length) {
+            false -> true,
             true -> {
-                let slot_hash: u64 = fnv1a_u64(running_hash, entry_index);
-                let encoded: EncodedFieldAccess = encode_field_access_bytes(entry_list[entry_index]);
-                let next_hash: u64 = match encoded.len <= 32u64 {
-                    true -> fnv1a_bytes(slot_hash, @encoded.bytes[0..encoded.len]),
-                    false -> slot_hash
-                };
-                hash_entries(next_hash, entry_list, entry_index + 1u64)
+                let encoded: EncodedFieldAccess = encode_field_access_bytes(fields[slot]);
+                transition (encoded.len > 0u64 && encoded.len <= 32u64) {
+                    false -> false,
+                    true -> {
+                        |fnv|::fnv1a_u64(state, slot);
+                        |fnv|::fnv1a_bytes(state, @encoded.bytes[..encoded.len]);
+                        hash_entries(state, fields, slot + 1u64)
+                    }
+                }
             }
         }
     }
@@ -962,24 +850,25 @@ public machine access_plan_compatibility_fingerprint(
 public machine placement_compatibility_fingerprint(
     access_fields_id: u64,
     reach_services: @[u64]
-) -> u64
-    reaches none {
-    let domain_hash: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.placement-plan.v1");
-    let fields_hash: u64 = fnv1a_u64(domain_hash, access_fields_id);
-    let count_hash: u64 = fnv1a_u64(fields_hash, reach_services.length);
-    fnv1a_nonzero(hash_services(count_hash, reach_services, 0u64))
+) -> u64 {
+    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable hasher, "omega.placement-plan.v1");
+    |fnv|::fnv1a_u64(@mutable hasher, access_fields_id);
+    |fnv|::fnv1a_u64(@mutable hasher, reach_services.length);
+    hash_services(@mutable hasher, reach_services);
+    |fnv|::fnv1a_finish_or(hasher, 1u64)
 
     machine hash_services(
-        running_hash: u64,
-        service_ids: @[u64],
-        service_index: u64
-    ) -> u64
-        requires service_index <= service_ids.length
-        reaches none
-        terminates by service_ids.length - service_index {
-        transition service_index < service_ids.length {
-            false -> running_hash,
-            true -> hash_services(fnv1a_u64(running_hash, service_ids[service_index]), service_ids, service_index + 1u64)
+        state: @mutable |fnv|::Fnv1a,
+        services: @[u64]
+    )
+        terminates by services.length {
+        transition (services.length == 0u64) {
+            true -> {},
+            false -> {
+                |fnv|::fnv1a_u64(state, services[0u64]);
+                hash_services(state, @services[1u64..])
+            }
         }
     }
 }

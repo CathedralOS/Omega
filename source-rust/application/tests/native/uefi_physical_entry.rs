@@ -895,8 +895,15 @@ terminates?
             Some([terminal_psi::StructuralPathSegment::Field(_)])
         ));
         let (observation, _) = demand.expect("read-only runtime field");
-        let (_, permissions) = observation.stored_permissions();
-        assert!(permissions.read && !permissions.write && !permissions.take && !permissions.swap);
+        assert_eq!(
+            observation,
+            access_vocabulary::ObservationDemand::Stable {
+                read: true,
+                take: false,
+                write: false,
+                swap: false,
+            }
+        );
     }
     // A boundary taking the whole shared table cannot assume that every
     // field remains readable after narrowing even one observation.

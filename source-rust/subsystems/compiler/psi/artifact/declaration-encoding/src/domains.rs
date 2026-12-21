@@ -1,7 +1,7 @@
 // Encodes and decodes `StructuralDomainDeclaration`, `ServiceDeclaration`,
 // `InstallationReachDependency`, and `StructuralDomainAccessPlan` records.
-use access_vocabulary::AtomicPermissions as DomainAtomicPermissions;
-use access_vocabulary::{AccessPermissions, ObservationDemand};
+use crate::access::views::{Atomics, Exposure, ExternalReadKind};
+use access_vocabulary::ObservationDemand;
 
 use crate::CodecError;
 use crate::fields::{
@@ -55,36 +55,11 @@ type Caller = (
 );
 type Observation = Option<(ObservationDemand, access_vocabulary::AccessExposure)>;
 
-wire_record! {
-    AtomicPermissions: DomainAtomicPermissions {
-        load: Flag, store: Flag, fetch_add: Flag, fetch_sub: Flag,
-        fetch_xor: Flag, fetch_or: Flag, fetch_and: Flag, swap: Flag,
-        compare_exchange: Flag, compare_exchange_once: Flag,
-        try_exchange: Flag, try_exchange_once: Flag,
-    }
-}
-
-// Domain observations carry stable swap in their family tag. Keep the three
-// original Boolean flags here, including for declarations with that tag.
-struct Permissions;
-impl Field<AccessPermissions> for Permissions {
-    fn write(writer: &mut Writer, value: &AccessPermissions) -> Result<(), CodecError> {
-        if value.swap {
-            return Err(CodecError::NonCanonicalEncoding);
-        }
-        writer.boolean(value.read);
-        writer.boolean(value.take);
-        writer.boolean(value.write);
-        AtomicPermissions::write(writer, &value.atomic)
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<AccessPermissions, CodecError> {
-        Ok(AccessPermissions {
-            read: reader.boolean()?,
-            take: reader.boolean()?,
-            write: reader.boolean()?,
-            swap: false,
-            atomic: AtomicPermissions::read(reader)?,
-        })
+wire_enum! {
+    Demand: ObservationDemand, "domain observation family" {
+        0 => Stable { read: Flag, take: Flag, write: Flag, swap: Flag },
+        1 => External { read: ExternalReadKind, write: Flag },
+        2 => Atomic(permissions: Atomics),
     }
 }
 
@@ -124,13 +99,8 @@ impl Field<Observation> for DomainObservation {
     fn write(writer: &mut Writer, value: &Observation) -> Result<(), CodecError> {
         writer.boolean(value.is_some());
         if let Some((demand, exposure)) = value {
-            let (family, permissions) = demand.stored_permissions();
-            writer.u8(family);
-            Permissions::write(writer, &permissions)?;
-            writer.u8(match exposure {
-                access_vocabulary::AccessExposure::Exported => 0,
-                access_vocabulary::AccessExposure::BindingPrivate => 1,
-            });
+            Demand::write(writer, demand)?;
+            Exposure::write(writer, exposure)?;
         }
         Ok(())
     }
@@ -138,19 +108,7 @@ impl Field<Observation> for DomainObservation {
         if !reader.boolean()? {
             return Ok(None);
         }
-        let family = reader.u8()?;
-        let demand = ObservationDemand::from_stored_permissions(family, Permissions::read(reader)?)
-            .ok_or_else(|| {
-                CodecError::AccessPlan(
-                    "operations do not belong to the field observation family".into(),
-                )
-            })?;
-        let exposure = match reader.u8()? {
-            0 => access_vocabulary::AccessExposure::Exported,
-            1 => access_vocabulary::AccessExposure::BindingPrivate,
-            tag => return Err(CodecError::InvalidTag("domain observation exposure", tag)),
-        };
-        Ok(Some((demand, exposure)))
+        Ok(Some((Demand::read(reader)?, Exposure::read(reader)?)))
     }
 }
 struct DomainAccess;
@@ -318,25 +276,62 @@ mod observation_tests {
             DomainObservation::write(&mut writer, &observation).unwrap();
             let bytes = writer.finish();
             assert_eq!(
+                bytes,
+                [
+                    1,
+                    0,
+                    mask & 1,
+                    mask >> 1 & 1,
+                    mask >> 2 & 1,
+                    mask >> 3 & 1,
+                    1
+                ]
+            );
+            assert_eq!(
                 DomainObservation::read(&mut Reader::new(&bytes)).unwrap(),
                 observation
             );
         }
+    }
 
-        // The existing Stable read encoding remains valid. Its ordinary
-        // read flag cannot be interpreted as an atomic operation.
-        let mut original = [0u8; 18];
-        original[0] = 1;
-        original[2] = 1;
-        let observation = DomainObservation::read(&mut Reader::new(&original)).unwrap();
-        let mut writer = Writer::default();
-        DomainObservation::write(&mut writer, &observation).unwrap();
-        assert_eq!(writer.finish(), original);
-
-        original[1] = 2;
-        assert!(DomainObservation::read(&mut Reader::new(&original)).is_err());
-        original[1] = 1;
-        original[3] = 1;
-        assert!(DomainObservation::read(&mut Reader::new(&original)).is_err());
+    #[test]
+    fn observation_payloads_are_family_specific_and_canonical() {
+        use access_vocabulary::{AtomicPermissions, ExternalRead};
+        for (demand, expected) in [
+            (
+                ObservationDemand::External {
+                    read: ExternalRead::Take,
+                    write: true,
+                },
+                vec![1, 1, 2, 1, 0],
+            ),
+            (
+                ObservationDemand::Atomic(AtomicPermissions {
+                    swap: true,
+                    ..Default::default()
+                }),
+                vec![1, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+            ),
+        ] {
+            let row = Some((demand, AccessExposure::Exported));
+            let mut writer = Writer::default();
+            DomainObservation::write(&mut writer, &row).unwrap();
+            assert_eq!(writer.finish(), expected);
+            assert_eq!(
+                DomainObservation::read(&mut Reader::new(&expected)).unwrap(),
+                row
+            );
+            for len in 0..expected.len() {
+                assert!(DomainObservation::read(&mut Reader::new(&expected[..len])).is_err());
+            }
+        }
+        for invalid in [
+            &[1, 3, 0, 0, 0, 0, 0][..],
+            &[1, 0, 1, 1, 1, 2, 0],
+            &[1, 1, 3, 1, 0],
+            &[1, 1, 1, 0, 2],
+        ] {
+            assert!(DomainObservation::read(&mut Reader::new(invalid)).is_err());
+        }
     }
 }
