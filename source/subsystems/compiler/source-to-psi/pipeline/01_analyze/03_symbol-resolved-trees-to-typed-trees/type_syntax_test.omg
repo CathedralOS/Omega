@@ -67,6 +67,9 @@ use {stage03_typing_queries}/result_types.omg as tq_res;
 use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
 
 public trait TypeSyntaxTests {
+    machine build_prelude()
+        crashes? Trap;
+
     machine primitive_contracts()
         crashes? Trap;
 
@@ -2768,7 +2771,7 @@ machine seed_minimal_build_prelude_resolved(
 }
 
 public machine test_build_prelude_types_seeded_only_for_build_scope()
-    satisfies TypeSyntaxTests::run
+    satisfies TypeSyntaxTests::build_prelude
     crashes? Trap {
     // Positive twin: Build-scoped table receives full `<build-prelude>` types.
     mutable build_resolved: |rside|::ResolvedSyntaxSideTable;
@@ -2849,7 +2852,7 @@ public machine test_build_prelude_types_seeded_only_for_build_scope()
 }
 
 public machine test_build_prelude_variant_constructor_typing_twins()
-    satisfies TypeSyntaxTests::run
+    satisfies TypeSyntaxTests::build_prelude
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     seed_minimal_build_prelude_resolved(@mutable resolved, true);
@@ -2931,7 +2934,7 @@ public machine test_build_prelude_variant_constructor_typing_twins()
 }
 
 public machine test_build_prelude_build_bind_typing_twins()
-    satisfies TypeSyntaxTests::run
+    satisfies TypeSyntaxTests::build_prelude
     crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     seed_minimal_build_prelude_resolved(@mutable resolved, true);

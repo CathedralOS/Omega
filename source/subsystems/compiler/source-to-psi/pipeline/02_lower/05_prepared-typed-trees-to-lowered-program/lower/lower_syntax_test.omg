@@ -23,6 +23,9 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
 public trait LowerSyntaxTests {
+    machine build_prelude()
+        crashes? Trap;
+
     machine run()
         crashes? Trap;
 }
@@ -3781,7 +3784,7 @@ public machine test_const_generic_param_value_lowering_twins()
 }
 
 public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
-    satisfies LowerSyntaxTests::run
+    satisfies LowerSyntaxTests::build_prelude
     crashes? Trap {
     // Source text supplying field names for BuildProduct::Application and Source::Git:
     //   0..4: "name"

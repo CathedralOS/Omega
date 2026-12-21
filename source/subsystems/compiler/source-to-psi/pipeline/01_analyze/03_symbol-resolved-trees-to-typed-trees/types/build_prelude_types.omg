@@ -418,7 +418,7 @@ machine seed_prelude_target_constants(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let target_ty: u32 = target_type(resolved, typed);
-    seed(resolved, typed, target_ty, 0u64);
+    seed(resolved, typed, target_ty, 0u64)
 
     machine seed(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -432,7 +432,7 @@ machine seed_prelude_target_constants(
             false -> {},
             true -> {
                 set_type_if_absent(typed, resolved.build_targets[index].constant_symbol, target_ty);
-                seed(resolved, typed, target_ty, index + 1u64);
+                seed(resolved, typed, target_ty, index + 1u64)
             }
         }
     }
