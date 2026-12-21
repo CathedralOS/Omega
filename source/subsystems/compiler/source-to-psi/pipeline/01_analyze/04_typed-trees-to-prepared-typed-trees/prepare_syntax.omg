@@ -3753,6 +3753,7 @@ machine finish_prep_expr(
                             |pside|::const_aggregate(handle.arena_index, resolved.active_module),
                         |exprs|::ExpressionNode::ArrayLiteral { elements } if constant_children(@tables.expressions, SPAN_EXPRESSIONS, elements, elements.count, prepared) ->
                             |pside|::const_aggregate(handle.arena_index, resolved.active_module),
+                        |exprs|::ExpressionNode::String { .. } -> |pside|::const_aggregate(handle.arena_index, resolved.active_module),
                         |exprs|::ExpressionNode::Name { .. } -> {
                             let sym_id: u32 = resolved.expr_syms[expr_slot];
                             let eval_state: u8 = |pside|::get_const_eval_state(prepared, sym_id);

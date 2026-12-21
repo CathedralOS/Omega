@@ -6532,3 +6532,85 @@ public machine test_result_lower_bound_lowering_twins()
     );
     require_ok(program.residual_ensures[0] && program.result_lower_bound_count == 0u64);
 }
+
+public trait ConstStringLowerTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_const_string_aggregate_lowers_and_refuses_bad_kind()
+    satisfies ConstStringLowerTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let name_fn: u32 = |rside|::intern_name(@mutable resolved.names, "f");
+    let name_c: u32 = |rside|::intern_name(@mutable resolved.names, "DOMAIN");
+    let name_bad: u32 = |rside|::intern_name(@mutable resolved.names, "BAD");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name_fn, true, 0u32, 0u64, 1u64);
+    let const_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_c, true, 0u32, 1u64, 2u64);
+    let bad_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_bad, true, 1u32, 2u64, 3u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let byte_array_4: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    let byte_array_3: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 3u64 });
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, |tside|::TYPE_UNIT, 0u32, 0u32);
+    set_sym_type(@mutable typed, fn_sym, fn_ty);
+    set_sym_type(@mutable typed, const_sym, byte_array_4);
+    set_sym_type(@mutable typed, bad_sym, |tside|::TYPE_BOOL);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+    |pside|::set_sym_const(@mutable prepared, const_sym, |pside|::const_aggregate(1u32, |rside|::ROOT_SYMBOL));
+    |pside|::set_sym_const(@mutable prepared, bad_sym, |pside|::const_aggregate(3u32, |rside|::ROOT_SYMBOL));
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 0u32, byte_end: 4u32 };
+    typed.expr_types[0] = byte_array_4;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[1] = const_sym;
+    typed.expr_types[1] = byte_array_4;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: true };
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    tables.expressions.count = 3u64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let body_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable program: |lpir|::LoweredProgram;
+    let decoded: [u8; 4] = [65u8, 66u8, 67u8, 0u8];
+
+    // Positive twin: CONST_AGGREGATE pointing to String lowers to OP_CONST_BYTES.
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.literal_count == 4u32 && program.inst_count > 0u32);
+    require_ok(program.insts[0].op == |lpir|::OP_CONST_BYTES && program.insts[0].arg_b == 4u32 && program.literal_bytes[3] == 0u8);
+
+    // Negative twin 1: mismatched array length refuses with LOWER_REFUSAL_UNSUPPORTED_EXPR.
+    typed.expr_types[0] = byte_array_3;
+    typed.expr_types[1] = byte_array_3;
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 2: CONST_AGGREGATE pointing to Boolean refuses with LOWER_REFUSAL_INVALID_HANDLE.
+    resolved.expr_syms[1] = bad_sym;
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+}

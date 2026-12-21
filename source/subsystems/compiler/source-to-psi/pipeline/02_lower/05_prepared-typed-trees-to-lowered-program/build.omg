@@ -41,4 +41,5 @@ machine build(
     _ = builder.tests.group::<|lower_tests|::GenericAssignTypeTests::run>();
     _ = builder.tests.group::<|lower_tests|::NotEqualLowerTests::run>();
     _ = builder.tests.group::<|lower_tests|::ResultLowerBoundLowerTests::run>();
+    _ = builder.tests.group::<|lower_tests|::ConstStringLowerTests::run>();
 }
