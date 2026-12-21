@@ -107,6 +107,27 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    fn collect_builtin_arguments(
+        &mut self,
+        arguments: &[StaticMachineArgument],
+        operands: &mut Vec<(SourceSpan, TypeId)>,
+    ) {
+        for argument in arguments {
+            if let Some(application) = &argument.application {
+                // Preparation specializes an applied machine from its own arguments.
+                self.collect_builtin_arguments(&application.arguments, operands);
+            } else if let [name] = argument.path.as_ref()
+                && let Some(ty) = self.builtin_operand_type(
+                    name,
+                    self.resolved
+                        .static_argument_symbol(self.dense_index, argument),
+                )
+            {
+                operands.push((name.source_span(), ty));
+            }
+        }
+    }
+
     pub(super) fn type_bodies(&mut self) {
         let mut operands = Vec::new();
         // Include contract operands that never receive an executable type.
@@ -140,18 +161,7 @@ impl<'input> SideTableTyper<'input> {
             } else {
                 &[]
             };
-            for argument in arguments {
-                if argument.application.is_none()
-                    && let [name] = argument.path.as_ref()
-                    && let Some(ty) = self.builtin_operand_type(
-                        name,
-                        self.resolved
-                            .static_argument_symbol(self.dense_index, argument),
-                    )
-                {
-                    operands.push((name.source_span(), ty));
-                }
-            }
+            self.collect_builtin_arguments(arguments, &mut operands);
         }
         self.typed.set_builtin_operands(operands);
         self.inferred_constants
