@@ -1,0 +1,2584 @@
+use execution.omg as route_exec;
+use plan.omg as route_plan;
+use {compiled_bootstrap}/process.omg as compiled_process;
+use {compiled_bootstrap}/requests.omg as compiled_requests;
+use {compiler_cases}/buffer.omg as byte_buffer;
+use {compiler_cases}/sources.omg as source_files;
+use {delta_interpreter}/lib.omg as delta_interp_lib;
+use {epsilon_bootstrap_common}/bytes.omg as epsilon_bytes;
+use {epsilon_deployment_evaluator}/deployment_evaluator.omg as deployment_eval;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {route_report}/route_report.omg as route_report_lib;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure Omega unit suite covering `tests/bootstrap/test_route.py` (`RouteTests` & `FixedPointTests`).
+
+public trait BootstrapRouteTests {
+    machine run()
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool8
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine open_test_buffer(
+    capacity: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_open(capacity) {
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Abort;
+        }
+    }
+}
+
+machine append_slice_or_abort(
+    buffer: |byte_buffer|::ByteBuffer,
+    text: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_push_slice(move buffer, text) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> move next_buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Abort;
+        }
+    }
+}
+
+machine push_word_le(
+    buffer: |byte_buffer|::ByteBuffer,
+    value: u64
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let encoded_word: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    append_slice_or_abort(move buffer, @encoded_word[..])
+}
+
+data ArgPair [linear] {
+    packed: |byte_buffer|::ByteBuffer;
+    spans: |byte_buffer|::ByteBuffer;
+}
+
+machine push_argument(
+    pair: ArgPair,
+    argument: @[u8]
+) -> ArgPair
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ArgPair { packed, spans } = move pair;
+    let start: u64 = packed.length;
+    let next_packed: |byte_buffer|::ByteBuffer = append_slice_or_abort(move packed, argument);
+    let end: u64 = next_packed.length;
+    let next_spans: |byte_buffer|::ByteBuffer = push_word_le(push_word_le(move spans, start), end);
+    ArgPair { packed: move next_packed, spans: move next_spans }
+}
+
+machine parse_packed_options(
+    packed: @|byte_buffer|::ByteBuffer,
+    spans: @|byte_buffer|::ByteBuffer
+) -> |route_plan|::RouteOptions
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let packed_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packed.run);
+    let spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans.run);
+    transition packed.length <= packed_slice.length && spans.length <= spans_slice.length {
+        false -> {
+            crash Trap;
+        },
+        true -> |route_plan|::parse_route_arguments(@packed_slice[0..packed.length], @spans_slice[0..spans.length], 90u64)
+    }
+}
+
+machine find_repo_root_or_trap(
+) -> |byte_buffer|::ByteBuffer
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    match blocks? |source_files|::find_repo_root(open_test_buffer(512u64)) {
+        |source_files|::RootOutcome::Ok { buffer } -> move buffer,
+        |source_files|::RootOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            require_true(false);
+            open_test_buffer(64u64)
+        }
+    }
+}
+
+machine plan_contains_step(
+    plan: @|route_plan|::RoutePlanList,
+    expected_kind: u8,
+    expected_text: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap {
+    let total: u64 = |route_plan|::plan_step_count(plan);
+    scan_steps(plan, 0u64, total, expected_kind, expected_text)
+
+    machine scan_steps(
+        plan: @|route_plan|::RoutePlanList,
+        step_index: u64,
+        total: u64,
+        expected_kind: u8,
+        expected_text: @[u8]
+    ) -> bool8
+        requires step_index <= total
+        terminates by total - step_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap {
+        transition step_index == total {
+            true -> false,
+            false -> {
+                let meta: |route_plan|::PlannedStepMeta = |route_plan|::plan_step_at(plan, step_index);
+                let strings_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@plan.strings.run);
+                let desc_ok: bool8 = meta.ok && meta.kind == expected_kind && plan.strings.length <= strings_slice.length && meta.description_start <= meta.description_end
+                    && meta.description_end <= plan.strings.length;
+                let matched: bool8 = match desc_ok {
+                    false -> false,
+                    true ->
+                        match expected_text.length == 0u64 {
+                            true -> true,
+                            false ->
+                                |byte_buffer|::bytes_find_from(@strings_slice[meta.description_start..meta.description_end], expected_text, 0u64) in |byte_buffer|::FindOutcome::Found
+                        }
+                };
+                match matched {
+                    true -> true,
+                    false -> scan_steps(plan, step_index + 1u64, total, expected_kind, expected_text)
+                }
+            }
+        }
+    }
+}
+
+public machine test_observation_kind_classification()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let exit_obs: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
+    let trap_obs: [u8; 2] = [1u8, 3u8];
+    let invalid_trap_obs: [u8; 2] = [1u8, 12u8];
+    let reject_obs: [u8; 6] = [2u8, 4u8, 9u8, 0u8, 0u8, 0u8];
+    let eeout_obs: [u8; 40] = [
+        0xffu8,
+        69u8,
+        69u8,
+        79u8,
+        85u8,
+        84u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let bad_eeout_obs: [u8; 5] = [0xffu8, 69u8, 69u8, 79u8, 85u8];
+
+    require_true(|route_plan|::observation_kind(@exit_obs[..]) == |route_plan|::OBS_EXIT);
+    require_true(|route_plan|::observation_kind(@trap_obs[..]) == |route_plan|::OBS_TRAP);
+    require_true(|route_plan|::observation_kind(@invalid_trap_obs[..]) == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind(@reject_obs[..]) == |route_plan|::OBS_REJECT);
+    require_true(|route_plan|::observation_kind(@eeout_obs[..]) == |route_plan|::OBS_EEOUT);
+    require_true(|route_plan|::observation_kind(@bad_eeout_obs[..]) == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind("ok") == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind("") == |route_plan|::OBS_INVALID);
+    require_true(|byte_buffer|::bytes_equal(|route_plan|::observation_kind_name(|route_plan|::OBS_EXIT), "exit"));
+    require_true(|byte_buffer|::bytes_equal(|route_plan|::observation_kind_name(|route_plan|::OBS_REJECT), "reject"));
+
+    // Additional canonical observation boundary cases matching `test_route.py`.
+    let exit_with_stdout: [u8; 9] = [0u8, 255u8, 255u8, 255u8, 255u8, 101u8, 120u8, 105u8, 116u8];
+    let max_trap_obs: [u8; 3] = [1u8, 9u8, 65u8];
+    let max_reject_obs: [u8; 6] = [2u8, 26u8, 3u8, 0u8, 0u8, 0u8];
+    let short_exit: [u8; 2] = [0u8, 0u8];
+    let short_trap: [u8; 1] = [1u8];
+    let bad_trap_code: [u8; 2] = [1u8, 10u8];
+    let zero_reject: [u8; 6] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let short_eeout: [u8; 39] = [
+        0xffu8,
+        69u8,
+        69u8,
+        79u8,
+        85u8,
+        84u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let long_eeout: [u8; 41] = [
+        0xffu8,
+        69u8,
+        69u8,
+        79u8,
+        85u8,
+        84u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|route_plan|::observation_kind(@exit_with_stdout[..]) == |route_plan|::OBS_EXIT);
+    require_true(|route_plan|::observation_kind(@max_trap_obs[..]) == |route_plan|::OBS_TRAP);
+    require_true(|route_plan|::observation_kind(@max_reject_obs[..]) == |route_plan|::OBS_REJECT);
+    require_true(|route_plan|::observation_kind(@short_exit[..]) == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind(@short_trap[..]) == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind(@bad_trap_code[..]) == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind(@zero_reject[..]) == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind(@short_eeout[..]) == |route_plan|::OBS_INVALID);
+    require_true(|route_plan|::observation_kind(@long_eeout[..]) == |route_plan|::OBS_INVALID);
+}
+
+public machine test_parse_route_arguments_modes_and_flags()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let init_pair: ArgPair = ArgPair {
+        packed: open_test_buffer(256u64),
+        spans: open_test_buffer(256u64)
+    };
+    let pair_gamma_flag: ArgPair = push_argument(move init_pair, "--gamma");
+    let pair_gamma_value: ArgPair = push_argument(move pair_gamma_flag, "interpret");
+    let pair_delta_flag: ArgPair = push_argument(move pair_gamma_value, "--delta");
+    let pair_delta_value: ArgPair = push_argument(move pair_delta_flag, "alpha");
+    let pair_epsilon_flag: ArgPair = push_argument(move pair_delta_value, "--epsilon");
+    let pair_epsilon_value: ArgPair = push_argument(move pair_epsilon_flag, "interpret");
+    let pair_einterp_flag: ArgPair = push_argument(move pair_epsilon_value, "--epsilon-interpreter");
+    let pair_einterp_value: ArgPair = push_argument(move pair_einterp_flag, "delta");
+    let pair_dinterp_flag: ArgPair = push_argument(move pair_einterp_value, "--delta-interpreter");
+    let pair_dinterp_value: ArgPair = push_argument(move pair_dinterp_flag, "gamma");
+    let pair_profile_flag: ArgPair = push_argument(move pair_dinterp_value, "--profile");
+    let pair_profile_value: ArgPair = push_argument(move pair_profile_flag, "construction");
+    let pair_seconds_flag: ArgPair = push_argument(move pair_profile_value, "--seconds");
+    let pair_seconds_value: ArgPair = push_argument(move pair_seconds_flag, "45");
+    let pair_live: ArgPair = push_argument(move pair_seconds_value, "--live-pairs");
+    let pair_plan: ArgPair = push_argument(move pair_live, "--plan");
+    let pair_case_flag: ArgPair = push_argument(move pair_plan, "--case");
+    let pair_case_value: ArgPair = push_argument(move pair_case_flag, "omega-constructor");
+    let pair_out: ArgPair = push_argument(move pair_case_value, "out/route");
+    let ArgPair { packed, spans } = move pair_out;
+
+    let parsed: |route_plan|::RouteOptions = parse_packed_options(@packed, @spans);
+    require_true(parsed.ok);
+    require_true(!parsed.show_help);
+    require_true(parsed.gamma_mode == |route_plan|::MODE_INTERPRET);
+    require_true(parsed.delta_mode == |route_plan|::MODE_ALPHA);
+    require_true(parsed.epsilon_mode == |route_plan|::MODE_INTERPRET);
+    require_true(parsed.epsilon_interpreter == |route_plan|::EPS_INTERP_DELTA);
+    require_true(parsed.delta_interpreter == |route_plan|::DELTA_INTERP_GAMMA);
+    require_true(parsed.profile == |route_plan|::PROFILE_CONSTRUCTION);
+    require_true(parsed.seconds == 45u64);
+    require_true(!parsed.full_input);
+    require_true(parsed.live_pairs);
+    require_true(!parsed.reuse_stages);
+    require_true(parsed.plan_only);
+    require_true(parsed.has_case);
+    require_true(!parsed.has_expect_omega_exit);
+    require_true(parsed.has_output);
+    let case_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@parsed.case_name.run);
+    let out_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@parsed.output_dir.run);
+    require_true(parsed.case_name.length <= case_slice.length && |byte_buffer|::bytes_equal(@case_slice[0..parsed.case_name.length], "omega-constructor"));
+    require_true(parsed.output_dir.length <= out_slice.length && |byte_buffer|::bytes_equal(@out_slice[0..parsed.output_dir.length], "out/route"));
+
+    |route_plan|::close_route_options(move parsed);
+    |byte_buffer|::buffer_close(move packed);
+    |byte_buffer|::buffer_close(move spans);
+}
+
+public machine test_parse_route_arguments_mutual_exclusions()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // 1. Unknown option flag fails cleanly with exit 2 without swallowing the positional argument.
+    let pair_unknown_init: ArgPair = ArgPair {
+        packed: open_test_buffer(128u64),
+        spans: open_test_buffer(128u64)
+    };
+    let pair_unknown_g: ArgPair = push_argument(push_argument(move pair_unknown_init, "--gamma"), "native");
+    let pair_unknown_d: ArgPair = push_argument(push_argument(move pair_unknown_g, "--delta"), "native");
+    let pair_unknown_e: ArgPair = push_argument(push_argument(move pair_unknown_d, "--epsilon"), "native");
+    let pair_unknown_flag: ArgPair = push_argument(move pair_unknown_e, "--bogus-flag");
+    let pair_unknown_done: ArgPair = push_argument(move pair_unknown_flag, "out/dir");
+    let ArgPair { packed as packed_a, spans as spans_a } = move pair_unknown_done;
+    let options_a: |route_plan|::RouteOptions = parse_packed_options(@packed_a, @spans_a);
+    require_true(!options_a.ok && options_a.exit_code == 2u32);
+    |route_plan|::close_route_options(move options_a);
+    |byte_buffer|::buffer_close(move packed_a);
+    |byte_buffer|::buffer_close(move spans_a);
+
+    // 2. --live-pairs and --cumulative-pairs together are refused with exit 2.
+    let pair_pairs_init: ArgPair = ArgPair {
+        packed: open_test_buffer(128u64),
+        spans: open_test_buffer(128u64)
+    };
+    let pair_pairs_g: ArgPair = push_argument(push_argument(move pair_pairs_init, "--gamma"), "native");
+    let pair_pairs_d: ArgPair = push_argument(push_argument(move pair_pairs_g, "--delta"), "native");
+    let pair_pairs_e: ArgPair = push_argument(push_argument(move pair_pairs_d, "--epsilon"), "native");
+    let pair_pairs_live: ArgPair = push_argument(move pair_pairs_e, "--live-pairs");
+    let pair_pairs_cum: ArgPair = push_argument(move pair_pairs_live, "--cumulative-pairs");
+    let pair_pairs_done: ArgPair = push_argument(move pair_pairs_cum, "--plan");
+    let ArgPair { packed as packed_b, spans as spans_b } = move pair_pairs_done;
+    let options_b: |route_plan|::RouteOptions = parse_packed_options(@packed_b, @spans_b);
+    require_true(!options_b.ok && options_b.exit_code == 2u32);
+    |route_plan|::close_route_options(move options_b);
+    |byte_buffer|::buffer_close(move packed_b);
+    |byte_buffer|::buffer_close(move spans_b);
+
+    // 2b. --cumulative-pairs then --live-pairs is also refused with exit 2.
+    let pair_rev_init: ArgPair = ArgPair {
+        packed: open_test_buffer(128u64),
+        spans: open_test_buffer(128u64)
+    };
+    let pair_rev_g: ArgPair = push_argument(push_argument(move pair_rev_init, "--gamma"), "native");
+    let pair_rev_d: ArgPair = push_argument(push_argument(move pair_rev_g, "--delta"), "native");
+    let pair_rev_e: ArgPair = push_argument(push_argument(move pair_rev_d, "--epsilon"), "native");
+    let pair_rev_cum: ArgPair = push_argument(move pair_rev_e, "--cumulative-pairs");
+    let pair_rev_live: ArgPair = push_argument(move pair_rev_cum, "--live-pairs");
+    let pair_rev_done: ArgPair = push_argument(move pair_rev_live, "--plan");
+    let ArgPair { packed as packed_rev, spans as spans_rev } = move pair_rev_done;
+    let options_rev: |route_plan|::RouteOptions = parse_packed_options(@packed_rev, @spans_rev);
+    require_true(!options_rev.ok && options_rev.exit_code == 2u32);
+    |route_plan|::close_route_options(move options_rev);
+    |byte_buffer|::buffer_close(move packed_rev);
+    |byte_buffer|::buffer_close(move spans_rev);
+
+    // 3. --case and --source together are refused.
+    let pair_case_init: ArgPair = ArgPair {
+        packed: open_test_buffer(128u64),
+        spans: open_test_buffer(128u64)
+    };
+    let pair_case_g: ArgPair = push_argument(push_argument(move pair_case_init, "--gamma"), "native");
+    let pair_case_d: ArgPair = push_argument(push_argument(move pair_case_g, "--delta"), "native");
+    let pair_case_e: ArgPair = push_argument(push_argument(move pair_case_d, "--epsilon"), "native");
+    let pair_case_flag: ArgPair = push_argument(move pair_case_e, "--case");
+    let pair_case_value: ArgPair = push_argument(move pair_case_flag, "exit");
+    let pair_case_src_flag: ArgPair = push_argument(move pair_case_value, "--source");
+    let pair_case_done: ArgPair = push_argument(move pair_case_src_flag, "foo.eps");
+    let ArgPair { packed as packed_c, spans as spans_c } = move pair_case_done;
+    let options_c: |route_plan|::RouteOptions = parse_packed_options(@packed_c, @spans_c);
+    require_true(!options_c.ok && options_c.exit_code == 2u32);
+    |route_plan|::close_route_options(move options_c);
+    |byte_buffer|::buffer_close(move packed_c);
+    |byte_buffer|::buffer_close(move spans_c);
+
+    // 4. --help returns ok=true with show_help=true and exit_code=0.
+    let pair_help_init: ArgPair = ArgPair {
+        packed: open_test_buffer(64u64),
+        spans: open_test_buffer(64u64)
+    };
+    let pair_help_done: ArgPair = push_argument(move pair_help_init, "--help");
+    let ArgPair { packed as packed_d, spans as spans_d } = move pair_help_done;
+    let options_d: |route_plan|::RouteOptions = parse_packed_options(@packed_d, @spans_d);
+    require_true(options_d.ok && options_d.show_help && options_d.exit_code == 0u32);
+    |route_plan|::close_route_options(move options_d);
+    |byte_buffer|::buffer_close(move packed_d);
+    |byte_buffer|::buffer_close(move spans_d);
+}
+
+public machine test_build_route_plan_all_modes_and_cold_reuse()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let init_pair: ArgPair = ArgPair {
+        packed: open_test_buffer(128u64),
+        spans: open_test_buffer(128u64)
+    };
+    let pair_gamma: ArgPair = push_argument(push_argument(move init_pair, "--gamma"), "native");
+    let pair_delta: ArgPair = push_argument(push_argument(move pair_gamma, "--delta"), "native");
+    let pair_native: ArgPair = push_argument(push_argument(move pair_delta, "--epsilon"), "native");
+    let pair_source_flag: ArgPair = push_argument(move pair_native, "--source");
+    let pair_source_value: ArgPair = push_argument(move pair_source_flag, "foo.eps");
+    let pair_full: ArgPair = push_argument(move pair_source_value, "--full-input");
+    let pair_exit_flag: ArgPair = push_argument(move pair_full, "--expect-omega-exit");
+    let pair_exit_value: ArgPair = push_argument(move pair_exit_flag, "42");
+    let pair_done: ArgPair = push_argument(move pair_exit_value, "--plan");
+    let ArgPair { packed, spans } = move pair_done;
+    let options: |route_plan|::RouteOptions = parse_packed_options(@packed, @spans);
+    require_true(options.ok);
+
+    let plan_cold: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+        @options,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        "/tmp/work",
+        false,
+        "",
+        false,
+        true,
+        42u32
+    );
+    require_true(plan_cold.ok);
+    require_true(plan_contains_step(@plan_cold, |route_plan|::STEP_COLD_BUILD, "cold-build the native Gamma compiler from Alpha and Beta"));
+    require_true(plan_contains_step(@plan_cold, |route_plan|::STEP_DEPLOYMENT_INPUT_LIMIT, ""));
+    require_true(plan_contains_step(@plan_cold, |route_plan|::STEP_CHECK_OMEGA_PROGRAM, ""));
+    require_true(|route_plan|::route_uses_full_image_compiler(@options, |route_plan|::MODE_NATIVE, |route_plan|::MODE_NATIVE, |route_plan|::MODE_NATIVE));
+    |route_plan|::close_route_plan_list(move plan_cold);
+
+    let plan_reuse: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+        @options,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        "/tmp/work2",
+        true,
+        "/tmp/shared_cold",
+        false,
+        false,
+        0u32
+    );
+    require_true(plan_reuse.ok);
+    require_true(!plan_contains_step(@plan_reuse, |route_plan|::STEP_COLD_BUILD, ""));
+    require_true(plan_contains_step(@plan_reuse, |route_plan|::STEP_REUSE_COLD, ""));
+    require_true(!plan_contains_step(@plan_reuse, |route_plan|::STEP_CHECK_OMEGA_PROGRAM, ""));
+    |route_plan|::close_route_plan_list(move plan_reuse);
+
+    |route_plan|::close_route_options(move options);
+    |byte_buffer|::buffer_close(move packed);
+    |byte_buffer|::buffer_close(move spans);
+}
+
+public machine test_transform_deployment_source()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // transform_deployment_source positive + negative
+    let dep_good: |byte_buffer|::BufferGrowOutcome = |route_plan|::transform_deployment_source(
+        "(def i_input_capacity () Int 137363456)\n(def i_image_limit () Int 65536)\n",
+        open_test_buffer(256u64)
+    );
+    let dep_bad: |byte_buffer|::BufferGrowOutcome = |route_plan|::transform_deployment_source("(def other () Int 1)\n", open_test_buffer(64u64));
+    match move dep_bad {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            require_true(false);
+        },
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+        }
+    };
+    transition move dep_good {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as transformed } -> {
+            let transformed_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@transformed.run);
+            transition transformed.length <= transformed_slice.length {
+                false -> {
+                    |byte_buffer|::buffer_close(move transformed);
+                    crash Trap;
+                },
+                true -> {
+                    require_true(|byte_buffer|::bytes_find_from(@transformed_slice[0..transformed.length], "201326592", 0u64) in |byte_buffer|::FindOutcome::Found);
+                    |byte_buffer|::buffer_close(move transformed);
+                }
+            }
+        }
+    }
+}
+
+public machine test_transform_publisher_and_image_compiler_sources()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    transition repo_root_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_root_buffer.length];
+
+            // Real gamma linux backend transforms
+            let loaded_gamma: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::gamma_backend_source(
+                repo_root,
+                "linux",
+                open_test_buffer(16384u64)
+            );
+            transition move loaded_gamma {
+                |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    |byte_buffer|::buffer_close(move repo_root_buffer);
+                    crash Trap;
+                },
+                |source_files|::ReadFileOutcome::Ok { buffer as gamma_src } -> {
+                    let gamma_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_src.run);
+                    transition gamma_src.length <= gamma_slice.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move gamma_src);
+                            |byte_buffer|::buffer_close(move repo_root_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let publisher_outcome: |byte_buffer|::BufferGrowOutcome = blocks? |route_plan|::transform_publisher_source(
+                                repo_root,
+                                @gamma_slice[0..gamma_src.length],
+                                open_test_buffer(gamma_src.length +| 16384u64)
+                            );
+                            match move publisher_outcome {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    require_true(false);
+                                },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as published } -> {
+                                    let published_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@published.run);
+                                    match published.length == gamma_src.length && published.length <= published_slice.length {
+                                        false -> require_true(false),
+                                        true -> {
+                                            let pub_bytes: @[u8] = @published_slice[0..published.length];
+                                            require_true(|byte_buffer|::bytes_find_from(pub_bytes, "(def e_output_capacity () Int 134217728)", 0u64) in |byte_buffer|::FindOutcome::Missing);
+                                            require_true(|byte_buffer|::bytes_find_from(pub_bytes, "(def e_output_capacity () Int 268435456)", 0u64) in |byte_buffer|::FindOutcome::Found)
+                                        }
+                                    };
+                                    |byte_buffer|::buffer_close(move published);
+                                }
+                            };
+                            let image_outcome: |byte_buffer|::BufferGrowOutcome = blocks? |route_plan|::transform_image_compiler_source(
+                                repo_root,
+                                @gamma_slice[0..gamma_src.length],
+                                open_test_buffer(gamma_src.length +| 16384u64)
+                            );
+                            match move image_outcome {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    require_true(false);
+                                },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_image } -> {
+                                    let full_image_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_image.run);
+                                    match full_image.length == gamma_src.length && full_image.length <= full_image_slice.length {
+                                        false -> require_true(false),
+                                        true -> {
+                                            let full_bytes: @[u8] = @full_image_slice[0..full_image.length];
+                                            require_true(|byte_buffer|::bytes_find_from(full_bytes, "(def i_limit () Int 134217513)", 0u64) in |byte_buffer|::FindOutcome::Missing);
+                                            require_true(|byte_buffer|::bytes_find_from(full_bytes, "(def i_limit () Int 268435241)", 0u64) in |byte_buffer|::FindOutcome::Found)
+                                        }
+                                    };
+                                    |byte_buffer|::buffer_close(move full_image);
+                                }
+                            };
+                            |byte_buffer|::buffer_close(move gamma_src);
+                            |byte_buffer|::buffer_close(move repo_root_buffer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_verify_observation_and_omega_tape()
+    satisfies BootstrapRouteTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let obs_exit: [u8; 7] = [0u8, 42u8, 0u8, 0u8, 0u8, 104u8, 105u8];
+    let ok_check: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes(@obs_exit[..], false, false, true, @obs_exit[..]);
+    require_true(ok_check.ok && ok_check.observation_kind == |route_plan|::OBS_EXIT && ok_check.has_guest_exit && ok_check.guest_exit == 42i32);
+    |route_exec|::close_observation_check_outcome(move ok_check);
+
+    let obs_other: [u8; 5] = [0u8, 99u8, 0u8, 0u8, 0u8];
+    let mismatch: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes(@obs_other[..], false, false, true, @obs_exit[..]);
+    require_true(!mismatch.ok);
+    |route_exec|::close_observation_check_outcome(move mismatch);
+}
+
+public machine test_validate_prior_report_and_route_report_observed()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let report_buffer: |byte_buffer|::ByteBuffer = |route_exec|::format_route_report_json(
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::PROFILE_CONFORMANCE,
+        90u64,
+        false,
+        true,
+        "1111111111111111111111111111111111111111111111111111111111111111",
+        false,
+        0u32,
+        "ok",
+        true,
+        "exit",
+        "2222222222222222222222222222222222222222222222222222222222222222",
+        true,
+        0i32,
+        "{\"stage\": \"cold\", \"completed\": true}",
+        "\"subject.gamma\": {\"bytes\": 3, \"sha256\": \"aaaa\", \"producer_sha256\": \"pppp\", \"request_sha256\": \"rrrr\"}"
+    );
+    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report_buffer.run);
+    match report_buffer.length <= report_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move report_buffer);
+            crash Trap;
+        },
+        true -> {
+            let report_bytes: @[u8] = @report_slice[0..report_buffer.length];
+
+            let prior_one: |route_exec|::PriorInvocationsOutcome = |route_exec|::validate_prior_report_json(
+                "/tmp/dir1",
+                report_bytes,
+                open_test_buffer(128u64),
+                open_test_buffer(128u64)
+            );
+            require_true(prior_one.ok && prior_one.records.length == 64u64);
+
+            // Same producer/request with matching digest succeeds; conflicting digest is rejected.
+            let prior_match: |route_exec|::PriorInvocationsOutcome = |route_exec|::validate_prior_report_json(
+                "/tmp/dir2",
+                report_bytes,
+                move prior_one.strings,
+                move prior_one.records
+            );
+            require_true(prior_match.ok);
+            |byte_buffer|::buffer_close(move prior_one.error_message);
+
+            let conflict_json: @[u8] = "{\"artifacts\": {\"subject.gamma\": {\"bytes\": 3, \"sha256\": \"bbbb\", \"producer_sha256\": \"pppp\", \"request_sha256\": \"rrrr\"}}}";
+            let prior_conflict: |route_exec|::PriorInvocationsOutcome = |route_exec|::validate_prior_report_json(
+                "/tmp/dir3",
+                conflict_json,
+                move prior_match.strings,
+                move prior_match.records
+            );
+            require_true(!prior_conflict.ok);
+            |route_exec|::close_prior_invocations_outcome(move prior_conflict);
+            |byte_buffer|::buffer_close(move prior_match.error_message);
+
+            // `{route_report}::observed` contract verification against serialized report JSON.
+            let source_hex: @[u8] = "1111111111111111111111111111111111111111111111111111111111111111";
+            let stdin_hex: @[u8] = "2222222222222222222222222222222222222222222222222222222222222222";
+            let obs_hex: @[u8] = "3333333333333333333333333333333333333333333333333333333333333333";
+            let route_check_ok: bool8 = |route_report_lib|::observed(
+                "{\"result\": \"observed\", \"deployment_input_limit\": 201326592, \"source_sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\", \"stdin_sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\", \"observation_sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\"}",
+                source_hex,
+                stdin_hex,
+                obs_hex
+            );
+            let route_check_bad: bool8 = |route_report_lib|::observed(
+                "{\"result\": \"failed\", \"deployment_input_limit\": 201326592, \"source_sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\", \"stdin_sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\", \"observation_sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\"}",
+                source_hex,
+                stdin_hex,
+                obs_hex
+            );
+            require_true(route_check_ok && !route_check_bad);
+            |byte_buffer|::buffer_close(move report_buffer);
+        }
+    }
+}
+
+public machine test_save_report_atomic_on_host()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let report_buffer: |byte_buffer|::ByteBuffer = |route_exec|::format_route_report_json(
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::PROFILE_CONFORMANCE,
+        90u64,
+        false,
+        true,
+        "1111111111111111111111111111111111111111111111111111111111111111",
+        false,
+        0u32,
+        "ok",
+        true,
+        "exit",
+        "2222222222222222222222222222222222222222222222222222222222222222",
+        true,
+        0i32,
+        "{\"stage\": \"cold\", \"completed\": true}",
+        "\"subject.gamma\": {\"bytes\": 3, \"sha256\": \"aaaa\", \"producer_sha256\": \"pppp\", \"request_sha256\": \"rrrr\"}"
+    );
+    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report_buffer.run);
+    match report_buffer.length <= report_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move report_buffer);
+            crash Trap;
+        },
+        true -> {
+            let report_bytes: @[u8] = @report_slice[0..report_buffer.length];
+
+            // Atomic save_report_atomic under build/temp dir, then clean up.
+            let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+            let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+            transition repo_root_buffer.length <= repo_slice.length {
+                false -> {
+                    |byte_buffer|::buffer_close(move repo_root_buffer);
+                    |byte_buffer|::buffer_close(move report_buffer);
+                    crash Trap;
+                },
+                true -> {
+                    let tmp_dir_grow: |byte_buffer|::BufferGrowOutcome = |source_files|::join_path(
+                        @repo_slice[0..repo_root_buffer.length],
+                        "build/route_unit_tmp_report",
+                        open_test_buffer(repo_root_buffer.length +| 48u64)
+                    );
+                    let tmp_dir: |byte_buffer|::ByteBuffer = match move tmp_dir_grow {
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    };
+                    let tmp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tmp_dir.run);
+                    transition tmp_dir.length <= tmp_slice.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move tmp_dir);
+                            |byte_buffer|::buffer_close(move repo_root_buffer);
+                            |byte_buffer|::buffer_close(move report_buffer);
+                            crash Trap;
+                        },
+                        true -> {
+                            let tmp_path: @[u8] = @tmp_slice[0..tmp_dir.length];
+                            _ = blocks? |compiled_process|::remove_directory_tree_if_exists(tmp_path);
+                            require_true(blocks? |source_files|::host_ensure_dir_all(tmp_path));
+                            require_true(blocks? |route_exec|::save_report_atomic(tmp_path, report_bytes));
+                            _ = blocks? |compiled_process|::remove_directory_tree_if_exists(tmp_path);
+
+                            |byte_buffer|::buffer_close(move tmp_dir);
+                            |byte_buffer|::buffer_close(move repo_root_buffer);
+                            |byte_buffer|::buffer_close(move report_buffer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_case_builds(
+    repo_root: @[u8],
+    case_name: @[u8],
+    expected_reject: bool8,
+    expected_has_omega_exit: bool8,
+    expected_omega_exit: u32
+)
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let init_pair: ArgPair = ArgPair {
+        packed: open_test_buffer(128u64),
+        spans: open_test_buffer(128u64)
+    };
+    let pair_gamma: ArgPair = push_argument(push_argument(move init_pair, "--gamma"), "native");
+    let pair_delta: ArgPair = push_argument(push_argument(move pair_gamma, "--delta"), "native");
+    let pair_native: ArgPair = push_argument(push_argument(move pair_delta, "--epsilon"), "native");
+    let pair_case_flag: ArgPair = push_argument(move pair_native, "--case");
+    let pair_case_value: ArgPair = push_argument(move pair_case_flag, case_name);
+    let pair_done: ArgPair = push_argument(move pair_case_value, "--plan");
+    let ArgPair { packed, spans } = move pair_done;
+    let options: |route_plan|::RouteOptions = parse_packed_options(@packed, @spans);
+    require_true(options.ok);
+    let built: |route_exec|::ProgramCaseOutcome = blocks? |route_exec|::build_program_case(repo_root, @options);
+    require_true(built.ok);
+    require_true(built.expect_rejection == expected_reject);
+    require_true(built.has_omega_exit == expected_has_omega_exit);
+    require_true(!expected_has_omega_exit || built.omega_exit == expected_omega_exit);
+    require_true(built.guest_source.length > 0u64);
+    |route_exec|::close_program_case_outcome(move built);
+    |route_plan|::close_route_options(move options);
+    |byte_buffer|::buffer_close(move packed);
+    |byte_buffer|::buffer_close(move spans);
+}
+
+public machine test_build_program_case_all_builtin_cases()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    transition repo_root_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_root_buffer.length];
+
+            blocks? verify_case_builds(repo_root, "stdin", false, false, 0u32);
+            blocks? verify_case_builds(repo_root, "exit", false, false, 0u32);
+            blocks? verify_case_builds(repo_root, "trap", false, false, 0u32);
+            blocks? verify_case_builds(repo_root, "omega-constructor", false, true, 42u32);
+            blocks? verify_case_builds(repo_root, "omega-byte-classes", false, false, 0u32);
+            blocks? verify_case_builds(repo_root, "omega-wrong-base", true, false, 0u32);
+            blocks? verify_case_builds(repo_root, "omega-lexer", false, false, 0u32);
+            blocks? verify_case_builds(repo_root, "omega-wrong-offset", true, false, 0u32);
+            blocks? verify_case_builds(repo_root, "omega-punctuation", false, false, 0u32);
+
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+        }
+    }
+}
+
+public machine test_fixed_point_materialize_and_deployment_helpers()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    transition repo_root_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_root_buffer.length];
+
+            // Verify `{delta_interpreter}::materialize_interpreter_source` produces valid Delta source for conformance profile.
+            match blocks? |delta_interp_lib|::materialize_interpreter_source(repo_root, |route_plan|::PROFILE_CONFORMANCE, open_test_buffer(65536u64)) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    require_true(false);
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as materialized_buffer } -> {
+                    require_true(materialized_buffer.length > 0u64);
+                    |byte_buffer|::buffer_close(move materialized_buffer);
+                }
+            };
+
+            // Verify `{epsilon_deployment_evaluator}::deployment_input_gamma` updates `(lt 134217728 (input))` and rejects invalid input.
+            let loaded_construction: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::append_repo_relative_file(
+                repo_root,
+                "bootstrap/delta/compiler/support/construction.gamma",
+                open_test_buffer(4096u64)
+            );
+            match move loaded_construction {
+                |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    require_true(false);
+                },
+                |source_files|::ReadFileOutcome::Ok { buffer as construction_src } -> {
+                    let construction_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@construction_src.run);
+                    match construction_src.length > 0u64 && construction_src.length <= construction_slice.length {
+                        false -> require_true(false),
+                        true -> {
+                            let deploy_init: |epsilon_bytes|::ByteBuffer = match |epsilon_bytes|::buffer_open(8192u64) {
+                                |epsilon_bytes|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+                                |epsilon_bytes|::BufferOpenOutcome::Failed -> {
+                                    crash Abort;
+                                }
+                            };
+                            match blocks? |deployment_eval|::deployment_input_gamma(
+                                    repo_root,
+                                    @construction_slice[0..construction_src.length],
+                                    |route_plan|::DEPLOYMENT_INPUT_LIMIT,
+                                    move deploy_init
+                                ) {
+                                |epsilon_bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |epsilon_bytes|::buffer_close(move kept);
+                                    require_true(false);
+                                },
+                                |epsilon_bytes|::BufferGrowOutcome::Ok { buffer as deployed_buffer } -> {
+                                    let deployed_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |epsilon_bytes|::Placement, u8>(@deployed_buffer.run);
+                                    match deployed_buffer.length > 0u64 && deployed_buffer.length <= deployed_slice.length {
+                                        false -> require_true(false),
+                                        true -> {
+                                            let deployed_bytes: @[u8] = @deployed_slice[0..deployed_buffer.length];
+                                            require_true(|byte_buffer|::bytes_find_from(deployed_bytes, "(lt 201326592 (input))", 0u64) in |byte_buffer|::FindOutcome::Found);
+                                            require_true(|byte_buffer|::bytes_find_from(deployed_bytes, "(lt 134217728 (input))", 0u64) in |byte_buffer|::FindOutcome::Missing)
+                                        }
+                                    };
+                                    |epsilon_bytes|::buffer_close(move deployed_buffer);
+                                }
+                            };
+                        }
+                    };
+                    |byte_buffer|::buffer_close(move construction_src);
+                }
+            };
+            let bad_deploy_init: |epsilon_bytes|::ByteBuffer = match |epsilon_bytes|::buffer_open(128u64) {
+                |epsilon_bytes|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+                |epsilon_bytes|::BufferOpenOutcome::Failed -> {
+                    crash Abort;
+                }
+            };
+            match blocks? |deployment_eval|::deployment_input_gamma(repo_root, "halt\n", |route_plan|::DEPLOYMENT_INPUT_LIMIT, move bad_deploy_init) {
+                |epsilon_bytes|::BufferGrowOutcome::Ok { buffer as kept } -> {
+                    |epsilon_bytes|::buffer_close(move kept);
+                    require_true(false);
+                },
+                |epsilon_bytes|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |epsilon_bytes|::buffer_close(move kept);
+                }
+            };
+
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+        }
+    }
+}
+
+machine parse_two_modes_options(
+    gamma_flag: @[u8],
+    gamma_value: @[u8],
+    delta_flag: @[u8],
+    delta_value: @[u8],
+    epsilon_flag: @[u8],
+    epsilon_value: @[u8],
+    extra_one: @[u8],
+    extra_two: @[u8],
+    extra_three: @[u8],
+    extra_four: @[u8]
+) -> |route_plan|::RouteOptions
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let init_pair: ArgPair = ArgPair {
+        packed: open_test_buffer(256u64),
+        spans: open_test_buffer(256u64)
+    };
+    let pair_gamma: ArgPair = push_argument(push_argument(move init_pair, gamma_flag), gamma_value);
+    let pair_delta: ArgPair = push_argument(push_argument(move pair_gamma, delta_flag), delta_value);
+    let pair_epsilon: ArgPair = push_argument(push_argument(move pair_delta, epsilon_flag), epsilon_value);
+    let pair_extra_one: ArgPair = match extra_one.length > 0u64 {
+        true -> push_argument(move pair_epsilon, extra_one),
+        false -> move pair_epsilon
+    };
+    let pair_extra_two: ArgPair = match extra_two.length > 0u64 {
+        true -> push_argument(move pair_extra_one, extra_two),
+        false -> move pair_extra_one
+    };
+    let pair_extra_three: ArgPair = match extra_three.length > 0u64 {
+        true -> push_argument(move pair_extra_two, extra_three),
+        false -> move pair_extra_two
+    };
+    let pair_extra_four: ArgPair = match extra_four.length > 0u64 {
+        true -> push_argument(move pair_extra_three, extra_four),
+        false -> move pair_extra_three
+    };
+    let pair_out: ArgPair = push_argument(move pair_extra_four, "out/w");
+    let ArgPair { packed, spans } = move pair_out;
+    let parsed: |route_plan|::RouteOptions = parse_packed_options(@packed, @spans);
+    |byte_buffer|::buffer_close(move packed);
+    |byte_buffer|::buffer_close(move spans);
+    move parsed
+}
+
+machine mode_label_by_index(
+    mode_index: u64
+) -> u8
+    reaches none {
+    transition mode_index == 0u64 {
+        true -> |route_plan|::MODE_INTERPRET,
+        false -> {
+            transition mode_index == 1u64 {
+                true -> |route_plan|::MODE_ALPHA,
+                false -> |route_plan|::MODE_NATIVE
+            }
+        }
+    }
+}
+
+public machine test_only_native_omega_publication_selects_the_large_image_compiler()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let opts_ctor: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--case",
+        "omega-constructor",
+        "--plan",
+        ""
+    );
+    require_true(opts_ctor.ok);
+
+    let opts_exit: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--source",
+        "foo.epsilon",
+        "--expect-omega-exit",
+        "37"
+    );
+    require_true(opts_exit.ok && opts_exit.profile == |route_plan|::PROFILE_CONSTRUCTION);
+
+    let opts_lexer: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--case",
+        "omega-lexer",
+        "--profile",
+        "construction"
+    );
+    require_true(opts_lexer.ok);
+
+    let opts_conf: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--source",
+        "foo.epsilon",
+        "--profile",
+        "conformance"
+    );
+    require_true(opts_conf.ok);
+
+    check_image_compiler_pair(0u64, @opts_ctor, @opts_exit, @opts_lexer, @opts_conf);
+
+    |route_plan|::close_route_options(move opts_ctor);
+    |route_plan|::close_route_options(move opts_exit);
+    |route_plan|::close_route_options(move opts_lexer);
+    |route_plan|::close_route_options(move opts_conf);
+
+    machine check_image_compiler_pair(
+        combo_index: u64,
+        opts_ctor: @|route_plan|::RouteOptions,
+        opts_exit: @|route_plan|::RouteOptions,
+        opts_lexer: @|route_plan|::RouteOptions,
+        opts_conf: @|route_plan|::RouteOptions
+    )
+        requires combo_index <= 9u64
+        terminates by 9u64 - combo_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition combo_index == 9u64 {
+            true -> {},
+            false -> {
+                let gamma_mode: u8 = mode_label_by_index(combo_index / 3u64);
+                let epsilon_mode: u8 = mode_label_by_index(combo_index % 3u64);
+                let expect_full: bool8 = gamma_mode == |route_plan|::MODE_NATIVE && epsilon_mode == |route_plan|::MODE_NATIVE;
+
+                require_true(|route_plan|::route_uses_full_image_compiler(opts_ctor, gamma_mode, |route_plan|::MODE_NATIVE, epsilon_mode) == expect_full);
+                require_true(|route_plan|::route_uses_full_image_compiler(opts_exit, gamma_mode, |route_plan|::MODE_NATIVE, epsilon_mode) == expect_full);
+                require_true(!|route_plan|::route_uses_full_image_compiler(opts_lexer, gamma_mode, |route_plan|::MODE_NATIVE, epsilon_mode));
+                require_true(!|route_plan|::route_uses_full_image_compiler(opts_conf, gamma_mode, |route_plan|::MODE_NATIVE, epsilon_mode));
+
+                let plan_ctor: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts_ctor,
+                    gamma_mode,
+                    |route_plan|::MODE_NATIVE,
+                    epsilon_mode,
+                    "/tmp/w",
+                    false,
+                    "",
+                    false,
+                    true,
+                    42u32
+                );
+                require_true(plan_ctor.ok);
+                require_true(!plan_contains_step(@plan_ctor, |route_plan|::STEP_DEPLOYMENT_INPUT_LIMIT, ""));
+                require_true(plan_contains_step(@plan_ctor, |route_plan|::STEP_COMPILE_IMAGE, "compile gamma-image-compiler.gamma") == expect_full);
+                require_true(plan_contains_step(@plan_ctor, |route_plan|::STEP_PREPARE_IMAGE, "prepare gamma-image-compiler.elf") == expect_full);
+                |route_plan|::close_route_plan_list(move plan_ctor);
+
+                let plan_exit: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts_exit,
+                    gamma_mode,
+                    |route_plan|::MODE_NATIVE,
+                    epsilon_mode,
+                    "/tmp/w",
+                    false,
+                    "",
+                    false,
+                    true,
+                    37u32
+                );
+                require_true(plan_exit.ok);
+                require_true(plan_contains_step(@plan_exit, |route_plan|::STEP_COMPILE_IMAGE, "compile gamma-image-compiler.gamma") == expect_full);
+                |route_plan|::close_route_plan_list(move plan_exit);
+
+                let plan_lexer: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts_lexer,
+                    gamma_mode,
+                    |route_plan|::MODE_NATIVE,
+                    epsilon_mode,
+                    "/tmp/w",
+                    false,
+                    "",
+                    false,
+                    false,
+                    0u32
+                );
+                require_true(plan_lexer.ok);
+                require_true(!plan_contains_step(@plan_lexer, |route_plan|::STEP_COMPILE_IMAGE, "compile gamma-image-compiler.gamma"));
+                |route_plan|::close_route_plan_list(move plan_lexer);
+
+                let plan_conf: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts_conf,
+                    gamma_mode,
+                    |route_plan|::MODE_NATIVE,
+                    epsilon_mode,
+                    "/tmp/w",
+                    false,
+                    "",
+                    false,
+                    true,
+                    37u32
+                );
+                require_true(plan_conf.ok);
+                require_true(!plan_contains_step(@plan_conf, |route_plan|::STEP_COMPILE_IMAGE, "compile gamma-image-compiler.gamma"));
+                |route_plan|::close_route_plan_list(move plan_conf);
+
+                check_image_compiler_pair(combo_index + 1u64, opts_ctor, opts_exit, opts_lexer, opts_conf)
+            }
+        }
+    }
+}
+
+public machine test_each_plan_executes_the_selected_epsilon_target()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let opts: |route_plan|::RouteOptions = parse_two_modes_options("--gamma", "native", "--delta", "native", "--epsilon", "native", "--plan", "", "", "");
+    require_true(opts.ok);
+    check_mode_triple(0u64, @opts);
+    |route_plan|::close_route_options(move opts);
+
+    machine check_mode_triple(
+        triple_index: u64,
+        opts: @|route_plan|::RouteOptions
+    )
+        requires triple_index <= 27u64
+        terminates by 27u64 - triple_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition triple_index == 27u64 {
+            true -> {},
+            false -> {
+                let gamma_mode: u8 = mode_label_by_index(triple_index / 9u64);
+                let delta_mode: u8 = mode_label_by_index((triple_index / 3u64) % 3u64);
+                let epsilon_mode: u8 = mode_label_by_index(triple_index % 3u64);
+                let plan: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts,
+                    gamma_mode,
+                    delta_mode,
+                    epsilon_mode,
+                    "/tmp/w",
+                    false,
+                    "",
+                    false,
+                    false,
+                    0u32
+                );
+                require_true(plan.ok);
+                require_true(plan_contains_step(@plan, |route_plan|::STEP_COLD_BUILD, "cold-build the ") == (gamma_mode != |route_plan|::MODE_INTERPRET));
+                require_true(plan_contains_step(@plan, |route_plan|::STEP_REBUILD_GAMMA, "rebuild Beta and the Gamma interpreter on Alpha") == (gamma_mode == |route_plan|::MODE_INTERPRET));
+                require_true(plan_contains_step(@plan, |route_plan|::STEP_ASSEMBLE_DIRECT_DELTA, "assemble the direct Delta interpreter") == (delta_mode == |route_plan|::MODE_INTERPRET));
+                match epsilon_mode == |route_plan|::MODE_INTERPRET {
+                    true -> {
+                        require_true(plan_contains_step(@plan, |route_plan|::STEP_RUN_GUEST, "interpret subject.epsilon"));
+                    },
+                    false -> {
+                        require_true(plan_contains_step(@plan, |route_plan|::STEP_LINK_PROGRAM, "attach the runtime"));
+                        let expected_image_name: @[u8] = match epsilon_mode == |route_plan|::MODE_ALPHA {
+                            true -> "subject.tape",
+                            false -> "subject.elf"
+                        };
+                        require_true(plan_contains_step(@plan, |route_plan|::STEP_PREPARE_IMAGE, expected_image_name));
+                    }
+                };
+                |route_plan|::close_route_plan_list(move plan);
+                check_mode_triple(triple_index + 1u64, opts)
+            }
+        }
+    }
+}
+
+public machine test_epsilon_compiler_can_feed_a_delta_interpreter_on_each_gamma_host()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let opts_direct: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "interpret",
+        "--epsilon-interpreter",
+        "delta",
+        "--delta-interpreter",
+        "direct"
+    );
+    require_true(opts_direct.ok);
+
+    let opts_gamma: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "interpret",
+        "--epsilon-interpreter",
+        "delta",
+        "--delta-interpreter",
+        "gamma"
+    );
+    require_true(opts_gamma.ok);
+
+    check_delta_guest_pair(0u64, @opts_direct, @opts_gamma);
+    |route_plan|::close_route_options(move opts_direct);
+    |route_plan|::close_route_options(move opts_gamma);
+
+    machine check_delta_guest_pair(
+        pair_index: u64,
+        opts_direct: @|route_plan|::RouteOptions,
+        opts_gamma: @|route_plan|::RouteOptions
+    )
+        requires pair_index <= 9u64
+        terminates by 9u64 - pair_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition pair_index == 9u64 {
+            true -> {},
+            false -> {
+                let gamma_mode: u8 = mode_label_by_index(pair_index / 3u64);
+                let delta_mode: u8 = mode_label_by_index(pair_index % 3u64);
+
+                let plan_direct: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts_direct,
+                    gamma_mode,
+                    delta_mode,
+                    |route_plan|::MODE_INTERPRET,
+                    "/tmp/w",
+                    false,
+                    "",
+                    false,
+                    false,
+                    0u32
+                );
+                require_true(plan_direct.ok);
+                require_true(plan_contains_step(@plan_direct, |route_plan|::STEP_COMPILE_EPSILON_MODULE, "compile subject.epsilon to Delta"));
+                require_true(plan_contains_step(@plan_direct, |route_plan|::STEP_LINK_PROGRAM, "attach the runtime"));
+                require_true(plan_contains_step(@plan_direct, |route_plan|::STEP_ASSEMBLE_DIRECT_DELTA, "assemble the direct Delta interpreter"));
+                |route_plan|::close_route_plan_list(move plan_direct);
+
+                let plan_gamma: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts_gamma,
+                    gamma_mode,
+                    delta_mode,
+                    |route_plan|::MODE_INTERPRET,
+                    "/tmp/w",
+                    false,
+                    "",
+                    false,
+                    false,
+                    0u32
+                );
+                require_true(plan_gamma.ok);
+                require_true(plan_contains_step(@plan_gamma, |route_plan|::STEP_TRANSLATE_DELTA, "subject.delta to Gamma"));
+                |route_plan|::close_route_plan_list(move plan_gamma);
+
+                let plan_reject: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+                    opts_gamma,
+                    gamma_mode,
+                    delta_mode,
+                    |route_plan|::MODE_INTERPRET,
+                    "/tmp/w",
+                    false,
+                    "",
+                    true,
+                    false,
+                    0u32
+                );
+                require_true(plan_reject.ok);
+                require_true(plan_contains_step(@plan_reject, |route_plan|::STEP_CHECK_REJECTION, "check subject.epsilon for the expected rejection"));
+                |route_plan|::close_route_plan_list(move plan_reject);
+
+                check_delta_guest_pair(pair_index + 1u64, opts_direct, opts_gamma)
+            }
+        }
+    }
+}
+
+public machine test_delta_can_interpret_the_translators_actual_gamma_output()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let opts: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "interpret",
+        "--epsilon",
+        "interpret",
+        "--delta-interpreter",
+        "gamma",
+        "",
+        ""
+    );
+    require_true(opts.ok);
+    let plan: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+        @opts,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_INTERPRET,
+        |route_plan|::MODE_INTERPRET,
+        "/tmp/w",
+        false,
+        "",
+        false,
+        false,
+        0u32
+    );
+    require_true(plan.ok);
+    require_true(plan_contains_step(@plan, |route_plan|::STEP_TRANSLATE_DELTA, "translate evaluator.delta to Gamma"));
+    require_true(plan_contains_step(@plan, |route_plan|::STEP_RUN_GUEST, "interpret subject.epsilon"));
+    require_true(!plan_contains_step(@plan, |route_plan|::STEP_ASSEMBLE_DIRECT_DELTA, ""));
+    |route_plan|::close_route_plan_list(move plan);
+    |route_plan|::close_route_options(move opts);
+}
+
+public machine test_omega_constructor_defaults_to_live_pairs_and_allows_cumulative_override()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ctor_default: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--case",
+        "omega-constructor",
+        "--plan",
+        ""
+    );
+    require_true(ctor_default.ok && ctor_default.live_pairs && ctor_default.profile == |route_plan|::PROFILE_CONSTRUCTION);
+    |route_plan|::close_route_options(move ctor_default);
+
+    let ctor_cum: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--case",
+        "omega-constructor",
+        "--cumulative-pairs",
+        "--plan"
+    );
+    require_true(ctor_cum.ok && !ctor_cum.live_pairs && ctor_cum.profile == |route_plan|::PROFILE_CONSTRUCTION);
+    |route_plan|::close_route_options(move ctor_cum);
+
+    let lexer_default: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--case",
+        "omega-lexer",
+        "--plan",
+        ""
+    );
+    require_true(lexer_default.ok && !lexer_default.live_pairs && lexer_default.profile == |route_plan|::PROFILE_CONFORMANCE);
+    |route_plan|::close_route_options(move lexer_default);
+
+    let lexer_live: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--case",
+        "omega-lexer",
+        "--live-pairs",
+        "--plan"
+    );
+    require_true(lexer_live.ok && lexer_live.live_pairs && lexer_live.profile == |route_plan|::PROFILE_CONFORMANCE);
+    |route_plan|::close_route_options(move lexer_live);
+}
+
+public machine test_custom_omega_plan_and_full_input_validation()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let valid_plan_opts: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "alpha",
+        "--delta",
+        "native",
+        "--epsilon",
+        "interpret",
+        "--source",
+        "foo.epsilon",
+        "--expect-omega-exit",
+        "37"
+    );
+    require_true(valid_plan_opts.ok && valid_plan_opts.has_expect_omega_exit && valid_plan_opts.expect_omega_exit == 37u32);
+    require_true(valid_plan_opts.profile == |route_plan|::PROFILE_CONSTRUCTION && !valid_plan_opts.live_pairs);
+    let custom_plan: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+        @valid_plan_opts,
+        |route_plan|::MODE_ALPHA,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_INTERPRET,
+        "/tmp/w",
+        false,
+        "",
+        false,
+        true,
+        37u32
+    );
+    require_true(custom_plan.ok && plan_contains_step(@custom_plan, |route_plan|::STEP_CHECK_OMEGA_PROGRAM, ""));
+    |route_plan|::close_route_plan_list(move custom_plan);
+    |route_plan|::close_route_options(move valid_plan_opts);
+
+    // --expect-omega-exit without --source is refused (exit 2).
+    let missing_src: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--expect-omega-exit",
+        "42",
+        "--plan",
+        ""
+    );
+    require_true(!missing_src.ok && missing_src.exit_code == 2u32);
+    |route_plan|::close_route_options(move missing_src);
+
+    // Out-of-range --expect-omega-exit values (256, -1) are refused (exit 2).
+    let high_exit: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--source",
+        "foo.epsilon",
+        "--expect-omega-exit",
+        "256"
+    );
+    require_true(!high_exit.ok && high_exit.exit_code == 2u32);
+    |route_plan|::close_route_options(move high_exit);
+
+    let neg_exit: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--source",
+        "foo.epsilon",
+        "--expect-omega-exit",
+        "-1"
+    );
+    require_true(!neg_exit.ok && neg_exit.exit_code == 2u32);
+    |route_plan|::close_route_options(move neg_exit);
+
+    // --full-input requires --gamma native --epsilon native --profile construction.
+    let bad_full_gamma: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "alpha",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--profile",
+        "construction",
+        "--full-input",
+        "--plan"
+    );
+    require_true(!bad_full_gamma.ok && bad_full_gamma.exit_code == 2u32);
+    |route_plan|::close_route_options(move bad_full_gamma);
+
+    let bad_full_eps: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "interpret",
+        "--profile",
+        "construction",
+        "--full-input",
+        "--plan"
+    );
+    require_true(!bad_full_eps.ok && bad_full_eps.exit_code == 2u32);
+    |route_plan|::close_route_options(move bad_full_eps);
+
+    let bad_full_prof: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "native",
+        "--profile",
+        "conformance",
+        "--full-input",
+        "--plan"
+    );
+    require_true(!bad_full_prof.ok && bad_full_prof.exit_code == 2u32);
+    |route_plan|::close_route_options(move bad_full_prof);
+}
+
+public machine test_omega_tape_output_host()
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let eeout_exit5: [u8; 17] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x01u8,
+        0x00u8,
+        5u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0x00u8
+    ];
+    let tape_out: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@eeout_exit5[..], 5u32);
+    require_true(tape_out.ok && tape_out.tape_bytes.length == 12u64);
+    |route_exec|::close_omega_tape_outcome(move tape_out);
+
+    let bad_out: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@eeout_exit5[..], 9u32);
+    require_true(!bad_out.ok);
+    |route_exec|::close_omega_tape_outcome(move bad_out);
+
+    // Custom 0 / 255 boundaries and empty / constructor-refused rejection.
+    let eeout_exit0: [u8; 17] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x01u8,
+        0x00u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0x00u8
+    ];
+    let ok_zero: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@eeout_exit0[..], 0u32);
+    require_true(ok_zero.ok);
+    |route_exec|::close_omega_tape_outcome(move ok_zero);
+
+    let eeout_exit255: [u8; 17] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x01u8,
+        0x00u8,
+        255u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0x00u8
+    ];
+    let ok_max: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@eeout_exit255[..], 255u32);
+    require_true(ok_max.ok);
+    |route_exec|::close_omega_tape_outcome(move ok_max);
+
+    let no_tape: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let bad_empty: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@no_tape[..], 0u32);
+    require_true(!bad_empty.ok);
+    |route_exec|::close_omega_tape_outcome(move bad_empty);
+
+    let constructor_refused: [u8; 5] = [0u8, 2u8, 0u8, 0u8, 0u8];
+    let bad_refused: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@constructor_refused[..], 2u32);
+    require_true(!bad_refused.ok);
+    |route_exec|::close_omega_tape_outcome(move bad_refused);
+}
+
+public machine test_omega_tape_refusals()
+    satisfies BootstrapRouteTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let no_tape: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let bad_empty: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@no_tape[..], 0u32);
+    require_true(!bad_empty.ok);
+    |route_exec|::close_omega_tape_outcome(move bad_empty);
+
+    let constructor_refused: [u8; 5] = [0u8, 2u8, 0u8, 0u8, 0u8];
+    let bad_refused: |route_exec|::OmegaTapeOutcome = |route_exec|::verify_omega_tape_output(@constructor_refused[..], 2u32);
+    require_true(!bad_refused.ok);
+    |route_exec|::close_omega_tape_outcome(move bad_refused);
+}
+
+public machine test_exact_frontend_responses_and_prior_artifact_rules()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_reject: [u8; 6] = [2u8, 18u8, 123u8, 0u8, 0u8, 0u8];
+    let interp_match: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes(
+        @expected_reject[..],
+        true,
+        true,
+        true,
+        @expected_reject[..]
+    );
+    require_true(interp_match.ok && interp_match.rejection_code == 18u8 && interp_match.source_offset == 123u64);
+    |route_exec|::close_observation_check_outcome(move interp_match);
+
+    let native_match: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes("rejected 18 123", true, false, true, @expected_reject[..]);
+    require_true(native_match.ok && native_match.rejection_code == 18u8 && native_match.source_offset == 123u64);
+    |route_exec|::close_observation_check_outcome(move native_match);
+
+    let bad_offset: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes("rejected 18 124", true, false, true, @expected_reject[..]);
+    require_true(!bad_offset.ok);
+    |route_exec|::close_observation_check_outcome(move bad_offset);
+
+    let bad_code: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes("rejected 17 123", true, false, true, @expected_reject[..]);
+    require_true(!bad_code.ok);
+    |route_exec|::close_observation_check_outcome(move bad_code);
+
+    let trailing_newline: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes(
+        "rejected 18 123\n",
+        true,
+        false,
+        true,
+        @expected_reject[..]
+    );
+    require_true(!trailing_newline.ok);
+    |route_exec|::close_observation_check_outcome(move trailing_newline);
+
+    let interp_extra: [u8; 7] = [2u8, 18u8, 123u8, 0u8, 0u8, 0u8, 88u8];
+    let bad_interp_extra: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes(
+        @interp_extra[..],
+        true,
+        true,
+        true,
+        @expected_reject[..]
+    );
+    require_true(!bad_interp_extra.ok);
+    |route_exec|::close_observation_check_outcome(move bad_interp_extra);
+
+    // Unsafe artifact filenames in prior reports must be rejected; terminal artifacts ignored.
+    let bad_name_json: @[u8] = "{\"artifacts\": {\"../escape\": {\"bytes\": 1, \"sha256\": \"aa\", \"producer_sha256\": \"pp\", \"request_sha256\": \"rr\"}}}";
+    let bad_prior: |route_exec|::PriorInvocationsOutcome = |route_exec|::validate_prior_report_json(
+        "/tmp/bad",
+        bad_name_json,
+        open_test_buffer(64u64),
+        open_test_buffer(64u64)
+    );
+    require_true(!bad_prior.ok);
+    |route_exec|::close_prior_invocations_outcome(move bad_prior);
+
+    let terminal_only_json: @[u8] = "{\"artifacts\": {\"guest.eeout\": {\"bytes\": 5, \"sha256\": \"aa\", \"producer_sha256\": \"pp\", \"request_sha256\": \"rr\"}, \"compiler.response\": {\"bytes\": 3, \"sha256\": \"bb\", \"producer_sha256\": \"pp\", \"request_sha256\": \"r2\"}}}";
+    let terminal_prior: |route_exec|::PriorInvocationsOutcome = |route_exec|::validate_prior_report_json(
+        "/tmp/term",
+        terminal_only_json,
+        open_test_buffer(64u64),
+        open_test_buffer(64u64)
+    );
+    require_true(terminal_prior.ok && terminal_prior.records.length == 0u64);
+    |route_exec|::close_prior_invocations_outcome(move terminal_prior);
+}
+
+public machine test_gamma_interpreter_bound_sources_and_report_fields()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let options_interp: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "interpret",
+        "--delta",
+        "interpret",
+        "--epsilon",
+        "interpret",
+        "--epsilon-interpreter",
+        "delta",
+        "--delta-interpreter",
+        "direct"
+    );
+    require_true(options_interp.ok);
+    let plan: |route_plan|::RoutePlanList = |route_plan|::build_route_plan(
+        @options_interp,
+        |route_plan|::MODE_INTERPRET,
+        |route_plan|::MODE_INTERPRET,
+        |route_plan|::MODE_INTERPRET,
+        "/tmp/work",
+        false,
+        "",
+        false,
+        false,
+        0u32
+    );
+    require_true(plan.ok);
+    require_true(plan_contains_step(@plan, |route_plan|::STEP_REBUILD_GAMMA, "rebuild Beta and the Gamma interpreter on Alpha"));
+    require_true(plan_contains_step(@plan, |route_plan|::STEP_ASSEMBLE_DIRECT_DELTA, "assemble the direct Delta interpreter"));
+    let total_steps: u64 = |route_plan|::plan_step_count(@plan);
+    match total_steps > 0u64 {
+        false -> require_true(false),
+        true -> {
+            let last_step: |route_plan|::PlannedStepMeta = |route_plan|::plan_step_at(@plan, total_steps - 1u64);
+            let strings_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@plan.strings.run);
+            require_true(last_step.ok && last_step.kind == |route_plan|::STEP_RUN_GUEST && last_step.terminal);
+            match plan.strings.length <= strings_slice.length && last_step.compiler_start <= last_step.compiler_end && last_step.compiler_end <= plan.strings.length {
+                false -> require_true(false),
+                true ->
+                    require_true(|byte_buffer|::bytes_equal(
+                        @strings_slice[last_step.compiler_start..last_step.compiler_end],
+                        "reference|interpreter.gamma|subject.delta"
+                    ))
+            }
+        }
+    };
+    |route_plan|::close_route_plan_list(move plan);
+    |route_plan|::close_route_options(move options_interp);
+
+    // Report JSON preserves required parity fields.
+    let report_buffer: |byte_buffer|::ByteBuffer = |route_exec|::format_route_report_json(
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_INTERPRET,
+        |route_plan|::PROFILE_CONFORMANCE,
+        90u64,
+        false,
+        false,
+        "",
+        false,
+        0u32,
+        "observed",
+        true,
+        "exit",
+        "aaaa",
+        true,
+        0i32,
+        "",
+        ""
+    );
+    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report_buffer.run);
+    match report_buffer.length <= report_slice.length {
+        false -> require_true(false),
+        true -> {
+            let report_text: @[u8] = @report_slice[0..report_buffer.length];
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"native_pair_storage\":", 0u64) in |byte_buffer|::FindOutcome::Found);
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"delta_interpreter\":", 0u64) in |byte_buffer|::FindOutcome::Found);
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"epsilon_interpreter\":", 0u64) in |byte_buffer|::FindOutcome::Found)
+        }
+    };
+    |byte_buffer|::buffer_close(move report_buffer);
+}
+
+public machine test_matrix_cache_key_lookup_and_replay_receipts()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let prod_hex: @[u8] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let prod_other_hex: @[u8] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let req_hex: @[u8] = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    let req_other_hex: @[u8] = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    let out_hex: @[u8] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+    // Identical producer+request digest matches; different producer or request adds separate entry.
+    let initial: |route_exec|::PriorTablesOutcome = |route_exec|::append_prior_record(
+        open_test_buffer(128u64),
+        open_test_buffer(128u64),
+        prod_hex,
+        req_hex,
+        out_hex,
+        "/tmp/one/result"
+    );
+    let with_other_prod: |route_exec|::PriorTablesOutcome = |route_exec|::append_prior_record(
+        move initial.strings,
+        move initial.records,
+        prod_other_hex,
+        req_hex,
+        out_hex,
+        "/tmp/other-host/result"
+    );
+    let with_other_req: |route_exec|::PriorTablesOutcome = |route_exec|::append_prior_record(
+        move with_other_prod.strings,
+        move with_other_prod.records,
+        prod_hex,
+        req_other_hex,
+        out_hex,
+        "/tmp/other-input/result"
+    );
+    require_true(with_other_req.records.length == 192u64);
+
+    // Interrupted checkpoint (`result: running` with one finished artifact and one incomplete stage)
+    // preserves only the finished artifact when validated as prior invocations.
+    let checkpoint_json: @[u8] = "{\"result\": \"running\", \"stages\": [{\"stage\": \"build\", \"completed\": true}, {\"stage\": \"interrupted\", \"completed\": false}], \"artifacts\": {\"module.out\": {\"bytes\": 6, \"sha256\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"producer_sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"request_sha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}}";
+    let checkpoint_prior: |route_exec|::PriorInvocationsOutcome = |route_exec|::validate_prior_report_json(
+        "/tmp/old-matrix/native-native-native",
+        checkpoint_json,
+        move with_other_req.strings,
+        move with_other_req.records
+    );
+    require_true(checkpoint_prior.ok && checkpoint_prior.records.length == 256u64);
+    |byte_buffer|::buffer_close(move checkpoint_prior.error_message);
+
+    // Conflicting digest for same producer+request key fails closed.
+    let damaged_json: @[u8] = "{\"artifacts\": {\"module.out\": {\"bytes\": 6, \"sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"producer_sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"request_sha256\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}}";
+    let conflict_prior: |route_exec|::PriorInvocationsOutcome = |route_exec|::validate_prior_report_json(
+        "/tmp/damaged",
+        damaged_json,
+        move checkpoint_prior.strings,
+        move checkpoint_prior.records
+    );
+    require_true(!conflict_prior.ok);
+    |route_exec|::close_prior_invocations_outcome(move conflict_prior);
+}
+
+public machine test_budget_propagation_and_timeout_refusal_reports()
+    satisfies BootstrapRouteTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let init_pair: ArgPair = ArgPair {
+        packed: open_test_buffer(256u64),
+        spans: open_test_buffer(256u64)
+    };
+    let with_modes: ArgPair = push_argument(
+        push_argument(push_argument(push_argument(push_argument(push_argument(move init_pair, "--gamma"), "native"), "--delta"), "native"), "--epsilon"),
+        "alpha"
+    );
+    let with_budget: ArgPair = push_argument(push_argument(push_argument(move with_modes, "--seconds"), "12"), "--plan");
+    let ArgPair { packed as valid_packed, spans as valid_spans } = move with_budget;
+    let parsed_budget: |route_plan|::RouteOptions = parse_packed_options(@valid_packed, @valid_spans);
+    require_true(parsed_budget.ok && parsed_budget.seconds == 12u64);
+    |route_plan|::close_route_options(move parsed_budget);
+    |byte_buffer|::buffer_close(move valid_packed);
+    |byte_buffer|::buffer_close(move valid_spans);
+
+    // Invalid seconds values (`0`, `-1`, `invalid`) must fail closed with exit 2.
+    let bad_zero: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "alpha",
+        "--seconds",
+        "0",
+        "--plan",
+        ""
+    );
+    require_true(!bad_zero.ok && bad_zero.exit_code == 2u32);
+    |route_plan|::close_route_options(move bad_zero);
+
+    let bad_neg: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "alpha",
+        "--seconds",
+        "-1",
+        "--plan",
+        ""
+    );
+    require_true(!bad_neg.ok && bad_neg.exit_code == 2u32);
+    |route_plan|::close_route_options(move bad_neg);
+
+    let bad_word: |route_plan|::RouteOptions = parse_two_modes_options(
+        "--gamma",
+        "native",
+        "--delta",
+        "native",
+        "--epsilon",
+        "alpha",
+        "--seconds",
+        "invalid",
+        "--plan",
+        ""
+    );
+    require_true(!bad_word.ok && bad_word.exit_code == 2u32);
+    |route_plan|::close_route_options(move bad_word);
+
+    // Custom refusal (expect_rejection == false) remains a failure even on `rejected 18 123`.
+    let unexpected_refusal: |route_exec|::ObservationCheckOutcome = |route_exec|::verify_observation_bytes("rejected 18 123", false, false, false, "");
+    require_true(!unexpected_refusal.ok);
+    |route_exec|::close_observation_check_outcome(move unexpected_refusal);
+
+    // Timed-out negative check report preserves timeout result and omits compiler.response artifact.
+    let timeout_report: |byte_buffer|::ByteBuffer = |route_exec|::format_route_report_json_full(
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_NATIVE,
+        |route_plan|::MODE_ALPHA,
+        |route_plan|::PROFILE_CONFORMANCE,
+        false,
+        |route_plan|::DELTA_INTERP_DIRECT,
+        |route_plan|::EPS_INTERP_DIRECT,
+        "aaaa",
+        "bbbb",
+        12u64,
+        false,
+        false,
+        "",
+        false,
+        0u32,
+        "timeout",
+        false,
+        "",
+        "",
+        false,
+        0i32,
+        false,
+        0u8,
+        0u64,
+        "",
+        "runner timed out",
+        "",
+        "",
+        ""
+    );
+    let timeout_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@timeout_report.run);
+    match timeout_report.length <= timeout_slice.length {
+        false -> require_true(false),
+        true -> {
+            let report_text: @[u8] = @timeout_slice[0..timeout_report.length];
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"result\": \"timeout\"", 0u64) in |byte_buffer|::FindOutcome::Found);
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"seconds_per_invocation\": 12", 0u64) in |byte_buffer|::FindOutcome::Found);
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"compiler.response\"", 0u64) in |byte_buffer|::FindOutcome::Missing)
+        }
+    };
+    |byte_buffer|::buffer_close(move timeout_report);
+}
+
+public machine test_fixed_point_evaluator_limits_and_ocreq_framing()
+    satisfies BootstrapRouteTests::run
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // 192 MiB deployment input limit parsing: positive single entry vs missing/duplicate failure.
+    let valid_cfg: @[u8] = "; config\n(def di_input_limit () Int 201326592)\n";
+    let missing_cfg: @[u8] = "; empty\n";
+    let dup_cfg: @[u8] = "(def di_input_limit () Int 201326592)\n(def di_input_limit () Int 201326592)\n";
+    match |deployment_eval|::parse_deployment_input_limit_from_bytes(valid_cfg) {
+        |epsilon_bytes|::ParseU64Outcome::Invalid -> require_true(false),
+        |epsilon_bytes|::ParseU64Outcome::Ok { value } -> require_true(value == |route_plan|::DEPLOYMENT_INPUT_LIMIT)
+    };
+    require_true(|deployment_eval|::parse_deployment_input_limit_from_bytes(missing_cfg) in |epsilon_bytes|::ParseU64Outcome::Invalid);
+    require_true(|deployment_eval|::parse_deployment_input_limit_from_bytes(dup_cfg) in |epsilon_bytes|::ParseU64Outcome::Invalid);
+
+    // `frame_ocreq_request` emits deterministic OCREQ\x01\x00\x00 packets.
+    let first_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{42}", "main.omg");
+    let second_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{42}", "main.omg");
+    let changed_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{43}", "main.omg");
+    let s_first: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@first_buffer.run);
+    let s_second: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@second_buffer.run);
+    let s_changed: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@changed_buffer.run);
+    match first_buffer.length > 16u64 && first_buffer.length <= s_first.length && second_buffer.length <= s_second.length && changed_buffer.length <= s_changed.length {
+        false -> require_true(false),
+        true -> {
+            let first_bytes: @[u8] = @s_first[0..first_buffer.length];
+            let second_bytes: @[u8] = @s_second[0..second_buffer.length];
+            let changed_bytes: @[u8] = @s_changed[0..changed_buffer.length];
+            let magic: [u8; 8] = [79u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8];
+            require_true(|byte_buffer|::bytes_starts_with(first_bytes, @magic[..]));
+            require_true(|byte_buffer|::bytes_equal(first_bytes, second_bytes));
+            require_true(!|byte_buffer|::bytes_equal(first_bytes, changed_bytes))
+        }
+    };
+    |byte_buffer|::buffer_close(move changed_buffer);
+    |byte_buffer|::buffer_close(move second_buffer);
+    |byte_buffer|::buffer_close(move first_buffer);
+
+    // Epsilon entry receipt check rejects wrong length or altered bytes.
+    require_true(!|compiled_requests|::verify_epsilon_entry_receipt("short"));
+    require_true(!|compiled_requests|::verify_epsilon_entry_receipt("00000000000000000000000000000000"));
+}
+
+machine frame_ocreq_or_trap(
+    source_bytes: @[u8],
+    path_bytes: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |compiled_requests|::frame_ocreq_request(source_bytes, path_bytes, open_test_buffer(512u64)) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        }
+    }
+}
+
+machine join_test_path_or_trap(
+    base: @[u8],
+    suffix: @[u8]
+) -> |byte_buffer|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |source_files|::join_path(base, suffix, open_test_buffer(base.length +| suffix.length +| 16u64)) {
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |byte_buffer|::buffer_close(move kept);
+            crash Trap;
+        }
+    }
+}
+
+public machine test_matrix_reuses_only_identical_producer_invocations_on_host()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    match repo_root_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_root_buffer.length];
+            let temp_root_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(repo_root, "build/route_host_cache_test");
+            let temp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@temp_root_buffer.run);
+            match temp_root_buffer.length <= temp_slice.length {
+                false -> require_true(false),
+                true -> {
+                    let temp_root: @[u8] = @temp_slice[0..temp_root_buffer.length];
+                    _ = blocks? |compiled_process|::remove_directory_tree_if_exists(temp_root);
+                    let one_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(temp_root, "one");
+                    let one_dir_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@one_dir_buffer.run);
+                    let result_path_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(temp_root, "one/result");
+                    let result_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@result_path_buffer.run);
+                    match one_dir_buffer.length <= one_dir_slice.length && result_path_buffer.length <= result_path_slice.length {
+                        false -> require_true(false),
+                        true -> {
+                            let one_dir: @[u8] = @one_dir_slice[0..one_dir_buffer.length];
+                            let result_path: @[u8] = @result_path_slice[0..result_path_buffer.length];
+                            require_true(blocks? |source_files|::host_ensure_dir_all(one_dir));
+                            require_true(blocks? |compiled_process|::replace_file_atomic(result_path, "output"));
+
+                            let out_buffer: |byte_buffer|::ByteBuffer = append_slice_or_abort(open_test_buffer(64u64), "output");
+                            let out_sha: |byte_buffer|::ByteBuffer = |route_exec|::compute_sha256_hex_buffer("output");
+                            let prod_sha: |byte_buffer|::ByteBuffer = |route_exec|::compute_sha256_hex_buffer("host_compiler");
+                            let prod_other_sha: |byte_buffer|::ByteBuffer = |route_exec|::compute_sha256_hex_buffer("other_host");
+                            let req_sha: |byte_buffer|::ByteBuffer = |route_exec|::compute_sha256_hex_buffer("req_input");
+
+                            let prior_tables: |route_exec|::PriorTablesOutcome = |route_exec|::maybe_append_prior_record(
+                                true,
+                                open_test_buffer(128u64),
+                                open_test_buffer(128u64),
+                                one_dir,
+                                "result",
+                                @out_buffer,
+                                @prod_sha,
+                                @req_sha
+                            );
+                            |byte_buffer|::buffer_close(move out_buffer);
+                            |byte_buffer|::buffer_close(move out_sha);
+
+                            // Identical producer + request SHAs hit cached output on disk.
+                            let hit: |route_exec|::CacheLoadEntryOutcome = blocks? |route_exec|::try_load_cached_output(
+                                @prior_tables.strings,
+                                @prior_tables.records,
+                                true,
+                                true,
+                                @prod_sha,
+                                @req_sha
+                            );
+                            require_true(hit.found && !hit.corrupt);
+                            let hit_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@hit.buffer.run);
+                            match hit.buffer.length <= hit_slice.length {
+                                false -> require_true(false),
+                                true -> require_true(|byte_buffer|::bytes_equal(@hit_slice[0..hit.buffer.length], "output"))
+                            };
+                            |byte_buffer|::buffer_close(move hit.buffer);
+                            |byte_buffer|::buffer_close(move hit.reused_from_path);
+
+                            // Different producer SHA misses cache cleanly.
+                            let miss: |route_exec|::CacheLoadEntryOutcome = blocks? |route_exec|::try_load_cached_output(
+                                @prior_tables.strings,
+                                @prior_tables.records,
+                                true,
+                                true,
+                                @prod_other_sha,
+                                @req_sha
+                            );
+                            require_true(!miss.found && !miss.corrupt);
+                            |byte_buffer|::buffer_close(move miss.buffer);
+                            |byte_buffer|::buffer_close(move miss.reused_from_path);
+
+                            // Modifying the cached file triggers fail-closed corruption detection.
+                            require_true(blocks? |compiled_process|::replace_file_atomic(result_path, "damaged"));
+                            let corrupted: |route_exec|::CacheLoadEntryOutcome = blocks? |route_exec|::try_load_cached_output(
+                                @prior_tables.strings,
+                                @prior_tables.records,
+                                true,
+                                true,
+                                @prod_sha,
+                                @req_sha
+                            );
+                            require_true(!corrupted.found && corrupted.corrupt);
+                            |byte_buffer|::buffer_close(move corrupted.buffer);
+                            |byte_buffer|::buffer_close(move corrupted.reused_from_path);
+
+                            |byte_buffer|::buffer_close(move prior_tables.strings);
+                            |byte_buffer|::buffer_close(move prior_tables.records);
+                            |byte_buffer|::buffer_close(move prod_sha);
+                            |byte_buffer|::buffer_close(move prod_other_sha);
+                            |byte_buffer|::buffer_close(move req_sha);
+                        }
+                    };
+                    |byte_buffer|::buffer_close(move one_dir_buffer);
+                    |byte_buffer|::buffer_close(move result_path_buffer);
+                    _ = blocks? |compiled_process|::remove_directory_tree_if_exists(temp_root);
+                }
+            };
+            |byte_buffer|::buffer_close(move temp_root_buffer);
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+        }
+    };
+}
+
+public machine test_default_xtask_binary_prefers_executable_release_over_debug()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    match repo_root_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_root_buffer.length];
+            let target_kind: u8 = blocks? |compiled_requests|::detect_native_target();
+            let is_windows: bool8 = |byte_buffer|::bytes_equal(|compiled_requests|::native_extension(target_kind), ".exe");
+            let bin_name: @[u8] = match is_windows {
+                true -> "xtask.exe",
+                false -> "xtask"
+            };
+            let fake_root_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(repo_root, "build/route_host_xtask_test");
+            let fake_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@fake_root_buffer.run);
+            match fake_root_buffer.length <= fake_slice.length {
+                false -> require_true(false),
+                true -> {
+                    let fake_root: @[u8] = @fake_slice[0..fake_root_buffer.length];
+                    _ = blocks? |compiled_process|::remove_directory_tree_if_exists(fake_root);
+                    let debug_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(fake_root, "target/debug");
+                    let release_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(fake_root, "target/release");
+                    let debug_dir_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@debug_dir_buffer.run);
+                    let release_dir_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@release_dir_buffer.run);
+                    match debug_dir_buffer.length <= debug_dir_slice.length && release_dir_buffer.length <= release_dir_slice.length {
+                        false -> require_true(false),
+                        true -> {
+                            let debug_dir: @[u8] = @debug_dir_slice[0..debug_dir_buffer.length];
+                            let release_dir: @[u8] = @release_dir_slice[0..release_dir_buffer.length];
+                            require_true(blocks? |source_files|::host_ensure_dir_all(debug_dir));
+                            let debug_bin_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(debug_dir, bin_name);
+                            let debug_bin_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@debug_bin_buffer.run);
+                            match debug_bin_buffer.length <= debug_bin_slice.length {
+                                false -> require_true(false),
+                                true -> require_true(blocks? |compiled_process|::replace_file_atomic(@debug_bin_slice[0..debug_bin_buffer.length], "debug"))
+                            };
+                            |byte_buffer|::buffer_close(move debug_bin_buffer);
+
+                            // If OMEGA_XTASK_BIN is unset, debug is chosen when release is absent,
+                            // and release is preferred once release exists.
+                            let env_probe: |compiled_process|::DynamicEnvironmentOutcome = |compiled_process|::read_environment_dynamic(
+                                "OMEGA_XTASK_BIN",
+                                open_test_buffer(128u64)
+                            );
+                            let env_has_override: bool8 = match move env_probe {
+                                |compiled_process|::DynamicEnvironmentOutcome::Ok { buffer as env_buffer } -> {
+                                    let non_empty: bool8 = env_buffer.length > 0u64;
+                                    |byte_buffer|::buffer_close(move env_buffer);
+                                    non_empty
+                                },
+                                |compiled_process|::DynamicEnvironmentOutcome::Missing { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    false
+                                },
+                                |compiled_process|::DynamicEnvironmentOutcome::Error { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    false
+                                }
+                            };
+                            match env_has_override {
+                                true -> {},
+                                false -> {
+                                    match blocks? |compiled_process|::find_xtask_binary(fake_root, is_windows, open_test_buffer(256u64)) {
+                                        |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                            |byte_buffer|::buffer_close(move kept);
+                                            require_true(false);
+                                        },
+                                        |source_files|::ReadFileOutcome::Ok { buffer as found_debug } -> {
+                                            let found_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@found_debug.run);
+                                            match found_debug.length <= found_slice.length {
+                                                false -> require_true(false),
+                                                true -> require_true(|byte_buffer|::bytes_ends_with(@found_slice[0..found_debug.length], bin_name))
+                                            };
+                                            |byte_buffer|::buffer_close(move found_debug);
+                                        }
+                                    };
+                                    require_true(blocks? |source_files|::host_ensure_dir_all(release_dir));
+                                    let release_bin_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(release_dir, bin_name);
+                                    let release_bin_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@release_bin_buffer.run);
+                                    match release_bin_buffer.length <= release_bin_slice.length {
+                                        false -> require_true(false),
+                                        true ->
+                                            require_true(blocks? |compiled_process|::replace_file_atomic(
+                                                @release_bin_slice[0..release_bin_buffer.length],
+                                                "release"
+                                            ))
+                                    };
+                                    |byte_buffer|::buffer_close(move release_bin_buffer);
+
+                                    match blocks? |compiled_process|::find_xtask_binary(fake_root, is_windows, open_test_buffer(256u64)) {
+                                        |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                            |byte_buffer|::buffer_close(move kept);
+                                            require_true(false);
+                                        },
+                                        |source_files|::ReadFileOutcome::Ok { buffer as found_release } -> {
+                                            let found_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@found_release.run);
+                                            match found_release.length <= found_slice.length {
+                                                false -> require_true(false),
+                                                true -> {
+                                                    let found_text: @[u8] = @found_slice[0..found_release.length];
+                                                    require_true(|byte_buffer|::bytes_find_from(found_text, "release", 0u64) in |byte_buffer|::FindOutcome::Found)
+                                                }
+                                            };
+                                            |byte_buffer|::buffer_close(move found_release);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    |byte_buffer|::buffer_close(move debug_dir_buffer);
+                    |byte_buffer|::buffer_close(move release_dir_buffer);
+                    _ = blocks? |compiled_process|::remove_directory_tree_if_exists(fake_root);
+                }
+            };
+            |byte_buffer|::buffer_close(move fake_root_buffer);
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+        }
+    };
+}
+
+public machine test_fixed_point_and_timeout_tape_on_host()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
+    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    match repo_root_buffer.length <= repo_slice.length {
+        false -> {
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+            crash Trap;
+        },
+        true -> {
+            let repo_root: @[u8] = @repo_slice[0..repo_root_buffer.length];
+            match blocks? |deployment_eval|::deployment_input_limit(repo_root) {
+                |epsilon_bytes|::ParseU64Outcome::Invalid -> require_true(false),
+                |epsilon_bytes|::ParseU64Outcome::Ok { value } -> require_true(value == 67108864u64)
+            };
+
+            let work_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(repo_root, "build/route_host_timeout_test");
+            let work_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@work_dir_buffer.run);
+            match work_dir_buffer.length <= work_slice.length {
+                false -> require_true(false),
+                true -> {
+                    let work_dir: @[u8] = @work_slice[0..work_dir_buffer.length];
+                    _ = blocks? |compiled_process|::remove_directory_tree_if_exists(work_dir);
+                    require_true(blocks? |source_files|::host_ensure_dir_all(work_dir));
+
+                    let eeout_exit5: [u8; 17] = [
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0x01u8,
+                        0x00u8,
+                        5u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0x00u8,
+                        0x00u8
+                    ];
+                    let tape_ok: |route_exec|::OmegaTapeOutcome = blocks? |route_exec|::verify_omega_tape_output_with_timeout(
+                        repo_root,
+                        work_dir,
+                        @eeout_exit5[..],
+                        5u32,
+                        30u64
+                    );
+                    require_true(tape_ok.ok && tape_ok.tape_bytes.length == 12u64);
+                    |route_exec|::close_omega_tape_outcome(move tape_ok);
+
+                    let tape_bad: |route_exec|::OmegaTapeOutcome = blocks? |route_exec|::verify_omega_tape_output_with_timeout(
+                        repo_root,
+                        work_dir,
+                        @eeout_exit5[..],
+                        9u32,
+                        30u64
+                    );
+                    require_true(!tape_bad.ok);
+                    |route_exec|::close_omega_tape_outcome(move tape_bad);
+
+                    // verify_file_identity requires exact size and SHA-256 hex digest.
+                    let pin_path_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(work_dir, "pinned.bin");
+                    let pin_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pin_path_buffer.run);
+                    match pin_path_buffer.length <= pin_slice.length {
+                        false -> require_true(false),
+                        true -> {
+                            let pin_path: @[u8] = @pin_slice[0..pin_path_buffer.length];
+                            require_true(blocks? |compiled_process|::replace_file_atomic(pin_path, "request"));
+                            let expected_sha: |byte_buffer|::ByteBuffer = |route_exec|::compute_sha256_hex_buffer("request");
+                            let expected_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_sha.run);
+                            match expected_sha.length <= expected_slice.length {
+                                false -> require_true(false),
+                                true -> {
+                                    let id_ok: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::verify_file_identity(
+                                        pin_path,
+                                        7u64,
+                                        @expected_slice[0..expected_sha.length],
+                                        open_test_buffer(64u64)
+                                    );
+                                    match move id_ok {
+                                        |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                            |byte_buffer|::buffer_close(move kept);
+                                            require_true(false);
+                                        },
+                                        |source_files|::ReadFileOutcome::Ok { buffer as kept } -> |byte_buffer|::buffer_close(move kept)
+                                    };
+                                    let id_bad: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::verify_file_identity(
+                                        pin_path,
+                                        7u64,
+                                        "0000000000000000000000000000000000000000000000000000000000000000",
+                                        open_test_buffer(64u64)
+                                    );
+                                    match move id_bad {
+                                        |source_files|::ReadFileOutcome::Ok { buffer as kept } -> {
+                                            |byte_buffer|::buffer_close(move kept);
+                                            require_true(false);
+                                        },
+                                        |source_files|::ReadFileOutcome::Failed { buffer as kept } -> |byte_buffer|::buffer_close(move kept)
+                                    }
+                                }
+                            };
+                            |byte_buffer|::buffer_close(move expected_sha);
+                        }
+                    };
+                    |byte_buffer|::buffer_close(move pin_path_buffer);
+                    _ = blocks? |compiled_process|::remove_directory_tree_if_exists(work_dir);
+                }
+            };
+            |byte_buffer|::buffer_close(move work_dir_buffer);
+            |byte_buffer|::buffer_close(move repo_root_buffer);
+        }
+    };
+}
+
+public machine run_host_tests()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    test_omega_tape_output_host();
+    blocks? test_transform_publisher_and_image_compiler_sources();
+    blocks? test_save_report_atomic_on_host();
+    blocks? test_build_program_case_all_builtin_cases();
+    blocks? test_fixed_point_materialize_and_deployment_helpers();
+    blocks? test_matrix_reuses_only_identical_producer_invocations_on_host();
+    blocks? test_default_xtask_binary_prefers_executable_release_over_debug();
+    blocks? test_fixed_point_and_timeout_tape_on_host();
+}

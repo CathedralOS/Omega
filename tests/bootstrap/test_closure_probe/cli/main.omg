@@ -1,0 +1,41 @@
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {test_closure_probe}/tests.omg as suite;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_exit|::ProcessExit
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |suite|::try_find_repo_root_for_cli() {
+        false -> {
+            |stderr_console|::ErrorConsole::write("failed to locate repository root\n");
+            |process_exit|::ProcessExit::exit_process(1i32);
+        },
+        true -> {
+            |console|::Console::write("[1/7] test_source_text_packet_preserves_files_and_dependency\n");
+            blocks? |suite|::test_source_text_packet_preserves_files_and_dependency();
+            |console|::Console::write("[2/7] test_standalone_request_packet_uses_the_sealed_request_and_product_codec\n");
+            blocks? |suite|::test_standalone_request_packet_uses_the_sealed_request_and_product_codec();
+            |console|::Console::write("[3/7] test_backend_packet_includes_implicit_core_and_transitive_sources\n");
+            blocks? |suite|::test_backend_packet_includes_implicit_core_and_transitive_sources();
+            |console|::Console::write("[4/7] test_source_to_psi_packet_supplies_the_implicit_core_import\n");
+            blocks? |suite|::test_source_to_psi_packet_supplies_the_implicit_core_import();
+            |console|::Console::write("[5/7] test_only_a_nonempty_tape_reaches_alpha\n");
+            |suite|::test_only_a_nonempty_tape_reaches_alpha();
+            |console|::Console::write("[6/7] test_histogram_counts_zero_and_repeated_offsets_in_memory\n");
+            |suite|::test_histogram_counts_zero_and_repeated_offsets_in_memory();
+            |console|::Console::write("[7/7] test_histogram_counts_zero_and_repeated_offsets_only_on_refusal\n");
+            blocks? |suite|::test_histogram_counts_zero_and_repeated_offsets_only_on_refusal();
+            |console|::Console::write("test_closure_probe: 7 host tests passed\n");
+            |process_exit|::ProcessExit::exit_process(0i32);
+        }
+    }
+}

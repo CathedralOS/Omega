@@ -1,13 +1,20 @@
 use cases.omg as case_lib;
+use process.omg as process_lib;
 use requests.omg as request_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait CompiledBootstrapTests {
     machine run()
+        blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort;
 }
@@ -153,4 +160,237 @@ public machine test_compile_program_outcome_constant()
     crashes? Trap
     crashes? Abort {
     require_true(|case_lib|::REALIZE_STAMP == 0u8 && |case_lib|::REALIZE_NATIVE == 1u8);
+}
+
+machine open_compiled_test_buffer(
+    capacity: u64
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |buffer_lib|::buffer_open(capacity) {
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine test_target_metadata_helpers()
+    satisfies CompiledBootstrapTests::run
+    reaches none
+    crashes? Trap {
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_target_name(|request_lib|::TARGET_WINDOWS_X64), "windows"));
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_target_name(|request_lib|::TARGET_LINUX_X64), "linux"));
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_target_name(|request_lib|::TARGET_MACOS_ARM64), "macos"));
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_target_name(|request_lib|::TARGET_MACOS_X64), "macos-x64"));
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_extension(|request_lib|::TARGET_WINDOWS_X64), ".exe"));
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_extension(|request_lib|::TARGET_LINUX_X64), ".elf"));
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_extension(|request_lib|::TARGET_MACOS_ARM64), ".macho"));
+    require_true(|buffer_lib|::bytes_equal(|request_lib|::native_extension(|request_lib|::TARGET_MACOS_X64), ".macho"));
+    require_true(|request_lib|::alpha_seed_executable(|request_lib|::TARGET_WINDOWS_X64));
+    require_true(|request_lib|::alpha_seed_executable(|request_lib|::TARGET_LINUX_X64));
+    require_true(|request_lib|::alpha_seed_executable(|request_lib|::TARGET_MACOS_ARM64));
+    require_true(!|request_lib|::alpha_seed_executable(|request_lib|::TARGET_MACOS_X64));
+}
+
+public machine test_omega_evaluator_path_prefers_p2_over_epsilon()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let root_ok: bool8 = blocks? check_evaluator_selection_under(".");
+    require_true(root_ok)
+
+    machine check_evaluator_selection_under(
+        repo_root: @[u8]
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let temp_dir_grow: |buffer_lib|::BufferGrowOutcome = |source_lib|::join_path(
+            repo_root,
+            "build/compiled_unit_tmp_eval",
+            open_compiled_test_buffer(repo_root.length +| 64u64)
+        );
+        transition move temp_dir_grow {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as temp_dir_buffer } -> {
+                let temp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@temp_dir_buffer.run);
+                let ok: bool8 = match temp_dir_buffer.length <= temp_slice.length {
+                    false -> false,
+                    true -> {
+                        let work_directory: @[u8] = @temp_slice[0..temp_dir_buffer.length];
+                        _ = blocks? |process_lib|::remove_directory_tree_if_exists(work_directory);
+                        let dir_ok: bool8 = blocks? |source_lib|::host_ensure_dir_all(work_directory);
+                        let first_ok: bool8 = match dir_ok {
+                            false -> false,
+                            true ->
+                                match blocks? |case_lib|::omega_evaluator_path(work_directory, open_compiled_test_buffer(256u64)) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as selected_first } -> {
+                                        let selected_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@selected_first.run);
+                                        let matched: bool8 = selected_first.length <= selected_slice.length && |buffer_lib|::bytes_ends_with(
+                                            @selected_slice[0..selected_first.length],
+                                            "epsilon"
+                                        );
+                                        |buffer_lib|::buffer_close(move selected_first);
+                                        matched
+                                    }
+                                }
+                        };
+                        let p2_written: bool8 = match first_ok {
+                            false -> false,
+                            true -> {
+                                let p2_path_grow: |buffer_lib|::BufferGrowOutcome = |source_lib|::join_path(
+                                    work_directory,
+                                    "epsilon-p2",
+                                    open_compiled_test_buffer(256u64)
+                                );
+                                match move p2_path_grow {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as p2_path_buffer } -> {
+                                        let p2_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@p2_path_buffer.run);
+                                        let wrote: bool8 = p2_path_buffer.length <= p2_slice.length && blocks? |process_lib|::replace_file_atomic(
+                                            @p2_slice[0..p2_path_buffer.length],
+                                            "stub"
+                                        );
+                                        |buffer_lib|::buffer_close(move p2_path_buffer);
+                                        wrote
+                                    }
+                                }
+                            }
+                        };
+                        let second_ok: bool8 = match p2_written {
+                            false -> false,
+                            true ->
+                                match blocks? |case_lib|::omega_evaluator_path(work_directory, open_compiled_test_buffer(256u64)) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as selected_second } -> {
+                                        let selected_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@selected_second.run);
+                                        let matched: bool8 = selected_second.length <= selected_slice.length && |buffer_lib|::bytes_ends_with(
+                                            @selected_slice[0..selected_second.length],
+                                            "epsilon-p2"
+                                        );
+                                        |buffer_lib|::buffer_close(move selected_second);
+                                        matched
+                                    }
+                                }
+                        };
+                        _ = blocks? |process_lib|::remove_directory_tree_if_exists(work_directory);
+                        second_ok
+                    }
+                };
+                |buffer_lib|::buffer_close(move temp_dir_buffer);
+                ok
+            }
+        }
+    }
+}
+
+public machine test_gamma_backend_source_lookup()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let root_outcome: |source_lib|::RootOutcome = blocks? |source_lib|::find_repo_root(open_compiled_test_buffer(512u64));
+    let repo_root_buffer: |buffer_lib|::ByteBuffer = match move root_outcome {
+        |source_lib|::RootOutcome::Ok { buffer } -> move buffer,
+        |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            require_true(false);
+            open_compiled_test_buffer(64u64)
+        }
+    };
+    let root_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repo_root_buffer.run);
+    let backend_ok: bool8 = match repo_root_buffer.length <= root_slice.length {
+        false -> false,
+        true -> {
+            let loaded: |source_lib|::ReadFileOutcome = blocks? |request_lib|::gamma_backend_source(
+                @root_slice[0..repo_root_buffer.length],
+                "linux",
+                open_compiled_test_buffer(16384u64)
+            );
+            match move loaded {
+                |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    false
+                },
+                |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
+                    let nonempty: bool8 = source_buffer.length > 0u64;
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    nonempty
+                }
+            }
+        }
+    };
+    |buffer_lib|::buffer_close(move repo_root_buffer);
+    require_true(backend_ok)
+}
+
+public machine test_check_native_header_matches_targets()
+    satisfies CompiledBootstrapTests::run
+    reaches none
+    crashes? Trap {
+    mutable pe_bytes: [u8; 96];
+    pe_bytes[0] = 77u8;
+    pe_bytes[1] = 90u8;
+    pe_bytes[64] = 80u8;
+    pe_bytes[65] = 69u8;
+    pe_bytes[68] = 100u8;
+    pe_bytes[69] = 134u8;
+    pe_bytes[88] = 11u8;
+    pe_bytes[89] = 2u8;
+
+    mutable elf_bytes: [u8; 64];
+    elf_bytes[0] = 127u8;
+    elf_bytes[1] = 69u8;
+    elf_bytes[2] = 76u8;
+    elf_bytes[3] = 70u8;
+    elf_bytes[4] = 2u8;
+    elf_bytes[5] = 1u8;
+    elf_bytes[6] = 1u8;
+
+    mutable macho_bytes: [u8; 256];
+    macho_bytes[0] = 207u8;
+    macho_bytes[1] = 250u8;
+    macho_bytes[2] = 237u8;
+    macho_bytes[3] = 254u8;
+    macho_bytes[4] = 12u8;
+    macho_bytes[7] = 1u8;
+
+    require_true(|request_lib|::check_native_header(|request_lib|::TARGET_WINDOWS_X64, @pe_bytes[..]));
+    require_true(!|request_lib|::check_native_header(|request_lib|::TARGET_WINDOWS_X64, @elf_bytes[..]));
+    require_true(|request_lib|::check_native_header(|request_lib|::TARGET_LINUX_X64, @elf_bytes[..]));
+    require_true(!|request_lib|::check_native_header(|request_lib|::TARGET_LINUX_X64, @pe_bytes[..]));
+    require_true(|request_lib|::check_native_header(|request_lib|::TARGET_MACOS_ARM64, @macho_bytes[..]));
+    require_true(!|request_lib|::check_native_header(|request_lib|::TARGET_MACOS_X64, @macho_bytes[..]));
+    macho_bytes[4] = 7u8;
+    require_true(|request_lib|::check_native_header(|request_lib|::TARGET_MACOS_X64, @macho_bytes[..]));
+}
+
+public machine run_host_tests()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    blocks? test_omega_evaluator_path_prefers_p2_over_epsilon();
+    blocks? test_gamma_backend_source_lookup();
 }
