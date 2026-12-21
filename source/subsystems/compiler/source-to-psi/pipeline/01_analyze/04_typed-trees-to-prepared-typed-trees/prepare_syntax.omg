@@ -5525,13 +5525,32 @@ machine prepare_proof_subjects(
     value: |rel|::PageHandle,
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> bool {
+) -> bool
+    terminates by value.arena_index {
     let index: u64 = value.arena_index as u64;
     let first: u64 = resolved.first_fixed_core as u64;
     transition {
         value.generation != tables.text.sources[0].generation || first == 0 -> false,
         index == 0 || index > typed.call_targets.length || index > resolved.expr_syms.length || index > typed.expr_types.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
             false,
+        // Stage 03 assigns Strict to each logical negation. Only the inner
+        // proof call owns a target and the subjects to prepare.
+        tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Unary -> {
+            let sort: u32 = typed.expr_types[index - 1];
+            transition tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Unary { expression } -> {
+                    let child: |rel|::PageHandle = expression.operand;
+                    transition expression.operator in |exprs|::UnaryOperator::LogicalNot && child.generation == value.generation && child.arena_index > 0
+                            && child.arena_index < value.arena_index && typed.call_targets[index - 1] == 0 && resolved.expr_syms[index - 1] == 0
+                            && |tside|::type_kind(@typed.pool, sort) == |tside|::TY_KIND_MATHEMATICAL_SORT && (|tside|::type_data_a(@typed.pool, sort) as u64) == first + (|builtin|::CORE_STRICT as u64)
+                            && |tside|::type_data_b(@typed.pool, sort) == 0 && |tside|::type_data_c(@typed.pool, sort) == 0 {
+                        true -> prepare_proof_subjects(tables, resolved, typed, child, stack, prepared),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        },
         typed.call_targets[index - 1] != resolved.expr_syms[index - 1] -> false,
         _ -> {
             let target: u64 = typed.call_targets[index - 1] as u64;

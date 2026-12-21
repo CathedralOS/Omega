@@ -955,10 +955,18 @@ public machine check_identity_term(
                                 }
                             },
                             |exprs|::ExpressionNode::Call { value } -> {
-                                let callee: u32 = resolved.expr_syms[slot];
+                                // A unique free machine can be bound on its name. Overload groups
+                                // stay on the call and require ordinary overload selection.
+                                let head: u64 = slot_of(value.callee.arena_index);
+                                let callee: u32 = match {
+                                    resolved.expr_syms[slot] != 0 -> resolved.expr_syms[slot],
+                                    value.callee.generation == item.handle.generation && head < tables.expressions.count && head < tables.expressions.nodes.length && head < resolved.expr_syms.length && tables.expressions.nodes[head] in |exprs|::ExpressionNode::Name ->
+                                        resolved.expr_syms[head],
+                                    _ -> 0
+                                };
                                 let callee_slot: u64 = slot_of(callee);
                                 transition {
-                                    value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) || callee == 0u32 || callee > resolved.symbol_count || callee_slot >= resolved.symbol_kind.length || callee_slot >= typed.sym_types.length || resolved.symbol_kind[callee_slot] != |symbols|::KIND_MACHINE ->
+                                    value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) || callee == 0u32 || callee > resolved.symbol_count || callee_slot >= resolved.symbol_kind.length || callee_slot >= typed.sym_types.length || resolved.symbol_kind[callee_slot] != |symbols|::KIND_MACHINE || |symbols|::overloaded(resolved, callee) ->
                                         false,
                                     _ -> {
                                         let sig: u32 = typed.sym_types[callee_slot];
