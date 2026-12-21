@@ -324,6 +324,24 @@ public machine test_program_view_widened_u32_and_rehash_grow(
     ));
     require_true(!overfull_view.ok && sentinel_dst_buckets[0u64] == 777u32 && sentinel_dst_buckets[1u64] == 888u32);
 
+    // Negative twin E: stale bucket entry with decl_id > view.decl_count must never match.
+    mutable stale_hashes: [u64; 8] = [0u64, 111u64, 222u64, 333u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stale_buckets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    stale_buckets[111u64 & 3u64] = 1u32;
+    stale_buckets[222u64 & 3u64] = 2u32;
+    mutable stale_view: |slab|::ProgramView = |slab|::ProgramView {
+        mode: |slab|::SLAB_MODE_STACK,
+        decl_count: 1u32,
+        decl_cap: 8u32,
+        bucket_cap: 4u32,
+        growth_count: 0u32,
+        extent_id: 0u32,
+        err_code: |slab|::SLAB_ERR_NONE,
+        ok: true
+    };
+    require_true(|slab|::prog_view_lookup_hash(@stale_view, @stale_hashes[..], @stale_buckets[..], 111u64) == 1u32);
+    require_true(|slab|::prog_view_lookup_hash(@stale_view, @stale_hashes[..], @stale_buckets[..], 222u64) == 0u32);
+
     machine clear_buckets(
         buckets: @mutable [u32],
         index: u64

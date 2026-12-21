@@ -624,7 +624,7 @@ public machine shared_page_prefix_end(
             match base == left_start && left_count < right_count {
                 true -> {
                     let rp: RetainedPageMeta = right_pages[left_count];
-                    match rp.start == base && rp.page_identity != 0u64 && rp.page_identity == left_appended_id && rp.len <= U32_MAX_U64 && base <= U32_MAX_U64 {
+                    match rp.start == base && rp.page_identity != 0u64 && rp.page_identity == left_appended_id && base <= U32_MAX_U64 && rp.len <= U32_MAX_U64 - base {
                         true -> base + rp.len,
                         false -> base
                     }
@@ -633,8 +633,8 @@ public machine shared_page_prefix_end(
                     match base == right_start && right_count < left_count {
                         true -> {
                             let lp: RetainedPageMeta = left_pages[right_count];
-                            match lp.start == base && lp.page_identity != 0u64 && lp.page_identity == right_appended_id && lp.len <= U32_MAX_U64
-                                    && base <= U32_MAX_U64 {
+                            match lp.start == base && lp.page_identity != 0u64 && lp.page_identity == right_appended_id && base <= U32_MAX_U64
+                                    && lp.len <= U32_MAX_U64 - base {
                                 true -> base + lp.len,
                                 false -> base
                             }

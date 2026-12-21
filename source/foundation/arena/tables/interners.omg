@@ -124,7 +124,7 @@ public machine text_cursor_next(
                 page_len: cursor.page_len
             },
         false ->
-            match cursor.page < TEXT_PAGES && cursor.page_len <= 0x7FFF_FFFF_FFFF_FFFFu64 {
+            match cursor.page < TEXT_PAGES - 1u64 && cursor.page_len <= 0x7FFF_FFFF_FFFF_FFFFu64 {
                 true -> TextCursor {
                         page: cursor.page + 1u64,
                         offset: 0u64,
@@ -612,12 +612,12 @@ public machine required_index_words(
         words: u64,
         steps: u64
     ) -> u64
-        requires steps <= INDEX_GENERATIONS
+        requires steps < INDEX_GENERATIONS
         terminates by INDEX_GENERATIONS - steps {
         match count <= words / 2u64 {
             true -> words,
             false ->
-                match steps < INDEX_GENERATIONS && words <= 0x7FFF_FFFF_FFFF_FFFFu64 {
+                match steps + 1u64 < INDEX_GENERATIONS && words <= 0x7FFF_FFFF_FFFF_FFFFu64 {
                     true -> grow(count, words << 1u64, steps + 1u64),
                     false -> 0u64
                 }
