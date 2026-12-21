@@ -7116,8 +7116,19 @@ public machine test_rewrite_empty_selections_is_identity(
     bufs: @mutable RewriteTestBufs
 )
     crashes? Trap {
-    bufs.selected_program.admitted = true;
-    bufs.selected_program.target_arch = |selected_ir|::SEL_ARCH_X86_64;
+    check_unselected(bufs, |selections|::opt_selections_empty());
+    check_unselected(bufs, |selections|::opt_selections_for_phase(all_opt_selections(), |catalog|::OPT_PHASE_FUNCTION_RELATIVE_LAYOUT));
+    check_unselected(bufs, |selections|::opt_selections_for_phase(all_opt_selections(), |catalog|::OPT_PHASE_TARGET_OPERATIONS));
+}
+
+// A self copy and an unused literal are deliberately profitable. Rules
+// owned by another phase must leave both instructions in the stream.
+machine check_unselected(
+    bufs: @mutable RewriteTestBufs,
+    selected: |selections|::OptimizationSelections
+)
+    crashes? Trap {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
     bufs.selected_program.function_count = 1u64;
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.instruction_count = 2u64;
@@ -7153,13 +7164,15 @@ public machine test_rewrite_empty_selections_is_identity(
         condition_vreg: 1u64,
         ..
     };
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, |selections|::opt_selections_empty());
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, selected);
     require_ok(status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 2u64);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 2u64);
     require_ok(bufs.selected_program.redundant_copies_removed == 0u64);
     require_ok(bufs.selected_program.strength_reductions == 0u64);
     require_ok(bufs.selected_program.address_mode_folds == 0u64);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_COPY_I64);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_MOV_IMM64);
 }
 
 public machine test_reachability_across_word_boundary(
