@@ -387,6 +387,19 @@ fn remap_shared_proof_node(
     kept_axioms: &[usize],
     remapped: &mut RemappedProofNodes,
 ) {
+    // A unique child has no other incoming edge to remap. Its conclusion
+    // can stay in place, including any large predicate it owns.
+    if let Some(node) = std::sync::Arc::get_mut(child) {
+        remap_proof_indices(
+            node,
+            old_ambient,
+            old_graph_axioms,
+            kept_assumptions,
+            kept_axioms,
+            remapped,
+        );
+        return;
+    }
     // Preserve shared `Arc<ProofNode>` DAGs across every reference to one
     // subproof rather than cloning each reference independently. Keep the
     // original `Arc` alive in `remapped` until traversal ends so freed
@@ -1118,6 +1131,10 @@ mod tests {
             &hypotheses.assumptions[1]
         ));
         let retained_rows = borrowed.assumption_rows;
+        let ProofRule::ConjunctionIntroduction(original) = &proof_evidence.proof.rule else {
+            panic!("expected ConjunctionIntroduction");
+        };
+        let unique_child = Arc::as_ptr(&original[0]);
         compact_for_verification(&mut hypotheses, &mut proof_evidence);
         assert_eq!(retained_rows, hypotheses.assumption_rows);
         assert_eq!(borrowed_proof.proof, proof_evidence.proof);
@@ -1130,6 +1147,8 @@ mod tests {
         let ProofRule::ConjunctionIntroduction(children) = &proof_evidence.proof.rule else {
             panic!("expected ConjunctionIntroduction");
         };
+        assert_eq!(Arc::as_ptr(&children[0]), unique_child);
+        assert!(matches!(shared.rule, ProofRule::Assumption { index: 1 }));
         let ProofRule::ConjunctionElimination {
             conjunction: left_conj,
             ..
