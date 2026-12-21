@@ -12,19 +12,19 @@ data PairRef<'storage> {
 machine fail() -> u8 crashes Abort { crash Abort; }
 
 machine producer<'storage>(pair: PairRef<'storage>) -> u8
-    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Abort crashes? Trap {
+    reaches |wait_wake|::WaitWake blocks? crashes? Abort crashes? Trap {
     blocks? |sync_kit|::add(pair.first, pair.second, 10u64);
     1
 }
 
 machine consumer<'storage>(pair: PairRef<'storage>) -> u8
-    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Abort crashes? Trap {
+    reaches |wait_wake|::WaitWake blocks? crashes? Abort crashes? Trap {
     blocks? |sync_kit|::add(pair.first, pair.second, 20u64);
     2
 }
 
 machine handoff<'storage>(first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
-    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    reaches |wait_wake|::WaitWake blocks? crashes? Trap crashes? Abort {
     mutable request_slot: |synchronization|::Slot<u64>;
     mutable reply_slot: |synchronization|::Slot<u64>;
     let request: |synchronization|::Completion<u64> = |synchronization|::oneshot::<u64>(@mutable request_slot);
@@ -40,11 +40,11 @@ machine handoff<'storage>(first: @'storage |synchronization|::Lock<u64> in |sync
 }
 
 machine run_pair<'storage>(first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, second: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, first_stack: @'storage mutable [u8], second_stack: @'storage mutable [u8]) -> u8
-reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
+reaches |wait_wake|::WaitWake blocks? crashes? Abort crashes? Trap {
     let first_input: PairRef<'storage> = PairRef { first: first, second: second };
     let first_result: u8 = match |activation|::prepare::<PairRef<'storage>, u8, producer, |task|::ActivationStorage::Fixed>(move first_input, first_stack) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match blocks? |activation|::step_fixed::<PairRef<'storage>, u8, producer>(move owner) {
+            match blocks? |activation|::step_fixed_progress::<PairRef<'storage>, u8, producer>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -54,7 +54,7 @@ reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
     let second_input: PairRef<'storage> = PairRef { first: first, second: second };
     let second_result: u8 = match |activation|::prepare::<PairRef<'storage>, u8, consumer, |task|::ActivationStorage::Fixed>(move second_input, second_stack) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match blocks? |activation|::step_fixed::<PairRef<'storage>, u8, consumer>(move owner) {
+            match blocks? |activation|::step_fixed_progress::<PairRef<'storage>, u8, consumer>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -63,7 +63,7 @@ reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
     first_result +% second_result
 }
 
-public machine main() reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+public machine main() reaches |wait_wake|::WaitWake blocks? crashes? Trap crashes? Abort {
     let counter: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(0u64);
     let gate: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(0u64);
     mutable first_stack: [u8; 65536];

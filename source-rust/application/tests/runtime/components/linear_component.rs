@@ -9,6 +9,7 @@ use main.omg as supplier;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "signals" };
+    Build::accept_boundary::<|supplier|::UncontendedWaitWake>(builder);
     Build::select_provider::<|synchronization|::AtomicParking, |supplier|::UncontendedWaitWake>(builder, linux_x86_64);
 }
 "#;
@@ -29,11 +30,17 @@ pub(super) fn verify(
     Build::select_provider::<|signals|::{requirement}, |signals|::{provider}>(builder, CompositionMode::{mode});
     Build::bind("#),
     );
-    let template = MAIN.replacen(
-        "reaches |wait_wake|::WaitWake",
-        &format!("reaches |wait_wake|::WaitWake + |signals|::{requirement}"),
-        2,
-    );
+    let template = MAIN
+        .replacen(
+            "reaches |wait_wake|::WaitWake",
+            &format!("reaches |wait_wake|::WaitWake + |signals|::{requirement}"),
+            2,
+        )
+        .replacen(
+            "    blocks? {",
+            "    blocks?\n    crashes? Trap\n    crashes? Abort {",
+            2,
+        );
     let (signature, rest) = template.split_once("    let outer:").unwrap();
     let (_, entry) = rest.split_once("public machine main()").unwrap();
     let caller = format!(

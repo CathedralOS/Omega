@@ -3,9 +3,18 @@ use concurrency/task.omg;
 use memory/layout.omg;
 use types/reflect.omg;
 
+// Opaque synchronization acquisition progress profile: records the build's
+// explicit wakeup-delivery and bounded-contention/fair-admission commitment
+// on the selected `AtomicParking` provider, distinct from weak scheduler
+// fairness (`WeakFair`).
+public data SynchronizationAcquisition [copy] {}
+
+public domain SynchronizationAcquisition::FairAcquisition satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(AtomicParking::acquisition_progress)>;
+
 // Build selects an adapter to system's AtomicWaitWake. Core cannot import
 // system, which itself depends on core. The adapter must compare and park
-// atomically and wake a waiter on the same word.
+// atomically, wake a waiter on the same word, and be admitted by Build for
+// synchronization acquisition progress.
 public boundary trait AtomicParking {
     machine wait(
         word: @AtomicU64,
@@ -18,6 +27,18 @@ public boundary trait AtomicParking {
         word: @AtomicU64
     ) -> |wait_wake|::WakeCount
         reaches |wait_wake|::WaitWake;
+
+    machine acquisition_progress(
+    ) -> SynchronizationAcquisition
+        reaches none
+        ensures result in SynchronizationAcquisition::FairAcquisition;
+}
+
+machine require_acquisition_progress(
+    progress: SynchronizationAcquisition
+)
+    reaches none
+    requires progress in SynchronizationAcquisition::FairAcquisition {
 }
 
 // All waiters recheck the predicate after wake or mismatch. Only sleep on
@@ -28,6 +49,8 @@ machine park(
 )
     reaches |wait_wake|::WaitWake
     blocks? {
+    let progress: SynchronizationAcquisition = AtomicParking::acquisition_progress();
+    require_acquisition_progress(progress);
     let _outcome: |wait_wake|::WaitOutcome = blocks? AtomicParking::wait(word, observed);
 }
 
@@ -76,8 +99,7 @@ machine reserve(
     word: @AtomicU64
 )
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let previous: u64 = word.swap(1u64, Receive);
     transition previous == 0u64 {
         true -> {},
@@ -92,8 +114,7 @@ public machine acquire<'storage, T>(
     lock: @'storage Lock<T> in Initialized<T>
 ) -> Guard<'storage, T> in Held<T>
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     blocks? reserve(@lock.held);
     let guard: Guard<'storage, T> = Guard { lock: lock, seal: ReleaseSeal::Active { debt: Debt { } } };
     guard as + Held<T>
@@ -156,8 +177,7 @@ machine take_capacity(
     available: @AtomicU64
 )
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let observed: u64 = available.load(Receive);
     transition observed == 0u64 {
         true -> {
@@ -179,8 +199,7 @@ public machine acquire_permit<'storage, Pool>(
     pool: @'storage PermitPool<Pool> in Bounded<Pool>
 ) -> Permit<'storage, Pool> in Reserved<Pool>
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     blocks? take_capacity(@pool.available);
     let permit: Permit<'storage, Pool> = Permit { pool: pool, seal: CapacitySeal::Active { debt: Debt { } } };
     permit as + Reserved<Pool>
@@ -214,8 +233,7 @@ machine wait_for_change(
     pending: u64
 ) -> u64
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let observed: u64 = state.load(Receive);
     transition observed == pending {
         true -> {
@@ -282,8 +300,7 @@ public machine wait<'storage, T>(
     awaiter: Await<'storage, T> in Waiting<T>
 ) -> T
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let token: Await<'storage, T> = move awaiter as - Waiting<T>;
     let Await { slot, seal } = move token;
     settle_wait(move seal);
@@ -368,8 +385,7 @@ public machine send<'storage, T>(
     value: T
 ) -> SendOutcome<T>
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let observed: u64 = blocks? wait_for_change(@sender.slot.state, FULL);
     transition (observed & RECEIVER_CLOSED) != 0u64 {
         true -> SendOutcome::<T>::Closed { value: move value },
@@ -437,8 +453,7 @@ public machine receive<'storage, T>(
     receiver: @mutable ChannelReceiver<'storage, T> in Listening<T>
 ) -> Delivery<T>
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let observed: u64 = blocks? wait_for_change(@receiver.slot.state, EMPTY);
     transition (observed & FULL) == 0u64 {
         true -> Delivery::<T>::Closed,

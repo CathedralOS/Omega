@@ -202,6 +202,7 @@ mod control_flow {
     #[path = "joins/joins.rs"]
     pub(crate) mod joins;
     pub(crate) mod rankings;
+    pub(crate) mod sync_termination;
 }
 mod proofs {
     #[path = "equality/equality.rs"]

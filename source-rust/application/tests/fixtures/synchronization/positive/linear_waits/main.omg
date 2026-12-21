@@ -7,8 +7,7 @@ machine exercise<'storage>(
     slot: @'storage mutable |synchronization|::Slot<u64>
 )
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(first);
     let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(second);
     |synchronization|::release::<u64>(move inner);
@@ -17,8 +16,7 @@ machine exercise<'storage>(
 
 public machine main()
     reaches |wait_wake|::WaitWake
-    blocks?
-    terminates? {
+    blocks? {
     let first: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(7u64);
     let second: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> = |synchronization|::new_lock::<u64>(9u64);
     mutable slot: |synchronization|::Slot<u64>;
@@ -41,5 +39,10 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
     ) -> |wait_wake|::WakeCount
         reaches |wait_wake|::WaitWake {
         |wait_wake|::WakeCount::Known { count: 0u64 }
+    }
+
+    machine acquisition_progress() -> |synchronization|::SynchronizationAcquisition
+        reaches none {
+        |synchronization|::SynchronizationAcquisition {}
     }
 }

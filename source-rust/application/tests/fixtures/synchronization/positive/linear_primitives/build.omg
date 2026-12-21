@@ -12,6 +12,8 @@ machine build(
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
     let comparison: TestGroup = builder.tests.group::<|application|::Checks::exercise>();
+    Build::accept_boundary::<|application|::HostedWaitWake>(builder);
+    Build::accept_boundary::<|application|::UncontendedWaitWake>(builder);
     Build::select_provider::<|synchronization|::AtomicParking, |application|::HostedWaitWake>(builder, linux_x86_64);
     Build::select_provider::<|synchronization|::AtomicParking, |application|::UncontendedWaitWake>(builder, linux_x86_64, comparison);
 }

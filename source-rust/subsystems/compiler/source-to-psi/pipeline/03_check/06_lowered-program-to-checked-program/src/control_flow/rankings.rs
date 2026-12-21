@@ -38,7 +38,7 @@ fn foreign(machine: MachineId, detail: &str) -> terminal_check_tables::Refusal {
 fn cycles(machine: &TerminalMachine) -> &[TerminalNaturalCycle] {
     match &machine.ranked_scc {
         Some(TerminalRankedScc::Natural(cycles)) => cycles,
-        None => &[],
+        Some(TerminalRankedScc::SynchronizationRetry(_)) | None => &[],
     }
 }
 
@@ -148,6 +148,7 @@ pub(crate) struct Plan {
     bindings: std::sync::Arc<Bindings>,
     descriptors: Vec<DescriptorInterval>, // Storage intervals that must stay unmodified between observation and use.
     pure_callees: Vec<MachineId>, // Deduplicated callees invoked inside rank expressions; checked pure/terminating at admit time.
+    verify_sync_retry: bool, // True when this machine relies on `TerminalRankedScc::SynchronizationRetry`.
 }
 
 impl Plan {
@@ -157,6 +158,26 @@ impl Plan {
         references: &mut DescriptorAnalysis<'source>,
         module: &terminal_psi::TerminalModule,
     ) -> Checked<std::sync::Arc<Bindings>> {
+        if self.verify_sync_retry {
+            let machine = module.machine(self.bindings.machine).ok_or_else(|| {
+                foreign(
+                    self.bindings.machine,
+                    "synchronization retry machine is outside the module",
+                )
+            })?;
+            let Some(TerminalRankedScc::SynchronizationRetry(sync_cycles)) = &machine.ranked_scc
+            else {
+                return Err(foreign(
+                    self.bindings.machine,
+                    "expected synchronization retry ranking witness",
+                ));
+            };
+            crate::control_flow::sync_termination::verify_retry_cycles(
+                module,
+                machine,
+                sync_cycles,
+            )?;
+        }
         for &callee in &self.pure_callees {
             if callee == self.bindings.machine {
                 return Err(foreign(
@@ -233,6 +254,72 @@ pub(crate) fn form(
     } else {
         Vec::new()
     };
+    if let Some(TerminalRankedScc::SynchronizationRetry(sync_cycles)) = &machine.ranked_scc {
+        if machine.contract.termination != semantic_vocabulary::Termination::Terminates {
+            return Err(refusal(
+                RefusalReason::Violation,
+                machine.id,
+                Construct::Machine,
+                "synchronization retry witness requires a terminating machine contract",
+            ));
+        }
+        if sync_cycles.len() != actual.len() {
+            return Err(foreign(
+                machine.id,
+                "synchronization retry components do not cover the actual cyclic control graph",
+            ));
+        }
+        for (cycle, members) in sync_cycles.iter().zip(&actual) {
+            if cycle.blocks != *members {
+                return Err(foreign(
+                    machine.id,
+                    "synchronization retry blocks do not follow exact cyclic component membership",
+                ));
+            }
+            let mut internal = Vec::new();
+            for member in members {
+                let block = machine
+                    .blocks
+                    .get(usize::try_from(member.get() - 1).unwrap_or(usize::MAX))
+                    .filter(|block| block.id == *member)
+                    .ok_or_else(|| {
+                        foreign(machine.id, "sync retry component member has no block")
+                    })?;
+                internal.extend(
+                    block
+                        .terminator
+                        .successor_edges()
+                        .into_iter()
+                        .filter(|(_, target)| members.binary_search(target).is_ok())
+                        .map(|(edge, target)| (edge, block.id, target)),
+                );
+            }
+            if cycle.edges.len() != internal.len()
+                || cycle
+                    .edges
+                    .iter()
+                    .zip(&internal)
+                    .any(|(edge, &(edge_id, source, target))| {
+                        (edge.edge, edge.source, edge.target) != (edge_id, source, target)
+                    })
+            {
+                return Err(foreign(
+                    machine.id,
+                    "synchronization retry edges do not match every actual internal edge in canonical order",
+                ));
+            }
+        }
+        return Ok(Plan {
+            bindings: std::sync::Arc::new(Bindings {
+                machine: machine.id,
+                rows: Vec::new(),
+                contains_preserving_cycle: InlineBitset::new(),
+            }),
+            descriptors: Vec::new(),
+            pure_callees: Vec::new(),
+            verify_sync_retry: true,
+        });
+    }
     if machine.contract.termination == semantic_vocabulary::Termination::Terminates
         && ranked.is_empty()
         && let Some(members) = actual.first()
@@ -518,6 +605,7 @@ pub(crate) fn form(
         bindings: std::sync::Arc::new(bindings),
         descriptors,
         pure_callees,
+        verify_sync_retry: false,
     })
 }
 

@@ -346,6 +346,19 @@ impl NominalSource {
             [self.owner.clone(), atom(Label::Path, &path)],
         )
     }
+
+    pub(in crate::side_table_lowering) fn is_core_synchronization(&self) -> bool {
+        use application_identity::type_identity::{encoding::byte_atom, vocabulary::OwnerForm};
+        static EXPECTED_OWNER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            byte_atom(
+                OwnerForm::ToolchainSource,
+                &language_core::bundled_files::core_revision::SYNCHRONIZATION,
+            )
+        });
+        self.package.is_none()
+            && self.owner == *EXPECTED_OWNER
+            && self.path.starts_with("concurrency/synchronization.omg::")
+    }
 }
 
 pub(in crate::side_table_lowering) fn nominal_source(

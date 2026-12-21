@@ -285,6 +285,7 @@ pub(super) fn try_lower_designated_build_statement(
         | BuildCall::ExcludeService
         | BuildCall::AuditService
         | BuildCall::SelectRepresentation
+        | BuildCall::AcceptBoundary
         | BuildCall::BindNative
         | BuildCall::ExportNative
         | BuildCall::AwaitProvider
@@ -302,7 +303,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        BuildCall::AcceptBoundary | BuildCall::RequireWireCompatibility => {
+        BuildCall::RequireWireCompatibility => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -1770,7 +1771,8 @@ fn lower_targeted_selection(
             | BuildOperation::ProviderExport
             | BuildOperation::RepresentationSelection
             | BuildOperation::ServiceExclusion
-            | BuildOperation::ServiceAudit,
+            | BuildOperation::ServiceAudit
+            | BuildOperation::BoundaryAcceptance,
             None,
             [],
         ) => (Selection::Select, None, None),

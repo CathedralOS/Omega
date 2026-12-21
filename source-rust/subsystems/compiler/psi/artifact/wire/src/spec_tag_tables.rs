@@ -199,6 +199,9 @@ fn tag_tables() -> Vec<TagTable> {
         &ID,
     ]
     .concat();
+    // A synchronization-retry cycle up to an edge's retry-kind byte:
+    // SynchronizationRetry (tag 4), one component with one block and one edge.
+    let sync_retry_edge_head: &[u8] = &[&[4][..], &ONE, &ONE, &ID, &ONE, &ID, &ID, &ID].concat();
 
     vec![
         table(
@@ -310,6 +313,12 @@ fn tag_tables() -> Vec<TagTable> {
             |reader| refusal(machine_wire::decode_ranked_scc(reader)),
         )
         .after(&[rank_edge_head]),
+        table(
+            "sync-retry-kind-tags",
+            &["TerminalSynchronizationRetryKind"],
+            |reader| refusal(machine_wire::decode_ranked_scc(reader)),
+        )
+        .after(&[sync_retry_edge_head]),
         table(
             "machine-result-tags",
             &["TerminalMachineResult"],

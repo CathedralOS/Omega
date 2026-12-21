@@ -8,14 +8,14 @@ public boundary trait Respond {
         request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
         reply: |synchronization|::Obligation<'storage, u64> in |synchronization|::Obligation::Pending<u64>
     )
-        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort;
+        reaches |wait_wake|::WaitWake blocks? crashes? Trap crashes? Abort;
 }
 public Answer satisfies Respond {
     machine run<'storage>(
         request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
         reply: |synchronization|::Obligation<'storage, u64> in |synchronization|::Obligation::Pending<u64>
     )
-        reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+        reaches |wait_wake|::WaitWake blocks? crashes? Trap crashes? Abort {
         let value: u64 = blocks? |synchronization|::wait::<u64>(move request);
         |synchronization|::fulfill::<u64>(move reply, value +% 1u64);
     }
@@ -69,7 +69,7 @@ const CALLER: &str = r#"
         request: |synchronization|::Await<'handoff, u64> in |synchronization|::Await::Waiting<u64>,
         reply: |synchronization|::Obligation<'handoff, u64> in |synchronization|::Obligation::Pending<u64>
     )
-        reaches |wait_wake|::WaitWake + |signals|::Respond blocks? terminates? crashes? Trap crashes? Abort {
+        reaches |wait_wake|::WaitWake + |signals|::Respond blocks? crashes? Trap crashes? Abort {
         let value: u64 = blocks? |synchronization|::wait::<u64>(move request);
         |synchronization|::fulfill::<u64>(move reply, |signals|::Respond::answer(value));
     }"#;

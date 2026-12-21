@@ -99,6 +99,11 @@ pub(crate) fn lower_side_table_program_with_options(
         publication,
         entry,
         &|machine| {
+            declarations
+                .iter()
+                .any(|row| row.machine_id() == machine && row.is_core_synchronization())
+        },
+        &|machine| {
             let declaration = declarations
                 .iter()
                 .find(|row| row.machine_id() == machine)?;
@@ -136,6 +141,7 @@ pub(crate) fn lower_side_table_program_with_options(
 
 /// Validate call positions and prepare the graph once for this body closure.
 /// Progress inference and lowering borrow the same component/ranking data.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_call_components<'a>(
     bodies: &IdTable<MachineId, Body>,
     signatures: &mut IdTable<MachineId, Signature>,
@@ -143,6 +149,7 @@ pub(crate) fn prepare_call_components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [read::ConstBinding])>,
     publication: terminal_codec::TerminalPublication,
     runtime_entry: Option<MachineId>,
+    sync_retry_eligible: &dyn Fn(MachineId) -> bool,
     describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<components::Components> {
     for (machine, body) in bodies.iter() {
@@ -155,6 +162,7 @@ pub(crate) fn prepare_call_components<'a>(
         const_scopes,
         publication != terminal_codec::TerminalPublication::Portable,
         runtime_entry,
+        sync_retry_eligible,
         describe,
     )
 }
@@ -944,7 +952,154 @@ pub(super) fn lower_program_with_parallel(
         signatures.machines,
         &mut program.module,
     )?;
+    publish_synchronization_retry_rankings(declarations, &mut program.module)?;
     Ok(program)
+}
+
+fn publish_synchronization_retry_rankings(
+    declarations: &[crate::side_table_lowering::PlannedDeclaration<'_>],
+    module: &mut terminal_psi::TerminalModule,
+) -> Checked<()> {
+    let eligible: Vec<MachineId> = declarations
+        .iter()
+        .filter(|decl| decl.is_core_synchronization())
+        .map(|decl| decl.machine_id())
+        .collect();
+    if eligible.is_empty() {
+        return Ok(());
+    }
+    let park_machines: Vec<MachineId> = declarations
+        .iter()
+        .filter(|decl| decl.is_core_synchronization() && decl.name == "park")
+        .map(|decl| decl.machine_id())
+        .collect();
+    let wait_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter(|boundary| {
+            boundary.declaration.as_ref().is_some_and(|decl| {
+                let semantic = module
+                    .identities
+                    .text(decl.source.semantic_declaration)
+                    .unwrap_or("");
+                let callable = module.identities.text(decl.source.callable).unwrap_or("");
+                semantic.contains("AtomicParking")
+                    && (callable == "wait" || callable.ends_with("::wait"))
+            })
+        })
+        .map(|boundary| boundary.id)
+        .collect();
+    let mismatched_cases: Vec<semantic_vocabulary::StructuralCaseId> = module
+        .types
+        .structural_types
+        .iter()
+        .filter(|ty| {
+            module
+                .identities
+                .text(ty.identity)
+                .is_some_and(|name| name.contains("AtomicCompareExchangeOutcome"))
+        })
+        .filter_map(|ty| match &ty.shape {
+            terminal_psi::StructuralTypeShape::Sum { cases } => cases.iter().find_map(|case| {
+                module
+                    .identities
+                    .text(case.identity)
+                    .is_some_and(|name| name == "Mismatched" || name.ends_with("::Mismatched"))
+                    .then_some(case.id)
+            }),
+            _ => None,
+        })
+        .collect();
+    for machine in &mut module.machines {
+        if machine.ranked_scc.is_some()
+            || machine.contract.termination != semantic_vocabulary::Termination::Terminates
+            || !eligible.contains(&machine.id)
+        {
+            continue;
+        }
+        let Ok(components) = terminal_semantics::control_graph::control_cycle_members(machine)
+        else {
+            continue;
+        };
+        if components.is_empty() {
+            continue;
+        }
+        let machine_has_cas = machine.blocks.iter().any(|block| {
+            block.operations.iter().any(|op| {
+                matches!(
+                    &op.kind,
+                    terminal_psi::OperationKind::AtomicAccess {
+                        event: terminal_psi::AtomicAccessEvent::CompareExchange { .. },
+                        ..
+                    }
+                )
+            })
+        });
+        let mut cycles = Vec::with_capacity(components.len());
+        for members in components {
+            let mut edges = Vec::new();
+            for &member in &members {
+                let Some(block) = machine
+                    .blocks
+                    .get(usize::try_from(member.get() - 1).unwrap_or(usize::MAX))
+                    .filter(|block| block.id == member)
+                else {
+                    continue;
+                };
+                let block_parks = block.operations.iter().any(|op| {
+                    if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &op.kind {
+                        return wait_boundaries.contains(boundary);
+                    }
+                    op.kind
+                        .module_invocation()
+                        .is_some_and(|call| park_machines.contains(&call.callee))
+                });
+                let mismatched_edge = if machine_has_cas {
+                    match &block.terminator {
+                        terminal_psi::Terminator::StructuralCase { cases, .. } => {
+                            cases.iter().find_map(|arm| {
+                                mismatched_cases.contains(&arm.case).then_some(arm.edge)
+                            })
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                for (edge_id, target) in block
+                    .terminator
+                    .successor_edges()
+                    .into_iter()
+                    .filter(|(_, target)| members.binary_search(target).is_ok())
+                {
+                    let kind = if block_parks {
+                        terminal_psi::TerminalSynchronizationRetryKind::ParkedWait
+                    } else if mismatched_edge == Some(edge_id) {
+                        terminal_psi::TerminalSynchronizationRetryKind::CompareExchangeContention
+                    } else {
+                        terminal_psi::TerminalSynchronizationRetryKind::ControlFlow
+                    };
+                    edges.push(terminal_psi::TerminalSynchronizationRetryEdge {
+                        edge: edge_id,
+                        source: block.id,
+                        target,
+                        kind,
+                    });
+                }
+            }
+            cycles.push(terminal_psi::TerminalSynchronizationRetryCycle {
+                blocks: members,
+                edges,
+            });
+        }
+        if !cycles.is_empty() {
+            machine.ranked_scc = Some(terminal_psi::TerminalRankedScc::SynchronizationRetry(
+                cycles,
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn finish_side_table_storage(

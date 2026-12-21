@@ -6,6 +6,28 @@ use semantic_vocabulary::{BlockId, EdgeId, IntegerType, ValueId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalRankedScc {
     Natural(Vec<TerminalNaturalCycle>),
+    SynchronizationRetry(Vec<TerminalSynchronizationRetryCycle>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalSynchronizationRetryCycle {
+    pub blocks: Vec<BlockId>,
+    pub edges: Vec<TerminalSynchronizationRetryEdge>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSynchronizationRetryEdge {
+    pub edge: EdgeId,
+    pub source: BlockId,
+    pub target: BlockId,
+    pub kind: TerminalSynchronizationRetryKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TerminalSynchronizationRetryKind {
+    ControlFlow,
+    ParkedWait,
+    CompareExchangeContention,
 }
 
 #[derive(Debug, Clone)]

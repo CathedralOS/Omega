@@ -65,6 +65,8 @@ pub use operation::{
 pub use ranking::{
     TerminalBlockNaturalRank, TerminalIntegerRankValue, TerminalNaturalCycle,
     TerminalNaturalRankComparison, TerminalNaturalRankEdge, TerminalRankedScc,
+    TerminalSynchronizationRetryCycle, TerminalSynchronizationRetryEdge,
+    TerminalSynchronizationRetryKind,
 };
 pub use record_field::{RecordFieldInitializer, RecordFieldValue};
 pub use register_access::RegisterAccessEvent;

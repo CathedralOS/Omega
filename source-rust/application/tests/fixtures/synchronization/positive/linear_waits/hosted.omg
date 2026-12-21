@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "linear_waits" };
+    Build::accept_boundary::<|application|::UncontendedWaitWake>(builder);
     Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
     Build::select_provider::<|synchronization|::AtomicParking, |application|::UncontendedWaitWake>(builder, linux_x86_64);
     Build::bind(builder, linux_arm64::ProgramEntry, |application|::main);

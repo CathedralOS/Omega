@@ -2540,6 +2540,7 @@ ranked-SCC row follows:
 | Tag | Ranked SCC | Fields after the tag |
 | --- | --- | --- |
 | 3 | Natural | counted integer-tuple cycle components |
+| 4 | SynchronizationRetry | counted synchronization-retry cycle components |
 
 A cycle component has counted block ranks (block id + rank tuple) and counted
 rank edges (edge id + source and target block ids + successor rank tuple + rank
@@ -2550,6 +2551,10 @@ Tuples compare lexicographically; a strict earlier component permits an arbitrar
 formed suffix. Storage-arena coordinates are not encoded. The former singleton
 layout at tag 2 is retired and rejects.
 
+A synchronization-retry cycle component has counted member block ids (nonempty)
+and counted internal retry edges (nonempty), where each edge carries its edge
+id, source block id, target block id, and synchronization-retry kind tag.
+
 Rank comparison tags follow:
 
 <!-- rank-comparison-tags -->
@@ -2557,6 +2562,15 @@ Rank comparison tags follow:
 | --- | --- | --- |
 | 1 | Preserving | — |
 | 2 | Strict | — |
+
+Synchronization-retry kind tags follow:
+
+<!-- sync-retry-kind-tags -->
+| Tag | Synchronization retry kind | Fields after the tag |
+| --- | --- | --- |
+| 1 | ControlFlow | — |
+| 2 | ParkedWait | — |
+| 3 | CompareExchangeContention | — |
 
 <!-- machine-result-tags -->
 | Tag | Machine result | Fields after the tag |
