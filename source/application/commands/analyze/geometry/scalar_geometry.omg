@@ -1,0 +1,93 @@
+// Storage for checked Psi scalars and byte carriers in source analysis.
+// As in layout/layout.rs, native layout owns the physical dimensions.
+// A zero-initialized Shape has no established geometry.
+use {backend_calling_conventions}/vocabulary.omg as native;
+use {backend_calling_conventions}/layout/terminal_layout.omg as terminal;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+
+public data Shape [copy] {
+    ok: bool;
+    size: u32;
+    alignment: u32;
+}
+
+machine measured(
+    result: |native|::OptValueShape
+) -> Shape {
+    match result.some {
+        true -> Shape {
+                ok: true,
+                size: result.shape.byte_size,
+                alignment: result.shape.alignment as u32
+            },
+        false -> Shape { .. }
+    }
+}
+
+machine fixed_integer(
+    scalar: |places|::ScalarTypeWire
+) -> bool {
+    scalar.tag == |places|::SCALAR_INTEGER && (scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED)
+}
+
+// A record can require stronger alignment than a standalone integer.
+// Storage size in either position is the exact byte count.
+public machine field(
+    scalar: |places|::ScalarTypeWire
+) -> Shape {
+    match fixed_integer(scalar) {
+        true -> measured(|native|::shape_field_integer(scalar.width_bits)),
+        false -> standalone(scalar)
+    }
+}
+
+public machine standalone(
+    scalar: |places|::ScalarTypeWire
+) -> Shape {
+    transition {
+        fixed_integer(scalar) -> measured(|native|::shape_standalone_integer(scalar.width_bits)),
+        scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == |places|::INT_WIRE_ADDRESS ->
+            measured(|native|::shape_for_closed_scalar(|native|::SCALAR_ADDRESS_INTEGER, 64)),
+        scalar.tag == |places|::SCALAR_BOOLEAN -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_BOOLEAN, 0)),
+        scalar.tag == |places|::SCALAR_CALLABLE -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_CALLABLE, 0)),
+        scalar.tag == |places|::SCALAR_IEEE_FLOAT -> ieee_float(scalar.sub_tag),
+        _ -> Shape { .. }
+    }
+}
+
+public machine ieee_float(
+    format: u8
+) -> Shape {
+    transition format {
+        |places|::FLOAT_BINARY32 -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_IEEE_FLOAT, 4)),
+        |places|::FLOAT_BINARY64 -> measured(|native|::shape_for_closed_scalar(|native|::SCALAR_IEEE_FLOAT, 8)),
+        _ -> Shape { .. }
+    }
+}
+
+public machine byte_sequence(
+    carrier: |fields|::ByteSequenceCarrierRecord
+) -> Shape {
+    transition carrier.tag {
+        |fields|::TAG_CARRIER_BORROWED_VIEW -> measure_sequence(|terminal|::BYTE_SEQ_BORROWED_VIEW, carrier.capacity),
+        |fields|::TAG_CARRIER_BOUNDED_VIEW -> measure_sequence(|terminal|::BYTE_SEQ_BOUNDED_VIEW, carrier.capacity),
+        |fields|::TAG_CARRIER_BOUNDED_OWNED -> measure_sequence(|terminal|::BYTE_SEQ_BOUNDED_OWNED, carrier.capacity),
+        _ -> Shape { .. }
+    }
+
+    machine measure_sequence(
+        kind: u8,
+        capacity: u64
+    ) -> Shape {
+        let result: |terminal|::ShapeResult = |terminal|::byte_sequence_shape(kind, capacity, 0);
+        match result.error == |terminal|::LAYOUT_OK {
+            true -> Shape {
+                    ok: true,
+                    size: result.shape.byte_size,
+                    alignment: result.shape.alignment as u32
+                },
+            false -> Shape { .. }
+        }
+    }
+}

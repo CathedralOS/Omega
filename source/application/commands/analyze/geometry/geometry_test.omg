@@ -1,0 +1,141 @@
+use geometry.omg as reader;
+use scalar_geometry.omg as geometry;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+
+public trait AnalysisGeometryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_integer_geometry_depends_on_storage_position()
+    satisfies AnalysisGeometryTests::run
+    crashes? Trap {
+    mutable integer: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 24,
+        ..
+    };
+    let narrow: |geometry|::Shape = |geometry|::field(integer);
+    require_true(narrow.ok && narrow.size == 3 && narrow.alignment == 4);
+    integer.width_bits = 72;
+    let field: |geometry|::Shape = |geometry|::field(integer);
+    let standalone: |geometry|::Shape = |geometry|::standalone(integer);
+    require_true(field.ok && field.size == 9 && field.alignment == 16);
+    require_true(standalone.ok && standalone.size == 9 && standalone.alignment == 8);
+    integer.sub_tag = |places|::INT_WIRE_SIGNED;
+    integer.width_bits = 256;
+    let wide: |geometry|::Shape = |geometry|::field(integer);
+    require_true(wide.ok && wide.size == 32 && wide.alignment == 16);
+    integer.width_bits = 4096;
+    let largest: |geometry|::Shape = |geometry|::field(integer);
+    require_true(largest.ok && largest.size == 512 && largest.alignment == 16);
+    integer.width_bits = 4097;
+    require_true(!|geometry|::field(integer).ok && !|geometry|::standalone(integer).ok);
+    integer.width_bits = 0;
+    require_true(!|geometry|::field(integer).ok);
+    integer.sub_tag = |places|::INT_WIRE_ADDRESS;
+    let address: |geometry|::Shape = |geometry|::field(integer);
+    require_true(address.ok && address.size == 8 && address.alignment == 8);
+}
+
+public machine test_scalar_carriers_use_native_layout()
+    satisfies AnalysisGeometryTests::run
+    crashes? Trap {
+    let boolean: |geometry|::Shape = |geometry|::field(|places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN,.. });
+    require_true(boolean.ok && boolean.size == 1 && boolean.alignment == 1);
+    let float: |geometry|::Shape = |geometry|::ieee_float(|places|::FLOAT_BINARY32);
+    require_true(float.ok && float.size == 4 && float.alignment == 4);
+    require_true(!|geometry|::ieee_float(0).ok);
+    mutable bytes: |sfield|::ByteSequenceCarrierRecord = |sfield|::ByteSequenceCarrierRecord { tag: |sfield|::TAG_CARRIER_BORROWED_VIEW, .. };
+    let borrowed: |geometry|::Shape = |geometry|::byte_sequence(bytes);
+    require_true(borrowed.ok && borrowed.size == 16 && borrowed.alignment == 8);
+    bytes.tag = |sfield|::TAG_CARRIER_BOUNDED_VIEW;
+    require_true(|geometry|::byte_sequence(bytes).size == 8);
+    bytes.tag = |sfield|::TAG_CARRIER_BOUNDED_OWNED;
+    bytes.capacity = 31;
+    let owned: |geometry|::Shape = |geometry|::byte_sequence(bytes);
+    require_true(owned.ok && owned.size == 39 && owned.alignment == 8);
+    bytes.capacity = 4294967288;
+    require_true(!|geometry|::byte_sequence(bytes).ok);
+}
+
+public machine test_record_sum_and_mixed_alignment()
+    satisfies AnalysisGeometryTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_true(|wire|::write_u32(@mutable writer, @mutable bytes[..], 2) == 0);
+    mutable field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
+        header: |sfield|::StructuralFieldHeader {
+            field_id: 1,
+            identity: 4,
+            declaration_identity: 5,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |sfield|::FieldType::Scalar {
+            value: |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 72,
+                ..
+            }
+        },
+        ..
+    };
+    require_true(|sfield|::encode_field(@mutable writer, @mutable bytes[..], @field) == 0);
+    field.header.field_id = 2;
+    field.field_type = |sfield|::FieldType::Scalar {
+        value: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 8,
+            ..
+        }
+    };
+    require_true(|sfield|::encode_field(@mutable writer, @mutable bytes[..], @field) == 0);
+    let common_end: u64 = writer.offset;
+    require_true(|wire|::write_u32(@mutable writer, @mutable bytes[..], 2) == 0);
+    require_true(|stype|::encode_case_header(@mutable writer, @mutable bytes[..], 7, 1, 3, 0) == 0);
+    require_true(|stype|::encode_case_header(@mutable writer, @mutable bytes[..], 8, 2, 4, 1) == 0);
+    require_true(|sfield|::encode_field(@mutable writer, @mutable bytes[..], @field) == 0);
+    mutable rows: [|structural|::StructuralRow; 1];
+    mutable shapes: [|geometry|::Shape; 1];
+    rows[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
+    let record: |geometry|::Shape = shapes[0];
+    rows[0].header.shape.shape_tag = |stype|::TAG_MIXED;
+    |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
+    let mixed: |geometry|::Shape = shapes[0];
+    rows[0].header.shape.shape_tag = |stype|::TAG_SUM;
+    rows[0].header.shape.offset = common_end;
+    |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
+    let sum: |geometry|::Shape = shapes[0];
+    rows[0].header.shape.shape_tag = |stype|::TAG_SUM_WITH_REQUIRES;
+    |reader|::resolve_type_shapes(@bytes[..], @rows[..], @mutable shapes[..]);
+    require_true(shapes[0].ok && shapes[0].size == 2);
+    |reader|::resolve_type_shapes(@bytes[..4], @rows[..], @mutable shapes[..]);
+    require_true(record.ok && record.size == 16 && record.alignment == 16);
+    // The common fields end at byte 10. Padding them up to 16 before
+    // writing the discriminator would incorrectly double the mixed size.
+    require_true(mixed.ok && mixed.size == 16 && mixed.alignment == 16);
+    require_true(sum.ok && sum.size == 2 && sum.alignment == 1);
+    require_true(!shapes[0].ok);
+}
