@@ -1,0 +1,3 @@
+data Big { a: [u64; 150000000]; b: [u64; 150000000]; }
+data Outer { inner: Big; tail: u64; }
+machine main() -> u8 { 42 }

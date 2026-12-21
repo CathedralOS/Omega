@@ -222,6 +222,10 @@ data OmegaDataLayoutStatus {
     // Validated uninstantiated generic data<T, ...> template declaration.
     // Has no concrete layout size until instantiated; always fail-closed.
     case GenericTemplate;
+    // Valid concrete record whose cumulative layout exceeds the i32 Alpha VM
+    // limit (omega_layout_limit()). Never Known/Scoped/BorrowOnly; fail-closed
+    // for any allocation, by-value use, or offset emission.
+    case Oversized;
 }
 
 data OmegaResultFieldBound {
@@ -9692,6 +9696,36 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
 }
 
+machine OmegaScalarCompiler::array_layout_oversized(@mutable self, source: @[u8], kind: i32) -> i32 {
+    let row: i32 = self.fixed_array_row(kind);
+    transition row >= 0 {
+        true -> check_count(row, self.array_element_kind(source, row), self.array_count(source, row))
+        _ -> 0
+    }
+    machine check_count(row: i32, element: i32, count: i32) {
+        transition (count > 0) && (element > 0) && (element != 2) && (element < 4000000) {
+            true -> check_element(element, count)
+            _ -> 0
+        }
+    }
+    machine check_element(element: i32, count: i32) {
+        transition (element >= 1000000) && (element - 1000000 < self.parser.data_count + self.application_count) {
+            true -> check_nominal(element - 1000000, count)
+            _ -> check_stride(count, self.array_element_stride(source, element))
+        }
+    }
+    machine check_nominal(index: i32, count: i32) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::Oversized -> 1
+            OmegaDataLayoutStatus::Known -> check_stride(count, self.data_sizes[index])
+            _ -> 0
+        }
+    }
+    machine check_stride(count: i32, stride: i32) {
+        return (stride > 0) && (count > omega_layout_limit() / stride);
+    }
+}
+
 machine OmegaScalarCompiler::has_scoped_layout(@mutable self, index: i32) -> i32 {
     transition self.data_layouts[index] {
         OmegaDataLayoutStatus::Scoped -> 1
@@ -10272,6 +10306,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
             OmegaDataLayoutStatus::Known -> 1
             OmegaDataLayoutStatus::Scoped -> 1
             OmegaDataLayoutStatus::GenericTemplate -> 1
+            OmegaDataLayoutStatus::Oversized -> 1
             OmegaDataLayoutStatus::BorrowOnly -> 1
             OmegaDataLayoutStatus::Unbound -> 1
             OmegaDataLayoutStatus::Visiting -> unsupported()
@@ -10504,24 +10539,43 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine stored_field(offset: i32, size: i32, slot: i32, extent: i32) {
         transition extent > 0 {
             true -> sized_field(offset, size, slot, extent)
-            _ -> unbound_field(offset, slot, self.field_types[slot])
+            _ -> unbound_field(offset, size, slot, self.field_types[slot])
         }
     }
     machine sized_field(offset: i32, size: i32, slot: i32, extent: i32) {
         transition (size < 0) || (extent <= omega_layout_limit() - size) {
             true -> field_name(offset, size, slot, extent)
+            _ -> oversized_field(offset, slot)
+        }
+    }
+    machine oversized_field(offset: i32, slot: i32) {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Affine -> field_name(offset, -2, slot, 0)
             _ -> unsupported()
         }
     }
-    machine unbound_field(offset: i32, slot: i32, kind: i32) {
+    machine unbound_field(offset: i32, size: i32, slot: i32, kind: i32) {
         transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
-            true -> field_layout(offset, slot, self.data_layouts[kind - 1000000])
+            true -> field_layout(offset, size, slot, self.data_layouts[kind - 1000000])
+            _ -> oversized_array_field(offset, size, slot, kind)
+        }
+    }
+    machine oversized_array_field(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition self.array_layout_oversized(source, kind) {
+            1 -> oversized_child(offset, size, slot)
             _ -> unsupported()
         }
     }
-    machine field_layout(offset: i32, slot: i32, layout: OmegaDataLayoutStatus) {
+    machine oversized_child(offset: i32, size: i32, slot: i32) {
+        transition size == -1 {
+            true -> field_name(offset, -1, slot, 0)
+            _ -> oversized_field(offset, slot)
+        }
+    }
+    machine field_layout(offset: i32, size: i32, slot: i32, layout: OmegaDataLayoutStatus) {
         transition layout {
             OmegaDataLayoutStatus::Unbound -> field_name(offset, -1, slot, 0)
+            OmegaDataLayoutStatus::Oversized -> oversized_child(offset, size, slot)
             _ -> unsupported()
         }
     }
@@ -10541,7 +10595,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine advance_field(offset: i32, size: i32, extent: i32) {
         transition size < 0 {
-            true -> field(offset + 1, -1)
+            true -> field(offset + 1, size)
             _ -> field(offset + 1, size + extent)
         }
     }
@@ -10553,13 +10607,13 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine scoped_copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
         transition self.scoped_type_copy(source, self.field_types[slot]) {
-            1 -> field(offset + 1, size + extent)
+            1 -> advance_field(offset, size, extent)
             _ -> unsupported()
         }
     }
     machine plain_copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
         transition self.type_copy(source, self.field_types[slot]) {
-            1 -> field(offset + 1, size + extent)
+            1 -> advance_field(offset, size, extent)
             _ -> unsupported()
         }
     }
@@ -10667,14 +10721,26 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         transition true { true -> requirements(offset + 1, size) }
     }
     machine finish(size: i32) {
-        transition size < 0 {
+        transition size == -1 {
             true -> unbound_record()
+            _ -> finish_non_unbound(size)
+        }
+    }
+    machine finish_non_unbound(size: i32) {
+        transition size < 0 {
+            true -> oversized_record()
             _ -> finish_known(size)
         }
     }
     machine unbound_record() {
         self.layout_depth = self.layout_depth - 1;
         transition true { true -> unbound() }
+    }
+    machine oversized_record() {
+        self.layout_depth = self.layout_depth - 1;
+        self.data_copy[index] = 0;
+        self.data_layouts[index] = OmegaDataLayoutStatus::Oversized;
+        return 1;
     }
     machine finish_known(size: i32) {
         transition size > 0 {
