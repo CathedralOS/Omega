@@ -1,0 +1,176 @@
+// Per-machine view of unsigned scalar definitions for allocation analysis.
+// A slot holds the one-based byte offset of an operation in the semantic
+// module. Keep identities and values in their original rows, including when
+// definitions follow their uses. A zero slot is vacant.
+use {wire}/codec_bytes.omg as bytes;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg;
+use inspection/operation_reader.omg as rows;
+
+public data Index [copy] {
+    slots: u64;
+}
+
+public data Literal [copy] {
+    // Zero means that this value has no unsigned literal fitting a word.
+    identity: u64;
+    value: u64;
+}
+
+// A Boolean literal row needs at least 31 bytes and an integer needs more.
+// Four bytes per 16 input bytes leaves room for every literal. Use just
+// two slots per operation when a body has large non-literal payloads.
+public machine build(
+    semantic: @[u8],
+    starts: @[u64],
+    counts: @[u64],
+    operation_count: u64,
+    storage: @mutable [u8]
+) -> Index {
+    let capacity: u64 = storage.length / 4;
+    let slots: u64 = match operation_count <= 2147483647 && operation_count < capacity / 2 {
+        true -> operation_count * 2 + 1,
+        false -> capacity
+    };
+    transition {
+        starts.length != counts.length || slots == 0 || slots > 4294967295 -> Index { .. },
+        !clear(storage, slots) -> Index { .. },
+        !index_blocks(semantic, starts, counts, 0, storage, slots) -> Index { .. },
+        _ -> Index { slots: slots }
+    }
+}
+
+machine clear(
+    storage: @mutable [u8],
+    remaining: u64
+) -> bool
+    requires remaining <= 4294967295
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let slot: u64 = remaining - 1;
+            let written: |bytes|::WriteResult = |bytes|::write_u32(storage, slot * 4, 0);
+            transition written.ok {
+                false -> false,
+                true -> clear(storage, slot)
+            }
+        }
+    }
+}
+
+machine index_blocks(
+    semantic: @[u8],
+    starts: @[u64],
+    counts: @[u64],
+    block: u64,
+    storage: @mutable [u8],
+    slots: u64
+) -> bool
+    requires block <= starts.length, counts.length == starts.length, slots > 0, slots <= 4294967295
+    terminates by starts.length - block {
+    transition block == starts.length {
+        true -> true,
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: starts[block] };
+            transition index_operations(@mutable reader, semantic, counts[block], storage, slots) {
+                false -> false,
+                true -> index_blocks(semantic, starts, counts, block + 1, storage, slots)
+            }
+        }
+    }
+}
+
+machine index_operations(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64,
+    storage: @mutable [u8],
+    slots: u64
+) -> bool
+    requires slots > 0, slots <= 4294967295
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let start: u64 = reader.offset;
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
+            let literal: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, semantic);
+            transition {
+                operation.identity == 0 || start >= 4294967295 -> false,
+                literal.sign_tag == 2 && literal.high == 0 && !insert(storage, slots, operation.scalar.identity % slots, (start + 1) as u32, slots) -> false,
+                _ -> index_operations(reader, semantic, remaining - 1, storage, slots)
+            }
+        }
+    }
+}
+
+machine next_slot(
+    slot: u64,
+    slots: u64
+) -> u64
+    requires slot < slots
+    ensures result < slots {
+    match slot + 1 == slots {
+        true -> 0,
+        false -> slot + 1
+    }
+}
+
+machine insert(
+    storage: @mutable [u8],
+    slots: u64,
+    slot: u64,
+    position: u32,
+    remaining: u64
+) -> bool
+    requires slot < slots, slots <= 4294967295
+    terminates by remaining {
+    transition {
+        remaining == 0 -> false,
+        |bytes|::u32_at(@storage[..], slot * 4).value == 0 -> |bytes|::write_u32(storage, slot * 4, position).ok,
+        _ -> insert(storage, slots, next_slot(slot, slots), position, remaining - 1)
+    }
+}
+
+public machine lookup(
+    semantic: @[u8],
+    storage: @[u8],
+    index: Index,
+    identity: u64
+) -> Literal {
+    transition identity != 0 && index.slots != 0 && index.slots <= 4294967295 && index.slots <= storage.length / 4 {
+        false -> Literal { .. },
+        true -> probe(semantic, storage, index.slots, identity, identity % index.slots, index.slots)
+    }
+
+    machine probe(
+        semantic: @[u8],
+        storage: @[u8],
+        slots: u64,
+        identity: u64,
+        slot: u64,
+        remaining: u64
+    ) -> Literal
+        requires slot < slots, slots <= 4294967295
+        terminates by remaining {
+        let position: u64 = |bytes|::u32_at(storage, slot * 4).value as u64;
+        transition remaining == 0 || position == 0 {
+            true -> Literal { .. },
+            false -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: position - 1 };
+                let operation: |rows|::Operation = |rows|::read_operation(@mutable reader, semantic);
+                transition operation.scalar.identity == identity {
+                    true -> {
+                        let literal: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, semantic);
+                        match literal.sign_tag == 2 && literal.high == 0 {
+                            true -> Literal { identity: identity, value: literal.low },
+                            false -> Literal { .. }
+                        }
+                    },
+                    false -> probe(semantic, storage, slots, identity, next_slot(slot, slots), remaining - 1)
+                }
+            }
+        }
+    }
+}
