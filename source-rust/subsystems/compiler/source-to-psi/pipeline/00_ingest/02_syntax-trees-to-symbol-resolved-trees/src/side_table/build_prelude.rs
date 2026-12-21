@@ -37,26 +37,29 @@ impl BuildPreludeSymbols {
         declarations::index_all_declarations(ast, &mut sink, &mut symbols, Some(sources));
         bodies::resolve_all_bodies(ast, &mut sink, &mut symbols, &[]);
         symbols.publish_intrinsics(sink.side_table);
-        symbols.reserve_body_ids();
+        symbols.freeze_declarations();
         program.is_ok().then_some((Self(symbols), program))
     }
 
     pub fn append_entry(
         &self,
-        prefix: &ResolvedSideTable,
+        mut side_table: ResolvedSideTable,
         mut ast: SyntaxTrees,
         roots: usize,
         sources: &SourceMap,
         bindings: &[SourceScopedTopLevelBinding],
     ) -> Option<ResolvedSyntaxProgram> {
-        let first_symbol = self.0.records.len();
+        let first_symbol = self.0.declaration_count();
         let mut symbols = self.0.clone();
         let dense_index = ast.dense_index();
         let counts = dense_index.table_counts();
-        let mut side_table = prefix.clone();
         let extend = |table: &mut DenseSentinelTable, size| {
+            if table.len() == size {
+                return;
+            }
             let mut extended = DenseSentinelTable::new(size);
-            extended.as_mut_slice()[..table.len()].copy_from_slice(table.as_slice());
+            let retained = size.min(table.len());
+            extended.as_mut_slice()[..retained].copy_from_slice(&table.as_slice()[..retained]);
             *table = extended;
         };
         extend(&mut side_table.expr_syms, counts.expression_count);

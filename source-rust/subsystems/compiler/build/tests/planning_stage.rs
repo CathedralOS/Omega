@@ -658,6 +658,14 @@ fn cold_dependency_open() {
     {
         eprintln!("{phase:?}");
     }
+    // A fallback to full resolution for every child used to pass all
+    // output checks while visiting over 1.6 million nodes. Leave room for
+    // the installed declarations to grow beyond the current 17k nodes.
+    let resolution = phases
+        .iter()
+        .find(|phase| phase.input_kind == Some("syntax_nodes"))
+        .unwrap();
+    assert!(resolution.input_units.unwrap() < 100_000, "{resolution:?}");
 }
 
 #[test]

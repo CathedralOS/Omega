@@ -2,6 +2,7 @@
 
 use crate::source_symbols::builtin_function_symbols;
 use source_text::{SourceId, SourceSpan};
+use std::sync::Arc;
 use symbol_resolved_trees::side_table::{
     CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal, ResolveRefusalKind,
     ResolvedSideTable, SymbolId, TypeLookup,
@@ -170,6 +171,9 @@ struct NameBucket {
 /// with an open-addressed lookup table and zero `HashMap`/`BTreeMap` usage.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct NamePool {
+    // Buckets and spans are local to each layer. Public IDs number the
+    // installed names first, so references in frozen records stay valid.
+    installed: Option<Arc<NamePool>>,
     bytes: Vec<u8>,
     spans: Vec<(u32, u32)>,
     /// Open-addressed hash table storing `(hash_low, 1-based entry_id)` (`0` = empty slot).
@@ -184,6 +188,7 @@ impl NamePool {
             .next_power_of_two()
             .max(64);
         Self {
+            installed: None,
             bytes: Vec::with_capacity(entries.saturating_mul(10)),
             spans: Vec::with_capacity(entries),
             buckets: vec![NameBucket::default(); bucket_capacity],
@@ -208,12 +213,32 @@ impl NamePool {
     }
 
     pub(super) fn spelling(&self, name_id: u32) -> Option<&str> {
+        let name_id = if let Some(installed) = &self.installed {
+            if name_id as usize <= installed.spans.len() {
+                return installed.spelling(name_id);
+            }
+            name_id - installed.spans.len() as u32
+        } else {
+            name_id
+        };
         let &(offset, length) = self.spans.get(name_id.checked_sub(1)? as usize)?;
         let start = offset as usize;
         std::str::from_utf8(self.bytes.get(start..start + length as usize)?).ok()
     }
 
     pub(crate) fn lookup(&self, text: &str) -> Option<u32> {
+        if let Some(installed) = &self.installed {
+            if let Some(id) = installed.lookup(text) {
+                return Some(id);
+            }
+            return self
+                .lookup_local(text)
+                .map(|id| id + installed.spans.len() as u32);
+        }
+        self.lookup_local(text)
+    }
+
+    fn lookup_local(&self, text: &str) -> Option<u32> {
         if self.buckets.is_empty() {
             return None;
         }
@@ -242,6 +267,20 @@ impl NamePool {
     }
 
     pub(crate) fn intern(&mut self, text: &str) -> u32 {
+        let offset = if let Some(installed) = &self.installed {
+            if let Some(id) = installed.lookup(text) {
+                return id;
+            }
+            installed.spans.len() as u32
+        } else {
+            0
+        };
+        self.intern_local(text)
+            .checked_add(offset)
+            .expect("name pool entry count exceeds u32")
+    }
+
+    fn intern_local(&mut self, text: &str) -> u32 {
         let needle = text.as_bytes();
         let hash_low = hash_name_bytes(needle) as u32;
         // Keep load factor strictly below 70% (`(count + 1) * 10 >= cap * 7`) using integer math instead of floating-point division.
@@ -324,7 +363,8 @@ pub(crate) struct SideTableSymbolIndex {
     empty_name_id: u32,
     self_name_id: u32,
     nat_name_id: u32,
-    pub(crate) records: Vec<SymbolRecord>,
+    installed: Option<Arc<InstalledDeclarations>>,
+    records: Vec<SymbolRecord>,
     /// Open-addressed index keyed by `(parent, name_id)` storing inline keys and the
     /// 1-based slot of the newest symbol for that key (`0` = empty bucket).
     parent_name_buckets: Vec<ParentNameBucket>,
@@ -442,7 +482,50 @@ const STANDARD_BUILTIN_ORDERINGS: &[&str] = &[
 
 const EXTRA_BUILTIN_FUNCTIONS: &[&str] = &["size_of", "align_of", "no_wrap"];
 
+#[derive(Clone)]
+struct InstalledDeclarations {
+    records: Vec<SymbolRecord>,
+    previous: Vec<u32>,
+    buckets: Vec<ParentNameBucket>,
+}
+
 impl SideTableSymbolIndex {
+    pub(super) fn freeze_declarations(&mut self) {
+        assert!(self.installed.is_none() && !self.transient_active);
+        self.reserve_body_ids();
+        // Already published in the resolved prefix. Only subsequent body
+        // scopes can contribute more builtin IDs when appending a script.
+        self.transient_builtin_types.clear();
+        self.installed = Some(Arc::new(InstalledDeclarations {
+            records: std::mem::take(&mut self.records),
+            previous: std::mem::take(&mut self.parent_name_prev),
+            buckets: std::mem::take(&mut self.parent_name_buckets),
+        }));
+        self.parent_name_key_count = 0;
+        let installed = Arc::new(std::mem::take(&mut self.names));
+        self.names.installed = Some(installed);
+        self.transient_buckets.clear();
+    }
+
+    #[inline]
+    fn installed_count(&self) -> usize {
+        self.installed
+            .as_ref()
+            .map_or(0, |prefix| prefix.records.len())
+    }
+
+    #[inline]
+    pub(super) fn declaration_count(&self) -> usize {
+        self.installed_count() + self.records.len()
+    }
+
+    fn declarations(&self) -> impl Iterator<Item = &SymbolRecord> {
+        self.installed
+            .iter()
+            .flat_map(|prefix| &prefix.records)
+            .chain(&self.records)
+    }
+
     #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::with_table_counts(SyntaxTableCounts::default())
@@ -466,6 +549,7 @@ impl SideTableSymbolIndex {
             empty_name_id,
             self_name_id,
             nat_name_id,
+            installed: None,
             records: Vec::with_capacity(estimated_symbols),
             parent_name_buckets: vec![ParentNameBucket::default(); bucket_capacity],
             parent_name_key_count: 0,
@@ -643,8 +727,8 @@ impl SideTableSymbolIndex {
     #[inline]
     pub(crate) fn begin_body_scope(&mut self) {
         debug_assert!(!self.transient_active, "nested body scope is unsupported");
-        if self.next_transient_symbol_index < self.records.len() {
-            self.next_transient_symbol_index = self.records.len();
+        if self.next_transient_symbol_index < self.declaration_count() {
+            self.next_transient_symbol_index = self.declaration_count();
         }
         self.transient_base_index = self.next_transient_symbol_index;
         self.transient_active = true;
@@ -661,8 +745,10 @@ impl SideTableSymbolIndex {
             }
         }
         if !self.dirty_decl_blooms.is_empty() {
-            for (decl_slot, previous_bloom) in self.dirty_decl_blooms.drain(..).rev() {
-                self.records[decl_slot].child_name_bloom = previous_bloom;
+            while let Some((decl_slot, previous_bloom)) = self.dirty_decl_blooms.pop() {
+                self.record_mut_by_slot(decl_slot)
+                    .expect("recorded parent")
+                    .child_name_bloom = previous_bloom;
             }
         }
         self.transient_records.clear();
@@ -674,8 +760,11 @@ impl SideTableSymbolIndex {
 
     #[inline]
     fn record_by_slot(&self, slot: usize) -> Option<&SymbolRecord> {
-        if slot < self.records.len() {
-            self.records.get(slot)
+        let installed = self.installed_count();
+        if slot < installed {
+            self.installed.as_ref()?.records.get(slot)
+        } else if slot < installed + self.records.len() {
+            self.records.get(slot - installed)
         } else {
             slot.checked_sub(self.transient_base_index)
                 .and_then(|offset| self.transient_records.get(offset))
@@ -684,8 +773,14 @@ impl SideTableSymbolIndex {
 
     #[inline]
     fn record_mut_by_slot(&mut self, slot: usize) -> Option<&mut SymbolRecord> {
-        if slot < self.records.len() {
-            self.records.get_mut(slot)
+        let installed = self.installed_count();
+        if slot < installed {
+            // Keep speculative mutations private, even for a prefix parent.
+            Arc::make_mut(self.installed.as_mut()?)
+                .records
+                .get_mut(slot)
+        } else if slot < installed + self.records.len() {
+            self.records.get_mut(slot - installed)
         } else {
             slot.checked_sub(self.transient_base_index)
                 .and_then(|offset| self.transient_records.get_mut(offset))
@@ -694,8 +789,11 @@ impl SideTableSymbolIndex {
 
     #[inline]
     fn parent_name_prev_slot(&self, slot: usize) -> u32 {
-        if slot < self.records.len() {
-            self.parent_name_prev[slot]
+        let installed = self.installed_count();
+        if slot < installed {
+            self.installed.as_ref().unwrap().previous[slot]
+        } else if slot < installed + self.records.len() {
+            self.parent_name_prev[slot - installed]
         } else {
             self.transient_parent_name_prev[slot - self.transient_base_index]
         }
@@ -750,14 +848,24 @@ impl SideTableSymbolIndex {
 
     #[inline]
     fn lookup_decl_parent_name_last(&self, parent: SymbolId, name_id: u32) -> u32 {
-        if self.parent_name_buckets.is_empty() {
+        let local = Self::lookup_bucket(&self.parent_name_buckets, parent, name_id);
+        if local != 0 {
+            return local;
+        }
+        self.installed.as_ref().map_or(0, |prefix| {
+            Self::lookup_bucket(&prefix.buckets, parent, name_id)
+        })
+    }
+
+    fn lookup_bucket(buckets: &[ParentNameBucket], parent: SymbolId, name_id: u32) -> u32 {
+        if buckets.is_empty() {
             return 0;
         }
         let parent_raw = parent.raw();
-        let mask = self.parent_name_buckets.len() - 1;
+        let mask = buckets.len() - 1;
         let mut bucket = (hash_parent_name(parent, name_id) as usize) & mask;
         loop {
-            let entry = self.parent_name_buckets[bucket];
+            let entry = buckets[bucket];
             if entry.last == 0 {
                 return 0;
             }
@@ -795,7 +903,7 @@ impl SideTableSymbolIndex {
                 bucket = (bucket + 1) & mask;
             }
         }
-        if parent.zero_based_index() >= self.records.len() {
+        if parent.zero_based_index() >= self.declaration_count() {
             return 0;
         }
         self.lookup_decl_parent_name_last(parent, name_id)
@@ -827,13 +935,14 @@ impl SideTableSymbolIndex {
             domain_path_name_id: name_id,
         };
         if !self.transient_active {
-            let slot_index = self.records.len();
+            let local_slot = self.records.len();
+            let slot_index = self.declaration_count();
             self.records.push(record);
             self.parent_name_prev.push(0);
             if let Some(parent_id) = parent
                 && name_id != 0
             {
-                if let Some(parent_record) = self.records.get_mut(parent_id.zero_based_index()) {
+                if let Some(parent_record) = self.record_mut_by_slot(parent_id.zero_based_index()) {
                     parent_record.child_name_bloom |= name_bloom_mask(name_id);
                 }
                 if self.parent_name_buckets.is_empty()
@@ -841,6 +950,10 @@ impl SideTableSymbolIndex {
                 {
                     let next_capacity = self.parent_name_buckets.len().saturating_mul(2).max(128);
                     self.grow_parent_name_buckets(next_capacity);
+                }
+                if let Some(prefix) = &self.installed {
+                    self.parent_name_prev[local_slot] =
+                        Self::lookup_bucket(&prefix.buckets, parent_id, name_id);
                 }
                 let parent_raw = parent_id.raw();
                 let one_based =
@@ -859,7 +972,7 @@ impl SideTableSymbolIndex {
                         break;
                     }
                     if entry.parent_raw == parent_raw && entry.name_id == name_id {
-                        self.parent_name_prev[slot_index] = entry.last;
+                        self.parent_name_prev[local_slot] = entry.last;
                         entry.last = one_based;
                         break;
                     }
@@ -883,11 +996,16 @@ impl SideTableSymbolIndex {
         {
             let parent_slot = parent_id.zero_based_index();
             let bloom_mask = name_bloom_mask(name_id);
-            if parent_slot < self.records.len() {
-                let old_bloom = self.records[parent_slot].child_name_bloom;
+            if parent_slot < self.declaration_count() {
+                let old_bloom = self
+                    .record_by_slot(parent_slot)
+                    .expect("declaration parent")
+                    .child_name_bloom;
                 if (old_bloom & bloom_mask) != bloom_mask {
                     self.dirty_decl_blooms.push((parent_slot, old_bloom));
-                    self.records[parent_slot].child_name_bloom = old_bloom | bloom_mask;
+                    self.record_mut_by_slot(parent_slot)
+                        .expect("declaration parent")
+                        .child_name_bloom = old_bloom | bloom_mask;
                 }
             } else if let Some(parent_record) = self.record_mut_by_slot(parent_slot) {
                 parent_record.child_name_bloom |= bloom_mask;
@@ -906,7 +1024,7 @@ impl SideTableSymbolIndex {
             loop {
                 let entry_last = self.transient_buckets[bucket].last;
                 if entry_last == 0 {
-                    let decl_prev = if parent_slot < self.records.len() {
+                    let decl_prev = if parent_slot < self.declaration_count() {
                         self.lookup_decl_parent_name_last(parent_id, name_id)
                     } else {
                         0
@@ -935,11 +1053,11 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
-    pub(super) fn reserve_body_ids(&mut self) {
+    fn reserve_body_ids(&mut self) {
         // Body scratch was discarded, but its IDs still occur in the frozen
         // bindings. Keep these slots nameless and out of the lookup buckets.
         debug_assert!(!self.transient_active);
-        if self.next_transient_symbol_index > self.records.len() {
+        if self.next_transient_symbol_index > self.declaration_count() {
             self.records
                 .resize(self.next_transient_symbol_index, self.records[0]);
             self.parent_name_prev
@@ -966,8 +1084,13 @@ impl SideTableSymbolIndex {
             }
             modules[slot].get_or_insert(file);
         }
-        for (index, record) in self.records.iter().enumerate().skip(first) {
-            let symbol = SymbolId::from_zero_based(index);
+        for (index, record) in self
+            .records
+            .iter()
+            .enumerate()
+            .skip(first - self.installed_count())
+        {
+            let symbol = SymbolId::from_zero_based(self.installed_count() + index);
             if matches!(
                 record.kind,
                 SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore
@@ -2070,7 +2193,7 @@ impl SideTableSymbolIndex {
     pub(crate) fn find_unique_public_top_level_trait(&self, name: &str) -> Option<SymbolId> {
         let name_id = self.names.lookup(name)?;
         let mut found: Option<SymbolId> = None;
-        for (slot, record) in self.records.iter().enumerate() {
+        for (slot, record) in self.declarations().enumerate() {
             if record.kind == SideTableSymbolKind::Trait
                 && record.name_id == name_id
                 && record.is_public
@@ -2566,7 +2689,7 @@ impl SideTableSymbolIndex {
     }
 
     fn enclosing_declaration(&self, mut scope: SymbolId) -> Option<ItemHandle> {
-        for _ in 0..(self.records.len() + self.transient_records.len()) {
+        for _ in 0..(self.declaration_count() + self.transient_records.len()) {
             let row = self.record(scope)?;
             if matches!(
                 row.kind,
@@ -2715,6 +2838,83 @@ pub(crate) enum QualifiedNameLookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appending_a_script_publishes_each_builtin_once_in_symbol_order() {
+        let mut installed = SideTableSymbolIndex::new();
+        let source = SourceId(1);
+        let parent = installed.ensure_source_module(source);
+        let width = installed.names.intern("u137");
+        installed.begin_body_scope();
+        let transient = installed.insert_symbol(
+            SideTableSymbolKind::BuiltinType,
+            Some(parent),
+            width,
+            source,
+            true,
+            None,
+        );
+        installed.reset_body_scope();
+        let mut resolved = ResolvedSideTable::from_counts(Default::default());
+        installed.publish_intrinsics(&mut resolved);
+        let prefix_count = resolved.builtin_types.len();
+        installed.freeze_declarations();
+        let mut script = installed.clone();
+        let next_width = script.names.intern("u139");
+        let appended = script.insert_symbol(
+            SideTableSymbolKind::BuiltinType,
+            Some(parent),
+            next_width,
+            source,
+            true,
+            None,
+        );
+        script.publish_intrinsics_from(&mut resolved, installed.declaration_count());
+        assert_eq!(
+            &resolved.builtin_types[prefix_count - 1..],
+            &[transient, appended]
+        );
+    }
+
+    #[test]
+    fn installed_lookups_keep_symbol_order_and_isolate_sibling_scripts() {
+        let mut installed = SideTableSymbolIndex::new();
+        let source = SourceId(1);
+        let parent = installed.ensure_source_module(source);
+        let name = installed.names.intern("shared");
+        let original = installed.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(parent),
+            name,
+            source,
+            true,
+            None,
+        );
+        installed.freeze_declarations();
+        let mut script = installed.clone();
+        assert_eq!(script.names.intern("shared"), name);
+        let local = script.names.intern("local");
+        assert_eq!(script.names.lookup("local"), Some(local));
+        assert_eq!(script.names.spelling(local), Some("local"));
+        let overload = script.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(parent),
+            name,
+            source,
+            true,
+            None,
+        );
+        assert_eq!(script.lookup_parent_name_last(parent, name), overload.raw());
+        assert_eq!(
+            script.parent_name_prev_slot(overload.zero_based_index()),
+            original.raw()
+        );
+        assert_eq!(
+            installed.lookup_parent_name_last(parent, name),
+            original.raw()
+        );
+        assert_eq!(installed.names.lookup("local"), None);
+    }
 
     #[test]
     fn name_pool_and_parent_name_index_preserve_forward_reverse_and_overload_order() {

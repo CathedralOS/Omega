@@ -24,7 +24,7 @@ pub(super) struct GenericParamEntry {
 
 /// Keep registration order even when lowering a parameter registers another
 /// owner. Symbol and type backfills update the original rows in place.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct GenericParameters {
     entries: Vec<GenericParamEntry>,
     by_owner: arena::FlatFnvMap<u32, Vec<usize>>,

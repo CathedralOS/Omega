@@ -69,6 +69,8 @@ pub const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is u
 
 mod bodies;
 mod build_prelude;
+pub use build_prelude::BuildTypeDeclarations;
+use build_prelude::{DeclarationNames, DeclarationTable};
 mod calls;
 mod conformance_checks;
 mod const_eval;
@@ -100,8 +102,16 @@ impl TypedSyntaxProgram {
     /// Moves a [`ResolvedSyntaxProgram`] into Stage 03 without copying any syntax nodes,
     /// populating [`TypedSideTable`] in place over its frozen [`DenseSyntaxIndex`].
     pub fn from_resolved_program(program: ResolvedSyntaxProgram) -> Self {
+        Self::type_program(program, |_| {})
+    }
+
+    fn type_program(
+        program: ResolvedSyntaxProgram,
+        observe: impl FnOnce(&SideTableTyper<'_>),
+    ) -> Self {
         let mut typer = new_typer(&program.ast, &program.dense_index, &program.side_table);
         typer.type_declarations();
+        observe(&typer);
         typer.type_bodies();
         let refusal_messages = typer.refusal_messages;
         let typed = typer.typed;
@@ -328,6 +338,30 @@ fn new_typer<'input>(
             }
         }
     }
+    let mut typer = empty_typer(
+        ast,
+        dense_index,
+        resolved,
+        TypedSideTable::from_counts(counts),
+    );
+    typer.root_by_symbol = root_by_symbol;
+    // Only a fresh declaration pass needs to defer implementation checks.
+    // Appended Build bodies already have the installed conformances.
+    typer.pending_data_implementations = Some(Vec::new());
+    typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(domains_by_source));
+    typer
+        .const_values_by_symbol
+        .resize(counts.symbol_count, None);
+    typer.const_symbols.resize(counts.symbol_count, false);
+    typer
+}
+
+fn empty_typer<'input>(
+    ast: &'input SyntaxTrees,
+    dense_index: &'input DenseSyntaxIndex,
+    resolved: &'input ResolvedSideTable,
+    typed: TypedSideTable,
+) -> SideTableTyper<'input> {
     SideTableTyper {
         refusal_messages: Vec::new(),
         unrestricted_boundary_parameters: Vec::new(),
@@ -336,49 +370,49 @@ fn new_typer<'input>(
         ast,
         dense_index,
         resolved,
-        typed: TypedSideTable::from_counts(counts),
-        root_by_symbol,
-        domains_by_source,
+        typed,
+        root_by_symbol: Vec::new(),
+        domains_by_source: DeclarationTable::default(),
         data_names: FlatFnvMap::new(),
-        data_symbols_by_name: FlatStrFnvMap::new(),
-        data_symbols_by_source_name: FlatStrFnvMap::new(),
-        empty_data: Vec::new(),
-        data_sources: FlatFnvMap::new(),
-        machine_satisfies: Vec::new(),
-        callback_applications: Vec::new(),
-        const_param_callable_requirements: Vec::new(),
+        data_symbols_by_name: DeclarationNames::new(),
+        data_symbols_by_source_name: DeclarationNames::new(),
+        empty_data: DeclarationTable::default(),
+        data_sources: DeclarationTable::default(),
+        machine_satisfies: DeclarationTable::default(),
+        callback_applications: DeclarationTable::default(),
+        const_param_callable_requirements: DeclarationTable::default(),
         data_fields: Vec::new(),
-        data_field_by_name: FlatStrFnvMap::new(),
-        data_field_by_position: FlatFnvMap::new(),
+        data_field_by_name: DeclarationNames::new(),
+        data_field_by_position: DeclarationTable::default(),
         data_variants: Vec::new(),
-        data_variant_by_name: FlatStrFnvMap::new(),
-        data_variant_by_ordinal: FlatFnvMap::new(),
-        data_variant_counts: FlatFnvMap::new(),
-        generic_params: generics::GenericParameters::default(),
+        data_variant_by_name: DeclarationNames::new(),
+        data_variant_by_ordinal: DeclarationTable::default(),
+        data_variant_counts: DeclarationTable::default(),
+        generic_params: DeclarationTable::default(),
         active_generic_params: Vec::new(),
-        type_aliases: FlatFnvMap::new(),
+        type_aliases: DeclarationTable::default(),
         active_alias_stack: Vec::new(),
         active_const_param_values: Vec::new(),
         boolean_family: None,
-        positive_widths: FlatFnvMap::new(),
+        positive_widths: DeclarationTable::default(),
         type_argument_depth: 0,
         type_lowering_depth: 0,
         type_argument_owner: None,
-        conformance_owners: Vec::new(),
-        attached_methods: Vec::new(),
+        conformance_owners: DeclarationTable::default(),
+        attached_methods: DeclarationTable::default(),
         active_machine_states: Vec::new(),
         local_bindings: Vec::new(),
         local_borrow_bindings: Vec::new(),
-        trait_schemas: Vec::new(),
-        trait_schema_by_symbol: FlatFnvMap::new(),
-        conformance_keys: Vec::new(),
-        conformance_member_types: Vec::new(),
-        conformance_identities: FlatFnvMap::new(),
+        trait_schemas: DeclarationTable::default(),
+        trait_schema_by_symbol: DeclarationTable::default(),
+        conformance_keys: DeclarationTable::default(),
+        conformance_member_types: DeclarationTable::default(),
+        conformance_identities: DeclarationTable::default(),
         pending_operational_refinement_checks: Vec::new(),
         pending_selection_checks: Vec::new(),
-        pending_data_implementations: Some(Vec::new()),
-        domain_carrier_types: FlatFnvMap::new(),
-        domain_index_param_symbols: FlatFnvMap::new(),
+        pending_data_implementations: None,
+        domain_carrier_types: DeclarationTable::default(),
+        domain_index_param_symbols: DeclarationTable::default(),
         owner_lifetime_counts: FlatFnvMap::new(),
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
@@ -387,8 +421,8 @@ fn new_typer<'input>(
         state_return_lifetime: None,
         state_return_type_ref: TypeReferenceHandle::invalid(),
         state_return_has_declared_lifetime: false,
-        const_values_by_symbol: vec![None; counts.symbol_count],
-        const_symbols: vec![false; counts.symbol_count],
+        const_values_by_symbol: DeclarationTable::default(),
+        const_symbols: Vec::new(),
         inferred_constants: Vec::new(),
         constant_depth: 0,
         case_type_equations: Vec::new(),
@@ -398,11 +432,11 @@ fn new_typer<'input>(
         active_match_variants: Vec::new(),
         state_domain_constraints: Vec::new(),
         top_level_machines: Vec::new(),
-        top_level_machine_by_source_name: FlatStrFnvMap::new(),
-        top_level_machine_by_name: FlatStrFnvMap::new(),
+        top_level_machine_by_source_name: DeclarationNames::new(),
+        top_level_machine_by_name: DeclarationNames::new(),
         top_level_machine_by_symbol: FlatFnvMap::new(),
         operator_machines: Vec::new(),
-        callback_generic_owners: FlatFnvMap::new(),
+        callback_generic_owners: DeclarationTable::default(),
         in_contract: false,
         in_cast_run: false,
     }
@@ -449,11 +483,13 @@ struct NamedField {
     requires_evidence: bool,
 }
 
+type DataFieldEntry<'input> = FieldDeclaration<&'input str>;
+
 #[derive(Debug, Clone)]
-struct DataFieldEntry<'input> {
+struct FieldDeclaration<Name> {
     owner_symbol: u32,
     field_index: u32,
-    field_name: &'input str,
+    field_name: Name,
     field_type: TypeId,
     field_type_ref: TypeReferenceHandle,
     is_mathematical_evidence: bool,
@@ -609,27 +645,33 @@ fn gcd_u128(mut first: u128, mut second: u128) -> u128 {
     first
 }
 
+type VariantPayloadField<'input> = PayloadDeclaration<&'input str>;
+
 #[derive(Debug, Clone)]
-struct VariantPayloadField<'input> {
+struct PayloadDeclaration<Name> {
     field_type_ref: TypeReferenceHandle,
     field_index: u32,
-    field_name: &'input str,
+    field_name: Name,
     field_type: TypeId,
 }
 
+type DataVariantEntry<'input> = VariantDeclaration<&'input str>;
+
 #[derive(Debug, Clone)]
-struct DataVariantEntry<'input> {
+struct VariantDeclaration<Name> {
     owner_symbol: u32,
-    variant_name: &'input str,
-    fields: Vec<VariantPayloadField<'input>>,
+    variant_name: Name,
+    fields: Vec<PayloadDeclaration<Name>>,
 }
 
 struct RegisteredMachine<'input> {
+    item_slot: Option<u32>,
     declaration: &'input Machine,
     symbol: Option<SymbolId>,
     signature: TypeId,
 }
 
+#[derive(Clone)]
 struct OperatorMachine {
     spelling: language_core::OperatorSpelling,
     machine_type: TypeId,
@@ -723,6 +765,7 @@ struct InheritedMethod {
     method_owner: u32,
 }
 
+#[derive(Clone)]
 struct ConformanceMethod {
     conformance_symbol: u32,
     inherited: Option<InheritedMethod>,
@@ -848,7 +891,7 @@ struct SideTableTyper<'input> {
 
     // Frozen frontend inputs and output side-table.
     root_by_symbol: Vec<ItemHandle>,
-    domains_by_source: FlatFnvMap<usize, Vec<SymbolId>>,
+    domains_by_source: DeclarationTable<'input, FlatFnvMap<usize, Vec<SymbolId>>>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
@@ -856,57 +899,61 @@ struct SideTableTyper<'input> {
 
     // Nominal data, field, and variant indexes.
     data_names: FlatFnvMap<u32, &'input str>,
-    data_symbols_by_name: FlatStrFnvMap<'input, Option<u32>>, // `None` value is a collision sentinel meaning multiple data types share this name.
-    data_symbols_by_source_name: FlatStrFnvMap<'input, Option<u32>>, // Same collision-sentinel convention, scoped per `SourceId`.
+    data_symbols_by_name: DeclarationNames<'input, Option<u32>>, // `None` value is a collision sentinel meaning multiple data types share this name.
+    data_symbols_by_source_name: DeclarationNames<'input, Option<u32>>, // Same collision-sentinel convention, scoped per `SourceId`.
     /// Nominal declarations whose default domain directly requires false.
-    empty_data: Vec<TypeId>,
-    data_sources: FlatFnvMap<u32, SourceId>,
-    machine_satisfies: Vec<(SymbolId, SymbolId, String, Vec<TypeId>, CallbackLifetimes)>,
-    callback_applications: Vec<(TypeReferenceHandle, Vec<TypeId>)>,
-    const_param_callable_requirements: Vec<(
-        u32,
-        u32,
-        typed_trees::side_table::TraitMethodId,
-        Vec<TypeId>,
-    )>,
+    empty_data: DeclarationTable<'input, Vec<TypeId>>,
+    data_sources: DeclarationTable<'input, FlatFnvMap<u32, SourceId>>,
+    machine_satisfies:
+        DeclarationTable<'input, Vec<(SymbolId, SymbolId, String, Vec<TypeId>, CallbackLifetimes)>>,
+    callback_applications: DeclarationTable<'input, Vec<(TypeReferenceHandle, Vec<TypeId>)>>,
+    const_param_callable_requirements: DeclarationTable<
+        'input,
+        Vec<(
+            u32,
+            u32,
+            typed_trees::side_table::TraitMethodId,
+            Vec<TypeId>,
+        )>,
+    >,
     data_fields: Vec<DataFieldEntry<'input>>,
-    data_field_by_name: FlatStrFnvMap<'input, NamedField>,
-    data_field_by_position: FlatFnvMap<(u32, u32), usize>,
+    data_field_by_name: DeclarationNames<'input, NamedField>,
+    data_field_by_position: DeclarationTable<'input, FlatFnvMap<(u32, u32), usize>>,
     data_variants: Vec<DataVariantEntry<'input>>,
-    data_variant_by_name: FlatStrFnvMap<'input, usize>,
-    data_variant_by_ordinal: FlatFnvMap<(u32, u32), usize>,
-    data_variant_counts: FlatFnvMap<u32, u32>,
+    data_variant_by_name: DeclarationNames<'input, usize>,
+    data_variant_by_ordinal: DeclarationTable<'input, FlatFnvMap<(u32, u32), usize>>,
+    data_variant_counts: DeclarationTable<'input, FlatFnvMap<u32, u32>>,
 
     // Generic, alias, and const-parameter scopes.
-    generic_params: generics::GenericParameters,
+    generic_params: DeclarationTable<'input, generics::GenericParameters>,
     active_generic_params: Vec<ActiveGenericParam>,
-    type_aliases: FlatFnvMap<u32, TypeReferenceHandle>,
+    type_aliases: DeclarationTable<'input, FlatFnvMap<u32, TypeReferenceHandle>>,
     active_alias_stack: Vec<u32>, // Cycle-detection stack for recursive type-alias expansion.
     active_const_param_values: Vec<(SymbolId, u64)>,
     boolean_family: Option<SymbolId>,
     // Resolved const parameter -> its declaring machine, only for proven widths.
-    positive_widths: FlatFnvMap<u32, u32>,
+    positive_widths: DeclarationTable<'input, FlatFnvMap<u32, u32>>,
     type_argument_depth: usize,
     type_lowering_depth: u16,
     type_argument_owner: Option<u32>,
 
     // Traits, conformances, domains, and methods.
-    conformance_owners: Vec<u32>,
-    attached_methods: Vec<AttachedMethodEntry>,
+    conformance_owners: DeclarationTable<'input, Vec<u32>>,
+    attached_methods: DeclarationTable<'input, Vec<AttachedMethodEntry>>,
     active_machine_states: Vec<(&'input str, TypeId)>,
     local_bindings: Vec<LocalBindingEntry<'input>>,
     local_borrow_bindings: Vec<(usize, String)>,
-    trait_schemas: Vec<TraitSchemaEntry>,
-    trait_schema_by_symbol: FlatFnvMap<u32, usize>,
-    conformance_keys: Vec<ConformanceKeyEntry>,
-    conformance_member_types: Vec<ConformanceMethod>,
-    conformance_identities: FlatFnvMap<u32, ConformanceValueIdentity>,
+    trait_schemas: DeclarationTable<'input, Vec<TraitSchemaEntry>>,
+    trait_schema_by_symbol: DeclarationTable<'input, FlatFnvMap<u32, usize>>,
+    conformance_keys: DeclarationTable<'input, Vec<ConformanceKeyEntry>>,
+    conformance_member_types: DeclarationTable<'input, Vec<ConformanceMethod>>,
+    conformance_identities: DeclarationTable<'input, FlatFnvMap<u32, ConformanceValueIdentity>>,
     pending_operational_refinement_checks: Vec<(SymbolId, SymbolId, SourceSpan)>,
     pending_selection_checks: Vec<(SymbolId, SymbolId, Vec<TypeId>, SourceSpan)>,
     // Drain after registering all conformances, then check body references immediately.
     pending_data_implementations: Option<Vec<(TypeId, TypeId, SourceSpan)>>,
-    domain_carrier_types: FlatFnvMap<u32, TypeId>,
-    domain_index_param_symbols: FlatFnvMap<u32, Vec<Option<u32>>>,
+    domain_carrier_types: DeclarationTable<'input, FlatFnvMap<u32, TypeId>>,
+    domain_index_param_symbols: DeclarationTable<'input, FlatFnvMap<u32, Vec<Option<u32>>>>,
 
     // Active state lifetime and return-type tracking.
     owner_lifetime_counts: FlatFnvMap<u32, u32>,
@@ -919,7 +966,7 @@ struct SideTableTyper<'input> {
     state_return_has_declared_lifetime: bool,
 
     // Constant evaluation and type-equation narrowing state.
-    const_values_by_symbol: Vec<Option<u64>>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
+    const_values_by_symbol: DeclarationTable<'input, Vec<Option<u64>>>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
     const_symbols: Vec<bool>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
     inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
     constant_depth: usize,
@@ -932,12 +979,12 @@ struct SideTableTyper<'input> {
 
     // Top-level machine lookup tables and contract-mode flag.
     top_level_machines: Vec<RegisteredMachine<'input>>,
-    top_level_machine_by_source_name: FlatStrFnvMap<'input, usize>,
-    top_level_machine_by_name: FlatStrFnvMap<'input, usize>,
+    top_level_machine_by_source_name: DeclarationNames<'input, usize>,
+    top_level_machine_by_name: DeclarationNames<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
     operator_machines: Vec<OperatorMachine>,
     // (declaring owner, parameter index) -> generic signature of the callback.
-    callback_generic_owners: FlatFnvMap<(u32, u32), u32>,
+    callback_generic_owners: DeclarationTable<'input, FlatFnvMap<(u32, u32), u32>>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
     in_cast_run: bool, // True while typing inner entries of a simultaneous domain-cast run.
 }

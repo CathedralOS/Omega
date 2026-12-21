@@ -76,7 +76,7 @@ pub(super) fn close_specializations(
             if template_record.enclosing_type_params_len > 0 {
                 let start = template_record.enclosing_type_params_start as usize;
                 let end = start + template_record.enclosing_type_params_len as usize;
-                &index.enclosing_type_params[start..end]
+                &index.catalog().enclosing_type_params[start..end]
             } else {
                 match template_record.body_source {
                     MachineBodySource::ConformanceMember {

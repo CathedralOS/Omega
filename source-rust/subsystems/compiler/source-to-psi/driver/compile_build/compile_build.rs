@@ -21,6 +21,7 @@ use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
 mod prelude;
 mod session;
+mod storage;
 pub(super) use session::BuildPrelude;
 use source_text::{SourceId, Span};
 use std::sync::Arc;
@@ -97,6 +98,7 @@ impl BuildProviders {
 /// Typed Build interval with its resolved interpreter provider declarations.
 pub struct SideTableBuildInterval {
     appended: Option<prepared_source::side_table::PreparedSideTable>,
+    frontend: Option<crate::SourceFrontends>,
     providers: BuildProviders,
     pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
@@ -423,6 +425,7 @@ impl SideTableBuildInterval {
             program,
             files,
             appended: _,
+            frontend,
             build_sources: _,
             entry: _,
             build_file_aliases,
@@ -639,8 +642,14 @@ impl SideTableBuildInterval {
 
         // Drop all frontend AST and side-table memory at the Stage 05 cliff so
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
-        drop(prepared);
-        drop(program);
+        if let Some(frontend) = frontend
+            && let Some(Some(prefix)) = frontend.build.get()
+        {
+            prefix.recycle(program, prepared);
+        } else {
+            drop(prepared);
+            drop(program);
+        }
 
         // Stage 06: source-free checking.
         let lowered =
@@ -1853,6 +1862,7 @@ impl BuildStageSource {
         let providers = BuildProviders::resolve(&program, &files, providers)?;
         Ok(SideTableBuildInterval {
             appended: None,
+            frontend: None,
             providers,
             program,
             files,
