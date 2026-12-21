@@ -12,7 +12,7 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Closed-set `DRW2` packet parser, deployment origin verifier (committed Git
-// revisions and working trees), and historical `construct.py` graph loader.
+// revisions and working trees), and hosted/historical graph loader.
 public data PacketView [copy] {
     valid: bool8;
     purpose: u32;
@@ -440,9 +440,9 @@ public machine parse_packet_view(
                         let packet_length_value: u64 = packet.length;
                         let abs_path_start: u64 = view.arena_offset +| path_start;
                         let abs_path_end: u64 = view.arena_offset +| path_end;
-                        let bounds_ok: bool8 = supplier < view.package_count && source_start <= source_end && source_end <= view.arena_length && path_start < path_end
-                            && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value && abs_path_start <= abs_path_end
-                            && abs_path_end <= packet_length_value;
+                        let bounds_ok: bool8 = supplier < view.package_count && source_start <= source_end && source_end <= view.arena_length
+                            && path_start < path_end && path_end <= view.arena_length && view.arena_offset +| view.arena_length <= packet_length_value
+                            && abs_path_start <= abs_path_end && abs_path_end <= packet_length_value;
                         transition bounds_ok {
                             false -> false,
                             true -> {
@@ -905,7 +905,7 @@ public machine verify_deployment_packet(
             true -> blocks? build_roots_from_graph_and_verify(packet, view, repo_root, revision, has_imports_override, imports_override, graph_override),
             false ->
                 match blocks? load_historical_construct_graph(repo_root, revision) {
-                    |hosted_graph|::HostedGraphBuildOutcome::Failed -> make_verify_outcome(false, "failed loading hosted package graph from construct.py"),
+                    |hosted_graph|::HostedGraphBuildOutcome::Failed -> make_verify_outcome(false, "failed loading hosted package graph"),
                     |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as loaded_graph } -> {
                         let outcome: VerifyOutcome = blocks? build_roots_from_graph_and_verify(
                             packet,
@@ -2432,29 +2432,34 @@ public machine load_historical_construct_graph(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
+    let default_inputs_tsv: @[u8] = "core\tomega_language_core\tsource/library/core\t1\nsystem\tsystem\tsystem\nbuild\tomega\tbuild\tsystem\n";
     let construct_rel: @[u8] = "tests/bootstrap/independent/construct.py";
-    transition blocks? |git_ops|::snapshot_file(repo_root, revision, construct_rel) {
-        |git_ops|::BytesOutcome::Failed -> |hosted_graph|::HostedGraphBuildOutcome::Failed,
-        |git_ops|::BytesOutcome::Ok { bytes as script_buffer } -> {
-            let script_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@script_buffer.run);
-            let script_capacity: u64 = script_storage.length;
-            let script_length: u64 = script_buffer.length;
-            transition script_length <= script_capacity {
-                false -> {
-                    |buffer_lib|::buffer_close(move script_buffer);
-                    |hosted_graph|::HostedGraphBuildOutcome::Failed
-                },
-                true -> {
-                    let outcome: |hosted_graph|::HostedGraphBuildOutcome = blocks? build_graph_from_parsed_script(
-                        repo_root,
-                        revision,
-                        @script_storage[0..script_length]
-                    );
-                    |buffer_lib|::buffer_close(move script_buffer);
-                    move outcome
+    transition revision.length == 0u64 {
+        true -> blocks? load_observed_product_rows(repo_root, "", default_inputs_tsv),
+        false ->
+            match blocks? |git_ops|::snapshot_file(repo_root, revision, construct_rel) {
+                |git_ops|::BytesOutcome::Failed -> blocks? load_observed_product_rows(repo_root, revision, default_inputs_tsv),
+                |git_ops|::BytesOutcome::Ok { bytes as script_buffer } -> {
+                    let script_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@script_buffer.run);
+                    let script_capacity: u64 = script_storage.length;
+                    let script_length: u64 = script_buffer.length;
+                    transition script_length <= script_capacity {
+                        false -> {
+                            |buffer_lib|::buffer_close(move script_buffer);
+                            |hosted_graph|::HostedGraphBuildOutcome::Failed
+                        },
+                        true -> {
+                            let outcome: |hosted_graph|::HostedGraphBuildOutcome = blocks? build_graph_from_parsed_script(
+                                repo_root,
+                                revision,
+                                @script_storage[0..script_length]
+                            );
+                            |buffer_lib|::buffer_close(move script_buffer);
+                            move outcome
+                        }
+                    }
                 }
             }
-        }
     }
 
     machine build_graph_from_parsed_script(

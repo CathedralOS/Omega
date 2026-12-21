@@ -30,6 +30,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../route-report" }));
     let compiler_cases_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../independent/cases/compiler_cases" });
     _ = |dependency|::add(builder, compiler_cases_dep, @allowed[..]);
+    let delta_lit_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../independent/delta/delta_literal_compiler" });
+    _ = |dependency|::add(builder, delta_lit_dep, @allowed[..]);
+    let epsilon_common_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../independent/epsilon/common" });
+    _ = |dependency|::add(builder, epsilon_common_dep, @allowed[..]);
     let gate_lib_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../gate_lib" });
     _ = |dependency|::add(builder, gate_lib_dep, @allowed[..]);
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

@@ -284,5 +284,5 @@ frontend, Psi publication and register lowering stages.
 
 ```sh
 /tmp/omega-app/omega-program build --target alpha_bootstrap --build-dir /tmp/omega-alpha example.omg
-python3 tests/bootstrap/interpreted/alpha/reference/alpha_ref.py /tmp/omega-alpha/omega-program.tape
+omega build --build-dir build/alpha-ref tests/bootstrap/interpreted/alpha/reference/build.omg && ./build/alpha-ref/omega-program /tmp/omega-alpha/omega-program.tape
 ```

@@ -229,7 +229,7 @@ provider, checks each call's reach and emits Alpha HALT with the evaluated
 signed i32 status. A different deployment refuses before publication.
 The independent process-domain test builds an embedding with a fixed
 deployment and checks the full status alongside the Linux seed observation.
-[Standalone test](../../../tests/bootstrap/independent/services/process_domain.py)
+[Standalone test](../../../tests/bootstrap/independent/services/process_domain/)
 
 A standalone deployment can also supply the distinct package roots of a
 verified immutable Git snapshot. The application registers direct Product dependencies by importing `{omega}/build/dependency.omg` and calling
@@ -263,7 +263,7 @@ checks that each source interval fits and consumes the complete declared
 arena before publishing any rows. The host compares each Product and Build
 path and its exact bytes against Git. A source present in only one inventory
 fails the check.
-[Origin verifier](../../../tests/bootstrap/independent/deployment_origins.py)
+[Origin verifier](../../../tests/bootstrap/independent/deployment_origins/)
 
 The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
@@ -476,26 +476,22 @@ A two-file control with 8,192 and 8,194 rows resolves its last type as
 `[u16; 42]`. Combining those declarations in one file returns a capacity
 refusal when the last array requests rows 16,385 and 16,386.
 
-The [type-row control](../../../tests/bootstrap/independent/hosted/build_rows/build_type_rows.epsilon)
-checks both allocation bounds and the source of each array shape. From the
-repository root, set `evaluator_dir` to the output directory of
-[`deployment_evaluator.py`](../../../tests/bootstrap/independent/epsilon/deployment_evaluator.py).
-Use its matching checked Delta closure and seed-built executable:
+The [type-row control](../../../tests/bootstrap/independent/hosted/build_rows/build_type_rows.epsilon) checks both allocation bounds and the source of each array shape. From the repository root, build [`deployment_evaluator`](../../../tests/bootstrap/independent/epsilon/deployment_evaluator/cli/build.omg), run it to produce `evaluator_dir` with its matching checked Delta closure and seed-built executable, and pass `evaluator_dir` with `tests/bootstrap/independent/hosted/build_rows/build_type_rows.epsilon`:
 
 ```sh
 work=$(mktemp -d)
 mbx xtask source-closure bootstrap/omega/compiler/omega_compiler.epsilon.sources "$work/compiler.epsilon"
-PYTHONPATH=tests/bootstrap python3 - "$work" "$evaluator_dir" <<'PYTHON'
-from pathlib import Path
-import sys
-from conformance.vectors import epsilon_request
-
-work, evaluator = map(Path, sys.argv[1:])
-source = (work / "compiler.epsilon").read_bytes()
-source += Path("tests/bootstrap/independent/hosted/build_rows/build_type_rows.epsilon").read_bytes()
-request = epsilon_request((evaluator / "epsilon.delta").read_bytes(), source, b"")
-(work / "check.eereq").write_bytes(request)
-PYTHON
+cat "$work/compiler.epsilon" tests/bootstrap/independent/hosted/build_rows/build_type_rows.epsilon > "$work/source.epsilon"
+src_len=$(wc -c < "$work/source.epsilon")
+printf 'EEREQ\001\000\000\001\000\000\000' > "$work/check.eereq"
+printf "\\%03o\\%03o\\%03o\\%03o" \
+  $((src_len & 255)) $(((src_len >> 8) & 255)) $(((src_len >> 16) & 255)) $(((src_len >> 24) & 255)) |
+  xargs printf >> "$work/check.eereq"
+printf '\000\000\000\000' >> "$work/check.eereq"
+sha256sum "$evaluator_dir/epsilon.delta" |
+  awk 'BEGIN{for(n=0;n<256;n++)h[sprintf("%02x",n)]=sprintf("\\%03o",n)}{for(i=1;i<=63;i+=2)printf "%s",h[substr($1,i,2)]}' |
+  xargs printf >> "$work/check.eereq"
+cat "$work/source.epsilon" >> "$work/check.eereq"
 "$evaluator_dir/deployed-evaluator" < "$work/check.eereq" > "$work/observation"
 printf '\000\052\000\000\000' | cmp - "$work/observation"
 ```
@@ -1563,7 +1559,8 @@ tapes on Alpha. The second command separately exercises the live Build-path
 helpers on a valid path, a traversal and an empty path component.
 
 ```sh
-python3 tests/bootstrap/independent/cases/compiler_cases.py \
+omega build --build-dir build/compiler-cases tests/bootstrap/independent/cases/compiler_cases/cli/build.omg
+./build/compiler-cases/omega-program \
   tests/fixtures/bootstrap/compiler_cases/shared_subranges "$constructor" "$output"
 omega run tests/bootstrap/independent/cases/directory_names/build.omg -- "$constructor" \
   --case quoted-image-original-valid-path --case quoted-image-original-traversal \
@@ -1986,7 +1983,7 @@ explicit ceiling publishes its authored set and rejects an excess at the
 contributing call. The construction suite uses the actual core process service
 declarations across a package edge and runs the resulting tape on Alpha.
 [Service checker](resolution/services/services.epsilon) ·
-[Construction suite](../../../tests/bootstrap/independent/services/service_reach.py)
+[Construction suite](../../../tests/bootstrap/independent/services/service_reach/)
 
 A Build can receive the core sandbox stream declarations before it selects a
 provider. The bootstrap checker resolves each requirement's parameter and result
@@ -2621,7 +2618,7 @@ and [initializer order](../../../tests/bootstrap/conformance/omega/values/payloa
 
 ### Nested expression call controls
 
-`python3 tests/bootstrap/independent/cases/compiler_cases.py tests/fixtures/bootstrap/compiler_cases/nested_calls CONSTRUCTOR NEW_DIRECTORY`
+`omega build --build-dir build/compiler-cases tests/bootstrap/independent/cases/compiler_cases/cli/build.omg && ./build/compiler-cases/omega-program tests/fixtures/bootstrap/compiler_cases/nested_calls CONSTRUCTOR NEW_DIRECTORY`
 runs a supplied source-built Epsilon constructor on closed-source-set requests.
 The positive cases execute the emitted tapes on the audited Alpha seed; twins
 exercise signatures, lexical visibility, runtime capture, entry requirements,

@@ -33,7 +33,7 @@ Run `epsilon --profile historical-at` to replay the five originally published re
 
 ## Pure Omega conformance vectors (`vectors/`)
 
-The pure `BuildProduct::Package` at [`vectors/build.omg`](vectors/build.omg) ports the shared conformance vector corpus into Omega so bootstrap test packages can import vectors directly without Python (`vectors.py` remains in place until remaining Python gates retire):
+The pure `BuildProduct::Package` at [`vectors/build.omg`](vectors/build.omg) provides the shared conformance vector corpus in Omega so bootstrap test packages can import vectors directly:
 
 - `vectors.omg`: unified facade re-exporting constants, helpers, `GAMMA_CASES` / `INVALID_GAMMA` (`gamma.omg`), Epsilon evaluator, input-view, historical-`@`, and syntax-control cases (`epsilon.omg`, `epsilon_syntax.omg`), OCREQ V1 request/digest/frame builders (`ocreq.omg`), and provenance, lineage, phase3 lineage, service, and multifile OCREQ suites (`ocreq_cases.omg`, `ocreq_multifile.omg`).
 - `byte_arena.omg` & `case_table.omg`: `OsPageMemory`-backed dynamic byte arenas and indexed case tables with explicit capacity growth.

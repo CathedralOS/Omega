@@ -366,12 +366,12 @@ Both successors still run on the audited Alpha seed. The verified
 manifest records which evaluator ran D.
 
 On Linux x86-64, add `--compiled` to the fixed-point command to compile D
-through [the mixed route](../../route.py). This starts a cold native build
+through [the mixed route](../../route/). This starts a cold native build
 with live pairs and the construction profile. The route compiles the same
 customer as source. The 192 MiB input limit now covers only the request and
 installed core. The standard Delta compiler still builds the Epsilon
 compiler. For the subject alone, the route uses the constructor’s
-[packed literal lowering](../../independent/delta/delta_literal_compiler.py)
+[packed literal lowering](../../independent/delta/delta_literal_compiler/)
 and matching compact support. This keeps the installed snapshot literals
 within the 128 MiB Gamma output limit. The gate checks the original compiler,
 support and Epsilon closure against its pins, derives the packed pair from
@@ -383,7 +383,8 @@ records `compiled-linux-live` and applies the same two successor checks.
 To frame the working compiler capture for this gate, run
 
 ```sh
-python3 tests/bootstrap/independent/construct.py --ocreq --input build/compiler.ocreq
+omega build --build-dir build/construct tests/bootstrap/independent/construct/cli/build.omg
+./build/construct/omega-program --ocreq --input build/compiler.ocreq
 ```
 
 Supply the printed SHA-256 and request path together. This mode encodes the

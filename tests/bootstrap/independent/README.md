@@ -4,17 +4,17 @@
 
 ## Trace the hosted Omega build
 
-1. [construct.py](construct.py) (and its native Omega library/CLI under [construct/](construct/)) captures the ordinary [Omega application](../../../source/application/) and its package edges. The Build entry selects `product.omg`.
-2. [deployment_origins.py](deployment_origins.py) (paired with [deployment_origins/](deployment_origins/)) checks the files of a pinned revision. [whole_request.py](whole_request.py) (paired with [whole_request/](whole_request/)) prepares the evaluator and compiler inputs.
+1. [construct/](construct/) captures the ordinary [Omega application](../../../source/application/) and its package edges. The Build entry selects `product.omg`.
+2. [deployment_origins/](deployment_origins/) checks the files of a pinned revision. [whole_request/](whole_request/) prepares the evaluator and compiler inputs.
 3. [replay_hosted_build/](replay_hosted_build/) compares Build selections. The [hosted observers](hosted/) (`hosted/hosted_build_stage/cli`, `hosted/hosted_requests/cli`, `hosted/test_group_join/cli`) inspect the results. A matching plan still needs Product compilation and execution.
 
 Capture the current checkout and run the Omega construct & hosted tests from the repository root.
 
 ```sh
 omega run --tests tests/bootstrap/independent/construct/lib/build.omg
-omega build tests/bootstrap/independent/construct/cli/build.omg --output build/construct-cli
-omega build tests/bootstrap/independent/construct/tests_cli/build.omg --output build/construct-tests
-omega build tests/bootstrap/independent/hosted/tests_cli/build.omg --output build/hosted-tests
+omega build --build-dir build/construct-cli tests/bootstrap/independent/construct/cli/build.omg
+omega build --build-dir build/construct-tests tests/bootstrap/independent/construct/tests_cli/build.omg
+omega build --build-dir build/hosted-tests tests/bootstrap/independent/hosted/tests_cli/build.omg
 ```
 
 ## Refresh the compiler's Product registrations
@@ -23,14 +23,14 @@ omega build tests/bootstrap/independent/hosted/tests_cli/build.omg --output buil
 package roots and Product edges from the ordinary Linux Build observer.
 The observer runs only when refreshing or comparing a snapshot. Bootstrap
 reads the reviewed rows directly. The implicit core, system role and private
-preparing Build registrations remain in `HOSTED_INPUTS` in [construct.py](construct.py).
+preparing Build registrations remain in `HOSTED_INPUTS` in [construct/lib/hosted_graph.omg](construct/lib/hosted_graph.omg).
 
 Admission checks the captured request against the application and its
 declared path dependencies. When a Build changes those dependencies, refresh
 the registrations in the same change. To reproduce the check locally, run
 
 ```sh
-(cd tests/bootstrap/independent && python3 -B -S -m unittest test_construct.ConstructionInputTests.test_compiler_input_uses_the_hosted_application_and_its_build)
+omega build --build-dir build/construct-tests tests/bootstrap/independent/construct/tests_cli/build.omg && ./build/construct-tests/omega-program
 ```
 
 From the repository root, run the observer on the complete source tree.
@@ -70,15 +70,17 @@ storage (`--live-pairs`, overridable with `--cumulative-pairs`) so large
 multi-hundred-unit closures do not exhaust the evaluator's cumulative
 allocation budget. When Gamma and Epsilon both run natively with the
 construction profile, this case and `--expect-omega-exit` use the
-[256 MiB Linux image publisher](native/linux_image_compiler.py) for the
+[256 MiB Linux image publisher](native/linux_image_compiler/build.omg) for the
 constructor executable. The compiler that builds the publisher reserves
 the larger buffer. The publisher raises the image limit while preserving
 the ordinary input and output limits of the constructor itself. Reuse
-the executable for each [probe](closure_probe.py).
+the executable for each [probe](closure_probe/cli/build.omg).
 
 ```sh
-python3 tests/bootstrap/route.py build/closure-route --gamma native --delta native --epsilon native --case omega-constructor --seconds 1200
-python3 tests/bootstrap/independent/closure_probe.py --constructor build/closure-route/subject.elf --seconds 1800
+omega build --build-dir build/route-cli tests/bootstrap/route/cli/build.omg
+./build/route-cli/omega-program build/closure-route --gamma native --delta native --epsilon native --case omega-constructor --seconds 1200
+omega build --build-dir build/closure-probe tests/bootstrap/independent/closure_probe/cli/build.omg
+./build/closure-probe/omega-program --constructor build/closure-route/subject.elf --seconds 1800
 ```
 
 Repeat `--package` to select rungs, for example `--package source-text
@@ -135,11 +137,11 @@ precedes the Epsilon observation and contributes no offset.
 
 | Subject | Entry |
 | --- | --- |
-| Native Gamma and its successors | [Native compiler](native/source_test.py) and [successor runs](native/successor_test/cli/) |
-| Delta syntax and literal compilation | [Syntax](delta/delta_syntax/) and [literal compiler](delta/delta_literal_compiler/) ([Python](delta/delta_literal_compiler.py)) |
+| Native Gamma and its successors | [Native compiler](native/source_test/) and [successor runs](native/successor_test/cli/) |
+| Delta syntax and literal compilation | [Syntax](delta/delta_syntax/) and [literal compiler](delta/delta_literal_compiler/) |
 | Epsilon programs | [Compiler tests](epsilon/README.md) |
-| Omega language rules | [Case runner](cases/compiler_cases.py), [Omega case library](cases/compiler_cases/), suite runners (`cases/<suite>/`), and [source cases](../../fixtures/bootstrap/compiler_cases/) |
-| Service grants and effects | [Process domain](services/process_domain.py) and [service reach](services/service_reach.py) |
-| Product and regression inputs | [Wire decoder](product/product_wire.py), [request clearing](product/request_clear/) and [streaming parser](product/streaming_parse/) |
+| Omega language rules | [Omega case library](cases/compiler_cases/), suite runners (`cases/<suite>/`), and [source cases](../../fixtures/bootstrap/compiler_cases/) |
+| Service grants and effects | [Process domain](services/process_domain/) and [service reach](services/service_reach/) |
+| Product and regression inputs | [Wire decoder](product/product_wire/), [request clearing](product/request_clear/) and [streaming parser](product/streaming_parse/) |
 
 [Fixtures](fixtures/) supply isolated inputs for these runs.

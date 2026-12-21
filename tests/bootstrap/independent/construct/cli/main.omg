@@ -1197,7 +1197,7 @@ machine main()
                                     |hosted_graph|::HostedGraphBuildOutcome::Failed -> {
                                         |buffer_lib|::buffer_close(move root_buffer);
                                         options_close(move options);
-                                        |stderr_console|::ErrorConsole::write_line("failed loading hosted graph from construct.py");
+                                        |stderr_console|::ErrorConsole::write_line("failed loading hosted graph");
                                         |process_exit|::ProcessExit::exit_process(1)
                                     },
                                     |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
@@ -1439,7 +1439,10 @@ machine main()
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as existing_json } -> {
                                 let mr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@existing_json.run);
-                                let json_eq: bool8 = existing_json.length <= mr.length && |buffer_lib|::bytes_equal(@mr[0..existing_json.length], manifest_slice);
+                                let json_eq: bool8 = existing_json.length <= mr.length && |buffer_lib|::bytes_equal(
+                                    @mr[0..existing_json.length],
+                                    manifest_slice
+                                );
                                 |buffer_lib|::buffer_close(move existing_json);
                                 json_eq
                             }
@@ -1704,11 +1707,11 @@ machine main()
             true -> {
                 let json_p: @[u8] = @jpr[0..json_path_buffer.length];
                 let res_p: @[u8] = @rpr[0..result_path_buffer.length];
-                let distinct_paths: bool8 = !|buffer_lib|::bytes_equal(eff_in, eff_out) && !|buffer_lib|::bytes_equal(eff_in, compiler_slice) && !|buffer_lib|::bytes_equal(
-                    eff_out,
-                    compiler_slice
-                ) && !|buffer_lib|::bytes_equal(eff_in, json_p) && !|buffer_lib|::bytes_equal(eff_in, res_p) && !|buffer_lib|::bytes_equal(eff_out, json_p)
-                    && !|buffer_lib|::bytes_equal(eff_out, res_p);
+                let distinct_paths: bool8 = !|buffer_lib|::bytes_equal(eff_in, eff_out) && !|buffer_lib|::bytes_equal(eff_in, compiler_slice)
+                    && !|buffer_lib|::bytes_equal(eff_out, compiler_slice) && !|buffer_lib|::bytes_equal(eff_in, json_p) && !|buffer_lib|::bytes_equal(
+                    eff_in,
+                    res_p
+                ) && !|buffer_lib|::bytes_equal(eff_out, json_p) && !|buffer_lib|::bytes_equal(eff_out, res_p);
                 transition distinct_paths {
                     false -> {
                         |stderr_console|::ErrorConsole::write_line("the constructor, input, manifests and output need distinct paths");
@@ -1813,7 +1816,8 @@ machine main()
         let dec: |wire_v2|::EpsilonOutcome = decode_run_observation(@run_res);
         let stdout_len: u64 = run_res.stdout_buffer.length;
         let stderr_len: u64 = run_res.stderr_buffer.length;
-        let has_tape: bool8 = dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_start <= dec.tape_end && dec.tape_end <= stdout_len && dec.tape_end > dec.tape_start;
+        let has_tape: bool8 = dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_start <= dec.tape_end && dec.tape_end <= stdout_len
+            && dec.tape_end > dec.tape_start;
         let accepted: bool8 = run_res.ok && run_res.exited && exit_code_value == 0u32 && stderr_len == 0u64 && has_tape;
         let tape_written: bool8 = match accepted {
             false -> true,

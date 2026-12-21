@@ -42,6 +42,7 @@ Run the [Alpha cases](../../../../tests/bootstrap/independent/cases/diff_normali
 with a native constructor and a new output directory.
 
 ```sh
-python3 tests/bootstrap/independent/cases/compiler_cases.py \
+omega build --build-dir build/compiler-cases tests/bootstrap/independent/cases/compiler_cases/cli/build.omg
+./build/compiler-cases/omega-program \
   tests/bootstrap/independent/cases/diff_normalizer "$constructor" "$output" --seconds 15
 ```

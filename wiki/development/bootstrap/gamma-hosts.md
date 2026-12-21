@@ -44,16 +44,17 @@ can read `(c_chars4 at 'p' 'a' 'i' 'r')` on one line. A name differing at the
 last character still goes through ordinary name lookup. The two shared source
 files went from 33,737 to 31,662 bytes. Cold self-compilation produced a
 212,403-byte Alpha tape (previously 230,666) and a 226,310-byte Linux binary
-(previously 226,861). [Keyword reader](../../../bootstrap/gamma/compiler/compiler.gamma) · [Differential checks](../../../tests/bootstrap/compiled.py)
+(previously 226,861). [Keyword reader](../../../bootstrap/gamma/compiler/compiler.gamma) · [Differential checks](../../../tests/bootstrap/lib/compiled/)
 
-From the repository root, use fresh output directories. The Python comparison
-harness runs outside the construction chain. Its `xtask source-closure`
+From the repository root, use fresh output directories. The Omega host-matrix
+runner runs outside the construction chain. Its `xtask source-closure`
 helper materializes the ordered support bytes used in the test request.
 
 ```sh
 tests/bootstrap/linux_x86_64/bootstrap --alpha . /tmp/omega-gamma-alpha
 tests/bootstrap/linux_x86_64/bootstrap . /tmp/omega-gamma-linux
-python3 tests/bootstrap/gamma_host_matrix.py --epsilon \
+omega build --build-dir /tmp/gamma-host-matrix tests/bootstrap/gamma_host_matrix/cli/build.omg
+/tmp/gamma-host-matrix/omega-program --epsilon \
   /tmp/omega-gamma-alpha /tmp/omega-gamma-linux /tmp/omega-host-comparison
 ```
 

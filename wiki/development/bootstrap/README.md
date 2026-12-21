@@ -25,7 +25,8 @@ runs. Each selector accepts `interpret`, `alpha`, `native` (Linux x86-64), or
 `all`. This command holds Gamma and Delta fixed while varying Epsilon.
 
 ```sh
-python3 tests/bootstrap/route.py /tmp/omega-three --gamma native --delta interpret --epsilon all
+omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg
+/tmp/route-cli/omega-program /tmp/omega-three --gamma native --delta interpret --epsilon all
 ```
 
 The default control reads `Z`, writes it, and exits 90. All three routes
@@ -54,7 +55,7 @@ Delta program for the stdin control. The direct Delta interpreter ran it on
 `Z`. The alternate Delta translator produced 82,080 bytes of Gamma and the
 seed-built Gamma interpreter ran those bytes. Both returned `00 5a 00 00 00 5a`.
 The translated-Epsilon wrong-base case stopped at its compiler with
-`rejected 18 2032`. [Route runner](../../../tests/bootstrap/route.py)
+`rejected 18 2032`. [Route runner](../../../tests/bootstrap/route/)
 
 ### Check one layer on native hosts
 
@@ -66,7 +67,8 @@ twelve answers per byte, including digit membership in four bases directly
 and through a function taking the named enum, plus exit 42 on all three routes.
 
 ```sh
-python3 tests/bootstrap/route.py /tmp/omega-bytes --gamma native --delta native --epsilon all --case omega-byte-classes --reuse-stages
+omega build --build-dir /tmp/route-cli tests/bootstrap/route/cli/build.omg
+/tmp/route-cli/omega-program /tmp/omega-bytes --gamma native --delta native --epsilon all --case omega-byte-classes --reuse-stages
 ```
 
 Use `--case omega-wrong-base` with the same command and a fresh output directory
@@ -183,7 +185,7 @@ observations have SHA-256
 The 3,745-byte twin changed just the forwarding argument. The interpreter
 returned `02 12 f0 07 00 00`. Both compiler targets stopped at their shared
 frontend with the complete response `rejected 18 2032`. Each positive
-compiled target ran the generated guest. [Source and oracle](../../../tests/bootstrap/independent/epsilon/enum_test.py)
+compiled target ran the generated guest. [Source and oracle](../../../tests/bootstrap/independent/epsilon/enum_test/)
 
 For a source audit, start with what each Gamma choice adds to a cold build from Alpha and Beta.
 
@@ -199,7 +201,7 @@ tape emitter into that route. The two compiled Gamma hosts share code, so
 agreement with the separately written evaluator checks something their agreement
 alone cannot. The table above counts completed classifier observations. A
 whole-chain audit also has to follow Delta and Epsilon through the chosen path.
-[Gamma sources](../../../bootstrap/gamma/README.md) · [Route stages](../../../tests/bootstrap/route.py)
+[Gamma sources](../../../bootstrap/gamma/README.md) · [Route stages](../../../tests/bootstrap/route/)
 
 On the four-byte control, the Alpha-hosted direct Delta interpreter running
 the Epsilon interpreter produced the expected 53 bytes in 267.92 CPU seconds.
@@ -257,7 +259,7 @@ The Linux executable (468,679 bytes, `fc95d11d86c8…`) and Alpha tape (880,161 
 To repeat the experiment with the pinned compiler sources, use a fresh
 checkout of the positive runner and select the two test files that added the
 named refusal. A recent checkout also runs both names against its own sources.
-Each output directory keeps the row receipts. [Route runner](../../../tests/bootstrap/route.py)
+Each output directory keeps the row receipts. [Route runner](../../../tests/bootstrap/route/)
 
 ```sh
 git worktree add --detach /tmp/omega-classifier-pair 8da0d6a9f82
@@ -301,7 +303,7 @@ Linux evaluators. Both returned the complete 311-byte punctuation observation, S
 `a59a295c5dbbaabad2dc98346265ed39109a4d2c63c621e6d870252676448c2a`.
 [Alpha producer](https://github.com/CathedralOS/Omega/pull/4628) · [Linux producer](https://github.com/CathedralOS/Omega/pull/4640) · [Public scanner observations](https://github.com/CathedralOS/Omega/pull/4645)
 
-[Public lexer cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py) ·
+[Public lexer cases](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/) ·
 [Punctuation observations](../../../tests/bootstrap/independent/epsilon/lexing/lexer_punctuation_main.epsilon)
 
 On the merged quoted scanner at `8f650128e09`, all three Epsilon choices
@@ -323,7 +325,7 @@ Read each row from left to right after the common Alpha and Beta steps.
 
 | Gamma runs the Delta implementation on | How the Epsilon tool runs | Epsilon program runs as | Result |
 | --- | --- | --- | --- |
-| Alpha and Linux | Direct Delta interpreter | Interpreted Epsilon | Both hosts passed five language checks and two syntax refusals. On Linux the four Omega lexer predicates matched on six input bytes. [Run](../../../tests/bootstrap/interpreted/delta/interpreter.py) |
+| Alpha and Linux | Direct Delta interpreter | Interpreted Epsilon | Both hosts passed five language checks and two syntax refusals. On Linux the four Omega lexer predicates matched on six input bytes. [Run](../../../tests/bootstrap/interpreted/delta/interpreter.md) |
 | Interpreter | Interpreted Gamma | Interpreted Epsilon | Four lexer predicates matched on six inputs. Portable Omega compilation reached 300 s. [Run](../../../tests/bootstrap/interpreted/epsilon/README.md) |
 | Alpha | Alpha | Interpreted Epsilon | The wire decoder and `Request.clear` compiled and ran. [Run](compiled-alpha.md#compare-a-production-request-operation-across-evaluator-hosts) |
 | Linux | Linux | Interpreted Epsilon | Both Omega programs matched the Alpha-hosted builds byte for byte. [Run](gamma-hosts.md) |
@@ -367,7 +369,7 @@ through `omega0` and `omega` yet.
   scanner tests build that module, run its Epsilon entry, and compare its
   observations to the evaluator. Some older scalar tests invoke individual
   generated functions through a test-written Delta driver. Those runs cover the
-  called functions only. [Scanner tests](../../../tests/bootstrap/independent/epsilon/lexer_scan_test.py) ·
+  called functions only. [Scanner tests](../../../tests/bootstrap/independent/epsilon/lexer_scan_test/) ·
   [Function tests](../../../tests/bootstrap/independent/epsilon/compile_test/)
 
 ## Whole Omega compiler
@@ -463,7 +465,7 @@ On the last three snapshots Linux compiled the two-package wire decoder into a
 It exited 42 on the seed. Removing the import edge produced a refusal at
 byte 11 and appending data to the valid packet produced a framing refusal.
 The last executable also refused all 16 one-through-sixteen byte truncations.
-[Wire customer](../../../tests/bootstrap/independent/product/product_wire.py)
+[Wire customer](../../../tests/bootstrap/independent/product/product_wire/)
 
 Keeping units 0 and 19 through 25 in their original order, with the same
 packages, dependency edges, paths and entry, reproduces the 105,548-byte
@@ -487,7 +489,7 @@ the read-only `remaining_input` field to the frozen model described below.
 Type formation returns a non-place `("view", U8)`. Execution returns
 `("view", U8, self.stdin, self.stdin_index, len(self.stdin))`. It passed
 all six independent input-view cases and the wire decoder’s three controls.
-[Input-view cases](../../../tests/bootstrap/conformance/vectors.py) · [Type-row change](https://github.com/CathedralOS/Omega/pull/4676)
+[Input-view cases](../../../tests/bootstrap/conformance/vectors/) · [Type-row change](https://github.com/CathedralOS/Omega/pull/4676)
 
 Retaining boundary trait signatures at `bcf71f0bbfc` added 12,527 bytes of
 Epsilon source. The seed-built tools compiled all 909,531 bytes and built
@@ -599,7 +601,7 @@ itself records status and coordinate.
 <details>
 <summary>Reproduce the source-model inputs</summary>
 
-At `950caad840a`, run `python3 source/application/construction/construct.py --input product.bin`
+At `950caad840a`, run `python3 source/application/construction/construct.py --input product.bin` (or on `main`, build and run `tests/bootstrap/independent/construct/cli/build.omg`)
 and pack `bootstrap/omega/compiler/omega_compiler.epsilon.sources` with
 `xtask source-closure`. Append `bootstrap/omega/construct_omega.epsilon`
 to the packed library. These commands reproduced both SHA-256 values above.
@@ -679,7 +681,7 @@ full size, both construction evaluators returned the same 40-byte
 `EEOUT` refusal as on a 52-byte input. This distinguishes a Delta input
 limit from an Epsilon header refusal. The actual product request returned exit 253 with empty output on both
 conformance targets. Its SHA-256 was `65852bc6f3bff86e6743fa264194a002f67c1b1a1f819ccb67daafb8e0daa2c6`.
-[Construction input adapter](../../../tests/bootstrap/independent/construct.py) ·
+[Construction input adapter](../../../tests/bootstrap/independent/construct/) ·
 [Epsilon request format](../../../bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md)
 
 <details>
@@ -691,17 +693,15 @@ size of the compiler and product above.
 
 ```sh
 work=$(mktemp -d)
-PYTHONPATH=tests/bootstrap python3 - "$work" <<'PYTEST'
-from pathlib import Path
-import sys
-from conformance.vectors import epsilon_program_cases
-work_directory = Path(sys.argv[1])
-_, source, _, _ = next(case_entry for case_entry in epsilon_program_cases() if case_entry[0] == "stdin")
-(work_directory / "echo.epsilon").write_bytes(source)
-(work_directory / "stdin").write_bytes(b"Z" + bytes(4886384 - 52 - len(source) - 1))
-PYTEST
+omega build --build-dir "$work/check-cli" tests/bootstrap/conformance/check/build.omg
+omega build --build-dir "$work/route-cli" tests/bootstrap/route/cli/build.omg
+# Write the portable `stdin` Epsilon guest and pad stdin to 4,886,384 bytes:
+cp tests/bootstrap/conformance/epsilon/language_stdin.epsilon "$work/echo.epsilon"
+printf 'Z' > "$work/stdin"
+guest_size=$(wc -c < "$work/echo.epsilon")
+dd if=/dev/zero bs=1 count=$((4886384 - 52 - guest_size - 1)) >> "$work/stdin" 2>/dev/null
 for delta in alpha native; do
-  python3 tests/bootstrap/route.py "$work/$delta" --gamma native --delta "$delta" \
+  "$work/route-cli/omega-program" "$work/$delta" --gamma native --delta "$delta" \
     --epsilon interpret --profile construction --source "$work/echo.epsilon" \
     --stdin "$work/stdin" --seconds 7200
 done
@@ -712,6 +712,6 @@ The construction profile emitted 718,770 bytes of Gamma, SHA-256
 That source produced a 2,208,546-byte Alpha tape (`727575d9cb20`) and a
 1,957,092-byte Linux executable (`5b17b0fb5fcf`). The conformance build
 reproduced the 2,204,117-byte Alpha and 1,953,223-byte Linux evaluator
-from the same Delta program. [Matrix runner](../../../tests/bootstrap/route.py)
+from the same Delta program. [Matrix runner](../../../tests/bootstrap/route/)
 
 </details>

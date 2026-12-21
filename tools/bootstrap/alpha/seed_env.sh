@@ -244,12 +244,8 @@ tape_in_seed() {
   fi
   if command -v od >/dev/null 2>&1; then
     L=$(od -An -tu4 -j "$HOLE_OFF" -N4 "$1" | tr -dc 0-9)
-  elif command -v python3 >/dev/null 2>&1; then
-    L=$(python3 -c 'import struct,sys; f=open(sys.argv[1],"rb"); f.seek(int(sys.argv[2])); print(struct.unpack("<I", f.read(4))[0])' "$1" "$HOLE_OFF")
-  elif command -v python >/dev/null 2>&1; then
-    L=$(python -c 'import struct,sys; f=open(sys.argv[1],"rb"); f.seek(int(sys.argv[2])); print(struct.unpack("<I", f.read(4))[0])' "$1" "$HOLE_OFF")
   else
-    printf 'tape_in_seed: no od or python to read embedded length\n' >&2
+    printf 'tape_in_seed: od unavailable to read embedded length\n' >&2
     return 1
   fi
   if [ -z "$L" ] || [ "$L" -gt "$ALPHA_MAX_RAW_TAPE_SIZE" ]; then

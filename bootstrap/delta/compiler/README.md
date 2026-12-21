@@ -61,8 +61,7 @@ historical stress runs pin their own closure digests.
 ## Compact construction ropes
 
 For a packed construction build, pass `--compact-ropes` to
-`tests/bootstrap/independent/delta/delta_literal_compiler/cli/build.omg`
-([`delta_literal_compiler.py`](../../../tests/bootstrap/independent/delta/delta_literal_compiler.py)).
+`tests/bootstrap/independent/delta/delta_literal_compiler/cli/build.omg`.
 This variant puts the [rope operations](literal-words/rope.gamma) in the bound
 fourth member with the literal decoder and the construction adapter. Profile 2
 skips the ordinary rope members in both sizing and emission. Profile 1 still
@@ -79,7 +78,7 @@ Longer values keep two nonempty children. Joining with an empty operand
 returns the other operand unchanged. Only the input adapter can give a
 longer node an empty left child, which marks a read from sealed input.
 
-The [Epsilon deployment compiler](../../../tests/bootstrap/independent/epsilon/deployment_compiler/) ([Python](../../../tests/bootstrap/independent/epsilon/deployment_compiler.py))
+The [Epsilon deployment compiler](../../../tests/bootstrap/independent/epsilon/deployment_compiler/)
 can use the same representation while compiling a large embedded deployment.
 It first reproduces the supplied Delta executable from the checked source.
 It then uses the packed compiler and matching support for both the Epsilon
@@ -87,7 +86,8 @@ compiler and the generated application controls. The receipt records both
 Delta executables and both support digests.
 
 ```sh
-python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
+omega build --build-dir "$work/deploy-comp" tests/bootstrap/independent/epsilon/deployment_compiler/cli/build.omg
+"$work/deploy-comp/omega-program" \
   "$stages" "$work/compact-epsilon" --compact-ropes --source "$work/whole.epsilon"
 ```
 
