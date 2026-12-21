@@ -593,7 +593,6 @@ fn configure_library() {
 }
 
 #[test]
-#[ignore = "measures cold dependency Build planning without compiling a Product"]
 fn cold_dependency_open() {
     use package_manager::project::{ProjectInput, open_products};
     configure_library();
@@ -643,6 +642,13 @@ fn cold_dependency_open() {
     for index in 0..100 {
         assert!(names.contains(&format!("child_{index}").as_str()));
     }
+    let phases = product.dependency_timings().phases();
+    let checked = phases
+        .iter()
+        .find(|phase| phase.output_kind == Some("checked_instructions"))
+        .unwrap();
+    assert_eq!(checked.measurements, 100);
+    assert!(checked.output_units.unwrap() >= 100);
     eprintln!("Open {elapsed:?}");
     for phase in products
         .open_timings()

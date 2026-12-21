@@ -1,6 +1,6 @@
 //! Keep the resolver's lookup state alongside the frozen toolchain bindings.
-//! The driver owns the exact source selection and admits only a fresh free
-//! entry machine and its imports. A suffix cannot add members to a prefix type.
+//! The driver admits only free machines and their imports in new modules.
+//! A suffix cannot add members to a prefix type.
 use super::*;
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;

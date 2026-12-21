@@ -27,7 +27,7 @@ public boundary trait BuildRequestOperations {
         reaches none;
     machine register_path_dependency<'plan, 'view>(
         builder: @BuildPlan<'plan>,
-        explicit_alias: bool,
+        explicit_alias: bool8,
         alias: @[u8],
         location: @[u8],
         max_reach: DependencyOptions,
@@ -36,7 +36,7 @@ public boundary trait BuildRequestOperations {
         reaches none;
     machine register_bundled_dependency<'plan, 'view>(
         builder: @BuildPlan<'plan>,
-        explicit_alias: bool,
+        explicit_alias: bool8,
         alias: @[u8],
         name: @[u8],
         max_reach: DependencyOptions,
@@ -45,11 +45,11 @@ public boundary trait BuildRequestOperations {
         reaches none;
     machine register_git_dependency<'plan, 'view>(
         builder: @BuildPlan<'plan>,
-        explicit_alias: bool,
+        explicit_alias: bool8,
         alias: @[u8],
         repository: @[u8],
         revision: @[u8],
-        named_package: bool,
+        named_package: bool8,
         package: @[u8],
         max_reach: DependencyOptions,
         filesystem: @ChildFilesystem<'view>
@@ -142,7 +142,7 @@ public data ChildFilesystem<'storage> {}
 // Constructing one grants no host or package authority.
 public data DependencyDescription<'storage> {
     source: Source<'storage>;
-    explicit_alias: bool;
+    explicit_alias: bool8;
     alias: @'storage[u8];
     filesystem: ChildFilesystem<'storage>;
 }

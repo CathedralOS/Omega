@@ -271,8 +271,8 @@ impl BuildStageSource {
                     &program.resolved,
                     &program.typed,
                     &prefix.prepared,
-                    counts.item_count,
-                    counts.expression_count,
+                    counts,
+                    base.typed.type_pool.rows.len(),
                 )
             },
             |result| {

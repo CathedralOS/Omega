@@ -56,7 +56,7 @@ public machine prepare_dependency(builder: @mutable BuildPlan, registered: Depen
     suspends? BuildRequestOperations::prepare_dependency(builder, registered);
 }
 
-machine request_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], source: Source, max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool8, alias: @[u8], source: Source, max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     transition source {
         Source::Bundled { name } -> BuildRequestOperations::register_bundled_dependency(builder, explicit_alias, alias, name, max_reach, filesystem),
         Source::Path { location } -> Build::request_path(builder, explicit_alias, alias, location, max_reach, filesystem),
@@ -64,18 +64,18 @@ machine request_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_al
     }
 }
 
-machine request_path<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_path<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool8, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     BuildRequestOperations::register_path_dependency(builder, explicit_alias, alias, location, max_reach, filesystem)
 }
 
-machine request_git<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], selection: PackageSelection, max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_git<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool8, alias: @[u8], repository: @[u8], revision: @[u8], selection: PackageSelection, max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     transition selection {
         PackageSelection::Root -> Build::request_selected_git(builder, explicit_alias, alias, repository, revision, false, "", max_reach, filesystem),
         PackageSelection::Named { package } -> Build::request_selected_git(builder, explicit_alias, alias, repository, revision, true, package, max_reach, filesystem),
     }
 }
 
-machine request_selected_git<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_selected_git<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool8, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool8, package: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     BuildRequestOperations::register_git_dependency(builder, explicit_alias, alias, repository, revision, named_package, package, max_reach, filesystem)
 }
 
@@ -133,7 +133,7 @@ public machine fail_artifact(builder: @mutable BuildPlan, obligation: RequiredOu
 // The ordinary Omega branch retains both owned inputs on Retry. The host
 // rechecks the same sealed file and pending obligation when issuing a receipt.
 public machine complete_artifact(builder: @mutable BuildPlan, obligation: RequiredOutput, file: BuildPath) -> OutputCompletion reaches BuildFilesystemOperations invokes BuildFilesystemOperations {
-    let ready: bool = BuildFilesystemOperations::can_complete(builder, @obligation, file);
+    let ready: bool8 = BuildFilesystemOperations::can_complete(builder, @obligation, file);
     transition ready {
         true -> Build::seal_artifact(builder, obligation, file),
         false -> Build::retry_artifact(obligation, file),

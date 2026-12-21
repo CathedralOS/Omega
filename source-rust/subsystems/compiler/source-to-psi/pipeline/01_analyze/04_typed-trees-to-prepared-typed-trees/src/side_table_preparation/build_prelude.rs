@@ -9,9 +9,23 @@ pub fn prepare_appended_build_entry(
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     prefix: &PreparedSideTable,
-    first_item: usize,
-    first_expression: usize,
+    counts: syntax_trees::SyntaxTableCounts,
+    first_type: usize,
 ) -> Option<PreparedSideTable> {
+    let first_expression = counts.expression_count;
+    // LayoutStorage applications can seed FixedLayout providers without a
+    // direct call. The complete pass owns those implicit roots.
+    if !resolved.layout_storage_symbols.is_empty()
+        && typed.type_pool.rows[first_type..].iter().any(|row| {
+            row.kind == TypeKind::GenericInstance
+                && resolved
+                    .layout_storage_symbols
+                    .iter()
+                    .any(|symbol| symbol.raw() == row.data_first)
+        })
+    {
+        return None;
+    }
     let mut index = DeclarationIndex::build(syntax, dense_index, resolved, typed);
     if index.fixed_array_extent_calls.iter().any(|&expression| {
         !matches!(dense_index.expression_slot(expression), Some(slot) if (slot as usize) < first_expression)
@@ -23,7 +37,7 @@ pub fn prepare_appended_build_entry(
     let mut prepared = prefix.clone();
     let mut worklist = SpecializationWorklist::with_capacity(1);
     for record in &index.machines {
-        if (record.declaration_index as usize) < first_item {
+        if (record.declaration_index as usize) < counts.item_count {
             continue;
         }
         if record.generic_param_count != 0
