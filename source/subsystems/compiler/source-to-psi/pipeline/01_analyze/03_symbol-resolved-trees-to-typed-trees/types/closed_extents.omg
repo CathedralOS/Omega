@@ -13,120 +13,172 @@ public machine unsigned_extent(
         && landed.carrier.width == 64))
 }
 
-// A sum can consume its operands in any order. A product, difference or
-// quotient must preserve the enclosing sum and the right operand.
-data Reduction [copy] {
-    base: u64;
-    operator: |exprs|::BinaryOperator;
-    outer: u64;
-    right: u64;
-    right_ready: bool8;
+// Both operands precede their parent on a syntax page. Walk the reachable
+// interval down to mark dependencies, then up to evaluate each node once.
+// This also handles a shared operand without expanding it into a tree.
+data Evaluation {
+    needed: [bool8; |exprs|::EXPRESSION_CAPACITY];
+    values: [u64; |exprs|::EXPRESSION_CAPACITY];
 }
 
-// A closed index has no runtime operands. Width checking also records the
-// carrier of each operation for later consumers of the expression page.
-public machine width(
-    page: @|exprs|::ExpressionTable,
-    root: |rel|::PageHandle,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> |tside|::IndexValue {
-    mutable pending: [|rel|::PageHandle; 64];
-    evaluate(page, root, @mutable pending[..], @mutable typed.expr_types[..])
+machine accepts_u64(
+    types: @[u32],
+    slot: u64
+) -> bool8 {
+    types.length == 0 || (slot < types.length && (types[slot] == |tside|::TYPE_NONE || types[slot] == |tside|::TYPE_U64))
 }
 
+// An empty type slice requests only the extent. For computed widths, record
+// the operator types only after the complete expression succeeds.
 public machine evaluate(
     page: @|exprs|::ExpressionTable,
     root: |rel|::PageHandle,
-    pending: @mutable [|rel|::PageHandle],
     types: @mutable [u32]
 ) -> |tside|::IndexValue {
-    mutable reductions: [Reduction; 64];
-    transition pending.length == 0 {
-        true -> |tside|::IndexValue::Unknown,
-        false -> {
-            pending[0] = root;
-            // A node takes one visit and at most two operand completions.
-            fold(page, pending, types, @mutable reductions[..], 0, 1, 0, page.count *| 3)
+    let id: u64 = root.arena_index as u64;
+    transition {
+        id == 0 || id > page.count || id > page.nodes.length -> |tside|::IndexValue::Unknown,
+        !accepts_u64(types, id - 1) -> |tside|::IndexValue::Unknown,
+        _ ->
+            match page.nodes[id - 1] {
+                |exprs|::ExpressionNode::Integer { value,.. } if unsigned_extent(value) -> |tside|::IndexValue::Literal { value: value.magnitude },
+                |exprs|::ExpressionNode::Binary { .. } -> evaluate_binary(page, id, root.generation, types),
+                _ -> |tside|::IndexValue::Unknown
+            }
+    }
+}
+
+machine evaluate_binary(
+    page: @|exprs|::ExpressionTable,
+    id: u64,
+    generation: u32,
+    types: @mutable [u32]
+) -> |tside|::IndexValue
+    requires id > 0 && id <= |exprs|::EXPRESSION_CAPACITY {
+    mutable work: Evaluation;
+    work.needed[id - 1] = true;
+    let first: u64 = mark(page, generation, id, id, @mutable work);
+    transition {
+        first == 0 || first > id -> |tside|::IndexValue::Unknown,
+        !fold(page, types, first - 1, id, @mutable work) -> |tside|::IndexValue::Unknown,
+        _ -> {
+            match id <= types.length {
+                true -> record_operations(page, @work, first - 1, id, types),
+                false -> {}
+            };
+            |tside|::IndexValue::Literal { value: work.values[id - 1] }
         }
     }
 }
 
-// The worklist holds left then right, so the right operand finishes first.
-// Flatten additions without using reduction slots. This keeps long sums
-// within the caller's existing scratch budget.
+// Zero denotes an invalid edge. Each selected edge must descend on this
+// page and retain the generation of the root.
+machine mark(
+    page: @|exprs|::ExpressionTable,
+    generation: u32,
+    id: u64,
+    first: u64,
+    work: @mutable Evaluation
+) -> u64
+    requires id <= |exprs|::EXPRESSION_CAPACITY
+    terminates by id {
+    transition {
+        id == 0 || id < first -> first,
+        !work.needed[id - 1] -> mark(page, generation, id - 1, first, work),
+        _ ->
+            match page.nodes[id - 1] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let left: u64 = expression.left.arena_index as u64;
+                    let right: u64 = expression.right.arena_index as u64;
+                    transition {
+                        expression.negation || expression.policy != |numeric|::ARITH_EXACT -> 0,
+                        expression.left.generation != generation || expression.right.generation != generation -> 0,
+                        left == 0 || left >= id || left > work.needed.length || right == 0 || right >= id || right > work.needed.length -> 0,
+                        _ -> {
+                            work.needed[left - 1] = true;
+                            work.needed[right - 1] = true;
+                            let lower: u64 = match left < right {
+                                true -> left,
+                                false -> right
+                            };
+                            mark(
+                                page,
+                                generation,
+                                id - 1,
+                                match lower < first {
+                                    true -> lower,
+                                    false -> first
+                                },
+                                work
+                            )
+                        }
+                    }
+                },
+                |exprs|::ExpressionNode::Integer { value,.. } if unsigned_extent(value) -> {
+                    work.values[id - 1] = value.magnitude;
+                    mark(page, generation, id - 1, first, work)
+                },
+                _ -> 0
+            }
+    }
+}
+
 machine fold(
     page: @|exprs|::ExpressionTable,
-    pending: @mutable [|rel|::PageHandle],
-    types: @mutable [u32],
-    reductions: @mutable [Reduction],
-    depth: u64,
-    count: u64,
-    total: u64,
-    fuel: u64
-) -> |tside|::IndexValue
-    terminates by fuel {
-    let unknown: |tside|::IndexValue = |tside|::IndexValue::Unknown;
+    types: @[u32],
+    slot: u64,
+    end: u64,
+    work: @mutable Evaluation
+) -> bool8
+    requires slot <= end && end <= |exprs|::EXPRESSION_CAPACITY
+    terminates by end - slot {
     transition {
-        depth > reductions.length || count > pending.length -> unknown,
-        count == 0 && depth == 0 -> |tside|::IndexValue::Literal { value: total },
-        fuel == 0 -> unknown,
-        depth > 0 && count == reductions[depth - 1].base -> {
-            let row: Reduction = reductions[depth - 1];
-            transition combine(row.operator, total, row.right) {
-                |tside|::IndexValue::Literal { value } if value <= 18446744073709551615u64 - row.outer ->
-                    fold(page, pending, types, reductions, depth - 1, count, row.outer +| value, fuel - 1),
-                _ -> unknown
+        slot == end -> true,
+        !work.needed[slot] -> fold(page, types, slot + 1, end, work),
+        !accepts_u64(types, slot) -> false,
+        _ ->
+            match page.nodes[slot] {
+                |exprs|::ExpressionNode::Integer { .. } -> fold(page, types, slot + 1, end, work),
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let left: u64 = expression.left.arena_index as u64;
+                    let right: u64 = expression.right.arena_index as u64;
+                    transition left > 0 && left <= slot && left <= work.values.length && right > 0 && right <= slot && right <= work.values.length {
+                        false -> false,
+                        true ->
+                            match combine(expression.operator, work.values[left - 1], work.values[right - 1]) {
+                                |tside|::IndexValue::Literal { value } -> {
+                                    work.values[slot] = value;
+                                    fold(page, types, slot + 1, end, work)
+                                },
+                                _ -> false
+                            }
+                    }
+                },
+                _ -> false
             }
-        },
-        count == 0 -> unknown,
-        _ -> {
-            let handle: |rel|::PageHandle = pending[count - 1];
-            let id: u64 = handle.arena_index as u64;
-            mutable subtotal: u64 = total;
-            match depth > 0 && count - 1 == reductions[depth - 1].base && !reductions[depth - 1].right_ready {
+    }
+}
+
+machine record_operations(
+    page: @|exprs|::ExpressionTable,
+    work: @Evaluation,
+    slot: u64,
+    end: u64,
+    types: @mutable [u32]
+)
+    requires slot <= end && end <= |exprs|::EXPRESSION_CAPACITY && end <= types.length
+    terminates by end - slot {
+    transition slot < end {
+        true -> {
+            match work.needed[slot] && page.nodes[slot] in |exprs|::ExpressionNode::Binary {
                 true -> {
-                    reductions[depth - 1].right = total;
-                    reductions[depth - 1].right_ready = true;
-                    subtotal = 0;
+                    types[slot] = |tside|::TYPE_U64;
                 },
                 false -> {}
             };
-            transition {
-                id == 0 || id > page.count || id > page.nodes.length -> unknown,
-                types.length != 0 && (id > types.length || (types[id - 1] != |tside|::TYPE_NONE && types[id - 1] != |tside|::TYPE_U64)) -> unknown,
-                _ ->
-                    match page.nodes[id - 1] {
-                        |exprs|::ExpressionNode::Integer { value,.. } if unsigned_extent(value) && value.magnitude <= 18446744073709551615u64 - subtotal ->
-                            fold(page, pending, types, reductions, depth, count - 1, subtotal +| value.magnitude, fuel - 1),
-                        |exprs|::ExpressionNode::Binary { expression } if !expression.negation && expression.policy == |numeric|::ARITH_EXACT && count < pending.length && expression.left.generation == handle.generation && expression.right.generation == handle.generation && (expression.left.arena_index as u64) < id && (expression.right.arena_index as u64) < id -> {
-                            match id <= types.length {
-                                true -> {
-                                    types[id - 1] = |tside|::TYPE_U64;
-                                },
-                                false -> {}
-                            };
-                            pending[count - 1] = expression.left;
-                            pending[count] = expression.right;
-                            transition {
-                                expression.operator in |exprs|::BinaryOperator::Add ->
-                                    fold(page, pending, types, reductions, depth, count + 1, subtotal, fuel - 1),
-                                depth == reductions.length -> unknown,
-                                _ -> {
-                                    reductions[depth] = Reduction {
-                                        base: count - 1,
-                                        operator: expression.operator,
-                                        outer: subtotal,
-                                        right: 0,
-                                        right_ready: false
-                                    };
-                                    fold(page, pending, types, reductions, depth + 1, count + 1, 0, fuel - 1)
-                                }
-                            }
-                        },
-                        _ -> unknown
-                    }
-            }
-        }
+            record_operations(page, work, slot + 1, end, types)
+        },
+        false -> {}
     }
 }
 
@@ -136,6 +188,7 @@ machine combine(
     b: u64
 ) -> |tside|::IndexValue {
     transition {
+        operator in |exprs|::BinaryOperator::Add && a <= 18446744073709551615u64 - b -> |tside|::IndexValue::Literal { value: a +| b },
         operator in |exprs|::BinaryOperator::Subtract && a >= b -> |tside|::IndexValue::Literal { value: a -| b },
         operator in |exprs|::BinaryOperator::Multiply && b == 0 -> |tside|::IndexValue::Literal { value: 0 },
         b == 0 -> |tside|::IndexValue::Unknown,

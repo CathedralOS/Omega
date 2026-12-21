@@ -2,7 +2,6 @@
 
 The [batch driver](../../../driver/source_batch/type_source_batch.omg) calls
 [type_syntax.omg](type_syntax.omg) to check bodies against declaration signatures.
-The [package entrypoints](type_syntax_entrypoints.omg) also use this interface.
 All helpers below belong to the [same package](build.omg). They read frozen
 syntax and record results and refusals in the shared typed side table.
 

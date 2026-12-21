@@ -10,8 +10,6 @@ const INHABITATION: &str = "psi/semantics/proofs/claims/inhabitation";
 const COMPILER: &str = "source/subsystems/compiler/";
 const EXECUTION_INPUTS: &str = "build/inputs/build_execution/build-execution-inputs";
 const SYMBOLS: &str = "source-to-psi/representations/symbol-resolved-trees/symbol-table";
-const TYPE_ANALYSIS: &str =
-    "source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees";
 const HOST_RESULTS: &str = "build/evaluation/host/results";
 const SERVICES: &str = "codecs/sections/contracts/service_reach_catalog.omg";
 const BUILD_RESULT: &str = "build/evaluation/result";
@@ -100,20 +98,6 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     let publication_input = consumer.strip_prefix(PUBLISH) == Some("/source");
     if provider == "source/foundation/record-storage" {
         return publication_input && fixture(&["limits.omg", "reader.omg", "writer.omg"]);
-    }
-    // Stage 03 indexes type facts in caller-owned slices. Only its lookup
-    // code and tests need the foundation table, independent of arena storage.
-    if provider == "source/foundation/arena" {
-        const TABLE: &str = "tables/fnv_table.omg";
-        return match consumer.strip_prefix(TYPE_ANALYSIS) {
-            Some("") => {
-                reads_from("/type_syntax_entrypoints.omg", TABLE)
-                    || reads_from("/types/side_table_fnv_lookups.omg", TABLE)
-                    || reads_from("/side_table_fnv_lookups_test.omg", TABLE)
-            }
-            Some("/statements") => reads_from("/local_types.omg", TABLE),
-            _ => false,
-        };
     }
     if consumer == "facade/geometry" && provider == "source/subsystems/source/analysis" {
         return reads(&["layout/ordering.omg"]);
@@ -661,43 +645,23 @@ mod tests {
     }
 
     #[test]
-    fn type_analysis_limits_arena_access_to_the_declared_fnv_lookups() {
-        let stage = format!("{COMPILER}{TYPE_ANALYSIS}");
+    fn type_analysis_has_no_exception_for_arena_storage() {
+        let stage = format!(
+            "{COMPILER}source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees"
+        );
         let arena = "source/foundation/arena";
-        let table = Some("tables/fnv_table.omg");
         for (package, module) in [
-            ("", "type_syntax_entrypoints.omg"),
             ("", "types/side_table_fnv_lookups.omg"),
             ("", "side_table_fnv_lookups_test.omg"),
             ("/statements", "local_types.omg"),
         ] {
             let owner = format!("{stage}{package}");
-            let file = format!("{owner}/{module}");
-            assert!(permits(&owner, arena, &format!("{owner}/build.omg"), None));
-            assert!(permits(&owner, arena, &file, table));
-            assert!(!permits(
-                &owner,
-                arena,
-                &file,
-                Some("arena_entrypoints.omg")
-            ));
-            assert!(!permits(
-                &owner,
-                arena,
-                &format!("{owner}/other.omg"),
-                table
-            ));
-        }
-        for owner in [
-            format!("{stage}/expressions"),
-            format!("{COMPILER}{PUBLISH}"),
-        ] {
             assert!(!permits(&owner, arena, &format!("{owner}/build.omg"), None));
             assert!(!permits(
                 &owner,
                 arena,
-                &format!("{owner}/local_types.omg"),
-                table
+                &format!("{owner}/{module}"),
+                Some("tables/fnv_table.omg")
             ));
         }
     }
