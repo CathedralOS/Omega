@@ -16,10 +16,7 @@ public const SAB_ERR_NOT_COVERED: u32 = 3u32;
 public const SAB_INIT_EMPTY_ARRAY: u32 = 0u32;
 public const SAB_INIT_ZEROED_ELEMENTS: u32 = 1u32;
 
-public const SAB_BINDING_CAP: u64 = 32u64;
-
 public data PackedBindingRow [copy] {
-    occupied: bool8;
     live: bool8;
     slot_id: u64;
     payload_token: u64;
@@ -32,15 +29,6 @@ public data ScalarArrayBindingHeader [copy] {
     cell_budget_limit: u64;
     live_cells: u64;
     peak_live_cells: u64;
-}
-
-public data ScalarArrayBindingTable [copy] {
-    row_count: u64;
-    live_count: u64;
-    cell_budget_limit: u64;
-    live_cells: u64;
-    peak_live_cells: u64;
-    rows: [PackedBindingRow; 32];
 }
 
 public data BindingLookupOutcome [copy] {
@@ -98,131 +86,97 @@ public machine new_binding_header(
     }
 }
 
-public machine new_binding_table(
-    cell_budget_limit: u64
-) -> ScalarArrayBindingTable {
-    mutable empty_rows: [PackedBindingRow; 32];
-    ScalarArrayBindingTable {
-        row_count: 0u64,
-        live_count: 0u64,
-        cell_budget_limit: cell_budget_limit,
-        live_cells: 0u64,
-        peak_live_cells: 0u64,
-        rows: empty_rows
-    }
+// Only the dense prefix belongs to the store. A retired row still owns
+// its payload and one binding cell until collection releases both.
+data BindingScan [copy] {
+    valid: bool8;
+    index: u64;
 }
 
-machine find_binding_slot_step(
+machine scan_bindings(
     rows: @[PackedBindingRow],
-    count: u64,
-    slot_id: u64,
-    idx: u64
-) -> u64
-    requires count <= rows.length && idx <= count
-    ensures result <= count
-    terminates by count - idx {
-    match idx == count {
-        true -> count,
-        false ->
-            match rows[idx].occupied && rows[idx].slot_id == slot_id {
-                true -> idx,
-                false -> find_binding_slot_step(rows, count, slot_id, idx + 1u64)
-            }
-    }
-}
-
-// Unbounded slice-backed lookup for live packed bindings (no 32-row cap).
-public machine sab_get_live_slice(
-    header: @ScalarArrayBindingHeader,
-    rows: @[PackedBindingRow],
-    slot_id: u64
-) -> BindingLookupOutcome {
-    let miss: BindingLookupOutcome = BindingLookupOutcome {
-        found: false,
-        live: false,
-        payload_token: 0u64,
-        cell_count: 0u64
-    };
-    let row_count: u64 = header.row_count;
-    match row_count <= rows.length {
-        false -> miss,
-        true -> {
-            let idx: u64 = find_binding_slot_step(rows, row_count, slot_id, 0u64);
-            match idx < row_count && rows[idx].live {
-                true -> {
-                    let r: PackedBindingRow = rows[idx];
-                    BindingLookupOutcome {
-                        found: true,
-                        live: true,
-                        payload_token: r.payload_token,
-                        cell_count: r.cell_count
-                    }
-                },
-                false -> miss
+    slot: u64,
+    index: u64,
+    found: u64,
+    live: u64,
+    funded: u64
+) -> BindingScan
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition (index == rows.length) {
+        true -> BindingScan { valid: live == 0u64 && funded == 0u64, index: found },
+        false -> {
+            let row: PackedBindingRow = rows[index];
+            let hit: bool8 = row.slot_id == slot;
+            let charge: u64 = match row.live {
+                true -> 1u64,
+                false -> 0u64
+            };
+            transition (row.slot_id == 0u64 || (hit && found < rows.length) || charge > live || row.cell_count >= funded) {
+                true -> BindingScan { valid: false, index: rows.length },
+                false -> {
+                    let next: u64 = match hit {
+                        true -> index,
+                        false -> found
+                    };
+                    scan_bindings(rows, slot, index + 1u64, next, live - charge, funded - row.cell_count - 1u64)
+                }
             }
         }
     }
 }
 
-public machine sab_get_live(
-    table: @ScalarArrayBindingTable,
-    slot_id: u64
-) -> BindingLookupOutcome {
-    let hdr: ScalarArrayBindingHeader = ScalarArrayBindingHeader {
-        row_count: table.row_count,
-        live_count: table.live_count,
-        cell_budget_limit: table.cell_budget_limit,
-        live_cells: table.live_cells,
-        peak_live_cells: table.peak_live_cells
-    };
-    sab_get_live_slice(@hdr, @table.rows[..], slot_id)
-}
-
-// Unbounded slice-backed lookup for live or logically retired packed bindings.
-public machine sab_get_backing_slice(
+machine binding_scan(
     header: @ScalarArrayBindingHeader,
     rows: @[PackedBindingRow],
-    slot_id: u64
+    slot: u64
+) -> BindingScan {
+    transition (header.row_count > rows.length || header.live_count > header.row_count || header.live_cells > header.peak_live_cells || header.peak_live_cells > header.cell_budget_limit) {
+        true -> BindingScan { valid: false, index: rows.length },
+        false -> scan_bindings(@rows[0u64..header.row_count], slot, 0u64, header.row_count, header.live_count, header.live_cells)
+    }
+}
+
+machine missing_binding(
 ) -> BindingLookupOutcome {
-    let miss: BindingLookupOutcome = BindingLookupOutcome {
+    BindingLookupOutcome {
         found: false,
         live: false,
         payload_token: 0u64,
         cell_count: 0u64
-    };
-    let row_count: u64 = header.row_count;
-    match row_count <= rows.length {
-        false -> miss,
-        true -> {
-            let idx: u64 = find_binding_slot_step(rows, row_count, slot_id, 0u64);
-            match idx < row_count {
-                true -> {
-                    let r: PackedBindingRow = rows[idx];
-                    BindingLookupOutcome {
-                        found: true,
-                        live: r.live,
-                        payload_token: r.payload_token,
-                        cell_count: r.cell_count
-                    }
-                },
-                false -> miss
-            }
-        }
     }
 }
 
 public machine sab_get_backing(
-    table: @ScalarArrayBindingTable,
-    slot_id: u64
+    header: @ScalarArrayBindingHeader,
+    rows: @[PackedBindingRow],
+    slot: u64
 ) -> BindingLookupOutcome {
-    let hdr: ScalarArrayBindingHeader = ScalarArrayBindingHeader {
-        row_count: table.row_count,
-        live_count: table.live_count,
-        cell_budget_limit: table.cell_budget_limit,
-        live_cells: table.live_cells,
-        peak_live_cells: table.peak_live_cells
-    };
-    sab_get_backing_slice(@hdr, @table.rows[..], slot_id)
+    let scan: BindingScan = binding_scan(header, rows, slot);
+    transition (scan.valid && scan.index < header.row_count && scan.index < rows.length) {
+        true -> {
+            let row: PackedBindingRow = rows[scan.index];
+            BindingLookupOutcome {
+                found: true,
+                live: row.live,
+                payload_token: row.payload_token,
+                cell_count: row.cell_count
+            }
+        },
+        false -> missing_binding()
+    }
+}
+
+public machine sab_get_live(
+    header: @ScalarArrayBindingHeader,
+    rows: @[PackedBindingRow],
+    slot: u64
+) -> BindingLookupOutcome {
+    let backing: BindingLookupOutcome = sab_get_backing(header, rows, slot);
+    match backing.live {
+        true -> backing,
+        false -> missing_binding()
+    }
 }
 
 data CheckedSumOutcome [copy] {
@@ -242,52 +196,44 @@ machine checked_add_within(
     }
 }
 
-// Unbounded slice-backed `ScalarArrayBindings::publish_packed` (no 32-row cap).
-public machine sab_publish_packed_slice(
+public machine sab_publish_packed(
     header: @mutable ScalarArrayBindingHeader,
     rows: @mutable [PackedBindingRow],
-    slot_id: u64,
+    slot: u64,
     payload_token: u64,
     cell_count: u64
 ) -> u32 {
-    let row_count: u64 = header.row_count;
-    let live_count: u64 = header.live_count;
-    match row_count < rows.length && live_count < rows.length {
-        false -> SAB_ERR_STORAGE_LIMIT,
-        true -> {
-            let existing: u64 = find_binding_slot_step(@rows[..], row_count, slot_id, 0u64);
-            match existing < row_count {
-                true -> SAB_ERR_MALFORMED,
+    let scan: BindingScan = binding_scan(header, @rows[..], slot);
+    let count: u64 = header.row_count;
+    let live: u64 = header.live_count;
+    let funded: u64 = header.live_cells;
+    let limit: u64 = header.cell_budget_limit;
+    transition (slot == 0u64 || !scan.valid || scan.index < count || live > count) {
+        true -> SAB_ERR_MALFORMED,
+        false -> {
+            transition (count >= rows.length || cell_count >= limit) {
+                true -> SAB_ERR_STORAGE_LIMIT,
                 false -> {
-                    let lim: u64 = header.cell_budget_limit;
-                    let cur_live: u64 = header.live_cells;
-                    match cell_count < lim {
+                    let payment: CheckedSumOutcome = checked_add_within(funded, cell_count + 1u64, limit);
+                    transition (payment.ok) {
                         false -> SAB_ERR_STORAGE_LIMIT,
                         true -> {
-                            let added: u64 = cell_count + 1u64;
-                            let sum_out: CheckedSumOutcome = checked_add_within(cur_live, added, lim);
-                            match sum_out.ok {
-                                false -> SAB_ERR_STORAGE_LIMIT,
+                            let next: u64 = payment.total;
+                            rows[count] = PackedBindingRow {
+                                live: true,
+                                slot_id: slot,
+                                payload_token: payload_token,
+                                cell_count: cell_count
+                            };
+                            header.row_count = count + 1u64;
+                            header.live_count = live + 1u64;
+                            header.live_cells = next;
+                            transition (next > header.peak_live_cells) {
                                 true -> {
-                                    let next_live_cells: u64 = sum_out.total;
-                                    rows[row_count] = PackedBindingRow {
-                                        occupied: true,
-                                        live: true,
-                                        slot_id: slot_id,
-                                        payload_token: payload_token,
-                                        cell_count: cell_count
-                                    };
-                                    header.row_count = row_count + 1u64;
-                                    header.live_count = live_count + 1u64;
-                                    header.live_cells = next_live_cells;
-                                    match next_live_cells > header.peak_live_cells {
-                                        true -> {
-                                            header.peak_live_cells = next_live_cells;
-                                            SAB_OK
-                                        },
-                                        false -> SAB_OK
-                                    }
-                                }
+                                    header.peak_live_cells = next;
+                                    SAB_OK
+                                },
+                                false -> SAB_OK
                             }
                         }
                     }
@@ -297,102 +243,35 @@ public machine sab_publish_packed_slice(
     }
 }
 
-// Mirrors `ScalarArrayBindings::publish_packed` (legacy fixed-32 wrapper).
-public machine sab_publish_packed(
-    table: @mutable ScalarArrayBindingTable,
-    slot_id: u64,
-    payload_token: u64,
-    cell_count: u64
-) -> u32 {
-    mutable hdr: ScalarArrayBindingHeader = ScalarArrayBindingHeader {
-        row_count: table.row_count,
-        live_count: table.live_count,
-        cell_budget_limit: table.cell_budget_limit,
-        live_cells: table.live_cells,
-        peak_live_cells: table.peak_live_cells
-    };
-    let status: u32 = sab_publish_packed_slice(@mutable hdr, @mutable table.rows[..], slot_id, payload_token, cell_count);
-    table.row_count = hdr.row_count;
-    table.live_count = hdr.live_count;
-    table.live_cells = hdr.live_cells;
-    table.peak_live_cells = hdr.peak_live_cells;
-    status
-}
-
-// Unbounded slice-backed `ScalarArrayBindings::remove`.
-public machine sab_remove_slice(
+public machine sab_remove(
     header: @mutable ScalarArrayBindingHeader,
     rows: @mutable [PackedBindingRow],
-    slot_id: u64
+    slot: u64
 ) -> bool8 {
-    let row_count: u64 = header.row_count;
-    match row_count <= rows.length {
-        false -> false,
+    let scan: BindingScan = binding_scan(header, @rows[..], slot);
+    transition (scan.valid && scan.index < header.row_count && scan.index < rows.length && rows[scan.index].live && header.live_count > 0u64) {
         true -> {
-            let idx: u64 = find_binding_slot_step(@rows[..], row_count, slot_id, 0u64);
-            match idx < row_count && rows[idx].live && header.live_count > 0u64 {
-                false -> false,
-                true -> {
-                    let r: PackedBindingRow = rows[idx];
-                    rows[idx] = PackedBindingRow {
-                        occupied: true,
-                        live: false,
-                        slot_id: r.slot_id,
-                        payload_token: r.payload_token,
-                        cell_count: r.cell_count
-                    };
-                    header.live_count = header.live_count - 1u64;
-                    true
-                }
-            }
-        }
+            rows[scan.index].live = false;
+            header.live_count = header.live_count - 1u64;
+            true
+        },
+        false -> false
     }
 }
 
-// Mirrors `ScalarArrayBindings::remove` (legacy fixed-32 wrapper).
-public machine sab_remove(
-    table: @mutable ScalarArrayBindingTable,
-    slot_id: u64
-) -> bool8 {
-    mutable hdr: ScalarArrayBindingHeader = ScalarArrayBindingHeader {
-        row_count: table.row_count,
-        live_count: table.live_count,
-        cell_budget_limit: table.cell_budget_limit,
-        live_cells: table.live_cells,
-        peak_live_cells: table.peak_live_cells
-    };
-    let removed: bool8 = sab_remove_slice(@mutable hdr, @mutable table.rows[..], slot_id);
-    table.live_count = hdr.live_count;
-    removed
-}
-
-public machine sab_has_retired_header(
+public machine sab_has_retired(
     header: @ScalarArrayBindingHeader
 ) -> bool8 {
-    header.row_count != header.live_count
-}
-
-public machine sab_has_retired(
-    table: @ScalarArrayBindingTable
-) -> bool8 {
-    table.row_count != table.live_count
-}
-
-public machine sab_retains_retired_slice(
-    header: @ScalarArrayBindingHeader,
-    rows: @[PackedBindingRow],
-    slot_id: u64
-) -> bool8 {
-    let info: BindingLookupOutcome = sab_get_backing_slice(header, rows, slot_id);
-    info.found && !info.live
+    header.live_count < header.row_count
 }
 
 public machine sab_retains_retired(
-    table: @ScalarArrayBindingTable,
-    slot_id: u64
+    header: @ScalarArrayBindingHeader,
+    rows: @[PackedBindingRow],
+    slot: u64
 ) -> bool8 {
-    let info: BindingLookupOutcome = sab_get_backing(table, slot_id);
-    info.found && !info.live
+    let backing: BindingLookupOutcome = sab_get_backing(header, rows, slot);
+    backing.found && !backing.live
 }
 
 machine u64_slice_contains_step(
@@ -412,94 +291,58 @@ machine u64_slice_contains_step(
     }
 }
 
-machine sab_collect_compact_step(
+data Retention [copy] {
+    count: u64;
+    funded: u64;
+}
+
+// Compact in place after validating the complete funding ledger. Only
+// rows past their final backing borrow give up the payload and row cells.
+machine collect_bindings(
     rows: @mutable [PackedBindingRow],
-    old_count: u64,
-    retained_slots: @[u64],
-    read_idx: u64,
-    write_idx: u64
-) -> u64
-    requires old_count <= rows.length && read_idx <= old_count && write_idx <= read_idx
-    ensures result <= old_count
-    terminates by old_count - read_idx {
-    match read_idx == old_count {
-        true -> write_idx,
+    retained: @[u64],
+    read: u64,
+    write: u64,
+    funded: u64
+) -> Retention
+    requires read <= rows.length && write <= read
+    ensures result.count <= rows.length
+    terminates by rows.length - read {
+    transition (read == rows.length) {
+        true -> Retention { count: write, funded: funded },
         false -> {
-            let r: PackedBindingRow = rows[read_idx];
-            let keep: bool8 = r.occupied && (r.live || u64_slice_contains_step(retained_slots, r.slot_id, 0u64));
-            match keep && write_idx < rows.length {
+            let row: PackedBindingRow = rows[read];
+            transition (row.live || row.cell_count >= funded || u64_slice_contains_step(retained, row.slot_id, 0u64)) {
                 true -> {
-                    rows[write_idx] = r;
-                    sab_collect_compact_step(rows, old_count, retained_slots, read_idx + 1u64, write_idx + 1u64)
-                },
-                false -> sab_collect_compact_step(rows, old_count, retained_slots, read_idx + 1u64, write_idx)
-            }
-        }
-    }
-}
-
-machine sab_sum_live_cells_step(
-    rows: @[PackedBindingRow],
-    count: u64,
-    idx: u64,
-    acc: u64,
-    limit: u64
-) -> u64
-    requires count <= rows.length && idx <= count && acc <= limit
-    terminates by count - idx {
-    match idx == count {
-        true -> acc,
-        false -> {
-            let r: PackedBindingRow = rows[idx];
-            match r.occupied && r.cell_count < limit {
-                false -> sab_sum_live_cells_step(rows, count, idx + 1u64, acc, limit),
-                true -> {
-                    let item: u64 = r.cell_count + 1u64;
-                    let sum_out: CheckedSumOutcome = checked_add_within(acc, item, limit);
-                    match sum_out.ok {
-                        true -> sab_sum_live_cells_step(rows, count, idx + 1u64, sum_out.total, limit),
-                        false -> sab_sum_live_cells_step(rows, count, idx + 1u64, acc, limit)
+                    transition (write < rows.length) {
+                        true -> {
+                            rows[write] = row;
+                            collect_bindings(rows, retained, read + 1u64, write + 1u64, funded)
+                        },
+                        false -> Retention { count: write, funded: funded }
                     }
-                }
+                },
+                false -> collect_bindings(rows, retained, read + 1u64, write, funded - row.cell_count - 1u64)
             }
         }
     }
 }
 
-// Unbounded slice-backed `ScalarArrayBindings::collect_retired` (no 32-row cap).
-public machine sab_collect_retired_slice(
+public machine sab_collect_retired(
     header: @mutable ScalarArrayBindingHeader,
     rows: @mutable [PackedBindingRow],
     retained_slots: @[u64]
 ) -> u64 {
-    let old_count: u64 = header.row_count;
-    match header.row_count != header.live_count && old_count <= rows.length {
-        false -> 0u64,
-        true -> {
-            let new_count: u64 = sab_collect_compact_step(rows, old_count, retained_slots, 0u64, 0u64);
-            header.row_count = new_count;
-            header.live_cells = sab_sum_live_cells_step(@rows[..], new_count, 0u64, 0u64, header.cell_budget_limit);
-            old_count - new_count
+    let count: u64 = header.row_count;
+    transition (count > rows.length || header.live_count >= count || !binding_scan(header, @rows[..], 0u64).valid) {
+        true -> 0u64,
+        false -> {
+            let kept: Retention = collect_bindings(@mutable rows[0u64..count], retained_slots, 0u64, 0u64, header.live_cells);
+            header.row_count = kept.count;
+            header.live_cells = kept.funded;
+            count - kept.count
         }
     }
-}
-
-// Mirrors `ScalarArrayBindings::collect_retired` (legacy fixed-32 wrapper).
-public machine sab_collect_retired(
-    table: @mutable ScalarArrayBindingTable,
-    retained_slots: @[u64]
-) -> u64 {
-    mutable hdr: ScalarArrayBindingHeader = ScalarArrayBindingHeader {
-        row_count: table.row_count,
-        live_count: table.live_count,
-        cell_budget_limit: table.cell_budget_limit,
-        live_cells: table.live_cells,
-        peak_live_cells: table.peak_live_cells
-    };
-    let dropped: u64 = sab_collect_retired_slice(@mutable hdr, @mutable table.rows[..], retained_slots);
-    table.row_count = hdr.row_count;
-    table.live_cells = hdr.live_cells;
-    dropped
 }
 
 // =========================================================================
@@ -514,10 +357,14 @@ public machine admit_scalar_array_collect(
     remaining_cell_budget: u64
 ) -> u32 {
     let bytes_fit: bool8 = elem_size_bytes == 0u64 || declared_count <= max_bytes / elem_size_bytes;
-    transition {
-        declared_count > remaining_cell_budget -> SAB_ERR_STORAGE_LIMIT,
-        !bytes_fit || actual_count != declared_count -> SAB_ERR_MALFORMED,
-        _ -> SAB_OK
+    transition (declared_count > remaining_cell_budget) {
+        true -> SAB_ERR_STORAGE_LIMIT,
+        false -> {
+            match bytes_fit && actual_count == declared_count {
+                true -> SAB_OK,
+                false -> SAB_ERR_MALFORMED
+            }
+        }
     }
 }
 
@@ -735,7 +582,7 @@ machine build_u64_coverage_mask_step(
 }
 
 // Mirrors `initialization.rs:350-364` fast u64 bitmask coverage check for `length <= 64`.
-public machine array_init_children_covered_u64(
+machine array_init_children_covered_u64(
     child_indices: @[u64],
     literal_length: u64
 ) -> u32 {
@@ -807,7 +654,7 @@ machine verify_full_coverage_words_step(
 
 // Unbounded multi-word bitset coverage check for arbitrary fixed-array `literal_length`
 // (fast path delegates `literal_length <= 64` to the single-word mask).
-public machine array_init_children_covered_with_scratch(
+public machine array_init_children_covered(
     child_indices: @[u64],
     literal_length: u64,
     seen_words: @mutable [u64]

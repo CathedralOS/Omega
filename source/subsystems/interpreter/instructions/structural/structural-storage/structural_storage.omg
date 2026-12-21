@@ -5,14 +5,12 @@
 // - `original_allocation.omg`: original allocation resolution.
 // - `retained_regions.omg`: retained storage regions across calls.
 // - `runtime_structural_storage.omg`: runtime structural storage backing.
-// - `scalar_array_bindings.omg`: scalar array binding retirement and GC.
 // - `storage_contents.omg`: structural storage content reads and writes.
 
 use aggregate_view_regions.omg as ss_avr;
 use original_allocation.omg as ss_oa;
 use retained_regions.omg as ss_rr;
 use runtime_structural_storage.omg as ss_rss;
-use scalar_array_bindings.omg as ss_sab;
 use storage_contents.omg as ss_sc;
 
 public machine ss_aggregate_view_region_fits(
@@ -54,15 +52,6 @@ public machine ss_paths_equal(
     b_seg1: u64
 ) -> bool8 {
     |ss_rss|::paths_equal(a_len, a_seg0, a_seg1, b_len, b_seg0, b_seg1)
-}
-
-public machine ss_bindings_get_live(
-    rows: @[|ss_sab|::BindingRow],
-    state: |ss_sab|::BindingsState,
-    place_id: u64
-) -> |ss_sab|::BindingLookup
-    requires state.row_len <= rows.length {
-    |ss_sab|::bindings_get_live(rows, state, place_id)
 }
 
 public machine ss_include_atomic_leaf(

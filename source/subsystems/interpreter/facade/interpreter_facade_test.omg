@@ -531,8 +531,6 @@ machine valid_structural_storage_request(
         establish_place: 0u64,
         establish_multiplicity: |sestab|::MULT_AFFINE,
         second_establish_same_place: false,
-        array_binding_cells: 4u64,
-        array_cell_limit: 16u64,
         lent_host_identity: 90u64,
         mutated_identity: 91u64,
         byte_record_byte_0: 52u64,
@@ -957,7 +955,7 @@ public machine test_record_constructors_operands_bytes_and_structural_storage_tw
     let struct_req: |memrec|::StructuralStorageAndMutateRequest = valid_structural_storage_request();
     let struct_ok: |memrec|::StructuralStorageAndMutateOutcome = |memrec|::execute_structural_storage_copy_observe_mutate(@struct_req);
     assert_true(struct_ok.status == |memrec|::MEMORY_OK && struct_ok.decoded_field_value == 4660u64 && struct_ok.observed_byte_value == 18u64
-        && struct_ok.array_binding_live && struct_ok.mutation_route == |smut_field|::STORE_ROUTE_DIRECT_FIELD);
+        && struct_ok.mutation_route == |smut_field|::STORE_ROUTE_DIRECT_FIELD);
 
     // Negative twin 1: live loan on owned staging fails closed.
     mutable stage_bad: |memrec|::RecordConstructionRequest = rec_req;
