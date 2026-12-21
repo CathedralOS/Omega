@@ -100,12 +100,13 @@ domain-ending authority cannot waive them.
 
 Partial moves leave unselected siblings live and make ancestor places unusable
 for whole-value use or disposal. Transparent child paths neither duplicate a
-nominal root obligation nor bypass a selected nominal cleanup: an occurrence
-with a nominal cleanup cannot be partially moved, and only an authorized
-complete consuming pattern can dismantle it. The compiler rejects duplicate or
-overlapping moves. An owned extraction must identify the unique moved element
-and keep its residual frontier; unsupported runtime-indexed extraction cannot
-fall back to forgetting the root.
+nominal root obligation nor bypass a consumer restriction or selected automatic
+cleanup: an occurrence with `allow_consumers` or `auto_cleanup` in its
+effective `AccessPlan` cannot be partially moved, and only an authorized
+consumer writing a complete consuming pattern can dismantle it. The compiler
+rejects duplicate or overlapping moves. An owned extraction must identify the
+unique moved element and keep its residual frontier; unsupported
+runtime-indexed extraction cannot fall back to forgetting the root.
 
 Source and result claims keep their provenance across calls, terminal
 transfers, wrappers, and generic substitutions: a moved input returned inside
@@ -332,23 +333,39 @@ parameter just like a consuming call.
 [Nominal cleanup](../terminal-psi/ownership.md#nominal-cleanup) governs both
 the cleanup edge and ordinary consuming early-disposal calls.
 
-The data declaration's owning package authorizes nominal cleanup via
-[`dropped by`](domains.md#domain-selected-automatic-cleanup) on the default or
-a named domain. Inheritance and conjunction allow zero or one distinct resolved
-machine application: identical selections merge and differing selections
-conflict, with no overrides or sequencing. The cleanup operation is an
-independent static machine taking exactly one owned parameter (`value: Value`), not
-a data-owned method. Exact owner, type, and disposition identity — not a
-receiver flag or `Value::drop` name lookup — selects the cleanup edge. An ordinary
-machine named `drop` has no special meaning.
+The data declaration's owning package authorizes consumer restrictions and
+automatic cleanup through the default or named domain's
+[`access` policy](domains.md#domain-selected-automatic-cleanup)
+(`|access|::allow_consumers` and `|access|::auto_cleanup`, or the core
+shorthands `ConsumedBy`, `ConsumedByAny`, and `DroppedBy`). Inheritance and
+conjunction intersect consumer allowlists and allow zero or one distinct
+resolved automatic cleanup machine application: identical selections merge and
+differing selections conflict, with no overrides or sequencing. A cleanup
+operation is an independent static machine taking exactly one owned parameter
+(`value: Value`), not a data-owned method. Exact owner, type, and disposition
+identity — not a receiver flag or `Value::drop` name lookup — selects the
+cleanup edge. An ordinary machine named `drop` has no special meaning.
 
-Because cleanup ends the value, the selected cleanup machine owns it. A value
-with a selected cleanup moves and passes through calls like any owned `Value`,
-ending at one explicit place: a complete consuming pattern that dismantles the
-wrapper into its owned components.
+Because cleanup or consumer-restricted retirement ends the value, an owned
+subject moves and passes through calls like any owned `Value`, ending at one
+explicit place: a complete consuming pattern inside an authorized consumer that
+dismantles the wrapper into its owned components.
 
 ```omega
-data Lease [linear] dropped by end_lease {
+LeaseAccess satisfies AccessPolicy {
+    machine plan(subject: |reflect|::TypeSchema) -> AccessPlan {
+        mutable plan: AccessPlan = |access|::new_plan(@subject, Issuance::Unrestricted);
+        |access|::allow_consumers(
+            @mutable plan,
+            [|reflect|::callable(end_lease), |reflect|::callable(into_parts)]
+        );
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(end_lease));
+        plan
+    }
+}
+
+data Lease [linear]
+    access LeaseAccess {
     pool: PoolHandle;
     slot: SlotClaim;
 }
@@ -364,21 +381,30 @@ public machine into_parts(value: Lease) -> LeaseParts {
 }
 ```
 
-Here `end_lease` is the selected cleanup, and `give_back` consumes both
-components by value (which a reference to the lease could not provide).
-`into_parts` lives in `Lease`'s owning package and hands the components back to
-its caller without invoking cleanup.
+Here `end_lease` is the selected automatic cleanup, and `give_back` consumes
+both components by value (which a reference to the lease could not provide).
+`into_parts` is also listed in `allow_consumers` and hands the components back
+to its caller without invoking cleanup. A linear type that forbids automatic
+scope-exit cleanup omits `auto_cleanup` and lists only its explicit consumers
+(for example, `access ConsumedByAny<2, [|reflect|::callable(commit), |reflect|::callable(rollback)]>`),
+while a type whose sole consumer is its automatic cleanup uses
+`access DroppedBy<|reflect|::callable(end_lease)>`.
 
-**Who may write the pattern.** The compiler accepts a complete consuming
-pattern on an owned occurrence with a selected cleanup only when the enclosing
-machine is declared in the carrier's owning package, or is the exact cleanup
-machine application selected for that occurrence. Everywhere else it rejects,
-even if the fields are visible. Authority comes from declaration location, not
-call site, instantiation, or inlining, so a foreign generic helper gains
-nothing by instantiating over the type. A selected cleanup machine declared in
-another package holds the permission only for itself, not for its package or
-helpers. Other packages must call public consuming operations supplied by the
-owner.
+**Who may write the pattern.** When a subject's effective `AccessPlan`
+declares consumer restrictions (`allow_consumers`, including via `ConsumedBy`,
+`ConsumedByAny`, or `DroppedBy`), the compiler accepts a complete consuming
+pattern on that owned occurrence only inside an exact machine or
+trait-requirement invocation authorized by every applicable `allow_consumers`
+rule. Everywhere else it rejects, even if the fields are visible and even in
+the carrier's own package. Authority comes from the exact authorized
+declaration, not call site, package membership, instantiation, or inlining, so
+neither sibling helpers nor a foreign generic helper gain dismantling
+permission unless listed. Private consumer and cleanup machines remain
+non-selectable externally under the
+[private-route rule](../resources/authority.md#private-issuer-routes), while
+public consumers and automatic scope-exit cleanup remain usable. Other packages
+must call public consuming operations supplied by the owner or rely on an
+eligible automatic cleanup.
 
 **What the permission is.** It authorizes ending the nominal wrapper and
 nothing else. It grants no read, write, take, establishment, loan, or resource
@@ -423,8 +449,8 @@ locally or authored in `requires`; neither public nor private body analysis can
 invent new caller demands. Generic rows stay symbolic until substitution
 supplies exact structural plans and contracts. Containers need no nominal
 `Disposable` bound, and instantiating a container with an element lacking legal
-disposition rejects. Diagnostics point to the authored hook clause and death
-edge, not an internal synthesized predicate.
+disposition rejects. Diagnostics point to the authored access policy and death edge, not an internal
+synthesized predicate.
 
 Cleanup promises only its owner's disposition, never durable output or protocol
 completion. Fallible or coordinating work uses explicit `flush`, `close`,

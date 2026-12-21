@@ -195,7 +195,8 @@ package may expose several, such as `run` and `cancel`. Owning packages are
 `[linear]`. Packing preserves resident custody, contained loans, zero-sized
 obligations, storage claims, and code dependencies, and storing a consumer does
 not by itself enable automatic cleanup. The package owner may attach an
-ordinary cleanup machine with `dropped by` that destructures the package with a
+ordinary cleanup machine through the package's `access` policy (`DroppedBy` or
+`allow_consumers` with `auto_cleanup`) that destructures the package with a
 consuming pattern, opens its witness, and invokes a stored consumer on the
 hidden owner; the compiler checks cleanup eligibility against that consumer's
 callable contract, and the package stays `[linear]`. A pending or failure

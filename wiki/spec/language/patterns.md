@@ -172,10 +172,10 @@ arguments, domain facts, and mutation-invalidation rules as dispatch bindings.
 
 Owned decomposition follows ordinary move, copy, and residual-cleanup rules
 without implicit cloning or weakened multiplicity. A complete consuming pattern
-on a subject with a selected nominal cleanup ends the wrapper without running
-the cleanup, and is legal only in the carrier's owning package or its selected
-cleanup machine under
-[owned cleanup consumers](ownership.md#consumers-and-cleanup). Binding a field
+on a subject with consumer restrictions or a selected automatic cleanup ends
+the wrapper without running automatic cleanup, and is legal only inside an
+exact consumer authorized by the subject's effective `AccessPlan` under
+[consumers and cleanup](ownership.md#consumers-and-cleanup). Binding a field
 by value from borrowed storage requires ordinary copy eligibility; non-copy
 fields need an authorized explicit borrow or waiver, never an implicit move.
 Binding a borrowed field preserves the source borrow and backing lifetime

@@ -2,9 +2,10 @@
 
 A domain attaches a static theory to a carrier without adding a runtime tag,
 wrapper, hidden storage, or second object model. Predicate requirements,
-semantic roles, establishment and access routes, cleanup selection, and
-transparent aliases are normalized independently. Multiplicity, content, and
-provider evidence keep their own rules.
+semantic roles, lifecycle and access policies (establishment, reads, writes,
+consumers, and optional automatic cleanup), and transparent aliases are
+normalized independently. Multiplicity, conserved measures, and provider
+evidence keep their own rules.
 
 Qualification never changes storage representation, capacity, live length,
 layout, or collection kind. `[u8; COUNT] in Domain` has the exact same `COUNT`-byte
@@ -18,11 +19,12 @@ ordinary accessors can then lend its live prefix as `@[u8] in Domain`.
 Requirement syntax follows
 [unified requirement clauses](state_contracts.md#requirement-clauses).
 
-Domain declarations end with `;` and take no body block. Put predicates in
-`requires`, put establishment routes and access rules in the policy named by
-`access`, and write operations as separate machines. A domain with no `requires`
-clause stays distinct from one explicitly requiring `true`; neither has an
-executable body.
+Domain declarations end with `;` and take no body block. Both `domain`
+declarations and `data` declarations (via their default domain) put predicates
+in `requires` and put establishment, read, write, consumer, and automatic
+cleanup rules in the policy named by `access`; operations are separate
+machines. A domain with no `requires` clause stays distinct from one explicitly
+requiring `true`; neither has an executable body.
 
 Inside a domain's `requires` predicates and a data declaration's default-domain
 `requires`, `self` refers to the constrained value:
@@ -276,32 +278,39 @@ collection. See
 
 Every plan [states its issuance](../resources/access.md#plans-and-admitted-supply):
 `|access|::new_plan(@subject, issuance)` takes either `Issuance::Only` with exact
-routes (empty list permits nobody) or `Issuance::Unrestricted`. Reader and
-writer lists are independent ceilings: omitting one leaves that axis
-unrestricted by this policy, an empty list permits nobody, and a nonempty list
-gives alternative exact callables. Allowing writers never allows readers or
-issuers. Whole-subject, field, inherited, and repeated restrictions intersect
-regardless of order, and a field rule requires no whole-object rule. Ordinary
-backing and loan authority still gate every operation; permissive caller policy
-never manufactures backing or borrows.
+routes (empty list permits nobody) or `Issuance::Unrestricted`. Reader, writer,
+and consumer lists are independent ceilings: omitting one leaves that axis
+unrestricted by this policy (except that selecting `auto_cleanup` requires an
+explicit consumer rule permitting the cleanup target), an empty list permits
+nobody, and a nonempty list gives alternative exact callables. Allowing writers
+never allows readers, issuers, or consumers, and allowing consumers never
+allows reads, writes, or issuance. Whole-subject, field, inherited, and
+repeated restrictions intersect regardless of order, and a field rule requires
+no whole-object rule. Ordinary backing and loan authority still gate every
+operation; permissive caller policy never manufactures backing or borrows.
 
 An `AccessPolicy` computes its plan at compile time under the
 [access-plan contract](../resources/access.md#plans-and-admitted-supply),
 reading the semantic schema rather than a layout. The plan records observation
-demands, exposure, and required reach. Layouts remain independently selected and
-checked against backing and custody at establishment. Access policies attach to
-domain-qualified values and views rather than a wrapper type; external and
-atomic projections use restricted accessors where an ordinary field loan would
-falsely promise stable exclusive backing.
+demands, exposure, consumer and cleanup rules, and required reach. Layouts
+remain independently selected and checked against backing and custody at
+establishment. Access policies attach to `data` default domains, named domains,
+and views rather than wrapper types; external and atomic projections use
+restricted accessors where an ordinary field loan would falsely promise stable
+exclusive backing.
 
-Access routes follow the same exact-declaration resolution, requirement versus
-machine distinction, private-route exception, and conformance rules as
+Access, consumer, and cleanup routes follow the same exact-declaration
+resolution, requirement versus machine distinction, private-route exception,
+and conformance rules as
 [establishment routes](../resources/authority.md#establishment-routes). An exact
 machine is authorized during its call; a requirement authorizes calls routed
 through that requirement and its selected implementation, not unrelated direct
 calls to a satisfying machine. There is no file-wide, package-wide, namespace,
 carrier-owner, or same-trait privilege, and access policies alter neither
-visibility nor package dependency authority.
+visibility nor package dependency authority. Reader and writer grants may be
+delegated on borrowed arguments to checked helpers within the authorizing call;
+issuance and consumer grants are exact-declaration authorities and do not
+delegate to unlisted helpers.
 
 ### Governed subjects and operations
 
@@ -416,28 +425,42 @@ require their own checked protocols.
 
 ## Domain-selected automatic cleanup
 
-`dropped by` picks one static cleanup machine for an owned qualified occurrence.
-It names the operation the compiler runs at cleanup—not a list of callers
-allowed to discard the value—with generic arguments drawn from the declaration's
-binders:
+An `AccessPlan` may select at most one static cleanup machine for an owned
+qualified occurrence via
+[`|access|::auto_cleanup`](../resources/access.md#consumer-and-cleanup-rules)
+(or the core shorthand `DroppedBy<|reflect|::callable(...)>`). `auto_cleanup`
+picks the operation the compiler runs at owned death edges—distinct from
+`allow_consumers`, which states who may dismantle the carrier or retire the
+domain explicitly:
 
 ```omega
-domain Guard::Held dropped by release_guard;
+domain Guard::Held
+    access DroppedBy<|reflect|::callable(release_guard)>;
 ```
 
-The carrier's owning package authorizes this selection. A data declaration may
-write the same clause on its default domain; it is a domain clause, not a
-data-owned machine:
+The carrier's owning package authorizes this selection. A `data` declaration
+attaches the same `access` policy directly to its default domain:
 
 ```omega
-data Guard<Value> dropped by release_guard<Value> {
+data Guard<Value>
+    access DroppedBy<|reflect|::callable(release_guard)> {
     value: Value;
 }
 ```
 
-These examples illustrate selection syntax, not complete resource designs. The
-chosen machine takes the carrier by value as its sole parameter and must meet
-the [cleanup contract](ownership.md#consumers-and-cleanup). Resolution is exact:
+These examples illustrate selection syntax, not complete resource designs.
+Because `DroppedBy<Cleanup>` sets both `allow_consumers([Cleanup])` and
+`auto_cleanup(Cleanup)`, no caller outside `release_guard` can bypass cleanup
+by destructuring the value or stripping `-Held`. A type or domain that permits
+both automatic cleanup and additional explicit consumers (such as an unwrap
+operation) declares an `AccessPolicy` calling both `allow_consumers` and
+`auto_cleanup`; plan validation requires any selected `auto_cleanup` target to
+belong to the effective `allow_consumers` set.
+
+The chosen cleanup machine takes the governed subject by value as its sole
+parameter, specializes against the subject's concrete type and lifetime
+arguments from `TypeSchema`, and must meet the
+[cleanup contract](ownership.md#consumers-and-cleanup). Resolution is exact:
 no overload guessing, trait search, or lookup by the name `drop`. There is no
 `Drop` trait or boundary requirement.
 
@@ -451,24 +474,27 @@ cleanup application:
 - Any different machine or application conflicts and rejects; children cannot
   override inherited selections, and conjunction neither orders nor chains
   droppers.
+- If combining domains intersects `allow_consumers` to a set that excludes the
+  selected `auto_cleanup` target, plan normalization rejects.
 - Generic selections must stay consistent under every substitution.
-- Fields are independent owned subjects with their own cleanup plans, never
-  conflicting with their enclosing record.
+- Fields are independent owned subjects with their own access and cleanup
+  plans, never conflicting with their enclosing record.
 
 A selected cleanup machine must discharge all applicable domain, custody, and
 loan obligations, including inherited ones. Selecting none allows ordinary
 structural cleanup only where disposal is otherwise legal, never discharging an
-open linear claim. Selection neither proves the hook's preconditions nor grants
-read, write, or issuance authority. The owning package's selection authorizes
-the plan, while linear terminal disposal must still satisfy every ownership
-rule.
+open linear claim or consumer-restricted subject. Selection neither proves the
+hook's preconditions nor grants read, write, or issuance authority. The owning
+package's policy authorizes the plan, while linear terminal disposal must still
+satisfy every ownership rule.
 
-Moves and intact transport keep the cleanup selection and its obligations. Alias
-expansion and domain removal never erase cleanup debt or hide a selection
-conflict. Borrowing never authorizes disposing of the referent. Cleanup belongs
-to the owned qualified subject, not to ambient predicates the checker happens to
-know. Normalized machine identity and substituted arguments are part of the
-domain's semantic interface, with no hidden runtime domain tag.
+Moves and intact transport keep the access policy, cleanup selection, and
+obligations. Alias expansion and domain removal never erase cleanup debt or
+hide a selection conflict. Borrowing never authorizes disposing of the
+referent. Cleanup belongs to the owned qualified subject, not to ambient
+predicates the checker happens to know. Normalized machine identity and
+substituted arguments are part of the domain's semantic interface, with no
+hidden runtime domain tag.
 
 ## Refinement and executable membership
 
@@ -628,11 +654,13 @@ not `value as =Positive`.
 
 `-Domain` discards no flow facts: after `both as =Km -Positive`, the value is still
 known to exceed zero. Removal never increases authority: owned claims must be
-consumed or transferred rather than cast away, cleanup selections survive, and
-access policies survive whenever needed to prevent authority amplification (any
-view that cannot retain them rejects).
-[Content custody](../resources/measure.md) governs resource
-decomposition; multiplicity alone implies neither divisibility nor content
+consumed or transferred rather than cast away, stripping a domain whose
+`AccessPlan` declares `allow_consumers` (including one selecting
+`auto_cleanup`) requires the enclosing machine to be an authorized consumer of
+that domain, and read/write access policies survive whenever needed to prevent
+authority amplification (any view that cannot retain them rejects).
+[Conserved measures](../resources/measure.md) govern resource
+decomposition; multiplicity alone implies neither divisibility nor measure
 projection.
 
 Casts never infer relationships between domains. `distance as -Km +Degrees`
@@ -800,7 +828,8 @@ Every case follows directly from `+Domain`:
 | Has establishment routes | Accepted only where `+Domain` is accepted, which is inside its authorized routes. Elsewhere the removal rejects. |
 
 Any removal rejected by value stays rejected on a reference: owned claims,
-cleanup selections, and access policies cannot be cast off through a reference.
+consumer-restricted or auto-cleaned domains, and read/write access policies
+cannot be cast off through a reference.
 A domain kept with `=Domain` stays on the callee's parameter type, so the callee
 maintains it on every write and the lender owes nothing.
 

@@ -44,7 +44,8 @@ after its fields or cases, to any depth. Nesting introduces a scoped name and
 nothing else—no field, case, constructor argument, positional pattern slot, or
 cleanup action. The nested name is visible throughout the enclosing declaration
 (including earlier lines) and outside as `Owner::Name`. It has its own default
-domain and cleanup selection, neither owes nor satisfies its owner's invariants,
+domain (including any `requires` and `access` policy), neither owes nor
+satisfies its owner's invariants,
 captures no value of its owner, and can be held by any type that can name it.
 Declare shared types at module scope and hold them in fields the same way.
 
