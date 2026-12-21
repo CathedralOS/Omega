@@ -915,7 +915,7 @@ fn compare_production_traces() {
             count += 1;
         }
         if fixture {
-            assert_eq!(count, 92, "incomplete dot product region inventory");
+            assert_eq!(count, 93, "incomplete dot product region inventory");
             assert_eq!(
                 coverage.exact_inputs, 4,
                 "changed dot product exact population"
@@ -1199,9 +1199,16 @@ fn an_external_result_can_lose_after_paying_for_output_copies() {
 
 #[test]
 fn prism_placements() {
-    let mut repaired =
-        include_str!("../../../../tests/fixtures/byte_oracle/positive/prism/repaired.trace")
-            .lines();
+    // This historical capture predates the wider x86 register bank. Translate
+    // its flags and RIP units only at the fixture boundary, keeping all effects.
+    let capture =
+        include_str!("../../../../tests/fixtures/byte_oracle/positive/prism/repaired.trace");
+    assert!(!capture.contains("RegisterUnitId(160)"));
+    assert!(!capture.contains("RegisterUnitId(162)"));
+    let current = capture
+        .replace("RegisterUnitId(96)", "RegisterUnitId(160)")
+        .replace("RegisterUnitId(98)", "RegisterUnitId(162)");
+    let mut repaired = current.lines();
     // Pin the seven spans independently of the fixture and solver.
     for (block, start, width, original, extraction, placed) in [
         (18, 0, 15, 75, 39, 51),
@@ -1234,7 +1241,7 @@ fn prism_placements() {
         let (solution, proof) = result.unwrap().unwrap();
         let premises = correspondence::Premises {
             exact_origins: super::byte_site_replay::proof_origins(emitted[6]),
-            flags: Some("RegisterUnitId(96)"),
+            flags: Some("RegisterUnitId(160)"),
             ..Default::default()
         };
         correspondence::verify(emitted[7], width, emitted[8], &premises, false).unwrap();

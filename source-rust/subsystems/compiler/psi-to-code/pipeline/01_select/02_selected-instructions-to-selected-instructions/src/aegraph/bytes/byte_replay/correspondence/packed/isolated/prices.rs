@@ -33,7 +33,7 @@ fn cost(kind: &str, arm: bool) -> Check<(u32, u32)> {
             Some(if arm {
                 "RegisterUnitId(97)"
             } else {
-                "RegisterUnitId(96)"
+                "RegisterUnitId(160)"
             }),
             bits as u64,
         )

@@ -6,7 +6,7 @@ use crate::aegraph::byte_site_replay::Coverage;
 const ZERO: &str = "3![]!!0~MaterializeI64{value:Unsigned(0)}~7.3.Def,~1~5~[]~[]~[]~;!!=";
 const KEEP: &str = "keep 5 5 0/ 0 Const(0)~1@5";
 const SUBTRACT: &str =
-    "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6~[]~[]~[RegisterUnitId(96)]~;!1,2,!=";
+    "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6~[]~[]~[RegisterUnitId(160)]~;!1,2,!=";
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
@@ -299,15 +299,15 @@ fn singleton_range_does_not_identify_an_unrelated_input() {
 #[test]
 fn independently_check_small_literal_costs_and_effects() {
     let premises = super::Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
-    let witness = "0![RegisterUnitId(98)]!!77~MaterializeI64{value:Unsigned(0)}~67.0.Def,~1~5~[]~[]~[]~197,v182,;!!=";
+    let witness = "0![RegisterUnitId(162)]!!77~MaterializeI64{value:Unsigned(0)}~67.0.Def,~1~5~[]~[]~[]~197,v182,;!!=";
     let check = |text: &str, plan: &str| super::verify(text, 1, plan, &premises, false);
     check(witness, KEEP).unwrap();
     assert!(
         check(
-            &witness.replace("~[]~197,", "~[RegisterUnitId(96)]~197,"),
+            &witness.replace("~[]~197,", "~[RegisterUnitId(160)]~197,"),
             KEEP
         )
         .is_err()
@@ -321,7 +321,7 @@ fn independently_check_small_literal_costs_and_effects() {
 fn a_common_literal_cannot_erase_a_reachable_operand() {
     let premises = super::Premises {
         literals: vec![(1, 7, 0), (2, 7, 0)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let graph = "keep 6 6 0,1/,0,0 0 Sub(_,_)~1@6,1,1|Const(7)~1@5;input~0@0;input~0@0";
@@ -410,10 +410,10 @@ fn singleton_extensions_need_the_same_independent_operation() {
 
 #[test]
 fn a_shift_needs_a_proved_entry_range_to_remove_an_extension() {
-    let witness = "3![]!!1~ShiftLeftI64Immediate{shift:8}~0.3.Use,1.3.Def,~1~7~[]~[]~[RegisterUnitId(96)]~;2~ZeroExtendU16~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!0,!2~ShiftLeftI64Immediate{shift:8}~0.3.Use,2.3.Def,~0~7~[]~[]~[RegisterUnitId(96)]~;";
+    let witness = "3![]!!1~ShiftLeftI64Immediate{shift:8}~0.3.Use,1.3.Def,~1~7~[]~[]~[RegisterUnitId(160)]~;2~ZeroExtendU16~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!0,!2~ShiftLeftI64Immediate{shift:8}~0.3.Use,2.3.Def,~0~7~[]~[]~[RegisterUnitId(160)]~;";
     let graph = "rewrite 10 7 0,0/,0 0 ShlImm(_,8)~1@7,1|input~0@0";
     let mut premises = super::Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     premises.entries.push((0, 0, 255));
@@ -425,10 +425,10 @@ fn a_shift_needs_a_proved_entry_range_to_remove_an_extension() {
 
 #[test]
 fn compare_the_flags_predicate_and_both_select_inputs() {
-    let witness = "3![RegisterUnitId(96)]!!1~SelectI64{condition:Equal}~0.3.Use,1.3.Use,2.3.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!0,1,!=";
+    let witness = "3![RegisterUnitId(160)]!!1~SelectI64{condition:Equal}~0.3.Use,1.3.Use,2.3.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;!0,1,!=";
     let graph = "keep 7 7 0,0,0/,0,0 0 Select{transform:None,cond:Equal,true_val:_,false_val:_}~2@7,1,2|input~0@0|input~0@0";
     let premises = super::Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let verify = |witness: &str, graph: &str| super::verify(witness, 1, graph, &premises, false);
@@ -448,7 +448,7 @@ fn compare_the_flags_predicate_and_both_select_inputs() {
         );
         assert!(verify(&selected, &proposal.replace("@7,1,2", "@7,2,1")).is_err());
     }
-    assert!(verify(&witness.replace("96", "97"), graph).is_err());
+    assert!(verify(&witness.replace("160", "97"), graph).is_err());
     assert!(verify(witness, &graph.replace("Equal", "NotEqual")).is_err());
     assert!(verify(witness, &graph.replace("@7,1,2", "@7,2,1")).is_err());
 }
@@ -820,14 +820,14 @@ fn rewritten_wrapping_product_matches_shift_for_every_word() {
             width,
             plan,
             &super::Premises {
-                flags: Some("RegisterUnitId(96)"),
+                flags: Some("RegisterUnitId(160)"),
                 ..Default::default()
             },
             false,
         )
         .map(|_| ())
     };
-    let witness = "3![]!!0~WrappingMultiplyI64Immediate{immediate:8}~1.3.Use,7.3.Def,~1~7~[]~[]~[RegisterUnitId(96)]~;!1,!1~ShiftLeftI64Immediate{shift:3}~1.3.Use,7.3.Def,~0~7~[]~[]~[RegisterUnitId(96)]~;";
+    let witness = "3![]!!0~WrappingMultiplyI64Immediate{immediate:8}~1.3.Use,7.3.Def,~1~7~[]~[]~[RegisterUnitId(160)]~;!1,!1~ShiftLeftI64Immediate{shift:3}~1.3.Use,7.3.Def,~0~7~[]~[]~[RegisterUnitId(160)]~;";
     let graph = "rewrite 7 7 0,0/,0 0 ShlImm(_,3)~1@7,1;MulImm(_,8)~3@7,1|input~0@0";
     assert_eq!(check(witness, 1, graph), Ok(()));
     assert_eq!(
@@ -855,7 +855,7 @@ fn packed_inputs_require_vector_types_order_and_independent_operations() {
         observation.replace("2.5.Def", "3.5.Def"),
         observation.replace("VecXorU64x2", "VecOrU64x2"),
         observation.replace("@4,1,2", "@4,1,1"),
-        observation.replace("~[]~;", "~[RegisterUnitId(98)]~;"),
+        observation.replace("~[]~;", "~[RegisterUnitId(162)]~;"),
     ] {
         assert!(std::panic::catch_unwind(|| replay(128, &changed)).is_err());
     }
@@ -962,14 +962,14 @@ fn replay_tracks_unique_extension_and_shift_producers() {
 #[test]
 fn both_select_sequences_read_the_unchanged_flag_input() {
     let premises = super::Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
-    let rows = "0~SelectI64{condition:U64LessOrEqual}~1.0.Use,2.0.Use,3.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;1~CopyI64~3.0.Use,4.0.Def,~1~3~[]~[]~[]~;";
+    let rows = "0~SelectI64{condition:U64LessOrEqual}~1.0.Use,2.0.Use,3.0.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;1~CopyI64~3.0.Use,4.0.Def,~1~3~[]~[]~[]~;";
     let graph = "rewrite 10 10 0,0,0/,0,0 0 Select{transform:None,cond:U64LessOrEqual,true_val:_,false_val:_}~2@7,1,2|input~0@0|input~0@0";
     let verify = |retained: &str| {
         super::verify(
-            &format!("0![RegisterUnitId(96)]!!{rows}!1,2,!{retained}"),
+            &format!("0![RegisterUnitId(160)]!!{rows}!1,2,!{retained}"),
             2,
             graph,
             &premises,
@@ -979,8 +979,8 @@ fn both_select_sequences_read_the_unchanged_flag_input() {
     assert!(verify(rows).is_ok());
     for changed in [
         rows.replace("U64LessOrEqual", "I64LessOrEqual"),
-        rows.replace("RegisterUnitId(96)", "RegisterUnitId(97)"),
-        rows.replace("~[]~[]~[]~;", "~[]~[]~[RegisterUnitId(96)]~;"),
+        rows.replace("RegisterUnitId(160)", "RegisterUnitId(97)"),
+        rows.replace("~[]~[]~[]~;", "~[]~[]~[RegisterUnitId(160)]~;"),
         rows.replace("1.0.Use,2.0.Use", "2.0.Use,1.0.Use"),
     ] {
         assert!(verify(&changed).is_err());
@@ -1063,17 +1063,17 @@ fn equal_arms_allow_a_copy_but_not_an_unrelated_source() {
     assert!(verify(original).is_ok());
     assert!(verify(&original.replace("1.0.Use,1.", "1.0.Use,2.")).is_err());
     assert!(verify(&original.replace("CopyI64~1.", "CopyI64~2.")).is_err());
-    assert!(verify(&original.replace("97", "96")).is_err());
+    assert!(verify(&original.replace("97", "160")).is_err());
 }
 
 #[test]
 fn equal_select_keeps_both_leaves_and_copies_only_the_first() {
     let premises = super::Premises {
         literals: vec![(7, 1, 7), (5, 1, 5)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
-    let witness = "0![RegisterUnitId(96)]!7=1,5=1,!0~SelectI64{condition:NotEqual}~7.0.Use,5.0.Use,9.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!7,5,!0~CopyI64~7.0.Use,9.0.Def,~0~3~[]~[]~[]~;";
+    let witness = "0![RegisterUnitId(160)]!7=1,5=1,!0~SelectI64{condition:NotEqual}~7.0.Use,5.0.Use,9.0.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;!7,5,!0~CopyI64~7.0.Use,9.0.Def,~0~3~[]~[]~[]~;";
     let graph = "rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0";
     let check = |text: &str, proposal: &str| super::transfers::verify(text, 1, proposal, &premises);
     check(witness, graph).unwrap();
@@ -1081,7 +1081,7 @@ fn equal_select_keeps_both_leaves_and_copies_only_the_first() {
         witness.replace("!7,5,!", "!5,7,!"),
         witness.replace("CopyI64~7", "CopyI64~5"),
         witness.replace("![Register", "![xRegister"),
-        witness.replace("~[RegisterUnitId(96)]", "~[]"),
+        witness.replace("~[RegisterUnitId(160)]", "~[]"),
         witness.replace("CopyI64", "SignExtendI32"),
     ] {
         assert!(check(&changed, graph).is_err());
@@ -1141,7 +1141,7 @@ fn a_copied_zero_proves_and_only_with_an_intact_path() {
     let input = format!(
         "DAGPASS2 1 X86_64 7 b0,b1,b2,b3,p4,t5, {registers}!MaterializeI64{{value:Unsigned(0)}}~~0,~;CopyI64~0,~5,~;BitwiseAndI64Mask{{width:23}}~5,~1,~;BitwiseAndI64~5,3,~2,~;SelectI64{{condition:Equal}}~2,1,~4,~;~~~;!u4,"
     );
-    let result = "DAGBYTES5 X86_64 1 0 4 1 - 0![RegisterUnitId(96)]!!4~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!4~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0";
+    let result = "DAGBYTES5 X86_64 1 0 4 1 - 0![RegisterUnitId(160)]!!4~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;!2,1,!4~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0";
     let check = |prefix: &str, region: &str| {
         let mut coverage = Coverage::default();
         coverage.read(prefix);
@@ -1171,7 +1171,7 @@ fn a_copied_zero_proves_and_only_with_an_intact_path() {
 fn a_local_zero_has_no_raw_leaf_in_a_separate_copy_group() {
     let premises = super::Premises {
         literals: vec![(396, 1, 81), (397, 1, 390)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let witness = concat!(
@@ -1211,7 +1211,7 @@ fn a_zero_operand_bounds_and_but_not_or() {
     let run = |bits: u64, kind: &str, edges: &str| {
         let mut coverage = Coverage::default();
         coverage.read(&format!("DAGPASS2 1 X86_64 7 b0,b1,b2,p3,t4, {registers}!MaterializeI64{{value:Unsigned({bits})}}~~0,~;BitwiseAndI64Mask{{width:23}}~0,~1,~;{kind}~0,3,~2,~;SelectI64{{condition:Equal}}~2,1,~4,~;~~~;!u4,{edges}"));
-        coverage.read("DAGBYTES5 X86_64 1 0 3 1 - 0![RegisterUnitId(96)]!!3~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!3~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0");
+        coverage.read("DAGBYTES5 X86_64 1 0 3 1 - 0![RegisterUnitId(160)]!!3~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;!2,1,!3~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0");
         assert_eq!(coverage.correspondence, [1, 0]);
     };
     run(0, "BitwiseAndI64", "");
@@ -1228,12 +1228,12 @@ fn a_zero_operand_bounds_and_but_not_or() {
 fn tied_zero_arms_preserve_the_first_input_and_each_result() {
     let premises = super::Premises {
         literals: vec![(7, 0, 7), (5, 0, 5)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let witness = concat!(
-        "0![RegisterUnitId(96)]!!",
-        "0~SelectI64{condition:NotEqual}~7.0.Use,5.0.Use,9.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;",
+        "0![RegisterUnitId(160)]!!",
+        "0~SelectI64{condition:NotEqual}~7.0.Use,5.0.Use,9.0.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;",
         "1~MaterializeI64{value:Unsigned(0)}~10.0.Def,~1~5~[]~[]~[]~;!7,5,!",
         "0~CopyI64~7.0.Use,9.0.Def,~0~3~[]~[]~[]~;",
         "1~CopyI64~9.0.Use,10.0.Def,~0~3~[]~[]~[]~;"
@@ -1247,7 +1247,7 @@ fn tied_zero_arms_preserve_the_first_input_and_each_result() {
         witness.replace("CopyI64~9", "CopyI64~7"),
         witness.replace("Unsigned(0)", "Unsigned(1)"),
         witness.replace("7.0.Use,5.0.Use", "5.0.Use,7.0.Use"),
-        witness.replace("~[RegisterUnitId(96)]", "~[]"),
+        witness.replace("~[RegisterUnitId(160)]", "~[]"),
     ] {
         assert!(check(&changed).is_err());
     }
@@ -1287,7 +1287,7 @@ fn aarch64_select_can_be_replaced_at_equal_byte_cost_only_with_proved_arms() {
 fn kept_copy_chains_follow_demands_and_the_order_of_proved_literals() {
     let premises = super::Premises {
         literals: vec![(1, 0, 1), (2, 0, 8), (3, 0, 3)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let witness = concat!(
@@ -1325,12 +1325,12 @@ fn kept_copy_chains_follow_demands_and_the_order_of_proved_literals() {
 fn a_closed_zero_group_can_eliminate_xor_but_never_change_its_other_input() {
     let premises = super::Premises {
         literals: vec![(1, 0, 1), (2, 0, 2)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let witness = concat!(
         "0![]!1=0,1=0,2=0,!",
-        "0~BitwiseXorI64~0.0.Use,1.0.Use,3.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~1,;",
+        "0~BitwiseXorI64~0.0.Use,1.0.Use,3.0.Def,~1~6~[]~[]~[RegisterUnitId(160)]~1,;",
         "1~MaterializeI64{value:Unsigned(0)}~4.0.Def,~1~5~[]~[]~[]~1,;",
         "2~CopyI64~1.0.Use,5.0.Def,~1~3~[]~[]~[]~1,;",
         "3~CopyI64~2.0.Use,6.0.Def,~1~3~[]~[]~[]~1,;!0,1,2,!",
@@ -1363,7 +1363,7 @@ fn a_closed_zero_group_can_eliminate_xor_but_never_change_its_other_input() {
         witness.replace("1~CopyI64~2.", "1~CopyI64~1."),
         witness.replace("3~CopyI64~4.", "3~CopyI64~5."),
         witness.replace("BitwiseXorI64", "BitwiseAndI64"),
-        witness.replace("[RegisterUnitId(96)]", "[]"),
+        witness.replace("[RegisterUnitId(160)]", "[]"),
         witness.replace("!0,1,2,!", "!0,2,1,!"),
         witness.replace("Unsigned(0)", "Unsigned(1)"),
         witness.replace("1~CopyI64~2.", "3~CopyI64~2."),
@@ -1384,12 +1384,12 @@ fn a_closed_zero_group_can_eliminate_xor_but_never_change_its_other_input() {
 fn shared_zero_requires_a_unique_survivor_and_exact_placed_dependencies() {
     let premises = super::Premises {
         literals: vec![(5, 0, 5), (6, 0, 6)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let original = concat!(
         "0![]!5=0,6=0,!",
-        "0~WrappingSubtractI64~5.0.Use,3.0.Use,7.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~;",
+        "0~WrappingSubtractI64~5.0.Use,3.0.Use,7.0.Def,~1~6~[]~[]~[RegisterUnitId(160)]~;",
         "1~CopyI64~7.0.Use,8.0.Def,~1~3~[]~[]~[]~;",
         "2~CopyI64~3.0.Use,9.0.Def,~1~3~[]~[]~[]~;",
         "3~CopyI64~6.0.Use,10.0.Def,~1~3~[]~[]~[]~;!3,5,6,!"
@@ -1397,7 +1397,7 @@ fn shared_zero_requires_a_unique_survivor_and_exact_placed_dependencies() {
     let placed = concat!(
         "2~CopyI64~3.0.Use,9.0.Def,~0~3~[]~[]~[]~;",
         "3~CopyI64~6.0.Use,10.0.Def,~0~3~[]~[]~[]~;",
-        "1~WrappingSubtractI64~10.0.Use,9.0.Use,8.0.Def,~0~6~[]~[]~[RegisterUnitId(96)]~;"
+        "1~WrappingSubtractI64~10.0.Use,9.0.Use,8.0.Def,~0~6~[]~[]~[RegisterUnitId(160)]~;"
     );
     let proposal = "rewrite 15 12 0,0,1/,1,0,2 0,1,2 Sub(_,_)~1@6,2,1|input~0@0|Const(0)~1@5;input~0@0;input~0@0";
     let check = |incoming: &str, rows: &str, graph: &str| {
@@ -1409,7 +1409,7 @@ fn shared_zero_requires_a_unique_survivor_and_exact_placed_dependencies() {
         .replace("~[]~;3~", "~[]~v2,;3~");
     let annotated = placed
         .replace("~[]~;3~", "~[]~v2,v1,;3~")
-        .replace("(96)]~;", "(96)]~v1,;");
+        .replace("(160)]~;", "(160)]~v1,;");
     check(&named, &annotated, proposal).unwrap();
     for changed in [
         annotated.replace("v2,v1,", "v2,v1,v1,"),
@@ -1423,7 +1423,7 @@ fn shared_zero_requires_a_unique_survivor_and_exact_placed_dependencies() {
         placed.replace("~10.0.Use", "~6.0.Use"),
         placed.replace("10.0.Use,9.0.Use", "9.0.Use,10.0.Use"),
         placed.replace("WrappingSubtract", "WrappingAdd"),
-        placed.replace("[RegisterUnitId(96)]", "[]"),
+        placed.replace("[RegisterUnitId(160)]", "[]"),
         placed.replace("3~Copy", "1~Copy"),
         placed.replace("~0~3~", "~0~4~"),
         placed.replace("~0~3~", "~999~3~"),
@@ -1594,12 +1594,12 @@ fn transformed_select_requires_the_real_flag_arm_and_target() {
             .is_err()
         );
         let wrong_target = Premises {
-            flags: Some("RegisterUnitId(96)"),
+            flags: Some("RegisterUnitId(160)"),
             ..Default::default()
         };
         assert!(
             verify(
-                &witness.replace("RegisterUnitId(97)", "RegisterUnitId(96)"),
+                &witness.replace("RegisterUnitId(97)", "RegisterUnitId(160)"),
                 width,
                 graph,
                 &wrong_target,
@@ -1646,7 +1646,7 @@ fn transformed_select_wraps_only_the_false_operand() {
 #[test]
 fn x86_literal_prices_follow_the_word_even_when_both_prices_change() {
     let premises = super::Premises {
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     for (value, bits, price, latency) in [
@@ -1659,7 +1659,7 @@ fn x86_literal_prices_follow_the_word_even_when_both_prices_change() {
     ] {
         let check = |row_price: u32, choice_price: u32, weight: u32| {
             let witness = format!(
-                "0![RegisterUnitId(98)]!!77~MaterializeI64{{value:{value}}}~67.0.Def,~1~{row_price}~[]~[]~[]~197,v182,;!!="
+                "0![RegisterUnitId(162)]!!77~MaterializeI64{{value:{value}}}~67.0.Def,~1~{row_price}~[]~[]~[]~197,v182,;!!="
             );
             let plan =
                 format!("keep {row_price} {row_price} 0/ 0 Const({bits})~{weight}@{choice_price}");
@@ -1678,7 +1678,7 @@ fn a_shared_literal_needs_its_action_and_both_source_leaves() {
     for (bits, price, latency) in [(7, 5, 1), (u64::MAX, 7, 1), (1 << 32, 10, 2)] {
         let premises = super::Premises {
             literals: vec![(1, bits, 0), (2, bits, 0)],
-            flags: Some("RegisterUnitId(96)"),
+            flags: Some("RegisterUnitId(160)"),
             ..Default::default()
         };
         let check = |text: &str, plan: &str| super::verify(text, 1, plan, &premises, false);
@@ -1701,7 +1701,7 @@ fn folded_result_cannot_erase_the_independent_binary_choice() {
         ("BitwiseXorI64", "Xor(_,_)~1", 0, 6),
     ] {
         for (flags, price, literal) in [
-            ("RegisterUnitId(96)", bytes, 5),
+            ("RegisterUnitId(160)", bytes, 5),
             ("RegisterUnitId(97)", 4, 4),
         ] {
             let premises = super::Premises {
@@ -1713,7 +1713,7 @@ fn folded_result_cannot_erase_the_independent_binary_choice() {
                 .replace("WrappingSubtractI64", kind)
                 .replace("~6~", &format!("~{price}~"));
             let witness = if price == 4 {
-                witness.replace("[RegisterUnitId(96)]", "[]")
+                witness.replace("[RegisterUnitId(160)]", "[]")
             } else {
                 witness
             };
@@ -1728,9 +1728,9 @@ fn folded_result_cannot_erase_the_independent_binary_choice() {
             let duplicate = plan.replace(&choice, &format!("{choice};{action}@1,1,1"));
             assert!(check(&witness, &duplicate).is_err());
             let clobbers = if price == 4 {
-                witness.replace("~[]~;", "~[RegisterUnitId(96)]~;")
+                witness.replace("~[]~;", "~[RegisterUnitId(160)]~;")
             } else {
-                witness.replace("[RegisterUnitId(96)]", "[]")
+                witness.replace("[RegisterUnitId(160)]", "[]")
             };
             assert!(check(&clobbers, &plan).is_err());
             let deleted = witness.replace("!1,2,!", "!!");
@@ -1757,7 +1757,7 @@ fn folded_result_cannot_erase_the_independent_binary_choice() {
 fn binary_result_can_share_an_input_only_with_an_independent_identity() {
     let premises = super::Premises {
         literals: vec![(1, 0, 0)],
-        flags: Some("RegisterUnitId(96)"),
+        flags: Some("RegisterUnitId(160)"),
         ..Default::default()
     };
     let collapsed = "keep 6 6 0/,0 0 input~0@0";
@@ -1784,7 +1784,7 @@ fn binary_result_can_share_an_input_only_with_an_independent_identity() {
 
 #[test]
 fn signed_literal_requires_the_sign_extended_immediate_price() {
-    let flags = Some("RegisterUnitId(96)");
+    let flags = Some("RegisterUnitId(160)");
     let kind = "MaterializeI64{value:Signed(-3196)}";
     let witness = |bytes| format!("0~{kind}~1.0.Def,~1~{bytes}~[]~[]~[]~;");
     assert!(super::rows(&witness(7), "0", "[]", flags).is_ok());

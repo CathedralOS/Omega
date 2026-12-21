@@ -493,7 +493,7 @@ impl Coverage {
                 exact_origins: origins,
                 // @Volatile: architecture flag register unit IDs must match the selected-IR register tables.
                 flags: match arch {
-                    "X86_64" => Some("RegisterUnitId(96)"),
+                    "X86_64" => Some("RegisterUnitId(160)"),
                     "Aarch64" => Some("RegisterUnitId(97)"),
                     _ => None,
                 },
@@ -1092,7 +1092,7 @@ mod tests {
                 "DAGPASS2 1 X86_64 7 b0,b1,p2,t3, {registers}!{literal}~~0,~;{literal}~~1,~;SelectI64{{condition:NotEqual}}~0,1,~2,~;~~~;!u2,"
             ));
             let (_, _, verdict) = coverage.audit(&format!(
-                "DAGBYTES5 X86_64 1 0 2 1 - 0![RegisterUnitId(96)]!0=1,1=1,!2~SelectI64{{condition:NotEqual}}~0.0.Use,1.0.Use,2.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!0,1,!2~CopyI64~{source}.0.Use,2.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0"
+                "DAGBYTES5 X86_64 1 0 2 1 - 0![RegisterUnitId(160)]!0=1,1=1,!2~SelectI64{{condition:NotEqual}}~0.0.Use,1.0.Use,2.0.Def,~1~7~[RegisterUnitId(160)]~[]~[]~;!0,1,!2~CopyI64~{source}.0.Use,2.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0"
             )).unwrap();
             assert_eq!(coverage.proof_tokens, [0; 4]);
             (verdict, coverage.correspondence, coverage.transfers)

@@ -26,7 +26,7 @@ fn internal_low_literal_requires_a_producer_and_every_occurrence() {
         witness.replace("18~CopyI64~12", "18~CopyI64~32"),
         witness.replace("17~Materialize", "15~Materialize"),
         witness.replace("~0~4~", "~0~3~"),
-        witness.replace("~0~4~[]", "~0~4~[RegisterUnitId(96)]"),
+        witness.replace("~0~4~[]", "~0~4~[RegisterUnitId(160)]"),
     ] {
         assert_ne!(changed, witness);
         assert!(verify(2, &changed, 4, graph).is_err());

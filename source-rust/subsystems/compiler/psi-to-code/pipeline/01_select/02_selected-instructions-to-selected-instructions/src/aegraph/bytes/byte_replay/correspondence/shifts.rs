@@ -18,7 +18,9 @@ fn count(text: &str) -> Check<u8> {
 fn price(flags: Option<&str>, amount: u8) -> Check<(u32, &'static str)> {
     match flags {
         // MOV followed by D1 for a unit shift, C1 plus imm8 otherwise.
-        Some("RegisterUnitId(96)") => Ok((if amount == 1 { 6 } else { 7 }, "[RegisterUnitId(96)]")),
+        Some("RegisterUnitId(160)") => {
+            Ok((if amount == 1 { 6 } else { 7 }, "[RegisterUnitId(160)]"))
+        }
         Some("RegisterUnitId(97)") => Ok((4, "[]")),
         _ => Err(Unsupported),
     }
@@ -111,7 +113,7 @@ mod tests {
     #[test]
     fn shifts_bind_prices_flags_and_operands_on_both_architectures() {
         for (flags, clobbers) in [
-            ("RegisterUnitId(96)", "[RegisterUnitId(96)]"),
+            ("RegisterUnitId(160)", "[RegisterUnitId(160)]"),
             ("RegisterUnitId(97)", "[]"),
         ] {
             let premises = Premises {
@@ -169,10 +171,10 @@ mod tests {
     #[test]
     fn equivalent_product_cannot_hide_an_omitted_shift() {
         let premises = Premises {
-            flags: Some("RegisterUnitId(96)"),
+            flags: Some("RegisterUnitId(160)"),
             ..Default::default()
         };
-        let text = "0![]!!0~ShiftLeftI64Immediate{shift:3}~1.0.Use,7.0.Def,~1~7~[]~[]~[RegisterUnitId(96)]~;!1,!=";
+        let text = "0![]!!0~ShiftLeftI64Immediate{shift:3}~1.0.Use,7.0.Def,~1~7~[]~[]~[RegisterUnitId(160)]~;!1,!=";
         let plan = "keep 7 7 0,0/,0 0 MulImm(_,8)~3@7,1;ShlImm(_,3)~1@7,1|input~0@0";
         let check = |plan: &str| verify(text, 1, plan, &premises, false);
         assert_eq!(check(plan), Ok([0; 4]));

@@ -30,7 +30,7 @@ fn flags_dead(live: &str) -> bool {
             unit.strip_prefix("RegisterUnitId(")
                 .and_then(|number| number.strip_suffix(')'))
                 .and_then(|number| number.parse::<u32>().ok())
-                .is_some_and(|number| number != 96)
+                .is_some_and(|number| number != 160)
         })
 }
 
@@ -422,8 +422,8 @@ fn nested_shift(
             let (name, bytes, flags, arity) = match site.kind.as_str() {
                 "SignExtendI32" => ("Sext(_,32)~1", "3", "[]", 1),
                 "ZeroExtendU8" => ("Zext(_,8)~1", "3", "[]", 1),
-                "WrappingSubtractI64" => ("Sub(_,_)~1", "6", "[RegisterUnitId(96)]", 2),
-                "BitwiseAndI64" => ("And(_,_)~1", "6", "[RegisterUnitId(96)]", 2),
+                "WrappingSubtractI64" => ("Sub(_,_)~1", "6", "[RegisterUnitId(160)]", 2),
+                "BitwiseAndI64" => ("And(_,_)~1", "6", "[RegisterUnitId(160)]", 2),
                 _ => return None,
             };
             let fields = raw.split('~').collect::<Vec<_>>();
@@ -535,7 +535,7 @@ fn produced_shift(
     let output = output_index(input, rows, demands, position)?;
     if graph.roots.len() != demands.len()
         || fields[4] != producer.bytes.to_string()
-        || fields[5..8] != ["[]", "[]", "[RegisterUnitId(96)]"]
+        || fields[5..8] != ["[]", "[]", "[RegisterUnitId(160)]"]
     {
         return Some((source, Some(false)));
     }
@@ -658,7 +658,7 @@ impl Input {
             let shift_bytes = if shift == 1 { "6" } else { "7" };
             if !valid
                 || fields[4] != shift_bytes
-                || fields[5..8] != ["[]", "[]", "[RegisterUnitId(96)]"]
+                || fields[5..8] != ["[]", "[]", "[RegisterUnitId(160)]"]
             {
                 totals.failed += 1;
                 eprintln!(
@@ -728,7 +728,7 @@ mod tests {
         let facts = super::Premises::default();
         let region = super::Incoming {
             rows: &input.rows,
-            instructions: "0~WrappingSubtractI64~0.0.Use,1.0.Use,2.0.Def,~1~6~[]~[]~[RegisterUnitId(96)]~;1~SignExtendI32~2.0.Use,3.0.Def,~1~3~[]~[]~[]~;",
+            instructions: "0~WrappingSubtractI64~0.0.Use,1.0.Use,2.0.Def,~1~6~[]~[]~[RegisterUnitId(160)]~;1~SignExtendI32~2.0.Use,3.0.Def,~1~3~[]~[]~[]~;",
             retained: "=",
             checked: Some(&facts),
         };
@@ -836,7 +836,7 @@ mod tests {
             "0~0~{byte}~EntryParameter{{source_value:ValueId(1),parameter_index:0}}~Some(FunctionParameter(0))~Some(RegisterViewId(15));1~0~{byte}~InstructionResult{{instruction:SelectedInstructionId(1),source_value:ValueId(1)}}~Some(FunctionParameter(0))~None;2~0~{word}~InstructionResult{{instruction:SelectedInstructionId(2),source_value:ValueId(7)}}~None~None;"
         );
         let instructions = "CopyI64~0,~1,~v1,;ShiftLeftI64Immediate{shift:8}~1,~2,~v7,;~2,~~;";
-        let witness = "0![]!!1~CopyI64~0.0.Use,1.0.Def,~1~3~[]~[]~[]~v1,;2~ShiftLeftI64Immediate{shift:8}~1.0.Use,2.0.Def,~1~7~[]~[]~[RegisterUnitId(96)]~v7,;!0,!=";
+        let witness = "0![]!!1~CopyI64~0.0.Use,1.0.Def,~1~3~[]~[]~[]~v1,;2~ShiftLeftI64Immediate{shift:8}~1.0.Use,2.0.Def,~1~7~[]~[]~[RegisterUnitId(160)]~v7,;!0,!=";
         let original = "keep 10 10 0,1/,0 1 input~0@0|MulImm(_,256)~3@7,0;ShlImm(_,8)~1@7,0";
         let removed = "keep 10 10 0,0/,0 1 input~0@0|ShlImm(_,8)~1@7,0";
         let audit = |body: &str, region: &str| {
@@ -857,12 +857,12 @@ mod tests {
         assert_eq!(audit(witness, original), (1, 1, 0));
         assert_eq!(audit(witness, removed), (1, 1, 1));
         assert_eq!(
-            audit(&witness.replace("[RegisterUnitId(96)]", "[]"), original),
+            audit(&witness.replace("[RegisterUnitId(160)]", "[]"), original),
             (1, 1, 1)
         );
         assert_eq!(
             audit(
-                &witness.replace("0![]!", "0![RegisterUnitId(96)]!"),
+                &witness.replace("0![]!", "0![RegisterUnitId(160)]!"),
                 original
             ),
             (1, 0, 0)
@@ -933,7 +933,7 @@ mod tests {
         );
         let instructions =
             "BitwiseAndI64Mask{width:5}~0,~1,~v2,;ShiftLeftI64Immediate{shift:16}~1,~2,~v3,;~2,~~;";
-        let witness = "0![]!!1~BitwiseAndI64Mask{width:5}~0.0.Use,1.0.Def,~1~5~[]~[]~[RegisterUnitId(96)]~v2,;2~ShiftLeftI64Immediate{shift:16}~1.0.Use,2.0.Def,~1~7~[]~[]~[RegisterUnitId(96)]~v3,;!0,!=";
+        let witness = "0![]!!1~BitwiseAndI64Mask{width:5}~0.0.Use,1.0.Def,~1~5~[]~[]~[RegisterUnitId(160)]~v2,;2~ShiftLeftI64Immediate{shift:16}~1.0.Use,2.0.Def,~1~7~[]~[]~[RegisterUnitId(160)]~v3,;!0,!=";
         let original = "keep 12 12 1,0,0/,0 0 MulImm(_,65536)~3@7,1;ShlImm(_,16)~1@7,1|AndMask(_,5)~1@5,2|input~0@0";
         let audit = |body: &str, region: &str| {
             let mut input = Input::new(
@@ -970,13 +970,16 @@ mod tests {
             assert_eq!(audit(witness, &mutated), (1, 1, 1), "{mutated}");
         }
         assert_eq!(
-            audit(&witness.replacen("[RegisterUnitId(96)]", "[]", 1), original),
+            audit(
+                &witness.replacen("[RegisterUnitId(160)]", "[]", 1),
+                original
+            ),
             (1, 1, 1)
         );
         for (price, forged) in [("~1~7~", "~1~6~"), ("~1~5~", "~1~8~")] {
             assert_eq!(audit(&witness.replace(price, forged), original), (1, 1, 1));
         }
-        for unit in ["96", "096", "+96", "x"] {
+        for unit in ["160", "0160", "+160", "x"] {
             assert_eq!(
                 audit(
                     &witness.replace("0![]!", &format!("0![RegisterUnitId({unit})]!")),
