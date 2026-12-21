@@ -19,6 +19,12 @@ pub(crate) mod access_fields_validation {
         let layout_size = layout.size.ok_or_else(|| {
             AccessPlanDiagnostic("placed access requires a fixed-size layout plan".into())
         })?;
+        if !layout.align.is_power_of_two() {
+            return Err(AccessPlanDiagnostic(format!(
+                "placed access requires a nonzero power-of-two layout alignment, found {}",
+                layout.align
+            )));
+        }
         let expected = AccessFields::inaccessible(layout)?;
         if plan.layout_report_fingerprint != expected.layout_report_fingerprint
             || plan.layout_commitment != expected.layout_commitment
