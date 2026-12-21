@@ -3,12 +3,8 @@
 // Nominal package-owner field remapping, fast-path empty-reference observation
 // routing, and little-endian ByteSequenceRead (1/4/8 byte widths).
 
-public const MAX_OWNERS: u64 = 4u64;
-public const MAX_SEQ_BYTES: u64 = 16u64;
-
 public const OBS_OK: u64 = 0u64;
 public const OBS_MALFORMED: u64 = 1u64;
-public const OBS_OUT_OF_BOUNDS: u64 = 2u64;
 
 public const ROUTE_SCALAR_FIELD: u64 = 1u64;
 public const ROUTE_BYTE_REGION: u64 = 2u64;
@@ -34,20 +30,9 @@ public data ByteSeqReadResult [copy] {
     value: u64;
 }
 
-public machine resolve_package_owner_member(
-    owners: [OwnerStorageRow; 4],
-    owner_count: u64,
-    identity: u64,
-    path_depth: u64,
-    public_type: u64,
-    public_field: u64
-) -> OwnerRemapResult {
-    resolve_package_owner_member_slice(@owners[..], owner_count, identity, path_depth, public_type, public_field)
-}
-
 // Rows for this root describe candidate ancestors along the selected path.
 // Resolve the nearest live owner before considering its field mapping.
-public machine resolve_package_owner_member_slice(
+public machine resolve_package_owner_member(
     owners: @[OwnerStorageRow],
     owner_count: u64,
     identity: u64,
@@ -125,17 +110,7 @@ public machine select_observation_route(
     }
 }
 
-// Both entry points read from the live prefix of the supplied storage.
 public machine execute_byte_sequence_read(
-    bytes: [u64; 16],
-    byte_index: u64,
-    byte_length: u64,
-    result_bits: u64
-) -> ByteSeqReadResult {
-    execute_byte_sequence_read_slice(@bytes[..], byte_index, byte_length, result_bits)
-}
-
-public machine execute_byte_sequence_read_slice(
     bytes: @[u64],
     byte_index: u64,
     byte_length: u64,

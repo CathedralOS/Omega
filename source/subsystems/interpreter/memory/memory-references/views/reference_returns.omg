@@ -50,13 +50,24 @@ machine valid_span(
 
 // The resident map is strictly ordered by identity and then structural path.
 // Validate that invariant before searching it, including both ends of the prefix.
-data ResidentRange [copy] {
+public data ResidentRange [copy] {
     ok: bool8;
     start: u64;
     end: u64;
 }
 
-machine resident_range(
+public machine resident_range(
+    steps: @[|cap|::PathSegmentEntry],
+    residents: @[ResidentReference],
+    carrier: ReferentKey
+) -> ResidentRange {
+    transition valid_span(steps, carrier.path) {
+        false -> ResidentRange { ok: false, start: 0, end: 0 },
+        true -> scan_residents(steps, residents, carrier, 0, 0, 0)
+    }
+}
+
+machine scan_residents(
     steps: @[|cap|::PathSegmentEntry],
     residents: @[ResidentReference],
     carrier: ReferentKey,
@@ -91,9 +102,9 @@ machine resident_range(
                                 true -> index,
                                 false -> start
                             };
-                            resident_range(steps, residents, carrier, index + 1, first, index + 1)
+                            scan_residents(steps, residents, carrier, index + 1, first, index + 1)
                         },
-                        _ -> resident_range(steps, residents, carrier, index + 1, start, end)
+                        _ -> scan_residents(steps, residents, carrier, index + 1, start, end)
                     }
                 }
             }
@@ -277,10 +288,10 @@ public machine validate_reference_return(
     rows: @[BackingRowSpan],
     items: @[ReferenceBackingEntry]
 ) -> u8 {
-    let scope: ResidentRange = resident_range(steps, residents, carrier, 0, 0, 0);
+    let scope: ResidentRange = resident_range(steps, residents, carrier);
     transition {
         !scope.ok || scope.start > scope.end || scope.end > residents.length -> RET_MALFORMED,
-        carrier.path.start > carrier.path.end || !valid_span(steps, carrier.path) -> RET_MALFORMED,
+        carrier.path.start > carrier.path.end -> RET_MALFORMED,
         leaves.length == 0 && (reference_result || scope.start != scope.end) -> RET_UNDECLARED_SOURCE,
         leaves.length != rows.length -> RET_ROSTER_MISMATCH,
         reference_result && leaves.length != 1 -> RET_MALFORMED,

@@ -33,8 +33,6 @@ use {interpreter_record_storage_bytes}/byte_carrier_and_membership_presentation.
 use {interpreter_record_storage_bytes}/byte_fields.omg as rbytes_field;
 use {interpreter_record_storage_bytes}/constructor_storage.omg as rbytes_stor;
 use {interpreter_structural_storage}/runtime_structural_storage.omg as sstor_rt;
-use {interpreter_structural_storage}/storage_contents.omg as sstor_cont;
-use {interpreter_structural_storage}/aggregate_view_regions.omg as sstor_avr;
 use {interpreter_structural_copy_observe}/byte_record.omg as scopy_rec;
 use {interpreter_structural_copy_observe}/leaf_copy.omg as scopy_leaf;
 use {interpreter_structural_copy_observe}/structural_observations.omg as scopy_obs;
@@ -623,24 +621,7 @@ public machine execute_structural_storage_copy_observe_mutate(
         false -> {
             let lent_atoms: [|sstor_rt|::HostAtomRow; 1] = [|sstor_rt|::HostAtomRow { opaque_identity: request.lent_host_identity, path_len: 0u64, seg0: 0u64, seg1: 0u64, payload_kind: |sstor_rt|::HOST_OPAQUE, host_identity: request.lent_host_identity }];
             let mutation_guard: u8 = |sstor_rt|::require_guest_storage_mutation(@lent_atoms[..], 1u64, request.mutated_identity, 0u64, 0u64, 0u64);
-            let leaf_valid: u64 = |sstor_cont|::validate_leaf_value(|sstor_cont|::LeafValidationInput {
-                path_matches: true,
-                expected_kind: |sstor_cont|::LEAF_SCALAR,
-                actual_kind: |sstor_cont|::LEAF_SCALAR,
-                logical_type_matches: true,
-                belongs_to_type: true,
-                storage_type_matches: true,
-                fits_storage: true,
-                satisfies_restriction: true,
-                expected_case: 0u64,
-                actual_case: 0u64
-            });
-            let view_fits: bool8 = |sstor_avr|::aggregate_view_region_fits(
-                |sstor_avr|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 },
-                8u64,
-                16u64
-            );
-            match mutation_guard != |sstor_rt|::SS_OK || leaf_valid != |sstor_cont|::VALIDATE_OK || !view_fits {
+            match mutation_guard != |sstor_rt|::SS_OK {
                 true ->
                     StructuralStorageAndMutateOutcome {
                         status: MEMORY_ERR_STRUCTURAL_STORAGE_GUARD,
@@ -649,49 +630,19 @@ public machine execute_structural_storage_copy_observe_mutate(
                         mutation_route: 0u64
                     },
                 false -> {
-                    let zero_leaf: |scopy_rec|::ByteRecordLeaf = |scopy_rec|::ByteRecordLeaf {
-                        field_id: 0u64,
-                        offset: 0u64,
-                        byte_width: 0u64,
-                        max_value: 0u128,
-                        has_field_qualifications: false
-                    };
-                    let layout: |scopy_rec|::ByteRecordLayout = |scopy_rec|::ByteRecordLayout {
-                        total_size: 2u64,
-                        field_count: 1u64,
-                        fields: [
-                            |scopy_rec|::ByteRecordLeaf {
-                                field_id: 1u64,
-                                offset: 0u64,
-                                byte_width: 2u64,
-                                max_value: request.byte_record_max_value as u128,
-                                has_field_qualifications: false
-                            },
-                            zero_leaf,
-                            zero_leaf,
-                            zero_leaf
-                        ],
-                        require_ordered_pair: false
-                    };
-                    let record_bytes: [u64; 16] = [
-                        request.byte_record_byte_0,
-                        request.byte_record_byte_1,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    let decoded: |scopy_rec|::DecodedByteRecord = |scopy_rec|::decode_byte_carrier_record(record_bytes, 16u64, 0u64, true, layout);
+                    let record_bytes: [u64; 2] = [request.byte_record_byte_0, request.byte_record_byte_1];
+                    let decoded: |scopy_rec|::DecodedField = |scopy_rec|::read_record_field(
+                        @record_bytes[..],
+                        |scopy_rec|::RecordWindow { length: 2, start: 0, size: 2, implicit_zero: false },
+                        |scopy_rec|::ByteRecordLeaf {
+                            field_id: 1,
+                            scalar_type_tag: 16,
+                            offset: 0,
+                            byte_width: 2,
+                            max_value: request.byte_record_max_value as u128,
+                            has_field_qualifications: false
+                        }
+                    );
                     let copy_status: u64 = |scopy_leaf|::validate_leaf_copy_header(
                         request.leaf_copy_is_case,
                         request.leaf_copy_multiplicity,
@@ -700,15 +651,15 @@ public machine execute_structural_storage_copy_observe_mutate(
                         false
                     );
                     let read_res: |scopy_obs|::ByteSeqReadResult = |scopy_obs|::execute_byte_sequence_read(
-                        record_bytes,
+                        @record_bytes[..],
                         request.byte_read_index,
                         request.byte_read_length,
                         8u64
                     );
                     // This facade reads one two-byte field from the wider record API.
-                    let fits_field: bool8 = decoded.values[0u64] <= 65535u128;
+                    let fits_field: bool8 = decoded.value <= 65535u128;
                     let decoded_field: u64 = match fits_field {
-                        true -> decoded.values[0u64] as u64,
+                        true -> decoded.value as u64,
                         false -> 0u64
                     };
                     match !fits_field || decoded.status != |scopy_rec|::DECODE_OK || copy_status != |scopy_leaf|::COPY_OK || read_res.status != |scopy_obs|::OBS_OK {
