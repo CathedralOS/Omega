@@ -25,7 +25,9 @@ use {interpreter_memory_storage}/scalars/scalar_storage.omg as mstor_scalar;
 use {interpreter_memory_storage}/structures/structural_identities.omg as mstor_id;
 use {interpreter_memory_storage}/arena/resident_custody.omg as mstor_res;
 use {interpreter_host_filesystem}/guest_descriptors.omg as descriptors;
-use {interpreter_original_homes}/original_homes.omg as ohomes;
+use {interpreter_original_homes}/original_homes.omg;
+use {interpreter_embedding_boundary_effects}/original_storage.omg;
+use {native_worker}/runtime/ipc_wire.omg as worker_wire;
 use {interpreter_record_constructors}/record_establish.omg as rcons_rec;
 use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
 use {interpreter_record_constructors}/structural_array_establish.omg as rcons_arr;
@@ -66,7 +68,7 @@ public const FD_STANDARD_STREAM: u8 = 1u8;
 public const FD_UNCERTAIN: u8 = 2u8;
 public const FD_OUTSIDE: u8 = 3u8;
 public const FD_ACQUIRE_FAILED: u8 = 4u8;
-public const HOME_INSERT_FAILED: u8 = 5u8;
+public const HOME_NOT_AUTHENTICATED: u8 = 5u8;
 
 public data MemoryExtentAndHomeRequest [copy] {
     root_base: u64;
@@ -81,9 +83,8 @@ public data MemoryExtentAndHomeRequest [copy] {
     mapping_established: bool8;
     native_fd: i32;
     translate_guest_fd: i32;
-    home_namespace: u64;
-    home_allocation: u64;
-    home_extent: u64;
+    home_root: |original_storage|::TerminalOriginalStorageRoot;
+    home_layout: |original_homes|::OriginalHomeLayout;
     ram_reference: |mref_placed|::AccessReference;
     ram_slot: |mref_placed|::AccessViewPlanSlot;
     ram_accessor_kind: u8;
@@ -189,10 +190,13 @@ machine validate_ram_access(
 }
 
 // Admit the extent, loan, claim, mapping, guest descriptor and original home,
-// then check the requested RAM access.
+// then check the requested RAM access. The session supplies its own artifact
+// identity and the active, sorted prefix of retained original homes.
 public machine admit_memory_extent_and_home(
     request: @MemoryExtentAndHomeRequest,
-    private_entries: @[|mref_placed|::PrivateEntryRecord]
+    private_entries: @[|mref_placed|::PrivateEntryRecord],
+    artifact_identity: u64,
+    homes: @[|original_homes|::OriginalHomeEntry]
 ) -> MemoryExtentAndHomeOutcome {
     let root_extent: |mext|::Extent = |mext|::Extent {
         base: request.root_base,
@@ -298,7 +302,7 @@ public machine admit_memory_extent_and_home(
                                 active_claim_count: establish_res.new_len,
                                 translated_native_fd: -1i32
                             },
-                        false -> admit_extent_home(request, private_entries, split_result.lower.length, establish_res.new_len)
+                        false -> admit_extent_home(request, private_entries, artifact_identity, homes, split_result.lower.length, establish_res.new_len)
                     }
                 }
             }
@@ -306,11 +310,33 @@ public machine admit_memory_extent_and_home(
     }
 }
 
+// Translate the embedding root at the facade. The instruction table owns
+// layout matching, while the worker owns the physical mapping budget.
+machine admits_retained_home(
+    request: @MemoryExtentAndHomeRequest,
+    artifact_identity: u64,
+    homes: @[|original_homes|::OriginalHomeEntry]
+) -> bool8 {
+    let root: |original_storage|::TerminalOriginalStorageRoot = request.home_root;
+    let binding: |original_homes|::OriginalHomeRequest = |original_homes|::OriginalHomeRequest {
+        artifact_identity: root.artifact_identity,
+        namespace_id: root.namespace_id,
+        allocation_id: root.allocation_id,
+        layout: request.home_layout
+    };
+    root.artifact_identity == artifact_identity && request.home_layout.extent <= |worker_wire|::MAXIMUM_PACKET_BYTES && |original_homes|::lookup_original_home(
+        homes,
+        binding
+    ).found
+}
+
 // An extent request supplies one native descriptor. Unlike a libc argument,
 // the requested guest number must name an open slot in this admission.
 machine admit_extent_home(
     request: @MemoryExtentAndHomeRequest,
     private_entries: @[|mref_placed|::PrivateEntryRecord],
+    artifact_identity: u64,
+    homes: @[|original_homes|::OriginalHomeEntry],
     lower_extent_length: u64,
     active_claim_count: u64
 ) -> MemoryExtentAndHomeOutcome {
@@ -343,32 +369,18 @@ machine admit_extent_home(
             outcome
         },
         slot.state != |descriptors|::DESCRIPTOR_SLOT_OPEN -> outcome,
+        !admits_retained_home(request, artifact_identity, homes) -> {
+            outcome.detail_code = HOME_NOT_AUTHENTICATED;
+            outcome
+        },
         _ -> {
-            mutable homes: [|ohomes|::OriginalHomeEntry; 1];
-            let home: |ohomes|::HomeInsertResult = |ohomes|::ensure_original_home(
-                @mutable homes[..],
-                0u64,
-                request.home_namespace,
-                request.home_allocation,
-                77u64,
-                request.home_extent,
-                8u64
-            );
-            transition home.status == |ohomes|::HOME_OK {
-                false -> {
-                    outcome.detail_code = HOME_INSERT_FAILED;
-                    outcome
-                },
-                true -> {
-                    outcome.translated_native_fd = slot.native_descriptor;
-                    outcome.detail_code = validate_ram_access(request, private_entries);
-                    outcome.status = match outcome.detail_code == |mref_placed|::PLACED_ERR_OK {
-                        true -> MEMORY_OK,
-                        false -> MEMORY_ERR_REFERENCE_OR_RAM_ACCESS
-                    };
-                    outcome
-                }
-            }
+            outcome.translated_native_fd = slot.native_descriptor;
+            outcome.detail_code = validate_ram_access(request, private_entries);
+            outcome.status = match outcome.detail_code == |mref_placed|::PLACED_ERR_OK {
+                true -> MEMORY_OK,
+                false -> MEMORY_ERR_REFERENCE_OR_RAM_ACCESS
+            };
+            outcome
         }
     }
 }

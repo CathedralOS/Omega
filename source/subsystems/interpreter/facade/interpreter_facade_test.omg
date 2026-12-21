@@ -5,6 +5,8 @@ use admission_and_funding.omg as admit;
 use dispatch_and_frames.omg as disp;
 use facade.omg as ife;
 use memory_and_records.omg as memrec;
+use {interpreter_original_homes}/original_homes.omg;
+use {native_worker}/runtime/ipc_wire.omg as worker_wire;
 use {interpreter_embedding_instance_and_program}/program_facade.omg as prog_facade;
 use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
 use {interpreter_embedding_instance_and_program}/program_execution.omg as prog_exec;
@@ -393,6 +395,24 @@ machine valid_block_terminator_request(
     }
 }
 
+machine expected_layout(
+) -> |original_homes|::OriginalHomeLayout {
+    |original_homes|::OriginalHomeLayout { structural_type_id: 4u64, extent: 128u64, alignment: 8u64 }
+}
+
+machine retained_home(
+) -> |original_homes|::OriginalHomeEntry {
+    |original_homes|::OriginalHomeEntry {
+        binding: |original_homes|::OriginalHomeRequest {
+            artifact_identity: 7777u64,
+            namespace_id: 1u64,
+            allocation_id: 2u64,
+            layout: expected_layout()
+        },
+        home_id: 19u64
+    }
+}
+
 machine valid_extent_and_home_request(
 ) -> |memrec|::MemoryExtentAndHomeRequest {
     mutable ram_ref: |mref_placed|::AccessReference = |mref_placed|::empty_access_reference();
@@ -424,9 +444,12 @@ machine valid_extent_and_home_request(
         mapping_established: true,
         native_fd: 5i32,
         translate_guest_fd: 3i32,
-        home_namespace: 1u64,
-        home_allocation: 2u64,
-        home_extent: 128u64,
+        home_root: |beffects_os|::TerminalOriginalStorageRoot {
+            artifact_identity: 7777u64,
+            namespace_id: 1u64,
+            allocation_id: 2u64
+        },
+        home_layout: expected_layout(),
         ram_reference: ram_ref,
         ram_slot: ram_slot,
         ram_accessor_kind: |mref_placed|::ACCESSOR_READ,
@@ -973,23 +996,69 @@ machine assert_invalid_backing(
     entries: @[|mref_placed|::PrivateEntryRecord]
 )
     crashes? Trap {
-    let outcome: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(request, entries);
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
+    let outcome: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(request, entries, 7777u64, @homes[..]);
     assert_true(outcome.status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS && outcome.detail_code == |mref_placed|::PLACED_ERR_MALFORMED);
+}
+
+machine assert_home_refused(
+    request: @|memrec|::MemoryExtentAndHomeRequest,
+    homes: @[|original_homes|::OriginalHomeEntry]
+)
+    crashes? Trap {
+    let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
+    let refused: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(request, @no_entries[..], 7777u64, homes);
+    assert_true(refused.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && refused.detail_code == |memrec|::HOME_NOT_AUTHENTICATED);
+    assert_true(refused.translated_native_fd == -1i32);
+}
+
+public machine test_extent_requires_retained_original_storage()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap {
+    let request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
+    mutable homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
+    assert_home_refused(@request, @homes[0u64..0u64]);
+    homes[0u64].home_id = 0u64;
+    assert_home_refused(@request, @homes[..]);
+    homes[0u64] = retained_home();
+    homes[0u64].binding.artifact_identity = 8888u64;
+    assert_home_refused(@request, @homes[..]);
+    homes[0u64] = retained_home();
+    homes[0u64].binding.namespace_id = 3u64;
+    assert_home_refused(@request, @homes[..]);
+    homes[0u64] = retained_home();
+    homes[0u64].binding.allocation_id = 3u64;
+    assert_home_refused(@request, @homes[..]);
+    homes[0u64] = retained_home();
+    homes[0u64].binding.layout.structural_type_id = 6u64;
+    assert_home_refused(@request, @homes[..]);
+    homes[0u64] = retained_home();
+    homes[0u64].binding.layout.extent = 64u64;
+    assert_home_refused(@request, @homes[..]);
+    homes[0u64] = retained_home();
+    mutable oversized: |memrec|::MemoryExtentAndHomeRequest = request;
+    oversized.home_layout.extent = |worker_wire|::MAXIMUM_PACKET_BYTES + 1u64;
+    homes[0u64].binding.layout.extent = oversized.home_layout.extent;
+    assert_home_refused(@oversized, @homes[..]);
+    homes[0u64] = retained_home();
+    homes[0u64].binding.layout.alignment = 4u64;
+    assert_home_refused(@request, @homes[..]);
 }
 
 public machine test_extent_rejects_failed_native_descriptor()
     satisfies InterpreterFacadeTests::run
     crashes? Trap {
     let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
     mutable request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
     request.native_fd = -1i32;
-    let refused: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..]);
+    let refused: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
     assert_true(refused.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && refused.detail_code == |memrec|::FD_ACQUIRE_FAILED && refused.translated_native_fd == -1i32);
     request.native_fd = 0i32;
-    let accepted: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..]);
+    let accepted: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
     assert_true(accepted.status == |memrec|::MEMORY_OK && accepted.translated_native_fd == 0i32);
     request.translate_guest_fd = 0i32;
-    let standard: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..]);
+    let standard: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
     assert_true(standard.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && standard.detail_code == |memrec|::FD_STANDARD_STREAM);
 }
 
@@ -1034,7 +1103,8 @@ public machine test_memory_extent_requires_live_private_entry()
     request.ram_reference.recipe_id = 6u64;
     assert_invalid_backing(@request, @entries[..]);
     request.backing = |mref_placed|::AccessBacking::PrivateEntry { execution_finished: false };
-    let accepted: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(@request, @entries[..]);
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
+    let accepted: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(@request, @entries[..], 7777u64, @homes[..]);
     assert_true(accepted.status == |memrec|::MEMORY_OK);
     assert_invalid_backing(@request, @entries[0u64..1u64]);
     // Both identifiers exist, but on different rows.
@@ -1050,8 +1120,9 @@ public machine test_memory_extents_custody_homes_references_and_slots_twins()
     crashes? Trap {
     // Positive twins across Layer 3A (extents, claims, mappings, original homes, references, custody, slots).
     let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
     let ext_req: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
-    let ext_ok: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@ext_req, @no_entries[..]);
+    let ext_ok: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@ext_req, @no_entries[..], 7777u64, @homes[..]);
     assert_true(ext_ok.status == |memrec|::MEMORY_OK && ext_ok.lower_extent_length == 128u64 && ext_ok.active_claim_count == 1u64 && ext_ok.translated_native_fd == 5i32);
 
     let cust_req: |memrec|::MemoryCustodyAndSlotsRequest = valid_memory_custody_request();
@@ -1062,27 +1133,27 @@ public machine test_memory_extents_custody_homes_references_and_slots_twins()
     mutable ext_oob: |memrec|::MemoryExtentAndHomeRequest = ext_req;
     ext_oob.loan_offset = 120u64;
     ext_oob.loan_length = 32u64;
-    assert_true(|memrec|::admit_memory_extent_and_home(@ext_oob, @no_entries[..]).status == |memrec|::MEMORY_ERR_EXTENT_SPLIT_OR_LOAN);
+    assert_true(|memrec|::admit_memory_extent_and_home(@ext_oob, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_EXTENT_SPLIT_OR_LOAN);
 
     // Negative twin 2: committed bytes exceeding claim bound fails closed.
     mutable claim_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
     claim_bad.claim_committed = 128u64;
-    assert_true(|memrec|::admit_memory_extent_and_home(@claim_bad, @no_entries[..]).status == |memrec|::MEMORY_ERR_CLAIM_LEDGER);
+    assert_true(|memrec|::admit_memory_extent_and_home(@claim_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_CLAIM_LEDGER);
 
     // Negative twin 3: unestablished mapping receipt fails closed.
     mutable map_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
     map_bad.mapping_established = false;
-    assert_true(|memrec|::admit_memory_extent_and_home(@map_bad, @no_entries[..]).status == |memrec|::MEMORY_ERR_MAPPING_CONTRACT);
+    assert_true(|memrec|::admit_memory_extent_and_home(@map_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_MAPPING_CONTRACT);
 
     // Negative twin 4: out-of-bounds guest descriptor fails closed.
     mutable fd_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
     fd_bad.translate_guest_fd = 99i32;
-    assert_true(|memrec|::admit_memory_extent_and_home(@fd_bad, @no_entries[..]).status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD);
+    assert_true(|memrec|::admit_memory_extent_and_home(@fd_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD);
 
     // Negative twin 5: dangling/dead RAM backing fails closed.
     mutable backing_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
     backing_bad.backing = |mref_placed|::AccessBacking::Missing;
-    assert_true(|memrec|::admit_memory_extent_and_home(@backing_bad, @no_entries[..]).status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS);
+    assert_true(|memrec|::admit_memory_extent_and_home(@backing_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS);
 
     // Negative twin 6: scalar argument type mismatch fails closed.
     mutable bind_bad: |memrec|::MemoryCustodyAndSlotsRequest = cust_req;
@@ -1163,6 +1234,7 @@ public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_tw
     let frame_req: |disp|::CallFrameLifecycleRequest = valid_call_frame_request();
     let term_req: |disp|::BlockAndTerminatorRequest = valid_block_terminator_request();
     let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
     let ext_req: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
     let cust_req: |memrec|::MemoryCustodyAndSlotsRequest = valid_memory_custody_request();
     let rec_req: |memrec|::RecordConstructionRequest = valid_record_construction_request();
@@ -1182,12 +1254,38 @@ public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_tw
         @term_req,
         @ext_req,
         @no_entries[..],
+        @homes[..],
         @cust_req,
         @rec_req,
         @struct_req
     );
     assert_true(hosted_ok.error_code == |hb|::RUNTIME_ERR_OK && hosted_ok.runtime_error == |interp|::EMBEDDED_OK && hosted_ok.execution_status == |interp|::STATUS_COMPLETED
         && hosted_ok.steps_executed == 8u64 && hosted_ok.vm_result == 42u64 && hosted_ok.decoded_record_value == 4660u64 && hosted_ok.observed_entry_word == 12345u64);
+
+    // Matching the request to its home is insufficient when both belong to another program.
+    mutable foreign_extent: |memrec|::MemoryExtentAndHomeRequest = ext_req;
+    foreign_extent.home_root.artifact_identity = 8888u64;
+    mutable foreign_homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
+    foreign_homes[0u64].binding.artifact_identity = 8888u64;
+    let foreign_result: |hb|::EmbeddedHostedExecutionOutcome = |hb|::execute_embedded_hosted_request(
+        @host_req,
+        4u64,
+        @inst_req,
+        @fund_req,
+        @cap_req,
+        @bound_req,
+        @vm_req,
+        @frame_req,
+        @term_req,
+        @foreign_extent,
+        @no_entries[..],
+        @foreign_homes[..],
+        @cust_req,
+        @rec_req,
+        @struct_req
+    );
+    assert_true(foreign_result.runtime_error == |interp|::EMBEDDED_ERR_MEMORY_OR_EXTENT && foreign_result.execution_status == |interp|::STATUS_ABORTED);
+    assert_true(foreign_result.decoded_record_value == 0u64);
 
     // Negative twin 1: reopened untrusted artifact refused before execution.
     let reopened_req: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(|interp|::canonical_artifact_reopened_from_bytes(artifact));
@@ -1203,6 +1301,7 @@ public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_tw
         @term_req,
         @ext_req,
         @no_entries[..],
+        @homes[..],
         @cust_req,
         @rec_req,
         @struct_req
@@ -1224,6 +1323,7 @@ public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_tw
         @term_req,
         @ext_req,
         @no_entries[..],
+        @homes[..],
         @cust_req,
         @rec_req,
         @struct_req
@@ -1391,8 +1491,9 @@ public machine test_wired_all_interpreter_facade_entrypoints()
 
     // 6. memory_and_records.omg (fail-closed zeroed memory extent request)
     let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
     mutable mem_req: |memrec|::MemoryExtentAndHomeRequest;
-    let mem_out: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(@mem_req, @no_entries[..]);
+    let mem_out: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(@mem_req, @no_entries[..], 7777u64, @homes[..]);
     assert_true(mem_out.status != |memrec|::MEMORY_OK);
 }
 

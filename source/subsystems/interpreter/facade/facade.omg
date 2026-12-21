@@ -14,6 +14,7 @@ use host_boundary.omg as hb;
 use interpreter.omg as interp;
 use memory_and_records.omg as memrec;
 use {interpreter_memory_references}/placed/placed.omg;
+use {interpreter_original_homes}/original_homes.omg;
 
 // 1. admission_and_funding.omg
 public machine facade_admit_embedded_instance_entry(
@@ -46,7 +47,9 @@ public machine facade_empty_program_handle(
 // 6. memory_and_records.omg
 public machine facade_admit_memory_extent_and_home(
     request: @|memrec|::MemoryExtentAndHomeRequest,
-    private_entries: @[|placed|::PrivateEntryRecord]
+    private_entries: @[|placed|::PrivateEntryRecord],
+    artifact_identity: u64,
+    homes: @[|original_homes|::OriginalHomeEntry]
 ) -> |memrec|::MemoryExtentAndHomeOutcome {
-    |memrec|::admit_memory_extent_and_home(request, private_entries)
+    |memrec|::admit_memory_extent_and_home(request, private_entries, artifact_identity, homes)
 }

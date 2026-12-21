@@ -130,7 +130,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/side_table.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/member_identities/member_types.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/package_selections.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/contracts/effects.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/operators.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/postfix.rs

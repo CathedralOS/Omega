@@ -1,4 +1,4 @@
-use original_homes.omg as oh;
+use original_homes.omg as homes;
 
 public trait InterpreterOriginalHomesTests {
     machine run()
@@ -17,43 +17,111 @@ machine assert_true(
     }
 }
 
-public machine test_original_homes_and_path_slots()
+machine typed_home(
+    namespace_id: u64,
+    allocation_id: u64,
+    extent: u64,
+    alignment: u64
+) -> |homes|::OriginalHomeRequest {
+    |homes|::OriginalHomeRequest {
+        artifact_identity: 17u64,
+        namespace_id: namespace_id,
+        allocation_id: allocation_id,
+        layout: |homes|::OriginalHomeLayout {
+            structural_type_id: 5u64,
+            extent: extent,
+            alignment: alignment
+        }
+    }
+}
+
+machine assert_refused(
+    entries: @mutable [|homes|::OriginalHomeEntry],
+    request: |homes|::OriginalHomeRequest
+)
+    requires entries.length == 3u64
+    crashes? Trap {
+    let refused: |homes|::HomeInsertResult = |homes|::ensure_original_home(entries, 3u64, request, 999u64);
+    assert_true(refused.status == |homes|::HOME_ERR_MISMATCH && refused.new_count == 3u64);
+    assert_true(!|homes|::lookup_original_home(@entries[..], request).found);
+    assert_true(entries[1u64].home_id == 102u64);
+}
+
+public machine test_original_home_reuse_requires_exact_identity()
     satisfies InterpreterOriginalHomesTests::run
     crashes? Trap {
-    mutable homes: [|oh|::OriginalHomeEntry; 8];
-    mutable home_count: u64 = 0u64;
+    mutable entries: [|homes|::OriginalHomeEntry; 3];
+    let last: |homes|::OriginalHomeRequest = typed_home(2u64, 10u64, 32u64, 8u64);
+    let middle: |homes|::OriginalHomeRequest = typed_home(1u64, 20u64, 16u64, 4u64);
+    let first: |homes|::OriginalHomeRequest = typed_home(1u64, 5u64, 64u64, 16u64);
+    let inserted_last: |homes|::HomeInsertResult = |homes|::ensure_original_home(@mutable entries[..], 0u64, last, 101u64);
+    assert_true(inserted_last.status == |homes|::HOME_OK && inserted_last.new_count == 1u64);
+    let inserted_middle: |homes|::HomeInsertResult = |homes|::ensure_original_home(@mutable entries[..], 1u64, middle, 102u64);
+    assert_true(inserted_middle.status == |homes|::HOME_OK && inserted_middle.new_count == 2u64);
+    let inserted_first: |homes|::HomeInsertResult = |homes|::ensure_original_home(@mutable entries[..], 2u64, first, 103u64);
+    assert_true(inserted_first.status == |homes|::HOME_OK && inserted_first.new_count == 3u64);
 
-    // Insert roots out of order and verify sorted lookup by (namespace, allocation).
-    let h1: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 2u64, 10u64, 101u64, 32u64, 8u64);
-    assert_true(h1.status == |oh|::HOME_OK);
-    home_count = h1.new_count;
+    let reused: |homes|::HomeInsertResult = |homes|::ensure_original_home(@mutable entries[..], 3u64, middle, 999u64);
+    assert_true(reused.status == |homes|::HOME_OK && reused.new_count == 3u64 && reused.index == 1u64);
+    mutable changed: |homes|::OriginalHomeRequest = middle;
+    changed.artifact_identity = 18u64;
+    assert_refused(@mutable entries[..], changed);
+    changed = middle;
+    changed.layout.structural_type_id = 6u64;
+    assert_refused(@mutable entries[..], changed);
+    changed = middle;
+    changed.layout.extent = 24u64;
+    assert_refused(@mutable entries[..], changed);
+    changed = middle;
+    changed.layout.alignment = 8u64;
+    assert_refused(@mutable entries[..], changed);
+    changed = middle;
+    changed.namespace_id = 3u64;
+    let full: |homes|::HomeInsertResult = |homes|::ensure_original_home(@mutable entries[..], 3u64, changed, 999u64);
+    assert_true(full.status == |homes|::HOME_ERR_CAPACITY && full.new_count == 3u64);
 
-    let h2: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 20u64, 102u64, 16u64, 4u64);
-    assert_true(h2.status == |oh|::HOME_OK);
-    home_count = h2.new_count;
+    let first_row: |homes|::IndexLookup = |homes|::lookup_original_home(@entries[..], first);
+    assert_true(first_row.found && first_row.index == 0u64 && entries[0u64].home_id == 103u64);
+    let middle_row: |homes|::IndexLookup = |homes|::lookup_original_home(@entries[..], middle);
+    assert_true(middle_row.found && middle_row.index == 1u64 && entries[1u64].home_id == 102u64);
+    let last_row: |homes|::IndexLookup = |homes|::lookup_original_home(@entries[..], last);
+    assert_true(last_row.found && last_row.index == 2u64 && entries[2u64].home_id == 101u64);
+}
 
-    let h3: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 5u64, 103u64, 64u64, 16u64);
-    assert_true(h3.status == |oh|::HOME_OK);
-    home_count = h3.new_count;
-    assert_true(home_count == 3u64);
+public machine test_original_home_rejects_invalid_worker_bindings()
+    satisfies InterpreterOriginalHomesTests::run
+    crashes? Trap {
+    mutable entries: [|homes|::OriginalHomeEntry; 1];
+    mutable request: |homes|::OriginalHomeRequest = typed_home(1u64, 1u64, 0u64, 8u64);
+    assert_true(|homes|::ensure_original_home(@mutable entries[..], 0u64, request, 0u64).status == |homes|::HOME_ERR_MISMATCH);
+    request.layout.alignment = 3u64;
+    assert_true(|homes|::ensure_original_home(@mutable entries[..], 0u64, request, 1u64).status == |homes|::HOME_ERR_MISMATCH);
+    request.layout.alignment = 8u64;
+    assert_true(entries[0u64].home_id == 0u64);
+    assert_true(|homes|::ensure_original_home(@mutable entries[..], 0u64, request, 1u64).status == |homes|::HOME_OK);
+    assert_true(|homes|::lookup_original_home(@entries[..], request).found);
+}
 
-    // Re-ensuring with matching geometry succeeds without adding a duplicate.
-    let h_same: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 20u64, 999u64, 16u64, 4u64);
-    assert_true(h_same.status == |oh|::HOME_OK && h_same.new_count == 3u64);
+public machine test_raw_home_is_distinct_from_a_typed_home_with_equal_extent()
+    satisfies InterpreterOriginalHomesTests::run
+    crashes? Trap {
+    mutable entries: [|homes|::OriginalHomeEntry; 1];
+    let typed: |homes|::OriginalHomeRequest = typed_home(1u64, 1u64, 16u64, 1u64);
+    mutable raw: |homes|::OriginalHomeRequest = typed;
+    raw.layout.structural_type_id = 0u64;
+    let inserted: |homes|::HomeInsertResult = |homes|::ensure_original_home(@mutable entries[..], 0u64, raw, 9u64);
+    assert_true(inserted.status == |homes|::HOME_OK);
+    assert_true(!|homes|::lookup_original_home(@entries[..], typed).found);
+    let refused: |homes|::HomeInsertResult = |homes|::ensure_original_home(@mutable entries[..], 1u64, typed, 10u64);
+    assert_true(refused.status == |homes|::HOME_ERR_MISMATCH);
+    assert_true(|homes|::lookup_original_home(@entries[..], raw).found && entries[0u64].home_id == 9u64);
+}
 
-    // Geometry mismatch is refused.
-    let h_bad: |oh|::HomeInsertResult = |oh|::ensure_original_home(@mutable homes[..], home_count, 1u64, 20u64, 999u64, 24u64, 4u64);
-    assert_true(h_bad.status == |oh|::HOME_ERR_MISMATCH);
-
-    let l0: |oh|::IndexLookup = |oh|::lookup_original_home(@homes[..], home_count, 1u64, 5u64);
-    assert_true(l0.found && l0.index == 0u64 && homes[0u64].home_id == 103u64);
-    let l1: |oh|::IndexLookup = |oh|::lookup_original_home(@homes[..], home_count, 1u64, 20u64);
-    assert_true(l1.found && l1.index == 1u64 && homes[1u64].home_id == 102u64);
-    let l2: |oh|::IndexLookup = |oh|::lookup_original_home(@homes[..], home_count, 2u64, 10u64);
-    assert_true(l2.found && l2.index == 2u64 && homes[2u64].home_id == 101u64);
-
+public machine test_reference_path_slots()
+    satisfies InterpreterOriginalHomesTests::run
+    crashes? Trap {
     // Sorted path-slot table with zero-clone slice lookup.
-    mutable refs: [|oh|::PathSlotEntry; 8];
+    mutable refs: [|homes|::PathSlotEntry; 8];
     mutable pool: [u64; 32];
     mutable ref_count: u64 = 0u64;
     mutable pool_used: u64 = 0u64;
@@ -62,32 +130,32 @@ public machine test_original_homes_and_path_slots()
     let path_a: [u64; 2] = [1u64, 4u64];
     let path_a_short: [u64; 1] = [1u64];
 
-    let r1: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_b[..], 16u64);
-    assert_true(r1.status == |oh|::HOME_OK);
+    let r1: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_b[..], 16u64);
+    assert_true(r1.status == |homes|::HOME_OK);
     ref_count = r1.new_count;
     pool_used = r1.new_pool_used;
 
-    let r2: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 8u64);
-    assert_true(r2.status == |oh|::HOME_OK);
+    let r2: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 8u64);
+    assert_true(r2.status == |homes|::HOME_OK);
     ref_count = r2.new_count;
     pool_used = r2.new_pool_used;
 
-    let r3: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a_short[..], 0u64);
-    assert_true(r3.status == |oh|::HOME_OK);
+    let r3: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a_short[..], 0u64);
+    assert_true(r3.status == |homes|::HOME_OK);
     ref_count = r3.new_count;
     pool_used = r3.new_pool_used;
     assert_true(ref_count == 3u64);
 
     // Same path + same offset succeeds with zero pool growth; mismatched offset fails.
-    let r_same: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 8u64);
-    assert_true(r_same.status == |oh|::HOME_OK && r_same.new_pool_used == pool_used);
-    let r_bad: |oh|::PathSlotEnsureResult = |oh|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 24u64);
-    assert_true(r_bad.status == |oh|::HOME_ERR_MISMATCH);
+    let r_same: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 8u64);
+    assert_true(r_same.status == |homes|::HOME_OK && r_same.new_pool_used == pool_used);
+    let r_bad: |homes|::PathSlotEnsureResult = |homes|::ensure_reference_slot(@mutable refs[..], ref_count, @mutable pool[..], pool_used, @path_a[..], 24u64);
+    assert_true(r_bad.status == |homes|::HOME_ERR_MISMATCH);
 
-    let p0: |oh|::IndexLookup = |oh|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a_short[..]);
+    let p0: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a_short[..]);
     assert_true(p0.found && p0.index == 0u64 && refs[0u64].byte_offset == 0u64);
-    let p1: |oh|::IndexLookup = |oh|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a[..]);
+    let p1: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_a[..]);
     assert_true(p1.found && p1.index == 1u64 && refs[1u64].byte_offset == 8u64);
-    let p2: |oh|::IndexLookup = |oh|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_b[..]);
+    let p2: |homes|::IndexLookup = |homes|::lookup_path_slot(@refs[..], ref_count, @pool[..], @path_b[..]);
     assert_true(p2.found && p2.index == 2u64 && refs[2u64].byte_offset == 16u64);
 }
