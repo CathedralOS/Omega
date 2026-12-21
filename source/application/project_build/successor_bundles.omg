@@ -60,8 +60,31 @@ public machine select(
 public machine bind(
     plan: @|planner|::ValidatedBuildPlan,
     children: @|children|::Workspace,
-    workspace: @|bundled|::Workspace,
+    catalog: |libraries|::Catalog,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
     host: @|requests|::Host,
+    entry: @|syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> |pages|::Result
+    crashes? Trap {
+    let admitted: bool8 = match catalog {
+        |libraries|::Catalog::Request -> true,
+        |libraries|::Catalog::Installed { digest } -> |supply|::matches_closed_bundles(plan, host, children, digest, bytes, entries)
+    };
+    match admitted {
+        true -> project(plan, children, catalog, bytes, entries, entry, inputs, slabs),
+        false -> |pages|::Result::Refused
+    }
+}
+
+machine project(
+    plan: @|planner|::ValidatedBuildPlan,
+    children: @|children|::Workspace,
+    catalog: |libraries|::Catalog,
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
     entry: @|syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
@@ -73,52 +96,44 @@ public machine bind(
     mutable roots: [|custody|::TextSpan; |planner|::MAX_MANIFEST_DEPS];
     mutable next: |pages|::Extension;
     mutable generations: [u32; |scope|::SRC_MAX_FILES];
-    transition workspace.library {
-        |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
-            transition {
-                !workspace.opened || count > workspace.audit.records.length || used > workspace.bytes.length -> |pages|::Result::Refused,
-                length > inputs.pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
-                slots > roots.length -> |pages|::Result::Capacity,
-                !|supply|::matches_closed_bundles(plan, host, children, digest, @workspace.bytes[..used], @workspace.audit.records[..count]) ->
-                    |pages|::Result::Refused,
-                !checkout_roots(children, @workspace.audit.records[..count], used, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
-                !read_pages(entry, inputs, @slabs.additional[..], @mutable generations[..files], 0) -> |pages|::Result::Refused,
-                _ -> {
-                    let installed: |pages|::Result = |pages|::bind(
-                        plan,
-                        children,
-                        @inputs.requests,
-                        |libraries|::Catalog::Installed { digest: digest },
-                        @workspace.bytes[..used],
-                        @workspace.audit.records[..count],
-                        @roots[..slots],
-                        @workspace.bytes[..used],
-                        @mutable inputs.files[..],
-                        @generations[..files],
-                        @inputs.selection,
-                        @mutable inputs.pool[..],
-                        @inputs.prepared,
-                        @mutable next
-                    );
-                    transition installed {
-                        |pages|::Result::Bound { .. } -> {
-                            transition |sources|::parse_supplied(inputs, slabs, @next.selection, @mutable next.prepared) {
-                                |batch|::BatchResult::Complete { .. } -> {
-                                    inputs.prepared = next.prepared;
-                                    inputs.selection.flags = next.selection.flags;
-                                    inputs.selection.flag_len = next.selection.flag_len;
-                                    installed
-                                },
-                                |batch|::BatchResult::PageCapacity -> |pages|::Result::Capacity,
-                                _ -> |pages|::Result::Refused
-                            }
+    transition {
+        length > inputs.pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
+        slots > roots.length -> |pages|::Result::Capacity,
+        !checkout_roots(children, catalog, inventory, bytes.length, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
+        !read_pages(entry, inputs, @slabs.additional[..], @mutable generations[..files], 0) -> |pages|::Result::Refused,
+        _ -> {
+            let installed: |pages|::Result = |pages|::bind(
+                plan,
+                children,
+                @inputs.requests,
+                catalog,
+                bytes,
+                inventory,
+                @roots[..slots],
+                bytes,
+                @mutable inputs.files[..],
+                @generations[..files],
+                @inputs.selection,
+                @mutable inputs.pool[..],
+                @inputs.prepared,
+                @mutable next
+            );
+            transition installed {
+                |pages|::Result::Bound { .. } -> {
+                    transition |sources|::parse_supplied(inputs, slabs, @next.selection, @mutable next.prepared) {
+                        |batch|::BatchResult::Complete { .. } -> {
+                            inputs.prepared = next.prepared;
+                            inputs.selection.flags = next.selection.flags;
+                            inputs.selection.flag_len = next.selection.flag_len;
+                            installed
                         },
-                        _ -> installed
+                        |batch|::BatchResult::PageCapacity -> |pages|::Result::Capacity,
+                        _ -> |pages|::Result::Refused
                     }
-                }
+                },
+                _ -> installed
             }
-        },
-        _ -> |pages|::Result::Refused
+        }
     }
 
     machine read_pages(
@@ -164,6 +179,7 @@ public machine bind(
 
 machine checkout_roots(
     children: @|children|::Workspace,
+    catalog: |libraries|::Catalog,
     inventory: @[|member|::Entry],
     used: u64,
     roots: @mutable [|custody|::TextSpan],
@@ -173,22 +189,32 @@ machine checkout_roots(
     terminates by roots.length - slot {
     transition {
         slot == roots.length -> true,
-        !directory_root(|children|::installed(children, slot), inventory, used, @mutable roots[slot]) -> false,
-        _ -> checkout_roots(children, inventory, used, roots, slot + 1)
+        !directory_root(|children|::installed(children, slot), catalog, inventory, used, @mutable roots[slot]) -> false,
+        _ -> checkout_roots(children, catalog, inventory, used, roots, slot + 1)
     }
 }
 
 machine directory_root(
     source: |children|::Member,
+    catalog: |libraries|::Catalog,
     inventory: @[|member|::Entry],
     used: u64,
     root: @mutable |custody|::TextSpan
 ) -> bool8 {
     transition source {
         |children|::Member::Unavailable -> false,
-        |children|::Member::Snapshot { .. } -> false,
+        |children|::Member::Snapshot { first, end, root as start, limit,.. } -> {
+            transition {
+                !(catalog in |libraries|::Catalog::Request) || first >= end || end > inventory.length || start >= limit || limit > used -> false,
+                _ -> {
+                    root.start = start;
+                    root.len = limit - start;
+                    true
+                }
+            }
+        },
         |children|::Member::Installed { directory,.. } -> {
-            transition directory < inventory.length {
+            transition catalog in |libraries|::Catalog::Installed && directory < inventory.length {
                 false -> false,
                 true -> {
                     let row: |member|::Entry = inventory[directory];

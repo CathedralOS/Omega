@@ -2,6 +2,7 @@ use {compiler_facade}/installed_publication.omg as publication_api;
 use {compiler_facade}/build_publication.omg;
 use {application_source_to_native}/application_image.omg as image;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
@@ -12,6 +13,7 @@ use {pm_bundled_build_store}/member.omg;
 use {alpha_entry}/alpha_entry.omg as request;
 use {alpha_entry}/suppliers.omg;
 use project_build/standalone_suppliers.omg as staged;
+use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/bundled_leaf.omg as leaf;
@@ -60,6 +62,13 @@ public machine activate(
     }
 }
 
+// Alpha cannot allocate host pages. Reserve the same Product file budget
+// as the hosted driver. Resolution keeps a page per file, syntax packs
+// directories and the later stages reserve one block for the entry.
+const FILES: u64 = |page_slabs|::PRODUCT_PAGE_CAPACITY;
+const SYNTAX_BLOCKS: u64 = 1u64 + (FILES - 1u64) / |packed|::FILES_PER_BLOCK;
+const SIDE_TABLE_BLOCKS: u64 = 2u64 + (FILES - 2u64) / |batch|::RANGES_PER_BLOCK;
+
 machine with_pages(
     bytes: @[u8],
     subject: |request|::BuildSubject,
@@ -73,12 +82,10 @@ machine with_pages(
     terminates? {
     |bound|::begin(application);
     application.selected.count = 0;
-    // Alpha has no virtual-memory service. Reuse the same four
-    // tables across every Build, bounded by the ordinary page budget.
-    mutable additional: [|batch|::ParsedSource; |page_slabs|::DEFAULT_PAGE_CAPACITY];
-    mutable additional_bindings: [|resolver|::ResolvedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
-    mutable typed_pages: [|typing|::TypedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
-    mutable prepared_pages: [|preparation|::PreparedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
+    mutable additional_bindings: [|resolver|::ResolvedPage; FILES];
+    mutable typed_pages: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
+    mutable prepared_pages: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
     mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
         additional: @mutable additional[..],
         additional_bindings: @mutable additional_bindings[..],
@@ -182,21 +189,26 @@ machine owners(
             let owner: u32 = order[index];
             let range: |request|::BuildRange = sources.owners[owner as u64];
             transition {
-                (owner as u64) >= returns.owners.length || range.build.first != range.build.end -> Selection::Incomplete,
+                (owner as u64) >= returns.owners.length -> Selection::Incomplete,
                 range.first >= range.end || range.end > subject.member_count || subject.member_count > sources.members.length -> Selection::Incomplete,
                 _ -> {
-                    let result: |project|::BuildInputResult = |project|::evaluate_child(
-                        range.entry,
+                    let result: |project|::BuildInputResult = evaluate_owner(
                         bytes,
+                        sources,
+                        owner,
+                        range,
                         @sources.members[range.first..range.end],
-                        |targets|::PROFILE_ALPHA_BOOTSTRAP,
+                        @sources.members[..subject.member_count],
+                        returns,
+                        candidates,
                         arguments,
                         inputs,
                         slabs,
                         checked,
                         publication,
                         artifact,
-                        execution
+                        execution,
+                        @mutable application.planning
                     );
                     transition result {
                         |project|::BuildInputResult::Activation { result as invocation,.. } -> {
@@ -263,6 +275,116 @@ machine issuer_depth(
                 false -> 0
             },
         _ -> 0
+    }
+}
+
+// A Build edge belongs to the preparing receiver. Close the registration
+// batch while that receiver still owns its markers and request text. A
+// successor gets only the checked supply, never the issuer's live tickets.
+machine evaluate_owner(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    range: |request|::BuildRange,
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    returns: @|staged|::Returns,
+    candidates: @mutable |children|::Workspace,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    checked: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    planning: @mutable |product|::Planning
+) -> |project|::BuildInputResult
+    terminates?
+    crashes? Trap {
+    let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
+    let first: |project|::BuildInputResult = |project|::evaluate_child(
+        range.entry,
+        bytes,
+        entries,
+        target,
+        arguments,
+        inputs,
+        slabs,
+        checked,
+        publication,
+        artifact,
+        execution
+    );
+    mutable chain: |successor|::ClosedChain;
+    transition |project|::advance(
+            first,
+            |build_sources|::Retained::Bundled { bytes: bytes, entries: entries },
+            |project|::Supply::None,
+            target,
+            @mutable chain,
+            arguments,
+            inputs,
+            slabs,
+            checked,
+            publication,
+            artifact,
+            execution
+        ) {
+        |project|::Handoff::Stop { result } ->
+            match range.build.first == range.build.end {
+                true -> result,
+                false -> |project|::BuildInputResult::InvalidSelection
+            },
+        |project|::Handoff::Join { issuer, pending,.. } -> {
+            transition {
+                !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Build, returns, @execution.dependencies.host, candidates) ->
+                    |project|::BuildInputResult::InvalidSelection,
+                _ -> {
+                    let joined: bool8 = match |project|::plan_children(
+                            issuer,
+                            |product|::Admission::NotApplication,
+                            target,
+                            issuer_depth(bytes, range),
+                            inputs,
+                            @checked.parsed,
+                            @execution.product_text[..],
+                            @execution.dependencies.host,
+                            candidates,
+                            @mutable planning.manifest,
+                            @mutable planning.validated
+                        ) {
+                        |project|::ChildStep::Joined { count } -> count == pending && count != 0,
+                        _ -> false
+                    };
+                    transition {
+                        !joined || planning.validated.service_count != 0 -> |project|::BuildInputResult::InvalidSelection,
+                        _ ->
+                            match |project|::advance(
+                                    issuer,
+                                    |build_sources|::Retained::Bundled { bytes: bytes, entries: entries },
+                                    |project|::Supply::Request {
+                                        bytes: bytes,
+                                        entries: inventory,
+                                        plan: @planning.validated,
+                                        candidates: candidates
+                                    },
+                                    target,
+                                    @mutable chain,
+                                    arguments,
+                                    inputs,
+                                    slabs,
+                                    checked,
+                                    publication,
+                                    artifact,
+                                    execution
+                                ) {
+                                |project|::Handoff::Stop { result } -> result,
+                                _ -> |project|::BuildInputResult::InvalidSelection
+                            }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -855,16 +855,76 @@ public machine missing_component(
 
 // No filesystem authority crosses the return of the preparing Build.
 // The selected entry and every local dependency come from the same pool.
-public machine select_successor(
+// The request already froze the whole owner. Reserve the executed path,
+// including a computed name, only within that owner's member range.
+// The hosted path can only select entries reserved during initial capture.
+machine reserve_snapshot_entry(
     path: @[u8],
-    pending: u64,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    future: @mutable Successors
+) -> bool8 {
+    transition {
+        path.length <= 4 || |tokens|::bytes_equal(path, "build.omg") -> false,
+        _ -> {
+            let slot: u64 = |authored|::enqueue_local(@path[..path.length - 4], @mutable future.reservations.requests);
+            transition {
+                slot >= future.reservations.entries.length || slot >= future.captured.files.length -> false,
+                |authored|::local_slot(@future.reservations.requests, path) != slot -> false,
+                future.reservations.entries[slot] -> true,
+                _ -> {
+                    future.captured.product = false;
+                    let ready: bool8 = store_member(bytes, entries, path, @mutable future.pool[..], @mutable future.captured, slot);
+                    future.reservations.entries[slot] = ready;
+                    ready
+                }
+            }
+        }
+    }
+}
+
+public data Successor [copy] {
+    case Refused(reason: |successor|::Selection);
+    case Parsed(retained: |batch|::BatchResult);
+}
+
+// Both callers have closed the preparing receiver's registrations.
+// Select and read from one inventory before either caller reuses it.
+public machine prepare_successor<'source, 'catalog>(
+    origin: Retained<'source, 'catalog>,
+    path: @[u8],
+    chain: @mutable |successor|::ClosedChain,
+    parsed: @mutable |syntax|::ParsedText,
+    workspace: @mutable Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> Successor
+    terminates?
+    crashes? Trap {
+    let selected: |successor|::Selection = select_successor(origin, path, chain, workspace);
+    transition selected {
+        |successor|::Selection::Selected { source } -> Successor::Parsed {
+                retained: retain_successor(origin, source, parsed, workspace, slabs)
+            },
+        _ -> Successor::Refused { reason: selected }
+    }
+}
+
+machine select_successor<'source, 'catalog>(
+    origin: Retained<'source, 'catalog>,
+    path: @[u8],
     chain: @mutable |successor|::ClosedChain,
     workspace: @mutable Workspace
 ) -> |successor|::Selection {
+    let available: bool8 = match origin {
+        Retained::Local -> true,
+        Retained::Request { .. } -> false,
+        Retained::Bundled { bytes, entries } -> reserve_snapshot_entry(path, bytes, entries, @mutable workspace.successors)
+    };
     let slot: u64 = |authored|::local_slot(@workspace.successors.reservations.requests, path);
     let used: u64 = workspace.successors.captured.used;
     let count: u64 = workspace.successors.reservations.requests.local_count;
     transition {
+        !available -> |successor|::Selection::Missing,
         used > workspace.successors.pool.length || count > workspace.successors.captured.files.length -> |successor|::Selection::InvalidCapture,
         slot >= workspace.successors.captured.files.length -> |successor|::Selection::Missing,
         _ -> {
@@ -874,7 +934,7 @@ public machine select_successor(
                 @workspace.successors.reservations.entries[..],
                 @workspace.successors.captured.files[..count],
                 @workspace.successors.pool[..used],
-                pending,
+                0,
                 chain
             );
             match selected {
@@ -893,7 +953,8 @@ public machine select_successor(
     }
 }
 
-public machine retain_successor(
+machine retain_successor<'source, 'catalog>(
+    origin: Retained<'source, 'catalog>,
     body: |custody|::TextSpan,
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace,
@@ -910,7 +971,7 @@ public machine retain_successor(
         body.len > workspace.pool.length -> |batch|::BatchResult::PageCapacity,
         _ -> {
             copy_into(@mutable workspace.pool[..], @workspace.successors.pool[body.start..body.start + body.len], 0);
-            parse_retained(body.len, Retained::Local, parsed, workspace, slabs)
+            parse_retained(body.len, origin, parsed, workspace, slabs)
         }
     }
 }
