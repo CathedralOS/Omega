@@ -40,6 +40,7 @@ machine Main::main(@mutable self) {
     assert self.compiler.construction.active == 0;
     assert self.compiler.construction.ineligible_coordinate == 0;
     self.provider_rows();
+    self.provider_binders();
     self.field_index();
     self.console.exit_process(42);
 }
@@ -68,6 +69,43 @@ machine Main::provider_rows(@mutable self) {
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     assert self.compiler.construction.ineligible_coordinate == 0;
+    self.compiler.build.selected_provider_count = 0;
+}
+
+// A generic member must not erase its concrete sibling from the Product
+// directory. Resolve the provider first and report the unsupported binder
+// in the implementation's own syntax when checking the member.
+machine Main::provider_binders(@mutable self) {
+    let entry: @[u8] = "machine last() -> u8 { 42u8 }";
+    let source: @[u8] = "machine last() -> u8 { 42u8 }public boundary trait Target {machine echo<const Count: u64>(v:@[u8; Count])->u8 reaches none; machine value()->u8 reaches none;} public First satisfies Target {machine echo<const Count: u64>(v:@[u8; Count])->u8 reaches none{42} machine value()->u8 reaches none{42}}";
+    // Selected suppliers are dependencies. Their bodies load on demand.
+    self.compiler.parser.sources.single(entry.len);
+    self.compiler.parser.sources.package_count = 2;
+    self.compiler.parser.sources.packages[1].role = 0;
+    self.compiler.parser.sources.unit_count = 2;
+    self.compiler.parser.sources.units[1].package = 1;
+    self.compiler.parser.sources.units[1].start = entry.len;
+    self.compiler.parser.sources.units[1].end = source.len;
+    self.compiler.parser.sources.units[1].path.start = 0;
+    self.compiler.parser.sources.units[1].path.end = 0;
+    self.compiler.build.selected_provider_count = 1;
+    self.compiler.build.selected_providers[0].service.start = entry.len + 22;
+    self.compiler.build.selected_providers[0].implementation.start = entry.len + 137;
+    self.compiler.reset_construction_directory();
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 1;
+    assert self.compiler.parser.machine_count == 3;
+    assert self.compiler.construction.member_blocks[0].first == 1;
+    assert self.compiler.construction.member_blocks[0].end == 3;
+    assert self.compiler.product_providers_ready() == 1;
+    assert self.compiler.select_construction_unit_full(source, 1) == 1;
+    assert self.compiler.linked_inline_binder(self.compiler.parser.machine_items[1]) == entry.len + 180;
+    assert self.compiler.linked_inline_binder(self.compiler.parser.machine_items[2]) == -1;
+    self.compiler.status = OmegaScalarCompilationStatus::Pending;
+    assert self.compiler.check_inline_member(source, 1, self.compiler.parser.machine_items[1]) == 0;
+    assert self.compiler.outcome_tag == 2;
+    assert self.compiler.outcome_space == 4;
+    assert self.compiler.outcome_coordinate == entry.len + 180;
     self.compiler.build.selected_provider_count = 0;
 }
 

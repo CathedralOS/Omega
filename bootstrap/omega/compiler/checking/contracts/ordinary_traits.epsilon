@@ -185,7 +185,7 @@ machine OmegaScalarCompiler::collect_requirement_members(@mutable self, source: 
         }
     }
     machine retain(contract: OmegaMemberContract, offset: i32, item: OmegaMachineSyntax) {
-        transition self.concrete_inline_body(item) {
+        transition self.inline_body(item) && ((owner < 0) || (self.first_inline_binder(item) < 0)) {
             1 -> store(contract, offset, self.parser.machine_count + offset, item)
             _ -> 0
         }
@@ -202,10 +202,9 @@ machine OmegaScalarCompiler::collect_requirement_members(@mutable self, source: 
     }
 }
 
-machine OmegaScalarCompiler::concrete_inline_body(@mutable self, item: OmegaMachineSyntax) -> i32 {
+machine OmegaScalarCompiler::inline_body(@mutable self, item: OmegaMachineSyntax) -> i32 {
     return (item.path_member_count == 1) && (item.has_target == 0) && (item.is_boundary == 0) &&
-        (item.is_bodyless == 0) && (item.deferred_body.end == 0) && (item.state_count > 0) &&
-        (self.first_inline_binder(item) < 0);
+        (item.is_bodyless == 0) && (item.deferred_body.end == 0) && (item.state_count > 0);
 }
 
 machine OmegaScalarCompiler::local_ordinary_requirement(@mutable self, source: @[u8], row: OmegaImplementationSyntax) -> i32 {
@@ -278,12 +277,26 @@ machine OmegaScalarCompiler::check_inline_member(@mutable self, source: @[u8], i
     machine reject(at: i32) { self.record_reject(-1, 4, at); return 0; }
 }
 
+// The parser stores states in file order. Linking rebases each machine's
+// first state onto the Product, so undo that step on the local copy.
+machine OmegaScalarCompiler::linked_inline_binder(@mutable self, item: OmegaMachineSyntax) -> i32 {
+    item.first_state = self.local_state_row(item.first_state);
+    return self.first_inline_binder(item);
+}
+
 // The Build already joined the two declarations. Find that exact service
 // in the Product directory, then read its signature in its own source unit.
 // Equal counts and distinct member names require complete coverage.
 machine OmegaScalarCompiler::check_provider_operation(@mutable self, source: @[u8],
     item: OmegaMachineSyntax, site: i32, members: i32) -> i32 {
-    transition true { true -> scan(0, self.parser.members[item.first_path_member]) }
+    // The directory retains the whole provider. Read any binder before
+    // switching to the requirement's unit, which owns different state rows.
+    let binder: i32 = self.linked_inline_binder(item);
+    transition binder >= 0 {
+        true -> unspecialized(binder)
+        _ -> scan(0, self.parser.members[item.first_path_member])
+    }
+    machine unspecialized(at: i32) { self.record_incomplete(4, at); return 0; }
     machine scan(index: i32, name: OmegaRelativeSpan) {
         transition index < self.parser.boundary_trait_count {
             true -> candidate(index, name, self.declaration_name(OmegaDeclarationKind::Service, index))
