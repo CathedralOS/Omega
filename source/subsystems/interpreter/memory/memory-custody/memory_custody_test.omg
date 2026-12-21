@@ -7,7 +7,6 @@ use argument_binding.omg as ab;
 use complete_values.omg as cv;
 use custody.omg as cu;
 use field_stores.omg as fs;
-use memory_custody.omg as mce;
 
 public trait InterpreterMemoryCustodyTests {
     machine run()
@@ -37,17 +36,15 @@ public machine test_affine_frontier_root_and_projected_claims()
     let e0: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: p_f1, structural_type: 10u64 };
     let e1: |af|::FrontierEntry = |af|::FrontierEntry { place: 3u64, path: p_empty, structural_type: 20u64 };
     let e2: |af|::FrontierEntry = |af|::FrontierEntry { place: 5u64, path: p_f2, structural_type: 30u64 };
-    let z: |af|::FrontierEntry = |af|::empty_frontier_entry();
-    let table: |af|::FrontierTable = |af|::FrontierTable { count: 3u64, entries: [e0, e1, e2, z, z, z, z, z] };
-
-    let r_below: |af|::RemoveRootResult = |af|::remove_affine_root(table, 0u64);
-    let r_miss: |af|::RemoveRootResult = |af|::remove_affine_root(table, 1u64);
-    let r_hit: |af|::RemoveRootResult = |af|::remove_affine_root(table, 3u64);
-    let r_above: |af|::RemoveRootResult = |af|::remove_affine_root(table, 9u64);
-    assert_true(!r_below.removed && r_below.table.count == 3u64);
-    assert_true(!r_miss.removed && r_miss.table.count == 3u64);
-    assert_true(!r_above.removed && r_above.table.count == 3u64);
-    assert_true(r_hit.removed && r_hit.table.count == 2u64 && r_hit.table.entries[1u64].place == 5u64);
+    mutable table: [|af|::FrontierEntry; 3] = [e0, e1, e2];
+    let r_below: |af|::FrontierRemoveResult = |af|::remove_affine_root(@mutable table[..], 3, 0u64);
+    let r_miss: |af|::FrontierRemoveResult = |af|::remove_affine_root(@mutable table[..], 3, 1u64);
+    let r_hit: |af|::FrontierRemoveResult = |af|::remove_affine_root(@mutable table[..], 3, 3u64);
+    let r_above: |af|::FrontierRemoveResult = |af|::remove_affine_root(@mutable table[..], r_hit.count, 9u64);
+    assert_true(!r_below.removed && r_below.count == 3u64);
+    assert_true(!r_miss.removed && r_miss.count == 3u64);
+    assert_true(!r_above.removed && r_above.count == 2u64);
+    assert_true(r_hit.removed && r_hit.count == 2u64 && table[1u64].place == 5u64);
 
     let c0: |af|::ClaimEntry = |af|::ClaimEntry {
         claim_id: 1u64,
@@ -66,7 +63,7 @@ public machine test_affine_frontier_root_and_projected_claims()
     let ec: |af|::ClaimEntry = |af|::empty_claim_entry();
     let claims: [|af|::ClaimEntry; 8] = [c0, c1, ec, ec, ec, ec, ec, ec];
 
-    let proj_ok: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(claims, 2u64, 3u64, p_f1);
+    let proj_ok: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(@claims[..], 2u64, 3u64, p_f1);
     assert_true(proj_ok.ok && proj_ok.matched_count == 1u64);
 
     let c_anc: |af|::ClaimEntry = |af|::ClaimEntry {
@@ -77,7 +74,7 @@ public machine test_affine_frontier_root_and_projected_claims()
         multiplicity: |af|::MULT_LINEAR
     };
     let bad_claims: [|af|::ClaimEntry; 8] = [c_anc, ec, ec, ec, ec, ec, ec, ec];
-    let proj_bad: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(bad_claims, 1u64, 3u64, p_f1_0);
+    let proj_bad: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(@bad_claims[..], 1u64, 3u64, p_f1_0);
     assert_true(!proj_bad.ok);
 
     // Oversized PathKey lengths (> 2 segments) fail closed instead of silently ignoring extra segments.
@@ -87,76 +84,83 @@ public machine test_affine_frontier_root_and_projected_claims()
     assert_true(!|af|::path_starts_with(p_f1_0, p_oversize));
 }
 
+machine array_shape(
+    id: u64,
+    element: u64,
+    length: u64
+) -> |af|::FrontierTypeDecl {
+    |af|::FrontierTypeDecl {
+        type_id: id,
+        multiplicity: |af|::MULT_AFFINE,
+        shape_kind: |af|::SHAPE_FIXED_ARRAY,
+        has_literal_length: true,
+        array_length: length,
+        array_element_type: element,
+        direct_field_start: 0,
+        direct_field_count: 0
+    }
+}
+
 public machine test_restore_store_frontier_overlap_and_collapse()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
-    let p_f0: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
-    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
-    let p_f0_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 0u64, seg1: 0u64 };
-    let p_empty: |af|::PathKey = |af|::empty_path();
-
-    let e0: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: p_f0, structural_type: 10u64 };
-    let z: |af|::FrontierEntry = |af|::empty_frontier_entry();
-    let table: |af|::FrontierTable = |af|::FrontierTable { count: 1u64, entries: [e0, z, z, z, z, z, z, z] };
-
-    // Ancestor already present -> skip
-    let r_anc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_f0_0, 2u64);
-    assert_true(r_anc.outcome == |fs|::STORE_RESTORE_SKIP && r_anc.resulting_count == 1u64);
-
-    // Descendant already present -> mismatch
-    let r_desc: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_empty, 2u64);
-    assert_true(r_desc.outcome == |fs|::STORE_RESTORE_MISMATCH);
-
-    // Sibling completes 2-field parent -> collapses back to 1 entry
-    let r_col: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_f1, 2u64);
-    assert_true(r_col.outcome == |fs|::STORE_RESTORE_COLLAPSED && r_col.resulting_count == 1u64);
-
-    // Sibling of 3-field parent -> inserted (2 entries)
-    let r_ins: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, p_f1, 3u64);
-    assert_true(r_ins.outcome == |fs|::STORE_RESTORE_INSERTED && r_ins.resulting_count == 2u64);
-
-    // Referent in path -> skip
-    let r_ref: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, true, true, p_f1, 2u64);
-    assert_true(r_ref.outcome == |fs|::STORE_RESTORE_SKIP);
-
-    // Oversized count and full-table insert both fail closed with mismatch.
-    let oversized_table: |af|::FrontierTable = |af|::FrontierTable { count: 9u64, entries: [e0, z, z, z, z, z, z, z] };
-    let r_ovf: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@oversized_table, 2u64, false, true, p_f1, 2u64);
-    assert_true(r_ovf.outcome == |fs|::STORE_RESTORE_MISMATCH);
-    let full_table: |af|::FrontierTable = |af|::FrontierTable { count: 8u64, entries: [e0, e0, e0, e0, e0, e0, e0, e0] };
-    let r_full: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@full_table, 99u64, false, true, p_f1, 3u64);
-    assert_true(r_full.outcome == |fs|::STORE_RESTORE_MISMATCH);
+    let types: [|af|::FrontierTypeDecl; 2] = [array_shape(1, 2, 2), array_shape(2, 3, 2)];
+    let fields: [|af|::FrontierFieldDecl; 0] = [];
+    let cases: [|af|::ActiveCaseBinding; 0] = [];
+    let left: |af|::FrontierEntry = |af|::FrontierEntry {
+        place: 5,
+        path: |af|::PathKey { len: 1, seg0: 0, seg1: 0 },
+        structural_type: 2
+    };
+    let near: |af|::FrontierEntry = |af|::FrontierEntry {
+        place: 5,
+        path: |af|::PathKey { len: 2, seg0: 1, seg1: 0 },
+        structural_type: 3
+    };
+    let leaf: |af|::FrontierEntry = |af|::FrontierEntry {
+        place: 5,
+        path: |af|::PathKey { len: 2, seg0: 1, seg1: 1 },
+        structural_type: 3
+    };
+    let root: |af|::FrontierEntry = |af|::FrontierEntry { place: 5, path: |af|::empty_path(), structural_type: 1 };
+    let other: |af|::FrontierEntry = |af|::FrontierEntry { place: 6, path: |af|::empty_path(), structural_type: 9 };
+    mutable rows: [|af|::FrontierEntry; 3] = [left, near, other];
+    assert_true(|fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 3, 1, root, false, true).outcome == |fs|::STORE_RESTORE_MISMATCH);
+    assert_true(|fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 3, 1, near, false, true).outcome == |fs|::STORE_RESTORE_SKIP);
+    assert_true(|fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 3, 1, leaf, true, true).outcome == |fs|::STORE_RESTORE_SKIP);
+    assert_true(|fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 3, 1, leaf, false, false).outcome == |fs|::STORE_RESTORE_SKIP);
+    // Both parents can collapse in place even without a spare slot.
+    let restored: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 3, 1, leaf, false, true);
+    assert_true(restored.outcome == |fs|::STORE_RESTORE_COLLAPSED && restored.resulting_count == 2);
+    assert_true(|af|::compare_frontier_entries(rows[0], root) == |af|::CMP_EQ && rows[1].place == 6);
+    assert_true(|fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 2, 1, leaf, false, true).outcome == |fs|::STORE_RESTORE_SKIP);
 }
 
-public machine test_store_counts_only_active_direct_siblings_at_destination()
+public machine test_store_requires_exact_sibling_paths_and_types()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
-    let left: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
-    let right: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
-    let nested: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 2u64, seg1: 0u64 };
-    let before: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: right, structural_type: 10u64 };
-    let sibling: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: left, structural_type: 10u64 };
-    let deep: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: nested, structural_type: 10u64 };
-    let after: |af|::FrontierEntry = |af|::FrontierEntry { place: 3u64, path: right, structural_type: 10u64 };
-    let table: |af|::FrontierTable = |af|::FrontierTable {
-        count: 4u64,
-        entries: [
-            before,
-            sibling,
-            deep,
-            after,
-            sibling,
-            sibling,
-            sibling,
-            sibling
-        ]
+    let types: [|af|::FrontierTypeDecl; 1] = [array_shape(1, 2, 2)];
+    let fields: [|af|::FrontierFieldDecl; 0] = [];
+    let cases: [|af|::ActiveCaseBinding; 0] = [];
+    let selected: |af|::FrontierEntry = |af|::FrontierEntry {
+        place: 2,
+        path: |af|::PathKey { len: 1, seg0: 1, seg1: 0 },
+        structural_type: 2
     };
-    let restored: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, right, 2u64);
-    assert_true(restored.outcome == |fs|::STORE_RESTORE_COLLAPSED && restored.resulting_count == 4u64);
-    let exact: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 2u64, false, true, left, 2u64);
-    assert_true(exact.outcome == |fs|::STORE_RESTORE_SKIP && exact.resulting_count == 4u64);
-    let absent: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@table, 4u64, false, true, left, 2u64);
-    assert_true(absent.outcome == |fs|::STORE_RESTORE_INSERTED && absent.resulting_count == 5u64);
+    mutable rows: [|af|::FrontierEntry; 2] = [selected, selected];
+    rows[0].path.seg0 = 0;
+    rows[0].structural_type = 99;
+    let full: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..1], 1, 1, selected, false, true);
+    assert_true(full.outcome == |fs|::STORE_RESTORE_MISMATCH && full.resulting_count == 1 && rows[0].structural_type == 99);
+    rows[0].structural_type = 2;
+    rows[0].path.seg0 = 7;
+    let distinct: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 1, 1, selected, false, true);
+    assert_true(distinct.outcome == |fs|::STORE_RESTORE_INSERTED && distinct.resulting_count == 2);
+    assert_true(rows[0].path.seg0 == 1 && rows[1].path.seg0 == 7);
+    rows[0].path.seg0 = 0;
+    rows[1].path.seg0 = 7;
+    let stray: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable rows[..], 2, 1, selected, false, true);
+    assert_true(stray.outcome == |fs|::STORE_RESTORE_MISMATCH && rows[0].path.seg0 == 0 && rows[1].path.seg0 == 7);
 }
 
 public machine test_complete_value_component_prefix()
@@ -167,8 +171,7 @@ public machine test_complete_value_component_prefix()
     let p_f1_0: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 0u64 };
 
     let e0: |af|::FrontierEntry = |af|::FrontierEntry { place: 4u64, path: p_f1, structural_type: 10u64 };
-    let z: |af|::FrontierEntry = |af|::empty_frontier_entry();
-    let frontier: |af|::FrontierTable = |af|::FrontierTable { count: 1u64, entries: [e0, z, z, z, z, z, z, z] };
+    let frontier: [|af|::FrontierEntry; 1] = [e0];
 
     let c_sub: |af|::ClaimEntry = |af|::ClaimEntry {
         claim_id: 1u64,
@@ -187,24 +190,17 @@ public machine test_complete_value_component_prefix()
     let ec: |af|::ClaimEntry = |af|::empty_claim_entry();
 
     let claims_at_root: [|af|::ClaimEntry; 2] = [c_root, c_sub];
-    let selected: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims_at_root[1..], 4u64, p_f1_0);
+    let selected: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier[..], 1, @claims_at_root[1..], 4u64, p_f1_0);
     assert_true(selected.ok && selected.has_component && selected.prefix.len == 1u64 && selected.linear_claims_under_prefix == 1u64);
-    let whole: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims_at_root[..], 4u64, p_f1_0);
+    let whole: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier[..], 1, @claims_at_root[..], 4u64, p_f1_0);
     assert_true(whole.ok && !whole.has_component && whole.prefix.len == 0u64 && whole.linear_claims_under_prefix == 2u64);
-    let oversized_frontier: |af|::FrontierTable = |af|::FrontierTable { count: 9u64, entries: [e0, z, z, z, z, z, z, z] };
-    let bad_frontier: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@oversized_frontier, @claims_at_root[1..], 4u64, p_f1_0);
-    assert_true(!bad_frontier.ok && !bad_frontier.has_component);
-
     // Place-scoped range removal removes only matching prefix entries for the target place
     let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
     let e_place2: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: p_f1, structural_type: 10u64 };
     let e_place4_f1_0: |af|::FrontierEntry = |af|::FrontierEntry { place: 4u64, path: p_f1_0, structural_type: 10u64 };
     let e_place4_f2: |af|::FrontierEntry = |af|::FrontierEntry { place: 4u64, path: p_f2, structural_type: 10u64 };
     let e_place7: |af|::FrontierEntry = |af|::FrontierEntry { place: 7u64, path: p_f1, structural_type: 10u64 };
-    let mixed_frontier: |af|::FrontierTable = |af|::FrontierTable {
-        count: 5u64,
-        entries: [e_place2, e0, e_place4_f1_0, e_place4_f2, e_place7, z, z, z]
-    };
+    mutable mixed_frontier: [|af|::FrontierEntry; 5] = [e_place2, e0, e_place4_f1_0, e_place4_f2, e_place7];
     let sibling: |af|::ClaimEntry = |af|::ClaimEntry {
         claim_id: 3u64,
         has_place: true,
@@ -234,24 +230,29 @@ public machine test_complete_value_component_prefix()
         multiplicity: |af|::MULT_LINEAR
     };
     let claims: [|af|::ClaimEntry; 6] = [c_sub, sibling, other, exact, ec, ancestor];
-    let scoped: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..5], 4u64, p_f1_0);
+    let scoped: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier[..], 5, @claims[..5], 4u64, p_f1_0);
     assert_true(scoped.ok && scoped.has_component && |af|::path_eq(scoped.prefix, p_f1) && scoped.linear_claims_under_prefix == 2u64);
-    let blocked: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..], 4u64, p_f1_0);
+    let blocked: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier[..], 5, @claims[..], 4u64, p_f1_0);
     assert_true(blocked.ok && !blocked.has_component && blocked.prefix.len == 0u64 && blocked.linear_claims_under_prefix == 3u64);
-    let missing: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims[..5], 4u64, p_f2);
+    let missing: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier[..], 1, @claims[..5], 4u64, p_f2);
     assert_true(missing.ok && !missing.has_component && missing.linear_claims_under_prefix == 3u64);
-    let empty: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..0], 4u64, p_f2);
+    let empty: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier[..], 5, @claims[..0], 4u64, p_f2);
     assert_true(empty.ok && empty.has_component && |af|::path_eq(empty.prefix, p_f2) && empty.linear_claims_under_prefix == 0u64);
 
-    let prefix_removed: |af|::RemovePlaceEntriesResult = |af|::remove_frontier_entries_for_place_prefix(mixed_frontier, 4u64, p_f1);
-    assert_true(prefix_removed.removed_count == 2u64 && prefix_removed.table.count == 3u64);
-    assert_true(prefix_removed.table.entries[0u64].place == 2u64);
-    assert_true(prefix_removed.table.entries[1u64].place == 4u64 && prefix_removed.table.entries[1u64].path.seg0 == 2u64);
-    assert_true(prefix_removed.table.entries[2u64].place == 7u64);
+    let prefix_removed: |af|::FrontierRemoveRangeResult = |af|::remove_frontier_entries_for_place_prefix(@mutable mixed_frontier[..], 5, 4u64, p_f1);
+    assert_true(prefix_removed.removed_count == 2u64 && prefix_removed.count == 3u64);
+    assert_true(mixed_frontier[0u64].place == 2u64);
+    assert_true(mixed_frontier[1u64].place == 4u64 && mixed_frontier[1u64].path.seg0 == 2u64);
+    assert_true(mixed_frontier[2u64].place == 7u64);
 
-    let all_place4_removed: |af|::RemovePlaceEntriesResult = |af|::remove_frontier_entries_for_place_prefix(mixed_frontier, 4u64, p_empty);
-    assert_true(all_place4_removed.removed_count == 3u64 && all_place4_removed.table.count == 2u64);
-    assert_true(all_place4_removed.table.entries[0u64].place == 2u64 && all_place4_removed.table.entries[1u64].place == 7u64);
+    let all_place4_removed: |af|::FrontierRemoveRangeResult = |af|::remove_frontier_entries_for_place_prefix(
+        @mutable mixed_frontier[..],
+        prefix_removed.count,
+        4u64,
+        p_empty
+    );
+    assert_true(all_place4_removed.removed_count == 1u64 && all_place4_removed.count == 2u64);
+    assert_true(mixed_frontier[0u64].place == 2u64 && mixed_frontier[1u64].place == 7u64);
 }
 
 machine bind_projected_argument(
@@ -852,9 +853,13 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
             source_type: 3u64
         }
     ];
-    let bound: |af|::FrontierOpOutcome = |af|::bind_affine_frontier_types(@params[..], 3u64);
-    assert_true(bound.status == |af|::FRONTIER_OK && bound.table.count == 2u64);
-    let pr10: |af|::PlaceRange = |af|::frontier_place_range(bound.table, 10u64);
+    mutable owned: [|af|::FrontierEntry; 6];
+    mutable expected: [|af|::FrontierEntry; 6];
+    mutable actual: [|af|::FrontierEntry; 6];
+    mutable roots: [u64; 6];
+    let bound: |af|::FrontierOpOutcome = |af|::bind_affine_frontier_types(@params[..], @mutable owned[..]);
+    assert_true(bound.status == |af|::FRONTIER_OK && bound.count == 2u64);
+    let pr10: |af|::PlaceRange = |af|::frontier_place_range(@owned[..], bound.count, 10u64);
     assert_true(pr10.start == 0u64 && pr10.end == 1u64);
     let sorted_places: [u64; 4] = [10u64, 11u64, 30u64, 50u64];
     assert_true(|af|::contains_sorted_place(@sorted_places[..], 4u64, 10u64));
@@ -976,15 +981,17 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         5u64,
         @active_cases[..],
         1u64,
-        bound.table,
+        @mutable owned[..],
+        bound.count,
+        @mutable roots[..],
         @linear_claims[..],
         1u64
     );
-    assert_true(excluded.status == |af|::FRONTIER_OK && excluded.table.count == 3u64);
-    let pr10_after: |af|::PlaceRange = |af|::frontier_place_range(excluded.table, 10u64);
+    assert_true(excluded.status == |af|::FRONTIER_OK && excluded.count == 3u64);
+    let pr10_after: |af|::PlaceRange = |af|::frontier_place_range(@owned[..], excluded.count, 10u64);
     assert_true(pr10_after.start == 0u64 && pr10_after.end == 2u64);
-    assert_true(|af|::path_eq(excluded.table.entries[0u64].path, p_f2) || |af|::path_eq(excluded.table.entries[1u64].path, p_f2));
-    assert_true(|af|::path_eq(excluded.table.entries[0u64].path, p_f1_1) || |af|::path_eq(excluded.table.entries[1u64].path, p_f1_1));
+    assert_true(|af|::path_eq(owned[0u64].path, p_f2) || |af|::path_eq(owned[1u64].path, p_f2));
+    assert_true(|af|::path_eq(owned[0u64].path, p_f1_1) || |af|::path_eq(owned[1u64].path, p_f1_1));
 
     // 4. validate_complete_affine_frontier matches intact place 10 with its linear claim at [1, 0].
     let valid_whole: |af|::FrontierOpOutcome = |af|::validate_complete_affine_frontier(
@@ -994,14 +1001,18 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         5u64,
         @active_cases[..],
         1u64,
-        excluded.table,
+        @owned[..],
+        excluded.count,
         @linear_claims[..],
         1u64,
         10u64,
         1u64,
-        1u64
+        1u64,
+        @mutable expected[..],
+        @mutable actual[..],
+        @mutable roots[..]
     );
-    assert_true(valid_whole.status == |af|::FRONTIER_OK && valid_whole.table.count == 2u64);
+    assert_true(valid_whole.status == |af|::FRONTIER_OK && valid_whole.count == 2u64);
 
     // 5. consume_affine_discard refuses overlapping linear claim [1, 0], succeeds on sibling [2], after which whole validation fails!
     assert_true(|af|::consume_affine_discard(
@@ -1011,7 +1022,8 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         5u64,
         @active_cases[..],
         1u64,
-        excluded.table,
+        @mutable owned[..],
+        excluded.count,
         @linear_claims[..],
         1u64,
         10u64,
@@ -1027,7 +1039,8 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         5u64,
         @active_cases[..],
         1u64,
-        excluded.table,
+        @mutable owned[..],
+        excluded.count,
         @linear_claims[..],
         1u64,
         10u64,
@@ -1036,7 +1049,7 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         4u64,
         p_f2
     );
-    assert_true(after_discard.status == |af|::FRONTIER_OK && after_discard.table.count == 2u64);
+    assert_true(after_discard.status == |af|::FRONTIER_OK && after_discard.count == 2u64);
     assert_true(|af|::validate_complete_affine_frontier(
         @type_decls[..],
         4u64,
@@ -1044,12 +1057,16 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         5u64,
         @active_cases[..],
         1u64,
-        after_discard.table,
+        @owned[..],
+        after_discard.count,
         @linear_claims[..],
         1u64,
         10u64,
         1u64,
-        1u64
+        1u64,
+        @mutable expected[..],
+        @mutable actual[..],
+        @mutable roots[..]
     ).status == |af|::FRONTIER_ERR_MISMATCH);
 
     // 6. consume_projected_affine_complement on Sum/Mixed place 30 (active case 7) at [2] leaves only direct field [1];
@@ -1061,15 +1078,45 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         5u64,
         @active_cases[..],
         1u64,
-        after_discard.table,
+        @mutable owned[..],
+        after_discard.count,
         |af|::ACCESS_OWNED,
         30u64,
         3u64,
         p_f2
     );
-    assert_true(sum_comp.status == |af|::FRONTIER_OK && sum_comp.consumed && sum_comp.table.count == 2u64);
-    let pr30: |af|::PlaceRange = |af|::frontier_place_range(sum_comp.table, 30u64);
-    assert_true(pr30.start == 1u64 && pr30.end == 2u64 && |af|::path_eq(sum_comp.table.entries[1u64].path, p_f1));
+    assert_true(sum_comp.status == |af|::FRONTIER_OK && sum_comp.consumed && sum_comp.count == 2u64);
+    let pr30: |af|::PlaceRange = |af|::frontier_place_range(@owned[..], sum_comp.count, 30u64);
+    assert_true(pr30.start == 1u64 && pr30.end == 2u64 && |af|::path_eq(owned[1u64].path, p_f1));
+    // The active case and direct field together make a complete value.
+    mutable restored: [|af|::FrontierEntry; 2] = [owned[0], owned[1]];
+    let wrong: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(
+        @type_decls[..],
+        @fields[..],
+        @active_cases[..],
+        @mutable restored[..],
+        2,
+        3,
+        |af|::FrontierEntry { place: 30, path: p_f2, structural_type: 2 },
+        false,
+        true
+    );
+    assert_true(wrong.outcome == |fs|::STORE_RESTORE_MISMATCH && wrong.resulting_count == 2);
+    assert_true(restored[1].place == 30 && restored[1].structural_type == 4 && |af|::path_eq(restored[1].path, p_f1));
+    let recovered: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(
+        @type_decls[..],
+        @fields[..],
+        @active_cases[..],
+        @mutable restored[..],
+        2,
+        3,
+        |af|::FrontierEntry { place: 30, path: p_f2, structural_type: 4 },
+        false,
+        true
+    );
+    assert_true(recovered.outcome == |fs|::STORE_RESTORE_COLLAPSED && recovered.resulting_count == 2);
+    assert_true(restored[1].place == 30 && restored[1].structural_type == 3 && |af|::path_eq(restored[1].path, p_empty));
+    assert_true(restored[0].place == 10 && |af|::path_eq(restored[0].path, p_f1_1));
     let clear_desc: |af|::FrontierOpOutcome = |af|::consume_projected_affine_complement(
         @type_decls[..],
         4u64,
@@ -1077,13 +1124,14 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
         5u64,
         @active_cases[..],
         1u64,
-        sum_comp.table,
+        @mutable owned[..],
+        sum_comp.count,
         |af|::ACCESS_OWNED,
         10u64,
         1u64,
         p_f1
     );
-    assert_true(clear_desc.status == |af|::FRONTIER_OK && clear_desc.consumed && clear_desc.table.count == 1u64);
+    assert_true(clear_desc.status == |af|::FRONTIER_OK && clear_desc.consumed && clear_desc.count == 1u64);
 }
 
 machine seed_unbounded_transfer_fixture_loop(
@@ -1288,29 +1336,34 @@ public machine test_transfer_across_twenty_arguments()
     assert_true(bad_cap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
 }
 
-public machine test_wired_all_memory_custody_entrypoints()
+public machine test_binding_checks_all_affine_roots_before_publication()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
-    // 1. affine_frontier.omg
-    let root: |af|::PathKey = |mce|::custody_empty_path();
-    assert_true(root.len == 0u64);
-
-    // 2. argument_binding.omg
-    assert_true(|mce|::custody_is_exclusive_access(|af|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|mce|::custody_is_exclusive_access(|af|::ACCESS_SHARED_BORROW));
-
-    // 3. complete_values.omg (empty frontier has no component prefix)
-    mutable ft: |af|::FrontierTable;
-    let empty_claims: [|af|::ClaimEntry; 0] = [];
-    let cp: |cv|::CompleteComponentPrefix = |mce|::custody_resolve_complete_component_prefix(@ft, @empty_claims[..], 1u64, root);
-    assert_true(cp.ok && !cp.has_component);
-
-    // 4. custody.omg
+    let root: |af|::PathKey = |af|::empty_path();
+    assert_true(|ab|::is_exclusive_access(|af|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|ab|::is_exclusive_access(|af|::ACCESS_SHARED_BORROW));
     assert_true(|cu|::live_claim_path_multiplicity(root, |af|::MULT_AFFINE) == |af|::MULT_AFFINE);
-
-    // 5. field_stores.omg (non-owned store restores with no-op)
-    let rsr: |fs|::RestoreStoreResult = |mce|::custody_restore_store_frontier(@ft, 1u64, false, false, root, 0u64);
-    assert_true(rsr.resulting_count == 0u64);
+    let param: |af|::AffineParamSpec = |af|::AffineParamSpec {
+        place: 12,
+        structural_type: 1,
+        multiplicity: |af|::MULT_AFFINE,
+        access: |af|::ACCESS_OWNED,
+        is_view_descriptor: false,
+        has_source_type: true,
+        source_type: 1
+    };
+    mutable params: [|af|::AffineParamSpec; 2] = [param, param];
+    mutable rows: [|af|::FrontierEntry; 2];
+    rows[0].place = 77;
+    assert_true(|af|::bind_affine_frontier_types(@params[..], @mutable rows[..]).status == |af|::FRONTIER_ERR_MALFORMED);
+    params[1].place = 8;
+    params[1].has_source_type = false;
+    assert_true(|af|::bind_affine_frontier_types(@params[..], @mutable rows[..]).status == |af|::FRONTIER_ERR_PLACE_MISSING);
+    params[1].has_source_type = true;
+    assert_true(|af|::bind_affine_frontier_types(@params[..], @mutable rows[..1]).status == |af|::FRONTIER_ERR_CAPACITY);
+    assert_true(rows[0].place == 77);
+    assert_true(|af|::bind_affine_frontier_types(@params[..], @mutable rows[..]).count == 2);
+    assert_true(rows[0].place == 8 && rows[1].place == 12);
 }
 
 machine insert_root_frontier_places_loop(
@@ -1332,7 +1385,7 @@ machine insert_root_frontier_places_loop(
                 path: |af|::empty_path(),
                 structural_type: 10u64
             };
-            let inserted: |af|::FrontierSliceInsertResult = |mce|::custody_frontier_slice_insert(entries, current_count, entry);
+            let inserted: |af|::FrontierInsertResult = |af|::frontier_insert(entries, current_count, entry);
             transition (!inserted.ok) {
                 true -> current_count,
                 false -> insert_root_frontier_places_loop(entries, inserted.count, place_index + 1u64, total_places)
@@ -1373,10 +1426,10 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     let count_12: u64 = insert_root_frontier_places_loop(@mutable entries[..], 0u64, 0u64, 12u64);
     assert_true(count_12 == 12u64 && entries[0u64].place == 100u64 && entries[11u64].place == 111u64);
 
-    let root_removed: |af|::FrontierSliceRemoveResult = |mce|::custody_remove_affine_root_slice(@mutable entries[..], count_12, 105u64);
+    let root_removed: |af|::FrontierRemoveResult = |af|::remove_affine_root(@mutable entries[..], count_12, 105u64);
     assert_true(root_removed.removed && root_removed.count == 11u64);
 
-    let prefix_removed: |af|::FrontierSliceRemoveRangeResult = |mce|::custody_remove_frontier_entries_for_place_prefix_slice(
+    let prefix_removed: |af|::FrontierRemoveRangeResult = |af|::remove_frontier_entries_for_place_prefix(
         @mutable entries[..],
         root_removed.count,
         111u64,
@@ -1387,7 +1440,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     // 2. projected_ownership_claims_slice over 12 claims (> legacy MAX_FRONTIER = 8).
     mutable claims: [|af|::ClaimEntry; 12];
     fill_projected_claims_loop(@mutable claims[..], 0u64, 12u64);
-    let projected_ok: |af|::ProjectedClaimsResult = |mce|::custody_projected_ownership_claims_slice(
+    let projected_ok: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(
         @claims[..],
         12u64,
         42u64,
@@ -1396,7 +1449,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     assert_true(projected_ok.ok && projected_ok.matched_count == 12u64);
 
     claims[11u64].path = |af|::empty_path();
-    let projected_ancestor_reject: |af|::ProjectedClaimsResult = |mce|::custody_projected_ownership_claims_slice(
+    let projected_ancestor_reject: |af|::ProjectedClaimsResult = |af|::projected_ownership_claims(
         @claims[..],
         12u64,
         42u64,
@@ -1444,7 +1497,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     mutable actual_scratch: [|af|::FrontierEntry; 16];
     mutable roots_scratch: [u64; 16];
 
-    let whole_outcome: |af|::FrontierSliceOpOutcome = |mce|::custody_whole_value_frontier_slice(
+    let whole_outcome: |af|::FrontierOpOutcome = |af|::whole_value_frontier(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1461,7 +1514,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     );
     assert_true(whole_outcome.status == |af|::FRONTIER_OK && whole_outcome.count == 10u64);
 
-    let validated: |af|::FrontierSliceOpOutcome = |mce|::custody_validate_complete_affine_frontier_slice(
+    let validated: |af|::FrontierOpOutcome = |af|::validate_complete_affine_frontier(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1483,7 +1536,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
 
     // 4. complete_values & field_stores slices over the 10-entry (> 8) frontier.
     claims[11u64].path = |af|::PathKey { len: 2u64, seg0: 3u64, seg1: 11u64 };
-    let component_prefix: |cv|::CompleteComponentPrefix = |mce|::custody_resolve_complete_component_prefix_slice(
+    let component_prefix: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(
         @frontier_16[..],
         whole_outcome.count,
         @claims[..],
@@ -1492,32 +1545,38 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     );
     assert_true(component_prefix.ok && component_prefix.has_component && component_prefix.prefix.seg0 == 11u64);
 
-    let restore_inserted: |fs|::RestoreStoreResult = |mce|::custody_restore_store_frontier_slice(
-        @frontier_16[..],
+    mutable restored: [|af|::FrontierEntry; 16] = frontier_16;
+    let fill_two: |af|::FrontierEntry = |af|::FrontierEntry { place: 77, path: linear_claims[0].path, structural_type: 21 };
+    let fill_ten: |af|::FrontierEntry = |af|::FrontierEntry { place: 77, path: linear_claims[1].path, structural_type: 21 };
+    let restore_inserted: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(
+        @type_decls[..],
+        @empty_fields[..],
+        @empty_cases[..],
+        @mutable restored[..],
         whole_outcome.count,
-        16u64,
-        77u64,
+        20,
+        fill_two,
         false,
-        true,
-        |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 },
-        12u64
+        true
     );
-    assert_true(restore_inserted.outcome == |fs|::STORE_RESTORE_INSERTED && restore_inserted.resulting_count == 11u64);
-
-    let restore_collapsed: |fs|::RestoreStoreResult = |mce|::custody_restore_store_frontier_slice(
-        @frontier_16[..],
-        whole_outcome.count,
-        16u64,
-        77u64,
+    assert_true(restore_inserted.outcome == |fs|::STORE_RESTORE_INSERTED && restore_inserted.resulting_count == 11);
+    assert_true(restored[2].path.seg0 == 2 && restored[2].structural_type == 21);
+    let restore_collapsed: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(
+        @type_decls[..],
+        @empty_fields[..],
+        @empty_cases[..],
+        @mutable restored[..],
+        restore_inserted.resulting_count,
+        20,
+        fill_ten,
         false,
-        true,
-        |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 },
-        11u64
+        true
     );
-    assert_true(restore_collapsed.outcome == |fs|::STORE_RESTORE_COLLAPSED && restore_collapsed.resulting_count == 1u64);
+    assert_true(restore_collapsed.outcome == |fs|::STORE_RESTORE_COLLAPSED && restore_collapsed.resulting_count == 1);
+    assert_true(restored[0].place == 77 && restored[0].path.len == 0 && restored[0].structural_type == 20);
 
     // 5. Consume discard and complement on the 10-entry frontier.
-    let discard_ok: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_discard_slice(
+    let discard_ok: |af|::FrontierOpOutcome = |af|::consume_affine_discard(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1536,7 +1595,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     );
     assert_true(discard_ok.status == |af|::FRONTIER_OK && discard_ok.consumed && discard_ok.count == 9u64);
 
-    let complement_ok: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_projected_affine_complement_slice(
+    let complement_ok: |af|::FrontierOpOutcome = |af|::consume_projected_affine_complement(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1554,11 +1613,11 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
 
     // 6. Direct facade tests for frontier_place_range_slice, consume_affine_projection[_if_present]_slice,
     //    split_affine_frontier_at_projection_slice and exclude_linear_regions_slice.
-    let range_hit: |af|::PlaceRange = |mce|::custody_frontier_place_range_slice(@frontier_16[..], complement_ok.count, 77u64);
-    let range_miss: |af|::PlaceRange = |mce|::custody_frontier_place_range_slice(@frontier_16[..], complement_ok.count, 99u64);
+    let range_hit: |af|::PlaceRange = |af|::frontier_place_range(@frontier_16[..], complement_ok.count, 77u64);
+    let range_miss: |af|::PlaceRange = |af|::frontier_place_range(@frontier_16[..], complement_ok.count, 99u64);
     assert_true(range_hit.start == 0u64 && range_hit.end == 8u64 && range_miss.start == range_miss.end);
 
-    let opt_hit: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_if_present_slice(
+    let opt_hit: |af|::FrontierOpOutcome = |af|::consume_affine_projection_if_present(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1572,7 +1631,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
         |af|::PathKey { len: 1u64, seg0: 8u64, seg1: 0u64 }
     );
     assert_true(opt_hit.status == |af|::FRONTIER_OK && opt_hit.consumed && opt_hit.count == 7u64);
-    let opt_miss: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_if_present_slice(
+    let opt_miss: |af|::FrontierOpOutcome = |af|::consume_affine_projection_if_present(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1587,7 +1646,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     );
     assert_true(opt_miss.status == |af|::FRONTIER_OK && !opt_miss.consumed && opt_miss.count == 7u64);
 
-    let req_hit: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_slice(
+    let req_hit: |af|::FrontierOpOutcome = |af|::consume_affine_projection(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1601,7 +1660,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
         |af|::PathKey { len: 1u64, seg0: 7u64, seg1: 0u64 }
     );
     assert_true(req_hit.status == |af|::FRONTIER_OK && req_hit.consumed && req_hit.count == 6u64);
-    let req_miss: |af|::FrontierSliceOpOutcome = |mce|::custody_consume_affine_projection_slice(
+    let req_miss: |af|::FrontierOpOutcome = |af|::consume_affine_projection(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1622,7 +1681,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
         path: |af|::empty_path(),
         structural_type: 20u64
     };
-    let split_res: |af|::FrontierSliceOpOutcome = |mce|::custody_split_affine_frontier_at_projection_slice(
+    let split_res: |af|::FrontierOpOutcome = |af|::split_affine_frontier_at_projection(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -1637,7 +1696,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     assert_true(split_res.status == |af|::FRONTIER_OK && split_res.count == 11u64);
 
     let excl_claim: [|af|::ClaimPathEntry; 1] = [|af|::ClaimPathEntry { place: 88u64, path: |af|::PathKey { len: 1u64, seg0: 3u64, seg1: 0u64 } }];
-    let excl_res: |af|::FrontierSliceOpOutcome = |mce|::custody_exclude_linear_regions_slice(
+    let excl_res: |af|::FrontierOpOutcome = |af|::exclude_linear_regions(
         @type_decls[..],
         2u64,
         @empty_fields[..],
@@ -2023,7 +2082,7 @@ public machine test_custody_transfer_claims_unbounded_slices()
     assert_true(callee_entries[21].claim_id == 7999 && !callee_entries[21].has_multiplicity);
 }
 
-public machine test_custody_slice_atomicity_and_field_store_capacity()
+public machine test_custody_atomicity_and_field_store_capacity()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
     let empty_path: |af|::PathKey = |af|::empty_path();
@@ -2032,27 +2091,16 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
     let path_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
     let path_f0_f1: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 0u64, seg1: 1u64 };
 
-    // 1. restore_store_frontier must reject collapsing a 1-child parent into a full 8-entry table.
-    let e_full: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: path_f0, structural_type: 1u64 };
-    let full_table: |af|::FrontierTable = |af|::FrontierTable {
-        count: 8u64,
-        entries: [
-            |af|::FrontierEntry { place: 1u64, path: empty_path, structural_type: 1u64 },
-            |af|::FrontierEntry { place: 2u64, path: empty_path, structural_type: 1u64 },
-            |af|::FrontierEntry { place: 3u64, path: empty_path, structural_type: 1u64 },
-            |af|::FrontierEntry { place: 4u64, path: empty_path, structural_type: 1u64 },
-            |af|::FrontierEntry { place: 5u64, path: empty_path, structural_type: 1u64 },
-            |af|::FrontierEntry { place: 6u64, path: empty_path, structural_type: 1u64 },
-            |af|::FrontierEntry { place: 7u64, path: empty_path, structural_type: 1u64 },
-            e_full
-        ]
-    };
-    let full_collapse: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@full_table, 99u64, false, true, path_f0, 1u64);
-    assert_true(full_collapse.outcome == |fs|::STORE_RESTORE_MISMATCH && full_collapse.resulting_count == 8u64);
-
-    let room_table: |af|::FrontierTable = |af|::FrontierTable { count: 7u64, entries: full_table.entries };
-    let ok_collapse: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@room_table, 99u64, false, true, path_f0, 1u64);
-    assert_true(ok_collapse.outcome == |fs|::STORE_RESTORE_COLLAPSED && ok_collapse.resulting_count == 8u64);
+    let types: [|af|::FrontierTypeDecl; 1] = [array_shape(1, 2, 1)];
+    let fields: [|af|::FrontierFieldDecl; 0] = [];
+    let cases: [|af|::ActiveCaseBinding; 0] = [];
+    let leaf: |af|::FrontierEntry = |af|::FrontierEntry { place: 99, path: path_f0, structural_type: 2 };
+    mutable filled: [|af|::FrontierEntry; 2];
+    filled[0] = |af|::FrontierEntry { place: 1, path: path_f0, structural_type: 1 };
+    let full: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable filled[..1], 1, 1, leaf, false, true);
+    assert_true(full.outcome == |fs|::STORE_RESTORE_MISMATCH && full.resulting_count == 1 && filled[0].place == 1);
+    let fits: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@types[..], @fields[..], @cases[..], @mutable filled[..], 1, 1, leaf, false, true);
+    assert_true(fits.outcome == |fs|::STORE_RESTORE_COLLAPSED && fits.resulting_count == 2 && filled[1].place == 99 && filled[1].path.len == 0);
 
     // 2. bind_result_claim must not overwrite an existing live claim on duplicate claim_id.
     mutable claims: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
@@ -2252,7 +2300,7 @@ public machine test_affine_frontier_and_argument_binding_hardening()
     frontier_entries[1u64] = |af|::FrontierEntry { place: 20u64, path: empty_path, structural_type: 10u64 };
     let claim_on_20: [|af|::ClaimPathEntry; 1] = [|af|::ClaimPathEntry { place: 20u64, path: path_f0 }];
     mutable tiny_roots: [u64; 1] = zero_value::<[u64; 1]>();
-    let excl_cap: |af|::FrontierSliceOpOutcome = |af|::exclude_linear_regions_slice(
+    let excl_cap: |af|::FrontierOpOutcome = |af|::exclude_linear_regions(
         @type_decls[..],
         1u64,
         @fields[..],
@@ -2270,7 +2318,7 @@ public machine test_affine_frontier_and_argument_binding_hardening()
 
     // Positive twin: sufficient roots_scratch excludes place 20 path [0] and splits into [1], [2].
     mutable ok_roots: [u64; 2] = zero_value::<[u64; 2]>();
-    let excl_ok: |af|::FrontierSliceOpOutcome = |af|::exclude_linear_regions_slice(
+    let excl_ok: |af|::FrontierOpOutcome = |af|::exclude_linear_regions(
         @type_decls[..],
         1u64,
         @fields[..],
@@ -2288,7 +2336,7 @@ public machine test_affine_frontier_and_argument_binding_hardening()
     // 2. consume_affine_projection_if_present_slice is atomic on FRONTIER_ERR_CAPACITY.
     mutable tight_entries: [|af|::FrontierEntry; 1] = zero_value::<[|af|::FrontierEntry; 1]>();
     tight_entries[0u64] = |af|::FrontierEntry { place: 10u64, path: empty_path, structural_type: 10u64 };
-    let tight_fail: |af|::FrontierSliceOpOutcome = |af|::consume_affine_projection_if_present_slice(
+    let tight_fail: |af|::FrontierOpOutcome = |af|::consume_affine_projection_if_present(
         @type_decls[..],
         1u64,
         @fields[..],
@@ -2304,7 +2352,7 @@ public machine test_affine_frontier_and_argument_binding_hardening()
     assert_true(tight_fail.status == |af|::FRONTIER_ERR_CAPACITY && tight_fail.count == 1u64);
     assert_true(tight_entries[0u64].place == 10u64 && tight_entries[0u64].path.len == 0u64 && tight_entries[0u64].structural_type == 10u64);
 
-    // 3. cleanup_field_type rejects unknown field_kind; overlong paths and corrupted FrontierTable count fail closed.
+    // 3. cleanup_field_type rejects unknown field_kind; overlong paths fail closed.
     let bad_kind_field: |af|::FrontierFieldDecl = |af|::FrontierFieldDecl {
         owner_case_id: 0u64,
         segment_id: 0u64,
@@ -2319,9 +2367,8 @@ public machine test_affine_frontier_and_argument_binding_hardening()
     let e_len2: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: path_len2, structural_type: 10u64 };
     let e_over: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: path_overlong, structural_type: 10u64 };
     assert_true(|af|::compare_frontier_entries(e_len2, e_over) != |af|::CMP_EQ);
-    assert_true(!|af|::frontier_table_insert(|af|::empty_frontier_table(), e_over).ok);
-    assert_true(!|af|::frontier_slice_insert(@mutable frontier_entries[..], 0u64, e_over).ok);
-    assert_true(|af|::consume_projected_affine_complement_slice(
+    assert_true(!|af|::frontier_insert(@mutable frontier_entries[..], 0u64, e_over).ok);
+    assert_true(|af|::consume_projected_affine_complement(
         @type_decls[..],
         1u64,
         @fields[..],
@@ -2335,12 +2382,6 @@ public machine test_affine_frontier_and_argument_binding_hardening()
         10u64,
         path_overlong
     ).status == |af|::FRONTIER_ERR_MALFORMED);
-    let corrupt_table: |af|::FrontierTable = |af|::FrontierTable {
-        count: 9u64,
-        entries: zero_value::<[|af|::FrontierEntry; 8]>()
-    };
-    assert_true(|af|::exclude_linear_regions(@type_decls[..], 1u64, @fields[..], 3u64, @no_cases[..], 0u64, corrupt_table, @claim_on_20[..], 1u64).status == |af|::FRONTIER_ERR_MALFORMED);
-
     // 4. bind_scalar_arguments is atomic on failure; bind_boundary_scalar_arguments rejects unadmitted integer.
     let s_params: [|ab|::ScalarParameterDecl; 2] = [
         |ab|::ScalarParameterDecl { value_id: 10u64, scalar_type: 1u32 },

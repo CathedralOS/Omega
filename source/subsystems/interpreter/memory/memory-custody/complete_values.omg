@@ -72,35 +72,6 @@ machine count_claims(
 }
 
 public machine resolve_complete_component_prefix(
-    frontier: @|af|::FrontierTable,
-    claims: @[|af|::ClaimEntry],
-    place: u64,
-    region: |af|::PathKey
-) -> CompleteComponentPrefix {
-    let count: u64 = frontier.count;
-    match count <= |af|::MAX_FRONTIER {
-        false -> CompleteComponentPrefix {
-                ok: false,
-                has_component: false,
-                prefix: |af|::empty_path(),
-                linear_claims_under_prefix: 0u64
-            },
-        true -> {
-            let start: u64 = |af|::lower_bound_place(@frontier.entries[..count], place);
-            let slot: u64 = match start < count {
-                true -> covering_component(@frontier.entries[..count], start, place, region),
-                false -> count
-            };
-            let prefix: |af|::PathKey = match slot < count {
-                true -> frontier.entries[slot].path,
-                false -> |af|::empty_path()
-            };
-            count_claims(claims, 0u64, place, prefix, slot < count, 0u64, 0u64)
-        }
-    }
-}
-
-public machine resolve_complete_component_prefix_slice(
     frontier_entries: @[|af|::FrontierEntry],
     frontier_count: u64,
     claims: @[|af|::ClaimEntry],
