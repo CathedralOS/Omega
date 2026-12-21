@@ -158,6 +158,10 @@ public machine test_packed_imports_preserve_page_local_handles()
     let name: @[u8] = |string_pool|::spelling(@page.roots.tables.spellings, 8, 13);
     check(page.roots.tables.spellings.length == 45 && name.length == 5 && name[0] == 98 && name[4] == 100);
     check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 2 && page.roots.items[0] in |parser|::Root::Machine);
+    check(page.roots.parameters.used > 0);
+    check(|packed|::read(@blocks[..], 1, @mutable page));
+    check(page.roots.parameters.used == 0 && page.roots.tables.spellings.length == 21);
+    check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && page.roots.items[0] in |parser|::Root::Data);
     check(!|packed|::read(@blocks[..], 2, @mutable page));
 }
 

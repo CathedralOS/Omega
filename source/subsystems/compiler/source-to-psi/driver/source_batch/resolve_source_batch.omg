@@ -13,6 +13,7 @@ use driver/source_batch/imports/foundation_import.omg as foundation;
 use driver/source_batch/semantics/natural_ranking.omg;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/packed_syntax.omg as packed;
+use source-syntax/source_syntax.omg as syntax;
 use {symbol_resolved_trees_source_inputs}/source_inputs.omg as file_inputs;
 use driver/source_batch/semantics/inline_members.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -1228,9 +1229,12 @@ machine resolve_exact(
                     // Products. A local import can refer back to either entry.
                     let product_entry: bool8 = selection.shared_count == 0 && selection.namespace_count == 0 && entry_file.origin == |custody|::SOURCE_ORIGIN_USER
                         && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT;
+                    // Each read replaces the live syntax prefixes and their counts.
+                    // Only the resolved bindings survive the next file.
+                    mutable scratch: |syntax|::ParsedText;
                     let configured: ModuleResult = match product_entry && entry_file.has_package_identity && !|provenance|::package_key_is_valid(entry_file.package_identity) {
                         true -> ModuleResult::InvalidPage { index: 0 },
-                        false -> register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, product_entry, 0)
+                        false -> register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, @mutable scratch, product_entry, 0)
                     };
                     transition configured in ModuleResult::Complete {
                         false -> configured,
@@ -1251,6 +1255,7 @@ machine resolve_exact(
                                 entry_binding,
                                 bindings,
                                 resolved,
+                                @mutable scratch,
                                 true,
                                 headers_only,
                                 0
@@ -1276,6 +1281,7 @@ machine resolve_exact(
                                                 entry_binding,
                                                 bindings,
                                                 resolved,
+                                                @mutable scratch,
                                                 false,
                                                 headers_only,
                                                 0
@@ -1602,6 +1608,7 @@ machine resolve_exact(
         imports: @[|selected|::SourceImportBinding],
         bindings: @[ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        restored: @mutable |syntax|::ParsedText,
         product_entry: bool8,
         i: u64
     ) -> ModuleResult
@@ -1619,11 +1626,10 @@ machine resolve_exact(
             _ -> {
                 let row: |selected|::SourceImportBinding = imports[i];
                 let target: u64 = locate(pages, bindings.length, row.declaration_source_id, 0);
-                mutable restored: |batch|::ParsedSource;
                 let at: u64 = locate(pages, bindings.length, row.importer_source_id, 0);
                 let back: bool8 = row.declaration_source_id == entry_file.source_id.index;
                 transition {
-                    at < bindings.length && !|packed|::read(pages, at, @mutable restored.parsed) -> ModuleResult::InvalidPage { index: at },
+                    at < bindings.length && !|packed|::read(pages, at, restored) -> ModuleResult::InvalidPage { index: at },
                     back && !product_entry -> ModuleResult::InvalidPage { index: target },
                     !back && (target >= bindings.length || bindings[target].module_scope <= |rside|::ROOT_SYMBOL) -> ModuleResult::InvalidPage { index: target },
                     _ -> {
@@ -1634,7 +1640,7 @@ machine resolve_exact(
                                 let len: u64 = |packed|::source_file(pages, at).source.len;
                                 let end: u64 = start +| len;
                                 match start <= end && end <= bytes.length && len == end - start {
-                                    true -> alias_name(@bytes[start..end], @restored.parsed.roots, row, resolved),
+                                    true -> alias_name(@bytes[start..end], @restored.roots, row, resolved),
                                     false -> 0u32
                                 }
                             },
@@ -1655,7 +1661,7 @@ machine resolve_exact(
                                 // Two anonymous captures with empty roots compare equal. A
                                 // dependency alias still crosses a package boundary.
                                 let rooted: bool8 = match at < bindings.length {
-                                    true -> rooted_import(@restored.parsed.roots, row.import_ordinal),
+                                    true -> rooted_import(@restored.roots, row.import_ordinal),
                                     false -> rooted_import(roots, row.import_ordinal)
                                 };
                                 let anonymous_dependency: bool8 = rooted && !importer.has_package_identity && importer.package_root.len == 0;
@@ -1666,7 +1672,7 @@ machine resolve_exact(
                                             importer: row.importer_source_id,
                                             import_ordinal: row.import_ordinal,
                                             generation: match at < bindings.length {
-                                                true -> restored.parsed.roots.tables.text.sources[0].generation,
+                                                true -> restored.roots.tables.text.sources[0].generation,
                                                 false -> roots.tables.text.sources[0].generation
                                             },
                                             name: name,
@@ -1678,7 +1684,7 @@ machine resolve_exact(
                                             same_instance: access.same_instance && !anonymous_dependency
                                         };
                                         resolved.file_alias_count = i + 1;
-                                        register(entry, entry_file, roots, bytes, pages, imports, bindings, resolved, product_entry, i + 1)
+                                        register(entry, entry_file, roots, bytes, pages, imports, bindings, resolved, restored, product_entry, i + 1)
                                     }
                                 }
                             }
@@ -1699,6 +1705,7 @@ machine resolve_exact(
         entry_binding: @mutable ResolvedPage,
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        restored: @mutable |syntax|::ParsedText,
         indexing: bool8,
         headers_only: bool8,
         index: u64
@@ -1718,10 +1725,9 @@ machine resolve_exact(
                     },
                     false -> {}
                 };
-                mutable restored: |batch|::ParsedSource;
                 let id: u64 = |packed|::source_file(pages, index).source_id.index;
-                let gen: u32 = match |packed|::read(pages, index, @mutable restored.parsed) {
-                    true -> restored.parsed.roots.tables.text.sources[0].generation,
+                let gen: u32 = match |packed|::read(pages, index, restored) {
+                    true -> restored.roots.tables.text.sources[0].generation,
                     false -> 0
                 };
                 let start: u64 = |packed|::source_file(pages, index).source.start;
@@ -1736,10 +1742,10 @@ machine resolve_exact(
                     id <= entry_id || gen <= entry_binding.generation || (index > 0 && (id <= bindings[index - 1].source_id || gen <= bindings[index - 1].generation)) ->
                         ModuleResult::InvalidPage { index: index },
                     start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
-                    !visit_page(@bytes[start..end], id, @restored.parsed.roots, @mutable bindings[index], resolved, page_origin(bytes, |packed|::source_file(pages, index), indexing), foreign_package, indexing, headers_only, member_query) ->
+                    !visit_page(@bytes[start..end], id, @restored.roots, @mutable bindings[index], resolved, page_origin(bytes, |packed|::source_file(pages, index), indexing), foreign_package, indexing, headers_only, member_query) ->
                         ModuleResult::InvalidPage { index: index },
                     !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
-                    _ -> pass(entry, entry_file, entry_id, roots, bytes, pages, entry_binding, bindings, resolved, indexing, headers_only, index + 1)
+                    _ -> pass(entry, entry_file, entry_id, roots, bytes, pages, entry_binding, bindings, resolved, restored, indexing, headers_only, index + 1)
                 }
             }
         }
@@ -1759,7 +1765,8 @@ public machine complete_deferred_bodies(
         count > bindings.length -> ModuleResult::Capacity,
         resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
         _ -> {
-            let completed: ModuleResult = complete_bodies(bytes, pages, @mutable bindings[..count], resolved, |rside|::MAX_SYMBOLS);
+            mutable scratch: |syntax|::ParsedText;
+            let completed: ModuleResult = complete_bodies(bytes, pages, @mutable bindings[..count], resolved, @mutable scratch, |rside|::MAX_SYMBOLS);
             let empty: ResolvedPage = ResolvedPage { .. };
             load_binding(@empty, resolved);
             resolved.active_module = |rside|::ROOT_SYMBOL;
@@ -1772,6 +1779,7 @@ public machine complete_deferred_bodies(
         pages: @[|batch|::ParsedSource],
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        restored: @mutable |syntax|::ParsedText,
         fuel: u64
     ) -> ModuleResult
         terminates by fuel {
@@ -1779,10 +1787,10 @@ public machine complete_deferred_bodies(
             resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
             fuel == 0 -> ModuleResult::Capacity,
             _ -> {
-                let result: ModuleResult = complete_pages(bytes, pages, bindings, resolved, 0);
+                let result: ModuleResult = complete_pages(bytes, pages, bindings, resolved, restored, 0);
                 transition result in ModuleResult::Complete {
                     false -> result,
-                    true -> complete_bodies(bytes, pages, bindings, resolved, fuel - 1)
+                    true -> complete_bodies(bytes, pages, bindings, resolved, restored, fuel - 1)
                 }
             }
         }
@@ -1793,6 +1801,7 @@ public machine complete_deferred_bodies(
         pages: @[|batch|::ParsedSource],
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        restored: @mutable |syntax|::ParsedText,
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
@@ -1804,23 +1813,22 @@ public machine complete_deferred_bodies(
                 let len: u64 = |packed|::source_file(pages, index).source.len;
                 let id: u64 = |packed|::source_file(pages, index).source_id.index;
                 let end: u64 = start +| len;
-                mutable restored: |batch|::ParsedSource;
                 transition {
-                    start > end || end > bytes.length || len != end - start || !|packed|::read(pages, index, @mutable restored.parsed) ->
+                    start > end || end > bytes.length || len != end - start || !|packed|::read(pages, index, restored) ->
                         ModuleResult::InvalidPage { index: index },
                     _ -> {
                         match bindings[index].module_scope != |rside|::SYMBOL_NONE {
                             true -> {
                                 load_binding(@bindings[index], resolved);
-                                resume(@bytes[start..end], @restored.parsed.roots, @bindings[index].root_syms[..], resolved, 0);
-                                replace_occurrences(@mutable bindings[index], resolved, restored.parsed.roots.tables.expressions.count);
+                                resume(@bytes[start..end], @restored.roots, @bindings[index].root_syms[..], resolved, 0);
+                                replace_occurrences(@mutable bindings[index], resolved, restored.roots.tables.expressions.count);
                                 resolved.active_module = |rside|::ROOT_SYMBOL;
                             },
                             false -> {}
                         };
                         transition |rside|::is_ok(resolved) {
                             false -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
-                            true -> complete_pages(bytes, pages, bindings, resolved, index + 1)
+                            true -> complete_pages(bytes, pages, bindings, resolved, restored, index + 1)
                         }
                     }
                 }
