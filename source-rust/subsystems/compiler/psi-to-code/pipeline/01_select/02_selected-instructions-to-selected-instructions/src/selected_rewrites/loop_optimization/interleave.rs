@@ -1,7 +1,7 @@
 // 2x / 4x interleaved loop-group emitter for `SelectedLoopOptimization`.
 //
 // Emits `interleave` independent vector streams (`128b`, `256b` or `512b`) per backedge
-// ahead of the original 128-bit loop (which remains intact as the exact
+// ahead of the original loop (which remains intact as the exact
 // `0..(iterations_per_group - 1)` cleanup tail), fronted by an overflow-free
 // remaining-count guard. Each stream receives fresh virtual registers and an
 // explicit stream byte displacement (`byte_offset + stream * bytes_per_vector`)
@@ -34,7 +34,7 @@ fn u64_scalar_type() -> ScalarType {
 }
 
 /// Emit a 2x or 4x interleaved steady-state loop group (`128b`, `256b` or `512b`) ahead
-/// of the original 128-bit loop, returning the new group-body `SelectedBlockId`
+/// of the original loop, returning the new group-body `SelectedBlockId`
 /// on success. Fails closed (`None`) without mutating `function` if `shape` is
 /// unsupported or any arithmetic/offset overflows.
 pub(crate) fn emit_interleaved_loop(
@@ -50,10 +50,12 @@ pub(crate) fn emit_interleaved_loop(
         (1, 2 | 4, None) | (2, 2 | 4, Some(_)) | (4, 1, Some(_)) => (),
         _ => return None,
     }
-    if candidate.topology != LoopAccessTopology::Contiguous32 {
-        return None;
-    }
-    let group_iterations = u64::from(shape.iterations_per_group());
+    let units_per_iteration = match candidate.topology {
+        LoopAccessTopology::Contiguous32 => 1,
+        LoopAccessTopology::Contiguous64 if zmm => 2,
+        LoopAccessTopology::Contiguous64 | LoopAccessTopology::Independent16 => return None,
+    };
+    let group_iterations = u64::from(shape.iterations_per_group() / units_per_iteration);
     let group_step = candidate.step.checked_mul(group_iterations)?;
     let group_step_offset = i32::try_from(group_step).ok()?;
     let bytes_per_vector = i32::try_from(shape.vector_bits() / 8).ok()?;
@@ -108,7 +110,7 @@ pub(crate) fn emit_interleaved_loop(
             for &(position, spec) in &plan.body_specs {
                 let original = &original_body_instructions[position];
                 let (kind, key, address_kind) = if zmm {
-                    super::widening::zmm_form(spec.kind_256, keys)?
+                    super::widening::widen_lane_equivalent_256_to_512(spec.kind_256, keys)?
                 } else {
                     (
                         offset_indexed_kind(spec.kind_256, stream_byte_displacement)?,
@@ -142,6 +144,20 @@ pub(crate) fn emit_interleaved_loop(
                 };
                 // The base and index become a single address operand.
                 let source = &original.operands[usize::from(address.is_some())..];
+                // YMM FMA takes the accumulator first. ZMM vfmadd231ps
+                // ties the destination to the third input instead.
+                let reordered;
+                let source = if original.kind == SelectedInstructionKind::PackedFmaF32x8Reg
+                    && kind == SelectedInstructionKind::PackedFmaF32x16
+                {
+                    let [accumulator, left, right, destination] = source else {
+                        return None;
+                    };
+                    reordered = [*left, *right, *accumulator, *destination];
+                    &reordered[..]
+                } else {
+                    source
+                };
                 if source.len() != constraint_row.operands.len() {
                     return None;
                 }
@@ -205,7 +221,7 @@ pub(crate) fn emit_interleaved_loop(
                         byte_offset: existing_access.byte_offset.checked_add(extra_bytes)?,
                         byte_count: existing_access
                             .byte_count
-                            .checked_mul(shape.iterations_per_vector)?,
+                            .checked_mul(shape.iterations_per_vector / units_per_iteration)?,
                         ..existing_access
                     });
                 }
@@ -598,7 +614,7 @@ fn build_instruction(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::selected_rewrites::loop_optimization::counted_loop::discover_counted_128_loops;
+    use crate::selected_rewrites::loop_optimization::counted_loop::discover_counted_vector_loops;
     use crate::selected_rewrites::loop_optimization::widening::build_widening_plan;
     use register_environment::baseline_target_register_environment;
     use selected_instructions::{
@@ -619,7 +635,7 @@ mod tests {
                 SelectedInstructionKind::PackedAddF32x4Reg,
                 keys.packed_add_f32x4_reg.unwrap(),
             );
-        let loops = discover_counted_128_loops(&function);
+        let loops = discover_counted_vector_loops(&function);
         assert_eq!(loops.len(), 1);
         let candidate = &loops[0];
         let plan = build_widening_plan(&function, candidate, &environment, &keys).unwrap();
@@ -683,7 +699,7 @@ mod tests {
                 SelectedInstructionKind::PackedAddU32x4Reg,
                 keys.packed_add_u32x4_reg.unwrap(),
             );
-        let loops = discover_counted_128_loops(&function);
+        let loops = discover_counted_vector_loops(&function);
         let candidate = &loops[0];
 
         // Unsupported interleave factor (`3`) fails closed without mutating `function`.

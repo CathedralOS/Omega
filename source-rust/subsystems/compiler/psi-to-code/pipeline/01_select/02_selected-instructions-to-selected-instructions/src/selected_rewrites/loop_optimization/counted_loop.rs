@@ -1,8 +1,8 @@
-// Canonical counted 128-bit vector loop discovery over `SelectedFunction`.
+// Canonical counted 128- or 256-bit vector loop discovery over `SelectedFunction`.
 //
 // Recognizes single-header counted loops (`preheader -> header -> body -> header`,
-// with `header -> exit`) whose body executes contiguous 16-byte indexed loads
-// and stores stepped by `step * scale == 16` bytes per iteration, with no
+// with `header -> exit`) whose body performs uniformly sized indexed transfers
+// (contiguous YMM or contiguous/strided XMM), with no
 // calls, traps, work settlements, escaping body vectors, or extra loop-carried
 // state.
 
@@ -19,16 +19,18 @@ pub(crate) enum LoopBound {
     Constant(u64),
 }
 
-/// Memory topology of a discovered counted 128-bit vector loop.
+/// Memory topology of a discovered counted 128- or 256-bit vector loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoopAccessTopology {
     /// Every 128-bit load/store steps by exactly 16 bytes (`scale * step == 16`).
     Contiguous32,
+    /// Two indexed 32-byte transfers form one contiguous ZMM transfer.
+    Contiguous64,
     /// At least one 128-bit load/store steps by `scale * step > 16` bytes (2D strided rows).
     Independent16,
 }
 
-/// Discovered canonical counted 128-bit vector loop (contiguous or 2D strided).
+/// Discovered canonical counted 128- or 256-bit vector loop (contiguous or 2D strided).
 #[derive(Clone, Debug)]
 pub(crate) struct CountedVectorLoop {
     pub(crate) preheader_block: SelectedBlockId,
@@ -43,8 +45,8 @@ pub(crate) struct CountedVectorLoop {
     pub(crate) source_places: Vec<PlaceId>,
 }
 
-/// Discover all canonical single-header counted 128-bit contiguous loops in `function`.
-pub(crate) fn discover_counted_128_loops(function: &SelectedFunction) -> Vec<CountedVectorLoop> {
+/// Discover all canonical single-header counted 128- or 256-bit contiguous loops in `function`.
+pub(crate) fn discover_counted_vector_loops(function: &SelectedFunction) -> Vec<CountedVectorLoop> {
     let mut predecessor_counts = vec![0usize; function.blocks.len()];
     let mut predecessors: Vec<Vec<SelectedBlockId>> = vec![Vec::new(); function.blocks.len()];
     for block in &function.blocks {
@@ -141,10 +143,8 @@ pub(crate) fn discover_counted_128_loops(function: &SelectedFunction) -> Vec<Cou
             continue;
         }
 
-        // Verify the body performs at least one non-overlapping 16-byte load and one
-        // non-overlapping 16-byte store indexed by `induction_variable` (contiguous
-        // `scale * step == 16` or 2D strided `scale * step > 16`), with no escaping body defs.
-        let Some((topology, destination_place, source_places)) = verify_vector16_body(
+        // Require uniform transfers indexed by the IV and no escaping vector definitions.
+        let Some((topology, destination_place, source_places)) = verify_vector_body(
             function,
             body,
             header.id,
@@ -280,7 +280,7 @@ fn find_induction_step(
     found
 }
 
-fn verify_vector16_body(
+fn verify_vector_body(
     function: &SelectedFunction,
     body: &SelectedBlock,
     header_id: SelectedBlockId,
@@ -291,6 +291,7 @@ fn verify_vector16_body(
     // Reject if the IV is incremented before any memory instruction uses it.
     let mut load_count = 0usize;
     let mut store_count = 0usize;
+    let mut transfer_bytes = None;
     let mut has_strided_access = false;
     let mut destination_place: Option<PlaceId> = None;
     let mut source_places: Vec<PlaceId> = Vec::new();
@@ -310,51 +311,43 @@ fn verify_vector16_body(
             body_defined_registers.push(defined);
         }
 
-        // Check memory access stride (`scale * step >= 16` bytes per iteration).
-        // `== 16` is 1D contiguous (`Contiguous32`); `> 16` is 2D strided (`Independent16`);
-        // `< 16` overlaps consecutive iterations and is refused fail-closed.
-        if let SelectedInstructionKind::PackedLoad128Indexed { scale, .. } = instruction.kind {
-            if position > step_instruction_index {
-                return None;
-            }
-            let stride_bytes = u64::from(scale).checked_mul(step)?;
-            if stride_bytes < 16 {
-                return None;
-            }
-            if stride_bytes > 16 {
-                has_strided_access = true;
-            }
-            let [base, index, _destination] = instruction.operands.as_slice() else {
-                return None;
-            };
-            if index.virtual_register != induction_variable {
-                return None;
-            }
-            let place = resolve_base_place(function, instruction.id, base.virtual_register)?;
+        use SelectedInstructionKind as Kind;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "The widening catalog checks all other body operations"
+        )]
+        let transfer = match instruction.kind {
+            Kind::PackedLoad128Indexed { scale, .. } => Some((scale, 16, true)),
+            Kind::PackedStore128Indexed { scale, .. } => Some((scale, 16, false)),
+            Kind::PackedLoad256Indexed { scale, .. } => Some((scale, 32, true)),
+            Kind::PackedStore256Indexed { scale, .. } => Some((scale, 32, false)),
+            _ => None,
+        };
+        let Some((scale, bytes, load)) = transfer else {
+            continue;
+        };
+        let stride = u64::from(scale).checked_mul(step)?;
+        if position > step_instruction_index
+            || *transfer_bytes.get_or_insert(bytes) != bytes
+            || stride < bytes
+            || (bytes == 32 && stride != bytes)
+        {
+            return None;
+        }
+        has_strided_access |= stride > bytes;
+        let [base, index, _] = instruction.operands.as_slice() else {
+            return None;
+        };
+        if index.virtual_register != induction_variable {
+            return None;
+        }
+        let place = resolve_base_place(function, instruction.id, base.virtual_register)?;
+        if load {
             if !source_places.contains(&place) {
                 source_places.push(place);
             }
             load_count += 1;
-        } else if let SelectedInstructionKind::PackedStore128Indexed { scale, .. } =
-            instruction.kind
-        {
-            if position > step_instruction_index {
-                return None;
-            }
-            let stride_bytes = u64::from(scale).checked_mul(step)?;
-            if stride_bytes < 16 {
-                return None;
-            }
-            if stride_bytes > 16 {
-                has_strided_access = true;
-            }
-            let [base, index, _value] = instruction.operands.as_slice() else {
-                return None;
-            };
-            if index.virtual_register != induction_variable {
-                return None;
-            }
-            let place = resolve_base_place(function, instruction.id, base.virtual_register)?;
+        } else {
             if let Some(existing) = destination_place
                 && existing != place
             {
@@ -412,7 +405,9 @@ fn verify_vector16_body(
         }
     }
 
-    let topology = if has_strided_access {
+    let topology = if transfer_bytes == Some(32) {
+        LoopAccessTopology::Contiguous64
+    } else if has_strided_access {
         LoopAccessTopology::Independent16
     } else {
         LoopAccessTopology::Contiguous32

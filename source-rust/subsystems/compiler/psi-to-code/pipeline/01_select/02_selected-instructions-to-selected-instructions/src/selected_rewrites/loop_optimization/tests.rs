@@ -137,7 +137,7 @@ fn edge(block: u32) -> SelectedSuccessor {
     }
 }
 
-/// Build a canonical counted 128-bit vector add loop (`dst[i..i+4] = a[i..i+4] + b[i..i+4]`,
+/// Build a canonical counted 128- or 256-bit vector add loop (`dst[i..i+4] = a[i..i+4] + b[i..i+4]`,
 /// `scale` bytes per index, `step` index increment per iteration).
 pub(super) fn build_128b_loop_function_for_tests(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
@@ -147,10 +147,10 @@ pub(super) fn build_128b_loop_function_for_tests(
     op_kind: SelectedInstructionKind,
     op_key: register_model::RegisterConstraintKey,
 ) -> SelectedFunction {
-    build_128b_loop_function(environment, constant_bound, scale, step, op_kind, op_key)
+    build_vector_loop_function(environment, constant_bound, scale, step, op_kind, op_key)
 }
 
-fn build_128b_loop_function(
+fn build_vector_loop_function(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     constant_bound: Option<u64>,
     scale: u8,
@@ -160,9 +160,40 @@ fn build_128b_loop_function(
 ) -> SelectedFunction {
     let keys = environment.selected_keys();
     let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
-    let load128_key = keys.packed_load32_indexed.expect("packed_load32_indexed");
-    let store128_key = keys.packed_store32_indexed.expect("packed_store32_indexed");
-    let vec128_class = environment.constraint(load128_key).unwrap().operands[2].class;
+    use selected_instructions::SelectedInstructionKind as Kind;
+    let (load, store, load_key, store_key, vector_type) =
+        if op_kind.vector_metadata().is_some_and(|metadata| {
+            metadata.width_bits == selected_instructions::VectorWidthBits::Bits256
+        }) {
+            (
+                Kind::PackedLoad256Indexed {
+                    byte_offset: 0,
+                    scale,
+                },
+                Kind::PackedStore256Indexed {
+                    byte_offset: 0,
+                    scale,
+                },
+                keys.packed_load_256_indexed.unwrap(),
+                keys.packed_store_256_indexed.unwrap(),
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).unwrap()),
+            )
+        } else {
+            (
+                Kind::PackedLoad128Indexed {
+                    byte_offset: 0,
+                    scale,
+                },
+                Kind::PackedStore128Indexed {
+                    byte_offset: 0,
+                    scale,
+                },
+                keys.packed_load32_indexed.unwrap(),
+                keys.packed_store32_indexed.unwrap(),
+                u128_type(),
+            )
+        };
+    let vector_class = environment.constraint(load_key).unwrap().operands[2].class;
 
     let dst_ptr = VirtualRegisterId(0);
     let src_a_ptr = VirtualRegisterId(1);
@@ -231,8 +262,8 @@ fn build_128b_loop_function(
         },
         VirtualRegister {
             id: vec_a,
-            class: vec128_class,
-            scalar_type: u128_type(),
+            class: vector_class,
+            scalar_type: vector_type,
             origin: VirtualRegisterOrigin::InstructionScratch {
                 instruction: SelectedInstructionId(4),
                 operand: 2,
@@ -242,8 +273,8 @@ fn build_128b_loop_function(
         },
         VirtualRegister {
             id: vec_b,
-            class: vec128_class,
-            scalar_type: u128_type(),
+            class: vector_class,
+            scalar_type: vector_type,
             origin: VirtualRegisterOrigin::InstructionScratch {
                 instruction: SelectedInstructionId(5),
                 operand: 2,
@@ -253,8 +284,8 @@ fn build_128b_loop_function(
         },
         VirtualRegister {
             id: vec_sum,
-            class: vec128_class,
-            scalar_type: u128_type(),
+            class: vector_class,
+            scalar_type: vector_type,
             origin: VirtualRegisterOrigin::InstructionScratch {
                 instruction: SelectedInstructionId(6),
                 operand: 2,
@@ -327,34 +358,13 @@ fn build_128b_loop_function(
         id: SelectedBlockId(2),
         origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
         instructions: vec![
-            inst(
-                4,
-                SelectedInstructionKind::PackedLoad128Indexed {
-                    byte_offset: 0,
-                    scale,
-                },
-                load128_key,
-                &[src_a_ptr, iv_reg, vec_a],
-                environment,
-            ),
-            inst(
-                5,
-                SelectedInstructionKind::PackedLoad128Indexed {
-                    byte_offset: 0,
-                    scale,
-                },
-                load128_key,
-                &[src_b_ptr, iv_reg, vec_b],
-                environment,
-            ),
+            inst(4, load, load_key, &[src_a_ptr, iv_reg, vec_a], environment),
+            inst(5, load, load_key, &[src_b_ptr, iv_reg, vec_b], environment),
             inst(6, op_kind, op_key, &[vec_a, vec_b, vec_sum], environment),
             inst(
                 7,
-                SelectedInstructionKind::PackedStore128Indexed {
-                    byte_offset: 0,
-                    scale,
-                },
-                store128_key,
+                store,
+                store_key,
                 &[dst_ptr, iv_reg, vec_sum],
                 environment,
             ),
@@ -421,7 +431,7 @@ fn portable_128b_contiguous_loop_widens_to_ymm_with_avx2_and_preserves_invariant
     let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = environment.selected_keys();
     let contract = disjoint_contract();
-    let mut function = build_128b_loop_function(
+    let mut function = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -488,7 +498,7 @@ fn portable_128b_loop_stays_narrow_without_avx2() {
     let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = environment.selected_keys();
     let contract = disjoint_contract();
-    let mut function = build_128b_loop_function(
+    let mut function = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -523,7 +533,7 @@ fn odd_constant_bound_emits_exact_cutoff_and_keeps_tail_while_single_iteration_s
     // Odd count: 3 logical 128-bit iterations (`limit = 12`, `step = 4`, `wide_step = 8`).
     // Wide guard must compare `iv < 5` (`12 - 8 + 1 = 5`): runs wide body at `iv = 0 -> 8`,
     // then exits to 128-bit tail at `iv = 8 -> 12`.
-    let mut odd_fn = build_128b_loop_function(
+    let mut odd_fn = build_vector_loop_function(
         &environment,
         Some(12),
         4,
@@ -555,7 +565,7 @@ fn odd_constant_bound_emits_exact_cutoff_and_keeps_tail_while_single_iteration_s
         .expect("odd-count widened loop must satisfy selected invariants");
 
     // Exact 1-iteration constant bound (`limit = 4`, `step = 4`): must stay narrow.
-    let mut single_fn = build_128b_loop_function(
+    let mut single_fn = build_vector_loop_function(
         &environment,
         Some(4),
         4,
@@ -581,7 +591,7 @@ fn non_contiguous_stride_and_unsupported_op_fail_closed() {
     let contract = disjoint_contract();
 
     // Non-contiguous stride: `scale = 4, step = 8` -> 32 bytes/iteration != 16 bytes.
-    let mut strided_fn = build_128b_loop_function(
+    let mut strided_fn = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -601,7 +611,7 @@ fn non_contiguous_stride_and_unsupported_op_fail_closed() {
 
     // Unsupported (non-whitelisted) 128-bit op: `PackedDivF32x4Reg` has no whitelisted 256b entry.
     if let Some(div_key) = keys.packed_div_f32x4_reg {
-        let mut unsupported_fn = build_128b_loop_function(
+        let mut unsupported_fn = build_vector_loop_function(
             &environment,
             None,
             4,
@@ -626,7 +636,7 @@ fn non_contiguous_stride_and_unsupported_op_fail_closed() {
     }
 
     // Missing Stage-03 structural contract fails closed.
-    let mut unproved_fn = build_128b_loop_function(
+    let mut unproved_fn = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -645,7 +655,7 @@ fn non_contiguous_stride_and_unsupported_op_fail_closed() {
     assert_eq!(unproved_fn, unproved_original);
 
     // Overlapping stride (`scale = 4, step = 2` -> 8 bytes/iter < 16 bytes) fails closed.
-    let mut overlap_fn = build_128b_loop_function(
+    let mut overlap_fn = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -1085,7 +1095,7 @@ fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses(
     let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
-    let mut base_function = build_128b_loop_function(
+    let mut base_function = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -1274,7 +1284,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
 
     // 1. Unguarded runtime-bound profitable loop under Runtime AVX2 policy:
     //    emits CpuFeatureProbe(Avx2) + break-even guard + widened AVX2 body + shared baseline fallback.
-    let mut versioned_fn = build_128b_loop_function(
+    let mut versioned_fn = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -1309,7 +1319,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
 
     // 2. Short constant-bound loop below break-even (8 floats = 2 iters = 1 wide group < minimum_groups):
     //    stays unversioned with 0 probes emitted!
-    let mut short_fn = build_128b_loop_function(
+    let mut short_fn = build_vector_loop_function(
         &environment,
         Some(8),
         4,
@@ -1338,7 +1348,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
     )
     .unwrap()
     .unwrap();
-    let mut disabled_fn = build_128b_loop_function(
+    let mut disabled_fn = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -1367,7 +1377,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
     )
     .unwrap()
     .unwrap();
-    let mut guaranteed_fn = build_128b_loop_function(
+    let mut guaranteed_fn = build_vector_loop_function(
         &environment,
         None,
         4,
@@ -1403,7 +1413,7 @@ fn zmm_integer_group_requires_foundation_and_byte_word_and_keeps_tail() {
         (both, Some(36), true),
         (both, None, true),
     ] {
-        let mut function = build_128b_loop_function(
+        let mut function = build_vector_loop_function(
             &environment,
             limit,
             4,
@@ -1488,7 +1498,7 @@ fn zmm_address_keeps_scale_and_byte_offset_separate() {
                 Kind::PackedStore512 { byte_offset: 65 },
             ),
         ] {
-            let result = super::widening::zmm_form(indexed, &keys);
+            let result = super::widening::widen_lane_equivalent_256_to_512(indexed, &keys);
             if matches!(scale, 1 | 2 | 4 | 8) {
                 let (kind, _, address) = result.unwrap();
                 assert_eq!(kind, direct);
@@ -1507,4 +1517,203 @@ fn zmm_address_keeps_scale_and_byte_offset_separate() {
             }
         }
     }
+}
+
+#[test]
+fn explicit_ymm_pairs_require_zmm_features_and_lane_equivalence() {
+    use selected_instructions::{
+        SelectedInstructionKind as Kind, instructions::IntegerBinary512 as Binary,
+    };
+    use target::{TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature};
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let avx2 = X86FeatureSet::from_feature(X86TargetFeature::Avx2);
+    let foundation = avx2.with(X86TargetFeature::Avx512f);
+    let both = foundation.with(X86TargetFeature::Avx512bw);
+    for (features, limit, step, operation, expected) in [
+        (
+            both,
+            Some(40),
+            8,
+            Kind::PackedAddU8x32Reg,
+            Some(Binary::AddByte),
+        ),
+        (
+            both,
+            Some(40),
+            8,
+            Kind::PackedSaturatingSubI16x16Reg,
+            Some(Binary::SubSignedWordSaturating),
+        ),
+        (
+            both,
+            None,
+            8,
+            Kind::PackedAddI16x16Reg,
+            Some(Binary::AddWord),
+        ),
+        (avx2, Some(40), 8, Kind::PackedAddU8x32Reg, None),
+        (foundation, Some(40), 8, Kind::PackedAddU8x32Reg, None),
+        (both, Some(8), 8, Kind::PackedAddU8x32Reg, None),
+        (both, Some(40), 4, Kind::PackedAddU8x32Reg, None),
+        (both, Some(48), 12, Kind::PackedAddU8x32Reg, None),
+        (both, Some(40), 8, Kind::PackedEqualU8x32Reg, None),
+        (both, Some(40), 8, Kind::PackedShuffleBytesU8x32Reg, None),
+    ] {
+        let mut function = build_vector_loop_function(
+            &environment,
+            limit,
+            4,
+            step,
+            operation,
+            keys.packed_add_f32x8_reg.unwrap(),
+        );
+        let original_blocks = function.blocks.len();
+        let report = optimize_function_loops_with_policies(
+            &mut function,
+            Some(&disjoint_contract()),
+            &environment,
+            TargetCpuFeaturePolicies::X86_64 {
+                guaranteed: features.with_implied(),
+                disabled: X86FeatureSet::EMPTY,
+            },
+        );
+        assert_eq!(
+            report.widened_loops,
+            usize::from(expected.is_some()),
+            "{operation:?} {limit:?} {step} {:?}",
+            report.decisions
+        );
+        let kinds: Vec<_> = function
+            .blocks
+            .iter()
+            .flat_map(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .map(|instruction| instruction.kind)
+            })
+            .collect();
+        assert!(kinds.contains(&operation));
+        assert!(kinds.contains(&Kind::WrappingAddI64Immediate {
+            offset: i32::try_from(step).unwrap()
+        }));
+        if let Some(operation) = expected {
+            assert!(kinds.contains(&Kind::PackedIntegerBinary512 { operation }));
+            assert!(kinds.contains(&Kind::PackedLoad512 { byte_offset: 0 }));
+            assert!(kinds.contains(&Kind::PackedStore512 { byte_offset: 0 }));
+            assert!(kinds.contains(&Kind::WrappingAddI64Immediate { offset: 16 }));
+            if limit.is_some() {
+                // Starts 0 and 16 pass the strict cutoff. IV 32 runs once in the YMM tail.
+                assert!(kinds.contains(&Kind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(25)
+                }));
+            }
+        } else {
+            assert_eq!(function.blocks.len(), original_blocks);
+            assert!(!kinds.iter().any(|kind| {
+                kind.vector_metadata()
+                    .is_some_and(|metadata| metadata.requires_avx512)
+            }));
+        }
+        use crate::simd_lowering_verifier::{SimdLoweringRequest, SimdProof, verify_simd_lowering};
+        verify_simd_lowering(
+            &function,
+            environment.target(),
+            SimdLoweringRequest {
+                machine: function.machine,
+                required_bits: if expected.is_some() { 512 } else { 256 },
+                proof: SimdProof::X86(features),
+            },
+        )
+        .unwrap();
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::default(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn explicit_ymm_fma_preserves_the_zero_accumulator() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    use target::{TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature};
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let mut function = build_vector_loop_function(
+        &environment,
+        Some(40),
+        4,
+        8,
+        Kind::PackedAddF32x8Reg,
+        keys.packed_add_f32x8_reg.unwrap(),
+    );
+    function.blocks[2].instructions[1] = inst(
+        5,
+        Kind::PackedMaterializeZero256,
+        keys.packed_materialize_zero_256.unwrap(),
+        &[VirtualRegisterId(6)],
+        &environment,
+    );
+    function.virtual_registers[6].origin = VirtualRegisterOrigin::InstructionScratch {
+        instruction: SelectedInstructionId(5),
+        operand: 0,
+    };
+    function.blocks[2].instructions[2] = inst(
+        6,
+        Kind::PackedFmaF32x8Reg,
+        keys.packed_fma_f32x8_reg.unwrap(),
+        &[
+            VirtualRegisterId(6),
+            VirtualRegisterId(5),
+            VirtualRegisterId(5),
+            VirtualRegisterId(7),
+        ],
+        &environment,
+    );
+    function.virtual_registers[7].origin = VirtualRegisterOrigin::InstructionScratch {
+        instruction: SelectedInstructionId(6),
+        operand: 3,
+    };
+    let report = optimize_function_loops_with_policies(
+        &mut function,
+        Some(&disjoint_contract()),
+        &environment,
+        TargetCpuFeaturePolicies::X86_64 {
+            guaranteed: X86FeatureSet::from_feature(X86TargetFeature::Avx2)
+                .with(X86TargetFeature::Fma3)
+                .with(X86TargetFeature::Avx512f)
+                .with(X86TargetFeature::Avx512bw)
+                .with_implied(),
+            disabled: X86FeatureSet::EMPTY,
+        },
+    );
+    assert_eq!(report.widened_loops, 1);
+    let instructions = || {
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| block.instructions.iter())
+    };
+    let zero = instructions()
+        .find(|row| row.kind == Kind::PackedMaterializeZero512)
+        .unwrap();
+    let fma = instructions()
+        .find(|row| row.kind == Kind::PackedFmaF32x16)
+        .unwrap();
+    assert_eq!(
+        fma.operands[2].virtual_register,
+        zero.operands[0].virtual_register
+    );
+    assert_eq!(fma.operands[3].tied_to, Some(2));
+    assert_ne!(
+        fma.operands[0].virtual_register,
+        fma.operands[2].virtual_register
+    );
+    verify_selected_function_invariants_with_scratch(
+        &function,
+        &mut SelectedInvariantScratch::default(),
+    )
+    .unwrap();
 }
