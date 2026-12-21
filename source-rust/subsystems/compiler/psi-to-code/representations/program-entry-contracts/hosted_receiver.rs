@@ -375,3 +375,19 @@ pub fn recipe_index_for_runtime_position(
         .iter()
         .position(|recipe| recipe.input().runtime_position as usize == ordinal)
 }
+pub fn entry_ram_facts(
+    recipe: &psi_entry_memory::CheckedPrivateEntryRamRecipe,
+    profile: target::TargetProfile,
+) -> target_vocabulary::program_entry::EntryRamFacts {
+    target_vocabulary::program_entry::EntryRamFacts {
+        terminal: recipe.terminal(),
+        target: profile.target_name(),
+        observation_header: recipe.observation_header(),
+        input: recipe.input().clone(),
+        parameter: recipe.parameter().clone(),
+        schema: recipe.schema(),
+        alignment: recipe.alignment(),
+        correspondence: recipe.correspondence().clone(),
+        contents: recipe.contents().to_vec(),
+    }
+}

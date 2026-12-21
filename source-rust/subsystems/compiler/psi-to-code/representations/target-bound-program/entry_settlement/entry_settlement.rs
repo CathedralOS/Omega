@@ -240,7 +240,11 @@ impl ValidatedNativeProgramEntrySettlement {
                     physical.clone(),
                     recipes
                         .iter()
-                        .map(|recipe| entry_ram_facts(recipe, profile))
+                        .map(|recipe| {
+                            program_entry_contracts::hosted_receiver::entry_ram_facts(
+                                recipe, profile,
+                            )
+                        })
                         .collect(),
                 )),
             )
@@ -253,22 +257,5 @@ impl ValidatedNativeProgramEntrySettlement {
             physical_calling: self.physical_calling_plan().cloned(),
             physical_arrival,
         })
-    }
-}
-
-fn entry_ram_facts(
-    recipe: &psi_entry_memory::CheckedPrivateEntryRamRecipe,
-    profile: target::TargetProfile,
-) -> target_vocabulary::program_entry::EntryRamFacts {
-    target_vocabulary::program_entry::EntryRamFacts {
-        terminal: recipe.terminal(),
-        target: profile.target_name(),
-        observation_header: recipe.observation_header(),
-        input: recipe.input().clone(),
-        parameter: recipe.parameter().clone(),
-        schema: recipe.schema(),
-        alignment: recipe.alignment(),
-        correspondence: recipe.correspondence().clone(),
-        contents: recipe.contents().to_vec(),
     }
 }
