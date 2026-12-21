@@ -46,50 +46,50 @@ machine supplied_domain(
                 transition policy != 0 {
                     true -> policy,
                     false ->
-                match node {
-                    |exprs|::ExpressionNode::Name { .. } -> {
-                        let symbol: u32 = resolved.expr_syms[slot];
-                        let row: u64 = (symbol -| 1) as u64;
-                        match symbol != 0 && row < typed.binding_domains.length {
-                            true -> typed.binding_domains[row],
-                            false -> 0
-                        }
-                    },
-                    |exprs|::ExpressionNode::Cast { expression } ->
-                        match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
-                            true -> typed.membership_domains[slot],
-                            false -> 0
-                        },
-                    |exprs|::ExpressionNode::Call { value } -> {
-                        let selected: u32 = typed.call_targets[slot];
-                        let callee_idx: u64 = value.callee.arena_index as u64;
-                        let callee_direct: u32 = match callee_idx > 0 && callee_idx <= resolved.expr_syms.length {
-                            true -> resolved.expr_syms[callee_idx - 1],
-                            false -> 0
-                        };
-                        let callee_sym: u32 = match {
-                            selected != 0 -> selected,
-                            callee_direct != 0 -> callee_direct,
-                            _ -> resolved.expr_syms[slot]
-                        };
-                        let row: u64 = (callee_sym -| 1) as u64;
-                        match {
-                            callee_sym != 0 && row < typed.binding_domains.length -> typed.binding_domains[row],
+                        match node {
+                            |exprs|::ExpressionNode::Name { .. } -> {
+                                let symbol: u32 = resolved.expr_syms[slot];
+                                let row: u64 = (symbol -| 1) as u64;
+                                match symbol != 0 && row < typed.binding_domains.length {
+                                    true -> typed.binding_domains[row],
+                                    false -> 0
+                                }
+                            },
+                            |exprs|::ExpressionNode::Cast { expression } ->
+                                match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
+                                    true -> typed.membership_domains[slot],
+                                    false -> 0
+                                },
+                            |exprs|::ExpressionNode::Call { value } -> {
+                                let selected: u32 = typed.call_targets[slot];
+                                let callee_idx: u64 = value.callee.arena_index as u64;
+                                let callee_direct: u32 = match callee_idx > 0 && callee_idx <= resolved.expr_syms.length {
+                                    true -> resolved.expr_syms[callee_idx - 1],
+                                    false -> 0
+                                };
+                                let callee_sym: u32 = match {
+                                    selected != 0 -> selected,
+                                    callee_direct != 0 -> callee_direct,
+                                    _ -> resolved.expr_syms[slot]
+                                };
+                                let row: u64 = (callee_sym -| 1) as u64;
+                                match {
+                                    callee_sym != 0 && row < typed.binding_domains.length -> typed.binding_domains[row],
+                                    _ -> 0
+                                }
+                            },
+                            |exprs|::ExpressionNode::Binary { .. } -> {
+                                let target: u64 = typed.call_targets[slot] as u64;
+                                match {
+                                    target > 0 && target <= typed.binding_domains.length -> typed.binding_domains[target -1],
+                                    _ -> 0
+                                }
+                            },
+                            |exprs|::ExpressionNode::Indexed { expression } -> {
+                                supplied_domain_depth(expressions, resolved, expression.collection, typed, remaining - 1)
+                            },
                             _ -> 0
                         }
-                    },
-                    |exprs|::ExpressionNode::Binary { .. } -> {
-                        let target: u64 = typed.call_targets[slot] as u64;
-                        match {
-                            target > 0 && target <= typed.binding_domains.length -> typed.binding_domains[target -1],
-                            _ -> 0
-                        }
-                    },
-                    |exprs|::ExpressionNode::Indexed { expression } -> {
-                        supplied_domain_depth(expressions, resolved, expression.collection, typed, remaining - 1)
-                    },
-                    _ -> 0
-                }
                 }
             }
         }

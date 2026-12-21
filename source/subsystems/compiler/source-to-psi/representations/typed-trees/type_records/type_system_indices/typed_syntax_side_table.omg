@@ -865,8 +865,8 @@ public machine runtime_type(
             let carrier: u32 = type_data_a(pool, instance);
             let domain: u32 = type_data_b(pool, instance);
             let width: u32 = type_data_b(pool, carrier);
-            match type_kind(pool, carrier) == TY_KIND_INT && width > 0 && width <= (|integers|::MAX_INTEGER_BITS as u32)
-                    && type_data_a(pool, carrier) <= 1 && domain != 0 {
+            match type_kind(pool, carrier) == TY_KIND_INT && width > 0 && width <= (|integers|::MAX_INTEGER_BITS as u32) && type_data_a(pool, carrier) <= 1
+                    && domain != 0 {
                 true -> RuntimeType { carrier: carrier, domain: domain },
                 false -> RuntimeType { carrier: TYPE_NONE, domain: 0 }
             }
@@ -892,7 +892,6 @@ public machine runtime_types_compatible(
         false -> types_compatible(pool, expected, actual)
     }
 }
-
 
 // Membership, member lookup and ranking all inspect the same underlying
 // type. A corrupt reference cycle stays a reference when the walk stops.

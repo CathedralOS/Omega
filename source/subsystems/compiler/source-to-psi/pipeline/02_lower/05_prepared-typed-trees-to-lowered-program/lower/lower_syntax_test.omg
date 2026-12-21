@@ -2019,8 +2019,12 @@ public machine test_policy_integer_signature_uses_runtime_carrier()
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     match domain > 0 && (domain as u64) <= typed.domain_predicates.length {
-        true -> { typed.domain_predicates[(domain as u64) - 1].arithmetic_policy = 3; },
-        false -> { crash Trap; }
+        true -> {
+            typed.domain_predicates[(domain as u64) - 1].arithmetic_policy = 3;
+        },
+        false -> {
+            crash Trap;
+        }
     };
     let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I8, domain, 0);
     typed.pool.args[0] = tagged;
@@ -2164,8 +2168,12 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     let domain: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, policy, true, 0, 15, 25);
     let slot: u64 = (domain as u64) -| 1;
     match domain != 0 && slot < typed.domain_predicates.length {
-        true -> { typed.domain_predicates[slot].arithmetic_policy = 2; },
-        false -> { crash Trap; }
+        true -> {
+            typed.domain_predicates[slot].arithmetic_policy = 2;
+        },
+        false -> {
+            crash Trap;
+        }
     };
     let tagged: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, domain, 0);
     typed.expr_types[2] = tagged;

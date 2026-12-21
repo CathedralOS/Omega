@@ -43,8 +43,7 @@ public machine account(
                 @mutable result[..]
             );
             transition {
-                plan.status != 0 || (qualified && input.domain != domain) ->
-                    refuse(typed, |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, start, end, operand),
+                plan.status != 0 || (qualified && input.domain != domain) -> refuse(typed, |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, start, end, operand),
                 _ -> {
                     let produced: u32 = match result[0] {
                         false -> carrier,

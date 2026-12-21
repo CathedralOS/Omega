@@ -3753,7 +3753,9 @@ machine expand_local(
             let carrier: u32 = runtime.carrier;
             let id: u32 = |lpir|::append_local(program, symbol, carrier, false, local.is_mutable);
             match id > 0 && (id as u64) <= program.locals.length {
-                true -> { program.locals[(id as u64) - 1].numeric_policy = runtime.policy; },
+                true -> {
+                    program.locals[(id as u64) - 1].numeric_policy = runtime.policy;
+                },
                 false -> {}
             };
             match local.initial_value.arena_index == 0 {

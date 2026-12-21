@@ -5138,10 +5138,15 @@ public machine test_policy_operator_and_argument_boundaries()
     let nested: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, wrapping, 8, 0);
     let add: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
         operator: |exprs|::BinaryOperator::Add,
-        policy: |numeric|::ARITH_EXACT, ..
+        policy: |numeric|::ARITH_EXACT,
+        ..
     };
     typed.policy_operators[10] = |tside|::PolicyOperator {
-        owner: 7, right_owner: 0, spelling: |semantics|::OP_ADD, left: true, right: true
+        owner: 7,
+        right_owner: 0,
+        spelling: |semantics|::OP_ADD,
+        left: true,
+        right: true
     };
     require_ok(|policy_operators|::select(add, wrapping, wrapping, 0, @mutable typed) == wrapping);
     require_ok(|policy_operators|::select(add, wrapping, saturating, 1, @mutable typed) == 0);

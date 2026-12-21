@@ -268,8 +268,14 @@ public machine select(
                 true -> left,
                 false -> right
             };
-            let carrier: u32 = match lhs { true -> left_type.carrier, false -> right_type.carrier };
-            let owner: u32 = match lhs { true -> left_type.domain, false -> right_type.domain };
+            let carrier: u32 = match lhs {
+                true -> left_type.carrier,
+                false -> right_type.carrier
+            };
+            let owner: u32 = match lhs {
+                true -> left_type.domain,
+                false -> right_type.domain
+            };
             let other: u32 = match lhs {
                 true -> right,
                 false -> left
