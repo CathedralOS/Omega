@@ -1374,7 +1374,7 @@ machine type_imports(
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
             let saved: ActiveBinding = current_binding(resolved);
-            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, bindings.length + 1);
+            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, bindings.length +| 1);
             let phases: [Pass; 5] = [
                 Pass::Aliases,
                 Pass::Members,
