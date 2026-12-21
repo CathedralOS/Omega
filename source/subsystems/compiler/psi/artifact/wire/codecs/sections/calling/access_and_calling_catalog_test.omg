@@ -1161,6 +1161,7 @@ machine check_boundary_machines(
     require_true(|catalog|::decode_boundary_machine(@buffer[first_id_offset..total_bytes], @mutable decoded) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(rows[0].parameter_count == 2u64 && rows[0].scalar_parameter_count == 1u64 && rows[0].structural_parameter_count == 1u64);
     require_true(rows[0].result_tag == |tags|::CALL_RESULT_STRUCTURAL && rows[0].has_result_lifetimes && rows[0].owning_service == 5u64);
+    require_true(rows[0].result_structural_type == 50 && rows[1].result_structural_type == 0);
     require_true(rows[0].result_lifetime_count == 1 && rows[0].has_contract_clauses);
     require_true(rows[0].fixed_reach_start +| 12 == second_reach_offset && rows[0].fixed_reach_count == 2);
     require_true(rows[0].ceiling_count == 1 && rows[0].synchronous_count == 1 && rows[0].ceiling_start +| 12 == rows[0].synchronous_start);
@@ -1342,7 +1343,7 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_ok(|wire|::write_u32(@mutable abi_writer, @mutable abi_buffer[..], 1u32));
     require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 301u64));
     require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
-    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 301u64));
+    require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 303u64));
     require_ok(|wire|::write_u8(@mutable abi_writer, @mutable abi_buffer[..], |tags|::ACCESS_OWNED));
     require_ok(|wire|::write_bool(@mutable abi_writer, @mutable abi_buffer[..], true));
     require_ok(|wire|::write_id(@mutable abi_writer, @mutable abi_buffer[..], 302u64));
@@ -1387,6 +1388,10 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
     require_true(abi_rows[0].physical_owner_ok && abi_rows[0].physical_owner_tag == |catalog|::CALLING_OWNER_TOP_LEVEL_REQUIREMENT);
     require_true(abi_rows[0].storage_ok && abi_rows[0].storage_parameter_count == 1u64 && abi_rows[0].storage_has_result && abi_rows[0].storage_result_id == 302u64);
     require_true(abi_rows[1].signature_id == 200u64 && !abi_rows[1].physical_owner_ok && !abi_rows[1].storage_ok);
+    require_true(abi_rows[1].storage_parameters_start == 0 && abi_rows[1].storage_parameter_count == 0);
+    mutable parameters: |wire|::WireReader = |wire|::WireReader { offset: abi_rows[0].storage_parameters_start };
+    let parameter: |catalog|::AbiParameter = |catalog|::read_abi_parameter(@mutable parameters, @abi_buffer[..]);
+    require_true(parameter.status == |codec|::CODEC_OK && parameter.structural_type == 301 && parameter.callback_backing == 303);
 
     require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end], 0u64, @mutable abi_rows[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
     require_true(|catalog|::decode_calling_abi_signatures_catalog(@abi_buffer[0..abi_end - 1u64], 0u64, @mutable abi_rows[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);

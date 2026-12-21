@@ -63,6 +63,7 @@ use {source_analysis}/allocation/visits.omg as alloc_vis;
 use {source_analysis}/layout/constraints.omg;
 use {source_analysis}/layout/layout.omg;
 use {source_analysis}/layout/ordering.omg;
+use {cli_analysis_geometry}/constraint_roots.omg;
 use {cli_analysis_geometry}/geometry.omg as layout_reader;
 use {cli_analysis_geometry}/scalar_geometry.omg as geometry;
 use {source_analysis}/model.omg;
@@ -84,7 +85,6 @@ const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 127;
 const MAX_TYPES: u64 = 256u64;
 const MAX_FIELDS: u64 = 2048u64;
-const MAX_SEEDS: u64 = 2048u64;
 const MAX_BLOCKS: u64 = |control_cycles|::MAX_BLOCKS;
 const MAX_EDGES: u64 = |control_cycles|::MAX_EDGES;
 
@@ -107,7 +107,6 @@ public data AnalyzeScratch {
     field_struct_types: [u64; 2048];
     constraint_nodes: [|constraints|::ConstraintNode; 256];
     constraint_field_refs: [|constraints|::ConstraintFieldRef; 2048];
-    external_seeds: [u64; 2048];
     entry_bodies: [|sa|::EntryJumpBody; 512];
     machine_names: [|model|::TextSlice; 512];
     // Layout / constraint / padding scratch
@@ -564,177 +563,6 @@ machine extract_record_fields_scratch(
                     extract_record_fields_scratch(semantic, id_count, type_count, field.end, ordinal + 1u64, total_fields, scratch, extraction)
                 }
             }
-        }
-    }
-}
-
-// ============================================================================
-// External constraint seeds (mirrors layout/constraints.rs)
-// ============================================================================
-
-machine push_seed(
-    seeds: @mutable [u64],
-    count: u64,
-    type_id: u64
-) -> u64
-    requires count <= seeds.length
-    ensures result <= seeds.length {
-    match type_id != 0u64 && count < seeds.length {
-        true -> {
-            seeds[count] = type_id;
-            count + 1u64
-        },
-        false -> count
-    }
-}
-
-machine collect_external_seeds(
-    counts: |catalog|::ModuleSectionCounts,
-    scratch: @mutable AnalyzeScratch
-) -> u64
-    terminates? {
-    mutable n: u64 = 0u64;
-    n = seed_boundary_loop(0u64, counts.boundary_machine_count, scratch, n);
-    n = seed_abi_loop(0u64, counts.calling_abi_signature_count, scratch, n);
-    n = seed_tla_loop(0u64, counts.target_layout_application_count, scratch, n);
-    n = seed_native_layout_loop(0u64, counts.native_layout_record_count, scratch, n);
-    n = seed_access_view_loop(0u64, counts.access_view_plan_count, scratch, n);
-    n = seed_access_lifecycle_loop(0u64, counts.access_lifecycle_plan_count, scratch, n);
-    n = seed_opaque_loop(0u64, counts.opaque_representation_count, scratch, n);
-    n
-}
-
-machine seed_boundary_loop(
-    idx: u64,
-    count: u64,
-    scratch: @mutable AnalyzeScratch,
-    n: u64
-) -> u64
-    terminates? {
-    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
-        true -> n,
-        false -> {
-            let has_att: bool = scratch.tables.boundary_machines[idx].has_attachment;
-            let att: u64 = scratch.tables.boundary_machines[idx].attachment;
-            let n1: u64 = match has_att {
-                true -> push_seed(@mutable scratch.external_seeds[..], n, att),
-                false -> n
-            };
-            seed_boundary_loop(idx + 1u64, count, scratch, n1)
-        }
-    }
-}
-
-machine seed_abi_loop(
-    idx: u64,
-    count: u64,
-    scratch: @mutable AnalyzeScratch,
-    n: u64
-) -> u64
-    terminates? {
-    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
-        true -> n,
-        false -> {
-            let ok: bool = scratch.tables.calling_abi_signatures[idx].storage_ok && scratch.tables.calling_abi_signatures[idx].storage_has_result;
-            let rid: u64 = scratch.tables.calling_abi_signatures[idx].storage_result_id;
-            let n1: u64 = match ok {
-                true -> push_seed(@mutable scratch.external_seeds[..], n, rid),
-                false -> n
-            };
-            seed_abi_loop(idx + 1u64, count, scratch, n1)
-        }
-    }
-}
-
-machine seed_tla_loop(
-    idx: u64,
-    count: u64,
-    scratch: @mutable AnalyzeScratch,
-    n: u64
-) -> u64
-    terminates? {
-    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
-        true -> n,
-        false -> {
-            let rec_id: u64 = scratch.tables.target_layout_applications[idx].record_id;
-            let sch_id: u64 = scratch.tables.target_layout_applications[idx].schema_id;
-            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, rec_id);
-            let n2: u64 = push_seed(@mutable scratch.external_seeds[..], n1, sch_id);
-            seed_tla_loop(idx + 1u64, count, scratch, n2)
-        }
-    }
-}
-
-machine seed_native_layout_loop(
-    idx: u64,
-    count: u64,
-    scratch: @mutable AnalyzeScratch,
-    n: u64
-) -> u64
-    terminates? {
-    transition idx >= count || idx >= 512u64 || n > MAX_SEEDS {
-        true -> n,
-        false -> {
-            let pol: u32 = scratch.tables.native_layouts[idx].policy_identity;
-            let rec_id: u64 = scratch.tables.native_layouts[idx].record_id;
-            let n1: u64 = match pol != 0u32 {
-                true -> push_seed(@mutable scratch.external_seeds[..], n, rec_id),
-                false -> n
-            };
-            seed_native_layout_loop(idx + 1u64, count, scratch, n1)
-        }
-    }
-}
-
-machine seed_access_view_loop(
-    idx: u64,
-    count: u64,
-    scratch: @mutable AnalyzeScratch,
-    n: u64
-) -> u64
-    terminates? {
-    transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
-        true -> n,
-        false -> {
-            let car: u64 = scratch.tables.access_view_plans[idx].carrier;
-            let sch: u64 = scratch.tables.access_view_plans[idx].schema;
-            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, car);
-            let n2: u64 = push_seed(@mutable scratch.external_seeds[..], n1, sch);
-            seed_access_view_loop(idx + 1u64, count, scratch, n2)
-        }
-    }
-}
-
-machine seed_access_lifecycle_loop(
-    idx: u64,
-    count: u64,
-    scratch: @mutable AnalyzeScratch,
-    n: u64
-) -> u64
-    terminates? {
-    transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
-        true -> n,
-        false -> {
-            let sch: u64 = scratch.tables.access_lifecycle_plans[idx].schema;
-            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, sch);
-            seed_access_lifecycle_loop(idx + 1u64, count, scratch, n1)
-        }
-    }
-}
-
-machine seed_opaque_loop(
-    idx: u64,
-    count: u64,
-    scratch: @mutable AnalyzeScratch,
-    n: u64
-) -> u64
-    terminates? {
-    transition idx >= count || idx >= 256u64 || n > MAX_SEEDS {
-        true -> n,
-        false -> {
-            let car: u64 = scratch.tables.opaque_representations[idx].carrier;
-            let n1: u64 = push_seed(@mutable scratch.external_seeds[..], n, car);
-            seed_opaque_loop(idx + 1u64, count, scratch, n1)
         }
     }
 }
@@ -3755,11 +3583,6 @@ machine run_analysis_on_module(
                         scratch,
                         est.text_used
                     );
-                    let raw_seed_count: u64 = collect_external_seeds(summary.counts, scratch);
-                    let seed_count: u64 = match raw_seed_count <= MAX_SEEDS {
-                        true -> raw_seed_count,
-                        false -> MAX_SEEDS
-                    };
                     // 2. Run layout + constraints + padding findings
                     mutable finding_count: u32 = 0u32;
                     mutable pfields_used: u32 = 0u32;
@@ -3786,12 +3609,19 @@ machine run_analysis_on_module(
                     match config.padding && built.status == |layout|::LAYOUT_OK && built.record_count <= MAX_TYPES {
                         true -> {
                             let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
+                            mutable external_roots: [u64; MAX_TYPES];
+                            let root_count: u64 = |constraint_roots|::collect(
+                                @artifact_bytes[sem_start..sem_start + sem_len],
+                                @scratch.tables,
+                                @summary.counts,
+                                @mutable external_roots[..type_count]
+                            );
                             let cres: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
                                 @scratch.constraint_nodes[..type_count],
                                 type_count,
                                 @scratch.constraint_field_refs[..],
-                                @scratch.external_seeds[..seed_count],
-                                seed_count,
+                                @external_roots[..root_count],
+                                root_count,
                                 id_count,
                                 @mutable scratch.pending_scratch[..],
                                 @mutable scratch.visited_scratch[..type_count],

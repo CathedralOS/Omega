@@ -614,7 +614,7 @@
 20 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope.omg
 5 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proposition_table.omg
 4 source/subsystems/compiler/psi/artifact/wire/codecs/providers/installed_interrupts.omg
-11 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/access_and_calling_catalog.omg
+10 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/access_and_calling_catalog.omg
 8 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/callable_and_contract_catalog.omg
 13 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/proof_and_crash_catalog.omg

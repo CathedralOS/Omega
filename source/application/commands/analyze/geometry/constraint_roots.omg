@@ -1,0 +1,278 @@
+// Feed checked contract roots to layout/constraints.omg. Mirrors the
+// external roots in source-rust/subsystems/source/analysis/layout/constraints.rs.
+// Each active type owns one slot, regardless of how many
+// contracts mention it. Compact in place before starting the graph walk.
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+
+public machine collect(
+    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    counts: @|catalog|::ModuleSectionCounts,
+    roots: @mutable [u64]
+) -> u64
+    requires roots.length <= tables.structural_types.length
+    ensures result <= roots.length {
+    let types: @[|structural|::StructuralRow] = @tables.structural_types[..roots.length];
+    clear(roots, 0);
+    boundaries(semantic, tables, types, roots, 0, counts.boundary_machine_count);
+    signatures(semantic, tables, types, roots, 0, counts.calling_abi_signature_count);
+    applications(tables, types, roots, 0, counts.target_layout_application_count);
+    native_layouts(tables, types, roots, 0, counts.native_layout_record_count);
+    views(tables, types, roots, 0, counts.access_view_plan_count);
+    lifecycles(tables, types, roots, 0, counts.access_lifecycle_plan_count);
+    representations(tables, types, roots, 0, counts.opaque_representation_count);
+    compact(roots, 0, 0)
+}
+
+machine clear(
+    roots: @mutable [u64],
+    cursor: u64
+)
+    requires cursor <= roots.length
+    terminates by roots.length - cursor {
+    transition cursor == roots.length {
+        true -> {},
+        false -> {
+            roots[cursor] = 0;
+            clear(roots, cursor + 1)
+        }
+    }
+}
+
+machine mark(
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    type_id: u64
+) {
+    let slot: u64 = |structural|::structural_type_position(types, type_id);
+    match slot < roots.length {
+        true -> {
+            roots[slot] = type_id;
+        },
+        false -> {}
+    }
+}
+
+machine compact(
+    roots: @mutable [u64],
+    cursor: u64,
+    used: u64
+) -> u64
+    requires used <= cursor, cursor <= roots.length
+    ensures result <= roots.length
+    terminates by roots.length - cursor {
+    transition {
+        cursor == roots.length || used == roots.length -> used,
+        roots[cursor] == 0 -> compact(roots, cursor + 1, used),
+        _ -> {
+            roots[used] = roots[cursor];
+            compact(roots, cursor + 1, used + 1)
+        }
+    }
+}
+
+machine boundaries(
+    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count || index >= tables.boundary_machines.length {
+        true -> {},
+        false -> {
+            let boundary: @|calling|::BoundaryMachineRow = @tables.boundary_machines[index];
+            match boundary.has_attachment {
+                true -> mark(types, roots, boundary.attachment),
+                false -> {}
+            };
+            mark(types, roots, boundary.result_structural_type);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: boundary.structural_parameters_start };
+            let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1);
+            match parameter_count.status == |codec|::CODEC_OK && parameter_count.value == boundary.structural_parameter_count {
+                true -> boundary_parameters(semantic, @mutable reader, types, roots, 0, parameter_count.value),
+                false -> {}
+            };
+            boundaries(semantic, tables, types, roots, index + 1, count)
+        }
+    }
+}
+
+machine signatures(
+    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count || index >= tables.calling_abi_signatures.length {
+        true -> {},
+        false -> {
+            let signature: @|calling|::CallingAbiSignatureRow = @tables.calling_abi_signatures[index];
+            match signature.storage_ok {
+                true -> {
+                    mark(types, roots, signature.storage_result_id);
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: signature.storage_parameters_start };
+                    abi_parameters(semantic, @mutable reader, types, roots, signature.storage_parameter_count)
+                },
+                false -> {}
+            };
+            signatures(semantic, tables, types, roots, index + 1, count)
+        }
+    }
+}
+
+machine applications(
+    tables: @|catalog|::ModuleCatalogTables,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count || index >= tables.target_layout_applications.length {
+        true -> {},
+        false -> {
+            mark(types, roots, tables.target_layout_applications[index].record_id);
+            mark(types, roots, tables.target_layout_applications[index].schema_id);
+            applications(tables, types, roots, index + 1, count)
+        }
+    }
+}
+
+machine native_layouts(
+    tables: @|catalog|::ModuleCatalogTables,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count || index >= tables.native_layouts.length {
+        true -> {},
+        false -> {
+            match tables.native_layouts[index].policy_identity != 0 {
+                true -> mark(types, roots, tables.native_layouts[index].record_id),
+                false -> {}
+            };
+            native_layouts(tables, types, roots, index + 1, count)
+        }
+    }
+}
+
+machine views(
+    tables: @|catalog|::ModuleCatalogTables,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count || index >= tables.access_view_plans.length {
+        true -> {},
+        false -> {
+            mark(types, roots, tables.access_view_plans[index].carrier);
+            mark(types, roots, tables.access_view_plans[index].schema);
+            views(tables, types, roots, index + 1, count)
+        }
+    }
+}
+
+machine lifecycles(
+    tables: @|catalog|::ModuleCatalogTables,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count || index >= tables.access_lifecycle_plans.length {
+        true -> {},
+        false -> {
+            mark(types, roots, tables.access_lifecycle_plans[index].schema);
+            lifecycles(tables, types, roots, index + 1, count)
+        }
+    }
+}
+
+machine representations(
+    tables: @|catalog|::ModuleCatalogTables,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count || index >= tables.opaque_representations.length {
+        true -> {},
+        false -> {
+            mark(types, roots, tables.opaque_representations[index].carrier);
+            representations(tables, types, roots, index + 1, count)
+        }
+    }
+}
+
+machine boundary_parameters(
+    semantic: @[u8],
+    reader: @mutable |wire|::WireReader,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
+        true -> {},
+        false -> {
+            let parameter: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(reader, semantic, index, true);
+            transition parameter.status == |codec|::CODEC_OK {
+                true -> {
+                    mark(types, roots, parameter.storage);
+                    boundary_parameters(semantic, reader, types, roots, index + 1, count)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine abi_parameters(
+    semantic: @[u8],
+    reader: @mutable |wire|::WireReader,
+    types: @[|structural|::StructuralRow],
+    roots: @mutable [u64],
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> {},
+        false -> {
+            let parameter: |calling|::AbiParameter = |calling|::read_abi_parameter(reader, semantic);
+            transition parameter.status == |codec|::CODEC_OK {
+                true -> {
+                    mark(types, roots, parameter.structural_type);
+                    mark(types, roots, parameter.callback_backing);
+                    abi_parameters(semantic, reader, types, roots, remaining - 1)
+                },
+                false -> {}
+            }
+        }
+    }
+}
