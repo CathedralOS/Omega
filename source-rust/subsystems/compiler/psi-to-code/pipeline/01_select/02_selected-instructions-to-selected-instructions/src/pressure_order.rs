@@ -13,7 +13,7 @@
 // `mode.reassociate` is enabled, any remaining budget is offered to
 // `feedback::plan` for loop-carried XOR input exchanges.
 //
-// The x86 scheduler also handles bounded scalar windows in loop bodies.
+// The DAG scheduler also handles scalar and packed integer windows in loop bodies.
 // The separate call rewrite only handles closed, single-block, direct-call
 // scalar reductions (no memory accesses, outgoing stack arguments, boundary
 // settlements, or foreign calls) and never converts checked, saturating, or
@@ -31,6 +31,8 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 #[path = "pressure_order/certificate.rs"]
 mod certificate;
+#[path = "pressure_order/dag.rs"]
+mod dag;
 #[path = "pressure_order/discovery.rs"]
 mod discovery;
 #[path = "pressure_order/feedback.rs"]
@@ -44,8 +46,7 @@ pub(crate) mod latency;
 #[cfg(test)]
 #[path = "pressure_order/predicates.rs"]
 mod predicates;
-#[path = "pressure_order/scalar.rs"]
-mod scalar;
+pub(crate) use dag::Capacity;
 #[cfg(test)]
 #[path = "pressure_order/tests.rs"]
 pub(crate) mod tests;
@@ -98,7 +99,7 @@ pub(crate) fn apply_with_capacity(
     functions: &mut [SelectedFunction],
     mode: Mode,
     budget: OptimizationWorkBudget,
-    capacity: impl Fn(&SelectedFunction) -> Option<u16>,
+    capacity: impl Fn(&SelectedFunction) -> Option<Capacity>,
 ) -> usize {
     if mode.reassociate && worker_budget::event_report_enabled() {
         discovery::report(functions);
@@ -203,8 +204,8 @@ pub(crate) fn apply_with_capacity(
             }
             visits -= 1;
             let registers = function.virtual_registers.len();
-            if !(2..=128).contains(&registers)
-                || function.blocks.len() > 32
+            if !(2..=dag::MAX_REGISTERS).contains(&registers)
+                || function.blocks.len() > 128
                 || !function.boundary_settlements.is_empty()
                 || !function.normalized_foreign_calls.is_empty()
             {
@@ -217,13 +218,12 @@ pub(crate) fn apply_with_capacity(
                     .iter()
                     .map(|block| block.instructions.len())
                     .sum::<usize>();
-            if extent > 1024 || extent as u64 > visits {
+            if extent > 4096 || extent as u64 > visits {
                 continue;
             }
             visits -= extent as u64;
             if let Some(limit) = capacity(function)
-                && registers > usize::from(limit)
-                && scalar::schedule(function, limit, &mut visits, &mut checks, &mut candidates)
+                && dag::schedule(function, &limit, &mut visits, &mut checks, &mut candidates)
             {
                 remaining -= 1;
                 accepted += 1;
