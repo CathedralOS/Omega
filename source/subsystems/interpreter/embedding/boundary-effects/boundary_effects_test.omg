@@ -2139,16 +2139,13 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
     let p_com1: |pss|::PortInputLookup = |pss|::processor_state_read_port_input(@state, com1_port);
     require_true(p_com1.found && p_com1.value == 65u8);
 
-    // 3. `with_processor_state` supply check and default handler abandonment/buffer rules.
+    // 3. `with_processor_state` supply check and default handler abandonment rule.
     require_true(|pss|::validate_with_processor_state_supply(true, true) == |pss|::STATE_OK);
     require_true(|pss|::validate_with_processor_state_supply(false, true) == |pss|::STATE_ERR_TARGET_MISMATCH);
     require_true(|pss|::validate_with_processor_state_supply(true, false) == |pss|::STATE_ERR_TARGET_MISMATCH);
 
     require_true(|pss|::classify_default_abandoned_effect(true, true) == |pss|::ABANDONED_SETTLED);
     require_true(|pss|::classify_default_abandoned_effect(true, false) == |pss|::ABANDONED_OUTSTANDING);
-    require_true(|pss|::classify_default_handler_buffers(0u64, 0u64) == |pss|::HANDLER_BUFFER_DISPATCH_RESULT);
-    require_true(|pss|::classify_default_handler_buffers(1u64, 0u64) == |pss|::HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED);
-    require_true(|pss|::classify_default_handler_buffers(0u64, 2u64) == |pss|::HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED);
 }
 
 public machine test_wired_all_boundary_effects_entrypoints()

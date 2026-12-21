@@ -9,9 +9,9 @@ use std::sync::Arc;
 use target::{ForeignLocatorCandidate, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature, TerminalProgram,
+    TerminalScalarValue,
 };
 use terminal_psi::identities::SystemBoundary;
 use terminal_psi::{
@@ -138,16 +138,12 @@ impl LinuxProcessIdentityImport {
 import_signature_via_clone!(LinuxProcessIdentityImport);
 
 impl TerminalEffectHandler for LinuxProcessIdentityImport {
-    handle_effect_requires_dispatch!(
-        "Linux process identity syscall requires authenticated scalar dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid = super::refusal(
             "Linux process ID arguments do not match the expected syscall signature",
         );
@@ -293,16 +289,12 @@ impl HostedProcessIdentityImport {
 import_signature_via_clone!(HostedProcessIdentityImport);
 
 impl TerminalEffectHandler for HostedProcessIdentityImport {
-    handle_effect_requires_dispatch!(
-        "hosted process identity import requires authenticated scalar dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid = super::refusal(
             "hosted process ID arguments do not match the expected import signature",
         );
@@ -593,16 +585,12 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
         }
     }
 
-    handle_effect_requires_dispatch!(
-        "Windows command-line import requires authenticated buffer dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid =
             super::refusal("Windows command-line arguments do not match the expected signature");
         let call = super::call_operands(effect, invalid)?;
@@ -953,16 +941,12 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
         }
     }
 
-    handle_effect_requires_dispatch!(
-        "Linux command-line import requires authenticated buffer dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid =
             super::refusal("Linux command-line arguments do not match the expected signature");
         let call = super::call_operands(effect, invalid)?;
@@ -1302,16 +1286,12 @@ impl TerminalEffectHandler for MacosCommandLineImport {
         }
     }
 
-    handle_effect_requires_dispatch!(
-        "macOS command-line import requires authenticated buffer dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid =
             super::refusal("macOS command-line arguments do not match the expected signature");
         let call = super::call_operands(effect, invalid)?;
@@ -2104,12 +2084,18 @@ mod tests {
             };
         assert!(
             hosted_pid
-                .handle_effect_with_buffers(&make_pid_effect(Vec::new()), &mut [], &mut [])
+                .handle_effect(
+                    &make_pid_effect(Vec::new()),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_ok()
         );
         assert!(
             hosted_pid
-                .handle_effect_with_buffers(&make_pid_effect(vec![None]), &mut [], &mut [])
+                .handle_effect(
+                    &make_pid_effect(vec![None]),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
     }

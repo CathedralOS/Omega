@@ -433,17 +433,13 @@ public machine validate_component_provider_slot(
 }
 
 // Stateful `TerminalProcessorStateEnvironment`, supply attachment, and
-// `TerminalEffectHandler` default abandonment/buffer-dispatch rules
+// `TerminalEffectHandler` default abandonment rule
 // (mirrors `embedding/boundary_effects/boundary_effects.rs:94-200`, `393-408`, `590-822`).
 
 public const PROCESSOR_REG_CAPACITY: u64 = 16u64;
 
 public const ABANDONED_SETTLED: u8 = 0u8;
 public const ABANDONED_OUTSTANDING: u8 = 1u8;
-
-public const HANDLER_BUFFER_DISPATCH_RESULT: u8 = 0u8;
-public const HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED: u8 = 1u8;
-public const HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED: u8 = 2u8;
 
 public data CpuFeatureQueryResult [copy] {
     known: bool8;
@@ -854,22 +850,6 @@ public machine classify_default_abandoned_effect(
     match effect_ready && host_computation_done {
         true -> ABANDONED_SETTLED,
         false -> ABANDONED_OUTSTANDING
-    }
-}
-
-// Mirrors `TerminalEffectHandler::handle_effect_with_{buffers,byte_buffers}` defaults (`boundary_effects.rs:174-199`).
-public machine classify_default_handler_buffers(
-    storage_buffer_count: u64,
-    byte_buffer_count: u64
-) -> u8
-    reaches none {
-    match storage_buffer_count > 0u64 {
-        true -> HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED,
-        false ->
-            match byte_buffer_count > 0u64 {
-                true -> HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED,
-                false -> HANDLER_BUFFER_DISPATCH_RESULT
-            }
     }
 }
 

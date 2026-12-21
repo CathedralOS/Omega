@@ -10,9 +10,9 @@ use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerVa
 use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature, TerminalProgram,
+    TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind,
@@ -206,14 +206,12 @@ impl TerminalEffectHandler for IntegerParsingImport {
         }
     }
 
-    handle_effect_requires_dispatch!("strtol needs captured storage and typed completion");
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, buffers) = memory.into_buffers()?;
         let invalid =
             super::super::refusal("strtol call does not match the expected ABI signature");
         let call = super::super::call_operands(effect, invalid)?;

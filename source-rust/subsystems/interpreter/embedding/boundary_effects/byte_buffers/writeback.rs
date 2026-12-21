@@ -306,6 +306,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_empty_byte_view_is_still_a_loan() {
+        let mut view = TerminalBoundaryByteBuffer {
+            argument_index: 0,
+            capacity: 0,
+            scope: BoundaryByteWriteScope::View,
+            bytes: ByteSequenceStorage::copy(b"", None).unwrap(),
+        };
+        let memory = crate::TerminalEffectMemory::Buffers {
+            bytes: std::slice::from_mut(&mut view),
+            storage: &mut [],
+        };
+        assert!(memory.require_empty().is_err());
+    }
+
+    #[test]
     fn writeback_range_rejects_overflow_and_backing_overrun() {
         assert_eq!(checked_writeback_range(2, 4, 6), Ok(2..6));
         assert_eq!(checked_writeback_range(6, 0, 6), Ok(6..6));

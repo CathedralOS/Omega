@@ -33,9 +33,9 @@ use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 use std::sync::{Arc, Mutex};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue, TerminalStorageContents,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature, TerminalProgram,
+    TerminalScalarValue, TerminalStorageContents,
 };
 use terminal_psi::BoundaryMachineDeclaration;
 
@@ -543,14 +543,12 @@ impl TerminalEffectHandler for AllocationImport {
         }
     }
 
-    handle_effect_requires_dispatch!("allocation operation requires exact typed dispatch");
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage) = memory.into_buffers()?;
         let invalid =
             super::super::refusal("allocation arguments do not match the expected signature");
         let call = super::super::call_operands(effect, invalid)?;

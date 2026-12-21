@@ -176,7 +176,12 @@ impl BufferedOutput {
 import_signature_via_clone!(BufferedOutput, contained: |adapter| adapter.output.limits.is_some());
 
 impl TerminalEffectHandler for BufferedOutput {
-    fn handle_effect(&mut self, effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+    fn handle_effect(
+        &mut self,
+        effect: &TerminalEffect,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
+    ) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
+        memory.require_empty()?;
         let call = super::super::call_operands(effect, || {
             TerminalEffectRejection::new("buffered output received a non-boundary operation")
         })?;
@@ -222,7 +227,8 @@ impl TerminalEffectHandler for BufferedOutput {
                 })?;
                 self.output.append(1, &[&[value as u8]])
             }
-        }
+        }?;
+        Ok(terminal_interpreter::TerminalEffectResult::Unit)
     }
 }
 
@@ -285,21 +291,30 @@ mod tests {
         };
         for value in [0x141, 0x100, -1, -0x100, i32::MIN, i32::MAX] {
             adapter
-                .handle_effect(&effect(signed, IntegerValue::Signed(i128::from(value))))
+                .handle_effect(
+                    &effect(signed, IntegerValue::Signed(i128::from(value))),
+                    terminal_interpreter::TerminalEffectMemory::empty(),
+                )
                 .unwrap();
         }
         assert_eq!(output.snapshot().unwrap().0, [0x41, 0, 0xFF, 0, 0, 0xFF]);
         for value in [i128::from(i32::MIN) - 1, i128::from(i32::MAX) + 1] {
             assert!(
                 adapter
-                    .handle_effect(&effect(signed, IntegerValue::Signed(value)))
+                    .handle_effect(
+                        &effect(signed, IntegerValue::Signed(value)),
+                        terminal_interpreter::TerminalEffectMemory::empty()
+                    )
                     .is_err()
             );
         }
         let unsigned = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         assert!(
             adapter
-                .handle_effect(&effect(unsigned, IntegerValue::Unsigned(0x41)))
+                .handle_effect(
+                    &effect(unsigned, IntegerValue::Unsigned(0x41)),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
         assert_eq!(output.snapshot().unwrap().0, [0x41, 0, 0xFF, 0, 0, 0xFF]);
@@ -307,12 +322,26 @@ mod tests {
         if let TerminalEffect::BoundaryCall { site, .. } = &mut wrong_boundary {
             site.boundary = BoundaryMachineId::new(2).unwrap();
         }
-        assert!(adapter.handle_effect(&wrong_boundary).is_err());
+        assert!(
+            adapter
+                .handle_effect(
+                    &wrong_boundary,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
+                .is_err()
+        );
         let mut wrong_result = effect(signed, IntegerValue::Signed(0x42));
         if let TerminalEffect::BoundaryCall { result, .. } = &mut wrong_result {
             *result = BoundaryMachineResult::Scalar(ScalarType::Integer(signed).into());
         }
-        assert!(adapter.handle_effect(&wrong_result).is_err());
+        assert!(
+            adapter
+                .handle_effect(
+                    &wrong_result,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
+                .is_err()
+        );
         assert_eq!(output.snapshot().unwrap().0, [0x41, 0, 0xFF, 0, 0, 0xFF]);
     }
 

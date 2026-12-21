@@ -13,11 +13,10 @@ use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalAggregateValue, TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer,
-    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
-    TerminalImportAdapter, TerminalImportSignature, TerminalProgram, TerminalReferencePayload,
-    TerminalReferenceResult, TerminalReferenceScalarBacking, TerminalScalarBacking,
-    TerminalScalarValue,
+    TerminalAggregateValue, TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler,
+    TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature,
+    TerminalProgram, TerminalReferencePayload, TerminalReferenceResult,
+    TerminalReferenceScalarBacking, TerminalScalarBacking, TerminalScalarValue,
 };
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult, StructuralAccess};
 
@@ -648,16 +647,12 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
         }
     }
 
-    handle_effect_requires_dispatch!(
-        "confined POSIX filesystem entry requires authenticated buffer dispatch"
-    );
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        bytes: &mut [TerminalBoundaryByteBuffer],
-        buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (bytes, buffers) = memory.into_buffers()?;
         let invalid = || rejection("confined POSIX invocation differs from its admitted signature");
         self.authority.map_err(rejection)?;
         let call = super::super::call_operands(effect, invalid)?;

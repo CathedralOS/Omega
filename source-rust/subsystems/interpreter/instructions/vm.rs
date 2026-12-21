@@ -2802,7 +2802,11 @@ mod tests {
 
     struct RejectingHandler;
     impl TerminalEffectHandler for RejectingHandler {
-        fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+        fn handle_effect(
+            &mut self,
+            _: &TerminalEffect,
+            _: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, TerminalEffectRejection> {
             unreachable!("pure test program emits no effects")
         }
     }

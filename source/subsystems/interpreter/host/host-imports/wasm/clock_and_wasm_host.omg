@@ -1033,7 +1033,7 @@ public machine compute_poll_timer_duration(
     }
 }
 
-// Mirrors `ClockImport::handle_effect_with_buffers` buffer count validation.
+// Mirrors `ClockImport::handle_effect` buffer count validation.
 public machine validate_clock_effect_buffers(
     impl_kind: u8,
     byte_buffer_count: u64,

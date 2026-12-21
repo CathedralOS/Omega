@@ -5,7 +5,7 @@
 // storage layouts, and emitted native foreign adapter product while the
 // interpreter enforces requires, claims, guarantees, and crash routes. Before
 // each call, `prepare_original_storage` establishes shared-memory original homes
-// and links pointer slots inside the worker; `handle_effect_with_buffers`
+// and links pointer slots inside the worker; `handle_effect`
 // marshals scalar values, borrowed loans, and byte views, invokes the worker
 // adapter, maps real CPU traps to `CrashCause::Trap`, and completes mutable
 // write-backs, reference outputs, or shared provider-reference leases.
@@ -48,10 +48,10 @@ use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{BoundaryMachineId, CanonicalStructuralPathSegment as Path, ScalarType};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalOriginalScalarBackings, TerminalOriginalStorageLoan,
-    TerminalOriginalStorageRequest, TerminalProgram,
+    TerminalBoundaryStorageBuffer, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    TerminalEffectResult, TerminalImportAdapter, TerminalImportSignature,
+    TerminalOriginalScalarBackings, TerminalOriginalStorageLoan, TerminalOriginalStorageRequest,
+    TerminalProgram,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
@@ -704,15 +704,10 @@ impl TerminalEffectHandler for NativeImport<'_> {
         Ok(backings)
     }
 
-    handle_effect_requires_dispatch!(rejection(
-        "native import requires complete result and storage dispatch"
-    ));
-
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        bytes: &mut [TerminalBoundaryByteBuffer],
-        buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let call = super::call_operands(effect, || {
             rejection("native adapter received a non-call effect")
@@ -726,8 +721,9 @@ impl TerminalEffectHandler for NativeImport<'_> {
                 .modeled_descriptor
                 .as_mut()
                 .ok_or_else(|| rejection("filesystem stream lost its modeled binding"))?
-                .handle_effect_with_buffers(effect, bytes, buffers);
+                .handle_effect(effect, memory);
         }
+        let (bytes, buffers) = memory.into_buffers()?;
         if *call.boundary != self.boundary
             || *call.result != self.signature.result
             || call.arguments.len() != self.signature.scalar_parameters.len()

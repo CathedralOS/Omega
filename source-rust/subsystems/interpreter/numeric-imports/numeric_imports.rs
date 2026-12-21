@@ -6,7 +6,7 @@
 // against a `NearestIeeeFloatArithmeticRealization`—checking either the scalar
 // signature or, for `Classify`, the 5-case `FloatClass` sum layout—and
 // `bind_numeric_import_slot` installs it onto a `TerminalInstance`. At
-// dispatch time, `handle_effect_result` re-checks operand types and integer
+// dispatch time, `handle_effect` re-checks operand types and integer
 // ranges, then evaluates through `numerics::float_semantics::FloatSemantics`
 // under the call's `FloatEvaluation` policy (`CompileTime` vs. `Runtime`),
 // returning scalar results, a `TerminalAggregateValue` for `Classify`, or
@@ -157,14 +157,12 @@ impl TerminalImportAdapter for NumericImport {
 }
 
 impl TerminalEffectHandler for NumericImport {
-    fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(rejected("numeric import requires result-aware dispatch"))
-    }
-
-    fn handle_effect_result(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        memory.require_empty()?;
         let TerminalEffect::BoundaryCall {
             float_evaluation,
             site,

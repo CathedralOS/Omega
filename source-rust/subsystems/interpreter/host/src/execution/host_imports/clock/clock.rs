@@ -30,9 +30,8 @@ use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{ClosedIntegerType, IntegerValue, ScalarType};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+    TerminalImportAdapter, TerminalImportSignature, TerminalProgram, TerminalScalarValue,
 };
 use terminal_psi::BoundaryMachineDeclaration;
 
@@ -369,12 +368,12 @@ impl TerminalEffectHandler for ClockImport {
         }
     }
 
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         if !byte_buffers.is_empty() {
             return Err(TerminalEffectRejection::new(
                 "clock imports do not accept byte-view arguments",
@@ -407,16 +406,16 @@ impl TerminalEffectHandler for ClockImport {
                 &self.clock,
                 *word,
             ),
-            _ if storage_buffers.is_empty() => self.handle_effect_result(effect),
+            _ if storage_buffers.is_empty() => self.read_scalar(effect),
             ClockOperation::Read | ClockOperation::Poll | ClockOperation::WindowsSleep => Err(
                 TerminalEffectRejection::new("scalar clock imports do not accept borrowed storage"),
             ),
         }
     }
+}
 
-    handle_effect_requires_dispatch!("clock imports require result-aware dispatch");
-
-    fn handle_effect_result(
+impl ClockImport {
+    fn read_scalar(
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
@@ -800,17 +799,26 @@ mod tests {
             };
         assert!(
             adapter
-                .handle_effect_result(&make_effect(boundary, 0))
+                .handle_effect(
+                    &make_effect(boundary, 0),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_ok()
         );
         assert!(
             adapter
-                .handle_effect_result(&make_effect(boundary, 16))
+                .handle_effect(
+                    &make_effect(boundary, 16),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
         assert!(
             adapter
-                .handle_effect_result(&make_effect(other_boundary, 0))
+                .handle_effect(
+                    &make_effect(other_boundary, 0),
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
     }

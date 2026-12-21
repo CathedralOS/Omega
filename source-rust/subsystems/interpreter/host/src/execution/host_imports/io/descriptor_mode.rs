@@ -5,9 +5,8 @@ use calling_conventions::{CallSignature, ValueShape};
 use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalScalarValue,
+    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+    TerminalImportAdapter, TerminalImportSignature, TerminalScalarValue,
 };
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryParameterKind};
 
@@ -94,13 +93,12 @@ impl TerminalImportAdapter for DescriptorModeImport {
 }
 
 impl TerminalEffectHandler for DescriptorModeImport {
-    handle_effect_requires_dispatch!("descriptor mode requires authenticated scalar dispatch");
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         let invalid =
             super::super::refusal("descriptor-mode operands differ from the installed contract");
         let call = super::super::call_operands(effect, invalid)?;
@@ -243,7 +241,10 @@ mod tests {
         let wrong_boundary_effect = make_effect(other_boundary, 1);
         assert!(
             adapter
-                .handle_effect_with_buffers(&wrong_boundary_effect, &mut [], &mut [])
+                .handle_effect(
+                    &wrong_boundary_effect,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
         assert_eq!(adapter.modes, [O_TEXT; 3]);
@@ -251,7 +252,10 @@ mod tests {
         let overflowing_descriptor_effect = make_effect(boundary, i128::from(i32::MAX) + 1);
         assert!(
             adapter
-                .handle_effect_with_buffers(&overflowing_descriptor_effect, &mut [], &mut [])
+                .handle_effect(
+                    &overflowing_descriptor_effect,
+                    terminal_interpreter::TerminalEffectMemory::empty()
+                )
                 .is_err()
         );
         assert_eq!(adapter.modes, [O_TEXT; 3]);

@@ -11,10 +11,11 @@ use semantic_vocabulary::{
 use semantic_vocabulary::{IeeeFloatValue, IntegerValue};
 use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
+#[cfg(target_os = "macos")]
+use terminal_interpreter::TerminalBoundaryStorageBuffer;
 use terminal_interpreter::{
-    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+    TerminalImportAdapter, TerminalImportSignature, TerminalProgram, TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, ByteSequenceCarrier,
@@ -532,8 +533,6 @@ fn result_u64(value: u64) -> Result<TerminalEffectResult, TerminalEffectRejectio
 }
 
 impl TerminalEffectHandler for MacosGuiImport {
-    handle_effect_requires_dispatch!("macOS GUI import requires effect dispatch");
-
     fn storage_requirements(
         &self,
         boundary: semantic_vocabulary::BoundaryMachineId,
@@ -549,12 +548,12 @@ impl TerminalEffectHandler for MacosGuiImport {
         }
     }
 
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (effect, byte_buffers, storage_buffers);

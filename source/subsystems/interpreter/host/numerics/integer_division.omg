@@ -275,7 +275,7 @@ public machine evaluate_host_integer_division(
     }
 }
 
-// Mirrors `IntegerDivisionImport::handle_effect_result` (`integer_division.rs:56-113`).
+// Mirrors `IntegerDivisionImport::handle_effect`.
 public machine handle_integer_division_effect(
     adapter: IntegerDivisionImport,
     effect_input: IntegerDivisionEffectInput

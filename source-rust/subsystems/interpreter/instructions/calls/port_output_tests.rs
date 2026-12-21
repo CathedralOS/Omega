@@ -15,7 +15,9 @@ fn literal_and_runtime_operands_reach_the_supplied_port_handler() {
         fn handle_effect(
             &mut self,
             effect: &TerminalEffect,
-        ) -> Result<(), TerminalEffectRejection> {
+            memory: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, TerminalEffectRejection> {
+            memory.require_empty()?;
             let TerminalEffect::PortWrite {
                 service,
                 port,
@@ -31,7 +33,7 @@ fn literal_and_runtime_operands_reach_the_supplied_port_handler() {
                 return Err(TerminalEffectRejection::new("port outside modeled PIC"));
             }
             self.0.push((service, port, value));
-            Ok(())
+            Ok(crate::TerminalEffectResult::Unit)
         }
     }
 
@@ -136,4 +138,44 @@ fn literal_and_runtime_operands_reach_the_supplied_port_handler() {
     ));
     assert_eq!(ports.0.len(), 3);
     assert_eq!(execution.effects().len(), 2);
+}
+
+#[test]
+fn port_write_refuses_a_value_without_recording_completion() {
+    struct ReturnsValue;
+    impl TerminalEffectHandler for ReturnsValue {
+        fn handle_effect(
+            &mut self,
+            _: &TerminalEffect,
+            memory: crate::TerminalEffectMemory<'_>,
+        ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+            memory.require_empty()?;
+            Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                scalar_type: IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                value: IntegerValue::Unsigned(42),
+            }))
+        }
+    }
+    let mut execution = TerminalExecution::start_with_program(
+        frames::tests::empty_program(),
+        &[],
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let write = Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Unit,
+        OperationKind::PortWrite {
+            service: ServiceId::new(1).unwrap(),
+            port: 0x20,
+            value: 0x20,
+        },
+    );
+    assert!(matches!(
+        execution.execute_port_write(&write, &mut ReturnsValue),
+        Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+    ));
+    assert_eq!(execution.effects().len(), 0);
 }

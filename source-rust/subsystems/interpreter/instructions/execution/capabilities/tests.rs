@@ -191,7 +191,8 @@ fn rflags_write_requires_a_present_unsigned_64_bit_image() {
         fn handle_effect(
             &mut self,
             _: &crate::TerminalEffect,
-        ) -> Result<(), crate::TerminalEffectRejection> {
+            _: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, crate::TerminalEffectRejection> {
             panic!("register writes do not call a host effect")
         }
     }
@@ -266,8 +267,10 @@ fn processor_state_serves_system_control_registers_msrs_ports_and_interrupt_cont
         fn handle_effect(
             &mut self,
             _: &crate::TerminalEffect,
-        ) -> Result<(), crate::TerminalEffectRejection> {
-            Ok(())
+            memory: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, crate::TerminalEffectRejection> {
+            memory.require_empty()?;
+            Ok(crate::TerminalEffectResult::Unit)
         }
     }
 
@@ -576,8 +579,10 @@ fn processor_state_serves_descriptor_tables_segments_and_task_register() {
         fn handle_effect(
             &mut self,
             _: &crate::TerminalEffect,
-        ) -> Result<(), crate::TerminalEffectRejection> {
-            Ok(())
+            memory: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, crate::TerminalEffectRejection> {
+            memory.require_empty()?;
+            Ok(crate::TerminalEffectResult::Unit)
         }
     }
 
@@ -926,7 +931,11 @@ fn discarding_a_consumer_mid_call_settles_its_component_providers_host_operation
         log: Rc<Log>,
     }
     impl crate::TerminalEffectHandler for Parked {
-        fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+        fn handle_effect(
+            &mut self,
+            _: &TerminalEffect,
+            _: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, TerminalEffectRejection> {
             panic!("a discarded guest's host operation is never handled")
         }
         fn poll_host_computation(

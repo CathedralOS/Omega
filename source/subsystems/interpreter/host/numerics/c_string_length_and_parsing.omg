@@ -1168,7 +1168,7 @@ machine find_nul_byte_loop(
     }
 }
 
-// Mirrors `CStringLengthImport::handle_effect_with_buffers`.
+// Mirrors `CStringLengthImport::handle_effect`.
 public machine handle_c_string_length_effect(
     import_state: @mutable CStringLengthImport,
     effect: CStringLengthEffectInput,
@@ -1340,7 +1340,7 @@ public machine integer_parsing_storage_requirements(
     }
 }
 
-// Mirrors `IntegerParsingImport::handle_effect_with_buffers`.
+// Mirrors `IntegerParsingImport::handle_effect`.
 public machine handle_integer_parsing_effect(
     import_state: IntegerParsingImport,
     effect: IntegerParsingEffectInput,

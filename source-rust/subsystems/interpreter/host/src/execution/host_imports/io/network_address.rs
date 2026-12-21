@@ -295,12 +295,12 @@ impl TerminalImportAdapter for NetworkAddressImport {
 }
 
 impl TerminalEffectHandler for NetworkAddressImport {
-    handle_effect_requires_dispatch!("inet operation requires an authenticated typed result");
-
-    fn handle_effect_result(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        memory.require_empty()?;
         let invalid = super::super::refusal("inet arguments do not match the expected signature");
         let call = super::super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary || *call.result != self.signature.result {

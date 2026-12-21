@@ -62,12 +62,12 @@ impl AffineTransformImport {
 import_signature_via_clone!(AffineTransformImport, contained: |_adapter| true);
 
 impl TerminalEffectHandler for AffineTransformImport {
-    handle_effect_requires_dispatch!("affine construction requires result-aware dispatch");
-
-    fn handle_effect_result(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        memory.require_empty()?;
         let invalid = super::super::refusal("affine transform expects six f64 arguments");
         let call = super::super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary

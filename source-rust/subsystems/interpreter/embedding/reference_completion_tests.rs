@@ -834,13 +834,12 @@ struct ReferenceHandler {
     calls: usize,
 }
 impl crate::TerminalEffectHandler for ReferenceHandler {
-    fn handle_effect(&mut self, _: &crate::TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(TerminalEffectRejection::new("unexpected untyped effect"))
-    }
-    fn handle_effect_result(
+    fn handle_effect(
         &mut self,
         effect: &crate::TerminalEffect,
+        memory: crate::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        memory.require_empty()?;
         assert!(matches!(effect, crate::TerminalEffect::BoundaryCall { .. }));
         self.calls += 1;
         Ok(TerminalEffectResult::Reference(self.returned.clone()))
@@ -1103,14 +1102,9 @@ impl crate::TerminalEffectHandler for WaitingReferenceHandler {
     fn handle_effect(
         &mut self,
         effect: &crate::TerminalEffect,
-    ) -> Result<(), TerminalEffectRejection> {
-        self.inner.handle_effect(effect)
-    }
-    fn handle_effect_result(
-        &mut self,
-        effect: &crate::TerminalEffect,
+        memory: crate::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.inner.handle_effect_result(effect)
+        self.inner.handle_effect(effect, memory)
     }
     fn poll_host_computation(
         &mut self,
@@ -1199,7 +1193,11 @@ impl crate::TerminalEffectHandler for OriginalStorageHandoff {
             "original-storage handoff has no native pointer authority",
         ))
     }
-    fn handle_effect(&mut self, _: &crate::TerminalEffect) -> Result<(), TerminalEffectRejection> {
+    fn handle_effect(
+        &mut self,
+        _: &crate::TerminalEffect,
+        _: crate::TerminalEffectMemory<'_>,
+    ) -> Result<crate::TerminalEffectResult, TerminalEffectRejection> {
         panic!("a borrowed sink cannot run before original backing is admitted")
     }
 }

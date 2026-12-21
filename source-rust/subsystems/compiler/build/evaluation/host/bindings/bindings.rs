@@ -342,12 +342,12 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         Ok(backings)
     }
 
-    fn handle_effect_with_buffers(
+    fn handle_effect(
         &mut self,
         effect: &TerminalEffect,
-        byte_buffers: &mut [terminal_interpreter::TerminalBoundaryByteBuffer],
-        storage_buffers: &mut [terminal_interpreter::TerminalBoundaryStorageBuffer],
+        memory: terminal_interpreter::TerminalEffectMemory<'_>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let (byte_buffers, storage_buffers) = memory.into_buffers()?;
         crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         if let Some(action) = self
             .host
@@ -449,7 +449,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
                 "Build selection has unexpected storage operands",
             ));
         }
-        self.handle_effect_result(effect)
+        self.commit_binding(effect, None, None)
     }
 
     fn poll_host_computation(
@@ -531,19 +531,6 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         }
         state.awaiting_provider = Some(ticket);
         Ok(false)
-    }
-
-    fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        Err(TerminalEffectRejection::new(
-            "Build bindings require result-aware dispatch",
-        ))
-    }
-
-    fn handle_effect_result(
-        &mut self,
-        effect: &TerminalEffect,
-    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        self.commit_binding(effect, None, None)
     }
 }
 

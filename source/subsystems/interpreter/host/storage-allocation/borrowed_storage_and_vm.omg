@@ -1739,7 +1739,7 @@ public machine validate_virtual_memory_signature(
     }
 }
 
-// Mirrors `virtual_memory.rs::VirtualMemoryImport::handle_effect_with_buffers`,
+// Mirrors `virtual_memory.rs::VirtualMemoryImport::handle_effect`,
 // wired directly into `allocation_ledger.omg::{allocate, release}`.
 public machine handle_virtual_memory_effect(
     operation: u8,

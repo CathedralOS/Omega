@@ -1170,7 +1170,7 @@ machine find_nul_byte_loop(
     }
 }
 
-// Mirrors `LinuxCommandLineImport::handle_effect_with_buffers` `OpenAt` path check.
+// Mirrors `LinuxCommandLineImport::handle_effect` `OpenAt` path check.
 public machine validate_linux_cmdline_openat_request(
     dirfd: i64,
     flags: i64,
@@ -1365,7 +1365,7 @@ machine write_le_u64_8(
     out_bytes[7u64] = ((value >> 56u64) & 255u64) as u8;
 }
 
-// Mirrors `MacosCommandLineImport::handle_effect_with_buffers` `Sysctl` MIB & length copy.
+// Mirrors `MacosCommandLineImport::handle_effect` `Sysctl` MIB & length copy.
 public machine evaluate_macos_procargs2_sysctl(
     namelen: u64,
     newp: u64,
@@ -1530,7 +1530,7 @@ public machine descriptor_io_serves_contained_execution(
     (!has_linux_filesystem || linux_filesystem_confined) && has_output_limits
 }
 
-// Mirrors `DescriptorIoImport::handle_effect_with_buffers` dispatch routing across
+// Mirrors `DescriptorIoImport::handle_effect` dispatch routing across
 // Windows CRT, delegated Linux/Darwin filesystem, and private buffered stdio.
 public machine route_descriptor_io_operation(
     abi: u8,
