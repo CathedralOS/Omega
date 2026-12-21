@@ -15,7 +15,7 @@ boundary trait X64Io: |abi|::Calling<|views|::SystemVByteViewCalling> {
         error: @mutable i32,
         length: @mutable u32
     ) -> i32
-        requires level == 65535 && option == 4103 && length == 4
+        requires level == 65535 && option == 4103 && $length == 4
         reaches |authority|::Network;
 
     machine no_delay(
@@ -128,7 +128,7 @@ boundary trait Arm64Io: |abi|::Calling<|views|::DarwinArm64ByteViewCalling> {
         error: @mutable i32,
         length: @mutable u32
     ) -> i32
-        requires level == 65535 && option == 4103 && length == 4
+        requires level == 65535 && option == 4103 && $length == 4
         reaches |authority|::Network;
 
     machine no_delay(

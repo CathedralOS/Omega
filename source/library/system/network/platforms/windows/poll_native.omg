@@ -15,7 +15,7 @@ boundary trait TcpIo {
         error: @mutable i32,
         length: @mutable u32
     ) -> i32
-        requires level == 65535 && option == 4103 && length == 4
+        requires level == 65535 && option == 4103 && $length == 4
         reaches |authority|::Network;
 
     machine no_delay(
