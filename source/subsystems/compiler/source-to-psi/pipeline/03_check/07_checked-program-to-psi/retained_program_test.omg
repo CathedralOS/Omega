@@ -38,7 +38,13 @@ public machine verify_progress(
     crashes? Trap {
     _ = seal(workspace, bytes);
     mutable encoded: [u8; 48];
-    let end: u64 = |recursive_calls|::write(@workspace.input.recursion, @mutable encoded[..], 0, workspace.input.machine_count).next_pos;
+    let end: u64 = |recursive_calls|::write(
+        @workspace.input.recursion,
+        @workspace.scratch.calls.progress,
+        @mutable encoded[..],
+        0,
+        workspace.input.machine_count
+    ).next_pos;
     check(expected.length <= 12 && end == expected.length * 4 && end <= encoded.length);
     check_words(@encoded[..end], expected, 0);
 

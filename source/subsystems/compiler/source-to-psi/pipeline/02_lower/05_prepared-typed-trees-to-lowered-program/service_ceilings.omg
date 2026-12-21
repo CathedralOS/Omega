@@ -159,6 +159,7 @@ data Calls {
 }
 
 public machine finish(
+    roots: |service_parents|::ServiceRoots,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
@@ -171,7 +172,7 @@ public machine finish(
     calls.boundary_used = 0;
     transition {
         !|ir|::is_ok(program) -> {},
-        !|service_parents|::close(resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !|service_parents|::close(roots, resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
         !index_requirements(@program.requirement_reach, @mutable calls, program.requirement_count) || n > calls.machines.length || !index_calls(program, typed, @mutable calls, n, 0) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),

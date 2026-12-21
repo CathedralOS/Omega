@@ -25,6 +25,7 @@ use driver/source_batch/import_path.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {symbol_table}/source_selection.omg as selection;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as types;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
@@ -134,6 +135,7 @@ machine bind(
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
             table.active_module = scope;
+            |spelled_integers|::install(imported, @page.tables, table);
             let indexed: bool8 = index_imports(imported, page, policy_index, table, 0);
             table.active_module = owner;
             transition {
@@ -735,6 +737,7 @@ machine bind_imports(
             let owner: u32 = table.active_module;
             table.active_module = scope;
             table.deferred_bodies = |selection|::DeferredBodies::Installed;
+            |spelled_integers|::install(source, @page.parsed.roots.tables, table);
             let indexed: bool8 = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable page.binding.root_syms[..], table, 0);
             table.active_module = owner;
             transition scope > |symbols|::ROOT_SYMBOL && indexed {

@@ -301,7 +301,13 @@ machine close_rows(
     }
 }
 
+public data ServiceRoots [copy] {
+    case Module;
+    case Callable;
+}
+
 public machine close(
+    roots: ServiceRoots,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
@@ -311,10 +317,10 @@ public machine close(
     graph.count = 0;
     graph.used = 0;
     transition {
-        !add_subjects(@mutable graph, resolved, resolved.symbol_count as u64) -> false,
+        (roots in ServiceRoots::Module) && !add_subjects(@mutable graph, resolved, resolved.symbol_count as u64) -> false,
         !add_rows(@mutable graph, @program.requirement_reach, program.requirement_count) -> false,
         !add_rows(@mutable graph, @program.reach, n) || !add_rows(@mutable graph, @program.entries, n) -> false,
-        (graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(@mutable graph, typed, @program.insts[..], program.inst_count as u64) ->
+        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(@mutable graph, typed, @program.insts[..], program.inst_count as u64) ->
             false,
         !expand(@mutable graph, resolved, 0) || !retain(@graph, @mutable program.service_closures[..], graph.count) -> false,
         _ -> {

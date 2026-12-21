@@ -5,6 +5,7 @@ use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use read/binary_operators.omg as binary;
 use read/proofs/numeric_policy.omg as policies;
 use service_ceilings.omg;
+use service_parents.omg;
 use lower/build_prelude_lower.omg as prelude_lower;
 use read/typing/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
@@ -267,7 +268,24 @@ public machine finish_lowered_program(
     typed: @|tside|::TypedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    |service_ceilings|::finish(resolved, typed, program);
+    finish(|service_parents|::ServiceRoots::Module, resolved, typed, program);
+}
+
+public machine finish_callable_projection(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    finish(|service_parents|::ServiceRoots::Callable, resolved, typed, program);
+}
+
+machine finish(
+    roots: |service_parents|::ServiceRoots,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    |service_ceilings|::finish(roots, resolved, typed, program);
     match |lpir|::is_ok(program) && !|freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64) {
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         false -> {}

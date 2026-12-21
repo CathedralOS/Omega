@@ -5,6 +5,7 @@ use source-syntax/source_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {psi_tokens}/keywords.omg;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
@@ -142,6 +143,7 @@ machine select_declaration(
 ) -> Selection
     requires source_id <= 4294967295 {
     |resolve|::init_side_table(@mutable workspace.symbols);
+    |spelled_integers|::install(source, @workspace.page.roots.tables, @mutable workspace.symbols);
     let count: u64 = index_traits(source, source_id, @workspace.page.roots, @mutable workspace.symbols, @mutable workspace.candidates[..], 0, 0);
     let expected: u64 = |resolve|::lookup_name_id(@workspace.symbols.names, leaf) as u64;
     transition count == 0 || count > workspace.candidates.length || expected == 0 || !|resolve|::is_ok(@workspace.symbols) {

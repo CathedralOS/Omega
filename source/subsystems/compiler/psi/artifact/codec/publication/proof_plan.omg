@@ -1,3 +1,4 @@
+use publication/recursive_calls.omg;
 use {wire}/codec_bytes.omg;
 use publication/block_encoding.omg;
 use publication/canonical_publish.omg as canon;
@@ -82,11 +83,18 @@ machine write_summaries(
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
+            match machine_index == 0 {
+                true -> {
+                    scratch.calls.progress.matched = 0;
+                },
+                false -> {}
+            };
             scratch.calls.summary_count = 0;
             scratch.calls.direct_count = 0;
             let out: @mutable [u8] = @mutable scratch.semantic_bytes[..];
             let owner: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (machine_index + 1) as u32);
-            transition !owner.ok || owner.next_pos > out.length || out.length - owner.next_pos < 4 {
+            transition !|recursive_calls|::begin_caller(@input.recursion, @mutable scratch.calls.progress, machine_index) || !owner.ok || owner.next_pos > out.length
+                    || out.length - owner.next_pos < 4 {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 false -> {
                     // Fill the count from the emitted calls, in the same pass
@@ -101,11 +109,8 @@ machine write_summaries(
                         0
                     );
                     let count: u64 = scratch.calls.summary_count;
-                    let tail: |codec_bytes|::WriteResult = match rows.ok && count <= |canon|::CANONICAL_MAX_OPS && |codec_bytes|::write_u32(
-                            out,
-                            owner.next_pos,
-                            count as u32
-                        ).ok {
+                    let tail: |codec_bytes|::WriteResult = match rows.ok && scratch.calls.progress.next_site == scratch.calls.progress.end_site
+                            && count <= |canon|::CANONICAL_MAX_OPS && |codec_bytes|::write_u32(out, owner.next_pos, count as u32).ok {
                         true -> |codec_bytes|::write_u32(out, rows.next_pos, 0),
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };

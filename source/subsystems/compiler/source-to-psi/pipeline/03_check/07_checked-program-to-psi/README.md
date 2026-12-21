@@ -27,7 +27,7 @@ handle names the queried type and never becomes a runtime operand.
 
 ## Recursive calls
 
-[Stage 06](../06_lowered-program-to-checked-program/README.md#recursive-calls) identifies the proved recursive sites. Publication checks the caller and the emitted callee, then rebases both machine IDs and the component when appending a retained program. The [proof scope](../../../../psi/artifact/codec/publication/recursive_calls.omg) names the zero-based ordinal among all direct calls in the caller's summary. Calls outside the component still consume ordinals. Boundary calls do not.
+[Stage 06](../06_lowered-program-to-checked-program/README.md#recursive-calls) identifies the proved recursive sites. Publication checks the caller and the emitted callee, then rebases both machine IDs and the component when appending a retained program. The [proof scope](../../../../psi/artifact/codec/publication/recursive_calls.omg) records the direct-call ordinal until the summary writer assigns the wire ordinal. Each call to a declared boundary consumes a summary row, as does every direct call outside the component. Undeclared external calls have no summary row.
 
 ## Index bounds
 
