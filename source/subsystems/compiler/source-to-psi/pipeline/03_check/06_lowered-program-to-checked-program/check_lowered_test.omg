@@ -5609,6 +5609,16 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
     require_ok(sz_u32 == 1u32 && verdict.ranges[0].known && verdict.ranges[0].minimum == 4i128 && verdict.ranges[0].maximum == 4i128);
 
     let packed: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0, 24, 0);
+    // A synthetic lowered row must supply the layout normally frozen by Stage 05.
+    let packed_id: u64 = packed as u64;
+    match packed_id > 0 && packed_id <= program.types.pool.standalone.length {
+        true -> {
+            program.types.pool.standalone[packed_id - 1] = |lowered_types|::PrimitiveGeometry::Known { size: 3, align: 4 };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     program.insts[0].arg_a = packed;
     program.insts[1].arg_a = packed;
     |checker|::check_lowered_program(@program, @mutable verdict);
