@@ -1,0 +1,19 @@
+machine end_of_blocks(data: @[u8], pos: u64) -> u64
+    requires data.length <= 2305843009213693951u64 && pos <= data.length
+    ensures result <= data.length && data.length - result < 64u64
+    terminates by data.length - pos {
+    transition data.length - pos >= 64u64 { true -> end_of_blocks(data, pos + 64u64), _ -> pos }
+}
+machine finish(data: @[u8], base: u64, length: u64) -> u8
+    requires base <= data.length && length == data.length - base && length < 64u64 {
+    42u8
+}
+machine run(data: @[u8]) -> u8 requires data.length <= 2305843009213693951u64 {
+    let base: u64 = end_of_blocks(data, 0u64);
+    let length: u64 = data.length - base;
+    finish(data, base, length)
+}
+public machine main() -> u8 {
+    mutable data: [u8; 8];
+    run(@data[..])
+}

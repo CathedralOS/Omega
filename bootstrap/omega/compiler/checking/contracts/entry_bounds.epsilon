@@ -6479,7 +6479,28 @@ machine OmegaScalarCompiler::prove_literal_set(
                     self.value_payloads[value], OmegaMatchBound::LiteralSet(dst_first, dst_count))
             OmegaCheckedValueKind::RepresentationCast -> widened(value, self.value_payloads[value])
             OmegaCheckedValueKind::Place -> place_set(value)
+            OmegaCheckedValueKind::Call -> choices(self.value_payloads[value])
             _ -> 0
+        }
+    }
+    machine choices(callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> scan_choices(self.result_field_bound_first[callee], self.result_field_bound_count[callee])
+            _ -> 0
+        }
+    }
+    machine scan_choices(cursor: i32, remaining: i32) {
+        transition remaining > 0 {
+            true -> pair(cursor, remaining, self.result_field_bounds[cursor])
+            _ -> 0
+        }
+    }
+    machine pair(cursor: i32, remaining: i32, bound: OmegaResultFieldBound) {
+        transition (bound.field == -3) && (bound.is_slice_len == 41) &&
+            (self.literal_member(bound.strict, dst_first, dst_count) == 1) &&
+            (self.literal_member(bound.guard_value, dst_first, dst_count) == 1) {
+            true -> 1
+            _ -> scan_choices(cursor + 1, remaining - 1)
         }
     }
     machine widened(value: i32, inner: i32) {
@@ -11331,10 +11352,38 @@ machine OmegaScalarCompiler::prove_call_slice_term(
     term: i32, slice: i32, endpoint_offset: i32, relation: OmegaSumRelation, width: i32,
     first_argument: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32
 ) -> i32 {
-    transition self.prove_slice_term(source, state_index, before,
-        term, slice, endpoint_offset, relation, width, first_argument, count, target, guard, truth, stable_only) {
-        1 -> 1
-        _ -> check_at_most()
+    // Test the linear position proof before general equation search.
+    transition (width == 64) && (endpoint_offset == 8) &&
+        ((stable_only == 0) || (self.stable_equation_term(state_index, term, first_argument, count, target, 0) == 1)) {
+        true -> position_relation()
+        _ -> general()
+    }
+    machine position_relation() {
+        transition relation {
+            OmegaSumRelation::AtMost -> position_sum(self.equation_terms[term])
+            OmegaSumRelation::Strict -> general()
+            OmegaSumRelation::Equal -> general()
+        }
+    }
+    machine position_sum(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> position_pair(left, right)
+            _ -> general()
+        }
+    }
+    machine position_pair(left: i32, right: i32) {
+        transition (self.entry_copy_fits(state_index, before, slice, left, right, first_argument, count, target) == 1) ||
+            (self.entry_copy_fits(state_index, before, slice, right, left, first_argument, count, target) == 1) {
+            true -> 1
+            _ -> general()
+        }
+    }
+    machine general() {
+        transition self.prove_slice_term(source, state_index, before,
+            term, slice, endpoint_offset, relation, width, first_argument, count, target, guard, truth, stable_only) {
+            1 -> 1
+            _ -> check_at_most()
+        }
     }
     machine check_at_most() {
         transition endpoint_offset == 8 {
@@ -15806,6 +15855,49 @@ machine OmegaScalarCompiler::prove_slice_capacity(
         transition self.covers_guard_alternatives(state, small, enough, self.parser.statements[test].item_index, outcome, 8) {
             1 -> 1
             _ -> edge(self.enclosing_match_edges[test], small, enough)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::entry_copy_fits(
+    @mutable self, state: i32, before: i32, slice: i32, position: i32, extent: i32,
+    first: i32, count: i32, target: i32
+) -> i32 {
+    transition self.equation_terms[position] {
+        OmegaEquationTerm::Parameter{slot} -> size(self.equation_argument(slot, first, count, target))
+        _ -> 0
+    }
+    machine size(argument: i32) {
+        transition self.equation_terms[extent] {
+            OmegaEquationTerm::Constant{value} -> (argument >= 0) &&
+                (self.position_fits_slice(state, before, argument, self.slice_descriptor_slot(slice), value) == 1)
+            OmegaEquationTerm::Parameter{slot} -> scalar(argument, self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::SliceLength{slot} -> length(argument, self.equation_argument(slot, first, count, target))
+            _ -> 0
+        }
+    }
+    machine scalar(argument: i32, value: i32) {
+        return (value >= 0) && (argument >= 0) &&
+            (self.position_fits_slice(state, before, argument, self.slice_descriptor_slot(slice), self.interval_literal(value)) == 1);
+    }
+    machine length(argument: i32, value: i32) {
+        return (value >= 0) && (argument >= 0) &&
+            (self.position_fits_slice(state, before, argument, self.slice_descriptor_slot(slice), self.checked_known_slice_length(value)) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::literal_member(@mutable self, value: i32, first: i32, count: i32) -> i32 {
+    transition true { true -> scan(first, count) }
+    machine scan(cursor: i32, remaining: i32) {
+        transition remaining > 0 {
+            true -> compare(cursor, remaining)
+            _ -> 0
+        }
+    }
+    machine compare(cursor: i32, remaining: i32) {
+        transition self.entry_literal_values[cursor] == value {
+            true -> 1
+            _ -> scan(cursor + 1, remaining - 1)
         }
     }
 }

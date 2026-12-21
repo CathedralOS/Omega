@@ -488,6 +488,18 @@ machine OmegaScalarCompiler::prove_word_ceiling_direct(
         }
     }
     machine sum(row: OmegaBinaryExpressionSyntax) {
+        transition self.expr_u64_upper(source, state_index, before, expression, guard, truth, 16) {
+            OmegaWordUpper::AtMost{low, high} -> structural_sum(row, low, high)
+            _ -> guarded_sum(row)
+        }
+    }
+    machine structural_sum(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition omega_word_at_most(low, high, maximum, cap_high) {
+            1 -> 1
+            _ -> guarded_sum(row)
+        }
+    }
+    machine guarded_sum(row: OmegaBinaryExpressionSyntax) {
         transition ((guard >= 0) && (self.guard_implies(
                 OmegaGuardGoal::SumCeiling(row.left, row.right, maximum, cap_high), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before,
@@ -604,6 +616,33 @@ machine OmegaScalarCompiler::prove_word_ceiling_direct(
             omega_small_ceiling(maximum, cap_high), guard, truth);
     }
     machine place() {
+        let upper: i32 = self.literal_offset_upper(expression);
+        transition (upper >= 0) && (omega_word_at_most(upper, 0, maximum, cap_high) == 1) {
+            true -> 1
+            _ -> saved_ceiling(self.place_roots[expression])
+        }
+    }
+    machine saved_ceiling(root: i32) {
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) &&
+            (self.index_plans[expression].schema == 0) {
+            true -> cached(self.local_word_uppers[root - 65536])
+            _ -> place_bound()
+        }
+    }
+    machine cached(bound: OmegaWordUpper) {
+        transition bound {
+            OmegaWordUpper::AtMost{low, high} -> cached_check(low, high)
+            _ -> place_bound()
+        }
+    }
+    machine cached_check(low: i32, high: i32) {
+        transition omega_word_at_most(low, high, maximum, cap_high) {
+            1 -> 1
+            _ -> place_bound()
+        }
+    }
+    machine place_bound() {
         transition self.prove_word_place(source, state_index, before, self.place_roots[expression],
             self.place_offsets[expression], self.place_fields[expression], self.place_types[expression],
             maximum, cap_high, guard, truth) {

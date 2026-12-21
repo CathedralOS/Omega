@@ -1,0 +1,22 @@
+data Bounds [copy] {
+    size: u64;
+    limit: u64;
+    start: u64;
+    position: u64;
+}
+
+machine narrow(bounds: Bounds) -> u8 {
+    match bounds.size < 20u64 || bounds.size > 275u64
+        || bounds.position > bounds.start || bounds.start > bounds.limit
+        || bounds.limit > bounds.size - 20u64 {
+        true -> 0u8,
+        false -> bounds.position as u8
+    }
+}
+
+public machine main() -> u8 {
+    match narrow(Bounds { size: 275u64, limit: 255u64, start: 255u64, position: 255u64 }) == 255u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -1,0 +1,28 @@
+data Limits [copy] {
+    size: u64;
+    start: u64;
+}
+
+machine advance(source: @[u8], output: @mutable [u8], position: u64) -> u64
+    requires source.length <= output.length && position <= output.length - source.length
+    ensures result == position + source.length {
+    position + source.length
+}
+
+machine write(output: @mutable [u8], limits: Limits)
+    requires limits.start <= 256u64 {
+    mutable source: [u8; 4];
+    match limits.size > output.length || output.length < 8u64 || limits.start + 8u64 > limits.size {
+        true -> {},
+        false -> {
+            let position: u64 = advance(@source[..], output, limits.start);
+            output[position + 3u64] = 42u8;
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable output: [u8; 12];
+    write(@mutable output[..], Limits { size: 12u64, start: 4u64 });
+    output[11u64]
+}

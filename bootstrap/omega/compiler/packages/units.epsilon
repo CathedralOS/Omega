@@ -169,7 +169,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     self.parser.sources.demand_active = 0;
     transition self.parser.admit_unit_set(source, 0) {
         1 -> admitted()
-        _ -> {}
+        _ -> self.parser.reject_unit_set()
     }
     machine admitted() {
         transition (self.parser.sources.unit_count > 1) && (self.entry_unit >= 0) &&

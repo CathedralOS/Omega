@@ -2145,3 +2145,41 @@ signed-difference-mutable	refuse	2	0	+ 1i128
 runtime-tail-mutual	exit	42
 runtime-tail-ordinary	refuse	2	0	count(n)
 runtime-tail-nested	refuse	2	0	count(n - 1u8)
+pr450_guarded_field_offset_ok	exit	42
+pr450_guarded_field_offset_bad	refuse	2	0	layout.end as u8
+pr451_writer_offset_ok	exit	42
+pr451_writer_offset_bad	refuse	2	0	append_word(output, eleventh)
+pr452_guarded_sibling_chain_ok	exit	42
+pr452_guarded_sibling_chain_bad	refuse	2	0	bounds.position as u8
+pr453_copy_position_ok	exit	42
+pr453_copy_position_bad	refuse	2	0	output[position]
+pr454_fixed_extent_ok	exit	42
+pr454_fixed_extent_bad	refuse	2	0	output[position + 3u64]
+pr455_two_copies_ok	exit	42
+pr455_two_copies_bad	refuse	2	0	advance(@second[..], output, middle)
+pr456_copy_limit_ok	exit	42
+pr456_copy_limit_bad	refuse	2	0	finish(end, output)
+pr458_relative_position_ok	exit	42
+pr458_relative_position_bad	refuse	2	0	ensures result == start
+pr459_padding_ok	exit	42
+pr459_padding_bad	refuse	2	0	advance(out, copied, padding)
+pr460_returned_choices_ok	exit	42
+pr460_returned_choices_bad	refuse	2	0	consume(size)
+pr461_ordered_count_ok	exit	42
+pr461_ordered_count_bad	refuse	2	0	+ 1u64
+pr462_slice_endpoint_ok	exit	42
+pr462_slice_endpoint_bad	refuse	2	0	within(bytes, end)
+pr463_signed_offset_ok	exit	42
+pr463_signed_offset_bad	refuse	2	0	+ (site.other
+pr464_optional_writer_ok	exit	42
+pr464_optional_writer_bad	refuse	2	0	finish(output, end)
+pr465_saved_position_ok	exit	42
+pr465_saved_position_bad	refuse	2	0	advance(output, third)
+pr466_reserved_prefix_ok	exit	42
+pr466_reserved_prefix_bad	refuse	2	0	copy_at(@source
+pr467_forwarded_lower_ok	exit	42
+pr467_forwarded_lower_bad	refuse	2	0	ensures result >= HEADER
+pr468_snapshot_chain_ok	exit	42
+pr468_snapshot_chain_bad	refuse	2	0	fifth as u8
+pr469_residual_length_ok	exit	42
+pr469_residual_length_bad	refuse	2	0	finish(data, base, length)

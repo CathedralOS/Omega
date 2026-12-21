@@ -1,0 +1,9 @@
+use numeric/integer.omg;
+
+public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();
+
+public domain<T> T::Saturating requires |integer|::is_fixed_width_integer::<T>();
+
+public domain<T> T::Trapping requires |integer|::is_fixed_width_integer::<T>();
+
+// --- Wrapping arithmetic --------------------------------------------------------

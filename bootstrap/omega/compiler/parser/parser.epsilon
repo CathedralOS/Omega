@@ -333,7 +333,7 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
     preflight: OmegaUnitPreflight) {
     transition self.admit_unit_set(source, defer_free_bodies) {
         1 -> self.parse_valid_units(source, preflight)
-        _ -> {}
+        _ -> self.reject_unit_set()
     }
 }
 
@@ -341,16 +341,13 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
 // parsing. A new invocation always starts with the new source inventory.
 machine OmegaParser::admit_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32) -> i32 {
     self.begin_unit_set(defer_free_bodies);
-    transition self.sources.valid(source) {
-        1 -> 1
-        _ -> invalid_source_set()
-    }
-    machine invalid_source_set() {
-        self.status = OmegaParserStatus::Incomplete;
-        self.incomplete_start = 0;
-        self.incomplete_end = 0;
-        return 0;
-    }
+    return self.sources.valid(source);
+}
+
+machine OmegaParser::reject_unit_set(@mutable self) {
+    self.status = OmegaParserStatus::Incomplete;
+    self.incomplete_start = 0;
+    self.incomplete_end = 0;
 }
 
 machine OmegaParser::record_build_start(@mutable self, index: i32) {
