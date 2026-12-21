@@ -324,15 +324,30 @@ impl WasiP1Op {
             Self::ArgsSizesGet => {
                 let argc_ptr = scalar_u32(args, 0)?;
                 let buf_size_ptr = scalar_u32(args, 1)?;
-                let argc = 1usize + state.guest_arguments.len();
-                let total_bytes: usize = (WASI_PROGRAM_NAME.len() + 1)
-                    + state
-                        .guest_arguments
-                        .iter()
-                        .map(|argument| argument.len() + 1)
-                        .sum::<usize>();
-                state.write_u32(guest_memory, u64::from(argc_ptr), argc as u32)?;
-                state.write_u32(guest_memory, u64::from(buf_size_ptr), total_bytes as u32)?;
+                let argc = state
+                    .guest_arguments
+                    .len()
+                    .checked_add(1)
+                    .and_then(|count| u32::try_from(count).ok())
+                    .ok_or_else(|| {
+                        TerminalEffectRejection::new("WASI argument count overflows u32")
+                    })?;
+                let mut total_bytes: u32 = u32::try_from(WASI_PROGRAM_NAME.len() + 1)
+                    .map_err(|_| TerminalEffectRejection::new("WASI argument buffer overflow"))?;
+                for argument in &state.guest_arguments {
+                    let arg_len = argument
+                        .len()
+                        .checked_add(1)
+                        .and_then(|len| u32::try_from(len).ok())
+                        .ok_or_else(|| {
+                            TerminalEffectRejection::new("WASI argument buffer length overflow")
+                        })?;
+                    total_bytes = total_bytes.checked_add(arg_len).ok_or_else(|| {
+                        TerminalEffectRejection::new("WASI argument buffer size overflows u32")
+                    })?;
+                }
+                state.write_u32(guest_memory, u64::from(argc_ptr), argc)?;
+                state.write_u32(guest_memory, u64::from(buf_size_ptr), total_bytes)?;
                 WASI_ESUCCESS
             }
             Self::ArgsGet => {
@@ -647,21 +662,29 @@ fn exec_fd_readdir(
         Ok(e) => e,
         Err(e) => return Ok(e),
     };
-    let mut out = Vec::with_capacity((buf_len as usize).min(4096));
+    let effective_buf_len = (buf_len as usize).min(MAXIMUM_WASI_TRANSFER_BYTES);
+    let mut out = Vec::with_capacity(effective_buf_len.min(4096));
     let skip_count = usize::try_from(cookie).unwrap_or(usize::MAX);
     for (entry_index, (name, wtype)) in entries.into_iter().enumerate().skip(skip_count) {
         let next_cookie = (entry_index as u64) + 1;
         let name_bytes = name.as_bytes();
+        let Ok(name_len_u32) = u32::try_from(name_bytes.len()) else {
+            return Ok(WASI_ENAMETOOLONG);
+        };
         let mut header = [0u8; 24];
         header[0..8].copy_from_slice(&next_cookie.to_le_bytes());
         header[8..16].copy_from_slice(&next_cookie.to_le_bytes());
-        header[16..20].copy_from_slice(&(name_bytes.len() as u32).to_le_bytes());
+        header[16..20].copy_from_slice(&name_len_u32.to_le_bytes());
         header[20] = wtype;
-        if out.len() + 24 + name_bytes.len() <= buf_len as usize {
+        let needed = out
+            .len()
+            .checked_add(24)
+            .and_then(|n| n.checked_add(name_bytes.len()));
+        if needed.is_some_and(|total| total <= effective_buf_len) {
             out.extend_from_slice(&header);
             out.extend_from_slice(name_bytes);
         } else {
-            let space = (buf_len as usize).saturating_sub(out.len());
+            let space = effective_buf_len.saturating_sub(out.len());
             if space >= 24 {
                 out.extend_from_slice(&header);
                 let rem = space - 24;

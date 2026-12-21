@@ -872,8 +872,7 @@ public machine admit_wasm_intrinsic(
     scalar_params: @[u8],
     result_kind: u8
 ) -> WasmIntrinsicAdmitResult {
-    let is_grow: bool = identity_contains_substring(identity, "grow_pages") || (structural_param_count == 0u64 && scalar_params.length == 1u64
-        && scalar_params[0u64] == TOPO_SCALAR_U64 && result_kind == TOPO_RESULT_I64);
+    let is_grow: bool = structural_param_count == 0u64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_U64 && result_kind == TOPO_RESULT_I64;
     transition (is_grow) {
         true -> WasmIntrinsicAdmitResult {
                 ok: true,

@@ -416,11 +416,16 @@ pub(in crate::execution::host_imports) fn scalar_i32(
     idx: usize,
 ) -> Result<i32, TerminalEffectRejection> {
     match args.get(idx) {
-        Some(TerminalScalarValue::Integer { value, .. }) => match value {
-            semantic_vocabulary::IntegerValue::Signed(v) => i32::try_from(*v),
-            semantic_vocabulary::IntegerValue::Unsigned(v) => i32::try_from(*v),
+        Some(TerminalScalarValue::Integer { scalar_type, value }) => {
+            if !scalar_type.admits(*value) {
+                return Err(TerminalEffectRejection::new("wasm scalar i32 not admitted"));
+            }
+            match value {
+                semantic_vocabulary::IntegerValue::Signed(v) => i32::try_from(*v),
+                semantic_vocabulary::IntegerValue::Unsigned(v) => i32::try_from(*v),
+            }
+            .map_err(|_| TerminalEffectRejection::new("wasm scalar i32 out of range"))
         }
-        .map_err(|_| TerminalEffectRejection::new("wasm scalar i32 out of range")),
         _ => Err(TerminalEffectRejection::new("expected i32 argument")),
     }
 }
@@ -430,11 +435,16 @@ pub(in crate::execution::host_imports) fn scalar_u32(
     idx: usize,
 ) -> Result<u32, TerminalEffectRejection> {
     match args.get(idx) {
-        Some(TerminalScalarValue::Integer { value, .. }) => match value {
-            semantic_vocabulary::IntegerValue::Unsigned(v) => u32::try_from(*v),
-            semantic_vocabulary::IntegerValue::Signed(v) => u32::try_from(*v),
+        Some(TerminalScalarValue::Integer { scalar_type, value }) => {
+            if !scalar_type.admits(*value) {
+                return Err(TerminalEffectRejection::new("wasm scalar u32 not admitted"));
+            }
+            match value {
+                semantic_vocabulary::IntegerValue::Unsigned(v) => u32::try_from(*v),
+                semantic_vocabulary::IntegerValue::Signed(v) => u32::try_from(*v),
+            }
+            .map_err(|_| TerminalEffectRejection::new("wasm scalar u32 out of range"))
         }
-        .map_err(|_| TerminalEffectRejection::new("wasm scalar u32 out of range")),
         _ => Err(TerminalEffectRejection::new("expected u32 argument")),
     }
 }
@@ -444,11 +454,16 @@ pub(in crate::execution::host_imports) fn scalar_u64(
     idx: usize,
 ) -> Result<u64, TerminalEffectRejection> {
     match args.get(idx) {
-        Some(TerminalScalarValue::Integer { value, .. }) => match value {
-            semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(*v),
-            semantic_vocabulary::IntegerValue::Signed(v) => u64::try_from(*v),
+        Some(TerminalScalarValue::Integer { scalar_type, value }) => {
+            if !scalar_type.admits(*value) {
+                return Err(TerminalEffectRejection::new("wasm scalar u64 not admitted"));
+            }
+            match value {
+                semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(*v),
+                semantic_vocabulary::IntegerValue::Signed(v) => u64::try_from(*v),
+            }
+            .map_err(|_| TerminalEffectRejection::new("wasm scalar u64 out of range"))
         }
-        .map_err(|_| TerminalEffectRejection::new("wasm scalar u64 out of range")),
         _ => Err(TerminalEffectRejection::new("expected u64 argument")),
     }
 }
@@ -501,6 +516,7 @@ enum WasmImportKind {
 }
 
 pub(in crate::execution::host_imports) struct WasmImportAdapter<'host> {
+    boundary: semantic_vocabulary::BoundaryMachineId,
     signature: TerminalImportSignature,
     kind: WasmImportKind,
     state: Rc<RefCell<WasmHostState<'host>>>,
@@ -537,8 +553,19 @@ impl<'host> WasmImportAdapter<'host> {
         } else {
             return Ok(None);
         };
+        if !declaration.structural_parameters.is_empty()
+            || matches!(
+                declaration.result,
+                terminal_psi::BoundaryMachineResult::Structural(_)
+            )
+        {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "WasmImport declaration must use scalar parameters and a scalar or unit result",
+            ));
+        }
         let signature = TerminalImportSignature::from(declaration);
         Ok(Some(Self {
+            boundary: declaration.id,
             signature,
             kind,
             state,
@@ -564,8 +591,8 @@ impl TerminalImportAdapter for WasmImportAdapter<'_> {
 }
 
 impl terminal_interpreter::TerminalEffectHandler for WasmImportAdapter<'_> {
-    fn uses_wasm_guest_memory(&self, _boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
-        true
+    fn uses_wasm_guest_memory(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+        boundary == self.boundary
     }
 
     fn handle_effect(&mut self, _effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
@@ -579,11 +606,39 @@ impl terminal_interpreter::TerminalEffectHandler for WasmImportAdapter<'_> {
         effect: &TerminalEffect,
         guest_memory: &mut dyn TerminalGuestMemory,
     ) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
-        let TerminalEffect::BoundaryCall { arguments, .. } = effect else {
+        let TerminalEffect::BoundaryCall {
+            site,
+            arguments,
+            structural_arguments,
+            byte_sequence_arguments,
+            result,
+            ..
+        } = effect
+        else {
             return Err(TerminalEffectRejection::new(
                 "expected boundary call effect",
             ));
         };
+        if site.boundary != self.boundary {
+            return Err(TerminalEffectRejection::new(
+                "wasm import boundary id does not match admitted declaration",
+            ));
+        }
+        if *result != self.signature.result {
+            return Err(TerminalEffectRejection::new(
+                "wasm import result type does not match admitted declaration",
+            ));
+        }
+        if !structural_arguments.is_empty() || !byte_sequence_arguments.is_empty() {
+            return Err(TerminalEffectRejection::new(
+                "wasm import expects no structural or byte sequence arguments",
+            ));
+        }
+        if arguments.len() != self.signature.scalar_parameters.len() {
+            return Err(TerminalEffectRejection::new(
+                "wasm import scalar argument count does not match admitted declaration",
+            ));
+        }
         let mut state = self.state.borrow_mut();
         match self.kind {
             WasmImportKind::WasiP1(op) => op.execute(&mut state, guest_memory, arguments),
@@ -1141,6 +1196,113 @@ mod tests {
         assert_eq!(
             std::fs::read(temp.path().join("sub/out.txt")).unwrap(),
             b"abcd"
+        );
+    }
+
+    #[test]
+    fn wasm_scalars_reject_unadmitted_values_and_adapter_checks_boundary_and_shape() {
+        use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId};
+        use terminal_interpreter::{TerminalEffectHandler as _, TerminalEffectWait};
+        use terminal_psi::{
+            BoundaryCompletion, BoundaryMachineResult, SemanticFingerprint, TerminalModule,
+            TerminalPsiIdentity,
+        };
+
+        let u8_ty =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .unwrap();
+        let unadmitted = [TerminalScalarValue::Integer {
+            scalar_type: u8_ty,
+            value: semantic_vocabulary::IntegerValue::Unsigned(300),
+        }];
+        assert!(scalar_i32(&unadmitted, 0).is_err());
+        assert!(scalar_u32(&unadmitted, 0).is_err());
+        assert!(scalar_u64(&unadmitted, 0).is_err());
+
+        let u32_ty =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .unwrap();
+        let boundary = BoundaryMachineId::new(11).unwrap();
+        let other_boundary = BoundaryMachineId::new(12).unwrap();
+        let result =
+            BoundaryMachineResult::Scalar(semantic_vocabulary::ScalarType::Integer(u32_ty).into());
+        let mut adapter = WasmImportAdapter {
+            boundary,
+            signature: TerminalImportSignature {
+                scalar_parameters: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: result.clone(),
+                completion: BoundaryCompletion::NormalReturn,
+                normal_qualifications: Vec::new(),
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+            },
+            kind: WasmImportKind::WasiP2(wasi_p2::WasiP2Op::CliGetStdout),
+            state: Rc::new(RefCell::new(private_wasm_state())),
+        };
+        assert!(adapter.uses_wasm_guest_memory(boundary));
+        assert!(!adapter.uses_wasm_guest_memory(other_boundary));
+
+        let make_site = |target: BoundaryMachineId| TerminalEffectWait {
+            program: terminal_codec::TerminalExecutionIdentity::portable(TerminalPsiIdentity {
+                vocabulary_marker: TerminalModule::for_entry(MachineId::new(1).unwrap())
+                    .vocabulary_marker,
+                program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+            }),
+            machine: MachineId::new(1).unwrap(),
+            block: BlockId::new(1).unwrap(),
+            operation: OperationId::new(1).unwrap(),
+            boundary: target,
+        };
+
+        let mut memory = EmptyGuestMemory;
+        let ok_effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: make_site(boundary),
+            arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            byte_sequence_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            result: result.clone(),
+        };
+        assert_eq!(
+            adapter
+                .handle_effect_with_wasm_memory(&ok_effect, &mut memory)
+                .unwrap(),
+            u32_result(1).unwrap()
+        );
+
+        let extra_arg_effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: make_site(boundary),
+            arguments: vec![TerminalScalarValue::Integer {
+                scalar_type: u32_ty,
+                value: semantic_vocabulary::IntegerValue::Unsigned(0),
+            }],
+            structural_arguments: Vec::new(),
+            byte_sequence_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            result: result.clone(),
+        };
+        assert!(
+            adapter
+                .handle_effect_with_wasm_memory(&extra_arg_effect, &mut memory)
+                .is_err()
+        );
+
+        let wrong_boundary_effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: make_site(other_boundary),
+            arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            byte_sequence_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            result,
+        };
+        assert!(
+            adapter
+                .handle_effect_with_wasm_memory(&wrong_boundary_effect, &mut memory)
+                .is_err()
         );
     }
 }
