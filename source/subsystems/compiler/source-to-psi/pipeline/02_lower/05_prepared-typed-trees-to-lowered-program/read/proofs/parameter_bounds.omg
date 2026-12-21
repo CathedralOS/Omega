@@ -3936,7 +3936,7 @@ public machine lower_boundary_requirement_clauses(
                             true -> {
                                 let f_start: u64 = f_first - 1;
                                 let f_end: u64 = f_start + f_count;
-                                transition f_start <= f_end && f_end <= clauses.facts.length {
+                                match f_start <= f_end && f_end <= clauses.facts.length {
                                     true -> scan_facts(tables, resolved, typed, prepared, clauses, signature, member, f_start, f_end, program),
                                     false -> append_unproved(program, member)
                                 }

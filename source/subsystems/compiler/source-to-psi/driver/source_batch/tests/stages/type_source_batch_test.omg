@@ -1996,6 +1996,16 @@ public machine test_local_trait_arguments_check_operation_refinements()
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } First satisfies Logger { machine flush() reaches none {} } Second satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const One: LocalLogger, const Two: LocalLogger> {} ApplicationLog satisfies RequiresLocal<First, Second> {} machine main() {}",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } First satisfies Logger { machine flush() reaches none {} } Second satisfies Logger { machine flush() reaches none blocks? {} } trait RequiresLocal<const One: LocalLogger, const Two: LocalLogger> {} ApplicationLog satisfies RequiresLocal<First, Second> {} machine main() {}",
+        |types|::TYPE_REFUSAL_REFINED_BLOCKING,
+        @mutable workspace
+    );
+    verify_selection(
         "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
         |types|::TYPE_REFUSAL_NONE,
         @mutable workspace
