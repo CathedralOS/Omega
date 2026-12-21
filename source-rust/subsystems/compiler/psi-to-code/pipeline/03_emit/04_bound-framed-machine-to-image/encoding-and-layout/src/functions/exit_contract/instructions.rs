@@ -475,22 +475,44 @@ pub(super) type UniqueLayoutRows<'a> = Vec<(
     ),
 )>;
 
-pub(super) fn layout_rows_strictly_increasing(layout: &ResolvedMachineLayout) -> bool {
-    let mut prev: Option<(MachineId, SelectedInstructionId)> = None;
-    for function in layout.functions() {
-        for block in &function.blocks {
-            for row in &block.instructions {
-                let key = (function.machine, row.instruction);
-                if let Some(prev_key) = prev
-                    && key <= prev_key
-                {
-                    return false;
-                }
-                prev = Some(key);
-            }
-        }
+// Reordering two blocks can break instruction order without introducing
+// any duplicate identities. Prove uniqueness locally before falling back
+// to sorting every row in the program. Never size scratch by a sparse ID.
+pub(super) fn layout_rows_proven_unique(layout: &ResolvedMachineLayout) -> bool {
+    let functions = layout.functions();
+    if !functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine)
+    {
+        return false;
     }
-    true
+    let unique = |function: &machine_code::ResolvedSelectedFunctionLayout| {
+        let identities = || {
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| block.instructions.iter().map(|row| row.instruction))
+        };
+        if identities().is_sorted_by(|left, right| left < right) {
+            return true;
+        }
+        let count: usize = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum();
+        let mut seen = vec![false; count];
+        identities().all(|identity| {
+            seen.get_mut(identity.0 as usize)
+                .is_some_and(|slot| !std::mem::replace(slot, true))
+        })
+    };
+    if worker_budget::current_workers() > 1 && functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        functions.par_iter().all(unique)
+    } else {
+        functions.iter().all(unique)
+    }
 }
 
 pub(super) fn unique_layout_rows(

@@ -4,7 +4,7 @@
 // and encode every selected instruction row across all functions
 // (`encode_program` / `compute`) into a shared `SelectedFormEncodedRowStore`.
 // When multiple workers are available and at least two functions are present,
-// we encode functions in parallel into per-function stores and merge them back
+// we encode adjacent functions in parallel batches and merge them back
 // in original function order so emitted bytes and handles stay deterministic.
 //
 // Every build checks per-row encoding contracts (declared byte length, encoded
@@ -145,6 +145,15 @@ fn compute(
     if machine.physical_register_model != physical.identity() {
         return Err(OptimizedSelectedFormEncodingError::PhysicalModelMismatch);
     }
+    encode_functions(&input.functions, machine, physical, shared_frame)
+}
+
+fn encode_functions(
+    functions: &selected_instructions::SelectedFunctions,
+    machine: &Arc<post_allocation_machine::PostAllocationMachinePlan>,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+    shared_frame: &Arc<TargetFrameLayoutPlan>,
+) -> Result<SelectedFormEncoding, OptimizedSelectedFormEncodingError> {
     let target = machine.target;
     let row_count: usize = machine
         .functions
@@ -152,7 +161,7 @@ fn compute(
         .flat_map(|machine_function| &machine_function.blocks)
         .map(|machine_block| machine_block.instructions.len())
         .sum();
-    if input.functions.len() != machine.functions.len() {
+    if functions.len() != machine.functions.len() {
         return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
     }
     let encode_function =
@@ -208,53 +217,56 @@ fn compute(
             }
             Ok(())
         };
-    let (rows, mut encoded) = if worker_budget::current_workers() > 1 && input.functions.len() >= 2
-    {
+    let (rows, mut encoded) = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
         use worker_budget::prelude::*;
-        let mut jobs: Vec<(usize, usize)> = machine
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(idx, mf)| {
-                let count: usize = mf.blocks.iter().map(|b| b.instructions.len()).sum();
-                (idx, count)
-            })
-            .collect();
-        // Sort longest-first so one large function starts immediately instead
-        // of stalling the tail of the worker pool after small functions finish.
-        jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
-            (b_len, a_idx).cmp(&(a_len, b_idx))
-        });
-        let mut encoded_functions: Vec<(
-            usize,
-            Result<
-                (
-                    Vec<machine_code::SelectedFormEncodingRow>,
-                    SelectedFormEncodedRowStore,
-                ),
-                OptimizedSelectedFormEncodingError,
-            >,
-        )> = jobs
+        // Adjacent small functions share the same byte arena and footprint
+        // table. Keep large functions independent and start the largest jobs
+        // first. Only the merge determines global handles and error order.
+        let target_rows = row_count
+            .div_ceil(worker_budget::current_workers() * 8)
+            .min(4096);
+        let mut jobs = Vec::new();
+        let mut first = 0;
+        let mut pending = 0;
+        for (index, function) in machine.functions.iter().enumerate() {
+            let count = function
+                .blocks
+                .iter()
+                .map(|block| block.instructions.len())
+                .sum::<usize>();
+            if index > first && pending + count > target_rows {
+                jobs.push((first..index, pending));
+                first = index;
+                pending = 0;
+            }
+            pending += count;
+        }
+        jobs.push((first..functions.len(), pending));
+        jobs.sort_unstable_by_key(|(range, count)| (std::cmp::Reverse(*count), range.start));
+        let mut batches: Vec<_> = jobs
             .into_par_iter()
             .with_max_len(1)
-            .map(|(idx, count)| {
+            .map(|(mut range, count)| {
+                let start = range.start;
                 let mut local_rows = Vec::with_capacity(count);
                 let mut local_encoded = SelectedFormEncodedRowStore::with_row_capacity(count);
-                let res = encode_function(
-                    &input.functions[idx],
-                    &machine.functions[idx],
-                    frame.and_then(|plan| plan.functions.get(idx)),
-                    &mut local_rows,
-                    &mut local_encoded,
-                );
+                let result = range.try_for_each(|index| {
+                    encode_function(
+                        &functions[index],
+                        &machine.functions[index],
+                        shared_frame.functions.get(index),
+                        &mut local_rows,
+                        &mut local_encoded,
+                    )
+                });
                 local_encoded.seal();
-                (idx, res.map(|()| (local_rows, local_encoded)))
+                (start, result.map(|()| (local_rows, local_encoded)))
             })
             .collect();
-        encoded_functions.sort_unstable_by_key(|(idx, _)| *idx);
+        batches.sort_unstable_by_key(|(start, _)| *start);
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
-        for (_, item) in encoded_functions {
+        for (_, item) in batches {
             let (mut local_rows, local_encoded) = item?;
             encoded.append_from(&local_encoded, &mut local_rows);
             rows.extend(local_rows);
@@ -263,13 +275,13 @@ fn compute(
     } else {
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
-        for (idx, (function, machine_function)) in
-            input.functions.iter().zip(&machine.functions).enumerate()
+        for (index, (function, machine_function)) in
+            functions.iter().zip(&machine.functions).enumerate()
         {
             encode_function(
                 function,
                 machine_function,
-                frame.and_then(|plan| plan.functions.get(idx)),
+                shared_frame.functions.get(index),
                 &mut rows,
                 &mut encoded,
             )?;

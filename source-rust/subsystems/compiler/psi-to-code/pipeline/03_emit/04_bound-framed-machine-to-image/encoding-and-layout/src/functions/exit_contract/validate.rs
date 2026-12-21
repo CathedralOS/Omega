@@ -150,7 +150,7 @@ pub(super) fn check_ordinary_exit_roster(
         return Err(WholeFunctionExitContractError::RootMismatch);
     }
     let encoded = &encoding.decoded;
-    let mut layout_rows = if layout_rows_strictly_increasing(layout) {
+    let mut layout_rows = if layout_rows_proven_unique(layout) {
         None
     } else {
         Some(unique_layout_rows(layout)?)

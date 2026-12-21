@@ -996,3 +996,52 @@ fn zero_fill_exit_contract_retains_the_span_and_register_roles() {
         );
     }
 }
+
+#[test]
+fn reordered_layout_uses_function_local_ids_and_falls_back_on_conflicts() {
+    let mut layout = crate::test_plans::resolved_layout();
+    let functions = &mut Arc::make_mut(&mut layout).functions;
+    for identity in 1..=2 {
+        let instructions = [1, 0]
+            .map(|index| {
+                encoded_form_and_layout(
+                    SelectedInstructionId(index),
+                    selected_instructions::MachineAlternativeKey {
+                        family: MachineAlternativeFamily::MaterializeI64,
+                        variant: 0,
+                    },
+                    Default::default(),
+                    Default::default(),
+                    vec![],
+                )
+                .1
+            })
+            .to_vec();
+        functions.push(machine_code::ResolvedSelectedFunctionLayout {
+            machine: MachineId::new(identity).unwrap(),
+            byte_count: 0,
+            blocks: vec![machine_code::ResolvedSelectedBlockLayout {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: 0,
+                instructions,
+            }],
+        });
+    }
+    assert!(layout_rows_proven_unique(&layout));
+    let change = |layout: &mut Arc<ResolvedMachineLayout>, identity| {
+        Arc::make_mut(layout).functions[1].blocks[0].instructions[0].instruction =
+            SelectedInstructionId(identity);
+    };
+    change(&mut layout, u32::MAX);
+    assert!(!layout_rows_proven_unique(&layout));
+    assert!(unique_layout_rows(&layout).is_ok());
+    change(&mut layout, 0);
+    assert!(!layout_rows_proven_unique(&layout));
+    assert!(matches!(
+        unique_layout_rows(&layout),
+        Err(WholeFunctionExitContractError::DuplicateInstruction(
+            SelectedInstructionId(0)
+        ))
+    ));
+}

@@ -871,3 +871,239 @@ fn encoded_state_on_deferred_control_kind_rejects_in_replay() {
         Err(Error::ArtifactMismatch)
     ));
 }
+
+const IMMEDIATE_BASE: u64 = 0x1122_3344_5566_7788;
+
+fn emission_fixture(
+    function_count: usize,
+    row_count: usize,
+) -> (
+    selected_instructions::SelectedFunctions,
+    std::sync::Arc<post_allocation_machine::PostAllocationMachinePlan>,
+) {
+    use post_allocation_machine::PostAllocationMachineBlock;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctions, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator,
+    };
+    use std::sync::Arc;
+    let (physical, selected, machine) = fixture();
+    let mut plan = post_allocation_machine::test_support::placeholder_plan();
+    let mut functions = SelectedFunctions::default();
+    for position in 0..function_count {
+        let mut function = selected_function();
+        let identity = MachineId::new(position as u64 + 1).unwrap();
+        Arc::make_mut(&mut function.contracts).machine = identity;
+        let mut instructions = Vec::with_capacity(row_count - 1);
+        let mut allocated = Vec::with_capacity(row_count);
+        for index in 0..row_count {
+            let mut operation = selected.clone();
+            let mut physical_row = machine.clone();
+            operation.id = SelectedInstructionId(index as u32);
+            physical_row.instruction = operation.id;
+            if index + 1 == row_count {
+                make_jump_fixture(&mut operation, &mut physical_row, physical);
+                let source = semantic_vocabulary::BlockId::new(1).unwrap();
+                function.blocks = vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(source),
+                    instructions: std::mem::take(&mut instructions),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: operation,
+                        successor: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                            block: SelectedBlockId(0),
+                            source_target: source,
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            structural_case: None,
+                            work: vec![],
+                        },
+                    },
+                }]
+                .into();
+            } else {
+                operation.kind = SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(
+                        (IMMEDIATE_BASE + (position * row_count + index) as u64).into(),
+                    ),
+                };
+                instructions.push(operation);
+            }
+            allocated.push(physical_row);
+        }
+        functions.push(function);
+        Arc::get_mut(&mut plan)
+            .unwrap()
+            .functions
+            .push(PostAllocationMachineFunction {
+                machine: identity,
+                outgoing_arguments: vec![],
+                local_storage_slots: vec![],
+                blocks: vec![PostAllocationMachineBlock {
+                    block: SelectedBlockId(0),
+                    instructions: allocated,
+                }],
+            });
+    }
+    (functions, plan)
+}
+
+#[test]
+fn batched_emission_preserves_rows_and_rejects_missing_instructions_in_order() {
+    use std::sync::Arc;
+    let physical = isa_x86_64::validated_x86_64_physical_register_model();
+    let (functions, plan) = emission_fixture(65, 8);
+    let frame = Arc::new(machine_code::test_support::placeholder_frame_plan(vec![]));
+    let encode = || super::super::encode_functions(&functions, &plan, physical, &frame).unwrap();
+    let parallel = worker_budget::ExecutionBudget::with_workers(2).unwrap();
+    let mut encoding = Arc::new(encode());
+    assert_eq!(*encoding, parallel.run(encode));
+    let input = machine_code::layout_requirements::EncodedLayoutRequirements {
+        machine: encoding.machine.clone(),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(&plan.selected),
+        target: plan.target,
+        functions: functions
+            .iter()
+            .map(encoding_admission::layout_requirements::prepare_function_control)
+            .collect(),
+        alternatives: plan
+            .functions
+            .iter()
+            .map(encoding_admission::layout_requirements::prepare_function_alternatives)
+            .collect(),
+    };
+    let resolve = || crate::compute(&input, physical, &encoding);
+    let layout = resolve().unwrap();
+    assert_eq!(layout, parallel.run(resolve).unwrap());
+    let rows = &mut Arc::make_mut(&mut encoding).rows;
+    rows.truncate(64 * 8 + 3);
+    let missing = || crate::compute(&input, physical, &encoding).unwrap_err();
+    assert_eq!(
+        parallel.run(missing),
+        crate::OptimizedResolvedSelectedFormLayoutError::MissingInstruction(SelectedInstructionId(
+            3
+        ))
+    );
+    Arc::make_mut(&mut encoding).rows[10].instruction = SelectedInstructionId(99);
+    let first = || crate::compute(&input, physical, &encoding).unwrap_err();
+    assert_eq!(
+        parallel.run(first),
+        crate::OptimizedResolvedSelectedFormLayoutError::MissingInstruction(SelectedInstructionId(
+            2
+        ))
+    );
+}
+
+// A cold invocation constructs new function tables, encodes distinct immediates
+// and a backwards jump per function, and checks every byte after timing.
+#[test]
+#[ignore = "release repetition benchmark"]
+fn cold_emission() {
+    use encoding_admission::layout_requirements;
+    use machine_code::layout_requirements::EncodedLayoutRequirements;
+    use post_allocation_machine::PostAllocationMachinePlanHandle;
+    use selected_instructions::SelectedInstructionPlanHandle;
+    use std::sync::Arc;
+    use std::time::Instant;
+    use worker_budget::prelude::*;
+
+    const FUNCTIONS: usize = 2048;
+    const ROWS: usize = 256;
+    let workers = std::env::var("EMIT_WORKERS")
+        .unwrap_or_else(|_| "1".into())
+        .parse()
+        .unwrap();
+    let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+    let physical = isa_x86_64::validated_x86_64_physical_register_model();
+    let (functions, plan) = emission_fixture(FUNCTIONS, ROWS);
+    let frame = Arc::new(machine_code::test_support::placeholder_frame_plan(vec![]));
+    budget.run(move || {
+        assert_eq!(worker_budget::current_workers(), workers);
+        let start = Instant::now();
+        let origins: Vec<_> = super::super::frame_protocol::function_origins(&functions);
+        let projected = Instant::now();
+        let encoding =
+            Arc::new(super::super::encode_functions(&functions, &plan, physical, &frame).unwrap());
+        let encoded = Instant::now();
+        let input = EncodedLayoutRequirements {
+            machine: PostAllocationMachinePlanHandle::of(&plan),
+            selected: SelectedInstructionPlanHandle::of(&plan.selected),
+            target: plan.target,
+            functions: functions
+                .iter()
+                .collect::<Vec<_>>()
+                .into_par_iter()
+                .map(layout_requirements::prepare_function_control)
+                .collect(),
+            alternatives: plan
+                .functions
+                .par_iter()
+                .map(layout_requirements::prepare_function_alternatives)
+                .collect(),
+        };
+        let prepared = Instant::now();
+        drop((functions, plan));
+        let retired = Instant::now();
+        let layout = crate::compute(&input, physical, &encoding).unwrap();
+        let resolved = Instant::now();
+        let controls = machine_code::EncodedControlIndex::for_layout(&encoding, &layout).unwrap();
+        let indexed = Instant::now();
+        let fragments: Vec<_> = origins
+            .par_iter()
+            .zip(layout.functions.par_iter())
+            .map(|(origin, function)| {
+                let writer = crate::frame_application::FrameWriter::new(
+                    origin.machine,
+                    function.byte_count,
+                    &[],
+                    &[],
+                )
+                .unwrap();
+                crate::fragment_emission::emit_function(origin, function, writer)
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        let emitted = Instant::now();
+        std::hint::black_box(&controls);
+        drop((controls, input, origins));
+        let finished = Instant::now();
+        std::hint::black_box(&layout);
+        let bytes: usize = fragments.iter().map(|fragment| fragment.bytes.len()).sum();
+        let elapsed = |first: Instant, last: Instant| (last - first).as_secs_f64() * 1000.;
+        eprintln!(
+            "cold workers={workers} bytes={bytes} origins={:.3} encode={:.3} \
+            requirements={:.3} retire={:.3} layout={:.3} controls={:.3} \
+            emit={:.3} release={:.3} total={:.3}",
+            elapsed(start, projected),
+            elapsed(projected, encoded),
+            elapsed(encoded, prepared),
+            elapsed(prepared, retired),
+            elapsed(retired, resolved),
+            elapsed(resolved, indexed),
+            elapsed(indexed, emitted),
+            elapsed(emitted, finished),
+            elapsed(start, finished)
+        );
+        assert_eq!(fragments.len(), FUNCTIONS);
+        assert_eq!(encoding.rows.len(), ROWS * FUNCTIONS);
+        for (position, fragment) in std::hint::black_box(fragments).iter().enumerate() {
+            let mut expected = Vec::new();
+            for index in 0..ROWS - 1 {
+                let ordinal = position * ROWS + index;
+                let offset = expected.len();
+                expected.extend([0x48, 0xb8]);
+                expected.extend((IMMEDIATE_BASE + ordinal as u64).to_le_bytes());
+                assert_eq!(
+                    encoding.encoded.bytes(encoding.rows[ordinal].code),
+                    &expected[offset..]
+                );
+            }
+            expected.push(0xe9);
+            expected.extend((-(expected.len() as i32 + 4)).to_le_bytes());
+            assert_eq!(fragment.bytes, expected);
+        }
+    });
+}
