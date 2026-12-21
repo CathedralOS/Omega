@@ -32,7 +32,7 @@ Each twin changes only the selected field from `kept` to `false`. The neighbor
 
 Parameter and another-machine transports require `kept == true` so the true
 subject arrives. They do not re-establish `Held` after the qualification.
-Reject fragments are `bool8::Held` and `cannot prove initializer`.
+Reject fragments are `bool8::Held` and `cannot prove the value of this cast is in the domain it adds`.
 
 On Linux x86_64, all nine positives report native exit 0 and interpreter exit 0
 from the native/Psi comparison. All nine twins reject. Windows, macOS, and QEMU were

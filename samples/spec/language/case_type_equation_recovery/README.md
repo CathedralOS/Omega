@@ -79,12 +79,8 @@ pinned in this folder under the same sentence:
 Each `invalid/main.omg` differs from its positive by one line: the `Boolean`
 alternative of the default domain loses `T == bool8`. That removes one
 requirement from the recorded list, so matching `Boolean` no longer recovers the
-equation and the `bool8` payload is no longer a `T`. The diagnostic names the
-missing requirement:
-
-```text
-error: machine `extract` state `entry` return value expects `T`, but the value is delivered as `bool8`
-```
+equation and the `bool8` payload is no longer a `T`. The local twin reports that
+the `bool8` payload conflicts with the common `i32` result of the match.
 
 ## Requirement layers
 

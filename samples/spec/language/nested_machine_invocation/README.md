@@ -29,14 +29,12 @@ declarations and operands; it adds no runtime environment.
 
 Every positive returns its authored exit 0 in Terminal Psi and Windows x86-64
 native execution. Every twin changes only the nested helper's result from its
-supplied `T` to `bool8` and rejects at that result.
+supplied `T` to the Boolean literal `true` and rejects at that result.
 
-Each twin instantiates `T` at `u64`, so the specialized copy rejects first:
-``this value has scalar carrier `bool8` but the machine's result requires `u64` ``.
-The generic template is judged on its own as well. With `T` instantiated at
-`bool8` instead, no specialization fails, and the template rejects with
-``this value has type `bool8` but the machine's result requires the type
-parameter `T` `` (stage 06 unit test
+Each twin instantiates `T` at `u64`, so the specialized copy rejects the Boolean
+result first. The generic template is judged on its own as well. Even when
+`T` is instantiated at `bool8`, the literal cannot supply an arbitrary `T`
+(stage 06 unit test
 `a_concrete_value_is_rejected_where_the_template_requires_its_parameter`), so a
 helper that only works for the requested instance still does not compile.
 
