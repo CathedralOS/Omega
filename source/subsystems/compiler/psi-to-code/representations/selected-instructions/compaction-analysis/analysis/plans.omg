@@ -1,22 +1,4 @@
-// Caller-owned rows for fixed inputs, liveness and live ranges.
-
-public const ACCESS_USE: u8 = 0u8;
-public const ACCESS_DEF: u8 = 1u8;
-public const ACCESS_USE_DEF: u8 = 2u8;
-
-public const ARCH_ACTION_USE: u8 = 0u8;
-public const ARCH_ACTION_DEF: u8 = 1u8;
-public const ARCH_ACTION_CLOBBER: u8 = 2u8;
-
-// --- constraints.rs ---
-
-public data SelectedFixedInputConstraint [copy] {
-    machine_id: u64;
-    source_value: u64;
-    parameter_index: u64;
-    machine_register: u32;
-    fixed_view: u32;
-}
+// Caller-owned rows for liveness and live ranges.
 
 public data EntryDefinition [copy] {
     virtual_register: u32;
@@ -109,35 +91,6 @@ public machine live_ranges_overlap_from(
             },
             _ -> false
         }
-    }
-}
-
-public data FixedInputCursor [copy] {
-    invoke_no_normal_count: u64;
-    fixed_input_len: u64;
-}
-
-public machine fixed_input_cursor_init(
-) -> FixedInputCursor
-    ensures result.invoke_no_normal_count == 0u64 && result.fixed_input_len == 0u64 {
-    FixedInputCursor { invoke_no_normal_count: 0u64, fixed_input_len: 0u64 }
-}
-
-public machine constraints_push_fixed_input_into(
-    fixed_inputs: @mutable [SelectedFixedInputConstraint],
-    cursor: @mutable FixedInputCursor,
-    row: SelectedFixedInputConstraint
-) -> bool8
-    requires cursor.fixed_input_len <= fixed_inputs.length
-    ensures cursor.fixed_input_len <= fixed_inputs.length {
-    let fixed_input_index: u64 = cursor.fixed_input_len;
-    match fixed_input_index < fixed_inputs.length {
-        true -> {
-            fixed_inputs[fixed_input_index] = row;
-            cursor.fixed_input_len = fixed_input_index + 1u64;
-            true
-        },
-        _ -> false
     }
 }
 

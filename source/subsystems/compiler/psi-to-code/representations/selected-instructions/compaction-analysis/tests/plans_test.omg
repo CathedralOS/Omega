@@ -25,25 +25,9 @@ machine require_true(
     }
 }
 
-public machine test_constraints_liveness_and_live_range_overlap()
+public machine test_liveness_and_live_range_overlap()
     satisfies PlansTests::run
     crashes? Trap {
-    mutable inputs: [|pl|::SelectedFixedInputConstraint; 1];
-    mutable constraints: |pl|::FixedInputCursor = |pl|::fixed_input_cursor_init();
-    require_true(|pl|::constraints_push_fixed_input_into(
-        @mutable inputs[..],
-        @mutable constraints,
-        |pl|::SelectedFixedInputConstraint {
-            machine_id: 1u64,
-            source_value: 10u64,
-            parameter_index: 0u64,
-            machine_register: 3u32,
-            fixed_view: 7u32
-        }
-    ));
-    require_true(constraints.fixed_input_len == 1u64);
-    require_true(inputs[0u64].fixed_view == 7u32);
-
     mutable funcs: [|pl|::FlatFunctionLiveness; 1];
     mutable blocks: [|pl|::BlockLivenessSummary; 1];
     mutable header: |pl|::FlatLivenessPlanHeader = |pl|::flat_liveness_plan_header_init(100u64, 1u64, 2u64, 0u8);
@@ -108,35 +92,6 @@ public machine test_constraints_liveness_and_live_range_overlap()
     header.func_len = 99u64;
     require_true(!|pl|::liveness_plan_eq_from(header, @funcs[..], @blocks[..], header, @funcs[..], @blocks[..]));
     require_true(|pl|::live_ranges_overlap_from(@left[..], 99u64, @right[..], 0u64));
-}
-
-machine fill_unbounded_fixed_inputs(
-    rows: @mutable [|pl|::SelectedFixedInputConstraint],
-    cursor: @mutable |pl|::FixedInputCursor,
-    idx: u64,
-    count: u64
-)
-    requires cursor.fixed_input_len <= rows.length && idx <= count && count <= 64u64
-    ensures cursor.fixed_input_len <= rows.length
-    terminates by count - idx
-    crashes? Trap {
-    transition idx < count {
-        false -> {},
-        true -> {
-            require_true(|pl|::constraints_push_fixed_input_into(
-                rows,
-                cursor,
-                |pl|::SelectedFixedInputConstraint {
-                    machine_id: idx + 1u64,
-                    source_value: idx * 3u64,
-                    parameter_index: idx,
-                    machine_register: idx as u32,
-                    fixed_view: (100u64 + idx) as u32
-                }
-            ));
-            fill_unbounded_fixed_inputs(rows, cursor, idx + 1u64, count)
-        }
-    }
 }
 
 machine fill_unbounded_liveness_plan(
@@ -218,18 +173,9 @@ machine fill_disjoint_fragments(
     }
 }
 
-public machine test_unbounded_plans_slices_past_16()
+public machine test_multi_function_liveness_and_fragment_capacity()
     satisfies PlansTests::run
     crashes? Trap {
-    // 1. 32 fixed inputs (> legacy PLAN_MAX_FIXED_INPUTS=16) + capacity-full refusal.
-    mutable fixed_inputs: [|pl|::SelectedFixedInputConstraint; 32];
-    mutable fi_cursor: |pl|::FixedInputCursor = |pl|::fixed_input_cursor_init();
-    fill_unbounded_fixed_inputs(@mutable fixed_inputs[..], @mutable fi_cursor, 0u64, 32u64);
-    require_true(fi_cursor.fixed_input_len == 32u64 && fixed_inputs[31u64].fixed_view == 131u32);
-    let extra_row: |pl|::SelectedFixedInputConstraint = fixed_inputs[0u64];
-    require_true(!|pl|::constraints_push_fixed_input_into(@mutable fixed_inputs[..], @mutable fi_cursor, extra_row));
-
-    // 2. 32 functions (>16) spanning 64 blocks (>16) with deep equality, mutation mismatch, and out-of-range refusal.
     mutable funcs_a: [|pl|::FlatFunctionLiveness; 32];
     mutable blocks_a: [|pl|::BlockLivenessSummary; 64];
     mutable header_a: |pl|::FlatLivenessPlanHeader = |pl|::flat_liveness_plan_header_init(100u64, 1u64, 2u64, 0u8);
@@ -243,14 +189,14 @@ public machine test_unbounded_plans_slices_past_16()
     fill_unbounded_liveness_plan(@mutable funcs_b[..], @mutable header_b, @mutable blocks_b[..], 0u64, 32u64);
     require_true(|pl|::liveness_plan_eq_from(header_a, @funcs_a[..], @blocks_a[..], header_b, @funcs_b[..], @blocks_b[..]));
 
-    // Mutating block 63 breaks equality; corrupted block span fails closed.
+    // Verify that a change in the last block breaks equality and reject a corrupted span.
     blocks_b[63u64].instruction_count = 999u64;
     require_true(!|pl|::liveness_plan_eq_from(header_a, @funcs_a[..], @blocks_a[..], header_b, @funcs_b[..], @blocks_b[..]));
     blocks_b[63u64].instruction_count = blocks_a[63u64].instruction_count;
     funcs_b[31u64].block_len = 5u64;
     require_true(!|pl|::liveness_plan_eq_from(header_a, @funcs_a[..], @blocks_a[..], header_b, @funcs_b[..], @blocks_b[..]));
 
-    // 3. 32 live-range fragments (> legacy PLAN_MAX_FRAGMENTS=16): disjoint then overlapping on fragment 31.
+    // Check disjoint ranges, then introduce overlap in the final fragment.
     mutable frags_a: [|pl|::LiveRangeFragment; 32];
     mutable lr_a_cur: |pl|::LiveRangeCursor = |pl|::live_range_cursor_init(0u32, 0u32);
     mutable frags_b: [|pl|::LiveRangeFragment; 32];
