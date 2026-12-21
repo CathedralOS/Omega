@@ -253,10 +253,7 @@ fn packed_vec_load_info(
     match kind {
         Kind::PackedLoad512 { .. } if features.contains(X86TargetFeature::Avx512f) => (),
         Kind::PackedBroadcastLoad64To256 { .. } | Kind::PackedBroadcastLoad128To256 { .. }
-            if features.contains(X86TargetFeature::Avx2) =>
-        {
-            ()
-        }
+            if features.contains(X86TargetFeature::Avx2) => {}
         Kind::PackedLoad256 { .. }
         | Kind::PackedLoad128 { .. }
         | Kind::PackedLoad64ZeroExtend { .. }

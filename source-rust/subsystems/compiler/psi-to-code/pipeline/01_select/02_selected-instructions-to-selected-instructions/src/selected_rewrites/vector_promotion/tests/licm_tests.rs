@@ -891,80 +891,53 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
     // The outer body is the inner preheader. The two reads straddle a
     // block boundary and a store. Only shared input may reuse the first read.
     use SelectedInstructionKind as Kind;
-    use target::{X86FeatureSet, X86TargetFeature};
+    use target::{
+        X86FeatureSet,
+        X86TargetFeature::{Avx2, Avx512bw, Avx512f, Sse2},
+    };
+    use terminal_psi::StructuralAccess::{MutableBorrow, SharedBorrow};
     let wide = keys.packed_load_256.unwrap();
     let zmm = keys.packed_load_512.unwrap();
+    let broadcast64 = Kind::PackedBroadcastLoad64To256 { byte_offset: 0 };
+    let broadcast128 = Kind::PackedBroadcastLoad128To256 { byte_offset: 0 };
+    let broadcast_word = Kind::PackedBroadcastGpr512 { lane_bytes: 2 };
     for (kind, key, feature, access, expected) in [
-        (
-            Kind::PackedBroadcastLoad64To256 { byte_offset: 0 },
-            wide,
-            X86TargetFeature::Avx2,
-            StructuralAccess::SharedBorrow,
-            1,
-        ),
-        (
-            Kind::PackedBroadcastLoad128To256 { byte_offset: 0 },
-            wide,
-            X86TargetFeature::Avx2,
-            StructuralAccess::SharedBorrow,
-            1,
-        ),
-        (
-            Kind::PackedBroadcastLoad128To256 { byte_offset: 0 },
-            wide,
-            X86TargetFeature::Avx2,
-            StructuralAccess::MutableBorrow,
-            0,
-        ),
+        (broadcast64, wide, Avx2, SharedBorrow, 1),
+        (broadcast64, wide, Sse2, SharedBorrow, 0),
+        (broadcast128, wide, Avx2, SharedBorrow, 1),
+        (broadcast128, wide, Avx2, MutableBorrow, 0),
         (
             Kind::PackedLoad256 { byte_offset: 0 },
             wide,
-            X86TargetFeature::Avx2,
-            StructuralAccess::SharedBorrow,
+            Avx2,
+            SharedBorrow,
             1,
         ),
         (
             Kind::PackedLoad512 { byte_offset: 0 },
             zmm,
-            X86TargetFeature::Avx512f,
-            StructuralAccess::SharedBorrow,
+            Avx512f,
+            SharedBorrow,
             1,
         ),
         (
             Kind::PackedBroadcastGpr512 { lane_bytes: 4 },
             zmm,
-            X86TargetFeature::Avx512f,
-            StructuralAccess::SharedBorrow,
+            Avx512f,
+            SharedBorrow,
             2,
         ),
-        (
-            Kind::PackedBroadcastGpr512 { lane_bytes: 2 },
-            zmm,
-            X86TargetFeature::Avx512f,
-            StructuralAccess::SharedBorrow,
-            0,
-        ),
-        (
-            Kind::PackedBroadcastGpr512 { lane_bytes: 2 },
-            zmm,
-            X86TargetFeature::Avx512bw,
-            StructuralAccess::SharedBorrow,
-            2,
-        ),
+        (broadcast_word, zmm, Avx512f, SharedBorrow, 0),
+        (broadcast_word, zmm, Avx512bw, SharedBorrow, 2),
     ] {
         let mut registers = base_vregs[..2].to_vec();
         let build = |id, kind, constraint, base, value| {
-            let row = env.constraint(constraint).unwrap();
-            SelectedInstruction {
-                id: SelectedInstructionId(id),
+            selected_instruction_analyses::rewriting::instruction(
+                SelectedInstructionId(id),
                 kind,
-                constraint,
-                operands: vec![op_from(row, 0, base), op_from(row, 1, value)],
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
-                provenance: SelectedInstructionProvenance::default(),
-            }
+                env.constraint(constraint).unwrap(),
+                &[base, value],
+            )
         };
         let address = VirtualRegisterId(2);
         registers.push(make_vreg(address, gpr_class, SelectedInstructionId(20), 1));
