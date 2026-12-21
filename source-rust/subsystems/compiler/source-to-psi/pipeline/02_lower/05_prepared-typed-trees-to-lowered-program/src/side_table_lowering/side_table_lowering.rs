@@ -6248,87 +6248,14 @@ fn lower_from_side_tables_internal(
         }
     }
     let callback_plans = prepare_callback_plans(&context, &mut elaboration.module);
+    if updated_boundary_reach || !derived_invokes_machines.is_empty() {
+        propagate_boundary_services(
+            &mut elaboration.module,
+            updated_boundary_reach,
+            &derived_invokes_machines,
+        );
+    }
     if updated_boundary_reach {
-        // Propagate updated boundary `reaches` ceilings transitively into
-        // machines with derived ceilings (`declared_service_reach.is_none()`),
-        // without altering machines that carry an explicit authored `reaches`
-        // clause.
-        let mut changed = true;
-        while changed {
-            changed = false;
-            let machine_ceilings: Vec<(MachineId, Vec<semantic_vocabulary::ServiceId>)> =
-                elaboration
-                    .module
-                    .machines
-                    .iter()
-                    .map(|machine| (machine.id, machine.published_service_ceiling.clone()))
-                    .collect();
-            let boundary_ceilings = &elaboration.module.interfaces.boundary_machines;
-            for machine in &mut elaboration.module.machines {
-                if machine.declared_service_reach.is_some() {
-                    continue;
-                }
-                let mut added: Vec<semantic_vocabulary::ServiceId> = Vec::new();
-                for block in &machine.blocks {
-                    for operation in &block.operations {
-                        match &operation.kind {
-                            terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
-                                if let Some(entry) =
-                                    boundary_ceilings.iter().find(|entry| entry.id == *boundary)
-                                {
-                                    added.extend_from_slice(&entry.published_service_ceiling);
-                                }
-                            }
-                            terminal_psi::OperationKind::Call { callee, .. }
-                            | terminal_psi::OperationKind::CallUnit { callee, .. }
-                            | terminal_psi::OperationKind::CallStructuralScalar {
-                                callee, ..
-                            }
-                            | terminal_psi::OperationKind::CallStructural { callee, .. }
-                            | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
-                                callee,
-                                ..
-                            } => {
-                                if let Some((_, callee_ceiling)) =
-                                    machine_ceilings.iter().find(|(id, _)| *id == *callee)
-                                {
-                                    added.extend_from_slice(callee_ceiling);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    match &block.terminator {
-                        terminal_psi::Terminator::InvokeNoNormal { callee, .. } => {
-                            if let Some((_, callee_ceiling)) =
-                                machine_ceilings.iter().find(|(id, _)| *id == *callee)
-                            {
-                                added.extend_from_slice(callee_ceiling);
-                            }
-                        }
-                        terminal_psi::Terminator::ExternalCompletion { boundary, .. } => {
-                            if let Some(entry) =
-                                boundary_ceilings.iter().find(|entry| entry.id == *boundary)
-                            {
-                                added.extend_from_slice(&entry.published_service_ceiling);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                let before = machine.published_service_ceiling.len();
-                for service_id in added {
-                    if !machine.published_service_ceiling.contains(&service_id) {
-                        machine.published_service_ceiling.push(service_id);
-                    }
-                }
-                if machine.published_service_ceiling.len() != before {
-                    machine.published_service_ceiling.sort_unstable();
-                    machine.published_service_ceiling.dedup();
-                    changed = true;
-                }
-            }
-        }
         for machine in &elaboration.module.machines {
             if machine.declared_service_reach.is_none()
                 && let Some(Some(entry)) = machine_envelopes.get_mut(machine.id)
@@ -6338,72 +6265,6 @@ fn lower_from_side_tables_internal(
         }
     }
     if !derived_invokes_machines.is_empty() {
-        let mut changed = true;
-        while changed {
-            changed = false;
-            let callee_entries: Vec<(MachineId, Vec<semantic_vocabulary::ServiceId>)> = elaboration
-                .module
-                .machines
-                .iter()
-                .filter(|machine| !machine.published_synchronous_entries.is_empty())
-                .map(|machine| (machine.id, machine.published_synchronous_entries.clone()))
-                .collect();
-            let boundary_invokes = &elaboration.module.interfaces.boundary_machines;
-            for machine in &mut elaboration.module.machines {
-                if !derived_invokes_machines.contains(machine.id) {
-                    continue;
-                }
-                let mut added: Vec<semantic_vocabulary::ServiceId> = Vec::new();
-                for block in &machine.blocks {
-                    for operation in &block.operations {
-                        match &operation.kind {
-                            terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
-                                if let Some(entry) =
-                                    boundary_invokes.iter().find(|entry| entry.id == *boundary)
-                                {
-                                    added.extend_from_slice(&entry.published_synchronous_entries);
-                                }
-                            }
-                            terminal_psi::OperationKind::Call { callee, .. }
-                            | terminal_psi::OperationKind::CallUnit { callee, .. }
-                            | terminal_psi::OperationKind::CallStructuralScalar {
-                                callee, ..
-                            }
-                            | terminal_psi::OperationKind::CallStructural { callee, .. }
-                            | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
-                                callee,
-                                ..
-                            } => {
-                                if let Some((_, entries)) =
-                                    callee_entries.iter().find(|(id, _)| *id == *callee)
-                                {
-                                    added.extend_from_slice(entries);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } =
-                        &block.terminator
-                        && let Some((_, entries)) =
-                            callee_entries.iter().find(|(id, _)| *id == *callee)
-                    {
-                        added.extend_from_slice(entries);
-                    }
-                }
-                let before = machine.published_synchronous_entries.len();
-                for service_id in added {
-                    if !machine.published_synchronous_entries.contains(&service_id) {
-                        machine.published_synchronous_entries.push(service_id);
-                    }
-                }
-                if machine.published_synchronous_entries.len() != before {
-                    machine.published_synchronous_entries.sort_unstable();
-                    machine.published_synchronous_entries.dedup();
-                    changed = true;
-                }
-            }
-        }
         for machine in &elaboration.module.machines {
             if derived_invokes_machines.contains(machine.id)
                 && !machine.published_synchronous_entries.is_empty()
@@ -7643,6 +7504,99 @@ fn lower_from_side_tables_internal(
         roots,
         context.lowered_requirements,
     ))
+}
+
+/// Boundary facts are fixed. Resolve direct edges once and propagate the two
+/// independent sets to their least fixed points, preserving authored limits.
+fn propagate_boundary_services(
+    module: &mut terminal_psi::TerminalModule,
+    updated_reach: bool,
+    derived_invokes: &arena::IdSet<MachineId>,
+) {
+    fn merge(
+        target: &mut Vec<semantic_vocabulary::ServiceId>,
+        source: &[semantic_vocabulary::ServiceId],
+    ) -> bool {
+        if source.iter().all(|service| target.contains(service)) {
+            return false;
+        }
+        target.extend_from_slice(source);
+        target.sort_unstable();
+        target.dedup();
+        true
+    }
+    let mut edges = Vec::new();
+    for slot in 0..module.machines.len() {
+        let machine = &module.machines[slot];
+        let reach = updated_reach && machine.declared_service_reach.is_none();
+        let invokes = derived_invokes.contains(machine.id);
+        if !reach && !invokes {
+            continue;
+        }
+        let mut services = Vec::new();
+        let mut entries = Vec::new();
+        let mut record = |callee| {
+            if let Some(target) = module.machine_position(callee)
+                && slot != target
+            {
+                edges.push((slot, target, reach, invokes));
+            }
+        };
+        for block in &machine.blocks {
+            for operation in &block.operations {
+                if let Some(callee) = operation.kind.direct_callee() {
+                    record(callee);
+                } else if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } =
+                    &operation.kind
+                    && let Some(row) = module.boundary_machine(*boundary)
+                {
+                    if reach {
+                        services.extend_from_slice(&row.published_service_ceiling);
+                    }
+                    if invokes {
+                        entries.extend_from_slice(&row.published_synchronous_entries);
+                    }
+                }
+            }
+            if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
+                record(*callee);
+            } else if reach
+                && let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
+                    &block.terminator
+                && let Some(row) = module.boundary_machine(*boundary)
+            {
+                // External completion has no synchronous return.
+                services.extend_from_slice(&row.published_service_ceiling);
+            }
+        }
+        let machine = &mut module.machines[slot];
+        merge(&mut machine.published_service_ceiling, &services);
+        merge(&mut machine.published_synchronous_entries, &entries);
+    }
+    loop {
+        let mut changed = false;
+        for &(slot, target, reach, invokes) in &edges {
+            let [caller, callee] = module
+                .machines
+                .get_disjoint_mut([slot, target])
+                .expect("distinct slots in the fixed machine catalog");
+            if reach {
+                changed |= merge(
+                    &mut caller.published_service_ceiling,
+                    &callee.published_service_ceiling,
+                );
+            }
+            if invokes {
+                changed |= merge(
+                    &mut caller.published_synchronous_entries,
+                    &callee.published_synchronous_entries,
+                );
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 }
 
 fn queue_native_callback_conformances(

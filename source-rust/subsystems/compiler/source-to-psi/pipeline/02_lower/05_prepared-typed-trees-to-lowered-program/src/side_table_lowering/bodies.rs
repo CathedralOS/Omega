@@ -515,24 +515,24 @@ pub(crate) fn lower_machine_bodies(
 ) -> Checked<(IdTable<MachineId, Body>, SideTableScratchStats)> {
     let mut bodies: IdTable<MachineId, Body> = IdTable::default();
     let mut scratch = BodyLoweringScratch::default();
-    let plans = context.machine_plans.clone();
-
-    for &plan in &plans {
+    // Indexed preparation and lowering borrow the same plan prefix. Qualified
+    // specializations append their additional plans only after both passes.
+    let plan_count = context.machine_plans.len();
+    for slot in 0..plan_count {
+        let plan = context.machine_plans[slot];
         if let Some(signature) = signatures.get(plan.machine_id) {
             super::indexed::prepare(context, plan, signature)?;
         }
     }
-    for plan in plans {
-        let signature = signatures
-            .get(plan.machine_id)
-            .ok_or_else(|| {
-                refuse(
-                    plan.machine_id,
-                    Construct::Machine,
-                    Unserved::Machine("missing lowered signature for planned machine"),
-                )
-            })?
-            .clone();
+    for slot in 0..plan_count {
+        let plan = context.machine_plans[slot];
+        let signature = signatures.get(plan.machine_id).ok_or_else(|| {
+            refuse(
+                plan.machine_id,
+                Construct::Machine,
+                Unserved::Machine("missing lowered signature for planned machine"),
+            )
+        })?;
         let plan_overrides = context.plan_const_overrides(&plan).to_vec();
         let prev_const_overrides =
             std::mem::replace(&mut context.active_const_overrides, plan_overrides);
@@ -560,7 +560,7 @@ pub(crate) fn lower_machine_bodies(
             context,
             signatures,
             plan,
-            &signature,
+            signature,
             &mut scratch,
             collected_calls,
         );

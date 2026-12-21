@@ -317,6 +317,7 @@ fn direct_claim_edges(
 fn static_claim_read_sets(
     module: &TerminalModule,
     ordinals: Option<&MachineOrdinals>,
+    needs_walk: impl Fn(usize) -> bool,
 ) -> ClaimRows<MachineId> {
     let count = module.machines.len();
     let Some(ordinals) = ordinals else {
@@ -330,6 +331,9 @@ fn static_claim_read_sets(
     // Transitive visits use the same stamps as direct edge collection.
     visits.fill(ClaimVisit::default());
     ClaimRows::build(count, |root, reads| match direct.get(root) {
+        // An inactive machine never plans claims. Keep its direct edges so active
+        // ancestors still see every transitive read through it.
+        _ if !needs_walk(root) => true,
         None => false,
         Some([]) => true,
         Some(_) => {
@@ -760,11 +764,11 @@ pub(crate) fn publish(
     parallel: bool,
 ) -> Checked<()> {
     let type_flags = type_needs_claims(&module.types.structural_types);
-    let mut validated_catalogues = false;
     // Complete every public header before deriving call rows. The body and a
     // selected requirement can expose different contracts; neither borrows the
     // other's private promises. Boundary custody is separately authenticated.
-    for (machine, contract) in module
+    let parallel_headers = parallel && module.machines.len() >= 32;
+    let headers = module
         .execution
         .declaration_contracts
         .iter_mut()
@@ -775,8 +779,14 @@ pub(crate) fn publish(
                 .iter_mut()
                 .map(|machine| (machine.id, &mut machine.contract)),
         )
-    {
-        let needs_contract_claims = !validated_catalogues
+        .enumerate();
+    let publish_header = |(slot, (machine, contract)): (
+        usize,
+        (MachineId, &mut terminal_psi::MachineContract),
+    )|
+     -> Checked<()> {
+        // The first header always validates the shared catalogues.
+        let needs_contract_claims = slot == 0
             || !contract.entry_claims.is_empty()
             || type_flags.as_deref().is_none_or(|flags| {
                 contract.structural_parameters.iter().any(|parameter| {
@@ -790,7 +800,6 @@ pub(crate) fn publish(
                 &module.types.structural_types,
             )
             .map_err(|error| preparation_error(machine, error, None))?;
-            validated_catalogues = true;
         }
         terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents(
             &module.types.structural_types,
@@ -804,7 +813,20 @@ pub(crate) fn publish(
             source_span: None,
             detail: detail.into(),
             obligation: None,
-        })?;
+        })
+    };
+    if parallel_headers {
+        use worker_budget::prelude::*;
+        let work: Vec<_> = headers.collect();
+        let results: Vec<_> = work.into_par_iter().map(publish_header).collect();
+        // Report failures in declaration order regardless of worker completion.
+        for result in results {
+            result?;
+        }
+    } else {
+        for header in headers {
+            publish_header(header)?;
+        }
     }
     terminal_semantics::plain_affine::publish_callable_claims(
         &mut module.execution.callables.contracts,
@@ -842,7 +864,8 @@ pub(crate) fn publish(
         _ => vec![true; module.machines.len()],
     };
     if needs_walk.iter().any(|&flag| flag) {
-        let read_sets = static_claim_read_sets(module, machine_ordinals.as_ref());
+        let read_sets =
+            static_claim_read_sets(module, machine_ordinals.as_ref(), |slot| needs_walk[slot]);
         struct PlannedClaims<'a> {
             reads: Option<&'a [MachineId]>,
             plan: Result<
@@ -1070,11 +1093,19 @@ mod tests {
             unit_machine(4, vec![call_machine_val]),
         ];
 
-        let sets = static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref());
+        let sets =
+            static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref(), |_| true);
         assert_eq!(sets.get(0).unwrap(), [id(2), id(3)]);
         assert_eq!(sets.get(1).unwrap(), [id(3)]);
         assert!(sets.get(2).unwrap().is_empty());
         assert_eq!(sets.get(3), None);
+        let active =
+            static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref(), |slot| {
+                slot == 0 || slot == 3
+            });
+        assert_eq!(active.get(0), sets.get(0));
+        assert!(active.get(1).unwrap().is_empty());
+        assert_eq!(active.get(3), None);
     }
 
     #[test]
@@ -1111,7 +1142,7 @@ mod tests {
         assert_eq!(direct.get(3), None);
         assert_eq!(direct.get(4).unwrap(), [1]);
         assert_eq!(&*direct.entries, &[1, 2, 1]);
-        let reads = static_claim_read_sets(&module, Some(&ordinals));
+        let reads = static_claim_read_sets(&module, Some(&ordinals), |_| true);
         assert_eq!(reads.get(0).unwrap(), [id(2), id(3)]);
         assert_eq!(reads.get(3), None);
     }
@@ -1141,7 +1172,8 @@ mod tests {
             unit_machine(5, Vec::new()),
         ];
 
-        let sets = static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref());
+        let sets =
+            static_claim_read_sets(&module, MachineOrdinals::new(&module).as_ref(), |_| true);
         assert_eq!(sets.get(0).unwrap(), [id(4)]);
         assert_eq!(sets.get(1), None);
         assert_eq!(sets.get(2), None);
@@ -1433,7 +1465,7 @@ mod tests {
         module.machines.push(unit_machine(1, Vec::new()));
         let ordinals = MachineOrdinals::new(&module);
         assert!(ordinals.is_none());
-        let reads = static_claim_read_sets(&module, ordinals.as_ref());
+        let reads = static_claim_read_sets(&module, ordinals.as_ref(), |_| true);
         assert!((0..module.machines.len()).all(|root| reads.get(root).is_none()));
     }
 
@@ -1474,7 +1506,7 @@ mod tests {
         assert_eq!(index.get(id(2)), Some(2));
         assert_eq!(index.get(id(9)), None);
 
-        let sets = static_claim_read_sets(&module, Some(&index));
+        let sets = static_claim_read_sets(&module, Some(&index), |_| true);
         assert_eq!(sets.get(0).unwrap(), [id(1), id(2)]);
         assert!(sets.get(1).unwrap().is_empty());
         assert_eq!(sets.get(2).unwrap(), [id(1)]);
