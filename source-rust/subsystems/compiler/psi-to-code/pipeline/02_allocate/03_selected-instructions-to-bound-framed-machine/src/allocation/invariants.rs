@@ -318,30 +318,80 @@ fn verify_function_register_homes_with_scratch(
     Ok(())
 }
 
-fn collect_slot_address_registers(
-    function: &SelectedFunction,
-    target_frame: FrameStorageSlotId,
-) -> Vec<VirtualRegisterId> {
-    let mut address_registers = Vec::new();
-    for block in function.blocks.iter() {
-        for inst in &block.instructions {
-            if let selected_instructions::SelectedInstructionKind::FrameAddress { slot, .. } =
-                inst.kind
-                && slot == target_frame
-            {
-                for operand in &inst.operands {
-                    if operand.access != register_model::RegisterOperandAccess::Use
-                        && !address_registers.contains(&operand.virtual_register)
+/// Shared reloads in one rewritten function all see the same address
+/// definitions. Collect them once on the first shared slot, then follow
+/// copies and edge bindings independently for each slot.
+pub(crate) struct SpillReloadVerifier<'function> {
+    function: &'function SelectedFunction,
+    addresses: std::cell::OnceCell<Vec<(FrameStorageSlotId, VirtualRegisterId)>>,
+}
+
+impl<'function> SpillReloadVerifier<'function> {
+    pub(crate) fn new(function: &'function SelectedFunction) -> Self {
+        Self {
+            function,
+            addresses: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn address_registers(&self, target_frame: FrameStorageSlotId) -> Vec<VirtualRegisterId> {
+        let addresses = self.addresses.get_or_init(|| {
+            let mut addresses = Vec::new();
+            for block in &self.function.blocks {
+                for instruction in &block.instructions {
+                    if let selected_instructions::SelectedInstructionKind::FrameAddress {
+                        slot,
+                        ..
+                    } = instruction.kind
                     {
-                        address_registers.push(operand.virtual_register);
+                        for operand in &instruction.operands {
+                            if operand.access != register_model::RegisterOperandAccess::Use {
+                                addresses.push((slot, operand.virtual_register));
+                            }
+                        }
                     }
                 }
             }
+            addresses
+        });
+        let mut address_registers = Vec::new();
+        for &(slot, register) in addresses {
+            if slot == target_frame && !address_registers.contains(&register) {
+                address_registers.push(register);
+            }
         }
+        if !address_registers.is_empty() {
+            propagate_slot_addresses(self.function, &mut address_registers);
+        }
+        address_registers
     }
-    if address_registers.is_empty() {
-        return address_registers;
+
+    pub(crate) fn verify(
+        &self,
+        slot: LocalStorageSlotId,
+        victim_boundaries: &[SelectedInstructionId],
+        victim_block_start_boundaries: &[usize],
+        victim_reloads: &[(usize, SelectedInstructionId)],
+    ) -> Result<(), PostAllocationInvariantError> {
+        if victim_reloads.is_empty() {
+            return Ok(());
+        }
+        let slot_address_registers = self.address_registers(FrameStorageSlotId::Local(slot));
+        verify_reloads(
+            self.function,
+            &slot_address_registers,
+            slot,
+            victim_boundaries,
+            victim_block_start_boundaries,
+            victim_reloads,
+        )
     }
+}
+
+fn propagate_slot_addresses(
+    function: &SelectedFunction,
+    address_registers: &mut Vec<VirtualRegisterId>,
+) {
     // Propagate through pure pointer copies, constant offsets, and edge bindings until fixed point.
     loop {
         let mut changed = false;
@@ -404,7 +454,6 @@ fn collect_slot_address_registers(
             break;
         }
     }
-    address_registers
 }
 
 fn instruction_writes_frame_slot(
@@ -437,28 +486,19 @@ pub fn verify_spill_reload_not_clobbered(
     victim_boundaries: &[SelectedInstructionId],
     victim_reloads: &[(usize, SelectedInstructionId)],
 ) -> Result<(), PostAllocationInvariantError> {
-    verify_spill_reload_not_clobbered_with_block_starts(
-        function,
-        slot,
-        victim_boundaries,
-        &[],
-        victim_reloads,
-    )
+    SpillReloadVerifier::new(function).verify(slot, victim_boundaries, &[], victim_reloads)
 }
 
-pub(crate) fn verify_spill_reload_not_clobbered_with_block_starts(
+fn verify_reloads(
     function: &SelectedFunction,
+    slot_address_registers: &[VirtualRegisterId],
     slot: LocalStorageSlotId,
     victim_boundaries: &[SelectedInstructionId],
     victim_block_start_boundaries: &[usize],
     victim_reloads: &[(usize, SelectedInstructionId)],
 ) -> Result<(), PostAllocationInvariantError> {
-    if victim_reloads.is_empty() {
-        return Ok(());
-    }
     let machine = function.machine;
     let target_frame = FrameStorageSlotId::Local(slot);
-    let slot_address_registers = collect_slot_address_registers(function, target_frame);
     let boundary_set = if victim_boundaries.len() > 8 {
         let mut set = StampSet::new();
         for &id in victim_boundaries {
@@ -513,7 +553,7 @@ pub(crate) fn verify_spill_reload_not_clobbered_with_block_starts(
                     safe_in_block = true;
                     break;
                 }
-                if instruction_writes_frame_slot(inst, target_frame, &slot_address_registers) {
+                if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
                     return Err(PostAllocationInvariantError::ClobberedSpillReload {
                         machine,
                         slot,
@@ -581,7 +621,7 @@ pub(crate) fn verify_spill_reload_not_clobbered_with_block_starts(
                     hit_boundary = true;
                     break;
                 }
-                if instruction_writes_frame_slot(inst, target_frame, &slot_address_registers) {
+                if instruction_writes_frame_slot(inst, target_frame, slot_address_registers) {
                     return Err(PostAllocationInvariantError::ClobberedSpillReload {
                         machine,
                         slot,
@@ -1546,8 +1586,7 @@ mod tests {
 
         // Block 1 has a block-start boundary AND a later clobber (inst 1): MUST fail!
         assert_eq!(
-            verify_spill_reload_not_clobbered_with_block_starts(
-                &mk_fn(true),
+            SpillReloadVerifier::new(&mk_fn(true)).verify(
                 spill_slot,
                 &[],
                 &[1],
@@ -1564,8 +1603,7 @@ mod tests {
         // Without the later clobber in Block 1, Block 1's block-start boundary cleanly
         // shields Block 2's reload from Block 0's earlier store.
         assert_eq!(
-            verify_spill_reload_not_clobbered_with_block_starts(
-                &mk_fn(false),
+            SpillReloadVerifier::new(&mk_fn(false)).verify(
                 spill_slot,
                 &[],
                 &[1],

@@ -86,6 +86,8 @@ pub(crate) fn assign_source_reusing(
     )
 }
 
+const BATCH_THRESHOLD: usize = 8;
+
 #[derive(Clone, Copy)]
 enum RewriteScope {
     FailedDomain,

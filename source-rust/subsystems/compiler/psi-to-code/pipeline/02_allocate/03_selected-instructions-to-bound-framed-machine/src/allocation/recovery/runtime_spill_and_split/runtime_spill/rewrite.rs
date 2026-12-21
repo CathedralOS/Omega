@@ -588,6 +588,9 @@ pub(crate) fn apply_runtime_spills_batch(
     )?;
     // Verify every reload from a shared (non-private) spill slot against that
     // spill's own write boundaries before returning the batch-rewritten plan.
+    let verifier = crate::allocation::invariants::SpillReloadVerifier::new(
+        &transformed.functions[function_index],
+    );
     for ((spill_reloads, spill_boundaries), spill_block_starts) in reused_reloads
         .iter()
         .zip(&reused_boundaries)
@@ -596,14 +599,9 @@ pub(crate) fn apply_runtime_spills_batch(
         for (slot, reloads) in &spill_reloads.entries {
             let boundaries = spill_boundaries.get(*slot);
             let block_start_boundaries = spill_block_starts.get(*slot);
-            crate::allocation::invariants::verify_spill_reload_not_clobbered_with_block_starts(
-                &transformed.functions[function_index],
-                *slot,
-                boundaries,
-                block_start_boundaries,
-                reloads,
-            )
-            .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
+            verifier
+                .verify(*slot, boundaries, block_start_boundaries, reloads)
+                .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
         }
     }
     Ok(transformed)
@@ -1728,17 +1726,15 @@ pub(crate) fn apply_runtime_spill(
         )?;
     // Every reload from a shared (non-private) spill slot must be verified not
     // to cross a clobbering write to that slot before we return the plan.
+    let verifier = crate::allocation::invariants::SpillReloadVerifier::new(
+        &transformed.functions[function_index],
+    );
     for (slot, reloads) in &reused_reloads.entries {
         let boundaries = reused_boundaries.get(*slot);
         let block_start_boundaries = reused_block_start_boundaries.get(*slot);
-        crate::allocation::invariants::verify_spill_reload_not_clobbered_with_block_starts(
-            &transformed.functions[function_index],
-            *slot,
-            boundaries,
-            block_start_boundaries,
-            reloads,
-        )
-        .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
+        verifier
+            .verify(*slot, boundaries, block_start_boundaries, reloads)
+            .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
     }
     Ok(transformed)
 }

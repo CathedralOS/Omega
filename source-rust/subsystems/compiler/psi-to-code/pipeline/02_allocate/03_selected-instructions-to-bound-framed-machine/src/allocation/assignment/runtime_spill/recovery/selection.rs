@@ -1557,15 +1557,20 @@ pub(super) fn ranked_rematerializations(
         return Vec::new();
     };
     let mut ordered = Vec::new();
-    // With multiple failures the first pass normally rewrites only failed
-    // members, but it can spill any interfering register. Include cheap GPR
-    // neighbors in the same decision before committing to a memory spill.
     let x86_gpr = (roster.architecture == target::Architecture::X86_64)
         .then(|| environment.constraint(environment.selected_keys_ref().materialize_i64))
         .flatten()
         .and_then(|row| row.operands.first())
         .map(|operand| operand.class);
-    let search_scope = if x86_gpr.is_some() {
+    // In a large acyclic batch, rematerializing a neighbor can discard many
+    // pending failures without freeing a home across the failed range. It
+    // also ends the current spill batch. Let the first pass rematerialize
+    // failed members and rank spills normally. Keep the wider search for
+    // loops (where a cheap copy can save a hot spill) and for the retry.
+    let large_acyclic_batch = domain.index.is_some_and(|index| {
+        index.pressure_count > super::BATCH_THRESHOLD && index.topology.depths.is_empty()
+    });
+    let search_scope = if x86_gpr.is_some() && !large_acyclic_batch {
         RewriteScope::InterferingDomains
     } else {
         scope
