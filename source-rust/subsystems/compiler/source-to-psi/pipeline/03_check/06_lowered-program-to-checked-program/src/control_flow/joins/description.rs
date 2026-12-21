@@ -412,10 +412,13 @@ pub(super) fn describe(
         let (fact, proposition) = dom_index.decoded[(row_id.get() - 1) as usize]
             .as_ref()
             .expect("decoded dominating proposition");
-        let inputs = tables
+        // Even a structural read records every explicit ValueId visited by
+        // any_value_id. Only use this sorted set for occurrence queries.
+        // The full proposition still goes through in_scope for place checks.
+        let (inputs, _) = tables
             .propositions
             .value_inputs(*fact)
-            .and_then(|(inputs, complete)| complete.then_some(inputs));
+            .ok_or_else(|| rename_error("a dominating fact has no value input record"))?;
         available.push((row.justification, proposition, path, inputs));
     }
     // Operation equations name immutable scalar results, including computed
@@ -611,17 +614,11 @@ pub(super) fn describe(
         )
         .ok()
     });
-    let names_fixed = |proposition: &Proposition, inputs: Option<&[ValueId]>| {
-        let is_fixed = |value| {
-            fixed.iter().any(|equation| {
-            matches!(equation, Proposition::Equal(ScalarTerm::Value { id, .. }, _) if *id == value)
+    let names_fixed = |inputs: &[ValueId]| {
+        fixed.iter().any(|equation| {
+            matches!(equation, Proposition::Equal(ScalarTerm::Value { id, .. }, _)
+                if inputs.binary_search(id).is_ok())
         })
-        };
-        !fixed.is_empty()
-            && inputs.map_or_else(
-                || proposition.any_value_id(is_fixed),
-                |values| values.iter().copied().any(is_fixed),
-            )
     };
     let mut parts = bounds;
     parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
@@ -700,7 +697,7 @@ pub(super) fn describe(
             // edge adds to it: a preceding join's predicate, read with that
             // join's result fixed, is the one alternative that produced it.
             if matches!(justification, Justification::BlockInvariant { .. })
-                && names_fixed(proposition, inputs)
+                && names_fixed(inputs)
                 && let Some(definitions) = fixed_definitions.as_ref()
                 && let Ok(denotation) = definitions.denotation(proposition)
             {
@@ -867,6 +864,35 @@ mod dominance_row_index_tests {
     };
 
     #[test]
+    fn rename_structural_read_uses_explicit_values_and_preserves_the_place() {
+        let source = ValueId::new(1).unwrap();
+        let destination = ValueId::new(2).unwrap();
+        let binding = |value| {
+            Proposition::Equal(
+                ScalarTerm::value(value, ScalarType::Boolean),
+                ScalarTerm::StructuralRead {
+                    root: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    path: Vec::new(),
+                    scalar_type: ScalarType::Boolean,
+                },
+            )
+        };
+        let mut tables = MachineTables::default();
+        let original = binding(source);
+        let fact = tables.propositions.intern_ref(&original);
+        let (inputs, complete) = tables.propositions.value_inputs(fact).unwrap();
+        assert!(!complete);
+        assert_eq!(
+            rename_if_changed(&original, inputs, &[(source, destination)]).unwrap(),
+            Some(binding(destination))
+        );
+        assert_eq!(
+            rename_if_changed(&original, inputs, &[(destination, source)]).unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn dominance_row_index_appends_block_entry_rows_without_shifting_ops() {
         let machine_id = MachineId::new(1).unwrap();
         let b1 = BlockId::new(1).unwrap();
@@ -1023,9 +1049,10 @@ mod dominance_row_index_tests {
         let (inputs, complete) = tables.propositions.value_inputs(*fact).unwrap();
         assert!(complete);
         for renaming in [[(v1, v2)], [(v2, v1)], [(v1, v1)]] {
+            let renamed = rename(binding.clone(), &renaming).unwrap();
             assert_eq!(
-                rename_if_changed(decoded, Some(inputs), &renaming).unwrap(),
-                rename_if_changed(&binding, None, &renaming).unwrap()
+                rename_if_changed(decoded, inputs, &renaming).unwrap(),
+                (renamed != binding).then_some(renamed)
             );
         }
         assert_eq!(index.decoded[1].as_ref().unwrap().1, Proposition::Truth);

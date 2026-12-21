@@ -701,21 +701,12 @@ pub(super) fn rename(
 /// majority of dominating knowledge rows that do not mention any arrival argument.
 pub(super) fn rename_if_changed(
     proposition: &Proposition,
-    inputs: Option<&[ValueId]>,
+    inputs: &[ValueId],
     renaming: &[(ValueId, ValueId)],
 ) -> Result<Option<Proposition>, &'static str> {
-    if renaming.is_empty() {
-        return Ok(None);
-    }
-    let changes = |value| {
-        renaming
-            .iter()
-            .any(|&(from, to)| from == value && from != to)
-    };
-    let hits = inputs.map_or_else(
-        || proposition.any_value_id(changes),
-        |values| values.iter().copied().any(changes),
-    );
+    let hits = renaming
+        .iter()
+        .any(|(from, to)| from != to && inputs.binary_search(from).is_ok());
     if !hits {
         return Ok(None);
     }
