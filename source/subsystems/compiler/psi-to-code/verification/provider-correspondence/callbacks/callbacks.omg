@@ -96,7 +96,7 @@ machine find_body_for_app_iter(
         },
         false -> {
             let m: CallbackMachineRecord = machines[idx];
-            let matched: bool8 = m.has_declaration && body_identity_eq(m.declaration, target);
+            let matched: bool8 = m.machine_id != 0u32 && m.has_declaration && body_identity_eq(m.declaration, target);
             transition (!matched) {
                 true -> find_body_for_app_iter(machines, target, idx + 1u64, found_count, found_id),
                 false -> {
@@ -120,26 +120,35 @@ public machine resolve_callback_thunk_for_application(
     machines: @[CallbackMachineRecord],
     application_index: u32
 ) -> ThunkResolveOutcome {
-    let app_idx: u64 = application_index as u64;
-    transition (app_idx >= applications.length) {
+    transition (artifact_identity == 0u64) {
         true ->
             ThunkResolveOutcome {
-                status: CALLBACK_ERR_NO_APPLICATION,
+                status: CALLBACK_ERR_DIFFERENT_PROGRAM,
                 thunk: TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 0u32 }
             },
         false -> {
-            let app: CallbackApplicationRecord = applications[app_idx];
-            let found: ThunkResolveOutcome = find_body_for_app_iter(machines, app.body_identity, 0u64, 0u64, 0u32);
-            transition (found.status != CALLBACK_OK) {
-                true -> found,
-                false ->
+            let app_idx: u64 = application_index as u64;
+            transition (app_idx >= applications.length) {
+                true ->
                     ThunkResolveOutcome {
-                        status: CALLBACK_OK,
-                        thunk: TerminalCallbackThunkArtifact {
-                            artifact_identity: artifact_identity,
-                            entry_machine_id: found.thunk.entry_machine_id
-                        }
+                        status: CALLBACK_ERR_NO_APPLICATION,
+                        thunk: TerminalCallbackThunkArtifact { artifact_identity: 0u64, entry_machine_id: 0u32 }
+                    },
+                false -> {
+                    let app: CallbackApplicationRecord = applications[app_idx];
+                    let found: ThunkResolveOutcome = find_body_for_app_iter(machines, app.body_identity, 0u64, 0u64, 0u32);
+                    transition (found.status != CALLBACK_OK) {
+                        true -> found,
+                        false ->
+                            ThunkResolveOutcome {
+                                status: CALLBACK_OK,
+                                thunk: TerminalCallbackThunkArtifact {
+                                    artifact_identity: artifact_identity,
+                                    entry_machine_id: found.thunk.entry_machine_id
+                                }
+                            }
                     }
+                }
             }
         }
     }
@@ -198,7 +207,7 @@ machine validate_joins_iter(
         true -> CALLBACK_OK,
         false -> {
             let occ: TerminalCallbackOccurrenceProposal = occurrences[idx];
-            transition (occ.thunk_artifact.artifact_identity != caller_identity) {
+            transition (caller_identity == 0u64 || occ.thunk_artifact.artifact_identity != caller_identity) {
                 true -> CALLBACK_ERR_DIFFERENT_PROGRAM,
                 false -> {
                     let app_idx: u64 = occ.application_index as u64;
@@ -206,49 +215,66 @@ machine validate_joins_iter(
                         true -> CALLBACK_ERR_NO_APPLICATION,
                         false -> {
                             let app: CallbackApplicationRecord = applications[app_idx];
-                            let reg_m_idx: u64 = find_machine_iter(machines, app.registrar_machine_id, 0u64);
-                            transition (reg_m_idx >= machines.length) {
+                            transition (app.registrar_machine_id == 0u32 || app.registrar_operation_id == 0u32) {
                                 true -> CALLBACK_ERR_LOST_REGISTRAR,
                                 false -> {
-                                    let reg_m: CallbackMachineRecord = machines[reg_m_idx];
-                                    let o_start: u64 = reg_m.ops_start;
-                                    let o_len: u64 = reg_m.ops_len;
-                                    transition (o_start > ops.length) {
+                                    let reg_m_idx: u64 = find_machine_iter(machines, app.registrar_machine_id, 0u64);
+                                    transition (reg_m_idx >= machines.length) {
                                         true -> CALLBACK_ERR_LOST_REGISTRAR,
                                         false -> {
-                                            transition (o_len > ops.length - o_start) {
+                                            let reg_m: CallbackMachineRecord = machines[reg_m_idx];
+                                            let o_start: u64 = reg_m.ops_start;
+                                            let o_len: u64 = reg_m.ops_len;
+                                            transition (o_start > ops.length) {
                                                 true -> CALLBACK_ERR_LOST_REGISTRAR,
                                                 false -> {
-                                                    let has_bc: bool8 = has_boundary_call_op_iter(ops, o_start, o_len, app.registrar_operation_id, 0u64);
-                                                    transition (!has_bc) {
+                                                    transition (o_len > ops.length - o_start) {
                                                         true -> CALLBACK_ERR_LOST_REGISTRAR,
                                                         false -> {
-                                                            let body_m_idx: u64 = find_machine_iter(machines, occ.thunk_artifact.entry_machine_id, 0u64);
-                                                            transition (body_m_idx >= machines.length) {
-                                                                true -> CALLBACK_ERR_NO_ENTRY_DECL,
+                                                            let has_bc: bool8 = has_boundary_call_op_iter(ops, o_start, o_len, app.registrar_operation_id, 0u64);
+                                                            transition (!has_bc) {
+                                                                true -> CALLBACK_ERR_LOST_REGISTRAR,
                                                                 false -> {
-                                                                    let body_m: CallbackMachineRecord = machines[body_m_idx];
-                                                                    transition (!body_m.has_declaration) {
+                                                                    transition (occ.thunk_artifact.entry_machine_id == 0u32) {
                                                                         true -> CALLBACK_ERR_NO_ENTRY_DECL,
                                                                         false -> {
-                                                                            let expected_fn: u64 = expected_callback_thunk_identity(
-                                                                                caller_identity,
-                                                                                occ.placement_index
+                                                                            let body_m_idx: u64 = find_machine_iter(
+                                                                                machines,
+                                                                                occ.thunk_artifact.entry_machine_id,
+                                                                                0u64
                                                                             );
-                                                                            let decl_ok: bool8 = body_identity_eq(body_m.declaration, app.body_identity);
-                                                                            let drifted: bool8 = !decl_ok || app.registrar_operation_id != occ.terminal_operation_id
-                                                                                || expected_fn != occ.callback_thunk_identity;
-                                                                            transition (drifted) {
-                                                                                true -> CALLBACK_ERR_DRIFTED_IDENTITY,
-                                                                                false ->
-                                                                                    validate_joins_iter(
-                                                                                        caller_identity,
-                                                                                        applications,
-                                                                                        machines,
-                                                                                        ops,
-                                                                                        occurrences,
-                                                                                        idx + 1u64
-                                                                                    )
+                                                                            transition (body_m_idx >= machines.length) {
+                                                                                true -> CALLBACK_ERR_NO_ENTRY_DECL,
+                                                                                false -> {
+                                                                                    let body_m: CallbackMachineRecord = machines[body_m_idx];
+                                                                                    transition (!body_m.has_declaration) {
+                                                                                        true -> CALLBACK_ERR_NO_ENTRY_DECL,
+                                                                                        false -> {
+                                                                                            let expected_fn: u64 = expected_callback_thunk_identity(
+                                                                                                caller_identity,
+                                                                                                occ.placement_index
+                                                                                            );
+                                                                                            let decl_ok: bool8 = body_identity_eq(
+                                                                                                body_m.declaration,
+                                                                                                app.body_identity
+                                                                                            );
+                                                                                            let drifted: bool8 = !decl_ok || app.registrar_operation_id != occ.terminal_operation_id
+                                                                                                || expected_fn != occ.callback_thunk_identity;
+                                                                                            transition (drifted) {
+                                                                                                true -> CALLBACK_ERR_DRIFTED_IDENTITY,
+                                                                                                false ->
+                                                                                                    validate_joins_iter(
+                                                                                                        caller_identity,
+                                                                                                        applications,
+                                                                                                        machines,
+                                                                                                        ops,
+                                                                                                        occurrences,
+                                                                                                        idx + 1u64
+                                                                                                    )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }

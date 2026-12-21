@@ -76,8 +76,9 @@ machine find_checked_body_iter(
         false -> {
             let cand: BoundaryApplicationCandidate = candidates[idx];
             let target_ok: bool8 = !cand.has_target || cand.target_id == target_id;
-            let matched: bool8 = cand.requirement_id == requirement_id && cand.application_id == application_id && cand.selection_identity_id == callable_id
-                && opt_u32_eq(cand.has_selection_package, cand.selection_package_id, has_package, package_id) && target_ok;
+            let matched: bool8 = cand.body_machine_id != 0u32 && cand.requirement_id == requirement_id && cand.application_id == application_id
+                && cand.selection_identity_id == callable_id && opt_u32_eq(cand.has_selection_package, cand.selection_package_id, has_package, package_id)
+                && target_ok;
             transition (!matched) {
                 true ->
                     find_checked_body_iter(
@@ -128,19 +129,24 @@ public machine select_terminal_checked_body(
             let pkg_ok: bool8 = opt_u32_eq(row.has_adapter_package, row.adapter_package_id, plan.has_origin_package, plan.origin_package_id);
             transition (!pkg_ok) {
                 true -> CheckedBodySelectionOutcome { status: BODY_ERR_PACKAGE_MISMATCH, candidate_index: 0u64 },
-                false ->
-                    find_checked_body_iter(
-                        candidates,
-                        requirement_id,
-                        application_id,
-                        row.machine_or_adapter_id,
-                        row.has_adapter_package,
-                        row.adapter_package_id,
-                        plan.target_id,
-                        0u64,
-                        0u64,
-                        0u64
-                    )
+                false -> {
+                    transition (requirement_id == 0u32 || row.machine_or_adapter_id == 0u32 || plan.target_id == 0u32) {
+                        true -> CheckedBodySelectionOutcome { status: BODY_ERR_NO_UNIQUE_CANDIDATE, candidate_index: 0u64 },
+                        false ->
+                            find_checked_body_iter(
+                                candidates,
+                                requirement_id,
+                                application_id,
+                                row.machine_or_adapter_id,
+                                row.has_adapter_package,
+                                row.adapter_package_id,
+                                plan.target_id,
+                                0u64,
+                                0u64,
+                                0u64
+                            )
+                    }
+                }
             }
         }
     }
@@ -264,12 +270,22 @@ public machine selected_external_execution(
                                                             },
                                                         false -> {
                                                             transition (!has_retained) {
-                                                                true ->
-                                                                    |ep|::ExecutionOutcome {
-                                                                        status: |ep|::EXT_OK,
-                                                                        has_execution: true,
-                                                                        execution_id: exec_id
-                                                                    },
+                                                                true -> {
+                                                                    transition (!cand.numeric_has_signature) {
+                                                                        true ->
+                                                                            |ep|::ExecutionOutcome {
+                                                                                status: |ep|::EXT_ERR_NUMERIC_MEANING_DISAGREES,
+                                                                                has_execution: false,
+                                                                                execution_id: |ep|::EXEC_NONE
+                                                                            },
+                                                                        false ->
+                                                                            |ep|::ExecutionOutcome {
+                                                                                status: |ep|::EXT_OK,
+                                                                                has_execution: true,
+                                                                                execution_id: exec_id
+                                                                            }
+                                                                    }
+                                                                },
                                                                 false -> {
                                                                     let rec_status: u32 = |ep|::reconcile_numeric_meaning(
                                                                         true,
