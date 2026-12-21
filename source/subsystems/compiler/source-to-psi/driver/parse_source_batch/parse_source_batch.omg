@@ -24,6 +24,45 @@ public data SelectionStatus [copy] {
     case Selected;
 }
 
+public data StageRoots [copy] {
+    case Missing;
+    case OutsideSelection;
+    case Selected;
+}
+
+// A stage must have a root to seed parsing. Its eventual primary can be
+// another source, but it and every root must belong to the same selection.
+public machine validate_stage_roots(
+    roots: @[u64],
+    primary: u64,
+    file_count: u64,
+    select_all: bool,
+    flags: @[bool]
+) -> StageRoots {
+    transition {
+        roots.length == 0 -> StageRoots::Missing,
+        !select_all && flags.length != file_count -> StageRoots::OutsideSelection,
+        !|inputs|::source_is_selected(file_count, select_all, flags, primary) -> StageRoots::OutsideSelection,
+        _ -> check_roots(roots, file_count, select_all, flags, 0)
+    }
+
+    machine check_roots(
+        roots: @[u64],
+        count: u64,
+        all: bool,
+        flags: @[bool],
+        index: u64
+    ) -> StageRoots
+        requires index <= roots.length
+        terminates by roots.length - index {
+        transition {
+            index == roots.length -> StageRoots::Selected,
+            !|inputs|::source_is_selected(count, all, flags, roots[index]) -> StageRoots::OutsideSelection,
+            _ -> check_roots(roots, count, all, flags, index + 1)
+        }
+    }
+}
+
 public machine take_selected_items(
     parsed: @[|loaded|::LoadedSourceRecord],
     paths: @[u8],

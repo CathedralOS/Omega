@@ -214,3 +214,21 @@ public machine test_unsorted_ids_cross_word_boundaries_and_ties_keep_capture_ord
         }
     }
 }
+
+public machine test_stage_roots_and_primary_share_the_file_selection()
+    satisfies ParsedSourceSelectionTests::run
+    crashes? Trap {
+    let a: u64 = 0;
+    let b: u64 = 1;
+    let c: u64 = 2;
+    let roots: [u64; 2] = [a, c];
+    let flags: [bool; 3] = [true, true, false];
+    check(|batch|::validate_stage_roots(@roots[..0], a, 3, true, @flags[..0]) in |batch|::StageRoots::Missing);
+    check(|batch|::validate_stage_roots(@roots[..1], b, 3, false, @flags[..]) in |batch|::StageRoots::Selected);
+    check(|batch|::validate_stage_roots(@roots[..1], c, 3, false, @flags[..]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..], b, 3, false, @flags[..]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..1], b, 3, false, @flags[..2]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..], b, 3, true, @flags[..0]) in |batch|::StageRoots::Selected);
+    check(|batch|::validate_stage_roots(@roots[..], b, 2, true, @flags[..0]) in |batch|::StageRoots::OutsideSelection);
+    check(|batch|::validate_stage_roots(@roots[..1], c, 2, true, @flags[..0]) in |batch|::StageRoots::OutsideSelection);
+}
