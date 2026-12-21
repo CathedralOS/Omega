@@ -809,7 +809,6 @@
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/scalar_facts.omg
 3 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/lifecycle/cleanup.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/value_transfer.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/interface_summary.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/machines.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/place_uses.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg

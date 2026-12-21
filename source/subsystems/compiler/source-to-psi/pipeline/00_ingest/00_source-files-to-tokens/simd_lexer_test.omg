@@ -100,10 +100,15 @@ machine assert_all_four_agree(
         terminates by n - i {
         match i < n {
             true -> {
+                let before: u32 = cur.tokens_yielded;
+                let peeked: |lex|::Token = |cur00|::cursor_peek(src, cur);
+                let again: |lex|::Token = |cur00|::cursor_peek(src, cur);
+                let stable: bool = before == cur.tokens_yielded && peeked.kind == again.kind && peeked.start == again.start && peeked.len == again.len;
                 let ctok: |lex|::Token = |cur00|::cursor_next(src, cur);
                 let otok: |lex|::Token = ts.tokens[i + 1u64];
-                let k_ok: bool = !cur.err && ctok.kind == otok.kind && ctok.start == otok.start && ctok.len == otok.len && (kinds[i] as u16) == otok.kind
-                    && (starts[i] as u64) == otok.start && (lens[i] as u64) == otok.len;
+                let k_ok: bool = stable && !cur.err && peeked.kind == ctok.kind && peeked.start == ctok.start && peeked.len == ctok.len && (cur.tokens_yielded as u64) == i + 1u64
+                    && ctok.kind == otok.kind && ctok.start == otok.start && ctok.len == otok.len && (kinds[i] as u16) == otok.kind && (starts[i] as u64) == otok.start
+                    && (lens[i] as u64) == otok.len;
                 transition k_ok {
                     true -> walk(src, cur, ts, kinds, starts, lens, i + 1u64, n),
                     _ -> false
@@ -117,8 +122,10 @@ machine assert_all_four_agree(
         src: @[u8],
         cur: @mutable |ing|::TokenCursor
     ) -> bool {
+        let before: u32 = cur.tokens_yielded;
+        let peeked: |lex|::Token = |cur00|::cursor_peek(src, cur);
         let eof: |lex|::Token = |cur00|::cursor_next(src, cur);
-        !cur.err && eof.kind == |lex|::TOK_EOF
+        !cur.err && before == cur.tokens_yielded && peeked.kind == |lex|::TOK_EOF && eof.kind == |lex|::TOK_EOF
     }
 }
 

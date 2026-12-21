@@ -29,12 +29,6 @@ machine check(
     }
 }
 
-data BatchScratch {
-    resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
-    prepared: |pside|::PreparedSyntaxSideTable;
-}
-
 public machine test_streaming_matches_batch_and_reuses_scratch()
     satisfies StreamSourceBatchTests::run
     crashes? Trap {
@@ -43,25 +37,27 @@ public machine test_streaming_matches_batch_and_reuses_scratch()
     check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
 
     // 1. Run whole-file batch pipeline as oracle.
-    mutable batch_scratch: BatchScratch;
+    // The batch result owns its lowered rows. Reusing the side tables also
+    // checks that streaming reinitializes an arena with prior contents.
+    mutable stream_scratch: |streaming|::StreamingScratchArena;
     mutable batch_program: |ir|::LoweredProgram;
-    |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, @mutable batch_scratch.resolved);
-    check(|rside|::is_ok(@batch_scratch.resolved));
-    |type_batch|::type_resolved_file(bytes, @parsed.roots, @batch_scratch.resolved, @mutable batch_scratch.typed);
-    check(|tside|::is_ok(@batch_scratch.typed));
-    |prepare_batch|::prepare_typed_file(@parsed.roots, @batch_scratch.resolved, @mutable batch_scratch.typed, @mutable batch_scratch.prepared);
-    check(|pside|::is_ok(@batch_scratch.prepared));
-    |lower_batch|::lower_prepared_file(bytes, @parsed, @batch_scratch.resolved, @batch_scratch.typed, @batch_scratch.prepared, @mutable batch_program);
+    |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, @mutable stream_scratch.resolved);
+    check(|rside|::is_ok(@stream_scratch.resolved));
+    |type_batch|::type_resolved_file(bytes, @parsed.roots, @stream_scratch.resolved, @mutable stream_scratch.typed);
+    check(|tside|::is_ok(@stream_scratch.typed));
+    |prepare_batch|::prepare_typed_file(@parsed.roots, @stream_scratch.resolved, @mutable stream_scratch.typed, @mutable stream_scratch.prepared);
+    check(|pside|::is_ok(@stream_scratch.prepared));
+    |lower_batch|::lower_prepared_file(bytes, @parsed, @stream_scratch.resolved, @stream_scratch.typed, @stream_scratch.prepared, @mutable batch_program);
     check(|ir|::is_ok(@batch_program));
+    let batch_symbol_count: u32 = stream_scratch.resolved.symbol_count;
 
     // 2. Run per-machine streaming pipeline on the exact same ParsedText.
-    mutable stream_scratch: |streaming|::StreamingScratchArena;
     mutable stream_program: |ir|::LoweredProgram;
     let res: |streaming|::StreamResult = |streaming|::stream_compile_file(bytes, @parsed, @mutable stream_scratch, @mutable stream_program);
     check(res in |streaming|::StreamResult::Complete);
     check(|ir|::is_ok(@stream_program));
 
-    // 3. Verify exact LoweredProgram parity with the batch oracle.
+    // 3. Compare the emitted table counts with the batch oracle.
     check(stream_program.machine_count == batch_program.machine_count);
     check(stream_program.block_count == batch_program.block_count);
     check(stream_program.inst_count == batch_program.inst_count);
@@ -81,7 +77,7 @@ public machine test_streaming_matches_batch_and_reuses_scratch()
     check(stream_scratch.metrics.machines_retained == 0u64);
     check(stream_scratch.metrics.scratch_resets == 5u64);
     check(stream_scratch.metrics.total_body_symbols >= 9u64);
-    check(stream_scratch.metrics.peak_symbol_count < batch_scratch.resolved.symbol_count);
+    check(stream_scratch.metrics.peak_symbol_count < batch_symbol_count);
     check(stream_scratch.resolved.symbol_count == stream_scratch.metrics.header_symbol_count);
 }
 
