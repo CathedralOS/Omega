@@ -1976,7 +1976,7 @@ machine emit_integer128(
 machine boundary_guarantees_termination(
     typed: @|tside|::TypedSyntaxSideTable,
     application: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = application as u64;
     transition {
         index == 0 || index > typed.boundary_count || index > typed.boundary_applications.length -> false,

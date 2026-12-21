@@ -4816,9 +4816,9 @@ public machine test_case_payload_comparison_uses_declared_integer_domain()
     satisfies CallContractTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let plain: @[u8] = "data Item { case Tagged(tag: i64); case Empty; } machine matches(item: @Item, number: u64) -> bool { transition item { Item::Tagged { tag as code } -> code == number, _ -> false } }";
+    let plain: @[u8] = "data Item { case Tagged(tag: i64); case Empty; } machine matches(item: @Item, number: u64) -> bool8 { transition item { Item::Tagged { tag as code } -> code == number, _ -> false } }";
     require_ok(|envelope|::parse_resolve_and_type_text(plain, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let qualified: @[u8] = "domain i64::Qualified; data Item { case Tagged(tag: i64 in Qualified); case Empty; } machine matches(item: @Item, number: u64) -> bool { transition item { Item::Tagged { tag as code } -> code == number, _ -> false } }";
+    let qualified: @[u8] = "domain i64::Qualified; data Item { case Tagged(tag: i64 in Qualified); case Empty; } machine matches(item: @Item, number: u64) -> bool8 { transition item { Item::Tagged { tag as code } -> code == number, _ -> false } }";
     require_ok(|envelope|::parse_resolve_and_type_text(qualified, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     require_ok(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
