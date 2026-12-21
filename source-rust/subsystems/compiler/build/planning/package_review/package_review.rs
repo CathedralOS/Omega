@@ -290,8 +290,7 @@ pub struct SourceFreePackageReviewInputs<'a> {
         &'a source_admission::SourceFile,
         &'a str,
     )],
-    pub load_identities: &'a [String],
-    pub foreign_identities: &'a [String],
+    pub native_image_load_roots: &'a [semantic_vocabulary::ServiceId], // Direct load authorities in this accepted summary.
     pub executed_build_entry: Option<&'a crate::build_evaluation_result::ExecutedBuildEntry>,
     pub build_machine_candidates: &'a [(source_admission::SourceFile, source_text::Span, u64)],
 }
@@ -344,18 +343,19 @@ pub fn review_package_from_accepted_summary(
             )
         })
         .collect();
-    let unsafe_services: Vec<semantic_vocabulary::ServiceId> = inputs
+    let unsafe_atoms: Vec<_> = inputs
         .summary
         .unsafe_services()?
         .iter()
-        .filter_map(|(service_id, atom)| atom.map(|_| service_id))
+        .filter_map(|(id, atom)| atom.map(|atom| (id, atom)))
         .collect();
+    let unsafe_services: Vec<_> = unsafe_atoms.iter().map(|row| row.0).collect();
     let (load_services, foreign_services) =
         authority_review::native_execution::classify_native_execution_services(
             module,
-            inputs.load_identities,
-            inputs.foreign_identities,
-        );
+            inputs.native_image_load_roots.to_vec(),
+            &unsafe_atoms,
+        )?;
     let entry_contract_services = entry_contract_services_from_entries(
         inputs.targets,
         inputs.entry_contract_entries.iter().copied(),

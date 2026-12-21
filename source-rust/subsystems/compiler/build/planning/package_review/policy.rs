@@ -1863,7 +1863,7 @@ fn reviewed_native_execution(
     public_roots: &[semantic_vocabulary::MachineId],
 ) -> Result<ReviewedNativeExecution, Vec<Diagnostic>> {
     use semantic_vocabulary::ServiceId;
-    let mut load_services: Vec<ServiceId> = reviewed_services
+    let load_roots: Vec<ServiceId> = reviewed_services
         .iter()
         .filter(|service| {
             core_dangerous_authority_class(&service.identity)
@@ -1871,29 +1871,12 @@ fn reviewed_native_execution(
         })
         .map(|service| service.id)
         .collect();
-    // Propagate NativeImageLoad to child services that inherit it.
-    loop {
-        let before = load_services.len();
-        for service in &module.interfaces.services {
-            if !load_services.contains(&service.id)
-                && service
-                    .parents
-                    .iter()
-                    .any(|parent| load_services.contains(parent))
-            {
-                load_services.push(service.id);
-            }
-        }
-        if load_services.len() == before {
-            break;
-        }
-    }
-    let foreign_services: Vec<ServiceId> = unsafe_service_atoms
-        .iter()
-        .filter_map(|&(id, atom)| {
-            (atom == language_core::core_vocabulary::UnsafeAtom::ForeignCodeExecution).then_some(id)
-        })
-        .collect();
+    let (load_services, foreign_services) =
+        super::authority_review::native_execution::classify_native_execution_services(
+            module,
+            load_roots,
+            unsafe_service_atoms,
+        )?;
     if load_services.is_empty() && foreign_services.is_empty() {
         return Ok(ReviewedNativeExecution::default());
     }

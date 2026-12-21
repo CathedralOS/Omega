@@ -9,7 +9,6 @@ use source_admission::LoadedSource;
 use source_compiler::RetainedSourceParse;
 use source_compiler::{CompilationSources, CompileTimings};
 use source_provenance::DependencyScope;
-use source_text::SourceId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use worker_budget::prelude::*;
@@ -91,7 +90,7 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
     }
 }
 
-fn owner_inventory<'a>(
+pub(super) fn owner_inventory<'a>(
     owners: &'a mut Vec<RegisteredPackageRoot>,
     root: &Path,
     filesystem: &SourceFileSystem,
@@ -208,6 +207,10 @@ fn owner_inventory<'a>(
 }
 
 impl LogicalSourceInventory {
+    pub(super) fn subject_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.units.iter().map(|unit| unit.path.clone())
+    }
+
     fn parse(
         root: &Path,
         filesystem: &SourceFileSystem,
@@ -223,10 +226,10 @@ impl LogicalSourceInventory {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        // Nested package roots come from the admitted graph, never from
-        // filename conventions or a second discovery pass.
-        let paths = inventory
-            .iter()
+        // Registered roots and the Build handoff have already established their
+        // exclusions. Only the remaining captured units enter declaration indexing.
+        let mut paths = inventory
+            .into_iter()
             .filter(|path| {
                 matches!(
                     path.extension().and_then(|extension| extension.to_str()),
@@ -235,20 +238,15 @@ impl LogicalSourceInventory {
                     .iter()
                     .any(|package| path.starts_with(package))
             })
-            .cloned()
             .collect::<Vec<_>>();
-        let load_one = |(index, path): (usize, &PathBuf)| {
+        let load_one = |path: &PathBuf| {
             filesystem
                 .read_to_string(path)
                 .map(|source| LoadedSource {
-                    // Count private IDs down from `usize::MAX` so they
-                    // never collide with default parser spans; adoption
-                    // remaps only this unit's ID.
-                    source_id: SourceId(usize::MAX - index),
                     path: path.clone(),
                     source,
-                    origin: None,
                     scope: DependencyScope::Product,
+                    ..Default::default()
                 })
                 .map_err(|error| {
                     Diagnostic::error(format!(
@@ -258,18 +256,61 @@ impl LogicalSourceInventory {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
                 })
         };
-        // Only fan out across workers when there are enough units to amortize Rayon scheduling.
+        // An unregistered subpackage can own an entire subtree. Read its
+        // default entry before considering descendants. A same-named ordinary
+        // module stays in the inventory and reuses the catalogue's parsed unit.
+        let mut entries: Vec<_> = paths
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
+            })
+            .collect();
+        entries.sort_unstable_by_key(|path| path.components().count());
+        let mut ordinary = Vec::new();
+        let mut boundaries = Vec::<PathBuf>::new();
+        for path in entries {
+            if boundaries.iter().any(|boundary| path.starts_with(boundary)) {
+                continue;
+            }
+            let source = load_one(path).map_err(|error| vec![error])?;
+            let parsed = catalogue.parsed_units(
+                std::slice::from_ref(&source),
+                &mut CompileTimings::default(),
+            )?;
+            let [unit] = parsed.as_slice() else {
+                return Err(vec![Diagnostic::error(
+                    "the source catalogue lost a package entry",
+                )]);
+            };
+            if unit.free_machines("build").next().is_some() {
+                boundaries.push(
+                    path.parent()
+                        .filter(|parent| *parent != root)
+                        .unwrap_or(path)
+                        .to_owned(),
+                );
+            } else {
+                ordinary.push(source);
+            }
+        }
+        paths.retain(|path| !boundaries.iter().any(|boundary| path.starts_with(boundary)));
+        ordinary.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        let load_one = |path: &PathBuf| match ordinary.binary_search_by(|unit| unit.path.cmp(path))
+        {
+            Ok(index) => Ok(ordinary[index].clone()),
+            Err(_) => load_one(path),
+        };
+        // The parser owns coordinates for retained units and remaps them at adoption.
         let loaded = if paths.len() >= 16 && worker_budget::current_workers() > 1 {
             paths
                 .par_iter()
-                .enumerate()
                 .map(load_one)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| vec![error])?
         } else {
             paths
                 .iter()
-                .enumerate()
                 .map(load_one)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| vec![error])?

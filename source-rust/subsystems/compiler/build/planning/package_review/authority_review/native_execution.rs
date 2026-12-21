@@ -18,61 +18,72 @@ pub struct ReviewedNativeExecutionOperation {
     pub call_paths: Vec<Vec<PackageReviewNominalIdentity>>, // Shortest root-to-boundary paths establishing reachability.
 }
 
-/// Classify published `TerminalModule` services into native-image-load and
-/// foreign-code-execution sets from sorted identity lists without `TypedTrees`.
+/// Use the checked service roster and its published ancestor closure. The
+/// module owns these IDs, so reject facts referring to an absent service.
 pub(in crate::planning::package_review) fn classify_native_execution_services(
     module: &terminal_psi::TerminalModule,
-    load_identities: &[String],
-    foreign_identities: &[String],
-) -> (Vec<ServiceId>, Vec<ServiceId>) {
-    let mut load_services: Vec<ServiceId> = Vec::new();
-    let mut foreign_services: Vec<ServiceId> = Vec::new();
-    if !load_identities.is_empty() || !foreign_identities.is_empty() {
-        for row in &module.interfaces.services {
-            let Some(identity) = module.identities.text(row.identity) else {
-                continue;
-            };
-            if contains_sorted_str(load_identities, identity) {
-                load_services.push(row.id);
-            }
-            if contains_sorted_str(foreign_identities, identity) {
-                foreign_services.push(row.id);
-            }
-        }
+    mut load_roots: Vec<ServiceId>,
+    unsafe_services: &[(ServiceId, language_core::core_vocabulary::UnsafeAtom)],
+) -> Result<(Vec<ServiceId>, Vec<ServiceId>), Vec<diagnostics::Diagnostic>> {
+    use language_core::core_vocabulary::UnsafeAtom;
+    if load_roots
+        .iter()
+        .copied()
+        .chain(unsafe_services.iter().map(|row| row.0))
+        .any(|id| module.service(id).is_none())
+    {
+        return Err(super::super::declarations::unavailable(
+            "a published native execution service",
+        ));
     }
-    if load_services.len() > 1 {
-        load_services.sort_unstable();
-    }
-    if foreign_services.len() > 1 {
-        foreign_services.sort_unstable();
-    }
-    (load_services, foreign_services)
+    load_roots.sort_unstable();
+    let loads = |id: &ServiceId| load_roots.binary_search(id).is_ok();
+    let load_services = module
+        .interfaces
+        .services
+        .iter()
+        .filter(|service| loads(&service.id) || service.parents.iter().any(loads))
+        .map(|service| service.id)
+        .collect();
+    let mut foreign_services: Vec<_> = unsafe_services
+        .iter()
+        .filter_map(|&(id, atom)| (atom == UnsafeAtom::ForeignCodeExecution).then_some(id))
+        .collect();
+    foreign_services.sort_unstable();
+    foreign_services.dedup();
+    Ok((load_services, foreign_services))
 }
 
-fn contains_sorted_str(sorted: &[String], target: &str) -> bool {
-    let Some(first) = sorted.first() else {
-        return false;
-    };
-    match first.as_str().cmp(target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = sorted.len() - 1;
-    if last_index == 0 {
-        return false;
-    }
-    match sorted[last_index].as_str().cmp(target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 1 {
-        return false;
-    }
-    sorted[1..last_index]
-        .binary_search_by(|entry| entry.as_str().cmp(target))
-        .is_ok()
+#[cfg(test)]
+#[test]
+fn native_execution_uses_service_ids_and_checked_ancestors() {
+    use language_core::core_vocabulary::UnsafeAtom;
+    use terminal_psi::{ServiceDeclaration, TerminalIdentityIndex, TerminalModule};
+    let root = ServiceId::new(7).unwrap();
+    let child = ServiceId::new(2).unwrap();
+    let mut module = TerminalModule::declarations();
+    module.interfaces.services = vec![
+        ServiceDeclaration {
+            id: child,
+            identity: TerminalIdentityIndex(1),
+            parents: vec![root],
+        },
+        ServiceDeclaration {
+            id: root,
+            identity: TerminalIdentityIndex(2),
+            parents: Vec::new(),
+        },
+    ];
+    let (loads, foreign) = classify_native_execution_services(
+        &module,
+        vec![root],
+        &[(child, UnsafeAtom::ForeignCodeExecution)],
+    )
+    .unwrap();
+    assert_eq!(loads, [child, root]);
+    assert_eq!(foreign, [child]);
+    let absent = ServiceId::new(9).unwrap();
+    assert!(classify_native_execution_services(&module, vec![absent], &[]).is_err());
 }
 
 #[cfg(test)]
