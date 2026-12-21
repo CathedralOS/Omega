@@ -31,7 +31,10 @@ pub(crate) fn observe(
         return Err(invalid());
     };
     let result = row.result.ok_or_else(|| invalid())?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+    if !matches!(
+        result.scalar_type,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+    ) {
         return Err(invalid());
     }
     let width = u32::from(*tag_byte_size);
@@ -65,11 +68,7 @@ pub(crate) fn observe(
             .ok_or_else(|| invalid())?;
         read.low_bits(builder, fragment)?
     };
-    let output = builder.register(
-        result.value,
-        result.definition_site,
-        semantic_vocabulary::ClosedScalarType::Boolean,
-    )?;
+    let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
     match discriminant {
         calling_conventions::SumDiscriminantEncoding::Tagged => {
             let expected = transport_register(builder, place, 0)?;

@@ -28,7 +28,7 @@ pub(crate) fn project_structural_case_membership(
     else {
         return Err(Error::custody());
     };
-    if result.scalar_type != ScalarType::Boolean
+    if !matches!(result.scalar_type, ScalarType::BooleanBits(_))
         || !matches!(tag_byte_size, 1 | 2 | 4 | 8)
         || pointer_slots.iter().any(|slot| {
             slot.scalar_descriptor

@@ -1294,8 +1294,8 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
         ..Default::default()
     }));
 
-    // Entry machine: main() -> bool { let checked: u64 = identity(LIMIT); let flag: Flag = Flag::On; flag in Flag::On }
-    let bool_ret = make_named_type(&mut syntax, "bool");
+    // Entry machine: main() -> bool1 { let checked: u64 = identity(LIMIT); let flag: Flag = Flag::On; flag in Flag::On }
+    let bool_ret = make_named_type(&mut syntax, "bool1");
     let u64_ref = make_named_type(&mut syntax, "u64");
     let flag_ref = make_named_type(&mut syntax, "Flag");
 
@@ -1383,6 +1383,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     resolved.bind_expression_symbol(&dense_index, flag_on_expr, on_symbol);
     resolved.bind_expression_symbol(&dense_index, is_on_expr, on_symbol);
 
+    let predicate_type = typed.type_pool.intern_boolean(1).unwrap();
     let flag_type_id = typed.type_pool.intern_data(flag_sym.raw());
     let generic_t_id = typed.type_pool.intern(TypeKind::GenericParam, 10, 0, 0);
 
@@ -1398,7 +1399,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     );
     typed.bind_type_reference_type(
         dense_index.type_reference_slot(bool_ret).unwrap(),
-        TypeId::BOOL,
+        predicate_type,
     );
     typed.bind_type_reference_type(
         dense_index.type_reference_slot(u64_ref).unwrap(),
@@ -1427,7 +1428,7 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     );
     typed.bind_expression_type(
         dense_index.expression_slot(is_on_expr).unwrap(),
-        TypeId::BOOL,
+        predicate_type,
     );
 
     // Stage 04 folded constant LIMIT = 42, plus specializations for main() and identity<u64>().
@@ -1462,6 +1463,24 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     .expect("specialized generic call + sum membership + folded const should lower cleanly");
 
     assert_eq!(elaboration.module.machines.len(), 2);
+    let membership = elaboration
+        .module
+        .machines
+        .iter()
+        .flat_map(|machine| machine.operations())
+        .find(|op| {
+            matches!(
+                op.kind,
+                terminal_psi::OperationKind::StructuralCaseMembership { .. }
+            )
+        })
+        .expect("the case test must survive lowering");
+    assert_eq!(
+        membership.result.scalar().unwrap().scalar_type,
+        semantic_vocabulary::ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::new(1).unwrap()
+        )
+    );
 
     // The portable proof roster keys each concrete callable independently,
     // even when two instances share both the declaration and state spelling.

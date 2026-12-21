@@ -2704,6 +2704,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some(ValueType::Scalar(ScalarType::BooleanBits(_), _)) = result_type
                     && predicate.result != result_type
                 {
+                    // The case test itself produces fresh truth. Select its
+                    // carrier directly without a second pair of operations.
+                    if matches!(predicate.kind, ExpressionKind::IsCase { .. }) {
+                        predicate.result = result_type;
+                        return Ok(predicate);
+                    }
                     for _ in 0..2 {
                         predicate = Expression {
                             call_context: None,

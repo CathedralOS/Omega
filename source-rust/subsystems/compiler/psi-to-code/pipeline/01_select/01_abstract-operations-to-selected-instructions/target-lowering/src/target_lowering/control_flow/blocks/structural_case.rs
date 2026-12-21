@@ -53,7 +53,7 @@ pub(crate) fn observe(
         .position(|candidate| candidate.id == *case)
         .and_then(|ordinal| layout.case_selector(ordinal))
         .ok_or_else(invalid)?;
-    if result.scalar_type != ScalarType::Boolean {
+    if !matches!(result.scalar_type, ScalarType::BooleanBits(_)) {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let indices = super::scalar_sources::runtime_indices(

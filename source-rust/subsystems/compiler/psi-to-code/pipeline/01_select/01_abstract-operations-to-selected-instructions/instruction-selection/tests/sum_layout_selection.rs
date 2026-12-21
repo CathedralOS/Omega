@@ -33,7 +33,7 @@ fn stored_sum_rows_select_the_same_instructions_as_main() {
         payload_behind_pointer(),
         tag_only_behind_pointer(),
         sum_inside_record(),
-        membership_behind_pointer(),
+        membership_behind_pointer(ScalarType::Boolean),
         establish_case(),
         activation_claim(),
     ]
@@ -354,7 +354,21 @@ fn sum_inside_record() -> String {
     )
 }
 
-fn membership_behind_pointer() -> String {
+#[test]
+fn membership_uses_the_selected_boolean_carrier() {
+    let byte = membership_behind_pointer(ScalarType::Boolean);
+    for bits in [1, 16] {
+        let width = semantic_vocabulary::BooleanWidth::new(bits).unwrap();
+        assert_eq!(
+            membership_behind_pointer(ScalarType::BooleanBits(width)),
+            byte
+        );
+    }
+}
+
+fn membership_behind_pointer(scalar_type: ScalarType) -> String {
+    let mut result = boolean_result();
+    result.scalar_type = scalar_type;
     let mut names = TerminalIdentityTableBuilder::default();
     let payload = names.intern("payload");
     let sum = sum_type(
@@ -374,7 +388,7 @@ fn membership_behind_pointer() -> String {
                 vec![
                     AbstractOperation::StructuralCaseMembership {
                         psi_operation: op(1),
-                        result: boolean_result(),
+                        result,
                         source: place(1),
                         path: vec![StructuralPathSegment::Referent],
                         case: case_id(1),
@@ -391,7 +405,7 @@ fn membership_behind_pointer() -> String {
     assert_eq!(geometry.pointer_slots.len(), 1);
     let membership = TargetUnitOperation::StructuralCaseMembership {
         psi_operation: op(1),
-        result: boolean_result(),
+        result,
         source: place(1),
         path: vec![StructuralPathSegment::Referent],
         tag_byte_offset: 0,
