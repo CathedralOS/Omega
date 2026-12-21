@@ -5,7 +5,6 @@ use expressions/pattern_service_reach_test.omg as pstest;
 use definitions/declarations_helpers_test.omg as dhtest;
 use proofs/refinement_scope_test.omg as rstest;
 use selection/occurrences_retention_test.omg as ortest;
-use typed_trees_envelope_test.omg as env_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -13,18 +12,10 @@ machine build(
     builder.product = BuildProduct::Package { name: "typed_trees" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../symbol-resolved-trees/symbol-table" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "definitions/boundary_and_numeric_declarations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/native_locators_and_expression_spans" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/operators/primitive_operators_and_visibility" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/region_scopes_and_projection" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selection/selection_and_scoped_occurrences" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/operands/static_operand_binding" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "type_records/type_system_indices" }));
     _ = builder.tests.group::<|ttest|::TypedTreesTests::run, |ttest|::with_typed_trees_bufs>();
     _ = builder.tests.group::<|refusal_tests|::DeferredRefusalTests::run>();
     _ = builder.tests.group::<|pstest|::PatternServiceTests::run, |pstest|::with_pattern_service_bufs>();
     _ = builder.tests.group::<|dhtest|::DeclHelpersTests::run, |dhtest|::with_decl_helpers_bufs>();
     _ = builder.tests.group::<|rstest|::RefinementScopeTests::run, |rstest|::with_refinement_scope_bufs>();
     _ = builder.tests.group::<|ortest|::OccurrencesRetentionTests::run, |ortest|::with_occurrences_retention_bufs>();
-    _ = builder.tests.group::<|env_test|::TypedTreesEnvelopeTests::run>();
 }

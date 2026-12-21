@@ -398,10 +398,9 @@ file, manifest, import and registration counts.
 Each Omega file needs a subsystem owner and an enclosing `build.omg`.
 A named import must resolve through a direct registration of that package.
 The audit checks the imported file, its stage, reachable package roots, cycles
-and forbidden dependency chains. For example, after registering
-`representations` as a package, the lexer imports
-`{source_to_psi_representations}/ingest.omg` so the parent and child do not
-both claim the same file.
+and forbidden dependency chains. For example, the lexer and its
+benchmark both register the [token package](../../source/subsystems/compiler/source-to-psi/representations/tokens/build.omg)
+and import `{psi_tokens}/ingest.omg` for the cursor type.
 
 The two compiler roots expose `source_to_psi_envelope.omg` and
 `psi_to_code_envelope.omg` to check their registered children. This

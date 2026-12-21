@@ -58,10 +58,6 @@ machine build(
     _ = |dependency|::add(builder, harness);
     let compiler: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi" });
     _ = |dependency|::add(builder, compiler);
-    let representations: DependencyDescription = |dependency|::from_source(Source::Path {
-        location: "../../../../source/subsystems/compiler/source-to-psi/representations"
-    });
-    _ = |dependency|::add(builder, representations);
     let tokens: DependencyDescription = |dependency|::from_source(Source::Path {
         location: "../../../../source/subsystems/compiler/source-to-psi/representations/tokens"
     });
