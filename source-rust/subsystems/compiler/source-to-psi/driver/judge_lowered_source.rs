@@ -191,9 +191,12 @@ impl SourcePublication {
                 mathematics,
                 declaration_forms,
             );
+        let slow_check = timings.is_enabled();
         let checked = timings
             .record_result(stages::CHECK, || {
-                judge_publication(compilation, optimizations, policy)
+                with_slow_check_timings(slow_check, || {
+                    judge_publication(compilation, optimizations, policy)
+                })
             })
             .map_err(|rows| DiagnosticStage::Checking.attribute(rows));
         let (checked_program, _) = match checked {

@@ -42,9 +42,11 @@ use terminal_psi::{Block, OperationKind, SuccessorEdge, TerminalMachine, Termina
 pub(super) fn apply_closure(
     mut closure: Elaboration,
     selections: &PsiOptimizationSelections,
+    monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
     let scalar_qualifications = &closure.module.types.scalar_qualifications;
     for &pass in selections.as_slice() {
+        let _phase = monitor.phase(pass.name());
         for machine in &mut closure.module.machines {
             let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
                 vec![
@@ -93,6 +95,7 @@ pub(super) fn apply_closure(
             }
         }
     }
+    let _phase = monitor.phase("refresh_suspension_frontiers");
     refresh_suspension_frontiers(&mut closure.module)?;
     Ok(closure)
 }

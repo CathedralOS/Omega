@@ -1990,14 +1990,17 @@ pub(super) fn compile_product_for_extent_target(
         );
     drop(lowering);
     let judgment = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+        let slow_check = timings.is_enabled();
         timings.record_result_counted(
             stages::CHECK,
             || {
-                lowered_program_to_checked_program::judge_publication(
-                    compilation,
-                    optimization,
-                    proof_policy,
-                )
+                lowered_program_to_checked_program::with_slow_check_timings(slow_check, || {
+                    lowered_program_to_checked_program::judge_publication(
+                        compilation,
+                        optimization,
+                        proof_policy,
+                    )
+                })
             },
             |result| match result {
                 Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
