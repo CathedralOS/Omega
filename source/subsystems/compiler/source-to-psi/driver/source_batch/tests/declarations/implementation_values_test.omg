@@ -74,6 +74,9 @@ machine check_value(
 data ApplicationResult [copy] {
     case Stored(applied: bool8);
     case Projected(applied: bool8);
+    case Independent;
+    case Marker;
+    case WrongKind;
     case WrongArity;
     case Mismatch;
 }
@@ -139,6 +142,25 @@ machine application(
                         false -> first.root_syms[1]
                     };
                     match expected {
+                        ApplicationResult::Marker -> {
+                            let chosen: u32 = argument_at(@typed, symbol_type(@typed, alias), 1);
+                            check(|types|::type_data_a(@typed.pool, chosen) == provider && |types|::type_data_c(@typed.pool, chosen) == 2);
+                            check(argument_at(@typed, chosen, 0) == |types|::TYPE_U8);
+                            check(|types|::type_data_b(@typed.pool, argument_at(@typed, chosen, 1)) == 2);
+                        },
+                        ApplicationResult::Independent -> {
+                            check_provider(@typed, provider, bindings[0].root_syms[0], |types|::TYPE_U8, true);
+                            let view: u32 = symbol_type(@typed, alias);
+                            let value: u32 = argument_at(@typed, view, 1);
+                            check(|types|::type_data_a(@typed.pool, value) == provider && |types|::type_data_c(@typed.pool, value) == 3);
+                            check(argument_at(@typed, value, 0) == |types|::TYPE_I8);
+                            let size: u32 = argument_at(@typed, value, 1);
+                            check(|types|::type_kind(@typed.pool, size) == |types|::TY_KIND_CONST_INTEGER && |types|::type_data_b(@typed.pool, size) == 2);
+                            check(argument_at(@typed, value, 2) == |types|::TYPE_U8);
+                            check(value != argument_at(@typed, symbol_type(@typed, first.root_syms[2]), 1));
+                            check(value != argument_at(@typed, symbol_type(@typed, first.root_syms[3]), 1));
+                            check(view == symbol_type(@typed, first.root_syms[4]));
+                        },
                         ApplicationResult::Stored { applied } -> {
                             check_provider(@typed, provider, bindings[0].root_syms[0], |types|::TYPE_U8, applied);
                             check_value(@symbols, @typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]);
@@ -158,6 +180,7 @@ machine application(
                     match expected {
                         ApplicationResult::Mismatch -> check(refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
                         ApplicationResult::WrongArity -> check(refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
+                        ApplicationResult::WrongKind -> check(refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
                         _ -> {
                             crash Trap;
                         }
@@ -279,6 +302,56 @@ public machine test_applied_provider_binds_its_explicit_subject()
         policy,
         false,
         ApplicationResult::WrongArity
+    );
+}
+
+machine argument_at(
+    typed: @|types|::TypedSyntaxSideTable,
+    application: u32,
+    position: u32
+) -> u32
+    crashes? Trap {
+    check(|types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(position < |types|::type_data_c(@typed.pool, application));
+    let index: u64 = (|types|::type_data_b(@typed.pool, application) as u64) + (position as u64);
+    transition index < typed.pool.args_count as u64 && index < typed.pool.args.length {
+        true -> typed.pool.args[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_provider_preserves_independent_arguments()
+    satisfies ImplementationValueTests::run
+    crashes? Trap {
+    let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>; public Local<X, const N: u64, U> satisfies Layout<U> {} public data Pick<T, const P: Layout<T>> = T;";
+    application(
+        "use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<i8, 2u64, u8>>; public data Size = |p|::Storage<u8, |p|::Local<i8, 3u64, u8>>; public data Kind = |p|::Storage<u8, |p|::Local<u8, 2u64, u8>>; public data Same = |p|::Storage<u8, |p|::Local<i8, 2u64, u8>>;",
+        policy,
+        true,
+        ApplicationResult::Independent
+    );
+    application(
+        "use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<i8, 2u64, u8>>;",
+        policy,
+        true,
+        ApplicationResult::Projected { applied: true }
+    );
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<u8, 2u64, i8>>;", policy, true, ApplicationResult::Mismatch);
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<i8, 2u64>>;", policy, true, ApplicationResult::WrongArity);
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<i8, i8, u8>>;", policy, true, ApplicationResult::WrongKind);
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<2u64, 2u64, u8>>;", policy, true, ApplicationResult::WrongKind);
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<i8, 2u8, u8>>;", policy, true, ApplicationResult::WrongKind);
+    let marker: @[u8] = "public trait Marker {} public boundary data Storage<T, const P: Marker>; public Local<X, const N: u64> satisfies Marker {}";
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<u8, 2u64>>;", marker, true, ApplicationResult::Marker);
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<u8>>;", marker, true, ApplicationResult::WrongArity);
+    let local: @[u8] = "public trait Layout<T> {} public data Pick<T, const P: Layout<T>> = T;";
+    application(
+        "use policy.omg as p; public Local<A, B> satisfies |p|::Layout<B> {} public data View = |p|::Pick<u8, Local<i8, u8>>;",
+        local,
+        false,
+        ApplicationResult::Projected { applied: true }
     );
 }
 

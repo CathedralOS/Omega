@@ -59,9 +59,19 @@ impl<'input> SideTableTyper<'input> {
                             .insert(symbol.raw(), trait_def.lifetime_parameters.len() as u32);
                     }
                 }
-                Item::Conformance(_) => {
+                Item::Conformance(conformance) => {
                     if let Some(symbol) = symbol {
                         self.conformance_owners.push(symbol.raw());
+                        // An alias can project away a provider application before the
+                        // conformance body is checked, even for a forward reference.
+                        if conformance.alias.is_some() && !conformance.type_parameters.is_empty() {
+                            let saved_lifetimes =
+                                self.push_lifetimes(&conformance.lifetime_parameters);
+                            let saved_generics = self
+                                .push_generic_parameters(symbol.raw(), conformance.type_parameters);
+                            self.active_generic_params.truncate(saved_generics);
+                            self.active_lifetimes.truncate(saved_lifetimes);
+                        }
                     }
                 }
                 Item::Capability(_) | Item::Domain(_) => {

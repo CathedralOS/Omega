@@ -1,5 +1,7 @@
-// Match a closed subject and a named implementation against Trait<T>.
-// Each alias provider can refer to any declared type parameter.
+// Check named providers before data or alias arguments are lowered.
+// Either declaration can bind its subject at any type parameter position.
+use types/closed_extents.omg;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -39,12 +41,14 @@ machine subject_declaration(
     }
 }
 
-// The bound names a parameter on the owner's page. The provider names
-// a closed subject in its own scope. Join the two at the application.
+// Resolve each subject under its own declaration. Positions are one-based.
+// A fixed subject has no provider parameter to substitute.
 data Requirement [copy] {
     position: u32;
+    provider_position: u32;
     subject: u32;
     selected: u32;
+    unindexed: bool8;
 }
 
 machine requirement(
@@ -60,8 +64,7 @@ machine requirement(
     transition {
         id == 0 || id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> empty,
         binder == 0 || binder > table.implementation_heads.length || table.generic_binders[id - 1].lifetimes != 0 -> empty,
-        table.generic_binders[supplied - 1].lifetimes != 0 || table.type_parameters[supplied - 1].count > 1 -> empty,
-        table.type_parameters[supplied - 1].count != 0 && !table.generic_binders[supplied - 1].plain_types -> empty,
+        table.generic_binders[supplied - 1].lifetimes != 0 -> empty,
         _ -> {
             let bound: |symbols|::ImplementationHead = table.implementation_heads[binder - 1];
             let actual: |symbols|::ImplementationHead = table.implementation_heads[supplied - 1];
@@ -69,14 +72,17 @@ machine requirement(
             transition {
                 selected == 0 || selected > |symbols|::MAX_SYMBOLS || bound.selected_trait != actual.selected_trait -> empty,
                 !has_kind(table, bound.selected_trait, |symbols|::KIND_TRAIT) -> empty,
-                table.type_parameters[selected - 1].count != 1 || table.generic_binders[selected - 1].lifetimes != 0 || !table.generic_binders[selected - 1].plain_types ->
-                    empty,
-                bound.subject_name == 0 || actual.subject_name == 0 -> empty,
+                table.generic_binders[selected - 1].lifetimes != 0 || !table.generic_binders[selected - 1].plain_types -> empty,
+                table.type_parameters[selected - 1].count == 0 && bound.subject_name == 0 && actual.subject_name == 0 ->
+                    Requirement { selected: bound.selected_trait, unindexed: true, .. },
+                table.type_parameters[selected - 1].count != 1 || bound.subject_name == 0 || actual.subject_name == 0 -> empty,
                 _ ->
                     Requirement {
                         position: |symbols|::type_parameter_position(table, owner, bound.subject_name),
+                        provider_position: |symbols|::type_parameter_position(table, provider, actual.subject_name),
                         subject: subject_declaration(table, |symbols|::lookup_lexical(table, provider, actual.subject_name, |symbols|::NS_TYPE)),
-                        selected: bound.selected_trait
+                        selected: bound.selected_trait,
+                        unindexed: false
                     }
             }
         }
@@ -100,13 +106,9 @@ machine named_symbol(
     }
 }
 
-// The representation of a closed implementation records its provider,
-// selected trait and subject. For P<X> satisfying Trait<X>, that subject
-// also identifies the complete argument list of P.
 data Selection [copy] {
     provider: u32;
-    count: u32;
-    argument: u32;
+    inputs: |spans|::PageHandleSpan;
     lifetimes: u32;
 }
 
@@ -123,22 +125,93 @@ machine selection(
         _ ->
             match tables.type_references.nodes[id - 1] {
                 |refs|::TypeReferenceNode::Named { .. } -> Selection { provider: resolved.type_syms[id - 1], .. },
-                |refs|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
-                    let first: u64 = arguments.start.arena_index as u64;
-                    let argument: u32 = match {
-                        arguments.count != 1 || arguments.start.generation != handle.generation -> 0,
-                        first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> 0,
-                        _ -> subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[first - 1]))
-                    };
+                |refs|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                     Selection {
                         provider: resolved.type_syms[id - 1],
-                        count: arguments.count,
-                        argument: argument,
+                        inputs: arguments,
                         lifetimes: lifetime_arguments.count
-                    }
-                },
+                    },
                 _ -> Selection { .. }
             }
+    }
+}
+
+// A provider's subject can occupy any position. Use its declaration
+// to locate the argument, then resolve that argument on the caller's page.
+machine subject_at(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    inputs: |spans|::PageHandleSpan,
+    position: u32
+) -> u32 {
+    let first: u64 = inputs.start.arena_index as u64;
+    let slot: u64 = (first -| 1) + ((position -| 1) as u64);
+    transition {
+        first == 0 || inputs.start.generation != tables.text.sources[0].generation || position == 0 || position > inputs.count -> 0,
+        slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> 0,
+        _ -> subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[slot]))
+    }
+}
+
+// Validate even arguments absent from the trait. Use the same literal
+// rule as value_argument so a failed conversion cannot become a unit type.
+machine matches_parameter(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    binder: u32,
+    handle: |spans|::PageHandle
+) -> bool8 {
+    let id: u64 = binder as u64;
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        id == 0 || id > |symbols|::MAX_SYMBOLS || handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> false,
+        index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> false,
+        _ -> {
+            let role: u8 = resolved.parameter_role[id - 1];
+            match tables.type_references.nodes[index - 1] {
+                |refs|::TypeReferenceNode::ConstExpression { expression } -> {
+                    let at: u64 = expression.arena_index as u64;
+                    let carrier: |symbols|::ImplementationHead = resolved.implementation_heads[id - 1];
+                    let target: u32 = |symbols|::lookup_lexical(resolved, binder, carrier.name, |symbols|::NS_TYPE);
+                    transition {
+                        role != |symbols|::PARAMETER_VALUE || carrier.qualifier != 0 || !has_kind(resolved, target, |symbols|::KIND_BUILTIN_TYPE) || !|symbols|::name_equals(@resolved.names, carrier.name, "u64") ->
+                            false,
+                        expression.generation != handle.generation || at == 0 || at > tables.expressions.count || at > tables.expressions.nodes.length -> false,
+                        _ ->
+                            match tables.expressions.nodes[at - 1] {
+                                |exprs|::ExpressionNode::Integer { value,.. } -> |closed_extents|::unsigned_extent(value),
+                                _ -> false
+                            }
+                    }
+                },
+                |refs|::TypeReferenceNode::SomeOpening { .. } -> false,
+                |refs|::TypeReferenceNode::StaticSelection { .. } -> false,
+                _ -> role == |symbols|::PARAMETER_TYPE
+            }
+        }
+    }
+}
+
+machine valid_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    supplied: Selection,
+    remaining: u32
+) -> bool8
+    terminates by remaining {
+    let first: u64 = supplied.inputs.start.arena_index as u64;
+    let index: u64 = (first -| 1) + ((remaining -| 1) as u64);
+    transition {
+        remaining == 0 -> true,
+        supplied.inputs.start.generation != tables.text.sources[0].generation || first == 0 -> false,
+        index >= tables.type_references.argument_count || index >= tables.type_references.arguments.length -> false,
+        _ -> {
+            let parameter: u32 = |symbols|::formal_binder(resolved, supplied.provider, remaining - 1);
+            transition matches_parameter(tables, resolved, parameter, tables.type_references.arguments[index]) {
+                true -> valid_arguments(tables, resolved, supplied, remaining - 1),
+                false -> false
+            }
+        }
     }
 }
 
@@ -176,19 +249,19 @@ public machine prepare(
         id == 0 || id > |symbols|::MAX_SYMBOLS || resolved.generic_binders[id - 1].plain_types -> {},
         !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && (arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA)) -> {},
         arguments.count != resolved.type_parameters[id - 1].count -> {},
-        _ -> visit(tables, resolved, owner, arguments.start.arena_index -| 1, arguments.count, typed)
+        _ -> visit(tables, resolved, owner, arguments, arguments.count, typed)
     }
 
     machine visit(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        start: u32,
+        inputs: |spans|::PageHandleSpan,
         remaining: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
     )
         terminates by remaining {
-        let slot: u64 = (start as u64) + ((remaining -| 1) as u64);
+        let slot: u64 = ((inputs.start.arena_index as u64) -| 1) + ((remaining -| 1) as u64);
         transition {
             remaining == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> {},
             _ -> {
@@ -199,28 +272,31 @@ public machine prepare(
                 match symbol > 0 && symbol <= |symbols|::MAX_SYMBOLS {
                     true -> {
                         let bound: Requirement = requirement(resolved, owner, remaining - 1, provider);
-                        let subject_slot: u64 = (start as u64) + ((bound.position -| 1) as u64);
-                        let subject: u32 = match {
-                            bound.position == 0 || subject_slot >= tables.type_references.argument_count || subject_slot >= tables.type_references.arguments.length ->
-                                0,
-                            _ -> subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[subject_slot]))
-                        };
+                        let subject: u32 = subject_at(tables, resolved, inputs, bound.position);
                         let expected: u32 = resolved.type_parameters[symbol - 1].count;
-                        let actual: u32 = match {
-                            expected == 0 -> bound.subject,
-                            expected == 1 && bound.subject != 0 && bound.subject == |symbols|::formal_binder(resolved, provider, 0) -> supplied.argument,
-                            _ -> 0
+                        let actual: u32 = match bound.provider_position == 0 {
+                            true -> bound.subject,
+                            false -> subject_at(tables, resolved, supplied.inputs, bound.provider_position)
                         };
                         let index: u64 = subject as u64;
                         let at: u64 = handle.arena_index as u64;
                         match {
-                            supplied.count != expected -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, supplied.count),
-                            supplied.lifetimes != 0 -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
-                            // Forwarding the same open binder must leave the expansion
-                            // available for substitution at the eventual closed use.
-                            expected == 1 && bound.selected != 0 && subject == supplied.argument && has_kind(resolved, subject, |symbols|::KIND_GENERIC_PARAM) -> {},
+                            supplied.inputs.count != expected ->
+                                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, supplied.inputs.count),
+                            supplied.lifetimes != 0 || bound.selected == 0 ->
+                                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
+                            !valid_arguments(tables, resolved, supplied, expected) ->
+                                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, provider),
+                            // The trait supplies no subject. The complete application is the value.
+                            bound.unindexed && expected != 0 -> {},
+                            // Leave open forwarding available for substitution at the closed use.
+                            has_kind(resolved, subject, |symbols|::KIND_GENERIC_PARAM) && (subject == actual || (expected == 1 && subject == subject_at(tables, resolved, supplied.inputs, 1))) -> {},
                             index == 0 || index > typed.sym_types.length || subject != actual || !closed_declaration(resolved, subject, typed) ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
+                            // Only P and P<X> satisfying Trait<X> are fully identified by
+                            // the subject. Otherwise the postorder walk interns P<...>
+                            // with every argument, including independent const values.
+                            expected > 1 || (expected == 1 && bound.provider_position == 0) -> {},
                             at == 0 || at > typed.type_ref_types.length || typed.sym_types[index - 1] == |types|::TYPE_NONE ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
                             _ -> {
@@ -238,7 +314,7 @@ public machine prepare(
                     },
                     false -> {}
                 };
-                visit(tables, resolved, owner, start, remaining - 1, typed)
+                visit(tables, resolved, owner, inputs, remaining - 1, typed)
             }
         }
     }

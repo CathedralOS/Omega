@@ -1063,6 +1063,42 @@ fn data_implementation_arguments_check_the_applied_trait_in_declarations() {
 }
 
 #[test]
+fn provider_argument_kinds_are_checked_before_alias_projection() {
+    let provider = "Local<X, const N: u64, U> satisfies Layout<U> {}";
+    for owner in ["Storage", "Pick"] {
+        for provider_first in [true, false] {
+            let program = |arguments: &str| {
+                let view = format!("data View = {owner}<u8, Local<{arguments}>>;");
+                let (first, second) = if provider_first {
+                    (provider, view.as_str())
+                } else {
+                    (view.as_str(), provider)
+                };
+                format!(
+                    "trait Layout<T> {{}}
+                     boundary data Storage<T, const P: Layout<T>>;
+                     data Pick<T, const P: Layout<T>> = T;
+                     {first}
+                     {second}"
+                )
+            };
+            let source = program("i8, 2u64, u8");
+            let valid = parse_resolve_and_type(&source);
+            assert!(valid.is_ok(), "{source}: {:?}", valid.typing_diagnostics());
+            for bad in ["i8, i8, u8", "i8, 2u8, u8", "2u64, 2u64, u8"] {
+                let source = program(bad);
+                let invalid = parse_resolve_and_type(&source);
+                assert!(
+                    matches!(invalid.refusals(), [refusal] if refusal.kind == TypeRefusalKind::TypeMismatch),
+                    "{source}: {:?}",
+                    invalid.typing_diagnostics()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn implementation_arguments_require_the_complete_provider_application() {
     let generic = "Selected<X> satisfies Layout<X> {}";
     for (bound, provider, good, bad) in [
