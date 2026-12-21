@@ -1,0 +1,25 @@
+const CAP: u64 = 65535u64;
+const LAST: u64 = 4294967295u64;
+
+machine link(slot: u64, entry_id: u32) -> u16
+    requires slot < CAP && entry_id > 0u32 && entry_id <= (CAP as u32) {
+    entry_id as u16
+}
+
+machine insert(slot: u64) -> u16
+    requires slot < CAP {
+    link(slot, (slot + 1u64) as u32)
+}
+
+machine at_limit(value: u32) -> u32
+    requires value <= (LAST as u32) {
+    value
+}
+
+public machine main() -> u8 {
+    transition {
+        insert(65534u64) != 65535u16 -> 1u8,
+        at_limit(4294967295u32) != 4294967295u32 -> 2u8,
+        _ -> 42u8
+    }
+}

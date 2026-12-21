@@ -1,5 +1,5 @@
 
-const BIG64: u64 = 100u64;
+const BIG64: u64 = 4294967296u64;
 machine bad_narrow(x: u32) -> u32
     requires x <= (BIG64 as u32) {
     x

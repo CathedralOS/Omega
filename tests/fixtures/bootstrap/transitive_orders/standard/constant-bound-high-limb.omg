@@ -1,0 +1,10 @@
+const HUGE: u128 = 18446744073709551618u128;
+
+machine link(entry_id: u32) -> u8
+    requires entry_id <= (HUGE as u32) {
+    42u8
+}
+
+public machine main() -> u8 {
+    link(1u32)
+}

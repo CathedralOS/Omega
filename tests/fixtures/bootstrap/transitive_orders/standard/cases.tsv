@@ -2191,3 +2191,6 @@ copy-param-no-bound	refuse	2	0	output[0] = input[0];
 rank-bounded-decrement	exit	42
 rank-unbounded-decrement	refuse	2	0	walk(link - 1, link - 1)
 rank-bounded-zero-step	refuse	2	0	walk(link - 1, link - 0)
+constant-bound-narrowing	exit	42
+constant-bound-overrun	refuse	2	0	link(65536u32)
+constant-bound-high-limb	refuse	2	0	requires entry_id <= (HUGE as u32) {

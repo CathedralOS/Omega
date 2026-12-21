@@ -754,7 +754,11 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine cast_right_const_width(row: OmegaBinaryExpressionSyntax, kind: i32, target_width: i32, const_idx: i32, cw: i32) {
-        transition (cw > 0) && (cw <= target_width) {
+        // A narrower carrier preserves a constant exactly when its value fits.
+        // The two-word check cannot see the upper limbs of a u128.
+        transition (cw > 0) && ((cw <= target_width) ||
+            ((cw <= 64) && (omega_word_fits_carrier(target_width,
+                self.const_lows[const_idx], self.const_highs[const_idx]) == 1))) {
             true -> endpoint(row, kind, self.const_lows[const_idx], self.const_highs[const_idx])
             _ -> unsupported()
         }
