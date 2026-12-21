@@ -1870,6 +1870,7 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             ExpressionNode::Binary(binary) => self.type_binary_expression(
+                handle,
                 binary.left,
                 binary.operator,
                 binary.right,
@@ -2611,9 +2612,13 @@ impl<'input> SideTableTyper<'input> {
                         self.check_bool_condition(arm.guard);
                     }
                     let destination = Destination::Arm(arm_witness);
+                    self.last_builtin_truth_comparison = None;
                     if let Some(arm_type) =
                         self.type_at_destination(arm.value, unified_result, destination)
                     {
+                        let is_fresh_truth =
+                            Self::is_intrinsic_truth(self.ast.expressions.expression(arm.value))
+                                || self.last_builtin_truth_comparison == Some(arm.value);
                         if matches!(
                             self.typed.type_pool.kind(arm_type),
                             Some(
@@ -2643,9 +2648,15 @@ impl<'input> SideTableTyper<'input> {
                             && matches!(arm_type, TypeId::UNTYPED_INT | TypeId::UNTYPED_FLOAT)
                         {
                             anonymous_result.get_or_insert(arm_type);
-                            deferred_arms.push((arm.value, arm_type));
+                            deferred_arms.push((arm.value, arm_type, false));
                         } else if unified_result.is_none() && self.is_never_type(arm_type) {
-                            deferred_arms.push((arm.value, arm_type));
+                            deferred_arms.push((arm.value, arm_type, false));
+                        } else if unified_result.is_none()
+                            && arm_type == TypeId::BOOL
+                            && is_fresh_truth
+                        {
+                            anonymous_result.get_or_insert(arm_type);
+                            deferred_arms.push((arm.value, arm_type, true));
                         } else {
                             if let Some(common) = unified_result {
                                 let witness = self.active_type_equations[saved_equations..]
@@ -2670,17 +2681,27 @@ impl<'input> SideTableTyper<'input> {
                     self.local_bindings.truncate(saved_scope_depth);
                 }
                 if let Some(result) = unified_result.or(anonymous_result) {
-                    for (expression, actual) in deferred_arms {
-                        self.apply_at_destination(
-                            expression,
-                            result,
-                            actual,
-                            Destination::Arm(None),
-                        );
+                    for (expression, actual, is_fresh_truth) in deferred_arms {
+                        if is_fresh_truth
+                            && actual == TypeId::BOOL
+                            && result != actual
+                            && self.is_boolean_carrier(result)
+                        {
+                            if let Some(slot) = self.dense_index.expression_slot(expression) {
+                                let _ = self.typed.bind_expression_type(slot, result);
+                            }
+                        } else {
+                            self.apply_at_destination(
+                                expression,
+                                result,
+                                actual,
+                                Destination::Arm(None),
+                            );
+                        }
                     }
                     Some(result)
                 } else {
-                    deferred_arms.first().map(|&(_, actual)| actual)
+                    deferred_arms.first().map(|&(_, actual, _)| actual)
                 }
             }
             ExpressionNode::Range(range) => {

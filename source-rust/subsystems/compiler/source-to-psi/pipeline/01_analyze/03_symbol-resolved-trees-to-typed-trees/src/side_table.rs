@@ -331,6 +331,7 @@ fn new_typer<'input>(
         refusal_messages: Vec::new(),
         unrestricted_boundary_parameters: Vec::new(),
         receiving: refusals::ReceivingContext::default(),
+        last_builtin_truth_comparison: None,
         ast,
         dense_index,
         resolved,
@@ -840,6 +841,7 @@ struct SideTableTyper<'input> {
     refusal_messages: Vec<String>, // 1:1 parallel with `typed.refusals()`; push only via `record_diagnostic`.
     unrestricted_boundary_parameters: Vec<SymbolId>,
     receiving: refusals::ReceivingContext<'input>,
+    last_builtin_truth_comparison: Option<ExpressionHandle>,
 
     // Frozen frontend inputs and output side-table.
     root_by_symbol: Vec<ItemHandle>,
