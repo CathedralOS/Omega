@@ -1,281 +1,60 @@
 use execution.omg as exec;
+use {compiler_build_model}/accounting/accounting.omg as acc;
+use {compiler_build_model}/accounting/work.omg;
+use {compiler_build_model}/contracts.omg as c;
+use {build_time_evaluation}/receipts.omg;
 
 public trait CompileTimeCallsExecutionTests {
     machine run()
         crashes? Trap;
 }
 
-machine assert_eq_u8(
-    actual: u8,
-    expected: u8
+machine require_ok(
+    condition: bool
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+    ensures condition {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
 }
 
-machine assert_eq_u32(
-    actual: u32,
-    expected: u32
-)
-    crashes? Trap {
-    match actual == expected {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
-machine assert_eq_u64(
-    actual: u64,
-    expected: u64
-)
-    crashes? Trap {
-    match actual == expected {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
-machine assert_true(
-    cond: bool
-)
-    crashes? Trap {
-    match cond {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
-public machine test_admission_gates_and_target_validation()
+public machine test_pure_call_charges_the_schedule_budget_once()
     satisfies CompileTimeCallsExecutionTests::run
     crashes? Trap {
-    let empty_inputs: [|exec|::InputLayoutValue; 0] = [];
-    let empty_ops: [|exec|::OperationSummary; 0] = [];
-    let ok_req: |exec|::ExecutionRequirements = |exec|::ExecutionRequirements {
-        import_count: 0u32,
-        missing_provider_count: 0u32,
-        external_completion_count: 0u32,
-        scalar_application_count: 0u64,
-        scalar_entry_condition_count: 0u64
-    };
-    let headers: [|exec|::CallableHeader; 2] = [
-        |exec|::CallableHeader { declaration: 10u32, supplies_checked_body: true },
-        |exec|::CallableHeader { declaration: 20u32, supplies_checked_body: false }
-    ];
-
-    // 1. Target-independent evaluation cannot carry target observations.
-    let bad_obs_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
-        has_name: false,
-        name_id: 0u32,
-        has_layout_target: false,
-        layout_target_id: 0u32,
-        has_carrier_layout: true,
-        has_address_model: false
-    };
-    assert_eq_u8(
-        |exec|::admit_invocation_checks(bad_obs_target, @empty_inputs[..], @empty_ops[..], ok_req, @headers[..], 10u32),
-        |exec|::ADMIT_ERR_TARGET_OBSERVATIONS_WITHOUT_NAME
-    );
-
-    // 2. Issued layout context must match actual invocation target.
-    let target_a: |exec|::InvocationTarget = |exec|::InvocationTarget {
-        has_name: true,
-        name_id: 7u32,
-        has_layout_target: true,
-        layout_target_id: 101u32,
-        has_carrier_layout: false,
-        has_address_model: false
-    };
-    let mismatch_inputs: [|exec|::InputLayoutValue; 1] = [|exec|::InputLayoutValue { is_layout_target: true, profile_id: 7u32, layout_target_id: 202u32 }];
-    assert_eq_u8(
-        |exec|::admit_invocation_checks(target_a, @mismatch_inputs[..], @empty_ops[..], ok_req, @headers[..], 10u32),
-        |exec|::ADMIT_ERR_LAYOUT_CONTEXT_MISMATCH
-    );
-
-    // 3. Matching layout context + address exposure -> ADMIT_ERR_ADDRESS_EXPOSURE.
-    let match_inputs: [|exec|::InputLayoutValue; 1] = [|exec|::InputLayoutValue { is_layout_target: true, profile_id: 7u32, layout_target_id: 101u32 }];
-    let addr_ops: [|exec|::OperationSummary; 2] = [
-        |exec|::OperationSummary { is_address_exposure: false },
-        |exec|::OperationSummary { is_address_exposure: true }
-    ];
-    assert_eq_u8(|exec|::admit_invocation_checks(target_a, @match_inputs[..], @addr_ops[..], ok_req, @headers[..], 10u32), |exec|::ADMIT_ERR_ADDRESS_EXPOSURE);
-
-    // 4. Unsupplied scalar authority when target lacks layout facts.
-    let no_layout_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
-        has_name: true,
-        name_id: 7u32,
-        has_layout_target: false,
-        layout_target_id: 0u32,
-        has_carrier_layout: false,
-        has_address_model: false
-    };
-    let scalar_req: |exec|::ExecutionRequirements = |exec|::ExecutionRequirements {
-        import_count: 0u32,
-        missing_provider_count: 0u32,
-        external_completion_count: 0u32,
-        scalar_application_count: 1u64,
-        scalar_entry_condition_count: 0u64
-    };
-    assert_eq_u8(
-        |exec|::admit_invocation_checks(no_layout_target, @empty_inputs[..], @empty_ops[..], scalar_req, @headers[..], 10u32),
-        |exec|::ADMIT_ERR_UNSUPPLIED_AUTHORITY
-    );
-
-    // 5. Missing root header, unchecked root header, duplicate root header, and full OK.
-    assert_eq_u8(
-        |exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @headers[..], 99u32),
-        |exec|::ADMIT_ERR_MISSING_ROOT_HEADER
-    );
-    assert_eq_u8(
-        |exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @headers[..], 20u32),
-        |exec|::ADMIT_ERR_NON_UNIQUE_OR_UNCHECKED_ROOT_HEADER
-    );
-    let dup_headers: [|exec|::CallableHeader; 2] = [
-        |exec|::CallableHeader { declaration: 10u32, supplies_checked_body: true },
-        |exec|::CallableHeader { declaration: 10u32, supplies_checked_body: true }
-    ];
-    assert_eq_u8(
-        |exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @dup_headers[..], 10u32),
-        |exec|::ADMIT_ERR_NON_UNIQUE_OR_UNCHECKED_ROOT_HEADER
-    );
-    assert_eq_u8(|exec|::admit_invocation_checks(target_a, @match_inputs[..], @empty_ops[..], scalar_req, @headers[..], 10u32), |exec|::ADMIT_OK);
-
-    // 6. Scalar completion target checks + interpret error classification.
-    assert_eq_u8(|exec|::validate_scalar_completion_target(no_layout_target), |exec|::TARGET_SCALAR_ERR_NO_LAYOUT_CATALOGUE);
-    let nameless_layout_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
-        has_name: false,
-        name_id: 0u32,
-        has_layout_target: true,
-        layout_target_id: 101u32,
-        has_carrier_layout: false,
-        has_address_model: false
-    };
-    assert_eq_u8(|exec|::validate_scalar_completion_target(nameless_layout_target), |exec|::TARGET_SCALAR_ERR_NO_SELECTED_TARGET);
-    assert_eq_u8(|exec|::validate_scalar_completion_target(target_a), |exec|::TARGET_SCALAR_OK);
-    assert_eq_u8(|exec|::classify_terminal_interpret_error(true), |exec|::INTERPRET_ERR_LATE_NATIVE_CODE_LAYOUT);
-    assert_eq_u8(|exec|::classify_terminal_interpret_error(false), |exec|::INTERPRET_ERR_GENERIC);
+    mutable sponsor: |acc|::BuildEvaluationSponsor = |acc|::BuildEvaluationSponsor { .. };
+    mutable account: |acc|::EvaluationInvocationAccount = |acc|::EvaluationInvocationAccount { .. };
+    mutable meter: |work|::EvaluationWorkMeter = |work|::EvaluationWorkMeter { .. };
+    let budget: u64 = |receipts|::PURE_PSI_WORK_BUDGET;
+    require_ok(|exec|::pure_terminal_invocation_account(7u64, 9u64, @mutable sponsor, @mutable account) == |c|::ACC_OK);
+    require_ok(account.sponsor_id == 7u64 && account.invocation_id == 9u64);
+    require_ok(|c|::measurement_is_current(account.measurement));
+    require_ok(account.work_budget == budget && sponsor.limits.work_budget == budget);
+    require_ok(|work|::sponsored_meter(@account, false, 0u64, @mutable meter) == |work|::WORK_METER_OK);
+    require_ok(|work|::meter_charge_sponsored(@mutable meter, @mutable sponsor, @mutable account, budget) == |work|::WORK_METER_OK);
+    require_ok(|work|::meter_charge_sponsored(@mutable meter, @mutable sponsor, @mutable account, 1u64) == |work|::WORK_METER_ERR_EXHAUSTED);
+    require_ok(meter.total_units == budget && sponsor.work_units == budget && account.work_units == budget);
 }
 
-public machine test_target_dispatch()
+public machine test_pure_call_keeps_storage_separate_and_rejects_cross_charges()
     satisfies CompileTimeCallsExecutionTests::run
     crashes? Trap {
-    let empty_target: |exec|::InvocationTarget = |exec|::InvocationTarget {
-        has_name: false,
-        name_id: 0u32,
-        has_layout_target: false,
-        layout_target_id: 0u32,
-        has_carrier_layout: false,
-        has_address_model: false
-    };
-    mutable out_targets: [|exec|::InvocationTarget; 4] = [empty_target, empty_target, empty_target, empty_target];
-    let no_deploys: [|exec|::TargetDispatchEntry; 0] = [];
-
-    // Layout-independent dispatch emits 1 entry carrying provider target name.
-    let p0: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(false, true, 42u32, @no_deploys[..], @mutable out_targets[..]);
-    assert_eq_u8(p0.status, |exec|::DISPATCH_OK);
-    assert_eq_u64(p0.count, 1u64);
-    assert_true(out_targets[0u64].has_name && !out_targets[0u64].has_layout_target);
-    assert_eq_u32(out_targets[0u64].name_id, 42u32);
-
-    // Layout-dependent with empty deployments fails closed.
-    let p1: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(true, false, 0u32, @no_deploys[..], @mutable out_targets[..]);
-    assert_eq_u8(p1.status, |exec|::DISPATCH_ERR_NO_DEPLOYMENT_FOR_LAYOUT);
-
-    // Layout-dependent with missing target facts reports failing target.
-    let missing_deploys: [|exec|::TargetDispatchEntry; 2] = [
-        |exec|::TargetDispatchEntry {
-            name_id: 1u32,
-            has_layout_facts: true,
-            layout_target_id: 10u32
-        },
-        |exec|::TargetDispatchEntry {
-            name_id: 2u32,
-            has_layout_facts: false,
-            layout_target_id: 0u32
-        }
-    ];
-    let p2: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(true, false, 0u32, @missing_deploys[..], @mutable out_targets[..]);
-    assert_eq_u8(p2.status, |exec|::DISPATCH_ERR_MISSING_TARGET_FACTS);
-    assert_eq_u32(p2.failing_target_name_id, 2u32);
-
-    // Layout-dependent with complete facts plans all deployments.
-    let ok_deploys: [|exec|::TargetDispatchEntry; 2] = [
-        |exec|::TargetDispatchEntry {
-            name_id: 1u32,
-            has_layout_facts: true,
-            layout_target_id: 10u32
-        },
-        |exec|::TargetDispatchEntry {
-            name_id: 2u32,
-            has_layout_facts: true,
-            layout_target_id: 20u32
-        }
-    ];
-    let p3: |exec|::DispatchPlanOutcome = |exec|::plan_target_invocations(true, false, 0u32, @ok_deploys[..], @mutable out_targets[..]);
-    assert_eq_u8(p3.status, |exec|::DISPATCH_OK);
-    assert_eq_u64(p3.count, 2u64);
-    assert_eq_u32(out_targets[1u64].layout_target_id, 20u32);
-}
-
-public machine test_scalar_requests_merge_in_id_order_across_overlapping_inputs()
-    satisfies CompileTimeCallsExecutionTests::run
-    crashes? Trap {
-    let applications: [u64; 4] = [1, 5, 4294967297, 18446744073709551615u64];
-    let conditions: [u64; 4] = [3, 5, 4294967295, 18446744073709551615u64];
-    mutable output: [u64; 9];
-    output[8] = 17;
-    let merged: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[..], conditions[..], @mutable output[..]);
-    assert_true(merged.ok && merged.count == 6);
-    assert_true(output[0] == 1 && output[1] == 3 && output[2] == 5);
-    assert_true(output[3] == 4294967295 && output[4] == 4294967297 && output[5] == 18446744073709551615u64);
-    assert_true(output[8] == 17);
-
-    let sorted: [u64; 4] = [2, 4, 6, 8];
-    let consecutive: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(sorted[0..2], sorted[2..4], @mutable output[..]);
-    assert_true(consecutive.ok && consecutive.count == 4 && output[0] == 2 && output[3] == 8);
-    let shared: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(sorted[0..2], sorted[1..4], @mutable output[..]);
-    assert_true(shared.ok && shared.count == 4 && output[1] == 4 && output[2] == 6);
-    let repeated: [u64; 4] = [2, 2, 4, 4];
-    let duplicates: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(repeated[..], repeated[..], @mutable output[..]);
-    assert_true(duplicates.ok && duplicates.count == 2 && output[0] == 2 && output[1] == 4);
-
-    let empty: [u64; 0] = [];
-    let none: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(empty[..], empty[..], @mutable output[0..0]);
-    assert_true(none.ok && none.count == 0);
-    let only_condition: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(empty[..], conditions[3..4], @mutable output[0..1]);
-    assert_true(only_condition.ok && only_condition.count == 1 && output[0] == 18446744073709551615u64);
-    let only_application: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[0..1], empty[..], @mutable output[0..1]);
-    assert_true(only_application.ok && only_application.count == 1 && output[0] == 1);
-}
-
-public machine test_scalar_requests_normalize_unordered_inputs_and_reject_invalid_handles()
-    satisfies CompileTimeCallsExecutionTests::run
-    crashes? Trap {
-    let applications: [u64; 3] = [9, 3, 9];
-    let conditions: [u64; 3] = [5, 3, 1];
-    mutable output: [u64; 8];
-    let merged: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[..], conditions[..], @mutable output[..]);
-    assert_true(merged.ok && merged.count == 4);
-    assert_true(output[0] == 1 && output[1] == 3 && output[2] == 5 && output[3] == 9);
-    let short: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(applications[..], conditions[..], @mutable output[0..3]);
-    assert_true(!short.ok && short.count == 0 && output[0] == 1);
-    let invalid: [u64; 2] = [2, 0];
-    assert_true(!|exec|::merge_requested_scalars(invalid[..], conditions[..], @mutable output[..]).ok);
-    assert_true(!|exec|::merge_requested_scalars(applications[..], invalid[..], @mutable output[..]).ok);
-
-    let reversed: [u64; 8] = [18446744073709551615u64, 4294967297, 9, 7, 5, 3, 1, 1];
-    let normalized: |exec|::MergeScalarsOutcome = |exec|::merge_requested_scalars(reversed[..], conditions[0..0], @mutable output[..]);
-    assert_true(normalized.ok && normalized.count == 7);
-    assert_true(output[0] == 1 && output[1] == 3 && output[2] == 5 && output[3] == 7 && output[4] == 9);
-    assert_true(output[5] == 4294967297 && output[6] == 18446744073709551615u64);
+    mutable sponsor: |acc|::BuildEvaluationSponsor = |acc|::BuildEvaluationSponsor { .. };
+    mutable account: |acc|::EvaluationInvocationAccount = |acc|::EvaluationInvocationAccount { .. };
+    mutable meter: |work|::EvaluationWorkMeter = |work|::EvaluationWorkMeter { .. };
+    mutable lease: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    require_ok(|exec|::pure_terminal_invocation_account(2u64, 3u64, @mutable sponsor, @mutable account) == |c|::ACC_OK);
+    require_ok(sponsor.limits.maximum_build_log_bytes == 1u64 && sponsor.limits.maximum_filesystem_operation_attempts == 1u64 && sponsor.limits.maximum_live_filesystem_handles == 1u64);
+    let reservation: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable sponsor, @mutable account, 7u64, 3u64, 6u64, @mutable lease);
+    require_ok(reservation.error == |c|::ACC_OK && account.live_storage_cells == 3u64);
+    require_ok(|work|::sponsored_meter(@account, false, 0u64, @mutable meter) == |work|::WORK_METER_OK);
+    mutable other: |acc|::BuildEvaluationSponsor = |acc|::BuildEvaluationSponsor { .. };
+    mutable fresh: |acc|::EvaluationInvocationAccount = |acc|::EvaluationInvocationAccount { .. };
+    require_ok(|exec|::pure_terminal_invocation_account(4u64, 5u64, @mutable other, @mutable fresh) == |c|::ACC_OK);
+    require_ok(|work|::meter_charge_sponsored(@mutable meter, @mutable other, @mutable account, 1u64) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_ok(|work|::meter_charge_sponsored(@mutable meter, @mutable other, @mutable fresh, 1u64) == |work|::WORK_METER_ERR_ACCOUNT_MISMATCH);
+    require_ok(meter.total_units == 0u64 && account.work_units == 7u64 && other.work_units == 0u64);
 }

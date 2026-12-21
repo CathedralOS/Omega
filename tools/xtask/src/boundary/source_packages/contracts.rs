@@ -15,6 +15,7 @@ const TYPE_ANALYSIS: &str =
 const HOST_RESULTS: &str = "build/evaluation/host/results";
 const SERVICES: &str = "codecs/sections/contracts/service_reach_catalog.omg";
 const BUILD_RESULT: &str = "build/evaluation/result";
+const PURE_CALL: &str = "source-to-psi/compile_time_invocations/calls/execution";
 const DEMANDS: &str = "source-to-psi/compile_time_invocations/demands_and_frontier";
 const HANDOFF: &str = "source-to-psi/driver/registered_tests_and_package_handoff";
 const SELECTION: &str = "build/inputs/package/selection-and-generated";
@@ -122,6 +123,12 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
                 ) && reads(&["resolved_syntax_side_table.omg"]))
         }
         // Registered handoff reads the selected declarations, never the frontier.
+        // Pure calls charge the Build account under the scalar receipt policy.
+        (PURE_CALL, "build/model") => {
+            reads(&["contracts.omg", "accounting/accounting.omg"])
+                || reads_from("/execution_test.omg", "accounting/work.omg")
+        }
+        (PURE_CALL, "build/build-time") => reads(&["receipts.omg"]),
         (HANDOFF, DEMANDS) => reads(&["demands.omg"]),
         (
             "build" | EXECUTION_INPUTS,
@@ -404,6 +411,33 @@ mod tests {
             &symbols,
             &format!("{owner}/nested/executed_bindings.omg"),
             names
+        ));
+    }
+
+    #[test]
+    fn pure_calls_only_take_accounting_and_the_receipt_policy() {
+        let owner = format!("{COMPILER}{PURE_CALL}");
+        let model = format!("{COMPILER}build/model");
+        let policy = format!("{COMPILER}build/build-time");
+        let file = format!("{owner}/execution.omg");
+        let test = format!("{owner}/execution_test.omg");
+        assert!(permits(&owner, &model, "build.omg", None));
+        assert!(permits(&owner, &model, &file, Some("contracts.omg")));
+        assert!(permits(
+            &owner,
+            &model,
+            &file,
+            Some("accounting/accounting.omg")
+        ));
+        assert!(permits(&owner, &model, &test, Some("accounting/work.omg")));
+        assert!(!permits(&owner, &model, &file, Some("accounting/work.omg")));
+        assert!(permits(&owner, &policy, &file, Some("receipts.omg")));
+        assert!(!permits(&owner, &policy, &file, Some("scalars.omg")));
+        assert!(!permits(
+            &format!("{COMPILER}{DEMANDS}"),
+            &model,
+            "build.omg",
+            None
         ));
     }
 
