@@ -5,7 +5,7 @@ use host/package_closure.omg as packages;
 use host/dependency_ceilings.omg as ceilings;
 use product/product_imports.omg as operands;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {wire}/record_views.omg as views;
@@ -17,7 +17,7 @@ use {wire}/codec_bytes.omg as bytes;
 // spelling is interpreted relative to another Build's alias table.
 public machine capture(
     source: @[u8],
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     table: @mutable |ceilings|::Table,
     first: u64
@@ -28,7 +28,7 @@ public machine capture(
 
 machine collect(
     source: @[u8],
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     table: @mutable |ceilings|::Table,
     index: u64,
@@ -61,26 +61,21 @@ machine collect(
 
 machine capture_file(
     source: @[u8],
-    item: |imports|::UseItem,
+    item: |imports|::Row,
     members: @[|ids|::Identifier],
     table: @mutable |ceilings|::Table,
     index: u64,
     begin: u64,
     end: u64
 ) -> bool8 {
-    let first: u64 = (item.components.start.arena_index as u64) -| 1;
-    let last: u64 = first +| (item.components.count as u64);
-    let alias: u64 = item.alias.source_span.span.start;
-    let limit: u64 = item.alias.source_span.span.end;
-    let local: bool8 = item.root.kind == |ids|::IDENT_KIND_MISSING;
-    let root: u64 = match local {
-        true -> 0,
-        false -> item.root.source_span.span.start
-    };
-    let stop: u64 = match local {
-        true -> 0,
-        false -> item.root.source_span.span.end
-    };
+    let route: |imports|::Route = |imports|::route(item);
+    let first: u64 = route.first;
+    let last: u64 = route.limit;
+    let alias: u64 = route.alias_start;
+    let limit: u64 = route.alias_end;
+    let local: bool8 = route.local;
+    let root: u64 = route.root_start;
+    let stop: u64 = route.root_end;
     transition {
         index >= table.services.length || begin >= end || end > table.names.length || alias >= limit || limit > source.length -> false,
         first >= last || last > members.length || root > stop || stop > source.length || (!local && root == stop) -> false,

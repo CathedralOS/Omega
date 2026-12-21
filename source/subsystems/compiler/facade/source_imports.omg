@@ -1,0 +1,73 @@
+// Keep the source driver's borrowed import rows opaque to Build clients.
+use {compiler_source_to_psi}/driver/source_batch/source_imports.omg as driver;
+
+public data Row = |driver|::Row;
+public data Name = |driver|::Name;
+public data Origin = |driver|::Origin;
+
+public data Route [copy] {
+    first: u64;
+    limit: u64;
+    local: bool8;
+    root_start: u64;
+    root_end: u64;
+    alias_start: u64;
+    alias_end: u64;
+    declaration_start: u64;
+    qualified: bool8;
+}
+
+public machine route(
+    row: Row
+) -> Route {
+    let location: |driver|::Route = |driver|::route(row);
+    Route {
+        first: location.first,
+        limit: location.limit,
+        local: location.local,
+        root_start: location.root_start,
+        root_end: location.root_end,
+        alias_start: location.alias_start,
+        alias_end: location.alias_end,
+        declaration_start: location.declaration_start,
+        qualified: location.qualified
+    }
+}
+
+public machine valid(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    rows: @[Row],
+    members: @[Name]
+) -> bool8 {
+    |driver|::valid(source, source_id, generation, rows, members)
+}
+
+public machine root(
+    row: Row
+) -> Name {
+    |driver|::root(row)
+}
+
+public machine alias(
+    row: Row
+) -> Name {
+    |driver|::alias(row)
+}
+
+public machine declared(
+    root_name: Name,
+    first: u32,
+    end: u32,
+    generation: u32,
+    local_name: Name,
+    location: Origin
+) -> Row {
+    |driver|::declared(root_name, first, end, generation, local_name, location)
+}
+
+public machine local_root(
+) -> Name {
+    |driver|::local_root()
+}

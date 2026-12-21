@@ -6,7 +6,7 @@ use product/declarations/requirement_declarations.omg as requirements;
 use product/declarations/group_declarations_test.omg as fixtures;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -16,7 +16,7 @@ machine select(
     session: @|installed|::Session,
     build: @|custody|::SourceFile,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     page: @|fixtures|::Page,
     definition: |machines|::TraitDefinition
@@ -50,7 +50,7 @@ machine verify(
     session: @|installed|::Session,
     original: @|custody|::SourceFile,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier]
 )
     crashes? Trap {

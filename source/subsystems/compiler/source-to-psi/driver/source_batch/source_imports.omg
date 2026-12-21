@@ -1,0 +1,92 @@
+// The file owns import storage. Publish offsets into its member and text
+// ranges without exposing page handles or making a second import table.
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/names/identifiers.omg as names;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+
+public data Row = |imports|::UseItem;
+public data Name = |names|::Identifier;
+public data Origin = |spans|::SyntaxSourceSpan;
+
+public data Route [copy] {
+    first: u64;
+    limit: u64;
+    local: bool8;
+    root_start: u64;
+    root_end: u64;
+    alias_start: u64;
+    alias_end: u64;
+    declaration_start: u64;
+    qualified: bool8;
+}
+
+public machine route(
+    row: Row
+) -> Route {
+    let first: u64 = (row.components.start.arena_index as u64) -| 1;
+    let local: bool8 = row.root.kind == |names|::IDENT_KIND_MISSING;
+    Route {
+        first: first,
+        limit: match row.components.start.arena_index == 0 {
+            true -> 0,
+            false -> first +| (row.components.count as u64)
+        },
+        local: local,
+        root_start: match local {
+            true -> 0,
+            false -> row.root.source_span.span.start
+        },
+        root_end: match local {
+            true -> 0,
+            false -> row.root.source_span.span.end
+        },
+        alias_start: row.alias.source_span.span.start,
+        alias_end: row.alias.source_span.span.end,
+        declaration_start: row.span.span.start,
+        qualified: row.qualifiers.count != 0
+    }
+}
+
+public machine valid(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    rows: @[Row],
+    members: @[Name]
+) -> bool8 {
+    |imports|::check_parsed_imports(source, source_id, generation, rows, members) in |imports|::FileImportCheck::Valid
+}
+
+public machine root(
+    row: Row
+) -> Name {
+    row.root
+}
+
+public machine alias(
+    row: Row
+) -> Name {
+    row.alias
+}
+
+public machine declared(
+    root_name: Name,
+    first: u32,
+    end: u32,
+    generation: u32,
+    local_name: Name,
+    location: Origin
+) -> Row {
+    |imports|::UseItem {
+        root: root_name,
+        components: |spans|::page_handle_span(first, end, generation),
+        alias: local_name,
+        span: location,
+        ..
+    }
+}
+
+public machine local_root(
+) -> Name {
+    |names|::ident_missing()
+}

@@ -9,7 +9,7 @@ use product/declarations/requirement_declarations.omg as requirements;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -36,7 +36,7 @@ public machine select(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     pool: @[u8],
     file: @|custody|::SourceFile,
@@ -81,7 +81,7 @@ public machine select_pools(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     build_pool: @[u8],
     product_pool: @[u8],
@@ -134,7 +134,7 @@ machine select_imported(
     session: @|installed|::Session,
     index: u64,
     build: @|custody|::SourceFile,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     build_pool: @[u8],
     product_pool: @[u8],
     result: |deferred|::Selection,

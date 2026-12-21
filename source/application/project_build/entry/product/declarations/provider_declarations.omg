@@ -12,7 +12,7 @@ use {source_admission}/custody.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
-use {stage01_data_and_domain_declarations}/imports.omg as syntax;
+use {compiler_facade}/source_imports.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 
@@ -51,7 +51,7 @@ public data Page [copy] {
 public machine select(
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    items: @[|syntax|::UseItem],
+    items: @[|syntax|::Row],
     members: @[|ids|::Identifier],
     request: |types|::ProductOperands,
     names: @|symbols|::NamePool,
@@ -76,7 +76,13 @@ public machine select(
                         _ -> {
                             let index: u64 = locate(build_pool, build, items, result, @selected, product_pool, files, 0, files.length);
                             transition index < files.length {
-                                true -> Page::Selected { index: index, alias: items[ordinal].alias.source_span.span },
+                                true -> {
+                                    let route: |syntax|::Route = |syntax|::route(items[ordinal]);
+                                    Page::Selected {
+                                        index: index,
+                                        alias: |rel|::SyntaxSpan { start: route.alias_start, end: route.alias_end }
+                                    }
+                                },
                                 false -> Page::Refused
                             }
                         }
@@ -91,7 +97,7 @@ public machine select(
 machine locate(
     build_pool: @[u8],
     build: @|custody|::SourceFile,
-    items: @[|syntax|::UseItem],
+    items: @[|syntax|::Row],
     result: |imports|::Selection,
     selected: @|authored|::EntryImports,
     product_pool: @[u8],

@@ -1,0 +1,565 @@
+// The Build editor consumes byte offsets in an admitted source page. Keep
+// token navigation and statement ownership together with the parser.
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use source-syntax/source_syntax.omg as syntax;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
+use {psi_tokens}/token_stream.omg as stream;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {psi_tokens}/keywords.omg;
+
+public data Layout [copy] {
+    indent_start: u64;
+    indent_len: u64;
+    body_open_end: u64;
+    body_close_start: u64;
+    entry_end_start: u64;
+}
+
+public data LayoutDiscovery [copy] {
+    case Found(layout: Layout);
+    case NonCanonicalSignature;
+    case NonCanonicalBodyLayout;
+}
+
+public machine valid_literal(
+    page: @|syntax|::ParsedText,
+    start: u64,
+    end: u64
+) -> bool8 {
+    start <= end && end <= page.tokens.decoded_byte_len && end <= page.tokens.decoded_bytes.length
+}
+
+public machine literal(
+    page: @|syntax|::ParsedText,
+    start: u64,
+    end: u64
+) -> @[u8] {
+    transition start <= end && end <= page.tokens.decoded_byte_len && end <= page.tokens.decoded_bytes.length {
+        true -> @page.tokens.decoded_bytes[start..end],
+        false -> @page.tokens.decoded_bytes[..0]
+    }
+}
+
+public machine dependency_import(
+    source: @[u8],
+    page: @|syntax|::ParsedText,
+    index: u64
+) -> bool8 {
+    transition index < page.roots.import_count && index < page.roots.imports.length {
+        false -> false,
+        true -> {
+            let first: u64 = page.roots.imports[index].components.start.arena_index as u64;
+            let arena: @|ids|::IdentifierTextArena = @page.roots.tables.expressions.path_text;
+            page.roots.imports[index].components.count == 2 && first > 0 && first < page.roots.members.length && identifier_equals(
+                source,
+                arena,
+                page.roots.imports[index].root,
+                "omega"
+            ) && identifier_equals(source, arena, page.roots.members[first - 1], "build") && identifier_equals(
+                source,
+                arena,
+                page.roots.members[first],
+                "dependency"
+            )
+        }
+    }
+}
+
+data BoundaryLookup [copy] {
+    found: bool8;
+    offset: u64;
+}
+
+data TokenIndexLookup [copy] {
+    found: bool8;
+    index: u64;
+}
+
+machine identifier_equals(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    ident: |ids|::Identifier,
+    expected: @[u8]
+) -> bool8 {
+    let start: u64 = ident.source_span.span.start;
+    let end: u64 = ident.source_span.span.end;
+    transition {
+        ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> |keywords|::lexeme_equals(@source[start..end], expected),
+        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && ident.owned_start <= arena.owned_len && ident.owned_len <= arena.owned_len - ident.owned_start ->
+            |keywords|::lexeme_equals(@arena.owned_bytes[ident.owned_start..ident.owned_start + ident.owned_len], expected),
+        _ -> false
+    }
+}
+
+machine token_spelling_equals(
+    source: @[u8],
+    toks: @|tokens|::CompactTokenStream,
+    token_index: u64,
+    expected: @[u8]
+) -> bool8 {
+    |keywords|::lexeme_equals(|stream|::spelling(source, |tokens|::stream_span(toks, token_index)), expected)
+}
+
+machine find_build_machine_item_loop(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    root_index: u64
+) -> TokenIndexLookup
+    requires root_index <= parsed.roots.count
+    requires parsed.roots.count <= parsed.roots.items.length
+    terminates by parsed.roots.count - root_index {
+    transition root_index < parsed.roots.count {
+        false -> TokenIndexLookup { found: false, index: 0u64 },
+        true -> {
+            transition parsed.roots.items[root_index] {
+                |parser|::Root::Machine { declaration } -> {
+                    let first: u64 = declaration.path.start.arena_index as u64;
+                    let count: u64 = declaration.path.count as u64;
+                    let is_free_build: bool8 = count == 1u64 && first > 0u64 && first <= parsed.roots.members.length && identifier_equals(
+                        source,
+                        @parsed.roots.tables.expressions.path_text,
+                        parsed.roots.members[first - 1u64],
+                        "build"
+                    );
+                    transition is_free_build {
+                        true -> TokenIndexLookup { found: true, index: root_index },
+                        false -> find_build_machine_item_loop(source, parsed, root_index + 1u64)
+                    }
+                },
+                _ -> find_build_machine_item_loop(source, parsed, root_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_semantic_token_at_span_loop(
+    source: @[u8],
+    toks: @|tokens|::CompactTokenStream,
+    token_len: u64,
+    token_index: u64,
+    prev_semantic: u64,
+    has_prev: bool8,
+    target_start: u64,
+    target_end: u64
+) -> TokenIndexLookup
+    requires token_len <= toks.kinds.length
+    requires token_index <= token_len
+    requires !has_prev || prev_semantic < token_len
+    ensures !result.found || result.index < token_len
+    terminates by token_len - token_index {
+    transition token_index < token_len {
+        false -> TokenIndexLookup { found: false, index: 0u64 },
+        true -> {
+            let is_trivia: bool8 = |tokens|::compact_is_trivia(toks.kinds[token_index]) == true;
+            transition is_trivia {
+                true -> find_semantic_token_at_span_loop(source, toks, token_len, token_index + 1u64, prev_semantic, has_prev, target_start, target_end),
+                false -> {
+                    let sp: |tokens|::TokenSpan = |tokens|::stream_span(toks, token_index);
+                    let is_match: bool8 = (sp.start as u64) == target_start && (sp.end as u64) == target_end && token_spelling_equals(
+                        source,
+                        toks,
+                        token_index,
+                        "build"
+                    ) && has_prev && token_spelling_equals(source, toks, prev_semantic, "machine");
+                    transition is_match {
+                        true -> TokenIndexLookup { found: true, index: prev_semantic },
+                        false -> find_semantic_token_at_span_loop(source, toks, token_len, token_index + 1u64, token_index, true, target_start, target_end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expect_semantic_spelling(
+    source: @[u8],
+    toks: @|tokens|::CompactTokenStream,
+    token_len: u64,
+    after_index: u64,
+    expected: @[u8]
+) -> TokenIndexLookup
+    requires token_len <= toks.kinds.length
+    requires after_index <= token_len
+    ensures !result.found || result.index < token_len {
+    let next_idx: u64 = |tokens|::next_semantic(@toks.kinds[0u64..token_len], after_index);
+    transition next_idx < token_len && token_spelling_equals(source, toks, next_idx, expected) {
+        true -> TokenIndexLookup { found: true, index: next_idx },
+        false -> TokenIndexLookup { found: false, index: 0u64 }
+    }
+}
+
+machine find_matching_brace_loop(
+    toks: @|tokens|::CompactTokenStream,
+    token_len: u64,
+    token_index: u64,
+    depth: u64
+) -> TokenIndexLookup
+    requires token_len <= toks.kinds.length
+    requires token_index <= token_len
+    ensures !result.found || result.index < token_len
+    terminates by token_len - token_index {
+    transition token_index < token_len {
+        false -> TokenIndexLookup { found: false, index: 0u64 },
+        true -> {
+            let code: u8 = toks.kinds[token_index];
+            transition {
+                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE ->
+                    match depth < 65535u64 {
+                        true -> find_matching_brace_loop(toks, token_len, token_index + 1u64, depth + 1u64),
+                        false -> TokenIndexLookup { found: false, index: 0u64 }
+                    },
+                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE ->
+                    match depth == 0u64 {
+                        true -> TokenIndexLookup { found: false, index: 0u64 },
+                        false ->
+                            match depth == 1u64 {
+                                true -> TokenIndexLookup { found: true, index: token_index },
+                                false -> find_matching_brace_loop(toks, token_len, token_index + 1u64, depth - 1u64)
+                            }
+                    },
+                _ -> find_matching_brace_loop(toks, token_len, token_index + 1u64, depth)
+            }
+        }
+    }
+}
+
+machine rfind_newline_loop(
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length
+    ensures result <= offset
+    terminates by offset {
+    transition offset == 0u64 {
+        true -> 0u64,
+        false ->
+            match source[offset - 1u64] == 10u8 {
+                true -> offset,
+                false -> rfind_newline_loop(source, offset - 1u64)
+            }
+    }
+}
+
+machine all_horizontal_ws_loop(
+    source: @[u8],
+    start: u64,
+    end: u64
+) -> bool8
+    requires start <= end && end <= source.length
+    terminates by end - start {
+    transition start < end {
+        false -> true,
+        true -> {
+            let b: u8 = source[start];
+            match b == 32u8 || b == 9u8 || b == 13u8 {
+                true -> all_horizontal_ws_loop(source, start + 1u64, end),
+                false -> false
+            }
+        }
+    }
+}
+
+machine first_control_boundary_loop(
+    parsed: @|syntax|::ParsedText,
+    handle_base: u64,
+    stmt_count: u64,
+    stmt_offset: u64
+) -> BoundaryLookup
+    requires handle_base <= parsed.roots.tables.statements.handles.length
+    requires stmt_count <= parsed.roots.tables.statements.handles.length - handle_base
+    requires stmt_offset <= stmt_count
+    terminates by stmt_count - stmt_offset {
+    transition stmt_offset < stmt_count {
+        false -> BoundaryLookup { found: false, offset: 0u64 },
+        true -> {
+            let stmt_handle: |rel|::PageHandle = parsed.roots.tables.statements.handles[handle_base + stmt_offset];
+            let slot: u64 = stmt_handle.arena_index as u64;
+            match slot > 0u64 && slot <= (parsed.roots.tables.statements.count as u64) && slot <= parsed.roots.tables.statements.statements.length {
+                false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64),
+                true -> {
+                    let stmt: |flow|::StatementNode = parsed.roots.tables.statements.statements[slot - 1u64];
+                    match stmt {
+                        |flow|::StatementNode::Dispatch { handle } -> {
+                            let dslot: u64 = handle.arena_index as u64;
+                            match dslot > 0u64 && dslot <= parsed.roots.tables.statements.dispatches.items.length {
+                                true ->
+                                    BoundaryLookup {
+                                        found: true,
+                                        offset: parsed.roots.tables.statements.dispatches.items[dslot - 1u64].source_span.span.start
+                                    },
+                                false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
+                            }
+                        },
+                        |flow|::StatementNode::Transition { value } -> BoundaryLookup { found: true, offset: value.source_span.span.start },
+                        _ -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_body_token(
+    code: u8
+) -> u8 {
+    match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET {
+        true -> 1u8,
+        false ->
+            match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN
+                    || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET {
+                true -> 2u8,
+                false ->
+                    match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON {
+                        true -> 3u8,
+                        false -> 0u8
+                    }
+            }
+    }
+}
+
+machine entry_insertion_start_loop(
+    toks: @|tokens|::CompactTokenStream,
+    token_index: u64,
+    body_close: u64,
+    bound: u64,
+    depth: u64,
+    has_start: bool8,
+    start_offset: u64
+) -> BoundaryLookup
+    requires body_close <= toks.kinds.length
+    requires token_index <= body_close
+    terminates by body_close - token_index {
+    transition token_index < body_close {
+        false -> BoundaryLookup { found: false, offset: 0u64 },
+        true -> {
+            let is_trivia: bool8 = |tokens|::compact_is_trivia(toks.kinds[token_index]) == true;
+            transition is_trivia {
+                true -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, has_start, start_offset),
+                false -> {
+                    let sp: |tokens|::TokenSpan = |tokens|::stream_span(toks, token_index);
+                    let cur_start: u64 = match has_start {
+                        true -> start_offset,
+                        false -> sp.start as u64
+                    };
+                    transition (sp.start as u64) >= bound {
+                        true -> BoundaryLookup { found: true, offset: cur_start },
+                        false -> {
+                            let token_class: u8 = classify_body_token(toks.kinds[token_index]);
+                            transition token_class {
+                                1u8 ->
+                                    match depth < 65535u64 {
+                                        true -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth + 1u64, true, cur_start),
+                                        false -> BoundaryLookup { found: false, offset: 0u64 }
+                                    },
+                                2u8 ->
+                                    match depth == 0u64 {
+                                        true -> BoundaryLookup { found: false, offset: 0u64 },
+                                        false -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth - 1u64, true, cur_start)
+                                    },
+                                3u8 ->
+                                    match depth == 0u64 {
+                                        true -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, false, 0u64),
+                                        false -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, true, cur_start)
+                                    },
+                                _ -> entry_insertion_start_loop(toks, token_index + 1u64, body_close, bound, depth, true, cur_start)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine discover_build_layout(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    receiver: @[u8]
+) -> LayoutDiscovery {
+    transition parsed.roots.count > parsed.roots.items.length || parsed.tokens.token_len > parsed.tokens.kinds.length {
+        true -> LayoutDiscovery::NonCanonicalBodyLayout,
+        false -> {
+            let found_root: TokenIndexLookup = find_build_machine_item_loop(source, parsed, 0u64);
+            transition !found_root.found || found_root.index >= parsed.roots.items.length {
+                true -> LayoutDiscovery::NonCanonicalBodyLayout,
+                false -> {
+                    transition parsed.roots.items[found_root.index] {
+                        |parser|::Root::Machine { declaration } -> {
+                            let path_first: u64 = declaration.path.start.arena_index as u64;
+                            transition path_first == 0u64 || path_first -| 1u64 >= parsed.roots.members.length {
+                                true -> LayoutDiscovery::NonCanonicalSignature,
+                                false -> {
+                                    let path_slot: u64 = path_first -| 1u64;
+                                    let name_span: |rel|::SyntaxSpan = parsed.roots.members[path_slot].source_span.span;
+                                    let token_len: u64 = parsed.tokens.token_len;
+                                    let machine_tok: TokenIndexLookup = find_semantic_token_at_span_loop(
+                                        source,
+                                        @parsed.tokens,
+                                        token_len,
+                                        0u64,
+                                        0u64,
+                                        false,
+                                        name_span.start,
+                                        name_span.end
+                                    );
+                                    transition !machine_tok.found || machine_tok.index >= token_len {
+                                        true -> LayoutDiscovery::NonCanonicalSignature,
+                                        false -> {
+                                            let t0: TokenIndexLookup = expect_semantic_spelling(
+                                                source,
+                                                @parsed.tokens,
+                                                token_len,
+                                                machine_tok.index + 1u64,
+                                                "build"
+                                            );
+                                            let t1: TokenIndexLookup = match t0.found && t0.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t0.index + 1u64, "("),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t2: TokenIndexLookup = match t1.found && t1.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t1.index + 1u64, receiver),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t3: TokenIndexLookup = match t2.found && t2.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t2.index + 1u64, ":"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t4: TokenIndexLookup = match t3.found && t3.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t3.index + 1u64, "@"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t5: TokenIndexLookup = match t4.found && t4.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t4.index + 1u64, "mutable"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t6: TokenIndexLookup = match t5.found && t5.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t5.index + 1u64, "BuildPlan"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let t7: TokenIndexLookup = match t6.found && t6.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t6.index + 1u64, ")"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            let body_open: TokenIndexLookup = match t7.found && t7.index < token_len {
+                                                true -> expect_semantic_spelling(source, @parsed.tokens, token_len, t7.index + 1u64, "{"),
+                                                false -> TokenIndexLookup { found: false, index: 0u64 }
+                                            };
+                                            transition !body_open.found || body_open.index >= token_len {
+                                                true -> LayoutDiscovery::NonCanonicalSignature,
+                                                false -> {
+                                                    let body_close: TokenIndexLookup = find_matching_brace_loop(
+                                                        @parsed.tokens,
+                                                        token_len,
+                                                        body_open.index,
+                                                        0u64
+                                                    );
+                                                    transition !body_close.found || body_close.index >= token_len {
+                                                        true -> LayoutDiscovery::NonCanonicalSignature,
+                                                        false -> {
+                                                            let mspan: |tokens|::TokenSpan = |tokens|::stream_span(@parsed.tokens, machine_tok.index);
+                                                            let mstart: u64 = mspan.start as u64;
+                                                            let indent_line_start: u64 = match mstart <= source.length {
+                                                                true -> rfind_newline_loop(source, mstart),
+                                                                false -> 0u64
+                                                            };
+                                                            let has_clean_indent: bool8 = mstart <= source.length && indent_line_start <= mstart
+                                                                && all_horizontal_ws_loop(source, indent_line_start, mstart);
+                                                            let indent_start: u64 = match has_clean_indent {
+                                                                true -> indent_line_start,
+                                                                false -> 0u64
+                                                            };
+                                                            let indent_len: u64 = match has_clean_indent {
+                                                                true -> mstart - indent_line_start,
+                                                                false -> 0u64
+                                                            };
+                                                            let open_end: u64 = |tokens|::stream_span(@parsed.tokens, body_open.index).end as u64;
+                                                            let close_start: u64 = |tokens|::stream_span(@parsed.tokens, body_close.index).start as u64;
+
+                                                            let stmt_first: u64 = declaration.statements.start.arena_index as u64;
+                                                            let stmt_count: u64 = declaration.statements.count as u64;
+                                                            let ctrl_bound: BoundaryLookup = match stmt_count > 0u64 && stmt_first > 0u64 && stmt_first - 1u64 <= parsed.roots.tables.statements.handles.length
+                                                                    && stmt_count <= parsed.roots.tables.statements.handles.length - (stmt_first - 1u64) {
+                                                                true -> first_control_boundary_loop(parsed, stmt_first - 1u64, stmt_count, 0u64),
+                                                                false -> BoundaryLookup { found: false, offset: 0u64 }
+                                                            };
+                                                            let nested_first: u64 = declaration.nested_machines.start.arena_index as u64;
+                                                            let boundary: BoundaryLookup = match ctrl_bound.found {
+                                                                true -> ctrl_bound,
+                                                                false ->
+                                                                    match declaration.nested_machines.count > 0u32 && nested_first > 0u64 && nested_first - 1u64 < parsed.roots.tables.nested_machines.items.length {
+                                                                        true ->
+                                                                            BoundaryLookup {
+                                                                                found: true,
+                                                                                offset: parsed.roots.tables.nested_machines.items[nested_first - 1u64].span.span.start
+                                                                            },
+                                                                        false -> BoundaryLookup { found: false, offset: 0u64 }
+                                                                    }
+                                                            };
+                                                            transition !boundary.found {
+                                                                true ->
+                                                                    LayoutDiscovery::Found {
+                                                                        layout: Layout {
+                                                                            indent_start: indent_start,
+                                                                            indent_len: indent_len,
+                                                                            body_open_end: open_end,
+                                                                            body_close_start: close_start,
+                                                                            entry_end_start: close_start
+                                                                        }
+                                                                    },
+                                                                false -> {
+                                                                    transition body_open.index < body_close.index {
+                                                                        false -> LayoutDiscovery::NonCanonicalSignature,
+                                                                        true -> {
+                                                                            let ins: BoundaryLookup = entry_insertion_start_loop(
+                                                                                @parsed.tokens,
+                                                                                body_open.index + 1u64,
+                                                                                body_close.index,
+                                                                                boundary.offset,
+                                                                                0u64,
+                                                                                false,
+                                                                                0u64
+                                                                            );
+                                                                            transition !ins.found {
+                                                                                true -> LayoutDiscovery::NonCanonicalSignature,
+                                                                                false ->
+                                                                                    LayoutDiscovery::Found {
+                                                                                        layout: Layout {
+                                                                                            indent_start: indent_start,
+                                                                                            indent_len: indent_len,
+                                                                                            body_open_end: open_end,
+                                                                                            body_close_start: close_start,
+                                                                                            entry_end_start: ins.offset
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> LayoutDiscovery::NonCanonicalBodyLayout
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The Build capture pass uses the decoded extent for string coordinates.
+// An invalid extent must be distinguishable from an empty literal pool.
+public machine literal_extent(
+    page: @|syntax|::ParsedText
+) -> u64 {
+    page.tokens.decoded_byte_len
+}

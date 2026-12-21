@@ -1,5 +1,5 @@
 use product/product_imports.omg as deferred;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 // A declaration request has no run-time arguments. Only the source
 // companion retained by the launcher can identify its Product operand.
@@ -79,7 +79,7 @@ machine prepare(
     rows: @[|records|::StructuralRow],
     build: @|custody|::SourceFile,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     member: @|custody|::SourceFile,
     product: @|symbols|::ResolvedSyntaxSideTable,
@@ -140,7 +140,7 @@ public machine resume(
     sites: @[|requests|::Site],
     build: @|custody|::SourceFile,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     member: @|custody|::SourceFile,
     product: @|symbols|::ResolvedSyntaxSideTable,

@@ -6,7 +6,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs}/package_construction.omg as bytes;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -37,7 +37,7 @@ machine span(
 
 data Page {
     file: |custody|::SourceFile;
-    items: [|imports|::UseItem; 2];
+    items: [|imports|::Row; 2];
     members: [|ids|::Identifier; 3];
     resolved: |symbols|::ResolvedSyntaxSideTable;
 }
@@ -110,18 +110,8 @@ machine resolve(
     page.members[0] = |ids|::ident_source_backed(1, span(4, 9));
     page.members[1] = |ids|::ident_source_backed(1, span(19, 23));
     page.members[2] = |ids|::ident_source_backed(1, span(24, 29));
-    page.items[0] = |imports|::UseItem {
-        components: |syntax|::page_handle_span(0, 1, 1),
-        alias: page.members[0],
-        span: span(0, 13),
-        ..
-    };
-    page.items[1] = |imports|::UseItem {
-        components: |syntax|::page_handle_span(1, 3, 1),
-        alias: |ids|::ident_source_backed(1, span(37, 39)),
-        span: span(15, 39),
-        ..
-    };
+    page.items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, page.members[0], span(0, 13));
+    page.items[1] = |imports|::declared(|imports|::local_root(), 1, 3, 1, |ids|::ident_source_backed(1, span(37, 39)), span(15, 39));
     |symbols|::init_side_table(@mutable page.resolved);
     page.resolved.has_file_selection = true;
     page.resolved.module_in_build_scope[0] = true;

@@ -2,7 +2,7 @@ use {backend_target}/target_profile.omg as targets;
 use {build_inputs_build_execution_inputs}/local_sources.omg;
 use product/service_declarations.omg as services;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use host/dependency_ceilings.omg as ceilings;
@@ -228,15 +228,9 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     graph.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
     expect(|bytes|::patch_bytes(@mutable graph.ceilings.names[..], 0, "|t|::Time"));
     let source: @[u8] = "use {leaf}/clock.omg as t;";
-    mutable items: [|imports|::UseItem; 1];
+    mutable items: [|imports|::Row; 1];
     mutable members: [|ids|::Identifier; 1] = [name(11, 16)];
-    items[0] = |imports|::UseItem {
-        root: name(5, 9),
-        components: |rel|::page_handle_span(0, 1, 1),
-        alias: name(24, 25),
-        span: span(0, 25),
-        ..
-    };
+    items[0] = |imports|::declared(name(5, 9), 0, 1, 1, name(24, 25), span(0, 25));
     mutable files: |authored|::EntryImports;
     expect(|local_sources|::begin("main.omg", @mutable files));
     expect(|services|::capture(source, @items[..], @members[..], @mutable graph.ceilings, 0));

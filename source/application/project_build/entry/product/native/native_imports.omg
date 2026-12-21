@@ -11,7 +11,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_admission}/custody.omg;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
@@ -72,7 +72,7 @@ public machine select(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {

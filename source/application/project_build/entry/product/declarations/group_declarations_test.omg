@@ -4,7 +4,7 @@ use host/installed_requests.omg as installed;
 use product/declarations/group_declarations.omg as declarations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -34,7 +34,7 @@ data Import {
 
 data Inputs {
     file: |custody|::SourceFile;
-    items: [|imports|::UseItem; 2];
+    items: [|imports|::Row; 2];
     requirement: Import;
     fixture: Import;
 }

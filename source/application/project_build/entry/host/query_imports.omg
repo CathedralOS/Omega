@@ -6,7 +6,7 @@ use {source_admission}/custody.omg;
 use product/product_imports.omg as deferred;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 
 public data Author [copy] {
@@ -32,7 +32,7 @@ public machine project(
     text: @[u8],
     file: @|custody|::SourceFile,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {

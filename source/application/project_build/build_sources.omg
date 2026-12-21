@@ -1,3 +1,5 @@
+use {compiler_facade}/build_edit.omg as literals;
+use {compiler_facade}/source_imports.omg as import_paths;
 use {compiler_facade_build_entry}/build_entry.omg as admission;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/package_closure.omg as packages;
@@ -1192,14 +1194,23 @@ public machine page_imports<'stage, 'library>(
                 index >= |authored|::IMPORT_CAPACITY || index >= roots.imports.length || begin >= end || end > roots.members.length -> false,
                 _ -> {
                     let selected: bool8 = match {
-                        !product -> |authored|::request(source, source_id, generation, roots.imports[index].root, @roots.members[begin..end], index, imports),
+                        !product ->
+                            |authored|::request(
+                                source,
+                                source_id,
+                                generation,
+                                |import_paths|::root(roots.imports[index]),
+                                @roots.members[begin..end],
+                                index,
+                                imports
+                            ),
                         has_packages(origin) ->
                             |packages|::readable(graph) && graph.count <= graph.packages.length && graph.length <= graph.edges.length && graph.used <= graph.aliases.length
                                 && |authored|::select_import(
                                 source,
                                 source_id,
                                 generation,
-                                roots.imports[index].root,
+                                |import_paths|::root(roots.imports[index]),
                                 @roots.members[begin..end],
                                 index,
                                 imports,
@@ -1208,7 +1219,16 @@ public machine page_imports<'stage, 'library>(
                                 @graph.edges[..graph.length],
                                 @graph.aliases[..graph.used]
                             ),
-                        _ -> |local_sources|::request(source, source_id, generation, roots.imports[index].root, @roots.members[begin..end], index, imports)
+                        _ ->
+                            |local_sources|::request(
+                                source,
+                                source_id,
+                                generation,
+                                |import_paths|::root(roots.imports[index]),
+                                @roots.members[begin..end],
+                                index,
+                                imports
+                            )
                     };
                     transition selected {
                         false -> false,
@@ -1232,12 +1252,12 @@ machine scan_literals(
 ) -> bool8
     requires index <= |values|::EXPRESSION_CAPACITY
     terminates by |values|::EXPRESSION_CAPACITY - index {
-    let used: u64 = parsed.tokens.decoded_byte_len;
+    let used: u64 = |literals|::literal_extent(parsed);
     transition {
         index == parsed.roots.tables.expressions.count -> true,
-        index >= |values|::EXPRESSION_CAPACITY || index >= parsed.roots.tables.expressions.nodes.length || used > parsed.tokens.decoded_bytes.length -> false,
+        index >= |values|::EXPRESSION_CAPACITY || index >= parsed.roots.tables.expressions.nodes.length || !|literals|::valid_literal(parsed, 0, used) -> false,
         _ -> {
-            let decoded: @[u8] = @parsed.tokens.decoded_bytes[..used];
+            let decoded: @[u8] = |literals|::literal(parsed, 0, used);
             let literal: |entry|::SuccessorLiteral = |entry|::successor_literal(source, decoded, @parsed.roots.tables.expressions, generation, index);
             let ok: bool8 = match literal {
                 |entry|::SuccessorLiteral::Absent -> true,

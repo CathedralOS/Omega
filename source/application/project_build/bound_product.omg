@@ -1,3 +1,4 @@
+use {compiler_facade}/source_imports.omg as import_paths;
 use {pm_bundled_build_store}/member.omg;
 use {build_entry}/product/declarations/imported_member.omg as imported;
 // Resolve the alias while the Build page is live. The imported Product has
@@ -422,8 +423,9 @@ machine binding_pages_loop(
                     false,
                 pages.files[page].source_id.index != page -> false,
                 _ -> {
-                    let start: u64 = roots.imports[ordinal].alias.source_span.span.start;
-                    let end: u64 = roots.imports[ordinal].alias.source_span.span.end;
+                    let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
+                    let start: u64 = import_route.alias_start;
+                    let end: u64 = import_route.alias_end;
                     output[i] = |imported|::Page {
                         file: pages.files[page],
                         alias: |custody|::TextSpan { start: start, len: end -| start },

@@ -3,7 +3,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // source_symbols/table/lookup.rs::product_file_selection. A deferred local
 // import is relative to the Build file that executed the binding. Use its
 // parsed alias and path components, never a path supplied by the interpreter.
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -24,7 +24,7 @@ public machine select_local(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports
@@ -48,7 +48,7 @@ public machine select_query(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
     names: @|symbols|::NamePool,
@@ -70,7 +70,7 @@ public machine select_requirement(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
     names: @|symbols|::NamePool,
@@ -171,7 +171,7 @@ public machine select_operand(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     path: @[u8],
     output: @mutable |authored|::EntryImports
@@ -189,7 +189,7 @@ public machine operand_import(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     path: @[u8]
 ) -> u64 {
@@ -203,7 +203,7 @@ public machine request_operand(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     path: @[u8],
     allow_external: bool8,
@@ -251,7 +251,7 @@ public machine query_alias<'pool>(
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
     names: @|symbols|::NamePool
@@ -276,7 +276,7 @@ machine local_alias_pools<'pool>(
     product_pool: @[u8],
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     selection: Selection,
     selected: @|authored|::EntryImports
 ) -> @'pool [u8] {
@@ -296,7 +296,8 @@ machine local_alias_pools<'pool>(
                     transition {
                         ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> @build_pool[..0],
                         _ -> {
-                            let alias: |syntax|::SyntaxSpan = items[ordinal].alias.source_span.span;
+                            let location: |imports|::Route = |imports|::route(items[ordinal]);
+                            let alias: |syntax|::SyntaxSpan = |syntax|::SyntaxSpan { start: location.alias_start, end: location.alias_end };
                             mutable path: [u8; 4096];
                             mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
                             mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -326,34 +327,29 @@ machine valid_imports(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier]
 ) -> bool8 {
-    generation != 0 && items.length != 0 && items.length <= |authored|::IMPORT_CAPACITY && |imports|::check_parsed_imports(
-        source,
-        source_id,
-        generation,
-        items,
-        members
-    ) in |imports|::FileImportCheck::Valid
+    generation != 0 && items.length != 0 && items.length <= |authored|::IMPORT_CAPACITY && |imports|::valid(source, source_id, generation, items, members)
 }
 
 machine request(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    item: |imports|::UseItem,
+    item: |imports|::Row,
     members: @[|ids|::Identifier],
     ordinal: u64,
     allow_external: bool8,
     output: @mutable |authored|::EntryImports
 ) -> bool8 {
-    let at: u64 = (item.components.start.arena_index as u64) -| 1;
-    let limit: u64 = at + (item.components.count as u64);
+    let route: |imports|::Route = |imports|::route(item);
+    let at: u64 = route.first;
+    let limit: u64 = route.limit;
     transition {
-        !allow_external && item.root.kind != |ids|::IDENT_KIND_MISSING -> false,
+        !allow_external && !route.local -> false,
         at >= limit || limit > members.length -> false,
-        _ -> |authored|::request(source, source_id, generation, item.root, @members[at..limit], ordinal, output)
+        _ -> |authored|::request(source, source_id, generation, |imports|::root(item), @members[at..limit], ordinal, output)
     }
 }
 
@@ -373,7 +369,7 @@ public machine member<'text>(
 
 machine find(
     source: @[u8],
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     path: @[u8],
     i: u64
 ) -> u64
@@ -382,8 +378,9 @@ machine find(
     transition i == items.length {
         true -> i,
         false -> {
-            let start: u64 = items[i].alias.source_span.span.start;
-            let end: u64 = items[i].alias.source_span.span.end;
+            let route: |imports|::Route = |imports|::route(items[i]);
+            let start: u64 = route.alias_start;
+            let end: u64 = route.alias_end;
             transition {
                 start >= end || end > source.length -> items.length,
                 member(path, @source[start..end]).length > 0 -> i,
@@ -397,7 +394,7 @@ machine collect(
     source: @[u8],
     source_id: u64,
     generation: u32,
-    items: @[|imports|::UseItem],
+    items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports,
