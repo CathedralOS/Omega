@@ -23,6 +23,7 @@ public const ERR_EMPTY_CYCLIC_RANKS: u32 = 8u32;
 public const ERR_EMPTY_RANK_TUPLE: u32 = 9u32;
 public const ERR_INVALID_INTEGER_TYPE: u32 = 10u32;
 public const ERR_COLLECTION_TOO_LONG: u32 = 11u32;
+public const ERR_EMPTY_SYNC_RETRY_CYCLE: u32 = 12u32;
 
 public const TAG_CALL_SITE_OPERATION: u8 = 0u8;
 public const TAG_CALL_SITE_EDGE: u8 = 1u8;
@@ -43,11 +44,18 @@ public const TAG_RANK_COMPARISON_STRICT: u8 = 2u8;
 
 public const TAG_RANKED_SCC_NONE: u8 = 0u8;
 public const TAG_RANKED_SCC_NATURAL: u8 = 3u8;
+public const TAG_RANKED_SCC_SYNCHRONIZATION_RETRY: u8 = 4u8;
+
+public const TAG_SYNC_RETRY_CONTROL_FLOW: u8 = 1u8;
+public const TAG_SYNC_RETRY_PARKED_WAIT: u8 = 2u8;
+public const TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION: u8 = 3u8;
 
 public const MIN_COMPONENT_BYTES: u64 = 8u64;
 public const MIN_BLOCK_RANK_BYTES: u64 = 12u64;
 public const MIN_RANK_EDGE_BYTES: u64 = 29u64;
 public const MIN_RANK_VALUE_BYTES: u64 = 10u64;
+public const MIN_SYNC_RETRY_BLOCK_BYTES: u64 = 8u64;
+public const MIN_SYNC_RETRY_EDGE_BYTES: u64 = 25u64;
 
 public data WireCursor [copy] {
     code: u32;
@@ -149,6 +157,19 @@ public data RankedEdgeHeader [copy] {
     source_block: u64;
     target_block: u64;
     comparison: u8;
+}
+
+public data SyncRetryEdgeRecord [copy] {
+    edge_id: u64;
+    source_block: u64;
+    target_block: u64;
+    kind: u8;
+}
+
+public data DecodeSyncRetryEdge [copy] {
+    code: u32;
+    offset: u64;
+    value: SyncRetryEdgeRecord;
 }
 
 public machine write_u8(
@@ -944,6 +965,192 @@ public machine encode_ranked_edge(
                         false -> WireCursor { code: r4.code, offset: offset }
                     }
                 }
+            }
+        }
+    }
+}
+
+public machine encode_sync_retry_scc_header(
+    buf: @mutable [u8],
+    offset: u64,
+    component_count: u32
+) -> WireCursor {
+    match {
+        component_count == 0u32 -> WireCursor { code: ERR_EMPTY_RANKED_COMPONENTS, offset: offset },
+        offset > buf.length || buf.length - offset < 5u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let r0: WireCursor = write_u8(buf, offset, TAG_RANKED_SCC_SYNCHRONIZATION_RETRY);
+            match r0.code == OK {
+                false -> WireCursor { code: r0.code, offset: offset },
+                true -> write_u32_le(buf, r0.offset, component_count)
+            }
+        }
+    }
+}
+
+public machine decode_sync_retry_scc_header(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    let r0: ReadU8 = read_u8(buf, offset);
+    match r0.code == OK {
+        false -> ReadU32 { code: r0.code, offset: offset, value: 0u32 },
+        true ->
+            match r0.value != TAG_RANKED_SCC_SYNCHRONIZATION_RETRY {
+                true -> ReadU32 { code: ERR_INVALID_TAG, offset: offset, value: 0u32 },
+                false -> {
+                    let r1: ReadU32 = read_bounded_count(buf, r0.offset, MIN_COMPONENT_BYTES);
+                    match r1.code == OK {
+                        false -> ReadU32 { code: r1.code, offset: offset, value: 0u32 },
+                        true ->
+                            match r1.value == 0u32 {
+                                true -> ReadU32 {
+                                        code: ERR_EMPTY_RANKED_COMPONENTS,
+                                        offset: offset,
+                                        value: 0u32
+                                    },
+                                false -> r1
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_sync_retry_block_count(
+    buf: @mutable [u8],
+    offset: u64,
+    block_count: u32
+) -> WireCursor {
+    match block_count == 0u32 {
+        true -> WireCursor { code: ERR_EMPTY_SYNC_RETRY_CYCLE, offset: offset },
+        false -> write_u32_le(buf, offset, block_count)
+    }
+}
+
+public machine decode_sync_retry_block_count(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    let r: ReadU32 = read_bounded_count(buf, offset, MIN_SYNC_RETRY_BLOCK_BYTES);
+    match r.code == OK {
+        false -> r,
+        true ->
+            match r.value == 0u32 {
+                true -> ReadU32 {
+                        code: ERR_EMPTY_SYNC_RETRY_CYCLE,
+                        offset: offset,
+                        value: 0u32
+                    },
+                false -> r
+            }
+    }
+}
+
+public machine encode_sync_retry_edge_count(
+    buf: @mutable [u8],
+    offset: u64,
+    edge_count: u32
+) -> WireCursor {
+    match edge_count == 0u32 {
+        true -> WireCursor { code: ERR_EMPTY_SYNC_RETRY_CYCLE, offset: offset },
+        false -> write_u32_le(buf, offset, edge_count)
+    }
+}
+
+public machine decode_sync_retry_edge_count(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    let r: ReadU32 = read_bounded_count(buf, offset, MIN_SYNC_RETRY_EDGE_BYTES);
+    match r.code == OK {
+        false -> r,
+        true ->
+            match r.value == 0u32 {
+                true -> ReadU32 {
+                        code: ERR_EMPTY_SYNC_RETRY_CYCLE,
+                        offset: offset,
+                        value: 0u32
+                    },
+                false -> r
+            }
+    }
+}
+
+public machine encode_sync_retry_edge(
+    buf: @mutable [u8],
+    offset: u64,
+    edge: SyncRetryEdgeRecord
+) -> WireCursor {
+    match {
+        edge.edge_id == 0u64 || edge.source_block == 0u64 || edge.target_block == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        edge.kind < TAG_SYNC_RETRY_CONTROL_FLOW || edge.kind > TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION ->
+            WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        offset > buf.length || buf.length - offset < MIN_SYNC_RETRY_EDGE_BYTES -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let r0: WireCursor = write_u64_le(buf, offset, edge.edge_id);
+            let r1: WireCursor = match r0.code == OK {
+                true -> write_u64_le(buf, r0.offset, edge.source_block),
+                false -> r0
+            };
+            let r2: WireCursor = match r1.code == OK {
+                true -> write_u64_le(buf, r1.offset, edge.target_block),
+                false -> r1
+            };
+            let r3: WireCursor = match r2.code == OK {
+                true -> write_u8(buf, r2.offset, edge.kind),
+                false -> r2
+            };
+            match r3.code == OK {
+                true -> r3,
+                false -> WireCursor { code: r3.code, offset: offset }
+            }
+        }
+    }
+}
+
+public machine decode_sync_retry_edge(
+    buf: @[u8],
+    offset: u64
+) -> DecodeSyncRetryEdge {
+    let fallback: SyncRetryEdgeRecord = SyncRetryEdgeRecord {
+        edge_id: 0u64,
+        source_block: 0u64,
+        target_block: 0u64,
+        kind: 0u8
+    };
+    match offset > buf.length || buf.length - offset < MIN_SYNC_RETRY_EDGE_BYTES {
+        true -> DecodeSyncRetryEdge { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+        false -> {
+            let r0: ReadU64 = read_u64_le(buf, offset);
+            let r1: ReadU64 = match r0.code == OK {
+                true -> read_u64_le(buf, r0.offset),
+                false -> ReadU64 { code: r0.code, offset: offset, value: 0u64 }
+            };
+            let r2: ReadU64 = match r1.code == OK {
+                true -> read_u64_le(buf, r1.offset),
+                false -> ReadU64 { code: r1.code, offset: offset, value: 0u64 }
+            };
+            let r3: ReadU8 = match r2.code == OK {
+                true -> read_u8(buf, r2.offset),
+                false -> ReadU8 { code: r2.code, offset: offset, value: 0u8 }
+            };
+            match {
+                r3.code != OK -> DecodeSyncRetryEdge { code: r3.code, offset: offset, value: fallback },
+                r0.value == 0u64 || r1.value == 0u64 || r2.value == 0u64 -> DecodeSyncRetryEdge { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                r3.value < TAG_SYNC_RETRY_CONTROL_FLOW || r3.value > TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION ->
+                    DecodeSyncRetryEdge { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                _ ->
+                    DecodeSyncRetryEdge {
+                        code: OK,
+                        offset: r3.offset,
+                        value: SyncRetryEdgeRecord {
+                            edge_id: r0.value,
+                            source_block: r1.value,
+                            target_block: r2.value,
+                            kind: r3.value
+                        }
+                    }
             }
         }
     }

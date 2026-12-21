@@ -1905,3 +1905,108 @@ public machine test_mixed_proof_application_consumes_each_argument()
     reader.offset = 0;
     require_true(|catalog|::skip_proof_terms_pub(@mutable reader, @bytes[..]) == |codec|::CODEC_ERR_INVALID_TAG);
 }
+
+public machine test_sync_retry_ranked_scc_roundtrip_and_refusals()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap {
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    // Fields 1..3: machine id = 77, assembly_target = Any, attachment = None.
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 77u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], false, 0u64));
+
+    // Field 4: ranked_scc = SynchronizationRetry (tag 4), 1 component, 2 blocks, 3 edges.
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8));
+    let comp_count_offset: u64 = writer.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    let block_count_offset: u64 = writer.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 2u64));
+    let first_block_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+    let edge_count_offset: u64 = writer.offset;
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 3u64));
+
+    // Edge 1: ControlFlow (1)
+    let first_edge_id_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 20u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+
+    // Edge 2: ParkedWait (2)
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 21u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+
+    // Edge 3: CompareExchangeContention (3)
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 22u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    let last_kind_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+
+    // Fields 5..10: empty lists; Field 11: entry_block = 10; Field 12: 1 minimal block.
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 13u8)); // ReturnUnit
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    let encoded_len: u64 = writer.offset;
+    require_true(encoded_len <= buffer.length && comp_count_offset < encoded_len && block_count_offset < encoded_len && first_block_offset < encoded_len
+        && edge_count_offset < encoded_len && first_edge_id_offset < encoded_len && last_kind_offset < encoded_len);
+
+    // Positive: valid tag-4 SynchronizationRetry decodes cleanly.
+    let ok_res: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64);
+    require_true(ok_res.status == |codec|::CODEC_OK && ok_res.next == encoded_len);
+    require_true(ok_res.row.machine_id == 77u64 && ok_res.row.entry_block == 10u64);
+
+    // Negative twin 1: empty component_count (0) fails closed.
+    buffer[comp_count_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 0u64);
+    buffer[comp_count_offset] = 1u8;
+
+    // Negative twin 2: empty block_count (0) fails closed.
+    buffer[block_count_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 0u64);
+    buffer[block_count_offset] = 2u8;
+
+    // Negative twin 3: zero block ID fails closed.
+    buffer[first_block_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+    buffer[first_block_offset] = 10u8;
+
+    // Negative twin 4: empty edge_count (0) fails closed.
+    buffer[edge_count_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 0u64);
+    buffer[edge_count_offset] = 3u8;
+
+    // Negative twin 5: zero edge ID fails closed.
+    buffer[first_edge_id_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+    buffer[first_edge_id_offset] = 20u8;
+
+    // Negative twin 6: invalid retry kind tags (0 and 4) fail closed.
+    buffer[last_kind_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[last_kind_offset] = 4u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
+    buffer[last_kind_offset] = 3u8;
+}
