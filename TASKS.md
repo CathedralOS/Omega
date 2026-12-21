@@ -12,8 +12,3 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 - **SIZED-BOOL-CUTOVER.** Migrate the active Omega compiler, bundled libraries, samples and their READMEs, tools, bootstrap consumers and test inputs to widths chosen by their layout or ABI. Remove bare `bool` from both compilers and tooling.
   Acceptance: Hosted compiler rebuilds, representative programs run on both engines, and only diagnostic fixtures use the bare type spelling, rejected with the replacement guidance.
-
-## Target-adaptive loop optimization
-
-- **LOOP-OPT-M4-RETIRE.** Verify Apple M4 kernel parity on `omega-mac` and retire legacy `post_alloc_opt/aarch64_unroll.rs`.
-  Acceptance: Parity across M4 and Zen 4 kernels with the legacy post-alloc byte-level unroller removed.

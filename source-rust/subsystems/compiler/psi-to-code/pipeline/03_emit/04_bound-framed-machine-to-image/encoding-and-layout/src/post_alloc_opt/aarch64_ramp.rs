@@ -228,7 +228,7 @@ pub(super) fn fold(
             let Some(r) = ramp(&f.blocks[b].instructions[i..i + 7]) else {
                 continue;
             };
-            let Some((eb, ei, Some((x, v)), free)) = plan(
+            let Some((eb, ei, Some((x, v)), _)) = plan(
                 f,
                 b,
                 i,
@@ -270,15 +270,11 @@ pub(super) fn fold(
             .collect();
             let entry = &mut f.blocks[eb].instructions[ei].bytes;
             entry.splice(0..0, setup.into_iter().flat_map(u32::to_le_bytes));
-            super::aarch64_unroll::unroll(f, edges, free);
             return true;
         }
     }
     if let Some((_, _, _, free)) = plan(f, 0, 0, 0, gprs, vectors, writable_gprs, writable_vectors)
     {
-        if super::aarch64_unroll::unroll(f, edges, free) {
-            return true;
-        }
         if let Some(frame) = frame
             && super::aarch64_records::lower(f, edges, frame, gprs, vectors, writable_gprs)
                 .is_some()

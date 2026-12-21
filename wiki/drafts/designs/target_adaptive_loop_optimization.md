@@ -47,7 +47,7 @@ Frame planning -> Encoding & layout (03_emit)
 | `selected-instructions/analyses/src/simd_cost.rs` & `profiles.rs` | Single cost authority (extend with lane insert/extract, shuffle ports, frontend limits; decouple deployment ISA from tuning CPU) |
 | `selected-instructions/analyses/src/auto_vectorize/disjointness.rs` | Extract `proves_stage03_disjointness` into shared dependence analysis |
 | `vector_promotion/control_flow/loop_unroll.rs` | Keep as full-expansion candidate for tiny constant loops (`2..=8`), coordinated with the planner |
-| `post_alloc_opt/aarch64_unroll.rs` | Retire once pre-alloc `SelectedLoopOptimization` reaches parity on M4 |
+| AArch64 loop unrolling | Choose the unroll factor before register allocation. The encoder does not duplicate loop bodies. |
 
 ---
 
@@ -124,7 +124,7 @@ To guarantee zero unexpected steady-state spill regressions (especially on Zen 4
 | **4** | 2D strided row pairing (`Independent16`), `InLanes` widening/packing/shuffle support | Real FIR, transform, and clipping kernels emit paired-row AVX2 |
 | **5** | Joint width/interleave selector, candidate-local simplifier, Tier 1-3 allocation fidelity | Predicted vs actual pressure, spills, and cycles measured on Zen 4 & M4 |
 | **6** | Automatic hosted `SelectedLoopVersioning` + path-sensitive `vzeroupper` verification | Single baseline x86-64 binary runs cleanly with and without AVX2 |
-| **7** | General scalar counted loops, certified reductions, retire `post_alloc_opt/aarch64_unroll.rs` | Parity across all existing M4 + Zen 4 kernels with legacy byte-level unroller removed |
+| **7** | General scalar counted loops, certified reductions, retire late AArch64 unrolling | Parity across all existing M4 + Zen 4 kernels with legacy byte-level unroller removed |
 
 ### Built-in Decision Diagnostic (from PR 1)
 
