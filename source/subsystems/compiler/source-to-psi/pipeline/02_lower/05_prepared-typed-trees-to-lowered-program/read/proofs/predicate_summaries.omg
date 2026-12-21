@@ -42,7 +42,27 @@ public machine record_predicate_summary(
                     let slot: u64 = |exprs|::expression_slot(@tables.expressions, expression, generation);
                     transition slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length && slot < typed.call_targets.length
                             && typed.call_targets[slot] == 0 && |tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) {
-                        true -> classify_predicate_body(tables, resolved, typed, prepared, machine_sym, param_sym, slot, generation, program),
+                        true -> {
+                            let summary: |ir|::PredicateSummary = classify_predicate_body(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                machine_sym,
+                                param_sym,
+                                slot,
+                                generation,
+                                program
+                            );
+                            let index: u64 = program.predicate_summary_count;
+                            match summary.kind != |ir|::PRED_KIND_NONE && index < |ir|::MAX_PREDICATE_SUMMARIES {
+                                true -> {
+                                    program.predicate_summaries[index] = summary;
+                                    program.predicate_summary_count = index + 1u64;
+                                },
+                                false -> {}
+                            }
+                        },
                         false -> {}
                     }
                 }
@@ -77,47 +97,30 @@ public machine record_predicate_summary(
         }
     }
 
-    machine append_summary(
-        program: @mutable |ir|::LoweredProgram,
-        summary: |ir|::PredicateSummary
-    ) {
-        let slot: u64 = program.predicate_summary_count;
-        match slot < |ir|::MAX_PREDICATE_SUMMARIES {
-            true -> {
-                program.predicate_summaries[slot] = summary;
-                program.predicate_summary_count = slot + 1u64;
-            },
-            false -> {}
-        }
-    }
-
     // Both the direct and negated forms must name the parameter itself.
-    machine record_boolean_parameter(
+    machine boolean_parameter_summary(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         machine_symbol: u32,
         parameter: u32,
         slot: u64,
-        expected: bool,
-        program: @mutable |ir|::LoweredProgram
-    ) {
+        expected: bool
+    ) -> |ir|::PredicateSummary {
+        let missing: |ir|::PredicateSummary = |ir|::PredicateSummary { kind: |ir|::PRED_KIND_NONE, .. };
         transition {
-            slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length -> {},
-            resolved.expr_syms[slot] != parameter || !|tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) -> {},
+            slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length -> missing,
+            resolved.expr_syms[slot] != parameter || !|tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) -> missing,
             _ ->
                 match tables.expressions.nodes[slot] {
                     |exprs|::ExpressionNode::Name { members, application,.. } if members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 ->
-                        append_summary(
-                            program,
-                            |ir|::PredicateSummary {
-                                machine_symbol: machine_symbol,
-                                kind: |ir|::PRED_KIND_BOOL_PARAM,
-                                expected_bool: expected,
-                                ..
-                            }
-                        ),
-                    _ -> {}
+                        |ir|::PredicateSummary {
+                            machine_symbol: machine_symbol,
+                            kind: |ir|::PRED_KIND_BOOL_PARAM,
+                            expected_bool: expected,
+                            ..
+                        },
+                    _ -> missing
                 }
         }
     }
@@ -132,7 +135,7 @@ public machine record_predicate_summary(
         expr_slot: u64,
         generation: u32,
         program: @mutable |ir|::LoweredProgram
-    )
+    ) -> |ir|::PredicateSummary
         requires expr_slot < tables.expressions.nodes.length && expr_slot < prepared.expr_const.length {
         transition prepared.expr_const[expr_slot].kind == |pside|::CONST_BOOL {
             true -> {
@@ -140,14 +143,14 @@ public machine record_predicate_summary(
                     true -> |ir|::PRED_KIND_ALWAYS_TRUE,
                     false -> |ir|::PRED_KIND_ALWAYS_FALSE
                 };
-                append_summary(program, |ir|::PredicateSummary { machine_symbol: machine_sym, kind: kind,.. })
+                |ir|::PredicateSummary { machine_symbol: machine_sym, kind: kind, .. }
             },
             false ->
                 match tables.expressions.nodes[expr_slot] {
-                    |exprs|::ExpressionNode::Name { .. } -> record_boolean_parameter(tables, resolved, typed, machine_sym, param_sym, expr_slot, true, program),
+                    |exprs|::ExpressionNode::Name { .. } -> boolean_parameter_summary(tables, resolved, typed, machine_sym, param_sym, expr_slot, true),
                     |exprs|::ExpressionNode::Unary { expression } if expression.operator in |exprs|::UnaryOperator::LogicalNot -> {
                         let operand: u64 = |exprs|::expression_slot(@tables.expressions, expression.operand, generation);
-                        record_boolean_parameter(tables, resolved, typed, machine_sym, param_sym, operand, false, program)
+                        boolean_parameter_summary(tables, resolved, typed, machine_sym, param_sym, operand, false)
                     },
                     |exprs|::ExpressionNode::Binary { .. } -> {
                         let start: u64 = program.predicate_conjunct_count;
@@ -168,22 +171,20 @@ public machine record_predicate_summary(
                         let added: u64 = program.predicate_conjunct_count -| start;
                         match ok && added > 0u64 && start <= 4294967295u64 && added <= 4294967295u64 {
                             true ->
-                                append_summary(
-                                    program,
-                                    |ir|::PredicateSummary {
-                                        machine_symbol: machine_sym,
-                                        kind: |ir|::PRED_KIND_ELEMENT_BOUNDS,
-                                        expected_bool: true,
-                                        conjunct_start: start as u32,
-                                        conjunct_count: added as u32
-                                    }
-                                ),
+                                |ir|::PredicateSummary {
+                                    machine_symbol: machine_sym,
+                                    kind: |ir|::PRED_KIND_ELEMENT_BOUNDS,
+                                    expected_bool: true,
+                                    conjunct_start: start as u32,
+                                    conjunct_count: added as u32
+                                },
                             false -> {
                                 program.predicate_conjunct_count = start;
+                                |ir|::PredicateSummary { kind: |ir|::PRED_KIND_NONE, .. }
                             }
                         }
                     },
-                    _ -> {}
+                    _ -> |ir|::PredicateSummary { kind: |ir|::PRED_KIND_NONE, .. }
                 }
         }
     }
