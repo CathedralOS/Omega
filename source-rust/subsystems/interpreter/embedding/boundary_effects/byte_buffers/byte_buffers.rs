@@ -24,7 +24,6 @@ pub(crate) mod writeback;
 
 use crate::boundary::effects::storage_inputs::BoundaryStorageInputs;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
-use crate::boundary::structural_inputs::case_membership::CaseSelections;
 use crate::boundary::values::StructuralByteSequenceRuntimeField;
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::boundary::values::TerminalStructuralValue;
@@ -38,7 +37,6 @@ use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::structural_identities::LocalStructuralIdentities;
-use build_model::accounting::EvaluationInvocationAccount;
 use terminal_psi::ByteSequenceCarrier;
 use terminal_psi::StructuralAccess;
 use terminal_psi::StructuralArgument;
@@ -113,14 +111,11 @@ impl BoundaryArguments {
     pub(crate) fn into_call_arguments(
         mut self,
         parameters: &[StructuralParameterDeclaration],
-        types: &crate::embedding::program::ProgramDeclarations<
-            '_,
-            terminal_psi::StructuralTypeDeclaration,
-        >,
-        cases: &impl CaseSelections,
+        execution: &TerminalExecution<'_>,
         sources: Option<StructuralArgumentSources<'_, '_>>,
-        account: Option<&EvaluationInvocationAccount>,
     ) -> Result<StructuralCallArguments, TerminalInterpretError> {
+        let types = &execution.structural_types();
+        let account = execution.account.as_ref();
         if parameters.len() != self.byte_sequences.len()
             || parameters.len() != self.values.len()
             || parameters.len() != self.aggregate_backings.len()
@@ -143,12 +138,7 @@ impl BoundaryArguments {
                 &self.values,
                 sources.provenance,
                 &|argument_index, path| {
-                    crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
-                        types,
-                        &self.values[argument_index],
-                        cases,
-                        path,
-                    )
+                    execution.live_membership_is_active(&self.values[argument_index], path)
                 },
                 types,
                 account,
@@ -157,7 +147,9 @@ impl BoundaryArguments {
                 parameters,
                 &self.values,
                 types,
-                cases,
+                &execution
+                    .array_initialization
+                    .cases(&execution.structural_cases),
                 account,
             ),
         }
