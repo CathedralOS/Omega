@@ -16,7 +16,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {omega_interpreter}/instructions/values.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {source_admission}/custody.omg;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
@@ -32,7 +32,7 @@ public trait NativeImportSelectionTests {
 
 data Page {
     file: |custody|::SourceFile;
-    items: [|imports|::UseItem; 2];
+    items: [|imports|::Row; 2];
     members: [|ids|::Identifier; 7];
     resolved: |symbols|::ResolvedSyntaxSideTable;
 }
@@ -57,19 +57,8 @@ machine page(
         platform,
         leaf
     ];
-    input.items[0] = |imports|::UseItem {
-        root: |pages|::name(5, 10),
-        components: |syntax|::page_handle_span(0, 4, 1),
-        alias: |pages|::name(58, 64),
-        span: |pages|::span(0, 64),
-        ..
-    };
-    input.items[1] = |imports|::UseItem {
-        components: |syntax|::page_handle_span(4, 7, 1),
-        alias: alias,
-        span: |pages|::span(66, alias.source_span.span.end),
-        ..
-    };
+    input.items[0] = |imports|::declared(|pages|::name(5, 10), 0, 4, 1, |pages|::name(58, 64), |pages|::span(0, 64));
+    input.items[1] = |imports|::declared(|imports|::local_root(), 4, 7, 1, alias, |pages|::span(66, alias.source_span.span.end));
     |symbols|::init_side_table(@mutable input.resolved);
     input.resolved.has_file_selection = true;
     input.resolved.module_in_build_scope[0] = true;

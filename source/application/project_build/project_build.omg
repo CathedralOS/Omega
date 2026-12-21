@@ -1,3 +1,4 @@
+use {compiler_facade}/source_imports.omg as import_paths;
 use {compiler_facade}/installed_publication.omg as publication_api;
 use {compiler_facade}/build_publication.omg;
 use {build_entry}/host/local_query_pages.omg as local_pages;
@@ -988,10 +989,11 @@ machine unused_imports(
     transition index < roots.import_count && index < roots.imports.length {
         false -> {},
         true -> {
-            let start: u64 = roots.imports[index].alias.source_span.span.start;
-            let end: u64 = roots.imports[index].alias.source_span.span.end;
-            let at: u64 = roots.imports[index].span.span.start;
-            match roots.imports[index].qualifiers.count == 0 && start < end && end <= source.length && at <= source.length {
+            let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[index]);
+            let start: u64 = import_route.alias_start;
+            let end: u64 = import_route.alias_end;
+            let at: u64 = import_route.declaration_start;
+            match !import_route.qualified && start < end && end <= source.length && at <= source.length {
                 true -> {
                     mutable position: [u8; 42];
                     let length: u64 = |src|::format_source_position(source, at, @mutable position[..]);

@@ -1,3 +1,4 @@
+use {compiler_facade}/source_imports.omg as import_paths;
 // Retain target-matching child package provider selections and native bindings
 // across child VM reuse, then bind loaded Product symbols into LoweredProgram.
 use project_build/build_sources.omg as sources;
@@ -210,8 +211,9 @@ machine resolve_operand_in_roots(
                     transition {
                         ordinal >= import_count || ordinal >= roots.imports.length -> false,
                         _ -> {
-                            let begin: u64 = roots.imports[ordinal].alias.source_span.span.start;
-                            let end: u64 = roots.imports[ordinal].alias.source_span.span.end;
+                            let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
+                            let begin: u64 = import_route.alias_start;
+                            let end: u64 = import_route.alias_end;
                             transition {
                                 begin >= end || end > source.length -> false,
                                 _ -> {

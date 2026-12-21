@@ -75,14 +75,7 @@ machine build(
         Build::service::<|process_exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, alpha_entry_dep, @alpha_entry_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations"
-        })
-    );
     let source_to_psi: DependencyRegistration = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })

@@ -358,6 +358,8 @@ fn facade_driver(owner: &str, provider: &str, name: &str, imported: Option<&str>
                         | "driver/source_batch/machine_selection.omg"
                         | "driver/source_batch/parse_diagnostics.omg"
                         | "driver/source_batch/source_declarations.omg"
+                        | "driver/source_batch/source_imports.omg"
+                        | "driver/source_batch/build_edit.omg"
                         | "driver/source_batch/entry/installed_publication.omg"
                         | "driver/source_batch/entry/build_publication.omg"
                         | "driver/source_batch/entry/test_entry.omg"
@@ -478,13 +480,7 @@ pub(super) fn source_violations(root: &Path) -> Vec<String> {
     packages.validate(&modules, &mut violations);
     check_subsystems(&modules, &packages, &mut violations);
     source_pipeline::check(root, &modules, &mut violations);
-    for tree in [
-        "source/application/commands/rewrite",
-        "source/application/commands/complexity",
-        "source/application/project_build/source_to_native",
-    ] {
-        application_boundaries(root, tree, &modules, &mut violations);
-    }
+    application_boundaries(root, &modules, &mut violations);
     violations.sort();
     violations
 }
@@ -531,7 +527,6 @@ fn compiler_facade_and_build_follow_package_contracts() {
 // live in product.omg as well as in ordinary nested package manifests.
 fn application_boundaries(
     root: &Path,
-    tree: &str,
     subsystems: &[source_graph::Module],
     violations: &mut Vec<String>,
 ) {
@@ -557,10 +552,29 @@ fn application_boundaries(
             Some((name, directory))
         })
         .collect();
-    for module in source_graph::read_tree(root, tree, violations) {
+    for module in source_graph::read_tree(root, "source/application", violations) {
         let file = &module.file;
+        let facade_only = under(
+            file,
+            &[
+                "source/application/commands/rewrite",
+                "source/application/commands/complexity",
+                "source/application/project_build/source_to_native",
+            ],
+        );
+        let private_package = |directory: &str| {
+            under(
+                directory,
+                &[
+                    "source/subsystems/compiler/source-to-psi/pipeline/00_ingest",
+                    "source/subsystems/compiler/source-to-psi/representations/tokens",
+                    "source/subsystems/compiler/psi-to-code/pipeline",
+                    "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline",
+                ],
+            ) || (facade_only && internal(directory))
+        };
         for dependency in &module.paths {
-            if internal(&dependency.directory) {
+            if private_package(&dependency.directory) {
                 violations.push(format!(
                     "{file}:{}: application registers private compiler package '{}' directly",
                     dependency.site, dependency.directory
@@ -573,7 +587,8 @@ fn application_boundaries(
             };
             if providers.iter().any(|(provider, directory)| {
                 *provider == name
-                    && (internal(directory) || internal(&format!("{directory}/{}", import.path)))
+                    && (private_package(directory)
+                        || (facade_only && internal(&format!("{directory}/{}", import.path))))
             }) {
                 violations.push(format!("{file}:{}: application imports private compiler module '{{{name}}}/{}' directly", import.line, import.path));
             }

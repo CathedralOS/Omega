@@ -1,3 +1,4 @@
+use {compiler_facade}/source_imports.omg as import_paths;
 use {compiler_facade}/build_publication.omg;
 // The operand of a suspended declaration query belongs to the Build page
 // that issued the call. In particular, a helper's import ordinal and alias
@@ -143,8 +144,9 @@ machine from_page(
                     transition {
                         ordinal >= count || ordinal >= roots.imports.length -> Request::Refused,
                         _ -> {
-                            let first: u64 = roots.imports[ordinal].alias.source_span.span.start;
-                            let limit: u64 = roots.imports[ordinal].alias.source_span.span.end;
+                            let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
+                            let first: u64 = import_route.alias_start;
+                            let limit: u64 = import_route.alias_end;
                             transition {
                                 first >= limit || limit > length -> Request::Refused,
                                 _ ->

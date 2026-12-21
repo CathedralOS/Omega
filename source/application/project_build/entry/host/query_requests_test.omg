@@ -1,5 +1,5 @@
 use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use host/query_requests.omg as adapter;
 use host/query_results_test.omg as wire;
@@ -57,13 +57,8 @@ machine prepare(
     let identities: @[u8] = "sig|slot|formal|u64|record|instance|field|sum|app|variant";
     mutable members: [|ids|::Identifier; 1];
     members[0] = |ids|::ident_source_backed(1, span(4, 8));
-    mutable items: [|imports|::UseItem; 1];
-    items[0] = |imports|::UseItem {
-        components: |syntax|::page_handle_span(0, 1, 1),
-        alias: |ids|::ident_source_backed(1, span(16, alias_end)),
-        span: span(0, 17),
-        ..
-    };
+    mutable items: [|imports|::Row; 1];
+    items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, |ids|::ident_source_backed(1, span(16, alias_end)), span(0, 17));
     |adapter|::prepare(
         publication,
         3,

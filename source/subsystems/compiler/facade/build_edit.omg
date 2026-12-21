@@ -1,0 +1,51 @@
+use {compiler_source_to_psi}/driver/source_batch/build_edit.omg as driver;
+use source_declarations.omg as declarations;
+
+public data Discovery [copy] {
+    case Found(indent_start: u64, indent_len: u64, body_open_end: u64, body_close_start: u64, entry_end_start: u64);
+    case NonCanonicalSignature;
+    case NonCanonicalBodyLayout;
+}
+
+public machine discover(
+    source: @[u8],
+    page: @|declarations|::Page,
+    receiver: @[u8]
+) -> Discovery {
+    transition |driver|::discover_build_layout(source, page, receiver) {
+        |driver|::LayoutDiscovery::Found { layout } ->
+            Discovery::Found {
+                indent_start: layout.indent_start,
+                indent_len: layout.indent_len,
+                body_open_end: layout.body_open_end,
+                body_close_start: layout.body_close_start,
+                entry_end_start: layout.entry_end_start
+            },
+        |driver|::LayoutDiscovery::NonCanonicalSignature -> Discovery::NonCanonicalSignature,
+        |driver|::LayoutDiscovery::NonCanonicalBodyLayout -> Discovery::NonCanonicalBodyLayout
+    }
+}
+
+public machine dependency_import(
+    source: @[u8],
+    page: @|declarations|::Page,
+    index: u64
+) -> bool8 {
+    |driver|::dependency_import(source, page, index)
+}
+
+public machine valid_literal(
+    page: @|declarations|::Page,
+    start: u64,
+    end: u64
+) -> bool8 {
+    |driver|::valid_literal(page, start, end)
+}
+
+public machine literal<'page>(
+    page: @'page |declarations|::Page,
+    start: u64,
+    end: u64
+) -> @'page [u8] {
+    |driver|::literal(page, start, end)
+}
