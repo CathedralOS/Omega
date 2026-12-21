@@ -150,199 +150,116 @@ pub fn validate_row(
     {
         return Err(Error::ArtifactMismatch);
     }
+    let kind = selected.kind;
+    let address = row.address();
+    admit_address(kind, address.map(|address| address.symbolic))?;
+    if let Some(address) = address {
+        use post_allocation_machine::instructions::AddressForm;
+        let form = address.symbolic.form();
+        let (bytes, footprint) = encoded_row(row, encoded)?;
+        let views = operand_views(machine);
+        let views = views.as_slice();
+        return match architecture {
+            Architecture::Aarch64 => {
+                let encoded = if form == AddressForm::HostedWrite {
+                    isa_aarch64::validate_aarch64_selected_hosted_write_byte_form(
+                        target,
+                        physical,
+                        kind,
+                        machine.alternative.key,
+                        views,
+                        address.displacement,
+                        bytes,
+                    )
+                } else if form == AddressForm::Frame {
+                    isa_aarch64::validate_aarch64_selected_frame_form(
+                        physical,
+                        kind,
+                        machine.alternative.key,
+                        views,
+                        u32::try_from(address.displacement).map_err(|_| Error::ArtifactMismatch)?,
+                        address.frame_alignment_bytes,
+                        bytes,
+                    )
+                } else {
+                    isa_aarch64::validate_aarch64_selected_memory_form(
+                        physical,
+                        kind,
+                        machine.alternative.key,
+                        views,
+                        address.displacement,
+                        bytes,
+                    )
+                };
+                admit_decoded_row!(
+                    encoded,
+                    Error::Aarch64,
+                    selected.id,
+                    machine,
+                    bytes.len(),
+                    footprint
+                )
+            }
+            Architecture::X86_64 => {
+                let encoded = if form == AddressForm::HostedWrite {
+                    isa_x86_64::validate_x86_64_selected_hosted_write_byte_form(
+                        target,
+                        physical,
+                        kind,
+                        machine.alternative.key,
+                        views,
+                        address.displacement,
+                        bytes,
+                    )
+                } else if form == AddressForm::Frame {
+                    isa_x86_64::validate_x86_64_selected_frame_form(
+                        physical,
+                        kind,
+                        machine.alternative.key,
+                        views,
+                        address.displacement,
+                        address.frame_alignment_bytes,
+                        bytes,
+                    )
+                } else {
+                    isa_x86_64::validate_x86_64_selected_memory_form(
+                        physical,
+                        kind,
+                        machine.alternative.key,
+                        views,
+                        address.displacement,
+                        bytes,
+                    )
+                };
+                admit_decoded_row!(
+                    encoded,
+                    Error::X86_64,
+                    selected.id,
+                    machine,
+                    bytes.len(),
+                    footprint
+                )
+            }
+            Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+        };
+    }
     #[allow(clippy::wildcard_enum_match_arm)]
     // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     match selected.kind {
-        kind @ (SelectedInstructionKind::AccessorScalarAccess { .. }
-        | SelectedInstructionKind::Store { .. }
-        | SelectedInstructionKind::AddressOffset { .. }
-        | SelectedInstructionKind::Load64 { .. }
-        | SelectedInstructionKind::LoadPacked { .. }
-        | SelectedInstructionKind::StorePacked { .. }
-        | selected_instructions::load_width_triple_pattern!(..)
-        | SelectedInstructionKind::HostedWriteByteI32 { .. }
-        | SelectedInstructionKind::Load8Indexed
-        | SelectedInstructionKind::Load16Indexed
-        | SelectedInstructionKind::Load32Indexed
-        | SelectedInstructionKind::Load64Indexed
-        | SelectedInstructionKind::LoadIndexed { .. }
-        | SelectedInstructionKind::StoreIndexed { .. }
-        | SelectedInstructionKind::CompareMemI64 { .. }
-        | SelectedInstructionKind::CompareMemI64Immediate { .. }
-        | SelectedInstructionKind::AddMemI64 { .. }
-        | SelectedInstructionKind::SaveFloatingControl { .. }
-        | SelectedInstructionKind::RestoreFloatingControl { .. }
-        | SelectedInstructionKind::Store64 { .. }
-        | SelectedInstructionKind::Load8Frame { .. }
-        | SelectedInstructionKind::Load16Frame { .. }
-        | SelectedInstructionKind::Load32Frame { .. }
-        | SelectedInstructionKind::Load64Frame { .. }
-        | SelectedInstructionKind::Store8Frame { .. }
-        | SelectedInstructionKind::Store16Frame { .. }
-        | SelectedInstructionKind::Store32Frame { .. }
-        | SelectedInstructionKind::PackedLoad256Frame { .. }
-        | SelectedInstructionKind::PackedLoad512Frame { .. }
-        | SelectedInstructionKind::PackedLoad128Frame { .. }
-        | SelectedInstructionKind::PackedStore256Frame { .. }
-        | SelectedInstructionKind::PackedStore512Frame { .. }
-        | SelectedInstructionKind::PackedStore128Frame { .. }
-        | SelectedInstructionKind::PackedLoad128FramePair { .. }
-        | SelectedInstructionKind::PackedStore128FramePair { .. }
-        | SelectedInstructionKind::LoadFloat64Frame { .. }
-        | SelectedInstructionKind::StoreFloat64Frame { .. }
-        | SelectedInstructionKind::FrameAddress { .. }) => {
-            let address = row.address().ok_or(Error::ArtifactMismatch)?;
-            if !admits_address_operation(kind, address.symbolic) {
-                return Err(Error::ArtifactMismatch);
-            }
-            let (bytes, footprint) = encoded_row(row, encoded)?;
-            let views = operand_views(machine);
-            let views = views.as_slice();
-            match architecture {
-                Architecture::Aarch64 => {
-                    let encoded =
-                        if matches!(kind, SelectedInstructionKind::HostedWriteByteI32 { .. }) {
-                            isa_aarch64::validate_aarch64_selected_hosted_write_byte_form(
-                                target,
-                                physical,
-                                kind,
-                                machine.alternative.key,
-                                views,
-                                address.displacement,
-                                bytes,
-                            )
-                        } else if matches!(
-                            kind,
-                            SelectedInstructionKind::FrameAddress { .. }
-                                | SelectedInstructionKind::Store64 { .. }
-                                | SelectedInstructionKind::Load8Frame { .. }
-                                | SelectedInstructionKind::Load16Frame { .. }
-                                | SelectedInstructionKind::Load32Frame { .. }
-                                | SelectedInstructionKind::Load64Frame { .. }
-                                | SelectedInstructionKind::Store8Frame { .. }
-                                | SelectedInstructionKind::Store16Frame { .. }
-                                | SelectedInstructionKind::Store32Frame { .. }
-                                | SelectedInstructionKind::PackedLoad128Frame { .. }
-                                | SelectedInstructionKind::PackedStore128Frame { .. }
-                                | SelectedInstructionKind::PackedLoad128FramePair { .. }
-                                | SelectedInstructionKind::PackedStore128FramePair { .. }
-                                | SelectedInstructionKind::LoadFloat64Frame { .. }
-                                | SelectedInstructionKind::StoreFloat64Frame { .. }
-                        ) {
-                            isa_aarch64::validate_aarch64_selected_frame_form(
-                                physical,
-                                kind,
-                                machine.alternative.key,
-                                views,
-                                u32::try_from(address.displacement)
-                                    .map_err(|_| Error::ArtifactMismatch)?,
-                                address.frame_alignment_bytes,
-                                bytes,
-                            )
-                        } else {
-                            isa_aarch64::validate_aarch64_selected_memory_form(
-                                physical,
-                                kind,
-                                machine.alternative.key,
-                                views,
-                                address.displacement,
-                                bytes,
-                            )
-                        };
-                    admit_decoded_row!(
-                        encoded,
-                        Error::Aarch64,
-                        selected.id,
-                        machine,
-                        bytes.len(),
-                        footprint
-                    )
-                }
-                Architecture::X86_64 => {
-                    let encoded =
-                        if matches!(kind, SelectedInstructionKind::HostedWriteByteI32 { .. }) {
-                            isa_x86_64::validate_x86_64_selected_hosted_write_byte_form(
-                                target,
-                                physical,
-                                kind,
-                                machine.alternative.key,
-                                views,
-                                address.displacement,
-                                bytes,
-                            )
-                        } else if matches!(
-                            kind,
-                            SelectedInstructionKind::FrameAddress { .. }
-                                | SelectedInstructionKind::Store64 { .. }
-                                | SelectedInstructionKind::Load8Frame { .. }
-                                | SelectedInstructionKind::Load16Frame { .. }
-                                | SelectedInstructionKind::Load32Frame { .. }
-                                | SelectedInstructionKind::Load64Frame { .. }
-                                | SelectedInstructionKind::Store8Frame { .. }
-                                | SelectedInstructionKind::Store16Frame { .. }
-                                | SelectedInstructionKind::Store32Frame { .. }
-                                | SelectedInstructionKind::PackedLoad256Frame { .. }
-                                | SelectedInstructionKind::PackedLoad512Frame { .. }
-                                | SelectedInstructionKind::PackedLoad128Frame { .. }
-                                | SelectedInstructionKind::PackedStore256Frame { .. }
-                                | SelectedInstructionKind::PackedStore512Frame { .. }
-                                | SelectedInstructionKind::PackedStore128Frame { .. }
-                                | SelectedInstructionKind::LoadFloat64Frame { .. }
-                                | SelectedInstructionKind::StoreFloat64Frame { .. }
-                        ) {
-                            isa_x86_64::validate_x86_64_selected_frame_form(
-                                physical,
-                                kind,
-                                machine.alternative.key,
-                                views,
-                                address.displacement,
-                                address.frame_alignment_bytes,
-                                bytes,
-                            )
-                        } else {
-                            isa_x86_64::validate_x86_64_selected_memory_form(
-                                physical,
-                                kind,
-                                machine.alternative.key,
-                                views,
-                                address.displacement,
-                                bytes,
-                            )
-                        };
-                    admit_decoded_row!(
-                        encoded,
-                        Error::X86_64,
-                        selected.id,
-                        machine,
-                        bytes.len(),
-                        footprint
-                    )
-                }
-                Architecture::Riscv64
-                | Architecture::Alpha
-                | Architecture::Wasm32
-                | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
-            }
-        }
-        kind @ (selected_instructions::selected_call_pattern!(..)) => {
-            if row.address.is_some() {
-                return Err(Error::ArtifactMismatch);
-            }
-            validate_scalar_call(
-                target,
-                selected.constraint,
-                selected.id,
-                kind,
-                machine,
-                physical,
-                row,
-                encoded,
-            )
-        }
+        kind @ (selected_instructions::selected_call_pattern!(..)) => validate_scalar_call(
+            target,
+            selected.constraint,
+            selected.id,
+            kind,
+            machine,
+            physical,
+            row,
+            encoded,
+        ),
         kind @ SelectedInstructionKind::NormalizedForeignCall { .. } => {
-            if row.address.is_some() {
-                return Err(Error::ArtifactMismatch);
-            }
             validate_normalized_foreign_call(
                 target,
                 selected_function,
@@ -372,9 +289,6 @@ pub fn validate_row(
             else {
                 return Err(Error::ArtifactMismatch);
             };
-            if row.address.is_some() {
-                return Err(Error::ArtifactMismatch);
-            }
             crate::control_encoding::validate(
                 target,
                 selected.kind,
@@ -419,7 +333,6 @@ pub fn validate_row(
                 kind,
                 machine,
                 physical,
-                row.address.is_some(),
                 bytes,
                 footprint,
             )
@@ -428,182 +341,18 @@ pub fn validate_row(
     }
 }
 
-/// Whether `operation` is the address form `kind` requires, with matching
-/// operand positions and offsets. The encoder applies this on every build.
-pub fn admits_address_operation(
+/// Admit the exact symbolic operation, including absence on non-address rows.
+/// Frame displacement is checked separately against the committed layout.
+pub fn admit_address(
     kind: SelectedInstructionKind,
-    operation: post_allocation_machine::PhysicalAddressOperation,
-) -> bool {
-    use SelectedInstructionKind as Kind;
-    use post_allocation_machine::PhysicalAddressOperation as Operation;
-    #[allow(clippy::wildcard_enum_match_arm)]
-    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
-    let expected = match kind {
-        Kind::AccessorScalarAccess {
-            form,
-            contract,
-            byte_offset,
-        } if form.ordinary_semantic().is_some() => Operation::AccessorScalarAccess {
-            base_operand: 0,
-            byte_offset,
-            form,
-            contract,
-        },
-        Kind::Store {
-            byte_offset,
-            byte_size,
-        } => Operation::Store {
-            base_operand: 0,
-            byte_offset,
-            byte_size,
-        },
-        Kind::AddressOffset { byte_offset } => Operation::AddressOffset {
-            base_operand: 0,
-            byte_offset,
-        },
-        Kind::Load64 { byte_offset } => Operation::Load64 {
-            base_operand: 0,
-            byte_offset,
-        },
-        Kind::LoadPacked { byte_offset, width } => Operation::LoadPacked {
-            base_operand: 0,
-            byte_offset,
-            width,
-        },
-        Kind::StorePacked { byte_offset, width } => Operation::StorePacked {
-            base_operand: 0,
-            byte_offset,
-            width,
-        },
-        Kind::Load8 { byte_offset } => Operation::Load8 {
-            base_operand: 0,
-            byte_offset,
-        },
-        Kind::Load16 { byte_offset } => Operation::Load16 {
-            base_operand: 0,
-            byte_offset,
-        },
-        Kind::Load32 { byte_offset } => Operation::Load32 {
-            base_operand: 0,
-            byte_offset,
-        },
-        kind @ (Kind::Load8Indexed
-        | Kind::Load16Indexed
-        | Kind::Load32Indexed
-        | Kind::Load64Indexed
-        | Kind::LoadIndexed { .. }
-        | Kind::StoreIndexed { .. }) => return Operation::indexed_memory(kind) == Some(operation),
-        Kind::CompareMemI64 {
-            byte_offset,
-            mem_on_left,
-        } => Operation::CompareMemI64 {
-            base_operand: 1,
-            byte_offset,
-            mem_on_left,
-        },
-        Kind::CompareMemI64Immediate {
-            byte_offset,
-            byte_size,
-            ..
-        } => Operation::CompareMemI64Immediate {
-            base_operand: 0,
-            byte_offset,
-            byte_size,
-        },
-        Kind::AddMemI64 { byte_offset } => Operation::AddMemI64 {
-            base_operand: 1,
-            byte_offset,
-        },
-        Kind::HostedWriteByteI32 { slot } => Operation::HostedWriteByteI32 { slot },
-        Kind::SaveFloatingControl { slot } => Operation::SaveFloatingControl { slot },
-        Kind::RestoreFloatingControl { slot } => Operation::RestoreFloatingControl { slot },
-        Kind::Store64 { slot, byte_offset } => Operation::Store64 { slot, byte_offset },
-        Kind::Load8Frame { slot, byte_offset } => Operation::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 1,
-        },
-        Kind::Load16Frame { slot, byte_offset } => Operation::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 2,
-        },
-        Kind::Load32Frame { slot, byte_offset } => Operation::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 4,
-        },
-        Kind::Load64Frame { slot, byte_offset } | Kind::LoadFloat64Frame { slot, byte_offset } => {
-            Operation::LoadFrame {
-                slot,
-                byte_offset,
-                byte_size: 8,
-            }
-        }
-        Kind::PackedLoad256Frame { slot, byte_offset } => Operation::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        },
-        Kind::PackedLoad512Frame { slot, byte_offset } => Operation::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 64,
-        },
-        Kind::PackedLoad128Frame { slot, byte_offset } => Operation::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 16,
-        },
-        Kind::PackedLoad128FramePair { slot, byte_offset } => Operation::LoadFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        },
-        Kind::Store8Frame { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 1,
-        },
-        Kind::Store16Frame { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 2,
-        },
-        Kind::Store32Frame { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 4,
-        },
-        Kind::StoreFloat64Frame { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 8,
-        },
-        Kind::PackedStore256Frame { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        },
-        Kind::PackedStore512Frame { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 64,
-        },
-        Kind::PackedStore128Frame { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 16,
-        },
-        Kind::PackedStore128FramePair { slot, byte_offset } => Operation::StoreFrame {
-            slot,
-            byte_offset,
-            byte_size: 32,
-        },
-        Kind::FrameAddress { slot, byte_offset } => Operation::FrameAddress { slot, byte_offset },
-        _ => return false,
-    };
-    operation == expected
+    actual: Option<post_allocation_machine::PhysicalAddressOperation>,
+) -> Result<(), Error> {
+    let expected = post_allocation_machine::PhysicalAddressOperation::resolve(kind)
+        .map_err(|_| Error::ArtifactMismatch)?;
+    if expected != actual {
+        return Err(Error::ArtifactMismatch);
+    }
+    Ok(())
 }
 
 fn validate_baseline(
@@ -615,9 +364,6 @@ fn validate_baseline(
     row: &SelectedFormEncodingRow,
     encoded: &SelectedFormEncodedRowStore,
 ) -> Result<(), Error> {
-    if row.address.is_some() {
-        return Err(Error::ArtifactMismatch);
-    }
     let (bytes, footprint) = encoded_row(row, encoded)?;
     validate_baseline_encoded(
         target,
@@ -625,7 +371,6 @@ fn validate_baseline(
         kind,
         machine,
         physical,
-        false,
         bytes,
         footprint,
     )
@@ -637,13 +382,9 @@ fn validate_baseline_encoded(
     kind: SelectedInstructionKind,
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
-    has_address: bool,
     bytes: &[u8],
     footprint: &SelectedFormDecodedFootprint,
 ) -> Result<(), Error> {
-    if has_address {
-        return Err(Error::ArtifactMismatch);
-    }
     let views = operand_views(machine);
     let views = views.as_slice();
     match target.architecture {
@@ -1400,7 +1141,7 @@ mod tests {
     use semantic_vocabulary::OperationId;
     use target::{Aarch64TargetFeature, CpuFeature, NativeTarget};
 
-    use super::{Error, admits_address_operation, validate_aggregate, validate_baseline_encoded};
+    use super::{Error, admit_address, validate_aggregate, validate_baseline_encoded};
 
     #[test]
     fn raw_encoding_rejects_counts_that_differ_from_its_rows() {
@@ -1422,7 +1163,51 @@ mod tests {
     }
 
     #[test]
-    fn admits_address_operation_binds_exact_slots_offsets_widths_and_operands() {
+    fn admission_binds_exact_slots_offsets_widths_and_operands() {
+        let admits = |kind, operation| admit_address(kind, Some(operation)).is_ok();
+        assert!(admit_address(Kind::Jump, None).is_ok());
+        assert!(
+            admit_address(
+                Kind::Jump,
+                Some(Operation::Load8 {
+                    base_operand: 0,
+                    byte_offset: 0
+                })
+            )
+            .is_err()
+        );
+        assert!(admit_address(Kind::Load64 { byte_offset: 0 }, None).is_err());
+        assert!(
+            admit_address(
+                Kind::LoadIndexed {
+                    byte_offset: 0,
+                    byte_size: 4,
+                    scale: 3,
+                    signed: false
+                },
+                None
+            )
+            .is_err()
+        );
+        let form = selected_instructions::AccessorScalarForm {
+            write: true,
+            bytes: 4,
+        };
+        let mut contract = [0; 32];
+        let accessor = Kind::AccessorScalarAccess {
+            form,
+            byte_offset: 64,
+            contract,
+        };
+        let operation = |contract| Operation::AccessorScalarAccess {
+            base_operand: 0,
+            byte_offset: 64,
+            form,
+            contract,
+        };
+        assert!(admits(accessor, operation(contract)));
+        contract[31] = 1;
+        assert!(!admits(accessor, operation(contract)));
         let slot_a = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
             register: VirtualRegisterId(1),
         });
@@ -1436,7 +1221,7 @@ mod tests {
             operation: OperationId::new(2).unwrap(),
         };
 
-        assert!(admits_address_operation(
+        assert!(admits(
             Kind::Load64Frame {
                 slot: slot_a,
                 byte_offset: 8,
@@ -1447,7 +1232,7 @@ mod tests {
                 byte_size: 8,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::Load64Frame {
                 slot: slot_a,
                 byte_offset: 8,
@@ -1458,7 +1243,7 @@ mod tests {
                 byte_size: 8,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::Load64Frame {
                 slot: slot_a,
                 byte_offset: 8,
@@ -1469,7 +1254,7 @@ mod tests {
                 byte_size: 8,
             }
         ));
-        assert!(admits_address_operation(
+        assert!(admits(
             Kind::FrameAddress {
                 slot: slot_a,
                 byte_offset: 4,
@@ -1479,7 +1264,7 @@ mod tests {
                 byte_offset: 4,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::FrameAddress {
                 slot: slot_a,
                 byte_offset: 4,
@@ -1489,7 +1274,7 @@ mod tests {
                 byte_offset: 4,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::Store64 {
                 slot: slot_a,
                 byte_offset: 0,
@@ -1499,28 +1284,28 @@ mod tests {
                 byte_offset: 8,
             }
         ));
-        assert!(admits_address_operation(
+        assert!(admits(
             Kind::Load64 { byte_offset: 16 },
             Operation::Load64 {
                 base_operand: 0,
                 byte_offset: 16,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::Load64 { byte_offset: 16 },
             Operation::Load64 {
                 base_operand: 1,
                 byte_offset: 16,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::Load64 { byte_offset: 16 },
             Operation::Load64 {
                 base_operand: 0,
                 byte_offset: 24,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::Store {
                 byte_offset: 4,
                 byte_size: 4,
@@ -1531,7 +1316,7 @@ mod tests {
                 byte_size: 8,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::LoadPacked {
                 byte_offset: 0,
                 width: PackedByteWidth::Three,
@@ -1542,7 +1327,7 @@ mod tests {
                 width: PackedByteWidth::Five,
             }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::Load8Indexed,
             Operation::LoadIndexed {
                 byte_offset: 0,
@@ -1552,11 +1337,11 @@ mod tests {
                 index_operand: 0,
             }
         ));
-        assert!(admits_address_operation(
+        assert!(admits(
             Kind::SaveFloatingControl { slot: boundary_a },
             Operation::SaveFloatingControl { slot: boundary_a }
         ));
-        assert!(!admits_address_operation(
+        assert!(!admits(
             Kind::SaveFloatingControl { slot: boundary_a },
             Operation::SaveFloatingControl { slot: boundary_b }
         ));
@@ -1620,7 +1405,6 @@ mod tests {
             kind,
             &machine,
             physical,
-            false,
             encoded.bytes(),
             &footprint,
         )
@@ -1635,7 +1419,6 @@ mod tests {
                 kind,
                 &machine,
                 physical,
-                false,
                 &tampered,
                 &footprint,
             ),
@@ -1648,7 +1431,6 @@ mod tests {
                 kind,
                 &machine,
                 physical,
-                false,
                 encoded.bytes(),
                 &footprint,
             ),

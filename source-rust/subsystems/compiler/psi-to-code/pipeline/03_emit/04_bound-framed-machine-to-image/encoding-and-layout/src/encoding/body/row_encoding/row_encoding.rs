@@ -6,7 +6,7 @@
 // Each `SelectedInstructionKind` declares its encoding route (`route_of`):
 // - `RowRoute::ResolvedAddress` requires a resolved physical address whose
 //   operation encoding admission accepts for the kind
-//   (`admits_address_operation`) and encodes the frame, memory, or hosted
+//   (`admit_address`) and encodes the frame, memory, or hosted
 //   byte-channel instruction form.
 // - `RowRoute::InternalCallTemplate` encodes a dynamic call or a direct internal
 //   scalar call template carrying an `UnresolvedInternalMachineCall` fixup.
@@ -72,7 +72,7 @@ use selected_instructions::{
 use target::{Architecture, NativeTarget};
 
 use encoding_admission::OptimizedSelectedFormEncodingError as Error;
-use encoding_admission::{admits_address_operation, normalized_foreign_call_record, validate_size};
+use encoding_admission::{admit_address, normalized_foreign_call_record, validate_size};
 
 macro_rules! intern_encoded_form {
     ($store:expr, $instruction:expr, $machine:expr, $encoded:expr, $mismatch_err:expr) => {{
@@ -143,13 +143,12 @@ impl EncodedRowOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HostedChannel {
     None,
-    WriteByteI32,
     ExitProcessI32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowRoute {
-    ResolvedAddress { channel: HostedChannel },
+    ResolvedAddress(ResolvedPhysicalAddress),
     InternalCallTemplate,
     NormalizedForeignCallTemplate,
     ByteLiteralAddress,
@@ -157,57 +156,20 @@ enum RowRoute {
     Ordinary { channel: HostedChannel },
 }
 
-fn route_of(kind: SelectedInstructionKind) -> RowRoute {
+fn route_of(
+    kind: SelectedInstructionKind,
+    address: Option<ResolvedPhysicalAddress>,
+) -> Result<RowRoute, Error> {
+    admit_address(kind, address.map(|address| address.symbolic))?;
+    if let Some(address) = address {
+        return Ok(RowRoute::ResolvedAddress(address));
+    }
     use SelectedInstructionKind as Kind;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
     )]
-    match kind {
-        Kind::AccessorScalarAccess { .. }
-        | Kind::Store { .. }
-        | Kind::AddressOffset { .. }
-        | Kind::Load64 { .. }
-        | Kind::LoadPacked { .. }
-        | Kind::StorePacked { .. }
-        | Kind::Load8 { .. }
-        | Kind::Load16 { .. }
-        | Kind::Load32 { .. }
-        | Kind::Load8Indexed
-        | Kind::Load16Indexed
-        | Kind::Load32Indexed
-        | Kind::Load64Indexed
-        | Kind::LoadIndexed { .. }
-        | Kind::StoreIndexed { .. }
-        | Kind::CompareMemI64 { .. }
-        | Kind::CompareMemI64Immediate { .. }
-        | Kind::AddMemI64 { .. }
-        | Kind::SaveFloatingControl { .. }
-        | Kind::RestoreFloatingControl { .. }
-        | Kind::Store64 { .. }
-        | Kind::Load8Frame { .. }
-        | Kind::Load16Frame { .. }
-        | Kind::Load32Frame { .. }
-        | Kind::Load64Frame { .. }
-        | Kind::Store8Frame { .. }
-        | Kind::Store16Frame { .. }
-        | Kind::Store32Frame { .. }
-        | Kind::PackedLoad256Frame { .. }
-        | Kind::PackedLoad512Frame { .. }
-        | Kind::PackedLoad128Frame { .. }
-        | Kind::PackedStore256Frame { .. }
-        | Kind::PackedStore512Frame { .. }
-        | Kind::PackedStore128Frame { .. }
-        | Kind::PackedLoad128FramePair { .. }
-        | Kind::PackedStore128FramePair { .. }
-        | Kind::LoadFloat64Frame { .. }
-        | Kind::StoreFloat64Frame { .. }
-        | Kind::FrameAddress { .. } => RowRoute::ResolvedAddress {
-            channel: HostedChannel::None,
-        },
-        Kind::HostedWriteByteI32 { .. } => RowRoute::ResolvedAddress {
-            channel: HostedChannel::WriteByteI32,
-        },
+    Ok(match kind {
         selected_instructions::selected_call_pattern!(..) => RowRoute::InternalCallTemplate,
         Kind::NormalizedForeignCall { .. } => RowRoute::NormalizedForeignCallTemplate,
         Kind::ImageAddress { .. } => RowRoute::ByteLiteralAddress,
@@ -228,7 +190,7 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         _ => RowRoute::Ordinary {
             channel: HostedChannel::None,
         },
-    }
+    })
 }
 
 pub(super) fn encode_row(
@@ -241,85 +203,62 @@ pub(super) fn encode_row(
     encoded: &mut SelectedFormEncodedRowStore,
 ) -> Result<SelectedFormEncodingRow, Error> {
     let alternative = machine.alternative.key;
-    let route = route_of(selected.kind);
-    let outcome = match route {
-        RowRoute::ResolvedAddress { channel } => {
-            let address = address.ok_or(Error::ArtifactMismatch)?;
-            if !admits_address_operation(selected.kind, address.symbolic) {
-                return Err(Error::ArtifactMismatch);
-            }
-            encode_address_routed(
+    let outcome = match route_of(selected.kind, address)? {
+        RowRoute::ResolvedAddress(address) => encode_address_routed(
+            target,
+            selected.id,
+            selected.kind,
+            alternative,
+            machine,
+            physical,
+            address,
+            encoded,
+        )?,
+        RowRoute::InternalCallTemplate => encode_scalar_call(
+            target,
+            selected.constraint,
+            selected.id,
+            selected.kind,
+            machine,
+            physical,
+            encoded,
+        )?,
+        RowRoute::NormalizedForeignCallTemplate => encode_normalized_foreign_call(
+            target,
+            selected.id,
+            selected.kind,
+            machine,
+            physical,
+            foreign_calls,
+            encoded,
+        )?,
+        RowRoute::ByteLiteralAddress => image_address(
+            target,
+            selected.id,
+            selected.kind,
+            machine,
+            physical,
+            encoded,
+        )?,
+        RowRoute::DeferredControlFlow => EncodedRowOutcome::deferred(
+            DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+            std::sync::Arc::new(super::control_encoding::encode(
                 target,
-                selected.id,
-                selected.kind,
-                channel,
-                alternative,
-                machine,
-                physical,
-                address,
-                encoded,
-            )?
-        }
-        RowRoute::InternalCallTemplate => {
-            reject_unrouted_address(address)?;
-            encode_scalar_call(
-                target,
-                selected.constraint,
-                selected.id,
-                selected.kind,
-                machine,
-                physical,
-                encoded,
-            )?
-        }
-        RowRoute::NormalizedForeignCallTemplate => {
-            reject_unrouted_address(address)?;
-            encode_normalized_foreign_call(
-                target,
-                selected.id,
-                selected.kind,
-                machine,
-                physical,
-                foreign_calls,
-                encoded,
-            )?
-        }
-        RowRoute::ByteLiteralAddress => {
-            reject_unrouted_address(address)?;
-            image_address(
-                target,
-                selected.id,
                 selected.kind,
                 machine,
                 physical,
-                encoded,
-            )?
-        }
-        RowRoute::DeferredControlFlow => {
-            reject_unrouted_address(address)?;
-            EncodedRowOutcome::deferred(
-                DeferredControlEncodingReason::RequiresResolvedBranchLayout,
-                std::sync::Arc::new(super::control_encoding::encode(
-                    target,
-                    selected.kind,
-                    machine,
-                    physical,
-                )?),
-            )
-        }
-        RowRoute::Ordinary { channel } => {
-            reject_unrouted_address(address)?;
-            encode_scalar(
-                target,
-                selected.id,
-                selected.kind,
-                channel,
-                alternative,
-                machine,
-                physical,
-                encoded,
-            )?
-        }
+            )?),
+        ),
+        RowRoute::Ordinary { channel } => encode_scalar(
+            target,
+            selected.id,
+            selected.kind,
+            channel,
+            alternative,
+            machine,
+            physical,
+            encoded,
+        )?,
     };
     Ok(SelectedFormEncodingRow {
         instruction: selected.id,
@@ -377,13 +316,6 @@ fn image_address_fields(architecture: Architecture) -> Result<ImageAddressFields
         | Architecture::Wasm32
         | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
     }
-}
-
-fn reject_unrouted_address(address: Option<ResolvedPhysicalAddress>) -> Result<(), Error> {
-    if address.is_some() {
-        return Err(Error::ArtifactMismatch);
-    }
-    Ok(())
 }
 
 // Almost all instructions have at most 8 operands; storing up to 8 views inline
