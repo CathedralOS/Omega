@@ -541,15 +541,42 @@ fn emit_cold_reload(
     Some(())
 }
 
-/// Count simultaneous values, not definitions. Half-open fragments allow a
-/// dying operand and its replacement to share a home at the same point.
-fn pressured_blocks(
+pub(crate) mod regions;
+
+fn word_capacity(
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<(register_model::RegisterClassId, usize)> {
+    let model = environment.physical().model();
+    let reserved = environment.reservations().reserved_units();
+    let word = environment
+        .constraint(environment.selected_keys().materialize_i64)?
+        .operands
+        .first()?
+        .class;
+    let class = model.classes.iter().find(|class| class.id == word)?;
+    let capacity = class
+        .views
+        .iter()
+        .filter_map(|id| model.views.iter().find(|view| view.id == *id))
+        .filter(|view| {
+            view.allocatable
+                && view
+                    .units
+                    .iter()
+                    .chain(&view.write_units)
+                    .all(|unit| reserved.binary_search(unit).is_err())
+        })
+        .count();
+    Some((word, capacity))
+}
+
+/// Half-open fragments let a dying operand and its replacement share a home.
+fn peak_pressure(
     function: &SelectedFunction,
     ranges: &FunctionLiveRanges,
     cold: &[bool],
     class: register_model::RegisterClassId,
-    capacity: usize,
-) -> Vec<bool> {
+) -> Vec<usize> {
     let mut changes = vec![Vec::<isize>::new(); cold.len()];
     for range in ranges
         .virtual_registers
@@ -576,10 +603,14 @@ fn pressured_blocks(
         .into_iter()
         .map(|counts| {
             let mut live = 0;
-            counts.into_iter().any(|delta| {
-                live += delta;
-                live > capacity as isize
-            })
+            counts
+                .into_iter()
+                .map(|delta| {
+                    live += delta;
+                    live as usize
+                })
+                .max()
+                .unwrap_or(0)
         })
         .collect()
 }
@@ -644,12 +675,7 @@ pub(crate) fn try_split_cold_call_register(
         .map(|c| usize::from(c.id.0))
         .max()
         .unwrap_or(0);
-    let word_class = environment
-        .constraint(environment.selected_keys().materialize_i64)?
-        .operands
-        .first()?
-        .class;
-    let mut capacity = 0;
+    let (word_class, capacity) = word_capacity(environment)?;
     let mut class_units: Vec<Option<UnitBitSet>> = vec![None; max_class_id + 1];
     for class in &model.classes {
         let mut units = UnitBitSet::default();
@@ -666,9 +692,6 @@ pub(crate) fn try_split_cold_call_register(
                     .chain(&view.write_units)
                     .all(|u| reserved.binary_search(u).is_err())
             {
-                if class.id == word_class {
-                    capacity += 1;
-                }
                 units.extend_slice(&view.units);
                 units.extend_slice(&view.write_units);
             }
@@ -676,7 +699,10 @@ pub(crate) fn try_split_cold_call_register(
         class_units[usize::from(class.id.0)] = Some(units);
     }
 
-    let pressure = pressured_blocks(func, ranges, &cold_blocks, word_class, capacity);
+    let pressure = peak_pressure(func, ranges, &cold_blocks, word_class)
+        .into_iter()
+        .map(|peak| peak > capacity)
+        .collect::<Vec<_>>();
     if !pressure.iter().any(|&over| over) && !call_sites.iter().any(|site| site.is_cold) {
         return None;
     }
@@ -1109,6 +1135,8 @@ mod tests {
             }
         }
     }
+
+    mod phases;
 
     fn unsigned64() -> ScalarType {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())
@@ -1863,6 +1891,14 @@ mod tests {
         let target = NativeTarget::macos_arm64();
         let env = baseline_target_register_environment(target).unwrap();
         let program = build_loop(target, &env, 30, LoopPath::Rejoin);
+        recover_and_verify(program, env);
+    }
+
+    fn recover_and_verify(
+        program: SelectedProgram,
+        env: ValidatedTargetRegisterEnvironment,
+    ) -> Arc<SelectedFunction> {
+        let target = program.plan.target;
         let liveness = analyze_liveness(&program).unwrap();
         let ranges = analyze_live_ranges(&program, &liveness).unwrap();
         let availability = materialize_allocator_availability(
@@ -1895,7 +1931,7 @@ mod tests {
             env.physical(),
             Some(&mut pressure),
         )
-        .expect_err("30 live GPRs across cold call must exceed AArch64 register file");
+        .expect_err("fixture must exceed register capacity");
         pressure.reverse();
         pressure.pop();
 
@@ -1913,7 +1949,7 @@ mod tests {
                     .unwrap(),
             },
         )
-        .expect("saturated cold-call loop must recover via PerUse fallback");
+        .expect("pressure must recover");
 
         let mut final_plan = (*program.plan).clone();
         final_plan.functions = selected_instructions::SelectedFunctions::from_single_shared(
@@ -1933,7 +1969,8 @@ mod tests {
             functions: vec![recovered.homes],
         };
         verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, &env)
-            .expect("PerUse fallback recovery must preserve all post-allocation invariants");
+            .expect("recovery must preserve all post-allocation invariants");
+        recovered.function
     }
 
     #[test]

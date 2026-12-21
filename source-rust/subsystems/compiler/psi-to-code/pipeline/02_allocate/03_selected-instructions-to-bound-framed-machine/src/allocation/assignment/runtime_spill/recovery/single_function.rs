@@ -634,7 +634,25 @@ fn recover_single_function_pass(
             pending_spills.len(),
             domain.as_ref().map(|domain| &domain.members)
         ));
-        let batch = if recorded.is_empty()
+        let regional = if allow_shared
+            && recorded.is_empty()
+            && pending_spills.is_empty()
+            && let Some(ranges) = current_facts.range_functions().get(pressured)
+        {
+            let tree = step_dominance(&mut dominance, &selected, pressured)?;
+            crate::allocation::runtime_spill_and_split::cold_call_split::regions::split(
+                &selected,
+                pressured,
+                ranges,
+                roster.active_registers(),
+                environment,
+                tree,
+            )
+        } else {
+            None
+        };
+        let batch = if regional.is_none()
+            && recorded.is_empty()
             && pending_pressure.len() >= 8
             && matches!(scope, RewriteScope::FailedDomain)
         {
@@ -680,7 +698,7 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let split = if batch.is_none() {
+        let split = if regional.is_none() && batch.is_none() {
             admissible_split_indexed(
                 domain.as_ref(),
                 scope,
@@ -693,7 +711,7 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let before_use = if batch.is_none() && split.is_none() {
+        let before_use = if regional.is_none() && batch.is_none() && split.is_none() {
             if let crate::allocation::RegisterHomeError::NoCommonCandidate { function, register } =
                 &failure
             {
@@ -714,20 +732,23 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let remat = if batch.is_none() && split.is_none() && before_use.is_none() {
-            admissible_rematerialization_indexed(
-                domain.as_ref(),
-                scope,
-                roster,
-                &selected,
-                environment,
-                budget,
-                &mut dominance,
-            )?
-        } else {
-            None
-        };
-        let cold_split = if search.cold_call_split
+        let remat =
+            if regional.is_none() && batch.is_none() && split.is_none() && before_use.is_none() {
+                admissible_rematerialization_indexed(
+                    domain.as_ref(),
+                    scope,
+                    roster,
+                    &selected,
+                    environment,
+                    budget,
+                    &mut dominance,
+                )?
+            } else {
+                None
+            };
+        let cold_split = if regional.is_some() {
+            regional
+        } else if search.cold_call_split
             && allow_shared
             && batch.is_none()
             && split.is_none()

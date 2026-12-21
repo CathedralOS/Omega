@@ -958,6 +958,13 @@ impl FunctionRoster {
         self
     }
 
+    pub(super) fn active_registers(&self) -> impl Iterator<Item = VirtualRegisterId> + '_ {
+        self.entries
+            .iter()
+            .map(|&(_, register)| register)
+            .filter(|&register| self.active_position(register).is_some())
+    }
+
     #[inline]
     fn active_position(&self, register: VirtualRegisterId) -> Option<u32> {
         self.pos_by_reg
