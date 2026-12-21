@@ -1,0 +1,18 @@
+// Keep the declaration, operation and exit independent until the binding audit.
+// Unsupported forms never agree, even when all three are unsupported.
+public const UNSUPPORTED: u8 = 0u8;
+public const UNIT: u8 = 1u8;
+public const SCALAR: u8 = 2u8;
+
+public data ForeignReturnContract [copy] {
+    operation_id: u64;
+    declaration_kind: u8;
+    declared_scalar_type: u32;
+    operation_kind: u8;
+    scalar_value_id: u64;
+    scalar_type: u8;
+    return_kind: u8;
+    cleanup_count: u64;
+    successor_count: u64;
+    returned_value: u64;
+}
