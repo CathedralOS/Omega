@@ -13,6 +13,8 @@ machine collect_published_native_bindings(
     bytes: @mutable [u8],
     used: @mutable u64
 ) -> bool {
+    $output_count = 0;
+    $used = 0;
     let length: u64 = program.native_binding_bytes_used;
     mutable count: u64 = 0;
     transition {
@@ -147,10 +149,12 @@ machine parameter_kinds(
     let start: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
     let count: u64 = |typed_table|::type_data_b(@typed.pool, signature) as u64;
     let available: u64 = typed.pool.args_count as u64;
+    let end: u64 = start +| count;
     transition {
         |typed_table|::type_kind(@typed.pool, signature) != |typed_table|::TY_KIND_MACHINE -> 9u64,
-        count > kinds.length || available > typed.pool.args.length || start > available || count > available - start -> 9u64,
-        _ -> fill(@typed.pool, @typed.pool.args[start..start + count], kinds, 0)
+        end < start || end > typed.pool.args.length || end > available || available > typed.pool.args.length || end - start != count || end - start > kinds.length ->
+            9u64,
+        _ -> fill(@typed.pool, @typed.pool.args[start..end], kinds, 0)
     }
 
     machine fill(

@@ -50,3 +50,30 @@ public machine free_machines(
         }
     }
 }
+
+public data Import [copy] {
+    case End;
+    case Invalid;
+    case Skip;
+    case Request(begin: u64, end: u64);
+}
+
+public machine page_import(
+    page: @Page,
+    source_id: u64,
+    generation: u32,
+    index: u64,
+    product: bool,
+    capture_only: bool
+) -> Import {
+    transition |driver|::page_import(page, source_id, generation, index) {
+        |driver|::Import::Invalid -> Import::Invalid,
+        |driver|::Import::End -> Import::End,
+        |driver|::Import::Components { begin, end, qualified, product_only } -> {
+            transition (product && !qualified) || (!product && !capture_only && product_only) {
+                true -> Import::Skip,
+                false -> Import::Request { begin: begin, end: end }
+            }
+        }
+    }
+}

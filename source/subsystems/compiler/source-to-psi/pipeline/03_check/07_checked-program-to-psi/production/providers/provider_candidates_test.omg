@@ -1,3 +1,4 @@
+use production/publication/native_bindings.omg as native_imports;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
@@ -378,4 +379,46 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     |fixtures|::require_ok(!|stage|::all_boundaries_discharged(@bufs.workspace));
     bufs.workspace.published_native_bindings[0].boundary_id = 1;
     |fixtures|::require_ok(bufs.workspace.published_native_bindings[0].boundary_id == 1u64 && bufs.workspace.published_native_bindings[0].binding_kind == |ir|::NATIVE_BINDING_DLL_IMPORT);
+
+    // Two instantiations can share a member. The concrete application, not
+    // the member's nullary declaration, determines the native carriers.
+    let reference: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, |types|::TYPE_U64, |types|::REF_ACCESS_SHARED, 0);
+    let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0, 0);
+    let view: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, slice, |types|::REF_ACCESS_SHARED, 0);
+    let start: u32 = typed.pool.args_count;
+    |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+    |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, reference));
+    |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, slice));
+    |fixtures|::require_ok(|types|::append_type_arg(@mutable typed.pool, view));
+    let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, start, 4, |types|::TYPE_U64);
+    typed.boundary_applications[0].signature = signature;
+    let applications: [u32; 1] = [app];
+    mutable imports: [|stage|::PublishedNativeBinding; 1];
+    mutable bytes: [u8; 21];
+    mutable count: u64 = 0;
+    mutable used: u64 = 0;
+    |fixtures|::require_ok(|native_imports|::collect_published_native_bindings(
+        @program,
+        @typed,
+        @applications[..],
+        @mutable imports[..],
+        @mutable count,
+        @mutable bytes[..],
+        @mutable used
+    ));
+    |fixtures|::require_ok(count == 1 && used == 21 && imports[0].parameter_count == 4);
+    |fixtures|::require_ok(imports[0].parameter_kinds[0] == 1 && imports[0].parameter_kinds[1] == 2 && imports[0].parameter_kinds[2] == 3 && imports[0].parameter_kinds[3] == 3);
+
+    // Spare allocation cannot make an out-of-range symbol available.
+    program.native_binding_bytes_used = 20;
+    |fixtures|::require_ok(!|native_imports|::collect_published_native_bindings(
+        @program,
+        @typed,
+        @applications[..],
+        @mutable imports[..],
+        @mutable count,
+        @mutable bytes[..],
+        @mutable used
+    ));
+    |fixtures|::require_ok(count == 0 && used == 0);
 }

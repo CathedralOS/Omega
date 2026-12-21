@@ -371,7 +371,7 @@ public machine check_entry(
                 first > library.batch.members.length || row.count > library.batch.members.length - first -> false,
                 !|local_sources|::begin(@work.inputs.pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> false,
                 !(|syntax|::parse_page(@work.inputs.pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
-                !|sources|::page_imports(@work.inputs.pool[start..start + size], @product.parsed.roots, 0, 1, |sources|::Origin::Product, @work.inputs.packages, @mutable work.inputs.requests, 0) ->
+                !|sources|::page_imports(@work.inputs.pool[start..start + size], @product.parsed, 0, 1, |sources|::Origin::Product, @work.inputs.packages, @mutable work.inputs.requests, 0) ->
                     false,
                 !discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, work_slabs, 0) -> false,
                 _ -> {
