@@ -27,6 +27,8 @@ machine assert_true(
 public machine test_borrowed_window_root_and_store_loan()
     satisfies AdmitStorageLoweringTests::run
     crashes? Trap {
+    assert_true(|storage_lowering|::access_admits_referent(|storage_lowering|::ACCESS_SHARED_BORROW, |storage_lowering|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|storage_lowering|::access_admits_referent(|storage_lowering|::ACCESS_MUTABLE_BORROW, |storage_lowering|::ACCESS_SHARED_BORROW));
     let owned_entry_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
         place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
         access: |storage_lowering|::ACCESS_OWNED,

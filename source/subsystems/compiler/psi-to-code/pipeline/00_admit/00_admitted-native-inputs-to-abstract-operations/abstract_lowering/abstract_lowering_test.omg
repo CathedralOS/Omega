@@ -1,7 +1,6 @@
 use establishment_and_atomics.omg as ea;
 use loop_fusion.omg as lf;
 use loop_fusion_tail_chain.omg as lftc;
-use abstract_lowering.omg as le;
 
 public trait AdmitAbstractLoweringTests {
     machine run()
@@ -30,6 +29,7 @@ machine require_ok(
 public machine test_access_view_establishment_matching_duplicates_and_missing()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
+    mutable matched: [u64; 2];
     let rows: [|ea|::AccessViewInputRow; 2] = [
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 1u32, is_exclusive: true }
@@ -55,18 +55,18 @@ public machine test_access_view_establishment_matching_duplicates_and_missing()
     let dup_ests: [|ea|::AccessViewEstRow; 2] = [ok_ests[0u64], ok_ests[0u64]];
     let missing_ests: [|ea|::AccessViewEstRow; 1] = [ok_ests[0u64]];
     let unexpected_ests: [|ea|::AccessViewEstRow; 1] = [|ea|::AccessViewEstRow { machine_id: 1u32, position: 9u32, opaque_identity: 10u64, path_len: 0u8, path0: 0u32, path1: 0u32 }];
-    require_ok(|ea|::validate_access_view_establishments(@rows[..], @ok_ests[..]) == |ea|::EST_OK && |ea|::validate_access_view_establishments(
+    require_ok(|ea|::validate_access_view_establishments(@rows[..], @ok_ests[..], @mutable matched[..]) == |ea|::EST_OK && |ea|::validate_access_view_establishments(
         @rows[..],
-        @dup_ests[..]
-    ) == |ea|::EST_DUPLICATE && |ea|::validate_access_view_establishments(@rows[..], @missing_ests[..]) == |ea|::EST_MISSING && |ea|::validate_access_view_establishments(
-        @rows[..],
-        @unexpected_ests[..]
-    ) == |ea|::EST_UNEXPECTED);
+        @dup_ests[..],
+        @mutable matched[..]
+    ) == |ea|::EST_DUPLICATE && |ea|::validate_access_view_establishments(@rows[..], @missing_ests[..], @mutable matched[..]) == |ea|::EST_MISSING
+        && |ea|::validate_access_view_establishments(@rows[..], @unexpected_ests[..], @mutable matched[..]) == |ea|::EST_UNEXPECTED);
 }
 
 public machine test_access_view_establishment_prefix_overlap_aliasing_rules()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
+    mutable matched: [u64; 2];
     let both_shared: [|ea|::AccessViewInputRow; 2] = [
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 1u32, is_exclusive: false }
@@ -113,10 +113,11 @@ public machine test_access_view_establishment_prefix_overlap_aliasing_rules()
             path1: 2u32
         }
     ];
-    require_ok(|ea|::validate_access_view_establishments(@both_shared[..], @overlapping[..]) == |ea|::EST_OK && |ea|::validate_access_view_establishments(
+    require_ok(|ea|::validate_access_view_establishments(@both_shared[..], @overlapping[..], @mutable matched[..]) == |ea|::EST_OK && |ea|::validate_access_view_establishments(
         @one_excl[..],
-        @overlapping[..]
-    ) == |ea|::EST_ALIASING && |ea|::validate_access_view_establishments(@one_excl[..], @disjoint_siblings[..]) == |ea|::EST_OK);
+        @overlapping[..],
+        @mutable matched[..]
+    ) == |ea|::EST_ALIASING && |ea|::validate_access_view_establishments(@one_excl[..], @disjoint_siblings[..], @mutable matched[..]) == |ea|::EST_OK);
 }
 
 public machine test_atomic_reaching_writes_and_residency_edge_collapse()
@@ -163,33 +164,14 @@ public machine test_atomic_reaching_writes_and_residency_edge_collapse()
 public machine test_access_view_establishment_empty_and_capacity()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
+    mutable matched: [u64; 0] = [];
     let empty_rows: [|ea|::AccessViewInputRow; 0] = [];
     let empty_ests: [|ea|::AccessViewEstRow; 0] = [];
-    require_ok(|ea|::validate_access_view_establishments(@empty_rows[..], @empty_ests[..]) == |ea|::EST_OK);
+    require_ok(|ea|::validate_access_view_establishments(@empty_rows[..], @empty_ests[..], @mutable matched[..]) == |ea|::EST_OK);
 
     let r: |ea|::AccessViewInputRow = |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false };
-    let over_cap: [|ea|::AccessViewInputRow; 17] = [r, r, r, r, r, r, r, r, r, r, r, r, r, r, r, r, r];
-    require_ok(|ea|::validate_access_view_establishments(@over_cap[..], @empty_ests[..]) == |ea|::EST_CAPACITY);
-}
-
-public machine test_wired_abstract_lowering_subpackages()
-    satisfies AdmitAbstractLoweringTests::run
-    crashes? Trap {
-    // 1. folded-entry-and-settlements
-    require_ok(|le|::al_body_binding_lt(1u64, 2u64, 1u64, 5u64));
-    require_ok(!|le|::al_body_binding_lt(2u64, 1u64, 1u64, 9u64));
-
-    // 2. machine-and-scalar-lowering
-    require_ok(|le|::al_check_return_terminator_kind(1u8, 1u8) == 0u8);
-    require_ok(|le|::al_check_return_terminator_kind(1u8, 0u8) != 0u8);
-
-    // 3. selected-input-and-loop-lengths
-    require_ok(|le|::al_is_hoistable_loop_length_read(true, true, true));
-    require_ok(!|le|::al_is_hoistable_loop_length_read(true, false, true));
-
-    // 4. storage-lowering
-    require_ok(|le|::al_access_admits_referent(1u8, 2u8));
-    require_ok(!|le|::al_access_admits_referent(2u8, 1u8));
+    let one: [|ea|::AccessViewInputRow; 1] = [r];
+    require_ok(|ea|::validate_access_view_establishments(@one[..], @empty_ests[..], @mutable matched[..]) == |ea|::EST_CAPACITY);
 }
 
 public machine test_atomic_access_event_admission_and_residency_edge_split()
@@ -471,6 +453,8 @@ public machine test_loop_fusion_recognition_and_dependence_flags()
 public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
+    mutable deps: [u64; 2];
+    mutable home_table: [|lf|::HomeFlagRow; 2];
     let l1: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
         recognized: true,
         preheader: 0u64,
@@ -576,7 +560,9 @@ public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
         @no_pairs[..],
         @no_consts[..],
         @no_lens[..],
-        @no_defs[..]
+        @no_defs[..],
+        @mutable deps[..],
+        @mutable home_table[..]
     );
     require_ok(ok_res.status == |lf|::FUSION_OK && ok_res.forwarded_read_count == 1u64 && ok_res.skipped_b2_count == 2u64 && ok_res.hoisted_bridge_count == 1u64);
 
@@ -609,7 +595,9 @@ public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
         @no_pairs[..],
         @no_consts[..],
         @no_lens[..],
-        @no_defs[..]
+        @no_defs[..],
+        @mutable deps[..],
+        @mutable home_table[..]
     ).status == |lf|::FUSION_ERR_ENTRY_CLAIM);
 
     // Negative twin 2: bridge carrying producer condition (depends on iv1_header) fails closed.
@@ -641,7 +629,9 @@ public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
         @no_pairs[..],
         @no_consts[..],
         @no_lens[..],
-        @no_defs[..]
+        @no_defs[..],
+        @mutable deps[..],
+        @mutable home_table[..]
     ).status == |lf|::FUSION_ERR_PRODUCER_DEP);
 
     // Negative twin 3: non-IV read in B2 of a home written in B1 triggers RAW dependence conflict.
@@ -675,13 +665,16 @@ public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
         @no_pairs[..],
         @no_consts[..],
         @no_lens[..],
-        @no_defs[..]
+        @no_defs[..],
+        @mutable deps[..],
+        @mutable home_table[..]
     ).status == |lf|::FUSION_ERR_BODY_OP_OR_DEP);
 }
 
 public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
+    mutable queue: [u64; 3];
     // 1. Reachability BFS + address-taken (direct + conservative SelectMachine).
     let nodes: [|lftc|::MachineGraphNode; 3] = [
         |lftc|::MachineGraphNode {
@@ -713,7 +706,15 @@ public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
     let callees: [u64; 1] = [20u64];
     mutable reach: [bool; 3] = [false, false, false];
     mutable addr_t: [bool; 3] = [false, false, false];
-    require_ok(|lftc|::collect_reachable_and_address_taken(@nodes[..], @addr_targets[..], @callees[..], 10u64, @mutable reach[..], @mutable addr_t[..]));
+    require_ok(|lftc|::collect_reachable_and_address_taken(
+        @nodes[..],
+        @addr_targets[..],
+        @callees[..],
+        10u64,
+        @mutable reach[..],
+        @mutable addr_t[..],
+        @mutable queue[..]
+    ));
     require_ok(reach[0u64] && reach[1u64] && !reach[2u64]);
     require_ok(!addr_t[0u64] && !addr_t[1u64] && addr_t[2u64]);
 
@@ -737,7 +738,15 @@ public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
     ];
     mutable reach2: [bool; 2] = [false, false];
     mutable addr2: [bool; 2] = [false, false];
-    require_ok(|lftc|::collect_reachable_and_address_taken(@select_nodes[..], @addr_targets[..], @callees[..], 10u64, @mutable reach2[..], @mutable addr2[..]));
+    require_ok(|lftc|::collect_reachable_and_address_taken(
+        @select_nodes[..],
+        @addr_targets[..],
+        @callees[..],
+        10u64,
+        @mutable reach2[..],
+        @mutable addr2[..],
+        @mutable queue[..]
+    ));
     require_ok(addr2[0u64] && addr2[1u64]);
 
     // 2. is_noop_return_unit_machine.
@@ -875,6 +884,11 @@ public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
 public machine test_tail_chain_fusion_legality_dce_and_forwarding()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
+    mutable indices: [u64; 2];
+    mutable used: [bool; 2];
+    mutable homes: [|lftc|::TcHomeRow; 2];
+    mutable skipped: [bool; 4];
+    mutable live: [u64; 4];
     let l1: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
         recognized: true,
         body_block: 3u64,
@@ -997,7 +1011,12 @@ public machine test_tail_chain_fusion_legality_dce_and_forwarding()
         @f1_ops[..],
         @f2_ops[..],
         50u64,
-        80u64
+        80u64,
+        @mutable indices[..],
+        @mutable used[..],
+        @mutable homes[..],
+        @mutable skipped[..],
+        @mutable live[..]
     );
     require_ok(ok_res.status == |lftc|::TC_OK && ok_res.forwarded_read_count == 1u64 && ok_res.dead_pure_eliminated_count == 1u64 && ok_res.skipped_b2_count == 3u64
         && ok_res.cloned_b2_count == 1u64 && ok_res.next_op_id == 82u64);
@@ -1029,7 +1048,12 @@ public machine test_tail_chain_fusion_legality_dce_and_forwarding()
         @f1_ops[..],
         @f2_ops[..],
         50u64,
-        80u64
+        80u64,
+        @mutable indices[..],
+        @mutable used[..],
+        @mutable homes[..],
+        @mutable skipped[..],
+        @mutable live[..]
     ).status == |lftc|::TC_ERR_ENTRY_OR_ADDR_TAKEN);
 
     // Negative twin 2: aliased structural args (both pointing to home 500) rejected.
@@ -1063,7 +1087,12 @@ public machine test_tail_chain_fusion_legality_dce_and_forwarding()
         @f1_ops[..],
         @f2_ops[..],
         50u64,
-        80u64
+        80u64,
+        @mutable indices[..],
+        @mutable used[..],
+        @mutable homes[..],
+        @mutable skipped[..],
+        @mutable live[..]
     ).status == |lftc|::TC_ERR_STRUCT_ALIASING);
 
     // Negative twin 3: caller not starting iv1 at zero rejected.
@@ -1094,23 +1123,25 @@ public machine test_tail_chain_fusion_legality_dce_and_forwarding()
         @f1_ops[..],
         @f2_ops[..],
         50u64,
-        80u64
+        80u64,
+        @mutable indices[..],
+        @mutable used[..],
+        @mutable homes[..],
+        @mutable skipped[..],
+        @mutable live[..]
     ).status == |lftc|::TC_ERR_CALLER_IV_NOT_ZERO);
 }
 
-public machine test_wired_abstract_lowering_direct_modules_entrypoints()
+public machine test_header_dependencies_path_aliases_and_noop_shapes()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
-    // 1. establishment_and_atomics via facade: prefix overlap positive + disjoint negative.
-    require_ok(|le|::al_paths_prefix_overlap(1u8, 3u32, 0u32, 2u8, 3u32, 7u32));
-    require_ok(!|le|::al_paths_prefix_overlap(2u8, 3u32, 5u32, 2u8, 3u32, 7u32));
+    require_ok(|ea|::paths_prefix_overlap(1u8, 3u32, 0u32, 2u8, 3u32, 7u32));
+    require_ok(!|ea|::paths_prefix_overlap(2u8, 3u32, 5u32, 2u8, 3u32, 7u32));
 
-    // 2. loop_fusion via facade: pure header op + dependence conflict detection.
-    require_ok(|le|::al_is_pure_header_op_kind(|lf|::OP_INTEGER_ARITHMETIC));
-    require_ok(!|le|::al_is_pure_header_op_kind(|lf|::OP_INTEGER_ARITHMETIC + 1u8));
-    require_ok(!|le|::al_loop2_flags_have_dependence_conflict(0u8, false, 0u8, 0u8));
+    require_ok(|lf|::is_pure_header_op_kind(|lf|::OP_INTEGER_ARITHMETIC));
+    require_ok(!|lf|::is_pure_header_op_kind(|lf|::OP_INTEGER_ARITHMETIC + 1u8));
+    require_ok(!|lf|::loop2_flags_have_dependence_conflict(0u8, false, 0u8, 0u8));
 
-    // 3. loop_fusion_tail_chain via facade: noop return-unit machine recognition positive + negative.
     let noop_ok: |lftc|::NoopMachineShape = |lftc|::NoopMachineShape {
         result_is_unit: true,
         scalar_param_count: 0u64,
@@ -1129,8 +1160,8 @@ public machine test_wired_abstract_lowering_direct_modules_entrypoints()
         block0_op_count: 1u64,
         block0_op0_is_clean_return_unit: true
     };
-    require_ok(|le|::al_is_noop_return_unit_machine(noop_ok));
-    require_ok(!|le|::al_is_noop_return_unit_machine(noop_bad));
+    require_ok(|lftc|::is_noop_return_unit_machine(noop_ok));
+    require_ok(!|lftc|::is_noop_return_unit_machine(noop_bad));
 }
 
 machine init_24_establishments_loop(
@@ -1240,17 +1271,16 @@ machine init_140_dead_pure_ops_loop(
 public machine test_unbounded_abstract_lowering_slices()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
-    // 1. establishment_and_atomics: 24 (> legacy 16) access-view establishments.
+    // 1. establishment_and_atomics: 24 access-view establishments.
     mutable est_entries: [|ea|::AccessViewInputRow; 24];
     mutable est_rows: [|ea|::AccessViewEstRow; 24];
     init_24_establishments_loop(@mutable est_entries[..], @mutable est_rows[..], 0u64);
     mutable matched24: [u64; 24];
-    require_ok(|le|::al_validate_access_view_establishments_into(@est_entries[..], @est_rows[..], @mutable matched24[..]) == |ea|::EST_OK);
-    // Negative twins: undersized 16-entry scratch and legacy 16-entry facade fail closed.
-    require_ok(|le|::al_validate_access_view_establishments_into(@est_entries[..], @est_rows[..], @mutable matched24[0u64..16u64]) == |ea|::EST_CAPACITY);
-    require_ok(|ea|::validate_access_view_establishments(@est_entries[..], @est_rows[..]) == |ea|::EST_CAPACITY);
+    require_ok(|ea|::validate_access_view_establishments(@est_entries[..], @est_rows[..], @mutable matched24[..]) == |ea|::EST_OK);
+    // A short match table must refuse before scanning rows.
+    require_ok(|ea|::validate_access_view_establishments(@est_entries[..], @est_rows[..], @mutable matched24[0u64..16u64]) == |ea|::EST_CAPACITY);
 
-    // 2. loop_fusion_tail_chain BFS: 280 (> legacy 256) machine nodes.
+    // 2. loop_fusion_tail_chain BFS: 280 machine nodes.
     mutable nodes280: [|lftc|::MachineGraphNode; 280];
     mutable callees279: [u64; 279];
     init_280_machine_chain_loop(@mutable nodes280[..], @mutable callees279[..], 0u64);
@@ -1258,7 +1288,7 @@ public machine test_unbounded_abstract_lowering_slices()
     mutable reach280: [bool; 280];
     mutable addr280: [bool; 280];
     mutable queue280: [u64; 280];
-    require_ok(|le|::al_collect_reachable_and_address_taken_into(
+    require_ok(|lftc|::collect_reachable_and_address_taken(
         @nodes280[..],
         @empty_u64[..],
         @callees279[..],
@@ -1268,8 +1298,8 @@ public machine test_unbounded_abstract_lowering_slices()
         @mutable queue280[..]
     ));
     require_ok(reach280[0u64] && reach280[279u64] && !addr280[279u64]);
-    // Negative twins: undersized queue and legacy 256-node facade fail closed.
-    require_ok(!|le|::al_collect_reachable_and_address_taken_into(
+    // A short queue must refuse before scanning nodes.
+    require_ok(!|lftc|::collect_reachable_and_address_taken(
         @nodes280[..],
         @empty_u64[..],
         @callees279[..],
@@ -1278,16 +1308,8 @@ public machine test_unbounded_abstract_lowering_slices()
         @mutable addr280[..],
         @mutable queue280[0u64..256u64]
     ));
-    require_ok(!|lftc|::collect_reachable_and_address_taken(
-        @nodes280[..],
-        @empty_u64[..],
-        @callees279[..],
-        1000u64,
-        @mutable reach280[..],
-        @mutable addr280[..]
-    ));
 
-    // 3. loop_fusion: 70 (> legacy 64) h1 producer dependency ops.
+    // 3. loop_fusion: 70 h1 producer dependency ops.
     mutable h1_ops70: [|lf|::LoopOpRow; 70];
     init_70_h1_dep_ops_loop(@mutable h1_ops70[..], 0u64);
     let empty_ops: [|lf|::LoopOpRow; 0] = [];
@@ -1325,7 +1347,7 @@ public machine test_unbounded_abstract_lowering_slices()
     };
     mutable prod_deps71: [u64; 71];
     mutable home_table8: [|lf|::HomeFlagRow; 8];
-    let lf_ok: |lf|::FusionLegalityOutcome = |le|::al_check_adjacent_loop_fusion_legality_into(
+    let lf_ok: |lf|::FusionLegalityOutcome = |lf|::check_adjacent_loop_fusion_legality(
         cl1,
         cl2,
         false,
@@ -1358,7 +1380,7 @@ public machine test_unbounded_abstract_lowering_slices()
     );
     require_ok(lf_ok.status == |lf|::FUSION_OK);
     // Negative twin: undersized 64-entry prod_deps_scratch fails closed with FUSION_ERR_PRODUCER_DEP.
-    let lf_short: |lf|::FusionLegalityOutcome = |le|::al_check_adjacent_loop_fusion_legality_into(
+    let lf_short: |lf|::FusionLegalityOutcome = |lf|::check_adjacent_loop_fusion_legality(
         cl1,
         cl2,
         false,
@@ -1391,7 +1413,7 @@ public machine test_unbounded_abstract_lowering_slices()
     );
     require_ok(lf_short.status == |lf|::FUSION_ERR_PRODUCER_DEP);
 
-    // 4. loop_fusion_tail_chain legality: 140 (> legacy 128) f2 body ops.
+    // 4. loop_fusion_tail_chain legality: 140 f2 body ops.
     mutable f2_ops140: [|lf|::LoopOpRow; 140];
     init_140_dead_pure_ops_loop(@mutable f2_ops140[..], 0u64);
     let tc_l1: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
@@ -1446,7 +1468,7 @@ public machine test_unbounded_abstract_lowering_slices()
     mutable skip_flags140: [bool; 140];
     mutable live_vals140: [u64; 140];
 
-    let tc_ok: |lftc|::TailChainFusionOutcome = |le|::al_check_tail_chain_fusion_legality_into(
+    let tc_ok: |lftc|::TailChainFusionOutcome = |lftc|::check_tail_chain_fusion_legality(
         1u64,
         10u64,
         20u64,
@@ -1482,7 +1504,7 @@ public machine test_unbounded_abstract_lowering_slices()
     require_ok(tc_ok.status == |lftc|::TC_OK && tc_ok.dead_pure_eliminated_count == 140u64 && tc_ok.cloned_b2_count == 0u64);
 
     // Negative twin: undersized 128-entry skip_flags_scratch fails closed.
-    let tc_short: |lftc|::TailChainFusionOutcome = |le|::al_check_tail_chain_fusion_legality_into(
+    let tc_short: |lftc|::TailChainFusionOutcome = |lftc|::check_tail_chain_fusion_legality(
         1u64,
         10u64,
         20u64,

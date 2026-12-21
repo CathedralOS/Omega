@@ -288,7 +288,7 @@ machine bfs_reachable(
     }
 }
 
-public machine collect_reachable_and_address_taken_into(
+public machine collect_reachable_and_address_taken(
     nodes: @[MachineGraphNode],
     addr_targets: @[u64],
     callees: @[u64],
@@ -315,19 +315,6 @@ public machine collect_reachable_and_address_taken_into(
             }
         }
     }
-}
-
-// Legacy fixed-256 facade delegating to `collect_reachable_and_address_taken_into`.
-public machine collect_reachable_and_address_taken(
-    nodes: @[MachineGraphNode],
-    addr_targets: @[u64],
-    callees: @[u64],
-    entry_machine_id: u64,
-    reachable_out: @mutable [bool],
-    address_taken_out: @mutable [bool]
-) -> bool {
-    mutable queue: [u64; 256];
-    collect_reachable_and_address_taken_into(nodes, addr_targets, callees, entry_machine_id, reachable_out, address_taken_out, @mutable queue[..])
 }
 
 // ---------------------------------------------------------------------------
@@ -1345,7 +1332,7 @@ machine tc_err(
     }
 }
 
-public machine check_tail_chain_fusion_legality_into(
+public machine check_tail_chain_fusion_legality(
     entry_machine_id: u64,
     m1_id: u64,
     m2_id: u64,
@@ -1495,73 +1482,4 @@ public machine check_tail_chain_fusion_legality_into(
                 }
             }
     }
-}
-
-// Legacy fixed-64/128 facade delegating to `check_tail_chain_fusion_legality_into`.
-public machine check_tail_chain_fusion_legality(
-    entry_machine_id: u64,
-    m1_id: u64,
-    m2_id: u64,
-    m1_reachable: bool,
-    m2_reachable: bool,
-    m1_address_taken: bool,
-    l1: SingleLoopMachineSummary,
-    l2: SingleLoopMachineSummary,
-    l2_tail_arg_count: u64,
-    l2_tail_struct_arg_count: u64,
-    l2_tail_callee_is_noop: bool,
-    call_sites_to_m1: @[CallSiteArgRow],
-    tail_call_scalar_args: @[u64],
-    tail_call_struct_args: @[TailStructArgRow],
-    f2_struct_param_count: u64,
-    f1_struct_params: @[u64],
-    l1_consts: @[|lf|::IntConstRow],
-    l1_header_val_to_pidx: @[|lf|::BindingPair],
-    l1_param_idx_to_bval: @[|lf|::BindingPair],
-    l2_param_idx_to_bval: @[|lf|::BindingPair],
-    l1_home_to_sidx: @[|lf|::BindingPair],
-    l2_home_to_sidx: @[|lf|::BindingPair],
-    f1_body_ops: @[|lf|::LoopOpRow],
-    f2_body_ops: @[|lf|::LoopOpRow],
-    f1_max_val_id: u64,
-    f1_max_op_id: u64
-) -> TailChainFusionOutcome {
-    mutable f2_to_f1_sidx: [u64; 64];
-    mutable used_f1: [bool; 64];
-    mutable home_table: [TcHomeRow; 64];
-    mutable skip_flags: [bool; 128];
-    mutable live_vals: [u64; 128];
-    check_tail_chain_fusion_legality_into(
-        entry_machine_id,
-        m1_id,
-        m2_id,
-        m1_reachable,
-        m2_reachable,
-        m1_address_taken,
-        l1,
-        l2,
-        l2_tail_arg_count,
-        l2_tail_struct_arg_count,
-        l2_tail_callee_is_noop,
-        call_sites_to_m1,
-        tail_call_scalar_args,
-        tail_call_struct_args,
-        f2_struct_param_count,
-        f1_struct_params,
-        l1_consts,
-        l1_header_val_to_pidx,
-        l1_param_idx_to_bval,
-        l2_param_idx_to_bval,
-        l1_home_to_sidx,
-        l2_home_to_sidx,
-        f1_body_ops,
-        f2_body_ops,
-        f1_max_val_id,
-        f1_max_op_id,
-        @mutable f2_to_f1_sidx[..],
-        @mutable used_f1[..],
-        @mutable home_table[..],
-        @mutable skip_flags[..],
-        @mutable live_vals[..]
-    )
 }
