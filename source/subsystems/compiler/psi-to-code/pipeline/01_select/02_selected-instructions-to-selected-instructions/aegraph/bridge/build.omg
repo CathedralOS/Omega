@@ -8,9 +8,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "selected_aegraph_bridge" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../psi/interfaces/boundary-machines" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../psi/machines/operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../psi/machines/core" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/operation-evidence" }));
     _ = builder.tests.group::<|test|::AegraphBridgeTests::run, |test|::with_bufs>();
     _ = builder.tests.group::<|alpha_test|::PlacementAlphaTests::run, |alpha_test|::with_placement_alpha_bufs>();
 }

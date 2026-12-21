@@ -1,3 +1,6 @@
+use {native_abstract_operations}/abstract_operation_program.omg as admitted;
+use {operation_evidence}/foreign_return.omg as evidence;
+use foreign_return.omg as projection;
 use plans.omg as nb;
 
 public trait NativeBindingsTests {
@@ -121,4 +124,26 @@ public machine test_native_binding_target_and_contract_normalization()
     mutable bad_evidence: |nb|::NativeBindingSupplySummary = sample_supply(|nb|::TARGET_LINUX_X86_64, |nb|::LOCATOR_FUNCTION_FIELD, 0u64);
     bad_evidence.observation_digest = 0u64;
     require_ok(|nb|::normalize_native_binding_plan(bad_evidence, 1001u64, 11u64, 22u64).status == |nb|::BINDING_ERR_INVALID_RECEIPT_EVIDENCE);
+}
+
+public machine test_foreign_projection()
+    satisfies NativeBindingsTests::run
+    crashes? Trap {
+    mutable operation: |admitted|::AdmittedOpInput = |admitted|::AdmittedOpInput {
+        operation_kind: |admitted|::ADMIT_OP_CALL_EXTERNAL,
+        result_scalar_type: 64,
+        result_value_id: 8,
+        ..
+    };
+    let block: |admitted|::AdmittedBlockInput = |admitted|::AdmittedBlockInput {
+        terminator_kind: |admitted|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 8,
+        ..
+    };
+    let declaration: |projection|::ForeignDeclaration = |projection|::ForeignDeclaration::Scalar { scalar_type: 64 };
+    let result: |evidence|::ForeignReturnContract = |projection|::project_foreign_return(1, declaration, operation, block, 0, 0);
+    require_ok(result.declaration_kind == |evidence|::SCALAR && result.declared_scalar_type == 64 && result.operation_kind == |evidence|::SCALAR
+        && result.scalar_value_id == 8 && result.scalar_type == 64 && result.return_kind == |evidence|::SCALAR && result.returned_value == 8);
+    operation.result_field_count = 1;
+    require_ok(|projection|::project_foreign_return(1, declaration, operation, block, 0, 0).operation_kind == |evidence|::UNSUPPORTED);
 }

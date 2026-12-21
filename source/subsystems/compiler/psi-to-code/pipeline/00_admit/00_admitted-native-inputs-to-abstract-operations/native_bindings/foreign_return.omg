@@ -1,0 +1,51 @@
+use {native_abstract_operations}/abstract_operation_program.omg as admitted;
+use {operation_evidence}/foreign_return.omg as evidence;
+
+public data ForeignDeclaration [copy] {
+    case Unit;
+    case Scalar(scalar_type: u32);
+    case Structural;
+}
+
+// Keep the declaration independent of the call's actual result. The bridge
+// checks both against the returned value and its selected register origin.
+public machine project_foreign_return(
+    operation_id: u64,
+    declaration: ForeignDeclaration,
+    operation: |admitted|::AdmittedOpInput,
+    block: |admitted|::AdmittedBlockInput,
+    cleanup_count: u64,
+    successor_count: u64
+) -> |evidence|::ForeignReturnContract {
+    let scalar_type: u8 = operation.result_scalar_type;
+    |evidence|::ForeignReturnContract {
+        operation_id: operation_id,
+        declaration_kind: match declaration {
+            ForeignDeclaration::Unit -> |evidence|::UNIT,
+            ForeignDeclaration::Scalar { .. } -> |evidence|::SCALAR,
+            ForeignDeclaration::Structural -> |evidence|::UNSUPPORTED
+        },
+        declared_scalar_type: match declaration {
+            ForeignDeclaration::Scalar { scalar_type as declared } -> declared,
+            ForeignDeclaration::Unit -> 0,
+            ForeignDeclaration::Structural -> 0
+        },
+        operation_kind: match {
+            operation.operation_kind != |admitted|::ADMIT_OP_CALL_EXTERNAL || operation.result_field_count != 0 -> |evidence|::UNSUPPORTED,
+            scalar_type == |admitted|::SCALAR_TYPE_UNIT -> |evidence|::UNIT,
+            scalar_type == |admitted|::SCALAR_TYPE_BOOL || |admitted|::is_integer(scalar_type) -> |evidence|::SCALAR,
+            _ -> |evidence|::UNSUPPORTED
+        },
+        scalar_value_id: operation.result_value_id,
+        scalar_type: scalar_type,
+        return_kind: match {
+            block.returned_fields.count != 0 -> |evidence|::UNSUPPORTED,
+            block.terminator_kind == |admitted|::ADMIT_TERM_RETURN_VALUE -> |evidence|::SCALAR,
+            block.terminator_kind == |admitted|::ADMIT_TERM_RETURN_UNIT -> |evidence|::UNIT,
+            _ -> |evidence|::UNSUPPORTED
+        },
+        cleanup_count: cleanup_count,
+        successor_count: successor_count,
+        returned_value: block.terminator_value_id
+    }
+}
