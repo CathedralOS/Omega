@@ -1,0 +1,5 @@
+public data A { x: u64; }
+public domain A::Mem1;
+public data B { y: u64; }
+domain B::Mem2;
+machine main() -> u8 { 42 }

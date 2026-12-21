@@ -1,0 +1,5 @@
+pr812_same_leaf_diff_ok	exit	42
+pr812_dup_same_carrier_bad	refuse	2	40	domain
+pr812_standalone_collide_bad	refuse	1	65	Mem
+pr812_diff_leaf_ok	exit	42
+pr812_oversized_same_leaf_ok	exit	42

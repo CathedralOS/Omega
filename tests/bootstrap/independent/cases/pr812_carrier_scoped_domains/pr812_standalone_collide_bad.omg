@@ -1,0 +1,4 @@
+public data A { x: u64; }
+public domain A::Mem;
+domain Mem;
+machine main() -> u8 { 42 }
