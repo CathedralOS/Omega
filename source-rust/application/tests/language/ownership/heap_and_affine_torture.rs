@@ -548,6 +548,10 @@ data View<'owner> {
     sheet: @'owner Sheet;
 }
 
+data Panel<'view, 'owner> {
+    page: @'view View<'owner>;
+}
+
 machine count<'owner>(
     sheet: @'owner Sheet
 ) -> u64 {
@@ -555,12 +559,13 @@ machine count<'owner>(
     read(@view)
 }
 
-machine read<'owner>(
-    view: @View<'owner>
+machine read<'view, 'owner>(
+    view: @'view View<'owner>
 ) -> u64 {
+    let panel: Panel<'view, 'owner> = Panel { page: view };
     transition @view.sheet.rows {
         Rows::Filled { cell } -> cell.count,
-        Rows::Empty -> view.sheet.marker
+        Rows::Empty -> panel.page.sheet.marker
     }
 }
 
