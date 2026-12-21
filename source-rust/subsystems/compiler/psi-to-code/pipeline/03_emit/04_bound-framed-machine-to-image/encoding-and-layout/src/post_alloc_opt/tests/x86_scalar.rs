@@ -652,3 +652,152 @@ fn reverse_dword_copy_still_has_to_clear_the_original_high_half() {
         reverse
     );
 }
+
+fn check_scalar_reload(reload: &[u8], consumer: &[u8], output: &[u8]) {
+    use super::x86_memory_folds::decode;
+    let load = decode(reload);
+    let original = decode(consumer);
+    let folded = decode(output);
+    assert_eq!(folded.mnemonic(), original.mnemonic());
+    assert_eq!(folded.rflags_written(), original.rflags_written());
+    assert_eq!(folded.memory_size(), load.memory_size());
+    assert_eq!(folded.memory_base(), load.memory_base());
+    assert_eq!(folded.memory_index(), load.memory_index());
+    assert_eq!(folded.memory_index_scale(), load.memory_index_scale());
+    assert_eq!(folded.memory_displacement64(), load.memory_displacement64());
+    if original.op1_kind() != iced_x86::OpKind::Register {
+        assert_eq!(folded.immediate(1), original.immediate(1));
+    }
+}
+
+#[test]
+fn scalar_reload_preserves_address_and_register_effects() {
+    use super::super::aarch64_decode::{MemAccess, REG_FLAGS};
+    for width in [0, 8] {
+        for (address_bits, address, reads) in [
+            (0, &[0x44, 0x24, 0xf8][..], 1 << 4),
+            (0, &[0x45, 0], 1 << 5),
+            (1, &[0x84, 0x24, 0, 1, 0, 0], 1 << 12),
+            (1, &[0x45, 0], 1 << 13),
+            (0, &[0x44, 0x88, 0x20], 3),
+            (3, &[0x44, 0x93, 0x20], (1 << 11) | (1 << 10)),
+        ] {
+            let mut reload = [&[0x44 | width | address_bits, 0x8b], address].concat();
+            reload[2] |= 2 << 3; // r10
+            let decoded_load = decode_liveness(&reload);
+            assert!(matches!(decoded_load.mem, MemAccess::Load(_)));
+            for (opcode, memory_opcode) in [
+                (0x01, 0x03),
+                (0x09, 0x0b),
+                (0x21, 0x23),
+                (0x29, 0x2b),
+                (0x31, 0x33),
+                (0x39, 0x3b),
+                (0x3b, 0x39),
+                (0x85, 0x85),
+            ] {
+                // reg = r10, r/m = r8. Retain r8 in the folded ModRM.reg.
+                let consumer = [0x45 | width, opcode, 0xd0];
+                let output = optimize(&[&reload, &consumer], !(1 << 10));
+                assert!(output[0].is_empty());
+                assert_eq!(
+                    output[1],
+                    [&[0x44 | width | address_bits, memory_opcode], address].concat()
+                );
+                let decoded = decode_liveness(&output[1]);
+                check_scalar_reload(&reload, &consumer, &output[1]);
+                assert_eq!(decoded.mem, decoded_load.mem);
+                assert_eq!(decoded.reads, reads | (1 << 8));
+                if opcode != 0x85 {
+                    // Same operation with the ModRM register fields exchanged.
+                    let alternate = [0x45 | width, opcode ^ 2, 0xc2];
+                    assert_eq!(optimize(&[&reload, &alternate], !(1 << 10)), output);
+                }
+                let flags_only = matches!(opcode, 0x39 | 0x3b | 0x85);
+                assert_eq!(
+                    decoded.writes,
+                    REG_FLAGS | if flags_only { 0 } else { 1 << 8 }
+                );
+                assert_eq!(optimize(&[&reload, &consumer], u16::MAX)[0], reload);
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_reload_preserves_immediates_and_test_order() {
+    use super::super::aarch64_decode::REG_FLAGS;
+    for width in [0, 8] {
+        let prefix: &[u8] = if width == 8 { &[0x48] } else { &[] };
+        let reload = [prefix, &[0x8b, 0x44, 0x24, 8]].concat();
+        for (consumer, expected) in [
+            (&[0x83, 0xf8, 0xff][..], &[0x83, 0x7c, 0x24, 8, 0xff][..]),
+            (
+                &[0x81, 0xf8, 1, 2, 3, 0xfe],
+                &[0x81, 0x7c, 0x24, 8, 1, 2, 3, 0xfe],
+            ),
+            (
+                &[0x3d, 1, 2, 3, 0xfe],
+                &[0x81, 0x7c, 0x24, 8, 1, 2, 3, 0xfe],
+            ),
+            (&[0xa9, 1, 2, 3, 4], &[0xf7, 0x44, 0x24, 8, 1, 2, 3, 4]),
+            (&[0x85, 0xc8], &[0x85, 0x4c, 0x24, 8]),
+            (&[0x85, 0xc1], &[0x85, 0x4c, 0x24, 8]),
+            (&[0x39, 0xc8], &[0x39, 0x4c, 0x24, 8]),
+        ] {
+            let operation = [prefix, consumer].concat();
+            let output = optimize(&[&reload, &operation], !1);
+            assert!(output[0].is_empty());
+            assert_eq!(output[1], [prefix, expected].concat());
+            check_scalar_reload(&reload, &operation, &output[1]);
+            let decoded = decode_liveness(&output[1]);
+            assert_eq!(decoded.mem, decode_liveness(&reload).mem);
+            assert_eq!(decoded.writes, REG_FLAGS);
+            assert_eq!(optimize(&[&reload, &operation], u16::MAX)[0], reload);
+            assert_eq!(
+                optimize(&[&reload, &operation, &[0x89, 0xc2]], !1)[0],
+                reload
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_reload_rejects_aliases_width_changes_and_rip_relative_addresses() {
+    for unsupported in [
+        &[0x83, 0x44, 0x24, 8, 1][..],      // ADD modifies memory
+        &[0xf7, 0x54, 0x24, 8, 1, 2, 3, 4], // wrong group extension
+        &[0x81, 0x7c, 0x24, 8, 1, 2, 3],    // truncated CMP
+        &[0x66, 0x83, 0x7c, 0x24, 8, 1],    // word CMP
+    ] {
+        assert!(decode_liveness(unsupported).is_barrier);
+    }
+    for width in [0, 8] {
+        let reload = [0x44 | width, 0x8b, 0x54, 0x24, 8];
+        let relative = [0x44 | width, 0x8b, 0x15, 1, 2, 3, 4];
+        let dead = !(1 << 10);
+        for opcode in [0x01, 0x09, 0x21, 0x29, 0x31, 0x39, 0x85] {
+            let consumer = [0x44 | width, opcode, 0xd0];
+            let same = [0x45 | width, opcode, 0xd2];
+            let mismatch = [0x4c ^ width, opcode, 0xd0];
+            assert_eq!(optimize(&[&relative, &consumer], dead)[0], relative);
+            // A self-XOR independently makes a stack load dead. It must
+            // still use two registers, never the memory operand.
+            let output = optimize(&[&reload, &same], dead);
+            assert_eq!(output[1], same);
+            if opcode != 0x31 {
+                assert_eq!(output[0], reload);
+            }
+            let general = [0x44 | width, 0x8b, 0x52, 8];
+            assert_eq!(
+                optimize(&[&general, &same], dead),
+                [general.to_vec(), same.to_vec()]
+            );
+            assert_eq!(optimize(&[&reload, &mismatch], dead)[0], reload);
+            if !matches!(opcode, 0x39 | 0x85) {
+                let writes_temporary = [0x41 | width, opcode, 0xc2];
+                assert_eq!(optimize(&[&reload, &writes_temporary], dead)[0], reload);
+            }
+        }
+    }
+}

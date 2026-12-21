@@ -2967,7 +2967,11 @@ fn try_fold_mov_into_alu_or_cmp(
     let rex_r = (rex >> 2) & 1;
     let rex_b = rex & 1;
     let reg = ((modrm >> 3) & 7) | (rex_r << 3);
-    let rm = if accumulator.is_some() { 0 } else { (modrm & 7) | (rex_b << 3) };
+    let rm = if accumulator.is_some() {
+        0
+    } else {
+        (modrm & 7) | (rex_b << 3)
+    };
 
     if copy.is_some()
         && !matches!(

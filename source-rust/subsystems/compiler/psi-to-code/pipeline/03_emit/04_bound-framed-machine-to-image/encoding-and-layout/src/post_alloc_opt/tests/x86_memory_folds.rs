@@ -12,7 +12,7 @@ fn optimize(input: &[&[u8]], live: u16) -> Vec<u8> {
         .collect()
 }
 
-fn decode(bytes: &[u8]) -> Instruction {
+pub(super) fn decode(bytes: &[u8]) -> Instruction {
     let mut decoder = Decoder::new(64, bytes, DecoderOptions::NONE);
     let instruction = decoder.decode();
     assert!(!instruction.is_invalid(), "{bytes:02x?}");
