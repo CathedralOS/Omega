@@ -501,7 +501,7 @@ machine operand(
                     && index <= typed.expr_types.length {
                 false -> Operand { .. },
                 true -> {
-                    let ty: u32 = |tside|::reference_carrier(@typed.pool, typed.expr_types[index - 1]);
+                    let ty: u32 = |tside|::runtime_carrier(typed, |tside|::reference_carrier(@typed.pool, typed.expr_types[index - 1]));
                     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
                     transition {
                         kind == 0 || kind == |tside|::TY_KIND_REFERENCE -> Operand { .. },
@@ -627,7 +627,7 @@ machine inspect(
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length || item.handle.generation != tables.text.sources[0].generation ->
             invalid,
         _ -> {
-            let actual: u32 = typed.expr_types[index - 1];
+            let actual: u32 = |tside|::runtime_carrier(typed, typed.expr_types[index - 1]);
             let ty: u32 = match {
                 actual == |tside|::TYPE_UNTYPED_INT -> item.expected,
                 referent -> |tside|::reference_carrier(@typed.pool, actual),

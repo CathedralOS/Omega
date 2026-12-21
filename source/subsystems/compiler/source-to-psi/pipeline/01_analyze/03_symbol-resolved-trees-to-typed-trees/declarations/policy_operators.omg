@@ -139,7 +139,7 @@ machine same_binder(
         _ -> {
             let binder: u32 = pool.args[first];
             binder == pool.args[first + 1] && |side|::type_kind(pool, binder) == |side|::TY_KIND_GENERIC_PARAM && match returns_bool {
-                true -> result == |side|::TYPE_BOOL,
+                true -> |side|::is_boolean_type(pool, result),
                 false -> result == binder
             }
         }
@@ -311,7 +311,13 @@ public machine select(
                                             typed.inferred_calls[slot] = applied;
                                             typed.call_targets[slot] = target;
                                             match comparison(op) {
-                                                true -> |side|::TYPE_BOOL,
+                                                true -> {
+                                                    let target_index: u64 = target as u64;
+                                                    transition target_index > 0 && target_index <= typed.sym_types.length {
+                                                        true -> |side|::type_data_c(@typed.pool, typed.sym_types[target_index - 1]),
+                                                        false -> 0
+                                                    }
+                                                },
                                                 false -> qualified
                                             }
                                         },
