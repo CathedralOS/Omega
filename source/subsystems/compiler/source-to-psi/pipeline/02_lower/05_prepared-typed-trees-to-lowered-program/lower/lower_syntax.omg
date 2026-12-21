@@ -1970,6 +1970,23 @@ machine emit_integer128(
     }
 }
 
+// Private callers may recover a termination guarantee only when every
+// boundary they invoke also promises termination. Invalid applications
+// are refused by signature checking and cannot establish that promise.
+machine boundary_guarantees_termination(
+    typed: @|tside|::TypedSyntaxSideTable,
+    application: u32
+) -> bool {
+    let index: u64 = application as u64;
+    transition {
+        index == 0 || index > typed.boundary_count || index > typed.boundary_applications.length -> false,
+        _ -> {
+            let member: u64 = typed.boundary_applications[index - 1].symbol as u64;
+            member > 0 && member <= typed.callable_contracts.length && !typed.callable_contracts[member - 1].may_diverge
+        }
+    }
+}
+
 // As in build_selections.rs, lower the checked value helper and prepare
 // the activation before committing. Designated names stay in the request.
 machine emit_selection(
@@ -1979,7 +1996,7 @@ machine emit_selection(
     block: u32,
     id: u32,
     result: u32,
-    map: @ExprValueMap,
+    map: @mutable ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
     let index: u64 = match id > 0 {
@@ -1990,6 +2007,10 @@ machine emit_selection(
         index >= typed.selection_count || index >= typed.selections.length -> missing(program, 0),
         _ -> {
             let row: |tside|::BuildSelection = typed.selections[index];
+            map.calls_open_callable = map.calls_open_callable || !boundary_guarantees_termination(typed, row.commit) || (row.prepare != 0 && !boundary_guarantees_termination(
+                typed,
+                row.prepare
+            ));
             let signature: u32 = |tside|::applied_boundary_signature(typed, row.commit);
             let source: u32 = get_expr_val(map, row.builder);
             // The authored values are already evaluated. Convert the target
@@ -2838,7 +2859,13 @@ machine finish_lower_expr(
                                                         false -> |lpir|::OP_CALL
                                                     };
                                                     let signature: u32 = match {
-                                                        opcode == |lpir|::OP_BOUNDARY_CALL -> |tside|::applied_boundary_signature(typed, id),
+                                                        opcode == |lpir|::OP_BOUNDARY_CALL -> {
+                                                            val_map.calls_open_callable = val_map.calls_open_callable || !boundary_guarantees_termination(
+                                                                typed,
+                                                                id
+                                                            );
+                                                            |tside|::applied_boundary_signature(typed, id)
+                                                        },
                                                         signature_binding != 0 -> signature_binding,
                                                         value.callee.arena_index != 0 -> get_expr_type(typed, value.callee),
                                                         _ -> get_sym_type(typed, resolved.expr_syms[slot])

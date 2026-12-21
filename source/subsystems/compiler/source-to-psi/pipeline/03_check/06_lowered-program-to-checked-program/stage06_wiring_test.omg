@@ -487,9 +487,9 @@ public machine test_exclusive_call_preserves_only_separate_inputs()
         |lowered_types|::REF_ACCESS_MUTABLE,
         0
     );
-    _ = |lpir|::append_local(@mutable program, 1, reference, true, false);
-    let observed: u32 = |lpir|::append_local(@mutable program, 2, reference, true, false);
-    let separate: u32 = |lpir|::append_local(@mutable program, 3, reference, true, false);
+    _ = |lpir|::append_local(@mutable program, 1, reference, true, true);
+    let observed: u32 = |lpir|::append_local(@mutable program, 2, reference, true, true);
+    let separate: u32 = |lpir|::append_local(@mutable program, 3, reference, true, true);
     program.machines[0] = |lpir|::LoweredMachine { spec_id: 1, param_count: 1, local_count: 1, .. };
     program.machine_count = 1;
     let block: u32 = |lpir|::append_block(@mutable program);

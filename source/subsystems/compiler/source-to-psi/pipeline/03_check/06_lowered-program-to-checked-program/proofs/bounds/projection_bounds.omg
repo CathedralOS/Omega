@@ -119,7 +119,7 @@ public machine call_preserves_parameter(
                 let separate: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                     @facts.pool,
                     parameter.type_id
-                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, call, offset, parameter.type_id, protected_local);
+                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, parameter.type_id, protected_local);
                 transition !parameter.is_param || !(shared_or_value || separate) {
                     true -> false,
                     false -> check_params(program, facts, call, protected_local, start, offset + 1u64, count)
@@ -130,21 +130,19 @@ public machine call_preserves_parameter(
 
     machine separate_input(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         call: |ir|::LoweredInst,
         offset: u64,
         formal_type: u32,
         protected_local: u32
     ) -> bool8 {
         let index: u64 = (call.arg_b as u64) +| offset;
-        let subject: u64 = protected_local as u64;
         transition {
             index >= program.args.length || index >= program.arg_count as u64 -> false,
-            subject == 0 || subject > program.locals.length || subject > program.local_count as u64 -> false,
-            !program.locals[subject - 1].is_param || program.locals[subject - 1].is_mutable -> false,
             _ -> {
                 let root: u64 = |bounds|::loaded_local(program, program.args[index]) as u64;
-                root > 0 && root <= program.locals.length && root != subject && program.locals[root - 1].is_param && !program.locals[root - 1].is_mutable
-                    && program.locals[root - 1].type_id == formal_type
+                root > 0 && root <= program.locals.length && program.locals[root - 1].is_param && program.locals[root - 1].type_id == formal_type
+                    && is_disjoint_write_root(program, facts, root as u32, protected_local)
             }
         }
     }
