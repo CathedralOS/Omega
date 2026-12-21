@@ -280,7 +280,8 @@ public machine test_wired_all_selected_operations_entrypoints(
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let cpy: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
         tag: |ii|::SIK_COPY_I64,
@@ -291,7 +292,8 @@ public machine test_wired_all_selected_operations_entrypoints(
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     require_true(|ops_ep|::ops_is_control_flow_terminator(jmp));
     require_true(!|ops_ep|::ops_is_control_flow_terminator(cpy));
@@ -306,7 +308,8 @@ public machine test_wired_all_selected_operations_entrypoints(
         },
         byte_offset: 0u32,
         byte_size: 4u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let mmio_eff: |ii|::InstructionEffect = |ii|::instruction_effect(mmio_desc);
     require_true(mmio_eff.memory == |ii|::MEM_EFFECT_CALL_OR_BARRIER && mmio_eff.may_trap && mmio_eff.call_or_barrier && !mmio_eff.licm_hoistable

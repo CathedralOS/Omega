@@ -2,6 +2,7 @@
 // (`effect_introspection.rs` + `slot_introspection.rs`).
 
 use instructions/instruction_introspection.omg as ii;
+use instructions/addressing.omg as address;
 
 public data IntrospectionTestBufs {
     desc: |ii|::SelectedInstructionKindDesc;
@@ -52,7 +53,8 @@ machine mk_desc(
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     }
 }
 
@@ -118,7 +120,8 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
         },
         byte_offset: 8u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let fa_spill: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
         tag: |ii|::SIK_FRAME_ADDRESS,
@@ -129,7 +132,8 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let fa_inc: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
         tag: |ii|::SIK_FRAME_ADDRESS,
@@ -140,7 +144,8 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     require_true(|ii|::rematerialization_class(fa_local) == |ii|::REMAT_LOCAL_FRAME_ADDRESS);
     require_true(|ii|::rematerialization_class(fa_spill) == |ii|::REMAT_NONE);
@@ -216,7 +221,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         },
         byte_offset: 12u32,
         byte_size: 4u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let pa_store: |ii|::PointerAccess = |ii|::pointer_access(store4);
     require_true(pa_store.some && pa_store.writes && pa_store.byte_offset == 12u32 && pa_store.byte_width == 4u64);
@@ -230,7 +236,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         },
         byte_offset: 32u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let pa_load: |ii|::PointerAccess = |ii|::pointer_access(load_pair);
     require_true(pa_load.some && !pa_load.writes && pa_load.byte_offset == 32u32 && pa_load.byte_width == 32u64);
@@ -246,7 +253,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         },
         byte_offset: 16u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let dfa: |ii|::DirectFrameAccess = |ii|::direct_frame_access(bufs.desc);
     require_true(dfa.some && !dfa.writes && dfa.byte_offset == 16u32 && dfa.byte_width == 8u64);
@@ -274,7 +282,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         },
         byte_offset: 0u32,
         byte_size: 0u8,
-        image_ref_kind: |ii|::IMAGE_REF_OTHER
+        image_ref_kind: |ii|::IMAGE_REF_OTHER,
+        ..
     };
     let wf_save: |ii|::OptFrameSlot = |ii|::writes_frame_slot(bufs.desc);
     require_true(wf_save.some && wf_save.slot.kind == |ii|::FRAME_SLOT_LOCAL && wf_save.slot.slot_index == 5u32);
@@ -295,4 +304,32 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
     require_true(|ii|::frame_slot_access_reads(k_load) && |ii|::frame_slot_access_allows_incoming(k_load) && |ii|::frame_slot_access_direct_byte_width(k_load).some);
     require_true(|ii|::frame_slot_access_writes(k_store) && !|ii|::frame_slot_access_allows_incoming(k_store));
     require_true(|ii|::frame_slot_access_allows_incoming(k_addr) && !|ii|::frame_slot_access_direct_byte_width(k_addr).some);
+}
+
+public machine test_selected_address_geometry(
+    bufs: @mutable IntrospectionTestBufs
+)
+    satisfies IntrospectionTests::run
+    crashes? Trap {
+    let natural: |ii|::SelectedInstructionKindDesc = mk_desc(|ii|::SIK_LOAD16_INDEXED);
+    let access: |address|::IndexedMemory = |address|::indexed_memory(natural);
+    require_true(access.present && !access.store && access.byte_size == 2 && access.scale == 2 && access.byte_offset == 0);
+    require_true(|ii|::memory_effect(natural) == |ii|::MEM_EFFECT_READ);
+    mutable explicit: |ii|::SelectedInstructionKindDesc = mk_desc(|ii|::SIK_LOAD_INDEXED);
+    explicit.displacement = -7;
+    explicit.byte_size = 2;
+    explicit.scale = 8;
+    explicit.signed = true;
+    let signed: |address|::IndexedMemory = |address|::indexed_memory(explicit);
+    require_true(signed.present && signed.signed && signed.byte_size == 2 && signed.scale == 8 && signed.byte_offset == -7);
+    explicit.byte_size = 8;
+    require_true(!|address|::indexed_memory(explicit).present);
+    explicit.signed = false;
+    explicit.tag = |ii|::SIK_STORE_INDEXED;
+    require_true(|address|::indexed_memory(explicit).store);
+    explicit.scale = 3;
+    require_true(!|address|::indexed_memory(explicit).present);
+    let wide: |ii|::SelectedInstructionKindDesc = mk_desc(|ii|::SIK_PACKED_STORE_512_FRAME);
+    require_true(|ii|::direct_frame_access(wide).byte_width == 64 && |ii|::may_write_memory(wide));
+    require_true(|ii|::clobbers_flags(mk_desc(|ii|::SIK_COMPARE_MEM_I64)));
 }

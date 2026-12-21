@@ -1,0 +1,178 @@
+// Symbolic addresses are fixed before frame layout. Encoding admission checks
+// the same operation against the selected instruction, including its slot or
+// accessor contract. An invalid selection cannot become an absent address.
+use {native_machine_forms}/instruction_forms.omg as forms;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
+use {selected_instruction_operations}/instructions/addressing.omg as indexed;
+
+public data AddressKind [copy] {
+    case Absent;
+    case AccessorScalarAccess;
+    case SaveFloatingControl;
+    case RestoreFloatingControl;
+    case LoadPacked;
+    case StorePacked;
+    case HostedWriteByteI32;
+    case Store;
+    case AddressOffset;
+    case LoadIndexed;
+    case StoreIndexed;
+    case CompareMemI64;
+    case CompareMemI64Immediate;
+    case AddMemI64;
+    case Load64;
+    case Load8;
+    case Load16;
+    case Load32;
+    case Store64;
+    case LoadFrame;
+    case StoreFrame;
+    case FrameAddress;
+}
+
+public data PhysicalAddressOperation [copy] {
+    kind: AddressKind;
+    base_operand: u16;
+    index_operand: u16;
+    slot: |ii|::FrameStorageSlotId;
+    // The signed displacement and unsigned offset domains both embed exactly.
+    byte_offset: i64;
+    byte_size: u8;
+    scale: u8;
+    mem_on_left: bool8;
+    form: |forms|::AccessorScalarForm;
+    contract: [u8; 32];
+}
+
+public data Resolution [copy] {
+    case Invalid;
+    case Valid(address: PhysicalAddressOperation);
+}
+
+public machine resolve(
+    desc: |ii|::SelectedInstructionKindDesc
+) -> Resolution {
+    let tag: u16 = desc.tag;
+    let slot: |ii|::InstructionSlotRef = |ii|::slot_ref(desc);
+    transition {
+        !|ii|::known_instruction_tag(tag) -> Resolution::Invalid,
+        slot.kind == |ii|::SLOT_REF_FRAME -> frame(tag, slot.frame_access),
+        slot.kind == |ii|::SLOT_REF_DEDICATED_LOCAL -> dedicated(tag, desc.slot),
+        tag == |ii|::SIK_LOAD8 -> pointer(AddressKind::Load8, desc.byte_offset, 1),
+        tag == |ii|::SIK_LOAD16 -> pointer(AddressKind::Load16, desc.byte_offset, 2),
+        tag == |ii|::SIK_LOAD32 -> pointer(AddressKind::Load32, desc.byte_offset, 4),
+        tag == |ii|::SIK_LOAD64 -> pointer(AddressKind::Load64, desc.byte_offset, 8),
+        tag == |ii|::SIK_ADDRESS_OFFSET -> pointer(AddressKind::AddressOffset, desc.byte_offset, 0),
+        tag == |ii|::SIK_STORE ->
+            match |indexed|::scalar_width(desc.byte_size) {
+                true -> pointer(AddressKind::Store, desc.byte_offset, desc.byte_size),
+                false -> Resolution::Invalid
+            },
+        tag == |ii|::SIK_LOAD_PACKED || tag == |ii|::SIK_STORE_PACKED ->
+            match |forms|::packed_byte_width_from_size(desc.byte_size) == |forms|::PACKED_WIDTH_INVALID {
+                true -> Resolution::Invalid,
+                false ->
+                    pointer(
+                        match tag == |ii|::SIK_LOAD_PACKED {
+                            true -> AddressKind::LoadPacked,
+                            false -> AddressKind::StorePacked
+                        },
+                        desc.byte_offset,
+                        desc.byte_size
+                    )
+            },
+        tag == |ii|::SIK_ACCESSOR_SCALAR_ACCESS ->
+            match |forms|::accessor_scalar_ordinary_kind(desc.form) == |forms|::ORDINARY_KIND_NONE {
+                true -> Resolution::Invalid,
+                false ->
+                    valid(PhysicalAddressOperation {
+                        kind: AddressKind::AccessorScalarAccess,
+                        byte_offset: desc.byte_offset as i64,
+                        form: desc.form,
+                        contract: desc.contract,
+                        ..
+                    })
+            },
+        tag == |ii|::SIK_COMPARE_MEM_I64 ->
+            valid(PhysicalAddressOperation {
+                kind: AddressKind::CompareMemI64,
+                base_operand: 1,
+                byte_offset: desc.displacement as i64,
+                mem_on_left: desc.mem_on_left,
+                byte_size: 8,
+                ..
+            }),
+        tag == |ii|::SIK_COMPARE_MEM_I64_IMMEDIATE && desc.byte_size != 1 && desc.byte_size != 8 -> Resolution::Invalid,
+        tag == |ii|::SIK_COMPARE_MEM_I64_IMMEDIATE ->
+            valid(PhysicalAddressOperation { kind: AddressKind::CompareMemI64Immediate, byte_offset: desc.displacement as i64, byte_size: desc.byte_size,.. }),
+        tag == |ii|::SIK_ADD_MEM_I64 ->
+            valid(PhysicalAddressOperation { kind: AddressKind::AddMemI64, base_operand: 1, byte_offset: desc.displacement as i64, byte_size: 8,.. }),
+        _ -> {
+            let access: |indexed|::IndexedMemory = |indexed|::indexed_memory(desc);
+            transition {
+                access.present ->
+                    valid(
+                        PhysicalAddressOperation {
+                            kind: match access.store {
+                                true -> AddressKind::StoreIndexed,
+                                false -> AddressKind::LoadIndexed
+                            },
+                            index_operand: 1,
+                            byte_offset: access.byte_offset as i64,
+                            byte_size: access.byte_size,
+                            scale: access.scale,
+                            ..
+                        }
+                    ),
+                tag == |ii|::SIK_LOAD_INDEXED || tag == |ii|::SIK_STORE_INDEXED -> Resolution::Invalid,
+                _ -> valid(PhysicalAddressOperation { kind: AddressKind::Absent,.. })
+            }
+        }
+    }
+}
+
+machine valid(
+    address: PhysicalAddressOperation
+) -> Resolution {
+    Resolution::Valid { address: address }
+}
+
+machine pointer(
+    kind: AddressKind,
+    offset: u32,
+    width: u8
+) -> Resolution {
+    valid(PhysicalAddressOperation { kind: kind, byte_offset: offset as i64, byte_size: width,.. })
+}
+
+machine frame(
+    tag: u16,
+    access: |ii|::FrameSlotAccess
+) -> Resolution {
+    let kind: AddressKind = match {
+        tag == |ii|::SIK_STORE64 -> AddressKind::Store64,
+        access.access.kind == |ii|::SLOT_ACCESS_ADDRESS -> AddressKind::FrameAddress,
+        access.access.kind == |ii|::SLOT_ACCESS_STORE -> AddressKind::StoreFrame,
+        _ -> AddressKind::LoadFrame
+    };
+    match access.slot.kind == |ii|::FRAME_SLOT_LOCAL || access.slot.kind == |ii|::FRAME_SLOT_INCOMING {
+        true ->
+            valid(PhysicalAddressOperation { kind: kind, slot: access.slot, byte_offset: access.byte_offset as i64, byte_size: access.access.byte_width,.. }),
+        false -> Resolution::Invalid
+    }
+}
+
+machine dedicated(
+    tag: u16,
+    slot: |ii|::FrameStorageSlotId
+) -> Resolution {
+    let kind: AddressKind = match {
+        tag == |ii|::SIK_SAVE_FLOATING_CONTROL -> AddressKind::SaveFloatingControl,
+        tag == |ii|::SIK_RESTORE_FLOATING_CONTROL -> AddressKind::RestoreFloatingControl,
+        _ -> AddressKind::HostedWriteByteI32
+    };
+    match slot.kind == |ii|::FRAME_SLOT_LOCAL {
+        true -> valid(PhysicalAddressOperation { kind: kind, slot: slot,.. }),
+        false -> Resolution::Invalid
+    }
+}

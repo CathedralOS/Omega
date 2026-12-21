@@ -1,3 +1,7 @@
+use {post_allocation_machine}/addressing.omg as memory;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
+use {post_allocation_machine}/program.omg;
+
 public const STATUS_OK: u64 = 0u64;
 public const ERR_OPERAND_FOOTPRINT_MISMATCH: u64 = 1u64;
 public const ERR_IMPLICIT_FOOTPRINT_MISMATCH: u64 = 2u64;
@@ -14,28 +18,6 @@ public const STATE_UNRESOLVED_IMAGE_ADDRESS: u64 = 5u64;
 
 public const SIZE_EXACT_BYTES: u64 = 1u64;
 public const SIZE_ENCODER_RESOLVED: u64 = 2u64;
-
-public const KIND_LOAD16_INDEXED: u64 = 1u64;
-public const KIND_LOAD32_INDEXED: u64 = 2u64;
-public const KIND_LOAD64_INDEXED: u64 = 3u64;
-public const KIND_LOAD_FRAME: u64 = 4u64;
-public const KIND_STORE_FRAME: u64 = 5u64;
-public const KIND_LOAD_INDEXED: u64 = 6u64;
-public const KIND_STORE_INDEXED: u64 = 7u64;
-public const KIND_COMPARE_MEM_I64: u64 = 8u64;
-public const KIND_COMPARE_MEM_I64_IMM: u64 = 9u64;
-public const KIND_ADD_MEM_I64: u64 = 10u64;
-public const KIND_ACCESSOR_SCALAR: u64 = 11u64;
-
-public const KIND_LOAD8_INDEXED: u64 = 12u64;
-public const ADDR_LOAD_FRAME: u64 = 2u64;
-public const ADDR_STORE_FRAME: u64 = 3u64;
-public const ADDR_LOAD_INDEXED: u64 = 4u64;
-public const ADDR_STORE_INDEXED: u64 = 5u64;
-public const ADDR_COMPARE_MEM_I64: u64 = 6u64;
-public const ADDR_COMPARE_MEM_I64_IMM: u64 = 7u64;
-public const ADDR_ADD_MEM_I64: u64 = 8u64;
-public const ADDR_ACCESSOR_SCALAR: u64 = 9u64;
 
 public data SizeKnowledge [copy] {
     kind: u64;
@@ -58,29 +40,6 @@ public data RowStateCounts [copy] {
 public data MachineOperandSlot [copy] {
     operand_id: u64;
     view_id: u64;
-}
-
-public data AddressOperationSpec [copy] {
-    op_kind: u64;
-    base_operand: u64;
-    index_operand: u64;
-    byte_offset: i64;
-    byte_size: u64;
-    scale: u64;
-    mem_on_left: bool8;
-    form_id: u64;
-    contract_id: u64;
-    is_ordinary_semantic: bool8;
-}
-
-public data InstructionAddressSpec [copy] {
-    inst_kind: u64;
-    byte_offset: i64;
-    byte_size: u64;
-    scale: u64;
-    mem_on_left: bool8;
-    form_id: u64;
-    contract_id: u64;
 }
 
 public data DecodedFootprintSummary [copy] {
@@ -132,40 +91,17 @@ public machine validate_size(
     }
 }
 
-machine indexed_load_matches(
-    addr: AddressOperationSpec,
-    offset: i64,
-    width: u64,
-    scale: u64
-) -> bool8 {
-    addr.op_kind == ADDR_LOAD_INDEXED && addr.base_operand == 0 && addr.index_operand == 1 && addr.byte_offset == offset && addr.byte_size == width
-        && addr.scale == scale && (width == 1 || width == 2 || width == 4 || width == 8) && (scale == 1 || scale == 2 || scale == 4 || scale == 8)
-}
-
 public machine admits_address_operation(
-    inst: InstructionAddressSpec,
-    addr: AddressOperationSpec
+    inst: |ii|::SelectedInstructionKindDesc,
+    addr: |memory|::PhysicalAddressOperation
 ) -> bool8 {
-    match inst.inst_kind {
-        11u64 ->
-            addr.op_kind == ADDR_ACCESSOR_SCALAR && addr.base_operand == 0u64 && inst.form_id == addr.form_id && inst.contract_id == addr.contract_id
-                && inst.byte_offset == addr.byte_offset && addr.is_ordinary_semantic,
-        12u64 -> indexed_load_matches(addr, 0, 1, 1),
-        1u64 -> indexed_load_matches(addr, 0, 2, 2),
-        2u64 -> indexed_load_matches(addr, 0, 4, 4),
-        3u64 -> indexed_load_matches(addr, 0, 8, 8),
-        4u64 -> addr.op_kind == ADDR_LOAD_FRAME && inst.byte_size == addr.byte_size,
-        5u64 -> addr.op_kind == ADDR_STORE_FRAME && inst.byte_size == addr.byte_size,
-        6u64 -> indexed_load_matches(addr, inst.byte_offset, inst.byte_size, inst.scale),
-        7u64 ->
-            addr.op_kind == ADDR_STORE_INDEXED && addr.base_operand == 0u64 && addr.index_operand == 1u64 && inst.byte_offset == addr.byte_offset
-                && inst.byte_size == addr.byte_size && inst.scale == addr.scale,
-        8u64 ->
-            addr.op_kind == ADDR_COMPARE_MEM_I64 && addr.base_operand == 1u64 && inst.byte_offset == addr.byte_offset && inst.mem_on_left == addr.mem_on_left,
-        9u64 ->
-            addr.op_kind == ADDR_COMPARE_MEM_I64_IMM && addr.base_operand == 0u64 && inst.byte_offset == addr.byte_offset && inst.byte_size == addr.byte_size,
-        10u64 -> addr.op_kind == ADDR_ADD_MEM_I64 && addr.base_operand == 1u64 && inst.byte_offset == addr.byte_offset,
-        _ -> false
+    match |memory|::resolve(inst) {
+        |memory|::Resolution::Invalid -> false,
+        |memory|::Resolution::Valid { address } ->
+            address.kind != |memory|::AddressKind::Absent && address.kind == addr.kind && address.base_operand == addr.base_operand && address.index_operand == addr.index_operand
+                && address.byte_offset == addr.byte_offset && address.byte_size == addr.byte_size && address.scale == addr.scale && address.mem_on_left == addr.mem_on_left
+                && address.slot.kind == addr.slot.kind && address.slot.local_kind == addr.slot.local_kind && address.slot.slot_index == addr.slot.slot_index
+                && address.form.bytes == addr.form.bytes && address.form.write == addr.form.write && |program|::digest32_eq(@address.contract, @addr.contract)
     }
 }
 

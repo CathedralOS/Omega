@@ -1,0 +1,46 @@
+// Resolve selected indexed memory before allocation. Only the target encoder
+// can decide which of these scales and displacements it can encode.
+use instructions/instruction_introspection.omg as ii;
+
+public data IndexedMemory [copy] {
+    present: bool8;
+    store: bool8;
+    byte_offset: i32;
+    byte_size: u8;
+    scale: u8;
+    signed: bool8;
+}
+
+public machine scalar_width(
+    width: u8
+) -> bool8 {
+    width == 1 || width == 2 || width == 4 || width == 8
+}
+
+public machine indexed_memory(
+    desc: |ii|::SelectedInstructionKindDesc
+) -> IndexedMemory {
+    let t: u16 = desc.tag;
+    transition {
+        t == |ii|::SIK_LOAD8_INDEXED -> natural(1),
+        t == |ii|::SIK_LOAD16_INDEXED -> natural(2),
+        t == |ii|::SIK_LOAD32_INDEXED -> natural(4),
+        t == |ii|::SIK_LOAD64_INDEXED -> natural(8),
+        (t == |ii|::SIK_LOAD_INDEXED || t == |ii|::SIK_STORE_INDEXED) && scalar_width(desc.byte_size) && scalar_width(desc.scale) && (!desc.signed || (t == |ii|::SIK_LOAD_INDEXED && desc.byte_size != 8)) ->
+            IndexedMemory {
+                present: true,
+                store: t == |ii|::SIK_STORE_INDEXED,
+                byte_offset: desc.displacement,
+                byte_size: desc.byte_size,
+                scale: desc.scale,
+                signed: desc.signed
+            },
+        _ -> IndexedMemory { present: false, .. }
+    }
+
+    machine natural(
+        width: u8
+    ) -> IndexedMemory {
+        IndexedMemory { present: true, byte_size: width, scale: width, .. }
+    }
+}

@@ -1,8 +1,12 @@
+use {omega}/build/dependency.omg;
 use row_validation_test.omg as rvtest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_admission_row_validation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../selected-instructions/operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../post-allocation-machine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../machine-forms" }));
     _ = builder.tests.group::<|rvtest|::RowValidationTests::run, |rvtest|::run_row_validation_test>();
 }

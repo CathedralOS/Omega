@@ -1,3 +1,6 @@
+use {post_allocation_machine}/addressing.omg as memory;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
+
 // Baseline `PostAllocationMachinePlan` construction: root-digest validation,
 // sorted virtual-register home indexing (`PreparedHomes`), physical operand
 // footprint resolution, unique baseline alternative choice (`choose_alternative`),
@@ -1046,165 +1049,12 @@ public machine choose_alternative(
 }
 
 // =========================================================================
-// Physical address operation classification (`build_instruction` address map)
-// =========================================================================
-
-// Selected instruction kind tags for address-bearing operations.
-public const KIND_OTHER: u8 = 0u8;
-public const KIND_LOAD64: u8 = 1u8;
-public const KIND_LOAD8: u8 = 2u8;
-public const KIND_LOAD16: u8 = 3u8;
-public const KIND_LOAD32: u8 = 4u8;
-public const KIND_LOAD_PACKED: u8 = 5u8;
-public const KIND_STORE_PACKED: u8 = 6u8;
-public const KIND_STORE: u8 = 7u8;
-public const KIND_ADDRESS_OFFSET: u8 = 8u8;
-public const KIND_STORE64: u8 = 9u8;
-public const KIND_LOAD8_FRAME: u8 = 10u8;
-public const KIND_LOAD16_FRAME: u8 = 11u8;
-public const KIND_LOAD32_FRAME: u8 = 12u8;
-public const KIND_LOAD64_FRAME: u8 = 13u8;
-public const KIND_LOAD_FLOAT64_FRAME: u8 = 14u8;
-public const KIND_PACKED_LOAD128_FRAME: u8 = 15u8;
-public const KIND_PACKED_LOAD128_FRAME_PAIR: u8 = 16u8;
-public const KIND_STORE8_FRAME: u8 = 17u8;
-public const KIND_STORE16_FRAME: u8 = 18u8;
-public const KIND_STORE32_FRAME: u8 = 19u8;
-public const KIND_STORE_FLOAT64_FRAME: u8 = 20u8;
-public const KIND_PACKED_STORE128_FRAME: u8 = 21u8;
-public const KIND_PACKED_STORE128_FRAME_PAIR: u8 = 22u8;
-public const KIND_FRAME_ADDRESS: u8 = 23u8;
-public const KIND_LOAD8_INDEXED: u8 = 24u8;
-public const KIND_LOAD16_INDEXED: u8 = 25u8;
-public const KIND_LOAD32_INDEXED: u8 = 26u8;
-public const KIND_LOAD64_INDEXED: u8 = 27u8;
-public const KIND_LOAD_INDEXED: u8 = 28u8;
-public const KIND_STORE_INDEXED: u8 = 29u8;
-public const KIND_COMPARE_MEM_I64: u8 = 30u8;
-public const KIND_COMPARE_MEM_I64_IMM: u8 = 31u8;
-public const KIND_ADD_MEM_I64: u8 = 32u8;
-public const KIND_ACCESSOR_SCALAR_ACCESS: u8 = 33u8;
-public const KIND_HOSTED_WRITE_BYTE_I32: u8 = 35u8;
-public const KIND_SAVE_FLOATING_CONTROL: u8 = 36u8;
-public const KIND_RESTORE_FLOATING_CONTROL: u8 = 37u8;
-
-// Physical address operation output tags.
-public const ADDR_NONE: u8 = 0u8;
-public const ADDR_LOAD64: u8 = 1u8;
-public const ADDR_LOAD8: u8 = 2u8;
-public const ADDR_LOAD16: u8 = 3u8;
-public const ADDR_LOAD32: u8 = 4u8;
-public const ADDR_LOAD_PACKED: u8 = 5u8;
-public const ADDR_STORE_PACKED: u8 = 6u8;
-public const ADDR_STORE: u8 = 7u8;
-public const ADDR_ADDRESS_OFFSET: u8 = 8u8;
-public const ADDR_STORE64: u8 = 9u8;
-public const ADDR_LOAD_FRAME: u8 = 10u8;
-public const ADDR_STORE_FRAME: u8 = 11u8;
-public const ADDR_FRAME_ADDRESS: u8 = 12u8;
-public const ADDR_LOAD_INDEXED: u8 = 15u8;
-public const ADDR_STORE_INDEXED: u8 = 16u8;
-public const ADDR_COMPARE_MEM_I64: u8 = 17u8;
-public const ADDR_COMPARE_MEM_I64_IMM: u8 = 18u8;
-public const ADDR_ADD_MEM_I64: u8 = 19u8;
-public const ADDR_ACCESSOR_SCALAR_ACCESS: u8 = 20u8;
-public const ADDR_HOSTED_WRITE_BYTE_I32: u8 = 22u8;
-public const ADDR_SAVE_FLOATING_CONTROL: u8 = 23u8;
-public const ADDR_RESTORE_FLOATING_CONTROL: u8 = 24u8;
-
-public data SelectedAddressInput [copy] {
-    kind_tag: u8;
-    slot: u32;
-    byte_offset: i64;
-    byte_size: u8;
-    scale: u8;
-    flag: bool8;
-}
-
-public data PhysicalAddressOp [copy] {
-    kind: u8;
-    base_operand: u16;
-    index_operand: u16;
-    slot: u32;
-    byte_offset: i64;
-    byte_size: u8;
-    scale: u8;
-    flag: bool8;
-}
-
-machine addr_op(
-    kind: u8,
-    base_operand: u16,
-    index_operand: u16,
-    slot: u32,
-    byte_offset: i64,
-    byte_size: u8,
-    scale: u8,
-    flag: bool8
-) -> PhysicalAddressOp {
-    PhysicalAddressOp {
-        kind: kind,
-        base_operand: base_operand,
-        index_operand: index_operand,
-        slot: slot,
-        byte_offset: byte_offset,
-        byte_size: byte_size,
-        scale: scale,
-        flag: flag
-    }
-}
-
-public machine physical_address_operation(
-    inp: SelectedAddressInput
-) -> PhysicalAddressOp {
-    match inp.kind_tag {
-        1u8 -> addr_op(ADDR_LOAD64, 0u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, false),
-        2u8 -> addr_op(ADDR_LOAD8, 0u16, 0u16, 0u32, inp.byte_offset, 1u8, 0u8, false),
-        3u8 -> addr_op(ADDR_LOAD16, 0u16, 0u16, 0u32, inp.byte_offset, 2u8, 0u8, false),
-        4u8 -> addr_op(ADDR_LOAD32, 0u16, 0u16, 0u32, inp.byte_offset, 4u8, 0u8, false),
-        5u8 -> addr_op(ADDR_LOAD_PACKED, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
-        6u8 -> addr_op(ADDR_STORE_PACKED, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
-        7u8 -> addr_op(ADDR_STORE, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
-        8u8 -> addr_op(ADDR_ADDRESS_OFFSET, 0u16, 0u16, 0u32, inp.byte_offset, 0u8, 0u8, false),
-        9u8 -> addr_op(ADDR_STORE64, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
-        10u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 1u8, 0u8, false),
-        11u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 2u8, 0u8, false),
-        12u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 4u8, 0u8, false),
-        13u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
-        14u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
-        15u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 16u8, 0u8, false),
-        16u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 32u8, 0u8, false),
-        17u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 1u8, 0u8, false),
-        18u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 2u8, 0u8, false),
-        19u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 4u8, 0u8, false),
-        20u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
-        21u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 16u8, 0u8, false),
-        22u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 32u8, 0u8, false),
-        23u8 -> addr_op(ADDR_FRAME_ADDRESS, 0u16, 0u16, inp.slot, inp.byte_offset, 0u8, 0u8, false),
-        24u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 1u8, 1u8, false),
-        25u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 2u8, 2u8, false),
-        26u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 4u8, 4u8, false),
-        27u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, 0i64, 8u8, 8u8, false),
-        28u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, false),
-        29u8 -> addr_op(ADDR_STORE_INDEXED, 0u16, 1u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, false),
-        30u8 -> addr_op(ADDR_COMPARE_MEM_I64, 1u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, inp.flag),
-        31u8 -> addr_op(ADDR_COMPARE_MEM_I64_IMM, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
-        32u8 -> addr_op(ADDR_ADD_MEM_I64, 1u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, false),
-        33u8 -> addr_op(ADDR_ACCESSOR_SCALAR_ACCESS, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, inp.flag),
-        35u8 -> addr_op(ADDR_HOSTED_WRITE_BYTE_I32, 0u16, 0u16, inp.slot, 0i64, 4u8, 0u8, false),
-        36u8 -> addr_op(ADDR_SAVE_FLOATING_CONTROL, 0u16, 0u16, inp.slot, 0i64, 0u8, 0u8, false),
-        37u8 -> addr_op(ADDR_RESTORE_FLOATING_CONTROL, 0u16, 0u16, inp.slot, 0i64, 0u8, 0u8, false),
-        _ -> addr_op(ADDR_NONE, 0u16, 0u16, 0u32, 0i64, 0u8, 0u8, false)
-    }
-}
-
-// =========================================================================
 // Complete instruction plan builder (`build_instruction`)
 // =========================================================================
 
 public data InstructionEffectHeader [copy] {
     instruction_id: u32;
-    kind_tag: u8;
+    kind_tag: u16;
     implicit_unit_uses_mask: u64;
     implicit_unit_defs_mask: u64;
     implicit_unit_clobbers_mask: u64;
@@ -1218,7 +1068,7 @@ public data BuiltInstructionPlan [copy] {
     unit_uses_mask: u64;
     unit_defs_mask: u64;
     unit_clobbers_mask: u64;
-    address: PhysicalAddressOp;
+    address: |memory|::PhysicalAddressOperation;
 }
 
 data ResolveOperandsAcc [copy] {
@@ -1277,13 +1127,13 @@ machine empty_built_plan(
         unit_uses_mask: 0u64,
         unit_defs_mask: 0u64,
         unit_clobbers_mask: 0u64,
-        address: addr_op(ADDR_NONE, 0u16, 0u16, 0u32, 0i64, 0u8, 0u8, false)
+        address: |memory|::PhysicalAddressOperation { kind: |memory|::AddressKind::Absent, .. }
     }
 }
 
 public machine build_instruction_plan(
     instruction_id: u32,
-    addr_input: SelectedAddressInput,
+    selected: |ii|::SelectedInstructionKindDesc,
     selected_ops: @[SelectedOperandDesc],
     effect_hdr: InstructionEffectHeader,
     alternatives: @[AlternativeDesc],
@@ -1292,31 +1142,35 @@ public machine build_instruction_plan(
     out_footprints: @mutable [PhysicalOperandFootprint]
 ) -> BuiltInstructionPlan
     requires selected_ops.length <= out_footprints.length {
-    match effect_hdr.instruction_id != instruction_id || effect_hdr.kind_tag != addr_input.kind_tag {
+    match effect_hdr.instruction_id != instruction_id || effect_hdr.kind_tag != selected.tag {
         true -> empty_built_plan(plan_err(ERR_INSTRUCTION_MISMATCH, instruction_id, 0u32)),
-        _ -> {
-            let ops_acc: ResolveOperandsAcc = resolve_operands_loop(selected_ops, sorted_homes, views, 0u64, 0u64, 0u64, out_footprints);
-            match ops_acc.status.error_code != PLAN_OK {
-                true -> empty_built_plan(ops_acc.status),
-                _ -> {
-                    let fp_slice: @[PhysicalOperandFootprint] = @out_footprints[0u64..selected_ops.length];
-                    let choice: AlternativeChoiceResult = choose_alternative(instruction_id, fp_slice, alternatives, views);
-                    match choice.status.error_code != PLAN_OK {
-                        true -> empty_built_plan(choice.status),
-                        _ ->
-                            BuiltInstructionPlan {
-                                status: plan_ok(),
-                                chosen_index: choice.chosen_index,
-                                chosen_family: choice.chosen_family,
-                                chosen_variant: choice.chosen_variant,
-                                unit_uses_mask: effect_hdr.implicit_unit_uses_mask | ops_acc.read_mask,
-                                unit_defs_mask: effect_hdr.implicit_unit_defs_mask | ops_acc.write_mask,
-                                unit_clobbers_mask: effect_hdr.implicit_unit_clobbers_mask,
-                                address: physical_address_operation(addr_input)
+        _ ->
+            match |memory|::resolve(selected) {
+                |memory|::Resolution::Invalid -> empty_built_plan(plan_err(ERR_INSTRUCTION_MISMATCH, instruction_id, 0u32)),
+                |memory|::Resolution::Valid { address } -> {
+                    let ops_acc: ResolveOperandsAcc = resolve_operands_loop(selected_ops, sorted_homes, views, 0u64, 0u64, 0u64, out_footprints);
+                    match ops_acc.status.error_code != PLAN_OK {
+                        true -> empty_built_plan(ops_acc.status),
+                        _ -> {
+                            let fp_slice: @[PhysicalOperandFootprint] = @out_footprints[0u64..selected_ops.length];
+                            let choice: AlternativeChoiceResult = choose_alternative(instruction_id, fp_slice, alternatives, views);
+                            match choice.status.error_code != PLAN_OK {
+                                true -> empty_built_plan(choice.status),
+                                _ ->
+                                    BuiltInstructionPlan {
+                                        status: plan_ok(),
+                                        chosen_index: choice.chosen_index,
+                                        chosen_family: choice.chosen_family,
+                                        chosen_variant: choice.chosen_variant,
+                                        unit_uses_mask: effect_hdr.implicit_unit_uses_mask | ops_acc.read_mask,
+                                        unit_defs_mask: effect_hdr.implicit_unit_defs_mask | ops_acc.write_mask,
+                                        unit_clobbers_mask: effect_hdr.implicit_unit_clobbers_mask,
+                                        address: address
+                                    }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
