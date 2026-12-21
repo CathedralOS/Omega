@@ -189,6 +189,24 @@ public machine test_static_interrupt_admission_validation(
     require_ok(|ah|::validate_static_interrupt_admission(true, @regs[..], @props_ok[..]) == |ah|::INT_WASM_UNSUPPORTED);
     require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_empty[..]) == |ah|::INT_MISSING_REACHED_HANDLER);
     require_ok(|ah|::validate_static_interrupt_admission(false, @regs[..], @props_dup_placement[..]) == |ah|::INT_DUP_PROPOSAL);
+
+    // Reached handler (2, 20, app=0) must not be masked by an unreached
+    // registration (1, 10, app=0) sharing the same application_index.
+    let aliased_regs: [|ah|::InterruptRegRow; 2] = [
+        |ah|::InterruptRegRow {
+            machine_id: 1u32,
+            operation_id: 10u32,
+            application_index: 0u32,
+            is_reached: false
+        },
+        |ah|::InterruptRegRow {
+            machine_id: 2u32,
+            operation_id: 20u32,
+            application_index: 0u32,
+            is_reached: true
+        }
+    ];
+    require_ok(|ah|::validate_static_interrupt_admission(false, @aliased_regs[..], @props_ok[..]) == |ah|::INT_MISSING_REACHED_HANDLER);
 }
 
 public machine test_task_wcsu_stack_composition(
@@ -330,6 +348,24 @@ public machine test_task_wcsu_stack_composition(
         @mutable bufs.ret_align[..]
     );
     require_ok(bad_res.code == |tse|::STACK_NON_SUSP_CALLS_SUSP);
+
+    // Reject zero local_bytes frame (mirrors stack.rs::validate_task_stack_frame_summary).
+    let zero_local_frames: [|tse|::FrameSummary; 1] = [|tse|::FrameSummary { frame_id: 1u64, local_bytes: 0u64, alignment: 8u64, may_suspend: false, call_start: 0u64, call_count: 0u64 }];
+    let empty_targets: [u64; 0] = [];
+    let zero_res: |tse|::StackResult = |tse|::validate_and_compose_task_stack(
+        1u64,
+        false,
+        16u64,
+        8u64,
+        @zero_local_frames[..],
+        @empty_targets[..],
+        @mutable bufs.visit_state[..],
+        @mutable bufs.memo_bytes[..],
+        @mutable bufs.memo_align[..],
+        @mutable bufs.ret_bytes[..],
+        @mutable bufs.ret_align[..]
+    );
+    require_ok(zero_res.code == |tse|::STACK_ZERO_LOCAL_BYTES);
 }
 
 public machine test_assumed_installation_and_callback_placements(
@@ -358,6 +394,17 @@ public machine test_assumed_installation_and_callback_placements(
     ];
     let ra: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@regs[..], @ambig_calls[..], 1u64);
     require_ok(ra.status == |tse|::ASSUME_AMBIGUOUS);
+
+    // Duplicate (machine_id, op_id) registrations follow last-wins semantics (mirrors scopes.rs).
+    let dup_regs: [|tse|::RegSite; 2] = [
+        |tse|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 10u64 },
+        |tse|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 20u64 }
+    ];
+    let old_boundary_call: [|tse|::ClosureCall; 1] = [|tse|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 10u64 }];
+    let new_boundary_call: [|tse|::ClosureCall; 1] = [|tse|::ClosureCall { machine_id: 1u64, op_id: 1u64, boundary: 20u64 }];
+    require_ok(|tse|::resolve_assumed_installation_site(@dup_regs[..], @old_boundary_call[..], 1u64).status == |tse|::ASSUME_ABSENT);
+    let r_latest: |tse|::AssumedSiteResult = |tse|::resolve_assumed_installation_site(@dup_regs[..], @new_boundary_call[..], 1u64);
+    require_ok(r_latest.status == |tse|::ASSUME_UNIQUE && r_latest.owner_machine == 1u64);
 
     // Callback placements: unique in-bounds, duplicate, and out-of-bounds.
     let cb_ok: [u64; 3] = [2u64, 0u64, 1u64];
@@ -469,6 +516,15 @@ public machine test_provider_candidate_selection(
     // Ungrouped / interleaved duplicate boundary fails closed as invalid catalog.
     let ungrouped_cat: [|ib|::CandidateRow; 3] = [cands[0u64], cands[2u64], cands[1u64]];
     require_ok(|ib|::select_provider_candidates(@ungrouped_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
+
+    // Zero boundary fails closed as invalid catalog.
+    let zero_boundary_cat: [|ib|::CandidateRow; 1] = [|ib|::CandidateRow { boundary: 0u64, req_id: 10u64, decl_id: 100u64, provider_id: 201u64, machine_id: 702u64 }];
+    require_ok(|ib|::select_provider_candidates(@zero_boundary_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
+
+    // Zero candidate identity fields never match even if selected row carries 0.
+    let zero_id_cat: [|ib|::CandidateRow; 1] = [|ib|::CandidateRow { boundary: 1u64, req_id: 10u64, decl_id: 0u64, provider_id: 201u64, machine_id: 702u64 }];
+    let zero_id_sel: [|ib|::SelectedAdapterRow; 1] = [|ib|::SelectedAdapterRow { req_id: 10u64, decl_id: 0u64, provider_id: 201u64, machine_id: 702u64 }];
+    require_ok(|ib|::select_provider_candidates(@zero_id_cat[..], @zero_id_sel[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_MISMATCH);
 }
 
 public machine test_source_evaluated_import_rejoin(
@@ -529,6 +585,8 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_STATIC_INTERRUPT));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_FIXED_ACTIVATION));
     require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_MEMORY_GROW));
+    require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_ALPHA_CONSOLE_READ_BYTE));
+    require_ok(|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_ALPHA_CONSOLE_WRITE_BYTE));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_ATOMIC_WAIT32));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_ATOMIC_WAIT64));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_WASM_ATOMIC_NOTIFY));
@@ -541,6 +599,17 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|ah|::is_admitted_interrupt_mechanism(@empty[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
     require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 0u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
     require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u32, 9u8));
+
+    // Unsorted, duplicate-boundary, or corrupted interrupt mechanism tables fail closed.
+    let unsorted_verified: [|ah|::AdmittedInterruptMechanismRow; 2] = [verified[1u64], verified[0u64]];
+    let dup_verified: [|ah|::AdmittedInterruptMechanismRow; 2] = [verified[0u64], verified[0u64]];
+    let bad_op_verified: [|ah|::AdmittedInterruptMechanismRow; 2] = [
+        verified[0u64],
+        |ah|::AdmittedInterruptMechanismRow { boundary_id: 4u32, operation: 9u8 }
+    ];
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@unsorted_verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@dup_verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@bad_op_verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
 
     // Native StaticInterrupt builtin passes only when engine, boundary,
     // canonical declaration operation, and admitted mechanism all agree.
@@ -593,6 +662,13 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     mutable non_owned_activation: |ah|::BuiltinSyncAdmissionRequest = valid_activation;
     non_owned_activation.caller_owned_transfers = false;
     require_ok(!|ah|::admit_compiler_builtin_synchronization(non_owned_activation, @empty[..]));
+    mutable zero_bnd_activation: |ah|::BuiltinSyncAdmissionRequest = valid_activation;
+    zero_bnd_activation.settlement_boundary_id = 0u32;
+    zero_bnd_activation.builtin_boundary_id = 0u32;
+    require_ok(!|ah|::admit_compiler_builtin_synchronization(zero_bnd_activation, @empty[..]));
+    mutable bad_engine_activation: |ah|::BuiltinSyncAdmissionRequest = valid_activation;
+    bad_engine_activation.engine = 99u8;
+    require_ok(!|ah|::admit_compiler_builtin_synchronization(bad_engine_activation, @empty[..]));
 
     // Wasm atomic wait requires immediate wait; notify always passes.
     let wait32_immediate: |ah|::BuiltinSyncAdmissionRequest = |ah|::BuiltinSyncAdmissionRequest {
@@ -847,10 +923,13 @@ public machine test_wired_authority_subpackages_admission_and_refusals(
     let bad_perm: |ah|::AuthorityAdmissionVerdict = |ah|::admit_terminal_authority_closure(base_req, @perms_dup[..], @review_ctx, @posix_pairs[..], 1u64);
     require_ok(bad_perm.status == |ah|::AUTH_ADMIT_ERR_PERMISSION_CUSTODY);
 
-    // Negative 2: missing boundary in ReviewContext refused (`AUTH_ADMIT_ERR_REVIEW_CONTEXT`).
+    // Negative 2: missing boundary or non-OK ReviewContext refused (`AUTH_ADMIT_ERR_REVIEW_CONTEXT`).
     mutable missing_bnd_req: |ah|::AuthorityAdmissionRequest = base_req;
     missing_bnd_req.boundary_id = 99u64;
     require_ok(|ah|::admit_terminal_authority_closure(missing_bnd_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_CONTEXT);
+    mutable failed_ctx: |auth_ctx|::ReviewContext = review_ctx;
+    failed_ctx.status = |auth_ctx|::RC_ERR_DUPLICATE_MECHANISM;
+    require_ok(|ah|::admit_terminal_authority_closure(base_req, @perms_ok[..], @failed_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_CONTEXT);
 
     // Negative 3: uncommitted intrinsic family refused (`AUTH_ADMIT_ERR_POLICY_MECHANISM`).
     mutable bad_policy_req: |ah|::AuthorityAdmissionRequest = base_req;
@@ -867,10 +946,16 @@ public machine test_wired_authority_subpackages_admission_and_refusals(
     bad_posix_req.posix_artifact_psi = 43u64;
     require_ok(|ah|::admit_terminal_authority_closure(bad_posix_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_POSIX_MECHANISM);
 
-    // Negative 6: malformed isolated execution private_fs flag refused (`AUTH_ADMIT_ERR_ISOLATED_GRANT`).
+    // Negative 6: malformed isolated execution private_fs, finite_input, or unknown target refused (`AUTH_ADMIT_ERR_ISOLATED_GRANT`).
     mutable bad_iso_req: |ah|::AuthorityAdmissionRequest = base_req;
     bad_iso_req.isolated_private_fs = 2u64;
     require_ok(|ah|::admit_terminal_authority_closure(bad_iso_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_ISOLATED_GRANT);
+    mutable bad_iso_target_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_iso_target_req.isolated_target = 0u64;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_iso_target_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_ISOLATED_GRANT);
+    mutable bad_iso_input_req: |ah|::AuthorityAdmissionRequest = base_req;
+    bad_iso_input_req.isolated_finite_input = 2u64;
+    require_ok(|ah|::admit_terminal_authority_closure(bad_iso_input_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_ISOLATED_GRANT);
 
     // Negative 7: isolated execution with non-zero interrupt scopes or port write on non-x86_64 refused (`AUTH_ADMIT_ERR_REVIEW_POLICY`).
     mutable bad_scope_req: |ah|::AuthorityAdmissionRequest = base_req;

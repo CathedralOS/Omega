@@ -470,18 +470,19 @@ machine check_proposals_loop(
     }
 }
 
-machine proposal_covers_app(
+machine proposal_covers_reg(
     props: @[InterruptProposalRow],
-    app_idx: u32,
+    reg: InterruptRegRow,
     idx: u64
 ) -> bool8
     requires idx <= props.length
     terminates by props.length - idx {
     transition idx < props.length {
         true -> {
-            match props[idx].application_index == app_idx {
+            let p: InterruptProposalRow = props[idx];
+            match p.machine_id == reg.machine_id && p.operation_id == reg.operation_id && p.application_index == reg.application_index {
                 true -> true,
-                _ -> proposal_covers_app(props, app_idx, idx + 1u64)
+                _ -> proposal_covers_reg(props, reg, idx + 1u64)
             }
         },
         _ -> false
@@ -498,7 +499,7 @@ machine check_reached_coverage_loop(
     transition idx < regs.length {
         true -> {
             let r: InterruptRegRow = regs[idx];
-            match r.is_reached && !proposal_covers_app(props, r.application_index, 0u64) {
+            match r.is_reached && !proposal_covers_reg(props, r, 0u64) {
                 true -> false,
                 _ -> check_reached_coverage_loop(regs, props, idx + 1u64)
             }
@@ -567,6 +568,8 @@ public const BUILTIN_PROGRAM_STORAGE_ENTRY: u8 = 14u8;
 public const BUILTIN_HOSTED_WRITE_BYTE_I32: u8 = 15u8;
 public const BUILTIN_WASM_MEMORY_GROW: u8 = 16u8;
 public const BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC: u8 = 17u8;
+public const BUILTIN_ALPHA_CONSOLE_READ_BYTE: u8 = 18u8;
+public const BUILTIN_ALPHA_CONSOLE_WRITE_BYTE: u8 = 19u8;
 
 public const REALIZATION_OPAQUE_FOREIGN: u8 = 0u8;
 public const REALIZATION_CHECKED_COMPONENT: u8 = 1u8;
@@ -590,17 +593,39 @@ public data BuiltinSyncAdmissionRequest [copy] {
     wait_is_immediate: bool8;
 }
 
-// Mirrors `admit_providers.rs::admitted_interrupt`: binary search over sorted
-// boundary rows issued by `static_interrupts::settle`.
+// Mirrors `admit_providers.rs::admitted_interrupt`: fail-closed binary search
+// over strictly sorted, valid boundary rows issued by `static_interrupts::settle`.
 public machine is_admitted_interrupt_mechanism(
     mechanisms: @[AdmittedInterruptMechanismRow],
     boundary_id: u32,
     operation: u8
 ) -> bool8
     reaches none {
-    match boundary_id == 0u32 || operation > STATIC_INTERRUPT_OP_MAX {
+    match boundary_id == 0u32 || operation > STATIC_INTERRUPT_OP_MAX || !mechanisms_valid_and_strictly_sorted(mechanisms, 0u64) {
         true -> false,
         false -> search_mechanism(mechanisms, 0u64, mechanisms.length, boundary_id, operation)
+    }
+
+    machine mechanisms_valid_and_strictly_sorted(
+        rows: @[AdmittedInterruptMechanismRow],
+        idx: u64
+    ) -> bool8
+        requires idx <= rows.length
+        terminates by rows.length - idx {
+        transition idx < rows.length {
+            false -> true,
+            true -> {
+                let row: AdmittedInterruptMechanismRow = rows[idx];
+                match row.boundary_id == 0u32 || row.operation > STATIC_INTERRUPT_OP_MAX {
+                    true -> false,
+                    false ->
+                        match idx > 0u64 && rows[idx - 1u64].boundary_id >= row.boundary_id {
+                            true -> false,
+                            false -> mechanisms_valid_and_strictly_sorted(rows, idx + 1u64)
+                        }
+                }
+            }
+        }
     }
 
     machine search_mechanism(
@@ -647,39 +672,43 @@ public machine is_serial_compiler_builtin(
     builtin_kind: u8
 ) -> bool8
     reaches none {
-    builtin_kind >= BUILTIN_EMPTY_RUN_RELEASE && builtin_kind <= BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC
+    builtin_kind >= BUILTIN_EMPTY_RUN_RELEASE && builtin_kind <= BUILTIN_ALPHA_CONSOLE_WRITE_BYTE
 }
 
 // Mirrors `admit_providers.rs` synchronization admission check for compiler
-// builtins (lines 366-409).
+// builtins (lines 366-409). Unknown execution engine tags fail closed.
 public machine admit_compiler_builtin_synchronization(
     request: BuiltinSyncAdmissionRequest,
     interrupt_mechanisms: @[AdmittedInterruptMechanismRow]
 ) -> bool8
     reaches none {
-    match is_serial_compiler_builtin(request.builtin_kind) {
-        true -> true,
+    match request.engine != ENGINE_NATIVE && request.engine != ENGINE_PSI {
+        true -> false,
         false ->
-            match request.builtin_kind == BUILTIN_STATIC_INTERRUPT {
-                true ->
-                    request.engine == ENGINE_NATIVE && request.builtin_boundary_id == request.settlement_boundary_id && request.declared_has_operation
-                        && request.declared_operation == request.builtin_operation && is_admitted_interrupt_mechanism(
-                        interrupt_mechanisms,
-                        request.builtin_boundary_id,
-                        request.builtin_operation
-                    ),
+            match is_serial_compiler_builtin(request.builtin_kind) {
+                true -> true,
                 false ->
-                    match request.builtin_kind == BUILTIN_FIXED_ACTIVATION {
+                    match request.builtin_kind == BUILTIN_STATIC_INTERRUPT {
                         true ->
-                            request.builtin_boundary_id == request.settlement_boundary_id && request.declared_has_operation && request.declared_operation == request.builtin_operation
-                                && request.caller_owned_transfers,
+                            request.engine == ENGINE_NATIVE && request.builtin_boundary_id == request.settlement_boundary_id && request.declared_has_operation
+                                && request.declared_operation == request.builtin_operation && is_admitted_interrupt_mechanism(
+                                interrupt_mechanisms,
+                                request.builtin_boundary_id,
+                                request.builtin_operation
+                            ),
                         false ->
-                            match request.builtin_kind == BUILTIN_WASM_ATOMIC_NOTIFY {
-                                true -> true,
+                            match request.builtin_kind == BUILTIN_FIXED_ACTIVATION {
+                                true ->
+                                    request.builtin_boundary_id != 0u32 && request.builtin_boundary_id == request.settlement_boundary_id && request.declared_has_operation
+                                        && request.declared_operation == request.builtin_operation && request.caller_owned_transfers,
                                 false ->
-                                    match request.builtin_kind == BUILTIN_WASM_ATOMIC_WAIT32 || request.builtin_kind == BUILTIN_WASM_ATOMIC_WAIT64 {
-                                        true -> request.wait_is_immediate,
-                                        false -> false
+                                    match request.builtin_kind == BUILTIN_WASM_ATOMIC_NOTIFY {
+                                        true -> true,
+                                        false ->
+                                            match request.builtin_kind == BUILTIN_WASM_ATOMIC_WAIT32 || request.builtin_kind == BUILTIN_WASM_ATOMIC_WAIT64 {
+                                                true -> request.wait_is_immediate,
+                                                false -> false
+                                            }
                                     }
                             }
                     }
@@ -800,65 +829,71 @@ public machine admit_terminal_authority_closure(
     let perm_status: u8 = |auth_perm|::validate_package_permission_custody(permission_rows);
     match perm_status != |auth_perm|::PERM_OK {
         true -> auth_fail(AUTH_ADMIT_ERR_PERMISSION_CUSTODY, root_checked, perm_status),
-        false -> {
-            let bnd: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary(review_context, request.boundary_id);
-            let mech: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism(review_context, request.boundary_id);
-            match !bnd.found || !mech.found {
+        false ->
+            match review_context.status != |auth_ctx|::RC_OK {
                 true -> auth_fail(AUTH_ADMIT_ERR_REVIEW_CONTEXT, root_checked, perm_status),
-                false ->
-                    match !|auth_policy|::is_committed_policy_mechanism(request.intrinsic_family) {
-                        true -> auth_fail(AUTH_ADMIT_ERR_POLICY_MECHANISM, root_checked, perm_status),
-                        false -> {
-                            let intr_classes: u64 = |auth_policy|::classify_compiler_intrinsic(request.intrinsic_family);
-                            let syscall_lookup: |auth_host|::AuthorityLookup = match request.check_linux_syscall {
-                                true -> |auth_host|::classify_linux_direct_syscall(request.is_arm64, request.linux_syscall_number),
-                                false -> |auth_host|::AuthorityLookup { known: true, classes: 0u64 }
-                            };
-                            match !syscall_lookup.known {
-                                true -> auth_fail(AUTH_ADMIT_ERR_HOST_SYSCALL, root_checked, perm_status),
+                false -> {
+                    let bnd: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary(review_context, request.boundary_id);
+                    let mech: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism(review_context, request.boundary_id);
+                    match !bnd.found || !mech.found {
+                        true -> auth_fail(AUTH_ADMIT_ERR_REVIEW_CONTEXT, root_checked, perm_status),
+                        false ->
+                            match !|auth_policy|::is_committed_policy_mechanism(request.intrinsic_family) {
+                                true -> auth_fail(AUTH_ADMIT_ERR_POLICY_MECHANISM, root_checked, perm_status),
                                 false -> {
-                                    let posix_res: |auth_ext|::PosixCheckResult = match request.check_posix_mechanism {
-                                        true ->
-                                            |auth_ext|::verify_posix_checked_mechanism(
-                                                request.posix_plan_psi,
-                                                request.posix_artifact_psi,
-                                                1u64,
-                                                1u64,
-                                                1u64,
-                                                0u64,
-                                                request.posix_manifest_id,
-                                                request.posix_entry_id,
-                                                request.boundary_id,
-                                                posix_pairs,
-                                                posix_pair_count
-                                            ),
-                                        false -> |auth_ext|::PosixCheckResult { status: |auth_ext|::EM_OK, checked_contract_digest: 0u64 }
+                                    let intr_classes: u64 = |auth_policy|::classify_compiler_intrinsic(request.intrinsic_family);
+                                    let syscall_lookup: |auth_host|::AuthorityLookup = match request.check_linux_syscall {
+                                        true -> |auth_host|::classify_linux_direct_syscall(request.is_arm64, request.linux_syscall_number),
+                                        false -> |auth_host|::AuthorityLookup { known: true, classes: 0u64 }
                                     };
-                                    match posix_res.status != |auth_ext|::EM_OK {
-                                        true -> auth_fail(AUTH_ADMIT_ERR_POSIX_MECHANISM, root_checked, perm_status),
+                                    match !syscall_lookup.known {
+                                        true -> auth_fail(AUTH_ADMIT_ERR_HOST_SYSCALL, root_checked, perm_status),
                                         false -> {
-                                            let grant: |auth_iso|::IsolatedExecutionGrant = |auth_iso|::captured_process_grant(
-                                                request.isolated_target,
-                                                request.isolated_finite_input,
-                                                request.isolated_private_fs
-                                            );
-                                            match grant.private_filesystem > 1u64 {
-                                                true -> auth_fail(AUTH_ADMIT_ERR_ISOLATED_GRANT, root_checked, perm_status),
+                                            let posix_res: |auth_ext|::PosixCheckResult = match request.check_posix_mechanism {
+                                                true ->
+                                                    |auth_ext|::verify_posix_checked_mechanism(
+                                                        request.posix_plan_psi,
+                                                        request.posix_artifact_psi,
+                                                        1u64,
+                                                        1u64,
+                                                        1u64,
+                                                        0u64,
+                                                        request.posix_manifest_id,
+                                                        request.posix_entry_id,
+                                                        request.boundary_id,
+                                                        posix_pairs,
+                                                        posix_pair_count
+                                                    ),
+                                                false -> |auth_ext|::PosixCheckResult { status: |auth_ext|::EM_OK, checked_contract_digest: 0u64 }
+                                            };
+                                            match posix_res.status != |auth_ext|::EM_OK {
+                                                true -> auth_fail(AUTH_ADMIT_ERR_POSIX_MECHANISM, root_checked, perm_status),
                                                 false -> {
-                                                    let scopes_ok: bool8 = |auth_review|::check_isolated_interrupt_scopes(request.isolated_interrupt_scope_count);
-                                                    let port_ok: bool8 = !request.uses_port_write || |auth_review|::validate_port_write_target(request.target_arch);
-                                                    match !scopes_ok || !port_ok {
-                                                        true -> auth_fail(AUTH_ADMIT_ERR_REVIEW_POLICY, root_checked, perm_status),
-                                                        false ->
-                                                            AuthorityAdmissionVerdict {
-                                                                status: AUTH_ADMIT_OK,
-                                                                root_is_checked: root_checked,
-                                                                permission_status: perm_status,
-                                                                intrinsic_classes: intr_classes,
-                                                                syscall_classes: syscall_lookup.classes,
-                                                                isolated_grant_mask: grant.classes_mask,
-                                                                posix_contract_digest: posix_res.checked_contract_digest
+                                                    let grant: |auth_iso|::IsolatedExecutionGrant = |auth_iso|::captured_process_grant(
+                                                        request.isolated_target,
+                                                        request.isolated_finite_input,
+                                                        request.isolated_private_fs
+                                                    );
+                                                    match request.isolated_finite_input > 1u64 || request.isolated_private_fs > 1u64 || grant.target == 0u64
+                                                            || grant.private_filesystem > 1u64 {
+                                                        true -> auth_fail(AUTH_ADMIT_ERR_ISOLATED_GRANT, root_checked, perm_status),
+                                                        false -> {
+                                                            let scopes_ok: bool8 = |auth_review|::check_isolated_interrupt_scopes(request.isolated_interrupt_scope_count);
+                                                            let port_ok: bool8 = !request.uses_port_write || |auth_review|::validate_port_write_target(request.target_arch);
+                                                            match !scopes_ok || !port_ok {
+                                                                true -> auth_fail(AUTH_ADMIT_ERR_REVIEW_POLICY, root_checked, perm_status),
+                                                                false ->
+                                                                    AuthorityAdmissionVerdict {
+                                                                        status: AUTH_ADMIT_OK,
+                                                                        root_is_checked: root_checked,
+                                                                        permission_status: perm_status,
+                                                                        intrinsic_classes: intr_classes,
+                                                                        syscall_classes: syscall_lookup.classes,
+                                                                        isolated_grant_mask: grant.classes_mask,
+                                                                        posix_contract_digest: posix_res.checked_contract_digest
+                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -866,9 +901,8 @@ public machine admit_terminal_authority_closure(
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
