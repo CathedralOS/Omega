@@ -507,13 +507,6 @@ data ConstLookup [copy] {
     value: u64;
 }
 
-public data BlockRead64 [copy] {
-    value_id: u32;
-    operation_id: u32;
-    sequence_place_id: u64;
-    constant_offset: u64;
-}
-
 public machine byte_slice_alias_plan_empty(
 ) -> ByteSliceArrayAliasPlan {
     ByteSliceArrayAliasPlan { alias_len: 0u64, elidable_read_len: 0u64, overflowed: false }
@@ -938,9 +931,9 @@ machine is_function_param_value(
     }
 }
 
-// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `BlockRead64` by `value_id`.
+// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `|svt|::BlockByteRead` by `value_id`.
 machine block_reads_is_sorted_loop(
-    arr: @[BlockRead64],
+    arr: @[|svt|::BlockByteRead],
     len: u64,
     idx: u64
 ) -> bool8
@@ -959,7 +952,7 @@ machine block_reads_is_sorted_loop(
 }
 
 machine block_reads_sift_down(
-    arr: @mutable [BlockRead64],
+    arr: @mutable [|svt|::BlockByteRead],
     end: u64,
     root: u64
 )
@@ -985,7 +978,7 @@ machine block_reads_sift_down(
             transition best > root && end - best < end - root && arr[root].value_id < arr[best].value_id {
                 false -> {},
                 true -> {
-                    let tmp: BlockRead64 = arr[root];
+                    let tmp: |svt|::BlockByteRead = arr[root];
                     arr[root] = arr[best];
                     arr[best] = tmp;
                     block_reads_sift_down(arr, end, best)
@@ -996,7 +989,7 @@ machine block_reads_sift_down(
 }
 
 machine block_reads_heapify_loop(
-    arr: @mutable [BlockRead64],
+    arr: @mutable [|svt|::BlockByteRead],
     len: u64,
     rem: u64
 )
@@ -1014,7 +1007,7 @@ machine block_reads_heapify_loop(
 }
 
 machine block_reads_extract_loop(
-    arr: @mutable [BlockRead64],
+    arr: @mutable [|svt|::BlockByteRead],
     end: u64
 )
     requires end <= arr.length
@@ -1023,7 +1016,7 @@ machine block_reads_extract_loop(
         true -> {},
         false -> {
             let last: u64 = end - 1u64;
-            let tmp: BlockRead64 = arr[0u64];
+            let tmp: |svt|::BlockByteRead = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
             block_reads_sift_down(arr, last, 0u64);
@@ -1033,7 +1026,7 @@ machine block_reads_extract_loop(
 }
 
 machine sort_block_reads(
-    arr: @mutable [BlockRead64],
+    arr: @mutable [|svt|::BlockByteRead],
     len: u64
 )
     requires len <= arr.length {
@@ -1047,168 +1040,6 @@ machine sort_block_reads(
                     block_reads_extract_loop(arr, len);
                 }
             }
-    }
-}
-
-data BlockRead64Lookup [copy] {
-    found: bool8;
-    entry: BlockRead64;
-}
-
-machine bsearch_block_read_64(
-    arr: @[BlockRead64],
-    len: u64,
-    target_value: u32,
-    low: u64,
-    rem: u64
-) -> BlockRead64Lookup
-    requires len <= arr.length
-    requires low <= len
-    requires rem <= len - low
-    terminates by rem {
-    transition rem > 0u64 {
-        false -> BlockRead64Lookup {
-                found: false,
-                entry: BlockRead64 {
-                    value_id: 0u32,
-                    operation_id: 0u32,
-                    sequence_place_id: 0u64,
-                    constant_offset: 0u64
-                }
-            },
-        true -> {
-            let half: u64 = rem / 2u64;
-            transition half < rem && half <= len - low {
-                false ->
-                    BlockRead64Lookup {
-                        found: false,
-                        entry: BlockRead64 {
-                            value_id: 0u32,
-                            operation_id: 0u32,
-                            sequence_place_id: 0u64,
-                            constant_offset: 0u64
-                        }
-                    },
-                true -> {
-                    let mid: u64 = low + half;
-                    transition mid < len {
-                        false ->
-                            BlockRead64Lookup {
-                                found: false,
-                                entry: BlockRead64 {
-                                    value_id: 0u32,
-                                    operation_id: 0u32,
-                                    sequence_place_id: 0u64,
-                                    constant_offset: 0u64
-                                }
-                            },
-                        true -> {
-                            let entry: BlockRead64 = arr[mid];
-                            match entry.value_id == target_value {
-                                true -> BlockRead64Lookup { found: true, entry: entry },
-                                false ->
-                                    match entry.value_id < target_value {
-                                        true -> bsearch_block_read_64(arr, len, target_value, mid + 1u64, rem - (half + 1u64)),
-                                        false -> bsearch_block_read_64(arr, len, target_value, low, half)
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-data MatchBlockElementsResult [copy] {
-    matched: bool8;
-    sequence_place_id: u64;
-    base_offset: u32;
-}
-
-machine match_block_elements_loop(
-    element_pool: @[u32],
-    elem_start: u64,
-    elem_len: u64,
-    reads: @[BlockRead64],
-    read_len: u64,
-    ordinal: u64,
-    has_base: bool8,
-    matched_seq: u64,
-    base_offset: u64,
-    read_ops_out: @mutable [u32]
-) -> MatchBlockElementsResult
-    requires elem_start <= element_pool.length
-    requires elem_len <= element_pool.length - elem_start
-    requires elem_len <= read_ops_out.length
-    requires read_len <= reads.length
-    requires ordinal <= elem_len
-    requires base_offset <= 4294967295u64
-    terminates by elem_len - ordinal {
-    transition ordinal < elem_len {
-        false ->
-            match has_base {
-                true -> MatchBlockElementsResult {
-                        matched: true,
-                        sequence_place_id: matched_seq,
-                        base_offset: base_offset as u32
-                    },
-                false -> MatchBlockElementsResult { matched: false, sequence_place_id: 0u64, base_offset: 0u32 }
-            },
-        true -> {
-            let elem_val: u32 = element_pool[elem_start + ordinal];
-            let lk: BlockRead64Lookup = bsearch_block_read_64(reads, read_len, elem_val, 0u64, read_len);
-            match lk.found {
-                false -> MatchBlockElementsResult { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
-                true -> {
-                    read_ops_out[ordinal] = lk.entry.operation_id;
-                    match has_base {
-                        false -> {
-                            transition lk.entry.constant_offset <= 4294967295u64 {
-                                false -> MatchBlockElementsResult { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
-                                true ->
-                                    match_block_elements_loop(
-                                        element_pool,
-                                        elem_start,
-                                        elem_len,
-                                        reads,
-                                        read_len,
-                                        ordinal + 1u64,
-                                        true,
-                                        lk.entry.sequence_place_id,
-                                        lk.entry.constant_offset,
-                                        read_ops_out
-                                    )
-                            }
-                        },
-                        true -> {
-                            transition ordinal <= 4294967295u64 {
-                                false -> MatchBlockElementsResult { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
-                                true -> {
-                                    let expected: u64 = base_offset + ordinal;
-                                    match lk.entry.sequence_place_id == matched_seq && lk.entry.constant_offset == expected {
-                                        false -> MatchBlockElementsResult { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
-                                        true ->
-                                            match_block_elements_loop(
-                                                element_pool,
-                                                elem_start,
-                                                elem_len,
-                                                reads,
-                                                read_len,
-                                                ordinal + 1u64,
-                                                true,
-                                                matched_seq,
-                                                base_offset,
-                                                read_ops_out
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1259,10 +1090,11 @@ machine append_elidable_reads_loop(
 data BlockMatchScratch [copy] {
     block_read_len: u64;
     block_reads_sorted: bool8;
+    order: |svt|::ReadOrder;
 }
 
 machine is_block_read_still_sorted(
-    reads: @[BlockRead64],
+    reads: @[|svt|::BlockByteRead],
     r_len: u64,
     next_value_id: u32,
     was_sorted: bool8
@@ -1290,7 +1122,7 @@ machine process_block_instructions_loop(
     end_idx: u64,
     idx: u64,
     scratch: @mutable BlockMatchScratch,
-    block_reads: @mutable [BlockRead64],
+    block_reads: @mutable [|svt|::BlockByteRead],
     read_ops: @mutable [u32],
     plan_hdr: @mutable ByteSliceArrayAliasPlan,
     aliases: @mutable [ByteSliceArrayAlias],
@@ -1362,7 +1194,7 @@ machine process_block_instructions_loop(
                                                 row.result_value_id,
                                                 scratch.block_reads_sorted
                                             );
-                                            block_reads[r_len] = BlockRead64 {
+                                            block_reads[r_len] = |svt|::BlockByteRead {
                                                 value_id: row.result_value_id,
                                                 operation_id: row.operation_id,
                                                 sequence_place_id: row.source_place_id,
@@ -1421,7 +1253,8 @@ machine process_block_instructions_loop(
                             ),
                         true -> {
                             let r_len: u64 = scratch.block_read_len;
-                            transition r_len <= block_reads.length && row.elem_len <= read_ops.length {
+                            transition r_len <= block_reads.length && row.elem_len <= read_ops.length && row.elem_start <= element_pool.length
+                                    && row.elem_len <= element_pool.length - row.elem_start {
                                 false -> false,
                                 true -> {
                                     match scratch.block_reads_sorted {
@@ -1429,18 +1262,13 @@ machine process_block_instructions_loop(
                                         false -> {
                                             sort_block_reads(block_reads, r_len);
                                             scratch.block_reads_sorted = true;
+                                            scratch.order.checked = 0;
                                         }
                                     };
-                                    let matched: MatchBlockElementsResult = match_block_elements_loop(
-                                        element_pool,
-                                        row.elem_start,
-                                        row.elem_len,
-                                        @block_reads[..],
-                                        r_len,
-                                        0u64,
-                                        false,
-                                        0u64,
-                                        0u64,
+                                    let matched: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(
+                                        @mutable scratch.order,
+                                        @element_pool[row.elem_start..row.elem_start + row.elem_len],
+                                        @block_reads[0u64..r_len],
                                         read_ops
                                     );
                                     match matched.matched {
@@ -1541,7 +1369,7 @@ machine process_blocks_loop(
     immutable_overflow_slots: @[u32],
     block_idx: u64,
     scratch: @mutable BlockMatchScratch,
-    block_reads: @mutable [BlockRead64],
+    block_reads: @mutable [|svt|::BlockByteRead],
     read_ops: @mutable [u32],
     plan_hdr: @mutable ByteSliceArrayAliasPlan,
     aliases: @mutable [ByteSliceArrayAlias],
@@ -1561,6 +1389,7 @@ machine process_blocks_loop(
                 true -> {
                     scratch.block_read_len = 0u64;
                     scratch.block_reads_sorted = true;
+                    scratch.order.checked = 0;
                     let end_idx: u64 = blk.inst_start + blk.inst_len;
                     match process_block_instructions_loop(
                             rows,
@@ -1878,7 +1707,7 @@ public machine analyze_byte_slice_array_aliases(
     constants_scratch: @mutable [ValueConstEntry],
     derived_edges_scratch: @mutable [PlaceEdge64],
     written_seqs_scratch: @mutable [u64],
-    block_reads_scratch: @mutable [BlockRead64],
+    block_reads_scratch: @mutable [|svt|::BlockByteRead],
     read_ops_scratch: @mutable [u32]
 ) -> ByteSliceArrayAliasPlan {
     match has_structural {
@@ -1943,7 +1772,8 @@ public machine analyze_byte_slice_array_aliases(
                                                                     mutable plan_hdr: ByteSliceArrayAliasPlan = byte_slice_alias_plan_empty();
                                                                     mutable bscratch: BlockMatchScratch = BlockMatchScratch {
                                                                         block_read_len: 0u64,
-                                                                        block_reads_sorted: true
+                                                                        block_reads_sorted: true,
+                                                                        order: |svt|::ReadOrder { checked: 0 }
                                                                     };
                                                                     match process_blocks_loop(
                                                                             blocks,

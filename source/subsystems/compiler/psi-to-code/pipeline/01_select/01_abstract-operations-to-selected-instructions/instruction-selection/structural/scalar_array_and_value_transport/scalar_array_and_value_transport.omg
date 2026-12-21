@@ -11,27 +11,16 @@ scalar_array_and_value_transport.omg:
 Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` bound.
 */
 
-public const MAX_DERIVATION_EDGES: u64 = 1048576u64;
-public const MAX_SCALAR_ARRAY_ELEMENTS: u64 = 1048576u64;
-public const MAX_REQUIRED_VALUE_ROOTS: u64 = 1048576u64;
-public const MAX_REQUIRED_VALUE_EDGES: u64 = 4194304u64;
-public const MAX_REQUIRED_VALUE_BUDGET: u64 = 5242881u64;
-
-public data PlaceDerivationEdge [copy] {
-    source_place_id: u32;
-    destination_place_id: u32;
-}
-
 public data BlockByteRead [copy] {
     value_id: u32;
     operation_id: u32;
-    sequence_place_id: u32;
+    sequence_place_id: u64;
     constant_offset: u64;
 }
 
 public data ByteSliceAliasMatch [copy] {
     matched: bool8;
-    sequence_place_id: u32;
+    sequence_place_id: u64;
     base_offset: u32;
 }
 
@@ -40,15 +29,10 @@ public data ScalarInstructionElideKind [copy] {
     case TrappingOrEffectful;
 }
 
-public data ValueDependencyEdge [copy] {
-    parameter_value_id: u32;
-    argument_value_id: u32;
-}
-
 data ReadLookup [copy] {
     found: bool8;
     operation_id: u32;
-    sequence_place_id: u32;
+    sequence_place_id: u64;
     constant_offset: u64;
 }
 
@@ -61,136 +45,36 @@ machine bit_mask_u64(
     }
 }
 
-// Mirrors `ByteSliceArrayAliasPlan::analyze` immutable byte-sequence derivation
-// fixpoint + fail-closed `ByteSequenceWrite` check.
-// Returns `false` if any edge/write place ID is out of bounds or any tracked
-// byte sequence is written; otherwise `true` with `is_immutable_seq` updated.
-public machine propagate_immutable_byte_sequences(
-    derived_edges: @[PlaceDerivationEdge],
-    written_places: @[u32],
-    is_immutable_sequence: @mutable [bool8]
-) -> bool8
-    requires derived_edges.length <= MAX_DERIVATION_EDGES {
-    match all_edges_in_bounds(derived_edges, is_immutable_sequence.length, 0u64) && all_writes_in_bounds(written_places, is_immutable_sequence.length, 0u64) {
+machine valid_offsets(
+    offsets: @[u32],
+    arg_count: u64
+) -> bool8 {
+    transition offsets.length > 0u64 {
         false -> false,
         true -> {
-            run_rounds(derived_edges, is_immutable_sequence, derived_edges.length + 1u64);
-            !any_written_is_immutable(written_places, @is_immutable_sequence[..], 0u64)
-        }
-    }
-
-    machine all_edges_in_bounds(
-        derived_edges: @[PlaceDerivationEdge],
-        place_count: u64,
-        edge_index: u64
-    ) -> bool8
-        requires edge_index <= derived_edges.length
-        terminates by derived_edges.length - edge_index {
-        transition edge_index < derived_edges.length {
-            false -> true,
-            true -> {
-                let edge: PlaceDerivationEdge = derived_edges[edge_index];
-                match (edge.source_place_id as u64) < place_count && (edge.destination_place_id as u64) < place_count {
-                    false -> false,
-                    true -> all_edges_in_bounds(derived_edges, place_count, edge_index + 1u64)
-                }
+            let last_idx: u64 = offsets.length - 1u64;
+            match offsets[0u64] == 0u32 && (offsets[last_idx] as u64) == arg_count {
+                false -> false,
+                true -> scan_offsets(offsets, 0u64, last_idx)
             }
         }
     }
 
-    machine all_writes_in_bounds(
-        written_places: @[u32],
-        place_count: u64,
-        write_index: u64
+    machine scan_offsets(
+        offsets: @[u32],
+        idx: u64,
+        last_idx: u64
     ) -> bool8
-        requires write_index <= written_places.length
-        terminates by written_places.length - write_index {
-        transition write_index < written_places.length {
+        requires last_idx < offsets.length
+        requires idx <= last_idx
+        terminates by last_idx - idx {
+        transition idx < last_idx {
             false -> true,
             true ->
-                match (written_places[write_index] as u64) < place_count {
+                match offsets[idx] <= offsets[idx + 1u64] {
                     false -> false,
-                    true -> all_writes_in_bounds(written_places, place_count, write_index + 1u64)
+                    true -> scan_offsets(offsets, idx + 1u64, last_idx)
                 }
-        }
-    }
-
-    machine sweep_edges(
-        derived_edges: @[PlaceDerivationEdge],
-        is_immutable_sequence: @mutable [bool8],
-        edge_index: u64,
-        any_added: bool8
-    ) -> bool8
-        requires edge_index <= derived_edges.length
-        terminates by derived_edges.length - edge_index {
-        transition edge_index < derived_edges.length {
-            false -> any_added,
-            true -> {
-                let edge: PlaceDerivationEdge = derived_edges[edge_index];
-                let source_position: u64 = edge.source_place_id as u64;
-                let destination_position: u64 = edge.destination_place_id as u64;
-                transition source_position < is_immutable_sequence.length {
-                    false -> sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, any_added),
-                    true -> {
-                        transition destination_position < is_immutable_sequence.length {
-                            false -> sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, any_added),
-                            true -> {
-                                let source_is_immutable: bool8 = is_immutable_sequence[source_position];
-                                let destination_is_immutable: bool8 = is_immutable_sequence[destination_position];
-                                match source_is_immutable && !destination_is_immutable {
-                                    true -> {
-                                        is_immutable_sequence[destination_position] = true;
-                                        sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, true)
-                                    },
-                                    false -> sweep_edges(derived_edges, is_immutable_sequence, edge_index + 1u64, any_added)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine run_rounds(
-        derived_edges: @[PlaceDerivationEdge],
-        is_immutable_sequence: @mutable [bool8],
-        remaining_rounds: u64
-    )
-        terminates by remaining_rounds {
-        transition remaining_rounds > 0u64 {
-            false -> {},
-            true -> {
-                let changed: bool8 = sweep_edges(derived_edges, is_immutable_sequence, 0u64, false);
-                match changed {
-                    false -> {},
-                    true -> run_rounds(derived_edges, is_immutable_sequence, remaining_rounds - 1u64)
-                }
-            }
-        }
-    }
-
-    machine any_written_is_immutable(
-        written_places: @[u32],
-        is_immutable_sequence: @[bool8],
-        write_index: u64
-    ) -> bool8
-        requires write_index <= written_places.length
-        terminates by written_places.length - write_index {
-        transition write_index < written_places.length {
-            false -> false,
-            true -> {
-                let place_position: u64 = written_places[write_index] as u64;
-                transition place_position < is_immutable_sequence.length {
-                    false -> true,
-                    true -> {
-                        match is_immutable_sequence[place_position] {
-                            true -> true,
-                            false -> any_written_is_immutable(written_places, is_immutable_sequence, write_index + 1u64)
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -206,48 +90,16 @@ public machine propagate_immutable_byte_sequences_csr(
     worklist: @mutable [u32]
 ) -> bool8 {
     let place_count: u64 = is_immutable_sequence.length;
-    match place_count <= 0xfffffffeu64 && csr_offsets.length == place_count + 1u64 && worklist.length >= place_count && csr_offsets_valid(
+    // Dense place IDs occupy u32. Overflow entries in sparse lowering retain u64 IDs.
+    match place_count <= 4294967296u64 && csr_offsets.length == place_count + 1u64 && worklist.length >= place_count && valid_offsets(
             csr_offsets,
-            csr_destinations.length,
-            place_count
+            csr_destinations.length
         ) && all_u32_in_bounds(csr_destinations, place_count, 0u64) && all_u32_in_bounds(written_places, place_count, 0u64) {
         false -> false,
         true -> {
             let seeded_tail: u64 = seed_initial_immutable(@is_immutable_sequence[..], worklist, 0u64, 0u64);
             let _final_tail: u64 = bfs_drain_csr(csr_offsets, csr_destinations, is_immutable_sequence, worklist, 0u64, seeded_tail);
             !any_written_immutable(written_places, @is_immutable_sequence[..], 0u64)
-        }
-    }
-
-    machine csr_offsets_valid(
-        offsets: @[u32],
-        edge_count: u64,
-        node_count: u64
-    ) -> bool8
-        requires node_count <= 0xfffffffeu64
-        requires offsets.length == node_count + 1u64 {
-        match offsets[0u64] == 0u32 && (offsets[node_count] as u64) == edge_count {
-            false -> false,
-            true -> check_non_decreasing(offsets, 0u64, node_count)
-        }
-
-        machine check_non_decreasing(
-            offsets: @[u32],
-            idx: u64,
-            node_count: u64
-        ) -> bool8
-            requires node_count <= 0xfffffffeu64
-            requires offsets.length == node_count + 1u64
-            requires idx <= node_count
-            terminates by node_count - idx {
-            transition idx < node_count {
-                false -> true,
-                true ->
-                    match offsets[idx] <= offsets[idx + 1u64] {
-                        false -> false,
-                        true -> check_non_decreasing(offsets, idx + 1u64, node_count)
-                    }
-            }
         }
     }
 
@@ -274,7 +126,7 @@ public machine propagate_immutable_byte_sequences_csr(
         place_idx: u64,
         tail: u64
     ) -> u64
-        requires is_immutable_sequence.length <= 0xfffffffeu64
+        requires is_immutable_sequence.length <= 4294967296u64
         requires is_immutable_sequence.length <= worklist.length
         requires place_idx <= is_immutable_sequence.length
         requires tail <= place_idx
@@ -341,7 +193,7 @@ public machine propagate_immutable_byte_sequences_csr(
         head: u64,
         tail: u64
     ) -> u64
-        requires is_immutable_sequence.length <= 0xfffffffeu64
+        requires is_immutable_sequence.length <= 4294967296u64
         requires csr_offsets.length == is_immutable_sequence.length + 1u64
         requires is_immutable_sequence.length <= worklist.length
         requires head <= tail
@@ -396,145 +248,6 @@ public machine propagate_immutable_byte_sequences_csr(
     }
 }
 
-// Mirrors `ByteSliceArrayAliasPlan::analyze` consecutive constant-offset
-// `ByteSequenceRead` matching for an `EstablishScalarArray` element list.
-public machine match_consecutive_byte_reads(
-    element_values: @[u32],
-    block_reads: @[BlockByteRead],
-    matched_read_operations_out: @mutable [u32]
-) -> ByteSliceAliasMatch
-    requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
-    requires matched_read_operations_out.length >= element_values.length {
-    transition element_values.length == 0u64 {
-        true -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
-        false -> {
-            let validated: ByteSliceAliasMatch = validate_loop(element_values, block_reads, 0u64, false, 0u32, 0u64);
-            match validated.matched {
-                false -> validated,
-                true -> {
-                    fill_ops_loop(element_values, block_reads, matched_read_operations_out, 0u64);
-                    validated
-                }
-            }
-        }
-    }
-
-    machine find_block_read(
-        block_reads: @[BlockByteRead],
-        target_value_id: u32,
-        read_index: u64,
-        found_so_far: ReadLookup
-    ) -> ReadLookup
-        requires read_index <= block_reads.length
-        terminates by block_reads.length - read_index {
-        transition read_index < block_reads.length {
-            false -> found_so_far,
-            true -> {
-                let entry: BlockByteRead = block_reads[read_index];
-                match entry.value_id == target_value_id {
-                    false -> find_block_read(block_reads, target_value_id, read_index + 1u64, found_so_far),
-                    true ->
-                        match found_so_far.found {
-                            true -> ReadLookup {
-                                    found: false,
-                                    operation_id: 0u32,
-                                    sequence_place_id: 0u32,
-                                    constant_offset: 0u64
-                                },
-                            false ->
-                                find_block_read(
-                                    block_reads,
-                                    target_value_id,
-                                    read_index + 1u64,
-                                    ReadLookup {
-                                        found: true,
-                                        operation_id: entry.operation_id,
-                                        sequence_place_id: entry.sequence_place_id,
-                                        constant_offset: entry.constant_offset
-                                    }
-                                )
-                        }
-                }
-            }
-        }
-    }
-
-    machine lookup_unique_read(
-        block_reads: @[BlockByteRead],
-        target_value_id: u32
-    ) -> ReadLookup {
-        find_block_read(block_reads, target_value_id, 0u64, ReadLookup { found: false, operation_id: 0u32, sequence_place_id: 0u32, constant_offset: 0u64 })
-    }
-
-    machine validate_loop(
-        element_values: @[u32],
-        block_reads: @[BlockByteRead],
-        ordinal: u64,
-        has_base: bool8,
-        matched_sequence_place_id: u32,
-        base_offset: u64
-    ) -> ByteSliceAliasMatch
-        requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
-        requires ordinal <= element_values.length
-        requires base_offset <= 4294967295u64
-        terminates by element_values.length - ordinal {
-        transition ordinal < element_values.length {
-            false ->
-                match has_base {
-                    true -> ByteSliceAliasMatch {
-                            matched: true,
-                            sequence_place_id: matched_sequence_place_id,
-                            base_offset: base_offset as u32
-                        },
-                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 }
-                },
-            true -> {
-                let element_value_id: u32 = element_values[ordinal];
-                let lookup: ReadLookup = lookup_unique_read(block_reads, element_value_id);
-                match lookup.found {
-                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
-                    true -> {
-                        match has_base {
-                            false -> {
-                                transition lookup.constant_offset <= 4294967295u64 {
-                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
-                                    true -> validate_loop(element_values, block_reads, ordinal + 1u64, true, lookup.sequence_place_id, lookup.constant_offset)
-                                }
-                            },
-                            true -> {
-                                let expected_offset: u64 = base_offset + ordinal;
-                                match lookup.sequence_place_id == matched_sequence_place_id && lookup.constant_offset == expected_offset {
-                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
-                                    true -> validate_loop(element_values, block_reads, ordinal + 1u64, true, matched_sequence_place_id, base_offset)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine fill_ops_loop(
-        element_values: @[u32],
-        block_reads: @[BlockByteRead],
-        matched_read_operations_out: @mutable [u32],
-        ordinal: u64
-    )
-        requires matched_read_operations_out.length >= element_values.length
-        requires ordinal <= element_values.length
-        terminates by element_values.length - ordinal {
-        transition ordinal < element_values.length {
-            false -> {},
-            true -> {
-                let lookup: ReadLookup = lookup_unique_read(block_reads, element_values[ordinal]);
-                matched_read_operations_out[ordinal] = lookup.operation_id;
-                fill_ops_loop(element_values, block_reads, matched_read_operations_out, ordinal + 1u64)
-            }
-        }
-    }
-}
-
 // Mirrors `ByteSliceArrayAliasPlan::analyze` first-pass and second-pass shape
 // gate for `[u8; N]` scalar array candidates.
 public machine is_byte_slice_array_candidate_shape(
@@ -546,20 +259,25 @@ public machine is_byte_slice_array_candidate_shape(
     element_count > 0u64 && element_is_u8 && shape_alignment == 1u64 && shape_byte_size == element_count
 }
 
-// Mirrors `ByteSliceArrayAliasPlan::analyze` O(E log R) binary-search matching
+// Checked prefix of the current block's append-only read table. Reset on
+// sorting or replacing rows. Multiple arrays can reuse an ordered prefix.
+public data ReadOrder [copy] {
+    checked: u64;
+}
+
+// Binary-search matching
 // over `block_reads` sorted by `value_id`.
-public machine match_consecutive_byte_reads_sorted(
+public machine match_consecutive_byte_reads(
+    order: @mutable ReadOrder,
     element_values: @[u32],
     sorted_block_reads: @[BlockByteRead],
     matched_read_operations_out: @mutable [u32]
 ) -> ByteSliceAliasMatch
-    requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
-    requires sorted_block_reads.length <= 1048576u64
     requires matched_read_operations_out.length >= element_values.length {
-    transition element_values.length == 0u64 || !is_strictly_ascending_reads(sorted_block_reads) {
-        true -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+    transition element_values.length == 0u64 || !extend_order(order, sorted_block_reads) {
+        true -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
         false -> {
-            let validated: ByteSliceAliasMatch = validate_sorted_loop(element_values, sorted_block_reads, 0u64, false, 0u32, 0u64);
+            let validated: ByteSliceAliasMatch = validate_sorted_loop(element_values, sorted_block_reads, 0u64, false, 0u64, 0u64);
             match validated.matched {
                 false -> validated,
                 true -> {
@@ -570,12 +288,23 @@ public machine match_consecutive_byte_reads_sorted(
         }
     }
 
-    machine is_strictly_ascending_reads(
+    machine extend_order(
+        order: @mutable ReadOrder,
         reads: @[BlockByteRead]
     ) -> bool8 {
-        match reads.length <= 1u64 {
-            true -> true,
-            false -> check_sorted(reads, 1u64)
+        let prefix: u64 = order.checked;
+        let valid: bool8 = match {
+            prefix > reads.length -> false,
+            reads.length <= 1 -> true,
+            prefix == 0 -> check_sorted(reads, 1),
+            _ -> check_sorted(reads, prefix)
+        };
+        match valid {
+            true -> {
+                order.checked = reads.length;
+                true
+            },
+            false -> false
         }
 
         machine check_sorted(
@@ -601,7 +330,6 @@ public machine match_consecutive_byte_reads_sorted(
         low_index: u64,
         remaining_length: u64
     ) -> ReadLookup
-        requires sorted_block_reads.length <= 1048576u64
         requires low_index <= sorted_block_reads.length
         requires remaining_length <= sorted_block_reads.length
         terminates by remaining_length {
@@ -609,16 +337,16 @@ public machine match_consecutive_byte_reads_sorted(
             false -> ReadLookup {
                     found: false,
                     operation_id: 0u32,
-                    sequence_place_id: 0u32,
+                    sequence_place_id: 0u64,
                     constant_offset: 0u64
                 },
             true -> {
                 let half_length: u64 = remaining_length / 2u64;
-                transition half_length < remaining_length {
+                transition half_length < remaining_length && half_length < sorted_block_reads.length - low_index {
                     false -> ReadLookup {
                             found: false,
                             operation_id: 0u32,
-                            sequence_place_id: 0u32,
+                            sequence_place_id: 0u64,
                             constant_offset: 0u64
                         },
                     true -> {
@@ -627,7 +355,7 @@ public machine match_consecutive_byte_reads_sorted(
                             false -> ReadLookup {
                                     found: false,
                                     operation_id: 0u32,
-                                    sequence_place_id: 0u32,
+                                    sequence_place_id: 0u64,
                                     constant_offset: 0u64
                                 },
                             true -> {
@@ -662,11 +390,9 @@ public machine match_consecutive_byte_reads_sorted(
         sorted_block_reads: @[BlockByteRead],
         ordinal: u64,
         has_base: bool8,
-        matched_sequence_place_id: u32,
+        matched_sequence_place_id: u64,
         base_offset: u64
     ) -> ByteSliceAliasMatch
-        requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
-        requires sorted_block_reads.length <= 1048576u64
         requires ordinal <= element_values.length
         requires base_offset <= 4294967295u64
         terminates by element_values.length - ordinal {
@@ -678,18 +404,18 @@ public machine match_consecutive_byte_reads_sorted(
                             sequence_place_id: matched_sequence_place_id,
                             base_offset: base_offset as u32
                         },
-                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 }
+                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u64, base_offset: 0u32 }
                 },
             true -> {
                 let element_value_id: u32 = element_values[ordinal];
                 let lookup: ReadLookup = binary_search_block_read(sorted_block_reads, element_value_id, 0u64, sorted_block_reads.length);
                 match lookup.found {
-                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
                     true -> {
                         match has_base {
                             false -> {
                                 transition lookup.constant_offset <= 4294967295u64 {
-                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
                                     true ->
                                         validate_sorted_loop(
                                             element_values,
@@ -702,9 +428,8 @@ public machine match_consecutive_byte_reads_sorted(
                                 }
                             },
                             true -> {
-                                let expected_offset: u64 = base_offset + ordinal;
-                                match lookup.sequence_place_id == matched_sequence_place_id && lookup.constant_offset == expected_offset {
-                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                                match lookup.sequence_place_id == matched_sequence_place_id && lookup.constant_offset >= base_offset && lookup.constant_offset - base_offset == ordinal {
+                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u64, base_offset: 0u32 },
                                     true ->
                                         validate_sorted_loop(element_values, sorted_block_reads, ordinal + 1u64, true, matched_sequence_place_id, base_offset)
                                 }
@@ -722,7 +447,6 @@ public machine match_consecutive_byte_reads_sorted(
         matched_read_operations_out: @mutable [u32],
         ordinal: u64
     )
-        requires sorted_block_reads.length <= 1048576u64
         requires matched_read_operations_out.length >= element_values.length
         requires ordinal <= element_values.length
         terminates by element_values.length - ordinal {
@@ -770,344 +494,116 @@ public machine bitset_contains_value(
     }
 }
 
-data PushDepsResult [copy] {
+// One slot per reachable value. Mark on enqueue so shared arguments,
+// duplicate roots and cycles cannot fill the queue with repeated work.
+public data RequiredValues [copy] {
+    case Marked(count: u64);
+    case InvalidGraph;
+    case CapacityError;
+}
+
+data QueueTail [copy] {
     ok: bool8;
     length: u64;
 }
 
-data DrainResult [copy] {
-    ok: bool8;
-    marked_count: u64;
-}
-
-// Mirrors `RequiredValues` worklist propagation over `(parameter -> argument)`
-// dependency edges into a dense 64-bit word bitset. Returns count of marked values,
-// or 0 with cleared `words` if any reachable value overflows `words` or `worklist`.
-public machine compute_required_values_bitset(
+public machine compute_required_values(
     initial_roots: @[u32],
-    dependency_edges: @[ValueDependencyEdge],
+    offsets: @[u32],
+    arguments: @[u32],
     words: @mutable [u64],
-    worklist: @mutable [u32]
-) -> u64
-    requires initial_roots.length <= MAX_REQUIRED_VALUE_ROOTS
-    requires dependency_edges.length <= MAX_REQUIRED_VALUE_EDGES
-    requires worklist.length >= initial_roots.length + dependency_edges.length {
-    clear_words(words, 0u64);
-    let seeded_length: u64 = copy_roots(initial_roots, worklist, 0u64);
-    let step_budget: u64 = initial_roots.length + dependency_edges.length + 1u64;
-    let drained: DrainResult = drain_worklist(dependency_edges, words, worklist, seeded_length, 0u64, step_budget);
-    match drained.ok {
-        true -> drained.marked_count,
-        false -> {
-            clear_words(words, 0u64);
-            0u64
+    queue: @mutable [u32]
+) -> RequiredValues {
+    clear_words(words, 0);
+    match offsets.length > 0 && valid_offsets(offsets, arguments.length) {
+        false -> RequiredValues::InvalidGraph,
+        true -> {
+            let seeded: QueueTail = enqueue(initial_roots, words, queue, 0, 0);
+            let result_tail: QueueTail = match seeded.ok && seeded.length <= queue.length {
+                false -> QueueTail { ok: false, length: 0 },
+                true -> drain(offsets, arguments, words, queue, 0, seeded.length)
+            };
+            match result_tail.ok {
+                true -> RequiredValues::Marked { count: result_tail.length },
+                false -> {
+                    clear_words(words, 0);
+                    RequiredValues::CapacityError
+                }
+            }
         }
     }
 
     machine clear_words(
         words: @mutable [u64],
-        word_index: u64
+        idx: u64
     )
-        requires word_index <= words.length
-        terminates by words.length - word_index {
-        transition word_index < words.length {
+        requires idx <= words.length
+        terminates by words.length - idx {
+        transition idx < words.length {
             false -> {},
             true -> {
-                words[word_index] = 0u64;
-                clear_words(words, word_index + 1u64)
+                words[idx] = 0;
+                clear_words(words, idx + 1)
             }
         }
     }
 
-    machine copy_roots(
-        roots: @[u32],
-        worklist: @mutable [u32],
-        root_index: u64
-    ) -> u64
-        requires roots.length <= worklist.length
-        requires root_index <= roots.length
-        ensures result <= worklist.length
-        terminates by roots.length - root_index {
-        transition root_index < roots.length {
-            false -> roots.length,
+    machine enqueue(
+        values: @[u32],
+        words: @mutable [u64],
+        queue: @mutable [u32],
+        idx: u64,
+        tail: u64
+    ) -> QueueTail
+        requires idx <= values.length && tail <= queue.length
+        terminates by values.length - idx {
+        transition idx < values.length {
+            false -> QueueTail { ok: true, length: tail },
             true -> {
-                worklist[root_index] = roots[root_index];
-                copy_roots(roots, worklist, root_index + 1u64)
-            }
-        }
-    }
-
-    machine push_matching_dependencies(
-        edges: @[ValueDependencyEdge],
-        target_parameter_value_id: u32,
-        worklist: @mutable [u32],
-        edge_index: u64,
-        worklist_length: u64
-    ) -> PushDepsResult
-        requires edge_index <= edges.length
-        requires worklist_length <= worklist.length
-        ensures result.length <= worklist.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
-            false -> PushDepsResult { ok: true, length: worklist_length },
-            true -> {
-                let edge: ValueDependencyEdge = edges[edge_index];
-                match edge.parameter_value_id == target_parameter_value_id {
-                    false -> push_matching_dependencies(edges, target_parameter_value_id, worklist, edge_index + 1u64, worklist_length),
-                    true -> {
-                        transition worklist_length < worklist.length {
-                            false -> PushDepsResult { ok: false, length: worklist_length },
-                            true -> {
-                                worklist[worklist_length] = edge.argument_value_id;
-                                push_matching_dependencies(edges, target_parameter_value_id, worklist, edge_index + 1u64, worklist_length + 1u64)
-                            }
-                        }
+                let value: u32 = values[idx];
+                let word: u64 = (value as u64) / 64;
+                let mask: u64 = bit_mask_u64((value as u64) % 64);
+                transition {
+                    word >= words.length -> QueueTail { ok: false, length: 0 },
+                    (words[word] & mask) != 0 -> enqueue(values, words, queue, idx + 1, tail),
+                    tail >= queue.length -> QueueTail { ok: false, length: 0 },
+                    _ -> {
+                        words[word] = words[word] | mask;
+                        queue[tail] = value;
+                        enqueue(values, words, queue, idx + 1, tail + 1)
                     }
                 }
             }
         }
     }
 
-    machine drain_worklist(
-        edges: @[ValueDependencyEdge],
-        words: @mutable [u64],
-        worklist: @mutable [u32],
-        worklist_length: u64,
-        marked_count: u64,
-        remaining_steps: u64
-    ) -> DrainResult
-        requires worklist_length <= worklist.length
-        requires marked_count <= MAX_REQUIRED_VALUE_BUDGET
-        requires remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
-        requires marked_count + remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
-        terminates by remaining_steps {
-        transition worklist_length > 0u64 {
-            false -> DrainResult { ok: true, marked_count: marked_count },
-            true -> {
-                transition remaining_steps > 0u64 {
-                    false -> DrainResult { ok: false, marked_count: 0u64 },
-                    true -> {
-                        let top_index: u64 = worklist_length - 1u64;
-                        let value_id: u32 = worklist[top_index];
-                        let bit_position: u64 = value_id as u64;
-                        let word_index: u64 = bit_position / 64u64;
-                        let bit_offset: u64 = bit_position % 64u64;
-                        transition word_index < words.length {
-                            false -> DrainResult { ok: false, marked_count: 0u64 },
-                            true -> {
-                                let mask: u64 = bit_mask_u64(bit_offset);
-                                let old_word: u64 = words[word_index];
-                                match (old_word & mask) != 0u64 {
-                                    true -> drain_worklist(edges, words, worklist, top_index, marked_count, remaining_steps - 1u64),
-                                    false -> {
-                                        words[word_index] = old_word | mask;
-                                        let pushed: PushDepsResult = push_matching_dependencies(edges, value_id, worklist, 0u64, top_index);
-                                        match pushed.ok {
-                                            false -> DrainResult { ok: false, marked_count: 0u64 },
-                                            true -> drain_worklist(edges, words, worklist, pushed.length, marked_count + 1u64, remaining_steps - 1u64)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// O(V + E) CSR worklist propagation over `(parameter -> argument)` dependency edges
-// into a dense 64-bit word bitset. Fails closed (clearing `words` and returning 0)
-// if CSR offsets are invalid or any reachable value overflows `words` or `worklist`.
-public machine compute_required_values_bitset_csr(
-    initial_roots: @[u32],
-    csr_offsets: @[u32],
-    csr_arguments: @[u32],
-    words: @mutable [u64],
-    worklist: @mutable [u32]
-) -> u64
-    requires initial_roots.length <= MAX_REQUIRED_VALUE_ROOTS
-    requires csr_arguments.length <= MAX_REQUIRED_VALUE_EDGES
-    requires worklist.length >= initial_roots.length + csr_arguments.length {
-    clear_words_csr(words, 0u64);
-    match csr_offsets.length > 0u64 && csr_offsets_non_decreasing(csr_offsets, csr_arguments.length) {
-        false -> 0u64,
-        true -> {
-            let seeded_length: u64 = copy_roots_csr(initial_roots, worklist, 0u64);
-            let step_budget: u64 = initial_roots.length + csr_arguments.length + 1u64;
-            let drained: DrainResult = drain_worklist_csr(csr_offsets, csr_arguments, words, worklist, seeded_length, 0u64, step_budget);
-            match drained.ok {
-                true -> drained.marked_count,
-                false -> {
-                    clear_words_csr(words, 0u64);
-                    0u64
-                }
-            }
-        }
-    }
-
-    machine clear_words_csr(
-        words: @mutable [u64],
-        word_index: u64
-    )
-        requires word_index <= words.length
-        terminates by words.length - word_index {
-        transition word_index < words.length {
-            false -> {},
-            true -> {
-                words[word_index] = 0u64;
-                clear_words_csr(words, word_index + 1u64)
-            }
-        }
-    }
-
-    machine csr_offsets_non_decreasing(
+    machine drain(
         offsets: @[u32],
-        arg_count: u64
-    ) -> bool8
-        requires offsets.length > 0u64 {
-        let last_idx: u64 = offsets.length - 1u64;
-        match offsets[0u64] == 0u32 && (offsets[last_idx] as u64) == arg_count {
-            false -> false,
-            true -> scan_offsets(offsets, 0u64, last_idx)
-        }
-
-        machine scan_offsets(
-            offsets: @[u32],
-            idx: u64,
-            last_idx: u64
-        ) -> bool8
-            requires last_idx < offsets.length
-            requires idx <= last_idx
-            terminates by last_idx - idx {
-            transition idx < last_idx {
-                false -> true,
-                true ->
-                    match offsets[idx] <= offsets[idx + 1u64] {
-                        false -> false,
-                        true -> scan_offsets(offsets, idx + 1u64, last_idx)
-                    }
-            }
-        }
-    }
-
-    machine copy_roots_csr(
-        roots: @[u32],
-        worklist: @mutable [u32],
-        root_index: u64
-    ) -> u64
-        requires roots.length <= worklist.length
-        requires root_index <= roots.length
-        ensures result <= worklist.length
-        terminates by roots.length - root_index {
-        transition root_index < roots.length {
-            false -> roots.length,
-            true -> {
-                worklist[root_index] = roots[root_index];
-                copy_roots_csr(roots, worklist, root_index + 1u64)
-            }
-        }
-    }
-
-    machine push_csr_slice(
-        csr_arguments: @[u32],
-        edge_idx: u64,
-        edge_end: u64,
-        worklist: @mutable [u32],
-        worklist_length: u64
-    ) -> PushDepsResult
-        requires edge_idx <= edge_end
-        requires edge_end <= csr_arguments.length
-        requires worklist_length <= worklist.length
-        ensures result.length <= worklist.length
-        terminates by edge_end - edge_idx {
-        transition edge_idx < edge_end {
-            false -> PushDepsResult { ok: true, length: worklist_length },
-            true -> {
-                transition worklist_length < worklist.length {
-                    false -> PushDepsResult { ok: false, length: worklist_length },
-                    true -> {
-                        worklist[worklist_length] = csr_arguments[edge_idx];
-                        push_csr_slice(csr_arguments, edge_idx + 1u64, edge_end, worklist, worklist_length + 1u64)
-                    }
-                }
-            }
-        }
-    }
-
-    machine drain_worklist_csr(
-        csr_offsets: @[u32],
-        csr_arguments: @[u32],
+        arguments: @[u32],
         words: @mutable [u64],
-        worklist: @mutable [u32],
-        worklist_length: u64,
-        marked_count: u64,
-        remaining_steps: u64
-    ) -> DrainResult
-        requires csr_offsets.length > 0u64
-        requires worklist_length <= worklist.length
-        requires marked_count <= MAX_REQUIRED_VALUE_BUDGET
-        requires remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
-        requires marked_count + remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
-        terminates by remaining_steps {
-        transition worklist_length > 0u64 {
-            false -> DrainResult { ok: true, marked_count: marked_count },
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64
+    ) -> QueueTail
+        requires offsets.length > 0 && head <= tail && tail <= queue.length
+        terminates by queue.length - head {
+        transition head < tail {
+            false -> QueueTail { ok: true, length: tail },
             true -> {
-                transition remaining_steps > 0u64 {
-                    false -> DrainResult { ok: false, marked_count: 0u64 },
+                let value: u64 = queue[head] as u64;
+                // Values without a parameter row are leaves.
+                match value < offsets.length - 1 {
+                    false -> drain(offsets, arguments, words, queue, head + 1, tail),
                     true -> {
-                        let top_index: u64 = worklist_length - 1u64;
-                        let value_id: u32 = worklist[top_index];
-                        let bit_position: u64 = value_id as u64;
-                        let word_index: u64 = bit_position / 64u64;
-                        let bit_offset: u64 = bit_position % 64u64;
-                        transition word_index < words.length {
-                            false -> DrainResult { ok: false, marked_count: 0u64 },
+                        let start: u64 = offsets[value] as u64;
+                        let end: u64 = offsets[value + 1] as u64;
+                        match start <= end && end <= arguments.length {
+                            false -> QueueTail { ok: false, length: 0 },
                             true -> {
-                                let mask: u64 = bit_mask_u64(bit_offset);
-                                let old_word: u64 = words[word_index];
-                                match (old_word & mask) != 0u64 {
-                                    true -> drain_worklist_csr(csr_offsets, csr_arguments, words, worklist, top_index, marked_count, remaining_steps - 1u64),
-                                    false -> {
-                                        words[word_index] = old_word | mask;
-                                        let param_count: u64 = csr_offsets.length - 1u64;
-                                        match bit_position < param_count {
-                                            false ->
-                                                drain_worklist_csr(
-                                                    csr_offsets,
-                                                    csr_arguments,
-                                                    words,
-                                                    worklist,
-                                                    top_index,
-                                                    marked_count + 1u64,
-                                                    remaining_steps - 1u64
-                                                ),
-                                            true -> {
-                                                let start: u64 = csr_offsets[bit_position] as u64;
-                                                let end: u64 = csr_offsets[bit_position + 1u64] as u64;
-                                                match start <= end && end <= csr_arguments.length {
-                                                    false -> DrainResult { ok: false, marked_count: 0u64 },
-                                                    true -> {
-                                                        let pushed: PushDepsResult = push_csr_slice(csr_arguments, start, end, worklist, top_index);
-                                                        match pushed.ok {
-                                                            false -> DrainResult { ok: false, marked_count: 0u64 },
-                                                            true ->
-                                                                drain_worklist_csr(
-                                                                    csr_offsets,
-                                                                    csr_arguments,
-                                                                    words,
-                                                                    worklist,
-                                                                    pushed.length,
-                                                                    marked_count + 1u64,
-                                                                    remaining_steps - 1u64
-                                                                )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                let next: QueueTail = enqueue(@arguments[start..end], words, queue, 0, tail);
+                                match next.ok && next.length >= tail && next.length <= queue.length {
+                                    false -> QueueTail { ok: false, length: 0 },
+                                    true -> drain(offsets, arguments, words, queue, head + 1, next.length)
                                 }
                             }
                         }
