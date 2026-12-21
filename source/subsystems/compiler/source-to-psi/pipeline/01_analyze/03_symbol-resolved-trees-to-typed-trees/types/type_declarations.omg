@@ -2072,7 +2072,9 @@ machine data_subject(
 machine byte_field_domain(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    handle: |rel|::PageHandle
+    handle: |rel|::PageHandle,
+    pool: @|tside|::TypePool,
+    field_type: u32
 ) -> u32 {
     let at: u64 = handle.arena_index as u64;
     transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length {
@@ -2080,6 +2082,8 @@ machine byte_field_domain(
         true ->
             match tables.type_references.nodes[at - 1] {
                 |types|::TypeReferenceNode::Reference { referee,.. } -> selected(tables, resolved, referee.arena_index as u64),
+                |types|::TypeReferenceNode::Constrained { .. } if |tside|::type_kind(pool, field_type) == |tside|::TY_KIND_ARRAY && |tside|::type_data_a(pool, field_type) == |tside|::TYPE_U8 ->
+                    selected(tables, resolved, at),
                 _ -> 0
             }
     }
@@ -2294,7 +2298,13 @@ public machine type_data_definition(
                         bind_callable(resolved, value.type_reference, field_ty, field_sym, !value.is_erased, value.name.source_span.span, typed);
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
-                                typed.byte_field_domains[(field_sym - 1) as u64] = byte_field_domain(tables, resolved, value.type_reference);
+                                typed.byte_field_domains[(field_sym - 1) as u64] = byte_field_domain(
+                                    tables,
+                                    resolved,
+                                    value.type_reference,
+                                    @typed.pool,
+                                    field_ty
+                                );
                             },
                             false -> {}
                         };

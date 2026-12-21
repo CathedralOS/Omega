@@ -5232,3 +5232,52 @@ public machine test_policy_comparison_bool8_and_non_bool_twins()
     |policy_operators|::retain(@pool, @refs, @params, bad_decl, 7u32, 12u32, @resolved, @mutable typed);
     require_ok(typed.policy_operators[11].owner == 0u32);
 }
+
+public machine test_owned_byte_array_field_keeps_only_its_declared_domain()
+    satisfies ByteFieldDomainCastTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "Buffer");
+    let field_name: u32 = |rside|::intern_name(@mutable resolved.names, "storage");
+    let domain_name: u32 = |rside|::intern_name(@mutable resolved.names, "Ascii");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, owner_name, true, 0, 0, 6);
+    let field: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, owner, field_name, true, 0, 7, 14);
+    let domain_symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, domain_name, true, 0, 15, 20);
+    let byte_name: u32 = |rside|::lookup_name_id(@resolved.names, "u8");
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.count = 3;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 32u64 }
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(1), constraints: make_span(0, 1) };
+    tables.type_references.constraint_count = 1;
+    tables.type_references.constraints[0] = |types|::DomainConstraint { .. };
+    resolved.type_syms[0] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, byte_name, |rside|::NS_TYPE);
+    resolved.type_syms[2] = domain_symbol;
+    tables.data_member_count = 1;
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField { name: make_ident(7, 14), type_reference: make_handle(2), .. }
+    };
+    let definition: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 6), members: make_span(0, 1), .. };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::type_data_definition(@tables, @resolved, definition, owner, @mutable typed);
+    match field > 0 && (field as u64) <= typed.byte_field_domains.length && domain_symbol != 0 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let slot: u64 = (field - 1) as u64;
+            require_ok(|tside|::is_ok(@typed) && typed.byte_field_domains[slot] == domain_symbol);
+            tables.data_members[0] = |decl|::DataMember::Field {
+                value: |decl|::DataField { name: make_ident(7, 14), type_reference: make_handle(1), .. }
+            };
+            |type_declarations|::type_data_definition(@tables, @resolved, definition, owner, @mutable typed);
+            require_ok(|tside|::is_ok(@typed) && typed.byte_field_domains[slot] == 0);
+        }
+    };
+}
