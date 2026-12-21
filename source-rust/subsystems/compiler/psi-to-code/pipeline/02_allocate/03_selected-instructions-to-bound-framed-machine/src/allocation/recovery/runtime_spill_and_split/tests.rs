@@ -907,6 +907,104 @@ fn pointer_live_across_pressure(
 }
 
 #[test]
+fn constant_batch_preserves_sequential_victim_order_and_budget() {
+    use super::runtime_rematerialization::constants::ConstantBatch;
+
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let mut registers = Vec::new();
+    for value in 0..64 {
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(u128::from(value)),
+            },
+            keys.materialize_i64,
+            &[value],
+        );
+        registers.push(scratch(value, class, unsigned(64)));
+    }
+    for address in (0..64).step_by(2) {
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[address, address + 1],
+        );
+    }
+    let selected = program(&environment, Vec::new(), registers, body, Vec::new());
+    let tree = dominance(&selected);
+    let mut sequential = selected.clone();
+    let mut batch = ConstantBatch::default();
+    // Reverse both the store order and the two operands within each store.
+    for register in (0..64).rev().map(VirtualRegisterId) {
+        batch
+            .try_push(&selected, 0, register, &environment, budget(), &tree)
+            .unwrap();
+        sequential.plan = rematerialize_selected_runtime_value(
+            &sequential,
+            0,
+            register,
+            &environment,
+            budget(),
+            &tree,
+        )
+        .unwrap()
+        .shared_transformed();
+    }
+    assert_eq!(batch.finish(&selected, 0).transformed(), sequential.plan());
+
+    // 97 instructions, one function, one use and one block cost 102 steps.
+    // The next victim must also pay for the preceding insertion.
+    let tight = OptimizationWorkBudget::new(1, 1, 102, 1, 1).unwrap();
+    batch
+        .try_push(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &environment,
+            tight,
+            &tree,
+        )
+        .unwrap();
+    assert!(
+        batch
+            .try_push(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &environment,
+                tight,
+                &tree
+            )
+            .is_none()
+    );
+    let first = rematerialize_selected_runtime_value(
+        &selected,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        tight,
+        &tree,
+    )
+    .unwrap();
+    assert_eq!(
+        batch.finish(&selected, 0).transformed(),
+        first.transformed()
+    );
+}
+
+#[test]
 fn a_frame_address_under_pressure_is_rematerialized_before_its_use_not_spilled() {
     assert_address_recovery(None);
 }
