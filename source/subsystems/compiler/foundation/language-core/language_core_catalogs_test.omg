@@ -580,6 +580,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     ) && bytes_equal(|inline_asm|::asm_intrinsic_mnemonic("asm#iretq"), "iretq") && |inline_asm|::asm_intrinsic_mnemonic("hlt").length == 0u64
         && |inline_asm|::asm_intrinsic_mnemonic("asm#").length == 0u64 && |inline_asm|::asm_intrinsic_mnemonic("").length == 0u64;
 
+    require_true(!|inline_asm|::asm_control_reg_sysreg_id(255u8).found);
     require_true(avail_ok && contracts_ok && read_only_regs_ok && intrinsics_ok);
 
     machine walk_control_registers(
@@ -592,6 +593,11 @@ public machine test_inline_assembly_contracts_and_intrinsics()
             true -> {},
             _ -> {
                 let register_id: u8 = register_index as u8;
+                let system_register: |register_ops|::SysRegResult = |inline_asm|::asm_control_reg_sysreg_id(register_id);
+                require_true(system_register.found && bytes_equal(
+                    |inline_asm|::asm_sysreg_name(system_register.catalog_id),
+                    |inline_asm|::asm_control_reg_name(register_id)
+                ));
                 let read_mnemonic: @[u8] = |inline_asm|::asm_control_reg_read_mnemonic(register_id);
                 let read_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(read_mnemonic);
                 let read_ok: bool = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ

@@ -995,6 +995,10 @@ fn fail_open_pattern_ratchet_counts_rust_and_omega_violations() {
         }
     "#;
     assert_eq!(count_fail_open_patterns_omega(omega_sample), 1);
+    assert_eq!(
+        super::ratchets::count_zero_defaults("_ -> 0u8, _ -> 0u80"),
+        1
+    );
 
     use super::ratchets::{count_fail_open_is_none_or_rust, count_fail_open_silent_drops_omega};
     let rust_is_none_or = r#"
@@ -1021,4 +1025,8 @@ fn fail_open_pattern_ratchet_counts_rust_and_omega_violations() {
         }
     "#;
     assert_eq!(count_fail_open_silent_drops_omega(omega_silent), 2);
+    assert_eq!(
+        count_fail_open_silent_drops_omega("_ -> proven() _ -> PROVEN _ -> unproven()"),
+        2
+    );
 }

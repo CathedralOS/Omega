@@ -720,6 +720,10 @@ public machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
         && |ro|::regop_input_count(op_probe_x86) == 0u64 && |ro|::regop_result_carrier(op_probe_x86).found && |ro|::regop_result_carrier(op_probe_x86).carrier == |ro|::CARRIER_U8
         && |ro|::regop_target_applicability(op_probe_x86) == |sr|::ASM_TARGET_X86_64 && |ro|::regop_target_applicability(op_probe_arm) == |sr|::ASM_TARGET_AARCH64
         && !|ro|::regop_is_admitted(op_probe_x86) && !|ro|::regop_is_admitted(op_probe_arm);
+    require_true(!|ro|::regop_is_admitted(|ro|::regop_simple(255u8)));
+    require_true(!|ro|::regop_is_admitted(|ro|::regop_with_sub(|ro|::REGOP_SYSTEM_READ, 255u8)));
+    require_true(!|ro|::regop_is_admitted(|ro|::regop_with_sub(|ro|::REGOP_PREFETCH_READ, 255u8)));
+    require_true(!|ro|::regop_is_admitted(|ro|::regop_with_sub(|ro|::REGOP_MEMORY_FENCE, 6u8)));
 
     // 2. Compact 1-byte UnsafeAtomSet bitset (mirrors Rust e1a2d3d8c).
     let s0: |cv|::UnsafeAtomSet = |cv|::unsafe_atom_set_empty();

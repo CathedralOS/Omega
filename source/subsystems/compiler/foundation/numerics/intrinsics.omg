@@ -258,6 +258,12 @@ public machine numeric_type_is_float(
     t.kind == NUMERIC_TYPE_F32 || t.kind == NUMERIC_TYPE_F64
 }
 
+machine valid_integer_type(
+    operand: NumericType
+) -> bool {
+    operand.kind == NUMERIC_TYPE_INTEGER && |ic|::fixed_int_new(operand.carrier.sign, operand.carrier.width).some
+}
+
 public machine numeric_type_eq(
     a: NumericType,
     b: NumericType
@@ -266,8 +272,8 @@ public machine numeric_type_eq(
         false -> false,
         true ->
             match a.kind == NUMERIC_TYPE_INTEGER {
-                true -> |ic|::fixed_int_eq(a.carrier, b.carrier),
-                _ -> true
+                true -> valid_integer_type(a) && |ic|::fixed_int_eq(a.carrier, b.carrier),
+                false -> numeric_type_is_float(a)
             }
     }
 }
@@ -281,7 +287,7 @@ public machine numeric_result_eq(
         true ->
             match a.kind == NUMERIC_RES_PRIMITIVE {
                 true -> numeric_type_eq(a.primitive, b.primitive),
-                _ -> true
+                false -> a.kind == NUMERIC_RES_BOOLEAN || a.kind == NUMERIC_RES_FLOAT_CLASS
             }
     }
 }
@@ -291,9 +297,10 @@ public machine numeric_type_canonical_encoding(
 ) -> [u8; 10] {
     mutable out: [u8; 10];
     match t.kind {
-        0u8 -> encode_int(t.carrier, @mutable out[..]),
+        0u8 if valid_integer_type(t) -> encode_int(t.carrier, @mutable out[..]),
         1u8 -> encode_tag(1u8, @mutable out[..]),
-        _ -> encode_tag(2u8, @mutable out[..])
+        2u8 -> encode_tag(2u8, @mutable out[..]),
+        _ -> encode_tag(255u8, @mutable out[..])
     };
     out
 
@@ -784,13 +791,16 @@ public machine numeric_intrinsic_eq(
     a: NumericIntrinsic,
     b: NumericIntrinsic
 ) -> bool {
-    match a.kind == b.kind && a.op_tag == b.op_tag && a.format == b.format {
+    match numeric_intrinsic_signature(a).valid && a.kind == b.kind && a.op_tag == b.op_tag && a.format == b.format {
         false -> false,
         true ->
             match a.kind {
                 2u8 -> numeric_type_eq(a.source, b.source),
                 4u8 -> numeric_type_eq(a.source, b.source) && numeric_type_eq(a.target, b.target),
-                _ -> true
+                0u8 -> true,
+                1u8 -> true,
+                3u8 -> true,
+                _ -> false
             }
     }
 }
@@ -895,7 +905,7 @@ public machine numeric_intrinsic_signature(
     machine sig_int_cmp(
         intrinsic: NumericIntrinsic
     ) -> NumericSignature {
-        match intrinsic.op_tag < PINT_CMP_COUNT && !numeric_type_is_float(intrinsic.source) && intrinsic.source.carrier.width > 0u64 {
+        match intrinsic.format == 0u8 && intrinsic.op_tag < PINT_CMP_COUNT && valid_integer_type(intrinsic.source) {
             false -> invalid_signature(intrinsic),
             true ->
                 NumericSignature {
@@ -911,7 +921,7 @@ public machine numeric_intrinsic_signature(
     machine sig_negation(
         intrinsic: NumericIntrinsic
     ) -> NumericSignature {
-        match intrinsic.format <= FLOAT_FORMAT_F64 {
+        match intrinsic.op_tag == 0u8 && intrinsic.format <= FLOAT_FORMAT_F64 {
             false -> invalid_signature(intrinsic),
             true -> make_neg_sig(intrinsic, float_type_for_format(intrinsic.format))
         }
@@ -933,10 +943,10 @@ public machine numeric_intrinsic_signature(
     machine sig_conversion(
         intrinsic: NumericIntrinsic
     ) -> NumericSignature {
-        let src_ok: bool = numeric_type_is_float(intrinsic.source) || intrinsic.source.carrier.width > 0u64;
-        let dst_ok: bool = numeric_type_is_float(intrinsic.target) || intrinsic.target.carrier.width > 0u64;
+        let src_ok: bool = numeric_type_is_float(intrinsic.source) || valid_integer_type(intrinsic.source);
+        let dst_ok: bool = numeric_type_is_float(intrinsic.target) || valid_integer_type(intrinsic.target);
         let dom_ok: bool = intrinsic.op_tag == |arith|::ARITH_EXACT || intrinsic.op_tag == |arith|::ARITH_SATURATING || intrinsic.op_tag == |arith|::ARITH_TRAPPING;
-        let invalid: bool = !src_ok || !dst_ok || !dom_ok || numeric_type_eq(intrinsic.source, intrinsic.target) || (!numeric_type_is_float(intrinsic.source)
+        let invalid: bool = intrinsic.format != 0u8 || !src_ok || !dst_ok || !dom_ok || numeric_type_eq(intrinsic.source, intrinsic.target) || (!numeric_type_is_float(intrinsic.source)
             && !numeric_type_is_float(intrinsic.target)) || (numeric_type_is_float(intrinsic.target) && intrinsic.op_tag != |arith|::ARITH_EXACT);
         match invalid {
             true -> invalid_signature(intrinsic),

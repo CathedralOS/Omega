@@ -241,12 +241,12 @@
 1 source/subsystems/compiler/foundation/declaration-identity/symbol.omg
 2 source/subsystems/compiler/foundation/declaration-scope/declaration_scope.omg
 3 source/subsystems/compiler/foundation/graphs/reach.omg
-2 source/subsystems/compiler/foundation/language-core/machine/register_operations.omg
+1 source/subsystems/compiler/foundation/language-core/machine/register_operations.omg
 1 source/subsystems/compiler/foundation/measurements/compile_timings.omg
 2 source/subsystems/compiler/foundation/numeric-literals/numeric_literals.omg
 1 source/subsystems/compiler/foundation/numerics/arithmetic.omg
 1 source/subsystems/compiler/foundation/numerics/float_projection.omg
-7 source/subsystems/compiler/foundation/numerics/intrinsics.omg
+4 source/subsystems/compiler/foundation/numerics/intrinsics.omg
 1 source/subsystems/compiler/foundation/optimization-selections/catalog.omg
 1 source/subsystems/compiler/foundation/optimization-selections/psi_selections.omg
 1 source/subsystems/compiler/foundation/semantic-records/proofs/declaration_contracts.omg

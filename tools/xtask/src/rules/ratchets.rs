@@ -1088,6 +1088,14 @@ fn strip_omega_comments_and_strings(text: &str) -> String {
 }
 
 pub(super) fn count_fail_open_patterns_omega(text: &str) -> usize {
+    count_wildcard_result(text, "true")
+}
+
+pub(super) fn count_zero_defaults(text: &str) -> usize {
+    count_wildcard_result(text, "0u8")
+}
+
+fn count_wildcard_result(text: &str, keyword: &str) -> usize {
     let clean = strip_omega_comments_and_strings(text);
     let mut count = 0;
     let mut offset = 0;
@@ -1097,12 +1105,36 @@ pub(super) fn count_fail_open_patterns_omega(text: &str) -> usize {
         let is_wildcard = before
             .strip_suffix('_')
             .is_some_and(|prefix| !prefix.chars().next_back().is_some_and(is_ident_char));
-        if is_wildcard && starts_with_keyword(clean[arrow_pos + 2..].trim_start(), "true") {
+        if is_wildcard && starts_with_keyword(clean[arrow_pos + 2..].trim_start(), keyword) {
             count += 1;
         }
         offset = arrow_pos + 2;
     }
     count
+}
+
+fn extended_wildcard_counts(root: &Path) -> Result<BTreeMap<String, usize>, String> {
+    let mut counts = BTreeMap::new();
+    let mut files = product_omega_files(root, "source/subsystems/interpreter")?;
+    collect_files_with_ext(
+        &root.join("bootstrap/omega/compiler"),
+        root,
+        "epsilon",
+        &mut files,
+    )?;
+    for path in files.into_iter().filter(|path| is_product_path(root, path)) {
+        let text =
+            fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let count = count_fail_open_patterns_omega(&text)
+            + count_fail_open_silent_drops_omega(&text)
+            + count_zero_defaults(&text);
+        if count > 0
+            && let Ok(relative) = path.strip_prefix(root)
+        {
+            counts.insert(relative.to_string_lossy().replace('\\', "/"), count);
+        }
+    }
+    Ok(counts)
 }
 
 pub(super) fn count_fail_open_is_none_or_rust(text: &str) -> usize {
@@ -1142,7 +1174,7 @@ fn rhs_is_omega_silent_drop_or_ok(after_arrow: &str) -> bool {
         .unwrap_or(trimmed.len());
     let token = &trimmed[..token_end];
     let leaf = token.rsplit("::").next().unwrap_or(token);
-    leaf == "OK" || leaf == "PROVED" || leaf == "Admitted" || leaf.ends_with("_OK")
+    matches!(leaf, "OK" | "PROVED" | "PROVEN" | "proven" | "Admitted") || leaf.ends_with("_OK")
 }
 
 pub(super) fn count_fail_open_silent_drops_omega(text: &str) -> usize {
@@ -1298,6 +1330,17 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
         advice: "Fail closed when unsure (AGENTS.md): replace `.is_none_or(`, `_ -> {}`, or `_ -> *OK`/`PROVED`/`Admitted` with exhaustive matching or explicit refusal.",
         mode: RatchetMode::Exact,
     },
+    RatchetSpec {
+        baseline: "tools/ratchets/wildcard_defaults.txt",
+        flag: "update-wildcard-defaults",
+        noun: "wildcard defaults",
+        header: &[
+            "Wildcard 0u8 in the Omega compiler, plus 0u8, true, success and empty defaults",
+            "in the Omega interpreter and Epsilon-written Omega compiler. Counts may only fall.",
+        ],
+        advice: "Match valid variants explicitly and refuse unsupported input.",
+        mode: RatchetMode::Exact,
+    },
 ];
 
 fn collect_rust_and_manifests(
@@ -1342,12 +1385,12 @@ fn path_under_dir(rel: &str, dir: &str) -> bool {
     rel == dir || (rel.starts_with(dir) && rel.as_bytes().get(dir.len()) == Some(&b'/'))
 }
 
-/// Compute all 9 ratchets and `checking_interior_state_violations` in a single
+/// Compute all ratchets and `checking_interior_state_violations` in a single
 /// parallel pass, reading each `.rs`, `.omg`, and contract `.md` file once.
 pub(super) fn compute_all_ratchet_counts(
     root: &Path,
     semantic_ids: &BTreeSet<String>,
-) -> Result<([BTreeMap<String, usize>; 9], Vec<String>), String> {
+) -> Result<([BTreeMap<String, usize>; RATCHET_SPECS.len()], Vec<String>), String> {
     let mut all_rs = Vec::new();
     let mut crate_count = 0usize;
     collect_rust_and_manifests(&root.join(RUST_ROOT), root, &mut all_rs, &mut crate_count)?;
@@ -1400,35 +1443,38 @@ pub(super) fn compute_all_ratchet_counts(
                 Ok(status_counts)
             });
 
-            let omega_handle = s.spawn(
-                || -> Result<(BTreeMap<String, usize>, BTreeMap<String, usize>), String> {
-                    let mut omega_counts = BTreeMap::new();
-                    let mut omega_silent_drops = BTreeMap::new();
-                    for path in &omega_compiler_files {
-                        let text = fs::read_to_string(path)
-                            .map_err(|error| format!("{}: {error}", path.display()))?;
-                        let fail_open_count = count_fail_open_patterns_omega(&text);
-                        let silent_drop_count = count_fail_open_silent_drops_omega(&text);
-                        if (fail_open_count > 0 || silent_drop_count > 0)
-                            && let Ok(rel) = path.strip_prefix(root)
-                        {
-                            let rel_str = rel.to_string_lossy().replace('\\', "/");
-                            if fail_open_count > 0 {
-                                omega_counts.insert(rel_str.clone(), fail_open_count);
-                            }
-                            if silent_drop_count > 0 {
-                                omega_silent_drops.insert(rel_str, silent_drop_count);
-                            }
+            let omega_handle = s.spawn(|| -> Result<_, String> {
+                let mut defaults = extended_wildcard_counts(root)?;
+                let mut omega_counts = BTreeMap::new();
+                let mut omega_silent_drops = BTreeMap::new();
+                for path in &omega_compiler_files {
+                    let text = fs::read_to_string(path)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    let fail_open_count = count_fail_open_patterns_omega(&text);
+                    let silent_drop_count = count_fail_open_silent_drops_omega(&text);
+                    let zero_count = count_zero_defaults(&text);
+                    if (zero_count > 0 || fail_open_count > 0 || silent_drop_count > 0)
+                        && let Ok(rel) = path.strip_prefix(root)
+                    {
+                        let rel_str = rel.to_string_lossy().replace('\\', "/");
+                        if zero_count > 0 {
+                            defaults.insert(rel_str.clone(), zero_count);
+                        }
+                        if fail_open_count > 0 {
+                            omega_counts.insert(rel_str.clone(), fail_open_count);
+                        }
+                        if silent_drop_count > 0 {
+                            omega_silent_drops.insert(rel_str, silent_drop_count);
                         }
                     }
-                    Ok((omega_counts, omega_silent_drops))
-                },
-            );
+                }
+                Ok((omega_counts, omega_silent_drops, defaults))
+            });
 
             let mut rust_scan_handles = Vec::new();
             for chunk in all_rs.chunks(chunk_size) {
                 rust_scan_handles.push(s.spawn(move || {
-                    let mut worker_counts: [BTreeMap<String, usize>; 9] = Default::default();
+                    let mut worker_counts: [BTreeMap<String, usize>; RATCHET_SPECS.len()] = Default::default();
                     let mut worker_interior_violations = Vec::new();
                     for path in chunk {
                         let text = fs::read_to_string(path)
@@ -1519,12 +1565,13 @@ pub(super) fn compute_all_ratchet_counts(
         },
     );
 
-    let mut all_counts: [BTreeMap<String, usize>; 9] = Default::default();
+    let mut all_counts: [BTreeMap<String, usize>; RATCHET_SPECS.len()] = Default::default();
     all_counts[1] = contract_counts_result?;
     all_counts[6].insert(RUST_ROOT.to_owned(), crate_count);
-    let (omega_fail_open, omega_silent_drops) = omega_fail_open_result?;
+    let (omega_fail_open, omega_silent_drops, defaults) = omega_fail_open_result?;
     all_counts[7] = omega_fail_open;
     all_counts[8] = omega_silent_drops;
+    all_counts[9] = defaults;
 
     for scan_result in rust_scan_results {
         let (worker_counts, worker_interior_violations) = scan_result?;
@@ -1550,6 +1597,20 @@ pub(super) fn compute_ratchet_counts(
     index: usize,
     semantic_ids: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, usize>, String> {
+    if index == 9 {
+        let mut counts = extended_wildcard_counts(root)?;
+        for path in product_omega_files(root, FAIL_OPEN_OMEGA_ROOT)? {
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let count = count_zero_defaults(&text);
+            if count > 0
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                counts.insert(relative.to_string_lossy().replace('\\', "/"), count);
+            }
+        }
+        return Ok(counts);
+    }
     if index == 6 {
         let mut counts = BTreeMap::new();
         counts.insert(RUST_ROOT.to_owned(), count_workspace_crates(root)?);

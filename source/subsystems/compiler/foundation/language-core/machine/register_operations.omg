@@ -709,12 +709,9 @@ public machine regop_is_admitted(
     op: AsmRegisterOperation
 ) -> bool
     reaches none {
-    match op.kind {
-        5u8 -> sysreg_is_writable(op.sub),
-        26u8 -> false,
-        27u8 -> false,
-        _ -> true
-    }
+    // Some subcodes alias another catalog entry when packed. Require the exact operation.
+    let decoded: AsmRegisterOpResult = regop_from_catalog_tag(regop_catalog_tag(op));
+    decoded.found && regop_same(decoded.op, op)
 }
 
 // --- Architectural x86-64 Hardware-Entry & Privilege/FXSAVE Predicates ------
