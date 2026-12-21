@@ -419,7 +419,7 @@ fn recover_single_function_pass(
     // Allow a trial to resolve the initial backlog, but bound additional
     // rewrites. The ordinary pass remains the fallback.
     let trial_limit = frontier::MAX_STEPS + pending_pressure.len().min(512);
-    let mut previous_pressure = Vec::new();
+    let mut progress = frontier::SharedSpillProgress::default();
     let mut failure = initial_failure;
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut analysis_source = current.clone();
@@ -613,25 +613,21 @@ fn recover_single_function_pass(
                 failure,
                 crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
             )
+            && progress.should_retry(&failure, &pending_pressure, &recorded, || {
+                batch_indices[pressured].as_ref().is_some_and(|index| {
+                    frontier::exhausted_pressure(
+                        &failure,
+                        &pending_pressure,
+                        roster,
+                        index,
+                        &current_facts.range_functions()[pressured],
+                        &current_facts.legality_functions()[pressured],
+                    )
+                })
+            })
         {
-            let repeated =
-                previous_pressure.split_last() == Some((&failure, pending_pressure.as_slice()));
-            if repeated
-                && let Some(index) = batch_indices.get(pressured).and_then(Option::as_ref)
-                && frontier::exhausted_pressure(
-                    &failure,
-                    &pending_pressure,
-                    roster,
-                    index,
-                    &current_facts.range_functions()[pressured],
-                    &current_facts.legality_functions()[pressured],
-                )
-            {
-                *skipped = true;
-                break;
-            }
-            previous_pressure.clone_from(&pending_pressure);
-            previous_pressure.push(failure.clone());
+            *skipped = true;
+            break;
         }
         if !priorities.is_empty() && roster.priorities.is_empty() {
             roster.priorities.extend_from_slice(priorities);
