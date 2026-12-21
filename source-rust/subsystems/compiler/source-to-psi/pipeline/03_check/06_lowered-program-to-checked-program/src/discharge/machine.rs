@@ -1023,40 +1023,42 @@ fn check_prepared_machine(
         let mut results: Vec<_> = parallel_obligations
             .into_par_iter()
             .with_max_len(1)
-            .map(|(index, obligation, created_at, goal)| {
-                let mut local_activity = activity.continuation();
-                let mut local_counterexamples = Vec::new();
-                let mut knowledge = pool.checkout();
-                let retain = tables.obligations.get(obligation).is_none_or(|row| {
-                    keep_proof_evidence(retention, tables, obligation, &row.kind)
-                });
-                let verdict = decide_indexed(
-                    &mut super::goals::DecisionContext {
-                        context,
-                        graph,
-                        tables,
-                        knowledge: &mut knowledge,
-                        id,
-                        activity: &mut local_activity,
-                    },
-                    super::goals::ObligationTarget {
-                        obligation,
-                        point: created_at,
-                        goal,
-                        unreached,
-                    },
-                    call_witnesses,
-                    Some(&mut local_counterexamples),
-                )
-                .map(|evidence| {
-                    if retain {
-                        Discharged::ProofEvidence(Box::new(evidence))
-                    } else {
-                        Discharged::Verified
-                    }
-                });
-                (index, verdict, local_activity, local_counterexamples)
-            })
+            .map_init(
+                || pool.checkout(),
+                |knowledge, (index, obligation, created_at, goal)| {
+                    let mut local_activity = activity.continuation();
+                    let mut local_counterexamples = Vec::new();
+                    let retain = tables.obligations.get(obligation).is_none_or(|row| {
+                        keep_proof_evidence(retention, tables, obligation, &row.kind)
+                    });
+                    let verdict = decide_indexed(
+                        &mut super::goals::DecisionContext {
+                            context,
+                            graph,
+                            tables,
+                            knowledge,
+                            id,
+                            activity: &mut local_activity,
+                        },
+                        super::goals::ObligationTarget {
+                            obligation,
+                            point: created_at,
+                            goal,
+                            unreached,
+                        },
+                        call_witnesses,
+                        Some(&mut local_counterexamples),
+                    )
+                    .map(|evidence| {
+                        if retain {
+                            Discharged::ProofEvidence(Box::new(evidence))
+                        } else {
+                            Discharged::Verified
+                        }
+                    });
+                    (index, verdict, local_activity, local_counterexamples)
+                },
+            )
             .collect();
         knowledge = pool.into_index();
         for (_, _, local_activity, _) in &mut results {

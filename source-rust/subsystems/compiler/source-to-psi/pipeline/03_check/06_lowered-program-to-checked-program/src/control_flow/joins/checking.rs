@@ -422,66 +422,68 @@ pub(crate) fn check<'a>(
             let unit_results: Vec<JoinUnitOutcomes<ItemOutcome>> = work_units
                 .into_par_iter()
                 .with_max_len(1)
-                .map(|unit| {
-                    let mut knowledge = pool.checkout();
-                    let run_one = |item: PendingArrival, knowledge: &mut _| -> ItemOutcome {
-                        let mut local_activity = activity.continuation();
-                        let mut local_counterexamples = Vec::new();
-                        let verdict = item.formed.and_then(|goal| {
-                            crate::decide_indexed_with_arrivals(
-                                &mut crate::discharge::DecisionContext {
-                                    context,
-                                    graph,
-                                    tables,
-                                    knowledge,
-                                    id: machine_id,
-                                    activity: &mut local_activity,
-                                },
-                                crate::discharge::ObligationTarget {
-                                    obligation: item.obligation,
-                                    point: item.point,
-                                    goal,
-                                    unreached,
-                                },
-                                crate::discharge::ArrivalSlot {
-                                    verified_arrivals,
-                                    slot: item.slot,
-                                    disposition: scalar_disposition,
-                                    diagnose: want_diagnose && !item.target_can_weaken,
-                                },
-                                want_counterexamples.then_some(&mut local_counterexamples),
+                .map_init(
+                    || pool.checkout(),
+                    |knowledge, unit| {
+                        let run_one = |item: PendingArrival, knowledge: &mut _| -> ItemOutcome {
+                            let mut local_activity = activity.continuation();
+                            let mut local_counterexamples = Vec::new();
+                            let verdict = item.formed.and_then(|goal| {
+                                crate::decide_indexed_with_arrivals(
+                                    &mut crate::discharge::DecisionContext {
+                                        context,
+                                        graph,
+                                        tables,
+                                        knowledge,
+                                        id: machine_id,
+                                        activity: &mut local_activity,
+                                    },
+                                    crate::discharge::ObligationTarget {
+                                        obligation: item.obligation,
+                                        point: item.point,
+                                        goal,
+                                        unreached,
+                                    },
+                                    crate::discharge::ArrivalSlot {
+                                        verified_arrivals,
+                                        slot: item.slot,
+                                        disposition: scalar_disposition,
+                                        diagnose: want_diagnose && !item.target_can_weaken,
+                                    },
+                                    want_counterexamples.then_some(&mut local_counterexamples),
+                                )
+                                .map(from_outcome)
+                            });
+                            (
+                                item.slot,
+                                item.index,
+                                item.obligation,
+                                item.target,
+                                item.target_can_weaken,
+                                verdict,
+                                local_activity,
+                                local_counterexamples,
                             )
-                            .map(from_outcome)
-                        });
-                        (
-                            item.slot,
-                            item.index,
-                            item.obligation,
-                            item.target,
-                            item.target_can_weaken,
-                            verdict,
-                            local_activity,
-                            local_counterexamples,
-                        )
-                    };
-                    match unit {
-                        JoinWorkUnit::Single(item) => {
-                            JoinUnitOutcomes::Single(run_one(item, &mut knowledge))
-                        }
-                        JoinWorkUnit::Group(group) => {
-                            let mut outcomes = Vec::with_capacity(group.len());
-                            for item in group {
-                                let outcome = run_one(item, &mut knowledge);
-                                let weakened = outcome.5.is_err() && outcome.4;
-                                outcomes.push(outcome);
-                                if weakened {
-                                    break;
-                                }
+                        };
+                        match unit {
+                            JoinWorkUnit::Single(item) => {
+                                JoinUnitOutcomes::Single(run_one(item, knowledge))
                             }
-                            JoinUnitOutcomes::Group(outcomes)
+                            JoinWorkUnit::Group(group) => {
+                                let mut outcomes = Vec::with_capacity(group.len());
+                                for item in group {
+                                    let outcome = run_one(item, knowledge);
+                                    let weakened = outcome.5.is_err() && outcome.4;
+                                    outcomes.push(outcome);
+                                    if weakened {
+                                        break;
+                                    }
+                                }
+                                JoinUnitOutcomes::Group(outcomes)
+                            }
                         }
-                    }
-                })
+                    },
+                )
                 .collect();
             let mut apply_outcome = |(
                 slot,
