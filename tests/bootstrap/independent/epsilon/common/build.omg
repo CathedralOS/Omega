@@ -62,4 +62,5 @@ machine build(
     );
 
     _ = builder.tests.group::<|unit_tests|::EpsilonCommonTests::run>();
+    _ = builder.tests.group::<|unit_tests|::AlphaMemoryTests::run>();
 }

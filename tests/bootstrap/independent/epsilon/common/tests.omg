@@ -1,5 +1,8 @@
-// Pure unit tests for `epsilon_bootstrap_common` (`omega run --tests`).
+// Unit tests for `epsilon_bootstrap_common` (`omega run --tests`).
 
+use alpha_vm.omg as alpha;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use blake3.omg as blake3_mod;
 use bytes.omg as bytes_mod;
 use composition.omg as composition_mod;
@@ -22,6 +25,47 @@ machine require_true(
             crash Trap;
         }
     }
+}
+
+public trait AlphaMemoryTests {
+    machine run()
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine test_alpha_sparse_words()
+    satisfies AlphaMemoryTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    // Read an untouched word from the last page, then store 42 there.
+    // Write a word at 65535 across the tape page and the next page.
+    // Read back each side and exit with the preserved high word.
+    let tape: @[u8] = "\x01\x01\xf8\xff\xff\xff\x1f\x00\x00\x00\x0a\x02\x01\x12\x02\x01\x02\x2a\x00\x00\x00\x00\x00\x00\x00\x0b\x01\x02\x01\x03\xff\xff\x00\x00\x00\x00\x00\x00\x01\x04\x41\x42\x00\x00\x00\x00\x00\x00\x0b\x03\x04\x0a\x05\x03\x12\x05\x01\x03\x00\x00\x01\x00\x00\x00\x00\x00\x0a\x05\x03\x12\x05\x0a\x02\x01\x00\x02";
+    let result: |alpha|::AlphaObserveOutcome = |alpha|::observe_alpha_tape(tape, "");
+    let bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@result.stdout.run);
+    let ok: bool = result.ok && !result.trapped && result.exit_code == 42u32 && result.stdout.length == 3u64 && bytes.length >= 3u64 && |bytes_mod|::bytes_equal(
+        @bytes[0..3],
+        "\x00AB"
+    );
+    |alpha|::release_alpha_outcome(move result);
+    require_true(ok);
+}
+
+public machine test_alpha_word_crossing_memory_end_traps()
+    satisfies AlphaMemoryTests::run
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let tape: @[u8] = "\x01\x01\xf9\xff\xff\xff\x1f\x00\x00\x00\x0a\x02\x01\x00\x02";
+    let result: |alpha|::AlphaObserveOutcome = |alpha|::observe_alpha_tape(tape, "");
+    let ok: bool = result.ok && result.trapped && result.exit_code == 132u32 && result.stdout.length == 0u64;
+    |alpha|::release_alpha_outcome(move result);
+    require_true(ok);
 }
 
 public machine test_bytes_and_sha256()
