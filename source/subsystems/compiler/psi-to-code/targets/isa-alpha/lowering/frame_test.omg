@@ -154,9 +154,9 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     program.terminators[8].taken_target_block = 513;
     mutable out: [u8; 6144];
     out[0] = 77;
-    require_true(|encoding|::encode(@program, @mutable out[..512]) in |encoding|::Outcome::BufferTooSmall);
+    require_true((|encoding|::encode(@program, @mutable out[..512]) in |encoding|::Outcome::BufferTooSmall) == true);
     require_true(out[0] == 77);
-    require_true(|encoding|::encode(@program, @mutable out[..]) in |encoding|::Outcome::Ready);
+    require_true((|encoding|::encode(@program, @mutable out[..]) in |encoding|::Outcome::Ready) == true);
     // The tail call skips seven unit returns. The local jump targets
     // byte 5659, the entry of the final block in the ninth function.
     require_true(out[31] == |tape|::JMP && out[32] == 117);
@@ -164,7 +164,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     require_true(out[5659] == |tape|::IMM && out[5669] == |tape|::RET);
     program.instructions[0].call_target_id = 10;
     out[0] = 77;
-    require_true(|encoding|::encode(@program, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@program, @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
     require_true(out[0] == 77);
 
     machine populate(
@@ -1943,11 +1943,11 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
     };
     // Missing block ID between sparse entries fails closed.
     prog.terminators[2].taken_target_block = 51u64;
-    require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.terminators[2].taken_target_block = 500u64;
     // Missing function ID between sparse entries fails closed.
     prog.instructions[0].call_target_id = 41u64;
-    require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
 
     // 2. Unsorted machine IDs (30, 10, 20) and unsorted block IDs (300, 100, 200)
     // with non-first entry block 100 -> jumps to 300 -> returns 99.
@@ -2000,10 +2000,10 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
     };
     // Missing targets in unsorted mode fail closed.
     prog.terminators[3].taken_target_block = 400u64;
-    require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.terminators[3].taken_target_block = 300u64;
     prog.instructions[0].call_target_id = 99u64;
-    require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
@@ -2263,7 +2263,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
 
     // Negative twin: outgoing_bytes too small for offset 8 fails closed.
     prog.instructions[10].outgoing_bytes = 0u16;
-    require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
@@ -7562,26 +7562,26 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     // Negative controls (all must fail closed with Outcome::Unsupported):
     // 1. Unaligned SEL_OP_FRAME_ADDRESS offset
     prog.instructions[2u64].memory_offset = 4u32;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     // 2. Out-of-range SEL_OP_FRAME_ADDRESS offset
     prog.instructions[2u64].memory_offset = 32u32;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.instructions[2u64].memory_offset = 8u32;
     // 3. SEL_OP_RESULT_POINTER in a non-indirect function
     prog.functions[2u64].indirect_result = false;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.functions[2u64].indirect_result = true;
     // 4. Direct call to indirect callee without result_storage_bytes
     prog.instructions[4u64].result_storage_bytes = 0u16;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.instructions[4u64].result_storage_bytes = 24u16;
     // 5. Direct call with both high_result and result_storage_bytes
     prog.instructions[4u64].high_result = |bound|::ResultHome { present: true, preg: 22u8, spill_slot: 0u16 };
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.instructions[4u64].high_result = |bound|::ResultHome { .. };
     // 6. High result aliasing low destination
     prog.instructions[1u64].high_result.preg = 24u8;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.instructions[1u64].high_result.preg = 25u8;
     // 7a. Positive: allocated indirect-result function (SEL_OP_COPY_I64 from R0 + SEL_TERM_RETURN_VALUE returning sret ptr)
     prog.instructions[17u64].opcode = |machine_forms|::OP_COPY_I64;
@@ -7603,14 +7603,14 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     };
     // 7b. Negative: Return value with high_result in indirect-result function fails closed
     prog.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 };
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.terminators[2u64].high_result = |bound|::ResultHome { .. };
     prog.instructions[17u64].opcode = |machine_forms|::OP_RESULT_POINTER;
     prog.instructions[17u64].source_left_preg = 0u8;
     prog.terminators[2u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     // 8. Return unit with high_result set
     prog.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 16u8, spill_slot: 0u16 };
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 public machine test_alpha_runtime_services_and_rejections()
@@ -7829,14 +7829,14 @@ public machine test_alpha_runtime_services_and_rejections()
 
     // Negative encoder checks: unknown service ID and wrong arities fail closed.
     prog.instructions[0u64].call_target_id = 99u64;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.instructions[0u64].call_target_id = |encoding|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE;
     prog.instructions[0u64].call_arg_count = 0u64;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
     prog.instructions[0u64].call_target_id = |encoding|::ALPHA_SERVICE_HEAP_ALLOC;
     prog.instructions[0u64].call_arg_count = 1u64;
     prog.instructions[0u64].destination_preg = |bound|::PHYS_REG_NONE;
-    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
 public machine test_alpha_package_builds_and_linking()
@@ -7948,8 +7948,8 @@ public machine test_alpha_package_builds_and_linking()
 
     // Negative package checks: SymbolBufferTooSmall and BufferTooSmall
     mutable tiny_syms: [|encoding|::AlphaPackageSymbol; 1];
-    require_true(|encoding|::encode_package(@pkg_a, |tape|::ENTRY_STUB_BYTES, @empty_imports[..], @mutable linked_tape[31..], @mutable tiny_syms[..]) in |encoding|::PackageOutcome::SymbolBufferTooSmall);
-    require_true(|encoding|::encode_package(@pkg_a, |tape|::ENTRY_STUB_BYTES, @empty_imports[..], @mutable linked_tape[31..40], @mutable pkg_a_syms[..]) in |encoding|::PackageOutcome::BufferTooSmall);
+    require_true((|encoding|::encode_package(@pkg_a, |tape|::ENTRY_STUB_BYTES, @empty_imports[..], @mutable linked_tape[31..], @mutable tiny_syms[..]) in |encoding|::PackageOutcome::SymbolBufferTooSmall) == true);
+    require_true((|encoding|::encode_package(@pkg_a, |tape|::ENTRY_STUB_BYTES, @empty_imports[..], @mutable linked_tape[31..40], @mutable pkg_a_syms[..]) in |encoding|::PackageOutcome::BufferTooSmall) == true);
 
     // Emit Package A at offset 31 (immediately after the 31-byte entry stub).
     let pkg_a_len: u64 = match |encoding|::encode_package(
@@ -8108,9 +8108,9 @@ public machine test_alpha_package_builds_and_linking()
             require_true(app_len > 0u64 && app_syms[0u64].machine_id == 1u64 && app_syms[0u64].address == app_base);
 
             // Stamp the 31-byte entry stub targeting main at `app_base`.
-            require_true(|encoding|::encode_entry_stub(10u64, @mutable linked_tape[..31]) in |encoding|::Outcome::Unsupported);
-            require_true(|encoding|::encode_entry_stub(app_base, @mutable linked_tape[..16]) in |encoding|::Outcome::BufferTooSmall);
-            require_true(|encoding|::encode_entry_stub(app_base, @mutable linked_tape[..31]) in |encoding|::Outcome::Ready);
+            require_true((|encoding|::encode_entry_stub(10u64, @mutable linked_tape[..31]) in |encoding|::Outcome::Unsupported) == true);
+            require_true((|encoding|::encode_entry_stub(app_base, @mutable linked_tape[..16]) in |encoding|::Outcome::BufferTooSmall) == true);
+            require_true((|encoding|::encode_entry_stub(app_base, @mutable linked_tape[..31]) in |encoding|::Outcome::Ready) == true);
 
             match app_len <= 1024u64 {
                 false -> require_true(false),
@@ -8124,9 +8124,9 @@ public machine test_alpha_package_builds_and_linking()
 
             // Negative import validation: duplicate import ID, local collision, and arity/sret mismatch.
             let dup_imports: [|encoding|::AlphaPackageSymbol; 2] = [pkg_a_syms[0u64], pkg_a_syms[0u64]];
-            require_true(|encoding|::encode_package(@app_pkg, app_base, @dup_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported);
+            require_true((|encoding|::encode_package(@app_pkg, app_base, @dup_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported) == true);
             let colliding_imports: [|encoding|::AlphaPackageSymbol; 1] = [|encoding|::AlphaPackageSymbol { machine_id: 1u64, parameter_count: 0u64, indirect_result: false, address: 31u64 }];
-            require_true(|encoding|::encode_package(@app_pkg, app_base, @colliding_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported);
+            require_true((|encoding|::encode_package(@app_pkg, app_base, @colliding_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported) == true);
             let bad_sret_imports: [|encoding|::AlphaPackageSymbol; 2] = [
                 pkg_a_syms[0u64],
                 |encoding|::AlphaPackageSymbol {
@@ -8136,7 +8136,7 @@ public machine test_alpha_package_builds_and_linking()
                     address: pkg_a_syms[1u64].address
                 }
             ];
-            require_true(|encoding|::encode_package(@app_pkg, app_base, @bad_sret_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported);
+            require_true((|encoding|::encode_package(@app_pkg, app_base, @bad_sret_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported) == true);
         }
     };
 }
@@ -8378,14 +8378,14 @@ public machine test_alpha_relocatable_forward_call_patching()
 
     // Negative check: PatchBufferTooSmall when pkg_a has 2 forward calls to fn 20.
     mutable tiny_patches: [|encoding|::AlphaCallPatch; 1];
-    require_true(|encoding|::encode_package_relocatable(
+    require_true((|encoding|::encode_package_relocatable(
         @pkg_a,
         |tape|::ENTRY_STUB_BYTES,
         @empty_imports[..],
         @mutable linked_tape[31..],
         @mutable all_syms[0..2],
         @mutable tiny_patches[..]
-    ) in |encoding|::RelocatablePackageOutcome::PatchBufferTooSmall);
+    ) in |encoding|::RelocatablePackageOutcome::PatchBufferTooSmall) == true);
 
     // Emit Package A at offset 31 with 2 deferred forward patches to fn 20.
     mutable pkg_a_len: u64 = 0u64;
@@ -8579,10 +8579,10 @@ public machine test_alpha_console_read_slice_service()
                     require_true(empty_run.halted && !empty_run.trapped && empty_run.exit_code == 0u64 && empty_run.stdout_len == 0u64);
                     // Negative check: unit destination or wrong arity fails closed.
                     prog.instructions[3u64].destination_preg = |bound|::PHYS_REG_NONE;
-                    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+                    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
                     prog.instructions[3u64].destination_preg = 25u8;
                     prog.instructions[3u64].call_arg_count = 1u64;
-                    require_true(|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported);
+                    require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
                 }
             }
         },

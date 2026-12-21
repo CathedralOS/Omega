@@ -250,14 +250,14 @@ public machine test_wired_all_isa_alpha_entrypoints()
     let empty_syms: [|enc|::AlphaPackageSymbol; 0] = [];
     mutable out_syms: [|enc|::AlphaPackageSymbol; 1];
     mutable out_patches: [|enc|::AlphaCallPatch; 1];
-    require_true(|iae|::alpha_encode_package_relocatable(
+    require_true((|iae|::alpha_encode_package_relocatable(
         @bad_prog,
         |tape|::ENTRY_STUB_BYTES,
         @empty_syms[..],
         @mutable out[..],
         @mutable out_syms[..],
         @mutable out_patches[..]
-    ) in |enc|::RelocatablePackageOutcome::Unsupported);
+    ) in |enc|::RelocatablePackageOutcome::Unsupported) == true);
     let empty_patches: [|enc|::AlphaCallPatch; 0] = [];
     require_true(|iae|::alpha_patch_package_calls(@mutable out[..], 0u64, @empty_patches[..], @empty_syms[..]));
     let bad_targets: [|enc|::IndirectDispatchTarget; 2] = [

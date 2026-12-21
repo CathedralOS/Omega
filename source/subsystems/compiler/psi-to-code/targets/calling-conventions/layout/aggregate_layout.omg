@@ -228,7 +228,7 @@ public machine evaluate_conventional_sum_layout(
                                                         case_count: hdr.case_count,
                                                         total_case_fields: gres.total_case_offsets,
                                                         discriminant: hdr.discriminant,
-                                                        has_case_tag_values: hdr.has_case_tag_values
+                                                        has_case_tag_values: hdr.has_case_tag_values == true
                                                     }
                                             }
                                         }

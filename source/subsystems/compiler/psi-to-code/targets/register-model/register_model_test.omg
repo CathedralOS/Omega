@@ -66,7 +66,7 @@ public machine test_vocabulary_and_physical_model_validation(
     require_true(|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, "ab").ok == true);
     require_true(!|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 2u64, end: 1u64 }, "ab").ok);
     require_true(!|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 3u64 }, "ab").ok);
-    require_true(|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, @raw[0u64..4u64]).ok);
+    require_true(|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, @raw[0u64..4u64]).ok == true);
     require_true(!|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 3u64, end: 1u64 }, @raw[0u64..4u64]).ok);
     require_true(!|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 5u64 }, @raw[0u64..4u64]).ok);
 
@@ -1187,7 +1187,7 @@ public machine test_register_model_fail_closed(
     require_true(bad_reason.error == |rm|::REG_MODEL_ERR_INVALID_TAG);
 
     // Constraint catalog: encode_constraint_key, invalid arch, invalid key family, invalid op access, out-of-bounds ops range.
-    require_true(|cc|::encode_constraint_key(@mutable bufs.scratch[..], 0u64, |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 1u32)).ok);
+    require_true(|cc|::encode_constraint_key(@mutable bufs.scratch[..], 0u64, |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 1u32)).ok == true);
     require_true(!|cc|::encode_constraint_key(@mutable bufs.scratch[..], 0u64, |cc|::constraint_key(99u8, 1u32)).ok);
 
     let req_ok: [|cc|::RegisterConstraintKey; 1] = [|cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, 0u32)];

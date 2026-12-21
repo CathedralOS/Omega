@@ -1416,7 +1416,7 @@ machine pass2_vreg_origins_slice(
                         false -> {
                             let blk_ok: bool8 = !v.has_origin_block || match header.ids_are_positions {
                                 true -> (v.origin_block as u64) < header.block_count,
-                                false -> |sc|::stamp_set_contains_from(live_blocks_state, live_blocks_stamps, live_blocks_overflow, v.origin_block)
+                                false -> |sc|::stamp_set_contains_from(live_blocks_state, live_blocks_stamps, live_blocks_overflow, v.origin_block) == true
                             };
                             match !blk_ok {
                                 true ->
