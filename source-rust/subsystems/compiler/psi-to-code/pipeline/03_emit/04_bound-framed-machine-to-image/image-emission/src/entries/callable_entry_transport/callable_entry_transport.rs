@@ -16,9 +16,7 @@ use std::sync::Arc;
 use crate::{FunctionFragmentObjectArtifactError as Error, ObjectArtifact, PrivateFunctionObject};
 use calling_conventions::BoundaryEntryPlan;
 use function_identity::MachineFunctionIdentity;
-use physical_recipes::native_entry_bridge::{
-    InstalledInterruptEntryPlan, NativeEntryBridgeRequest,
-};
+use physical_recipes::native_entry_bridge::InstalledInterruptEntryPlan;
 
 pub fn observe_native_body_cpu_state(
     body: &ObjectArtifact,
@@ -30,7 +28,7 @@ pub fn observe_native_body_cpu_state(
     )
 }
 
-use physical_recipes::callable_entry::{identity_transport, native_entry_request_from_abi};
+use physical_recipes::callable_entry::{CallableEntryPlan, plan_callable_entry};
 pub(crate) fn validate_callable_transport(
     body: &ObjectArtifact,
     transport: &published_object::CallableEntryTransport,
@@ -96,8 +94,11 @@ fn check_entry_contract(
             "a privileged installed body cannot become an ordinary callable entry",
         ));
     }
-    let request = native_entry_request(body, inbound, ordinals)?;
-    let needs_bridge = installed.is_some() || !identity_transport(&request);
+    let CallableEntryPlan {
+        request,
+        is_identity_transport,
+    } = entry_plan(body, inbound, ordinals.iter().copied())?;
+    let needs_bridge = installed.is_some() || !is_identity_transport;
     match bridge {
         Some(bridge)
             if needs_bridge
@@ -122,17 +123,17 @@ fn check_entry_contract(
     }
 }
 
-pub(crate) fn native_entry_request(
+pub(crate) fn entry_plan(
     body: &ObjectArtifact,
     inbound: &BoundaryEntryPlan,
-    inbound_ordinals: &[u32],
-) -> Result<NativeEntryBridgeRequest, Error> {
+    inbound_ordinals: impl Iterator<Item = u32>,
+) -> Result<CallableEntryPlan, Error> {
     let abi = body
         .physical_facts()
         .contracts
         .function_abi(body.entry)
         .ok_or(Error::Mismatch("callable body entry plan missing"))?;
-    native_entry_request_from_abi(
+    plan_callable_entry(
         body.target,
         abi,
         body.physical_facts()

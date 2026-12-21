@@ -2,7 +2,7 @@
 // from an `ObjectArtifact` and callable entry transport, appending any entry
 // bridge and binding its `__omega_slot_<hex>` export symbol.
 
-use crate::entries::callable_entry_transport::native_entry_request;
+use crate::entries::callable_entry_transport::entry_plan;
 use diagnostics::Diagnostic;
 use image::{
     FinalImage, FinalImageInput, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
@@ -68,11 +68,10 @@ pub fn prepare_component_function_image(
                 .request()
                 .parameters
                 .iter()
-                .map(|(_, parameter)| parameter.inbound_ordinal)
-                .collect::<Vec<_>>();
-            let expected = native_entry_request(&body, &bridge.request().inbound, &ordinals)
+                .map(|(_, parameter)| parameter.inbound_ordinal);
+            let expected = entry_plan(&body, &bridge.request().inbound, ordinals)
                 .map_err(|error| invalid(&error.to_string()))?;
-            if expected != *bridge.request() {
+            if expected.request != *bridge.request() {
                 return Err(invalid(
                     "entry bridge belongs to a different ordinary body ABI",
                 ));

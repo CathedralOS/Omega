@@ -204,15 +204,15 @@ pub fn plan_physical_entry(
         .ok_or_else(|| invalid("physical entry has no current calling contract"))?;
     let cpu = crate::body_cpu::plan(input.frame, program.entry, input.physical.state.preemption)
         .map_err(|error| invalid(&error))?;
-    let request = physical_recipes::callable_entry::native_entry_request_from_abi(
+    let entry = physical_recipes::callable_entry::plan_callable_entry(
         program.target,
         abi,
         cpu.effects().clone(),
         input.physical,
-        &input.selection.as_ref().inbound_ordinals,
+        input.selection.as_ref().inbound_ordinals.iter().copied(),
     )
     .map_err(|error| invalid(&error.to_string()))?;
-    let bridge = crate::native_entry_bridge::plan_native_entry_bridge(request)
+    let bridge = crate::native_entry_bridge::plan_native_entry_bridge(entry.request)
         .map_err(|error| invalid(&error.to_string()))?;
     let stack_switch = crate::physical_stack_switch::plan(bridge)?;
     let root = installation_conditions::InstalledPhysicalStackRoot {

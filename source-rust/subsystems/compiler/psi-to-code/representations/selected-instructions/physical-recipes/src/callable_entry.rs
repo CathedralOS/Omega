@@ -63,58 +63,63 @@ impl std::fmt::Display for EntryRequestError {
 }
 impl std::error::Error for EntryRequestError {}
 
-// Validates that `inbound_ordinals` is a bijection over `inbound.call.parameters` and pairs
-// each internal parameter with its entry scalar codec. Uses a single `u64` bitmask for the
-// common `<= 64` parameter case to avoid heap allocation, falling back to `Vec<bool>` above 64.
-pub fn native_entry_request_from_abi(
+/// The transport decision is made while validating the exact ordinal mapping.
+/// Interrupt and physical entries still require their platform bridges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallableEntryPlan {
+    pub request: NativeEntryBridgeRequest,
+    pub is_identity_transport: bool,
+}
+
+pub fn plan_callable_entry(
     target: target::NativeTarget,
     abi: &target_vocabulary::LegalizedFunctionAbi,
     effects: calling_conventions::StateEffectsEvidence,
     inbound: &BoundaryEntryPlan,
-    inbound_ordinals: &[u32],
-) -> Result<NativeEntryBridgeRequest, Error> {
+    inbound_ordinals: impl IntoIterator<Item = u32>,
+) -> Result<CallableEntryPlan, Error> {
     let internal = &abi.call_plan;
-    if inbound_ordinals.len() != internal.parameters.len()
-        || inbound.call.parameters.len() != internal.parameters.len()
-    {
-        return Err(Error::Mismatch("callable entry formal count differs"));
+    let boundary = &inbound.call;
+    let param_count = internal.parameters.len();
+    const COUNT_ERROR: Error = Error::Mismatch("callable entry formal count differs");
+    if boundary.parameters.len() != param_count {
+        return Err(COUNT_ERROR);
     }
-    let param_count = inbound_ordinals.len();
-    let mut used_mask = 0u64;
-    let mut used_large = if param_count > 64 {
-        vec![false; param_count]
-    } else {
-        Vec::new()
-    };
-    let mut parameters = arena::Arena::with_capacity(param_count);
     if abi.scalar_parameters.len() + abi.structural_parameters.len() != internal.parameters.len() {
         return Err(Error::Mismatch(
             "callable body parameters differ from its retained ABI",
         ));
     }
-    for (internal_ordinal, ordinal) in inbound_ordinals.iter().enumerate() {
-        let ordinal_index = usize::try_from(*ordinal).map_err(|_| Error::Overflow)?;
-        if inbound.call.parameters.get(ordinal_index).is_none() {
+    let mut is_identity_transport = internal.policy == boundary.policy
+        && internal.entry_control == boundary.entry_control
+        && internal.result == boundary.result
+        && internal.callback_materializations == boundary.callback_materializations
+        && internal.stack_alignment == boundary.stack_alignment
+        && internal.shadow_bytes == boundary.shadow_bytes
+        && internal.ordinary_clobbers == boundary.ordinary_clobbers;
+
+    // Keep the common case allocation-free for scratch, with the same
+    // permutation check for every arity.
+    let mut inline = [false; 64];
+    let mut spill;
+    let seen = if param_count <= inline.len() {
+        &mut inline[..param_count]
+    } else {
+        spill = vec![false; param_count];
+        spill.as_mut_slice()
+    };
+    let mut parameters = arena::Arena::with_capacity(param_count);
+    let mut ordinals = inbound_ordinals.into_iter();
+    for (internal_ordinal, placement) in internal.parameters.iter().enumerate() {
+        let ordinal = ordinals.next().ok_or(COUNT_ERROR)?;
+        let index = usize::try_from(ordinal).map_err(|_| Error::Overflow)?;
+        if index >= param_count || std::mem::replace(&mut seen[index], true) {
             return Err(Error::Mismatch(
                 "callable entry ordinals are not a permutation",
             ));
         }
-        let already_used = if param_count <= 64 {
-            let bit = 1u64 << ordinal_index;
-            let seen = (used_mask & bit) != 0;
-            used_mask |= bit;
-            seen
-        } else {
-            let slot = &mut used_large[ordinal_index];
-            let seen = *slot;
-            *slot = true;
-            seen
-        };
-        if already_used {
-            return Err(Error::Mismatch(
-                "callable entry ordinals are not a permutation",
-            ));
-        }
+        is_identity_transport = is_identity_transport
+            && placement.has_same_parameter_transport(&boundary.parameters[index]);
         let scalar_codec = abi
             .entry_scalar_codecs
             .get(internal_ordinal)
@@ -123,65 +128,40 @@ pub fn native_entry_request_from_abi(
                 "callable scalar referent has no native codec",
             ))?;
         parameters.insert(NativeEntryParameter {
-            inbound_ordinal: *ordinal,
+            inbound_ordinal: ordinal,
             scalar_codec,
         });
     }
-    Ok(NativeEntryBridgeRequest {
-        target,
-        internal: internal.clone(),
-        inbound: inbound.clone(),
-        body_footprint: Some(effects),
-        parameters,
+    if ordinals.next().is_some() {
+        return Err(COUNT_ERROR);
+    }
+    Ok(CallableEntryPlan {
+        request: NativeEntryBridgeRequest {
+            target,
+            internal: internal.clone(),
+            inbound: inbound.clone(),
+            body_footprint: Some(effects),
+            parameters,
+        },
+        is_identity_transport,
     })
-}
-
-// True when the inbound ABI and internal call plan agree on policy, control, result, stack
-// geometry, clobbers, and every permuted parameter's transport, so no bridge thunk is needed.
-pub fn identity_transport(request: &NativeEntryBridgeRequest) -> bool {
-    let internal = &request.internal;
-    let inbound = &request.inbound.call;
-    internal.policy == inbound.policy
-        && internal.entry_control == inbound.entry_control
-        && internal.result == inbound.result
-        && internal.callback_materializations == inbound.callback_materializations
-        && internal.stack_alignment == inbound.stack_alignment
-        && internal.shadow_bytes == inbound.shadow_bytes
-        && internal.ordinary_clobbers == inbound.ordinary_clobbers
-        && internal
-            .parameters
-            .iter()
-            .zip(request.parameters.iter())
-            .all(|(placement, (_, parameter))| {
-                inbound
-                    .parameters
-                    .get(parameter.inbound_ordinal as usize)
-                    .is_some_and(|native| placement.has_same_parameter_transport(native))
-            })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use calling_conventions::{
-        StateEffectsEvidence, process_entry::exact_hosted_physical_boundary_entry_plan,
+        CallPlan, CallSignature, CallingPolicy, StateEffectsEvidence, ValueShape,
+        evaluate_ordinary_boundary_entry_plan,
+        process_entry::exact_hosted_physical_boundary_entry_plan,
     };
     use target::{ProgramEntryPhysicalContractPackage as Package, TargetProfile};
 
-    #[test]
-    fn native_entry_request_validates_permutations_and_identity_transport() {
-        let target = TargetProfile::MacosArm64.native_target();
-        let inbound = exact_hosted_physical_boundary_entry_plan(Package::MacosArm64)
-            .unwrap()
-            .plan()
-            .clone();
+    fn scalar_abi(internal: CallPlan) -> target_vocabulary::LegalizedFunctionAbi {
         let u64_scalar = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .unwrap(),
         );
-        let mut internal = inbound.call.clone();
-        // Permute internal parameters as [3, 0, 1, 2] of inbound parameters.
-        internal.parameters.rotate_right(1);
         let scalar_parameters = internal
             .parameters
             .iter()
@@ -192,54 +172,132 @@ mod tests {
                 placement: placement.clone(),
             })
             .collect();
-        let abi = target_vocabulary::LegalizedFunctionAbi {
+        target_vocabulary::LegalizedFunctionAbi {
             ordinary_entry: None,
             assembly_return: None,
             assembly_register_versions: Vec::new(),
             assembly_hardware_entry: None,
             machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+            entry_scalar_codecs: vec![Some(0); internal.parameters.len()],
             call_plan: internal,
-            entry_scalar_codecs: vec![Some(0), Some(11), Some(0), Some(0)],
             scalar_parameters,
             structural_parameters: Vec::new(),
             scalar: None,
             mixed_structural_scalar: None,
+        }
+    }
+
+    #[test]
+    fn evaluated_stack_parameters_use_the_full_ordinal_mapping() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape::integer(8, 8); 72],
+            result: None,
         };
-        let req = native_entry_request_from_abi(
+        let evaluated =
+            evaluate_ordinary_boundary_entry_plan(CallingPolicy::SystemVAMD64, &signature).unwrap();
+        let inbound = evaluated.plan();
+        let abi = scalar_abi(inbound.call.clone());
+        let mut ordinals: Vec<u32> = (0..72).collect();
+        let plan = |indices: &[u32]| {
+            plan_callable_entry(
+                TargetProfile::LinuxX64.native_target(),
+                &abi,
+                StateEffectsEvidence::empty(),
+                inbound,
+                indices.iter().copied(),
+            )
+        };
+        assert!(plan(&ordinals).unwrap().is_identity_transport);
+        ordinals.swap(68, 71);
+        assert!(!plan(&ordinals).unwrap().is_identity_transport);
+        ordinals[71] = 71;
+        assert_eq!(
+            plan(&ordinals),
+            Err(Error::Mismatch(
+                "callable entry ordinals are not a permutation"
+            ))
+        );
+    }
+
+    #[test]
+    fn native_entry_request_validates_permutations_and_identity_transport() {
+        let target = TargetProfile::MacosArm64.native_target();
+        let inbound = exact_hosted_physical_boundary_entry_plan(Package::MacosArm64)
+            .unwrap()
+            .plan()
+            .clone();
+        let mut internal = inbound.call.clone();
+        // Permute internal parameters as [3, 0, 1, 2] of inbound parameters.
+        internal.parameters.rotate_right(1);
+        let mut abi = scalar_abi(internal);
+        abi.entry_scalar_codecs[1] = Some(11);
+        let req = plan_callable_entry(
             target,
             &abi,
             StateEffectsEvidence::empty(),
             &inbound,
-            &[3, 0, 1, 2],
+            [3, 0, 1, 2],
         )
         .unwrap();
-        assert!(identity_transport(&req));
-        let non_id = native_entry_request_from_abi(
-            target,
-            &abi,
-            StateEffectsEvidence::empty(),
-            &inbound,
-            &[0, 1, 2, 3],
-        )
-        .unwrap();
-        assert!(!identity_transport(&non_id));
-        assert!(
-            native_entry_request_from_abi(
+        assert!(req.is_identity_transport);
+        assert_eq!(
+            req.request.parameters.iter().nth(1).unwrap().1.scalar_codec,
+            11
+        );
+        let retained = req
+            .request
+            .parameters
+            .iter()
+            .map(|(_, row)| row.inbound_ordinal);
+        assert_eq!(
+            plan_callable_entry(
                 target,
                 &abi,
                 StateEffectsEvidence::empty(),
                 &inbound,
-                &[1, 1, 2, 3],
+                retained
+            )
+            .unwrap(),
+            req
+        );
+        for ordinals in [&[3, 0, 1][..], &[3, 0, 1, 2, 0]] {
+            assert_eq!(
+                plan_callable_entry(
+                    target,
+                    &abi,
+                    StateEffectsEvidence::empty(),
+                    &inbound,
+                    ordinals.iter().copied()
+                ),
+                Err(Error::Mismatch("callable entry formal count differs"))
+            );
+        }
+        let non_id = plan_callable_entry(
+            target,
+            &abi,
+            StateEffectsEvidence::empty(),
+            &inbound,
+            [0, 1, 2, 3],
+        )
+        .unwrap();
+        assert!(!non_id.is_identity_transport);
+        assert!(
+            plan_callable_entry(
+                target,
+                &abi,
+                StateEffectsEvidence::empty(),
+                &inbound,
+                [1, 1, 2, 3],
             )
             .is_err()
         );
         assert!(
-            native_entry_request_from_abi(
+            plan_callable_entry(
                 target,
                 &abi,
                 StateEffectsEvidence::empty(),
                 &inbound,
-                &[0, 1, 2, 4],
+                [0, 1, 2, 4],
             )
             .is_err()
         );
