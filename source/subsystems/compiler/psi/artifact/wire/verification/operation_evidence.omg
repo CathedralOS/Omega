@@ -351,7 +351,7 @@ public data GoalLink [copy] {
 
 // Machine bodies arrive in increasing ID order. A different owner makes
 // the entire word vacant, without clearing the index between machines.
-data OperationWord [copy] {
+public data OperationWord [copy] {
     owner: u64;
     present: u64;
     sealed: u64;
