@@ -160,17 +160,63 @@ fn native_root(
     Some(TargetReferenceOrigin { base, path, extent })
 }
 
-fn writable_slots(function: &AbstractFunction, types: &StructuralTypeLookup<'_>) -> bool {
-    function.structural_parameters.iter().any(|parameter| {
-        DescriptorSlotKind::References
-            .writable_slots(
-                types.catalog(),
-                parameter.place,
-                parameter.structural_type,
-                parameter.access,
-            )
-            .is_none_or(|slots| !slots.is_empty())
-    })
+#[cfg(test)]
+mod tests;
+
+// The place labels returned locations, but only the type and access determine
+// whether any of them can be written. Keep that decision local to this catalog.
+#[derive(Default)]
+struct WritableReferences {
+    owned: Option<bool>,
+    mutable: Option<bool>,
+    write_only: Option<bool>,
+}
+
+fn writable_candidates<'plan>(
+    functions: impl Iterator<Item = &'plan AbstractFunction>,
+    types: &[terminal_psi::StructuralTypeDeclaration],
+) -> Vec<&'plan AbstractFunction> {
+    use terminal_semantics::descriptor_lifetimes::StructuralTypeIndex;
+
+    let index = StructuralTypeIndex::new(types);
+    let mut decisions: DenseIdMap<_, _> = types
+        .iter()
+        .map(|declaration| (declaration.id, WritableReferences::default()))
+        .collect();
+    functions
+        .filter(|function| {
+            function.structural_parameters.iter().any(|parameter| {
+                let structural_type = parameter.structural_type;
+                let Some(row) = decisions.get_mut(&structural_type) else {
+                    // Shared borrows cannot write. A missing type for any other
+                    // access must remain a candidate for validation.
+                    return parameter.access != StructuralAccess::SharedBorrow;
+                };
+                let decision = match parameter.access {
+                    StructuralAccess::Owned => &mut row.owned,
+                    StructuralAccess::MutableBorrow => &mut row.mutable,
+                    StructuralAccess::WriteOnlyBorrow => &mut row.write_only,
+                    StructuralAccess::SharedBorrow => return false,
+                };
+                *decision.get_or_insert_with(|| {
+                    // The indexed inventory walks the same reachable paths. Only
+                    // a known empty inventory can bypass the permission check.
+                    let references = DescriptorSlotKind::References;
+                    if references
+                        .inventory_indexed(&index, parameter.place, structural_type)
+                        .is_some_and(|inventory| {
+                            inventory.slots.is_empty() && inventory.unknown_contents.is_empty()
+                        })
+                    {
+                        return false;
+                    }
+                    references
+                        .writable_slots(types, parameter.place, structural_type, parameter.access)
+                        .is_none_or(|slots| !slots.is_empty())
+                })
+            })
+        })
+        .collect()
 }
 
 fn trace_origin(machine: MachineId, origin: &DescriptorStoredOrigin) {
@@ -291,11 +337,7 @@ pub(crate) fn catalog(
 ) -> StoredEffectCatalog {
     let trace_check_sites = std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some();
     let has_access_views = !types.catalog().access_views().is_empty();
-    let candidates = functions
-        .values()
-        .copied()
-        .filter(|function| writable_slots(function, types))
-        .collect::<Vec<_>>();
+    let candidates = writable_candidates(functions.values().copied(), types.catalog());
     let mut observations_needed = crate::target_lowering::dense_id_map::DenseIdSet::new();
     let mut borrow_at_machines = crate::target_lowering::dense_id_map::DenseIdSet::new();
     for &function in functions.values() {
@@ -634,6 +676,13 @@ else {
             );
         }
         effects.machines.insert(function.machine, summary);
+    }
+    // No summary borrows the descriptor graph. Release its per-machine flow
+    // tables on the same worker budget that built them.
+    drop(analysis);
+    if worker_budget::current_workers() > 1 && graph.len() >= 2 {
+        use worker_budget::prelude::*;
+        graph.into_par_iter().for_each(drop);
     }
     std::sync::Arc::new(effects)
 }
