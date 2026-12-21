@@ -119,11 +119,18 @@ pub(crate) fn check_exits(
     };
 
     let encoded = &encoding.decoded;
-    let mut layout_rows = if layout_rows_strictly_increasing(layout) {
-        None
-    } else {
-        Some(unique_layout_rows(layout)?)
+    // Check uniqueness before any per-function refusals. Only a reordered
+    // layout or a positional miss needs the shared instruction index.
+    let layout_rows = std::sync::OnceLock::new();
+    let indexed_rows = || {
+        layout_rows
+            .get_or_init(|| unique_layout_rows(layout))
+            .as_ref()
+            .map_err(Clone::clone)
     };
+    if !layout_rows_proven_unique(layout) {
+        indexed_rows()?;
+    }
     let machine_fns_slice = &program.exit_requirements.functions;
     let layout_fns_slice = layout.functions();
     let machine_functions = if matches_positional_unique(
@@ -213,8 +220,8 @@ pub(crate) fn check_exits(
     } else {
         (None, None)
     };
-    let mut functions = Vec::with_capacity(selected_plan.functions.len());
-    for (function_index, function) in selected_plan.functions.iter().enumerate() {
+    let check_function = |function_index: usize| {
+        let function = &selected_plan.functions[function_index];
         let function_frame = match frame_inputs {
             None => None,
             Some((frame, _)) => match &frame_functions {
@@ -365,10 +372,7 @@ pub(crate) fn check_exits(
                 {
                     (layout_block, candidate)
                 } else {
-                    let rows = match &mut layout_rows {
-                        Some(rows) => rows,
-                        None => layout_rows.insert(unique_layout_rows(layout)?),
-                    };
+                    let rows = indexed_rows()?;
                     *lookup_sorted(rows, (function.machine, instruction.id))
                         .ok_or(MissingInstruction(instruction.id))?
                 };
@@ -541,7 +545,7 @@ pub(crate) fn check_exits(
                 function.machine,
             ));
         }
-        functions.push(WholeFunctionExitEvidence {
+        Ok(WholeFunctionExitEvidence {
             machine: function.machine,
             entry_block: function.entry_block,
             body_stack_delta: 0,
@@ -549,8 +553,18 @@ pub(crate) fn check_exits(
             returns,
             process_exits,
             crashes,
-        });
-    }
+        })
+    };
+    let indices = 0..selected_plan.functions.len();
+    let functions = if worker_budget::current_workers() > 1 && indices.len() >= 2 {
+        use worker_budget::prelude::*;
+        indices
+            .into_par_iter()
+            .map(check_function)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        indices.map(check_function).collect::<Result<Vec<_>, _>>()?
+    };
 
     let contract = WholeFunctionExitContract {
         post_allocation_machine: machine.plan.clone(),

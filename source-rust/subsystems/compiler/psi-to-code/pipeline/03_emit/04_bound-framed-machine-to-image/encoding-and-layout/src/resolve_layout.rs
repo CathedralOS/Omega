@@ -400,17 +400,31 @@ fn compute(
     }
 
     let policy = ordinary::select(&input.functions)?;
-    let mut pre_rows = pre_layout.rows().iter();
-    let mut functions = Vec::with_capacity(input.functions.len());
-    for (function, machine_function) in input.functions.iter().zip(&input.alternatives) {
-        let function_pre_rows = ordinary::function_pre_rows(function, &mut pre_rows)?;
+    // The encoding is one flat stream in function order. Partition by the
+    // declared block lengths, leaving short slices for function_pre_rows to
+    // diagnose at the original instruction. Indexed collection preserves the
+    // first error in roster order, even when workers finish out of order.
+    let mut remaining = pre_layout.rows();
+    let mut take_rows = |function: &machine_code::layout_requirements::EncodedLayoutFunction| {
+        let count = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum::<usize>();
+        let (rows, rest) = remaining.split_at(count.min(remaining.len()));
+        remaining = rest;
+        rows
+    };
+    let resolve = |(index, rows): (usize, &[machine_code::SelectedFormEncodingRow])| {
+        let function = &input.functions[index];
+        let function_pre_rows = ordinary::function_pre_rows(function, &mut rows.iter())?;
         let machine_rows = InstructionRows::new(
-            machine_function
+            input.alternatives[index]
                 .instructions()
                 .map(|instruction| (instruction.instruction, instruction)),
         )
         .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
-        functions.push(ordinary::layout(
+        ordinary::layout(
             input.target.architecture,
             function,
             &function_pre_rows,
@@ -418,9 +432,26 @@ fn compute(
             physical,
             policy,
             pre_layout.encoded(),
-        )?);
-    }
-    if pre_rows.next().is_some() {
+        )
+    };
+    let functions = if worker_budget::current_workers() > 1 && input.functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        let slices: Vec<_> = input.functions.iter().map(&mut take_rows).collect();
+        slices
+            .into_par_iter()
+            .enumerate()
+            .map(resolve)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        input
+            .functions
+            .iter()
+            .map(&mut take_rows)
+            .enumerate()
+            .map(resolve)
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    if !remaining.is_empty() {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
 

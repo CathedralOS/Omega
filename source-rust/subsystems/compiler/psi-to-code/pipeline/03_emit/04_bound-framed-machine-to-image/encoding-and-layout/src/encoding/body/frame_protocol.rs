@@ -165,13 +165,36 @@ pub(super) fn encode_function_frame<FrameOrigin, ImportOrigin>(
     }
     Ok(FramedMachineProgram {
         bindings,
-        fragment_origins: Arc::new(
-            encoding_admission::fragment_origins::prepare_fragment_origins(&program),
-        ),
+        fragment_origins: Arc::new(machine_code::fragment_origins::FragmentOrigins {
+            psi: program.psi,
+            work_schedule: program.work_schedule,
+            selected: selected_instructions::SelectedInstructionPlanHandle::of(
+                &program.machine.selected,
+            ),
+            target: program.target,
+            entry: program.entry,
+            functions: function_origins(&program.functions),
+        }),
         frame_demands: layout.shared_demands(),
         instructions: program,
         storage,
         frame: layout.shared_plan(),
         protocol: Arc::new(protocol),
     })
+}
+
+// Origin records stay in selected order, including sparse machine identities.
+pub(super) fn function_origins(
+    functions: &selected_instructions::SelectedFunctions,
+) -> Vec<machine_code::fragment_origins::FragmentFunctionOrigin> {
+    use encoding_admission::fragment_origins::prepare_function_origin;
+    if worker_budget::current_workers() > 1 && functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        (0..functions.len())
+            .into_par_iter()
+            .map(|index| prepare_function_origin(&functions[index]))
+            .collect()
+    } else {
+        functions.iter().map(prepare_function_origin).collect()
+    }
 }
