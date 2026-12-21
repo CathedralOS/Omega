@@ -26,16 +26,6 @@ public machine mprov_ranges_intersect(
     |es|::ranges_overlap(left_start, left_end, right_start, right_end)
 }
 
-public machine mprov_bind_dynamic_provider_storage_unbounded(
-    home_owner_place_id: u64,
-    request: |es|::ProviderStorageRequest,
-    supply: |es|::ProviderStorageSupply,
-    allocations: @mutable [|es|::DynamicAllocationRow],
-    descriptors: @mutable [|es|::DynamicDescriptorRow]
-) -> |es|::BindSupplyOutcome {
-    |es|::bind_dynamic_provider_storage_unbounded(home_owner_place_id, request, supply, allocations, descriptors)
-}
-
 public machine mprov_domain_slice_insert_sorted(
     domains: @mutable [u64],
     count: u64,
@@ -57,37 +47,6 @@ public machine mprov_bindings_equal(
     right: |ps|::ProviderStorageBinding
 ) -> bool {
     |prof|::bindings_equal(left, right)
-}
-
-public machine mprov_validate_resource_profile_window_unbounded(
-    regions: @[|prof|::ResourceRegion],
-    region_count: u64,
-    window_length: u64
-) -> u8
-    requires region_count <= regions.length {
-    |prof|::validate_resource_profile_window_unbounded(regions, region_count, window_length)
-}
-
-public machine mprov_complete_resource_profile_call_unbounded(
-    pending: |prof|::PendingResourceProfile,
-    result_home_place_id: u64,
-    actual_result_type_id: u64,
-    completed_table: @mutable [|prof|::CompletedResourceProfile]
-) -> u8 {
-    |prof|::complete_resource_profile_call_unbounded(pending, result_home_place_id, actual_result_type_id, completed_table)
-}
-
-public machine mprov_validate_lifecycle_profile_unbounded(
-    request: |prof|::LifecycleProfileRequest,
-    storage_domains: @[u64],
-    storage_domain_count: u64,
-    completed_table: @[|prof|::CompletedResourceProfile],
-    profile_regions: @[|prof|::ResourceRegion],
-    profile_region_count: u64
-) -> |prof|::LifecycleProfileOutcome
-    requires storage_domain_count <= storage_domains.length
-    requires profile_region_count <= profile_regions.length {
-    |prof|::validate_lifecycle_profile_unbounded(request, storage_domains, storage_domain_count, completed_table, profile_regions, profile_region_count)
 }
 
 public machine mprov_decode_external_capability_into(
@@ -484,45 +443,6 @@ public machine mprov_complete_access_initialization_plan(
     residents: @[|ps|::ResidentSlotMeta]
 ) -> |lc|::InitializationPlanOutcome {
     |lc|::complete_access_initialization_plan(input, extent_domains, backing_state, residents)
-}
-
-public machine mprov_capture_resource_profile_call_with_domains(
-    plan_matched: bool,
-    boundary_id: u64,
-    provider_machine_id: u64,
-    result_type_id: u64,
-    argument_count: u64,
-    argument_access: u8,
-    actual_carrier_type_id: u64,
-    expected_carrier_type_id: u64,
-    storage_domains: @[u64],
-    storage_domain_count: u64,
-    granted_domain: u64,
-    has_existing_backing: bool,
-    existing_backing: |ps|::ProviderStorageBinding,
-    is_live_owner: bool,
-    has_resolved_backing: bool,
-    resolved_backing: |ps|::ProviderStorageBinding
-) -> |prof|::CaptureProfileOutcome
-    requires storage_domain_count <= storage_domains.length {
-    |prof|::capture_resource_profile_call_with_domains(
-        plan_matched,
-        boundary_id,
-        provider_machine_id,
-        result_type_id,
-        argument_count,
-        argument_access,
-        actual_carrier_type_id,
-        expected_carrier_type_id,
-        storage_domains,
-        storage_domain_count,
-        granted_domain,
-        has_existing_backing,
-        existing_backing,
-        is_live_owner,
-        has_resolved_backing,
-        resolved_backing
-    )
 }
 
 public machine mprov_structural_paths_equal_slices(

@@ -15,6 +15,28 @@ public trait InterpreterMemoryProvidersExtraTests {
         crashes? Trap;
 }
 
+machine profile_capture_request(
+    binding: |storage|::ProviderStorageBinding,
+    granted: u64
+) -> |prof|::ProfileCaptureRequest {
+    |prof|::ProfileCaptureRequest {
+        plan_matched: true,
+        boundary_id: 55u64,
+        provider_machine_id: 77u64,
+        result_type_id: 99u64,
+        argument_count: 1u64,
+        argument_access: |life|::ACCESS_SHARED_BORROW,
+        actual_carrier_type_id: 42u64,
+        expected_carrier_type_id: 42u64,
+        granted_domain: granted,
+        has_existing_backing: true,
+        existing_backing: binding,
+        is_live_owner: true,
+        has_resolved_backing: false,
+        resolved_backing: binding
+    }
+}
+
 machine assert_true(
     cond: bool
 )
@@ -603,14 +625,12 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
     };
     let valid_regions: [|prof|::ResourceRegion; 2] = [reg_a, reg_b];
     let overlapping_regions: [|prof|::ResourceRegion; 2] = [reg_a, reg_overlap];
-    assert_true(|prof|::validate_resource_profile_window(@valid_regions[..], 2u64, 16u64) == |prof|::PROFILE_OK);
-    assert_true(|prof|::validate_resource_profile_window(@overlapping_regions[..], 2u64, 16u64) == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
-    assert_true(|prof|::validate_resource_profile_window(@valid_regions[..], 2u64, 12u64) == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
+    assert_true(|prof|::validate_resource_profile_window(@valid_regions[..], 16u64) == |prof|::PROFILE_OK);
+    assert_true(|prof|::validate_resource_profile_window(@overlapping_regions[..], 16u64) == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
+    assert_true(|prof|::validate_resource_profile_window(@valid_regions[..], 12u64) == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
 
     // Capture -> Complete -> Lifecycle validation.
-    let empty_d: |life|::DomainSet = |life|::empty_domain_set();
-    let s1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
-    let s2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(s1.set, 20u64);
+    let storage_domains: [u64; 2] = [10u64, 20u64];
     let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 0u64,
         offset: 0u64,
@@ -618,23 +638,7 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
         has_resident: false,
         resident_slot: 0u64
     };
-    let captured: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call(
-        true,
-        55u64,
-        77u64,
-        99u64,
-        1u64,
-        |life|::ACCESS_SHARED_BORROW,
-        42u64,
-        42u64,
-        s2.set,
-        10u64,
-        true,
-        binding,
-        true,
-        false,
-        binding
-    );
+    let captured: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call(profile_capture_request(binding, 10u64), @storage_domains[..]);
     assert_true(captured.status == |prof|::PROFILE_OK && captured.matched);
 
     let ec: |prof|::CompletedResourceProfile = |prof|::empty_completed_profile();
@@ -657,14 +661,13 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
         granted_domain: 10u64,
         vacant_domain: 20u64,
         resident_domain: 30u64,
-        storage_domains: s2.set,
         profile_home_place_id: 500u64,
         has_storage_binding: true,
         storage_binding: binding,
         descriptor_is_live: true,
         geometry_matches: true
     };
-    let lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(lc_req, @completed[..], @valid_regions[..], 2u64);
+    let lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[..], @valid_regions[..]);
     assert_true(lc_out.status == |prof|::PROFILE_OK && |prof|::bindings_equal(lc_out.binding, binding));
 
     // Wrong boundary ID is refused.
@@ -682,14 +685,13 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
         granted_domain: 10u64,
         vacant_domain: 20u64,
         resident_domain: 30u64,
-        storage_domains: s2.set,
         profile_home_place_id: 500u64,
         has_storage_binding: true,
         storage_binding: binding,
         descriptor_is_live: true,
         geometry_matches: true
     };
-    let bad_lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(bad_lc_req, @completed[..], @valid_regions[..], 2u64);
+    let bad_lc_out: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(bad_lc_req, @storage_domains[..], @completed[..], @valid_regions[..]);
     assert_true(bad_lc_out.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 }
 
@@ -1417,31 +1419,11 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
 public machine test_memory_providers_fail_closed_invariants()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
-    // 1. Oversized entry_supply tables fail closed with SUPPLY_ERR_CAPACITY instead of clamping.
-    let ea: |supply|::DynamicAllocationRow = |supply|::empty_dynamic_allocation_row();
-    let ed: |supply|::DynamicDescriptorRow = |supply|::empty_dynamic_descriptor_row();
-    mutable oversized_allocs: [|supply|::DynamicAllocationRow; 9] = [ea, ea, ea, ea, ea, ea, ea, ea, ea];
-    mutable normal_descs: [|supply|::DynamicDescriptorRow; 16] = [ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed, ed];
-    mutable normal_allocs: [|supply|::DynamicAllocationRow; 8] = [ea, ea, ea, ea, ea, ea, ea, ea];
-    mutable oversized_descs: [|supply|::DynamicDescriptorRow; 17] = [
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed,
-        ed
-    ];
+    // Empty tables must fail without reserving an entry in the other table.
+    mutable allocations: [|supply|::DynamicAllocationRow; 9];
+    mutable descriptors: [|supply|::DynamicDescriptorRow; 17];
+    fill_empty_dynamic_allocations(@mutable allocations[..], 0u64, 9u64);
+    fill_empty_dynamic_descriptors(@mutable descriptors[..], 0u64, 17u64);
     let supply_ok: |supply|::ProviderStorageSupply = |supply|::ProviderStorageSupply {
         extent: |supply|::ProviderExtentMeta {
             has_provider_issuance: true,
@@ -1461,13 +1443,22 @@ public machine test_memory_providers_fail_closed_invariants()
         boundary_id: 1u64,
         provider_machine_id: 2u64
     };
-    assert_true(|supply|::bind_dynamic_provider_storage(1u64, req_ok, supply_ok, @mutable oversized_allocs[..], @mutable normal_descs[..]).status == |supply|::SUPPLY_ERR_CAPACITY);
-    assert_true(|supply|::bind_dynamic_provider_storage(1u64, req_ok, supply_ok, @mutable normal_allocs[..], @mutable oversized_descs[..]).status == |supply|::SUPPLY_ERR_CAPACITY);
+    assert_true(|supply|::bind_dynamic_provider_storage(1u64, req_ok, supply_ok, @mutable allocations[..], @mutable descriptors[0u64..0u64]).status == |supply|::SUPPLY_ERR_CAPACITY);
+    assert_true(!allocations[0u64].live);
+    assert_true(|supply|::bind_dynamic_provider_storage(1u64, req_ok, supply_ok, @mutable allocations[0u64..0u64], @mutable descriptors[..]).status == |supply|::SUPPLY_ERR_CAPACITY);
+    assert_true(!descriptors[0u64].live);
+    let provisioned: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
+        1u64,
+        req_ok,
+        supply_ok,
+        @mutable allocations[..],
+        @mutable descriptors[..]
+    );
+    assert_true(provisioned.status == |supply|::SUPPLY_OK && !provisioned.reused_allocation);
+    assert_true(allocations[0u64].live && descriptors[0u64].live);
 
-    // 2. Oversized completed profile table and unknown lifecycle operation_kind fail closed.
-    let empty_d: |life|::DomainSet = |life|::empty_domain_set();
-    let s1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
-    let s2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(s1.set, 20u64);
+    // 2. Excess space is allowed. Reject missing providers, full tables and unknown operations.
+    let storage_domains: [u64; 2] = [10u64, 20u64];
     let binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 0u64,
         offset: 0u64,
@@ -1475,47 +1466,22 @@ public machine test_memory_providers_fail_closed_invariants()
         has_resident: true,
         resident_slot: 0u64
     };
-    let captured: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call(
-        true,
-        55u64,
-        77u64,
-        99u64,
-        1u64,
-        |life|::ACCESS_SHARED_BORROW,
-        42u64,
-        42u64,
-        s2.set,
-        10u64,
-        true,
-        binding,
-        true,
-        false,
-        binding
-    );
-    let ec: |prof|::CompletedResourceProfile = |prof|::empty_completed_profile();
-    mutable oversized_completed: [|prof|::CompletedResourceProfile; 17] = [
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec,
-        ec
-    ];
-    assert_true(|prof|::complete_resource_profile_call(captured.pending, 500u64, 99u64, @mutable oversized_completed[..]) == |prof|::PROFILE_ERR_CAPACITY);
-
-    mutable completed: [|prof|::CompletedResourceProfile; 16] = [ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec, ec];
+    mutable request: |prof|::ProfileCaptureRequest = profile_capture_request(binding, 10u64);
+    assert_true(|prof|::capture_resource_profile_call(request, @storage_domains[1u64..2u64]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    request.has_existing_backing = false;
+    request.is_live_owner = false;
+    assert_true(|prof|::capture_resource_profile_call(request, @storage_domains[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    request.is_live_owner = true;
+    request.has_resolved_backing = true;
+    request.existing_backing.length = 0u64;
+    let captured: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call(request, @storage_domains[..]);
+    assert_true(captured.matched && captured.pending.has_backing && captured.pending.backing.length == binding.length);
+    mutable completed: [|prof|::CompletedResourceProfile; 17];
+    fill_empty_completed_profiles(@mutable completed[..], 0u64, 17u64);
+    assert_true(|prof|::complete_resource_profile_call(captured.pending, 500u64, 99u64, @mutable completed[0u64..0u64]) == |prof|::PROFILE_ERR_CAPACITY);
+    assert_true(|prof|::complete_resource_profile_call(captured.pending, 500u64, 98u64, @mutable completed[..]) == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
     assert_true(|prof|::complete_resource_profile_call(captured.pending, 500u64, 99u64, @mutable completed[..]) == |prof|::PROFILE_OK);
+    assert_true(|prof|::complete_resource_profile_call(captured.pending, 501u64, 99u64, @mutable completed[0u64..1u64]) == |prof|::PROFILE_ERR_CAPACITY);
     let reg: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 0u64,
         length: 8u64,
@@ -1540,18 +1506,17 @@ public machine test_memory_providers_fail_closed_invariants()
         granted_domain: 10u64,
         vacant_domain: 20u64,
         resident_domain: 30u64,
-        storage_domains: s2.set,
         profile_home_place_id: 500u64,
         has_storage_binding: true,
         storage_binding: binding,
         descriptor_is_live: true,
         geometry_matches: true
     };
-    assert_true(|prof|::validate_lifecycle_profile(lc_req, @oversized_completed[..], @regs[..], 1u64).status == |prof|::PROFILE_ERR_CAPACITY);
-    assert_true(|prof|::validate_lifecycle_profile(lc_req, @completed[..], @regs[..], 1u64).status == |prof|::PROFILE_OK);
+    assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[1u64..17u64], @regs[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    assert_true(|prof|::validate_lifecycle_profile(lc_req, @storage_domains[..], @completed[..], @regs[..]).status == |prof|::PROFILE_OK);
     mutable bad_op_req: |prof|::LifecycleProfileRequest = lc_req;
     bad_op_req.operation_kind = 99u8;
-    assert_true(|prof|::validate_lifecycle_profile(bad_op_req, @completed[..], @regs[..], 1u64).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    assert_true(|prof|::validate_lifecycle_profile(bad_op_req, @storage_domains[..], @completed[..], @regs[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 
     // 3. Resident fields: path overflow, shared-borrow write/take bypass, non-byte transfer width,
     //    scalar/footprint mismatch, and unknown enum tags all fail closed.
@@ -1681,7 +1646,8 @@ public machine test_memory_providers_fail_closed_invariants()
         }
     ).status == |run_ops|::RUN_ERR_MALFORMED);
 
-    let d_live: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(s1.set, 30u64);
+    let granted: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(|life|::empty_domain_set(), 10u64);
+    let d_live: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(granted.set, 30u64);
     assert_true(|run_ops|::retire_byte_run_plan(
         allocs,
         |run_ops|::empty_resident_run_table(),
@@ -1693,7 +1659,7 @@ public machine test_memory_providers_fail_closed_invariants()
             claim_count: 1u64,
             claims_match_storage_field: true,
             receipt_count: 1u64,
-            backing_domains: s1.set,
+            backing_domains: granted.set,
             result_domains: d_live.set
         }
     ).status == |run_ops|::RUN_ERR_MALFORMED);
@@ -2029,7 +1995,7 @@ machine bind_many_dynamic_supplies(
                 boundary_id: 1u64,
                 provider_machine_id: 2u64
             };
-            let outcome: |supply|::BindSupplyOutcome = |mpe|::mprov_bind_dynamic_provider_storage_unbounded(
+            let outcome: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
                 2000u64 + entry_index,
                 request,
                 supply_row,
@@ -2073,7 +2039,7 @@ machine complete_many_profiles(
     transition entry_index == total_count {
         true -> |prof|::PROFILE_OK,
         false -> {
-            let status: u8 = |mpe|::mprov_complete_resource_profile_call_unbounded(pending, 5000u64 + entry_index, pending.result_type_id, completed_table);
+            let status: u8 = |prof|::complete_resource_profile_call(pending, 5000u64 + entry_index, pending.result_type_id, completed_table);
             transition status != |prof|::PROFILE_OK {
                 true -> status,
                 false -> complete_many_profiles(pending, completed_table, entry_index + 1u64, total_count)
@@ -2159,7 +2125,7 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     };
     assert_true(!|mpe|::mprov_live_binding_and_base_slices(@alloc_slots[..], @resident_slots[..], oob_binding).live);
 
-    // 2. entry_supply: 12 allocations (> 8) and 24 descriptors (> 16) via bind_dynamic_provider_storage_unbounded.
+    // 2. entry_supply: 12 allocations (> 8) and 24 descriptors (> 16) via bind_dynamic_provider_storage.
     mutable dynamic_allocs: [|supply|::DynamicAllocationRow; 12];
     mutable dynamic_descs: [|supply|::DynamicDescriptorRow; 24];
     fill_empty_dynamic_allocations(@mutable dynamic_allocs[..], 0u64, 12u64);
@@ -2186,30 +2152,16 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
         boundary_id: 1u64,
         provider_machine_id: 2u64
     };
-    assert_true(|mpe|::mprov_bind_dynamic_provider_storage_unbounded(9999u64, extra_req, extra_supply, @mutable dynamic_allocs[..], @mutable dynamic_descs[..]).status == |supply|::SUPPLY_ERR_CAPACITY);
+    assert_true(|supply|::bind_dynamic_provider_storage(9999u64, extra_req, extra_supply, @mutable dynamic_allocs[..], @mutable dynamic_descs[..]).status == |supply|::SUPPLY_ERR_CAPACITY);
 
     // 3. profiles: 20 storage domains (> 16), 24 completed profiles (> 16), and 40 contiguous regions (> 32).
     mutable storage_domains: [u64; 20];
     let domain_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable storage_domains[..], 0u64, 20u64, 0u64);
     assert_true(domain_fill.status == |life|::LIFECYCLE_OK && domain_fill.count == 20u64);
 
-    let captured_high: |prof|::CaptureProfileOutcome = |mpe|::mprov_capture_resource_profile_call_with_domains(
-        true,
-        55u64,
-        77u64,
-        99u64,
-        1u64,
-        |life|::ACCESS_SHARED_BORROW,
-        42u64,
-        42u64,
-        @storage_domains[..],
-        20u64,
-        190u64,
-        true,
-        high_binding,
-        true,
-        false,
-        high_binding
+    let captured_high: |prof|::CaptureProfileOutcome = |prof|::capture_resource_profile_call(
+        profile_capture_request(high_binding, 190u64),
+        @storage_domains[..]
     );
     assert_true(captured_high.status == |prof|::PROFILE_OK && captured_high.matched);
 
@@ -2219,12 +2171,12 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
 
     // Negative twin: duplicate home place at slot 23 is rejected with PROFILE_ERR_CONTENT_MISMATCH,
     // and inserting a 25th distinct home place into a full 24-slot table fails closed with PROFILE_ERR_CAPACITY.
-    assert_true(|mpe|::mprov_complete_resource_profile_call_unbounded(captured_high.pending, 5023u64, 99u64, @mutable completed_profiles[..]) == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
-    assert_true(|mpe|::mprov_complete_resource_profile_call_unbounded(captured_high.pending, 6000u64, 99u64, @mutable completed_profiles[..]) == |prof|::PROFILE_ERR_CAPACITY);
+    assert_true(|prof|::complete_resource_profile_call(captured_high.pending, 5023u64, 99u64, @mutable completed_profiles[..]) == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    assert_true(|prof|::complete_resource_profile_call(captured_high.pending, 6000u64, 99u64, @mutable completed_profiles[..]) == |prof|::PROFILE_ERR_CAPACITY);
 
     mutable regions40: [|prof|::ResourceRegion; 40];
     fill_contiguous_regions(@mutable regions40[..], 0u64, 40u64);
-    assert_true(|mpe|::mprov_validate_resource_profile_window_unbounded(@regions40[..], 40u64, 320u64) == |prof|::PROFILE_OK);
+    assert_true(|prof|::validate_resource_profile_window(@regions40[..], 320u64) == |prof|::PROFILE_OK);
 
     let lifecycle_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
         operation_kind: |prof|::LIFECYCLE_OP_MOVE_OUT,
@@ -2240,32 +2192,27 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
         granted_domain: 190u64,
         vacant_domain: 200u64,
         resident_domain: 180u64,
-        storage_domains: |life|::empty_domain_set(),
         profile_home_place_id: 5023u64,
         has_storage_binding: true,
         storage_binding: high_binding,
         descriptor_is_live: true,
         geometry_matches: true
     };
-    let lc_ok: |prof|::LifecycleProfileOutcome = |mpe|::mprov_validate_lifecycle_profile_unbounded(
+    let lc_ok: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(
         lifecycle_req,
         @storage_domains[..],
-        20u64,
         @completed_profiles[..],
-        @regions40[..],
-        40u64
+        @regions40[..]
     );
     assert_true(lc_ok.status == |prof|::PROFILE_OK && |prof|::bindings_equal(lc_ok.binding, high_binding));
 
     // Negative twin: overlapping 40th region fails closed with PROFILE_ERR_RESOURCE_PROFILE.
     regions40[39u64].offset = 308u64;
-    let lc_overlap: |prof|::LifecycleProfileOutcome = |mpe|::mprov_validate_lifecycle_profile_unbounded(
+    let lc_overlap: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(
         lifecycle_req,
         @storage_domains[..],
-        20u64,
         @completed_profiles[..],
-        @regions40[..],
-        40u64
+        @regions40[..]
     );
     assert_true(lc_overlap.status == |prof|::PROFILE_ERR_RESOURCE_PROFILE);
 
@@ -2273,13 +2220,11 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     regions40[39u64].offset = 312u64;
     mutable missing_domain_req: |prof|::LifecycleProfileRequest = lifecycle_req;
     missing_domain_req.resident_domain = 999u64;
-    let lc_missing: |prof|::LifecycleProfileOutcome = |mpe|::mprov_validate_lifecycle_profile_unbounded(
+    let lc_missing: |prof|::LifecycleProfileOutcome = |prof|::validate_lifecycle_profile(
         missing_domain_req,
         @storage_domains[..],
-        20u64,
         @completed_profiles[..],
-        @regions40[..],
-        40u64
+        @regions40[..]
     );
     assert_true(lc_missing.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 }
@@ -3033,7 +2978,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         backing_byte_length: 64u64,
         loan_restriction_ok: true
     };
-    let dup_outcome: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage_unbounded(
+    let dup_outcome: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage(
         20u64,
         dup_request,
         dup_supply,
