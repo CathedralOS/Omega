@@ -444,7 +444,27 @@ pub fn required_authority(
     }
 }
 
-/// The concrete service row of the operation, including the reporting parent.
+fn expand_service_ancestors(
+    module: &terminal_psi::TerminalModule,
+    root: semantic_vocabulary::ServiceId,
+    seen: &mut arena::IdSet<semantic_vocabulary::ServiceId>,
+    services: &mut Vec<semantic_vocabulary::ServiceId>,
+) -> Result<(), String> {
+    let mut pending = vec![root];
+    while let Some(current) = pending.pop() {
+        if !seen.insert(current) {
+            continue;
+        }
+        let row = module
+            .service(current)
+            .ok_or_else(|| format!("native borrow lost required service {current:?}"))?;
+        services.push(current);
+        pending.extend_from_slice(&row.parents);
+    }
+    Ok(())
+}
+
+/// The concrete service row of the operation, including all transitive parents.
 /// The module supplies a complete bundled declaration for every required atom.
 pub fn required_services(
     module: &terminal_psi::TerminalModule,
@@ -452,14 +472,13 @@ pub fn required_services(
 ) -> Result<Vec<semantic_vocabulary::ServiceId>, String> {
     let mut services = Vec::new();
     if let Some((_, atoms)) = required_authority(module, operation)? {
+        let mut seen = arena::IdSet::<semantic_vocabulary::ServiceId>::new();
         for &atom in atoms {
             let source = module.core_unsafe_service(atom)?;
-            services.push(source.id);
-            services.extend_from_slice(&source.parents);
+            expand_service_ancestors(module, source.id, &mut seen, &mut services)?;
         }
         if services.len() > 1 && !services.windows(2).all(|pair| pair[0] < pair[1]) {
             services.sort_unstable();
-            services.dedup();
         }
     }
     Ok(services)
@@ -561,5 +580,53 @@ mod tests {
         assert!(trace(joined).opaque);
         assert!(trace(cycle).opaque);
         assert_eq!(trace(cycle).parameters, vec![address]);
+    }
+
+    #[test]
+    fn expand_service_ancestors_walks_transitive_parents_and_refuses_absent_ancestors() {
+        let service = |id: u64, parents: &[u64]| terminal_psi::ServiceDeclaration {
+            id: semantic_vocabulary::ServiceId::new(id).unwrap(),
+            identity: terminal_psi::TerminalIdentityIndex(id as u32),
+            parents: parents
+                .iter()
+                .map(|&parent| semantic_vocabulary::ServiceId::new(parent).unwrap())
+                .collect(),
+        };
+        let mut module = terminal_psi::TerminalModule::declarations();
+        module.interfaces.services = vec![
+            service(1, &[]),
+            service(2, &[1]),
+            service(3, &[1]),
+            service(4, &[2, 3]),
+        ];
+        let mut seen = arena::IdSet::new();
+        let mut expanded = Vec::new();
+        expand_service_ancestors(
+            &module,
+            semantic_vocabulary::ServiceId::new(4).unwrap(),
+            &mut seen,
+            &mut expanded,
+        )
+        .unwrap();
+        expanded.sort_unstable();
+        assert_eq!(
+            expanded,
+            [1, 2, 3, 4]
+                .into_iter()
+                .map(|id| semantic_vocabulary::ServiceId::new(id).unwrap())
+                .collect::<Vec<_>>()
+        );
+
+        module.interfaces.services.push(service(5, &[99]));
+        let mut missing_seen = arena::IdSet::new();
+        let mut missing_expanded = Vec::new();
+        let error = expand_service_ancestors(
+            &module,
+            semantic_vocabulary::ServiceId::new(5).unwrap(),
+            &mut missing_seen,
+            &mut missing_expanded,
+        )
+        .unwrap_err();
+        assert!(error.contains("lost required service"), "{error}");
     }
 }

@@ -382,11 +382,10 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         let row_end = row_start + word_count;
         for operation in machine.operations() {
             let required = crate::storage::native_borrows::required_services(module, operation)?;
-            set_service_bits(
-                &service_parents,
-                &mut bitsets[row_start..row_end],
-                &required,
-            )?;
+            for service in required {
+                let start = service_parents.position(service)?;
+                closure.expand_into_bits(&service_parents, start, &mut bitsets[row_start..row_end]);
+            }
         }
         let body = program.body(machine.id)?;
         if let Some(reason) = body
