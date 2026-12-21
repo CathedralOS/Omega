@@ -396,15 +396,17 @@ public machine test_capability_path_open_canonicalize_and_acl_custody()
 public machine test_windows_capability_open_filetime_and_reparse_decoding()
     satisfies FilesystemTests::run
     crashes? Trap {
-    // 1. UTF-16 component validation rejects empty, NUL, '/', and '\\'.
+    // 1. UTF-16 component validation rejects empty, NUL, '/', '\\', and ':'.
     let good_name: [u16; 4] = [97u16, 46u16, 114u16, 115u16];
     let slash_name: [u16; 3] = [97u16, 47u16, 98u16];
     let backslash_name: [u16; 3] = [97u16, 92u16, 98u16];
+    let colon_name: [u16; 3] = [67u16, 58u16, 97u16];
     let nul_name: [u16; 2] = [97u16, 0u16];
     require_true(|wcap|::validate_windows_wide_component(@good_name[..]));
     require_true(!|wcap|::validate_windows_wide_component(@good_name[0u64..0u64]));
     require_true(!|wcap|::validate_windows_wide_component(@slash_name[..]));
     require_true(!|wcap|::validate_windows_wide_component(@backslash_name[..]));
+    require_true(!|wcap|::validate_windows_wide_component(@colon_name[..]));
     require_true(!|wcap|::validate_windows_wide_component(@nul_name[..]));
 
     // 2. Attribute classification & readonly mutation (clearing last bit restores FILE_ATTRIBUTE_NORMAL).
@@ -461,8 +463,12 @@ public machine test_windows_capability_open_filetime_and_reparse_decoding()
     let sym_res: |wcap|::ReparseTargetSlice = |wcap|::decode_windows_reparse_target(@reparse_buf[..]);
     require_true(sym_res.status == |wcap|::REPARSE_OK && sym_res.strips_nt_prefix && sym_res.start_byte_offset == 28u64 && sym_res.byte_length == 4u64);
 
-    // Truncated buffer and odd UTF-16 byte length rejected.
+    // Truncated buffers (including 16..19-byte symlink headers) and odd UTF-16 offsets/lengths rejected.
     require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[0u64..15u64]).status == |wcap|::REPARSE_ERR_TRUNCATED);
+    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[0u64..18u64]).status == |wcap|::REPARSE_ERR_TRUNCATED);
+    reparse_buf[8u64] = 1u8;
+    require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[..]).status == |wcap|::REPARSE_ERR_INVALID_BOUNDS);
+    reparse_buf[8u64] = 0u8;
     reparse_buf[10u64] = 11u8;
     require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[..]).status == |wcap|::REPARSE_ERR_INVALID_BOUNDS);
 }
@@ -750,6 +756,39 @@ public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escape
     read_follow.read = true;
     read_follow.follow_symlinks = true;
     require_true((blocks? |host_cap|::open_file_with(@root, "escape_dir/secret.txt", @read_follow)).status == |host_cap|::HOST_ERR_SYMLINK);
+    // Following a leaf symlink that climbs outside `root` must fail closed before OS open/stat.
+    require_true((blocks? |host_cap|::open_file_with(@root, "escape_file", @read_follow)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    require_true((blocks? |host_cap|::stat_path(@root, "escape_file", true)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+
+    // Absolute leaf symlink, symlink loop, and create_new over dangling symlink all fail closed.
+    require_true(blocks? create_test_symlink("/etc/passwd", "confined_root/abs_escape"));
+    require_true((blocks? |host_cap|::open_file_with(@root, "abs_escape", @read_follow)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+    require_true((blocks? |host_cap|::stat_path(@root, "abs_escape", true)).status == |host_cap|::HOST_ERR_ESCAPES_ROOT);
+
+    require_true(blocks? create_test_symlink("loop_b", "confined_root/loop_a"));
+    require_true(blocks? create_test_symlink("loop_a", "confined_root/loop_b"));
+    require_true((blocks? |host_cap|::open_file_with(@root, "loop_a", @read_follow)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true((blocks? |host_cap|::stat_path(@root, "loop_a", true)).status == |host_cap|::HOST_ERR_SYMLINK);
+
+    require_true(blocks? create_test_symlink("inside_dir/dangling_target.txt", "confined_root/dangling_link"));
+    mutable create_new_follow: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+    create_new_follow.write = true;
+    create_new_follow.create_new = true;
+    create_new_follow.follow_symlinks = true;
+    require_true((blocks? |host_cap|::open_file_with(@root, "dangling_link", @create_new_follow)).status == |host_cap|::HOST_ERR_SYMLINK);
+    require_true(!blocks? |host_cap|::path_exists(@root, "inside_dir/dangling_target.txt"));
+
+    // Positive: confined in-root relative leaf symlinks resolve and open cleanly inside `root`.
+    require_true(blocks? create_test_symlink("inside_dir/ok.txt", "confined_root/in_root_link"));
+    require_true(blocks? create_test_symlink("../inside_dir/ok.txt", "confined_root/inside_dir/back_link"));
+    let in_root_stat: |host_cap|::HostStatOutcome = blocks? |host_cap|::stat_path(@root, "in_root_link", true);
+    require_true(in_root_stat.status == |host_cap|::HOST_OK && in_root_stat.file_type == |cap|::FILE_TYPE_REGULAR && in_root_stat.size_bytes == 3u64);
+    let back_open: |host_cap|::HostOpenOutcome = blocks? |host_cap|::open_file_with(@root, "inside_dir/back_link", @read_follow);
+    require_true(back_open.status == |host_cap|::HOST_OK);
+    let back_read: |host_cap|::HostIoOutcome = blocks? |host_cap|::read_file(back_open.file, @mutable scratch[..], 32u64);
+    require_true(back_read.status == |host_cap|::HOST_OK && back_read.byte_count == 3u64);
+    require_true(slices_match(@scratch[0u64..3u64], @inside_payload[..], 0u64));
+    require_true((blocks? |host_cap|::close_file(back_open.file)).status == |host_cap|::HOST_OK);
 
     require_true((blocks? |host_cap|::stat_path(@root, "escape_dir/secret.txt", false)).status == |host_cap|::HOST_ERR_SYMLINK);
     require_true((blocks? |host_cap|::stat_path(@root, "escape_dir/", false)).status == |host_cap|::HOST_ERR_SYMLINK);

@@ -71,7 +71,7 @@ machine validate_wide_component_loop(
         unit_index >= wide_units.length -> true,
         _ -> {
             let unit: u16 = wide_units[unit_index];
-            match unit == 0u16 || unit == 47u16 || unit == 92u16 {
+            match unit == 0u16 || unit == 47u16 || unit == 92u16 || unit == 58u16 {
                 true -> false,
                 false -> validate_wide_component_loop(wide_units, unit_index + 1u64)
             }
@@ -261,7 +261,7 @@ machine decode_reparse_target_with_header(
     let substitute_offset: u64 = read_le_u16(reparse_buffer, 8u64) as u64;
     let substitute_length: u64 = read_le_u16(reparse_buffer, 10u64) as u64;
     let target_start: u64 = path_bytes_offset + substitute_offset;
-    match (substitute_length & 1u64) != 0u64 || target_start > reparse_buffer.length || substitute_length > reparse_buffer.length - target_start {
+    match (substitute_offset & 1u64) != 0u64 || (substitute_length & 1u64) != 0u64 || target_start > reparse_buffer.length || substitute_length > reparse_buffer.length - target_start {
         true -> ReparseTargetSlice {
                 status: REPARSE_ERR_INVALID_BOUNDS,
                 start_byte_offset: 0u64,
@@ -301,8 +301,17 @@ public machine decode_windows_reparse_target(
             },
         false -> {
             let tag: u32 = read_le_u32(reparse_buffer, 0u64);
-            match tag == IO_REPARSE_TAG_SYMLINK && reparse_buffer.length >= 20u64 {
-                true -> decode_reparse_target_with_header(reparse_buffer, 20u64),
+            match tag == IO_REPARSE_TAG_SYMLINK {
+                true ->
+                    match reparse_buffer.length < 20u64 {
+                        true -> ReparseTargetSlice {
+                                status: REPARSE_ERR_TRUNCATED,
+                                start_byte_offset: 0u64,
+                                byte_length: 0u64,
+                                strips_nt_prefix: false
+                            },
+                        false -> decode_reparse_target_with_header(reparse_buffer, 20u64)
+                    },
                 false ->
                     match tag == IO_REPARSE_TAG_MOUNT_POINT {
                         true -> decode_reparse_target_with_header(reparse_buffer, 16u64),

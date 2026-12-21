@@ -453,24 +453,6 @@ public machine resolve_confined_path(
             }
     }
 
-    machine has_windows_escape_byte(
-        path_bytes: @[u8],
-        byte_index: u64
-    ) -> bool
-        requires byte_index <= path_bytes.length
-        terminates by path_bytes.length - byte_index {
-        transition byte_index < path_bytes.length {
-            true -> {
-                let b: u8 = path_bytes[byte_index];
-                match b == 92u8 || b == 58u8 {
-                    true -> true,
-                    false -> has_windows_escape_byte(path_bytes, byte_index + 1u64)
-                }
-            },
-            false -> false
-        }
-    }
-
     machine join_relative_to_root(
         checked_root: @CapabilityRoot,
         checked_relative: @[u8]
@@ -526,6 +508,360 @@ public machine resolve_confined_path(
     }
 }
 
+data ConfinedTargetOutcome [copy] {
+    resolved: ResolvedHostPath;
+    os_error: |sys_fs|::ErrorKind;
+}
+
+data NormalizedLengthOutcome [copy] {
+    status: u8;
+    length: u64;
+}
+
+machine has_windows_escape_byte(
+    path_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= path_bytes.length
+    terminates by path_bytes.length - byte_index {
+    transition byte_index < path_bytes.length {
+        true -> {
+            let b: u8 = path_bytes[byte_index];
+            match b == 92u8 || b == 58u8 {
+                true -> true,
+                false -> has_windows_escape_byte(path_bytes, byte_index + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine find_last_slash(
+    buffer: @[u8; 512],
+    scan_index: u64
+) -> u64
+    requires scan_index <= HOST_CAP_MAX_PATH
+    ensures result <= scan_index
+    terminates by scan_index {
+    transition scan_index > 0u64 {
+        false -> 0u64,
+        true ->
+            match buffer[scan_index - 1u64] == 47u8 {
+                true -> scan_index - 1u64,
+                false -> find_last_slash(buffer, scan_index - 1u64)
+            }
+    }
+}
+
+machine apply_normalized_segment(
+    segment: @[u8],
+    buffer: @mutable [u8; 512],
+    current_length: u64
+) -> NormalizedLengthOutcome
+    requires current_length <= HOST_CAP_MAX_PATH
+    ensures result.length <= HOST_CAP_MAX_PATH {
+    match segment.length == 0u64 {
+        true -> NormalizedLengthOutcome { status: HOST_OK, length: current_length },
+        false ->
+            match segment.length == 1u64 && segment[0u64] == 46u8 {
+                true -> NormalizedLengthOutcome { status: HOST_OK, length: current_length },
+                false ->
+                    match segment.length == 2u64 && segment[0u64] == 46u8 && segment[1u64] == 46u8 {
+                        true ->
+                            match current_length == 0u64 {
+                                true -> NormalizedLengthOutcome { status: HOST_ERR_ESCAPES_ROOT, length: 0u64 },
+                                false -> NormalizedLengthOutcome {
+                                        status: HOST_OK,
+                                        length: find_last_slash(buffer, current_length)
+                                    }
+                            },
+                        false ->
+                            match current_length == 0u64 {
+                                true ->
+                                    match segment.length > HOST_CAP_MAX_PATH {
+                                        true -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
+                                        false -> {
+                                            copy_bytes_into_path_buffer(segment, buffer, 0u64, 0u64);
+                                            NormalizedLengthOutcome { status: HOST_OK, length: segment.length }
+                                        }
+                                    },
+                                false ->
+                                    match current_length >= HOST_CAP_MAX_PATH {
+                                        true -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
+                                        false -> {
+                                            let next_offset: u64 = current_length + 1u64;
+                                            match segment.length > HOST_CAP_MAX_PATH - next_offset {
+                                                true -> NormalizedLengthOutcome { status: HOST_ERR_CAPACITY, length: 0u64 },
+                                                false -> {
+                                                    buffer[current_length] = 47u8;
+                                                    copy_bytes_into_path_buffer(segment, buffer, next_offset, 0u64);
+                                                    NormalizedLengthOutcome { status: HOST_OK, length: next_offset + segment.length }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine walk_normalized_segments(
+    path_bytes: @[u8],
+    cursor: u64,
+    segment_start: u64,
+    buffer: @mutable [u8; 512],
+    current_length: u64
+) -> NormalizedLengthOutcome
+    requires cursor <= path_bytes.length
+    requires segment_start <= cursor
+    requires current_length <= HOST_CAP_MAX_PATH
+    ensures result.length <= HOST_CAP_MAX_PATH
+    terminates by path_bytes.length - cursor {
+    transition cursor < path_bytes.length {
+        false -> apply_normalized_segment(@path_bytes[segment_start..cursor], buffer, current_length),
+        true ->
+            match path_bytes[cursor] == 47u8 {
+                true -> {
+                    let applied: NormalizedLengthOutcome = apply_normalized_segment(@path_bytes[segment_start..cursor], buffer, current_length);
+                    match applied.status != HOST_OK {
+                        true -> applied,
+                        false -> walk_normalized_segments(path_bytes, cursor + 1u64, cursor + 1u64, buffer, applied.length)
+                    }
+                },
+                false -> walk_normalized_segments(path_bytes, cursor + 1u64, segment_start, buffer, current_length)
+            }
+    }
+}
+
+// Resolve a relative symbolic link target against the parent directory of
+// `current_relative` strictly within the capability root. Refuses empty,
+// interior-NUL, absolute, Windows-escape (`\` / `:`), and root-escaping (`..`)
+// link targets without touching the OS.
+machine resolve_confined_symlink_step(
+    current_relative: @[u8],
+    link_target: @[u8],
+    output_relative: @mutable [u8; 512]
+) -> NormalizedLengthOutcome
+    ensures result.length <= HOST_CAP_MAX_PATH {
+    match link_target.length == 0u64 {
+        true -> NormalizedLengthOutcome { status: HOST_ERR_SYMLINK, length: 0u64 },
+        false ->
+            match !|byte_obs|::no_nul(link_target) {
+                true -> NormalizedLengthOutcome { status: HOST_ERR_INVALID_PATH, length: 0u64 },
+                false ->
+                    match link_target[0u64] == 47u8 || has_windows_escape_byte(link_target, 0u64) {
+                        true -> NormalizedLengthOutcome { status: HOST_ERR_ESCAPES_ROOT, length: 0u64 },
+                        false -> {
+                            let seeded: NormalizedLengthOutcome = walk_normalized_segments(current_relative, 0u64, 0u64, output_relative, 0u64);
+                            match seeded.status != HOST_OK {
+                                true -> seeded,
+                                false -> {
+                                    let parent_length: u64 = match seeded.length == 0u64 {
+                                        true -> 0u64,
+                                        false -> find_last_slash(output_relative, seeded.length)
+                                    };
+                                    let stepped: NormalizedLengthOutcome = walk_normalized_segments(link_target, 0u64, 0u64, output_relative, parent_length);
+                                    match stepped.status != HOST_OK {
+                                        true -> stepped,
+                                        false ->
+                                            match stepped.length == 0u64 {
+                                                true -> {
+                                                    output_relative[0u64] = 46u8;
+                                                    NormalizedLengthOutcome { status: HOST_OK, length: 1u64 }
+                                                },
+                                                false -> stepped
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Resolve `relative_path` under `root`, following relative leaf symbolic links
+// strictly inside `root` up to `MAX_SYMLINK_DEPTH` hops. Rejects intermediate
+// symlinks, absolute link targets, link targets climbing above `root`, and
+// symlink loops before any OS open or metadata-following call runs.
+machine resolve_confined_following_symlinks(
+    root: @CapabilityRoot,
+    relative_path: @[u8]
+) -> ConfinedTargetOutcome
+    blocks?
+    reaches |fsauth|::FilesystemMetadataQuery {
+    match relative_path.length > HOST_CAP_MAX_PATH {
+        true -> ConfinedTargetOutcome {
+                resolved: failed_resolved_path(HOST_ERR_CAPACITY),
+                os_error: |sys_fs|::ErrorKind::InvalidInput
+            },
+        false -> {
+            mutable initial_relative: [u8; 512];
+            copy_bytes_into_path_buffer(relative_path, @mutable initial_relative, 0u64, 0u64);
+            blocks? follow_loop(root, initial_relative, relative_path.length, 0u64)
+        }
+    }
+
+    machine read_and_step_symlink(
+        current_relative: @[u8],
+        host_path: @[u8],
+        next_relative: @mutable [u8; 512]
+    ) -> NormalizedLengthOutcome
+        ensures result.length <= HOST_CAP_MAX_PATH
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery {
+        match |byte_obs|::no_nul(host_path) {
+            false -> NormalizedLengthOutcome { status: HOST_ERR_INVALID_PATH, length: 0u64 },
+            true -> blocks? read_checked_link(current_relative, host_path, next_relative)
+        }
+
+        machine read_checked_link(
+            rel: @[u8],
+            checked_host_path: @[u8],
+            out_relative: @mutable [u8; 512]
+        ) -> NormalizedLengthOutcome
+            requires |byte_obs|::no_nul(checked_host_path)
+            ensures result.length <= HOST_CAP_MAX_PATH
+            blocks?
+            reaches |fsauth|::FilesystemMetadataQuery {
+            mutable target_buffer: [u8; 512];
+            let link_read: |sys_fs|::IoResult = blocks? |sys_fs|::Filesystem::read_link(
+                checked_host_path as + |sys_paths|::Path,
+                @mutable target_buffer[..],
+                HOST_CAP_MAX_PATH
+            );
+            match link_read {
+                |sys_fs|::IoResult::Error { kind as _ } -> NormalizedLengthOutcome { status: HOST_ERR_OS_IO, length: 0u64 },
+                |sys_fs|::IoResult::Ok { count } ->
+                    match count == 0u64 || count >= HOST_CAP_MAX_PATH {
+                        true -> NormalizedLengthOutcome { status: HOST_ERR_SYMLINK, length: 0u64 },
+                        false -> resolve_confined_symlink_step(rel, @target_buffer[0u64..count], out_relative)
+                    }
+            }
+        }
+    }
+
+    machine query_leaf_symlink_metadata(
+        host_path: @[u8]
+    ) -> |sys_fs|::MetadataResult
+        blocks?
+        reaches |fsauth|::FilesystemMetadataQuery {
+        match |byte_obs|::no_nul(host_path) {
+            false -> |sys_fs|::MetadataResult::Error { kind: |sys_fs|::ErrorKind::InvalidInput },
+            true -> blocks? query_checked_metadata(host_path)
+        }
+
+        machine query_checked_metadata(
+            checked_host_path: @[u8]
+        ) -> |sys_fs|::MetadataResult
+            requires |byte_obs|::no_nul(checked_host_path)
+            blocks?
+            reaches |fsauth|::FilesystemMetadataQuery {
+            blocks? |sys_fs|::Filesystem::symlink_metadata(checked_host_path as + |sys_paths|::Path)
+        }
+    }
+
+    machine follow_loop(
+        checked_root: @CapabilityRoot,
+        current_buffer: [u8; 512],
+        current_length: u64,
+        symlinks_followed: u64
+    ) -> ConfinedTargetOutcome
+        requires current_length <= HOST_CAP_MAX_PATH
+        requires symlinks_followed <= 40u64
+        blocks?
+        terminates by 40u64 - symlinks_followed
+        reaches |fsauth|::FilesystemMetadataQuery {
+        let current_relative: @[u8] = @current_buffer[0u64..current_length];
+        let resolved: ResolvedHostPath = resolve_confined_path(checked_root, current_relative);
+        transition resolved.status != HOST_OK {
+            true -> ConfinedTargetOutcome {
+                    resolved: resolved,
+                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                },
+            false ->
+                match resolved.is_dot {
+                    true -> ConfinedTargetOutcome { resolved: resolved, os_error: |sys_fs|::ErrorKind::Other },
+                    false ->
+                        match resolved.length > HOST_CAP_MAX_PATH {
+                            true -> ConfinedTargetOutcome {
+                                    resolved: failed_resolved_path(HOST_ERR_CAPACITY),
+                                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                                },
+                            false -> {
+                                let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(checked_root, @resolved);
+                                match parent_check.status != HOST_OK {
+                                    true -> ConfinedTargetOutcome {
+                                            resolved: failed_resolved_path(parent_check.status),
+                                            os_error: parent_check.os_error
+                                        },
+                                    false -> {
+                                        let host_path: @[u8] = @resolved.bytes[0u64..resolved.length];
+                                        match |byte_obs|::no_nul(host_path) {
+                                            false ->
+                                                ConfinedTargetOutcome {
+                                                    resolved: failed_resolved_path(HOST_ERR_INVALID_PATH),
+                                                    os_error: |sys_fs|::ErrorKind::InvalidInput
+                                                },
+                                            true -> {
+                                                let sym_meta: |sys_fs|::MetadataResult = blocks? query_leaf_symlink_metadata(host_path);
+                                                match sym_meta {
+                                                    |sys_fs|::MetadataResult::Ok { meta } ->
+                                                        match |sys_fs|::metadata_is_symlink(@meta) {
+                                                            false -> ConfinedTargetOutcome { resolved: resolved, os_error: |sys_fs|::ErrorKind::Other },
+                                                            true ->
+                                                                match symlinks_followed >= 40u64 {
+                                                                    true ->
+                                                                        ConfinedTargetOutcome {
+                                                                            resolved: failed_resolved_path(HOST_ERR_SYMLINK),
+                                                                            os_error: |sys_fs|::ErrorKind::PermissionDenied
+                                                                        },
+                                                                    false -> {
+                                                                        mutable next_buffer: [u8; 512];
+                                                                        let stepped: NormalizedLengthOutcome = blocks? read_and_step_symlink(
+                                                                            current_relative,
+                                                                            host_path,
+                                                                            @mutable next_buffer
+                                                                        );
+                                                                        match stepped.status != HOST_OK {
+                                                                            true ->
+                                                                                ConfinedTargetOutcome {
+                                                                                    resolved: failed_resolved_path(stepped.status),
+                                                                                    os_error: |sys_fs|::ErrorKind::PermissionDenied
+                                                                                },
+                                                                            false ->
+                                                                                blocks? follow_loop(
+                                                                                    checked_root,
+                                                                                    next_buffer,
+                                                                                    stepped.length,
+                                                                                    symlinks_followed + 1u64
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                        },
+                                                    |sys_fs|::MetadataResult::Error { kind } ->
+                                                        match kind {
+                                                            |sys_fs|::ErrorKind::NotFound ->
+                                                                ConfinedTargetOutcome { resolved: resolved, os_error: |sys_fs|::ErrorKind::NotFound },
+                                                            _ -> ConfinedTargetOutcome {
+                                                                    resolved: failed_resolved_path(HOST_ERR_OS_IO),
+                                                                    os_error: kind
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
 machine to_system_open_options(
     options: @|cap|::OpenOptionsSpec
 ) -> |sys_fs|::OpenOptions {
@@ -541,6 +877,10 @@ machine to_system_open_options(
 
 // Open a file confined to `root` according to `capability_and_custody::plan_capability_open`
 // and `{system}/filesystem/filesystem.omg::Filesystem::open_with`.
+// When `options.follow_symlinks` is true (and `!options.create_new`), resolves
+// relative leaf symlinks strictly inside `root` up to `MAX_SYMLINK_DEPTH` hops,
+// refusing any escaping link before touching the OS. Verifies pre- and post-open
+// symlink metadata and POSIX file identity to reject TOCTOU symlink swaps.
 public machine open_file_with(
     root: @CapabilityRoot,
     relative_path: @[u8],
@@ -548,23 +888,48 @@ public machine open_file_with(
 ) -> HostOpenOutcome
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery {
-    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
-    match resolved.status != HOST_OK {
-        true -> failed_open_outcome(resolved.status, |sys_fs|::ErrorKind::InvalidInput),
+    let initial: ResolvedHostPath = resolve_confined_path(root, relative_path);
+    match initial.status != HOST_OK {
+        true -> failed_open_outcome(initial.status, |sys_fs|::ErrorKind::InvalidInput),
         false -> {
-            let open_plan: |cap|::OpenPlanResult = |cap|::plan_capability_open(resolved.is_dot, options);
-            match open_plan.status != |cap|::OPEN_OK {
+            let initial_plan: |cap|::OpenPlanResult = |cap|::plan_capability_open(initial.is_dot, options);
+            match initial_plan.status != |cap|::OPEN_OK {
                 true -> failed_open_outcome(HOST_ERR_OPEN_POLICY, |sys_fs|::ErrorKind::InvalidInput),
                 false ->
-                    match resolved.length <= HOST_CAP_MAX_PATH {
-                        false -> failed_open_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
+                    match options.follow_symlinks && !options.create_new {
                         true -> {
-                            let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
-                            match parent_check.status != HOST_OK {
-                                true -> failed_open_outcome(parent_check.status, parent_check.os_error),
-                                false -> blocks? open_resolved_path(@resolved.bytes[0u64..resolved.length], options)
+                            let target: ConfinedTargetOutcome = blocks? resolve_confined_following_symlinks(root, relative_path);
+                            match target.resolved.status != HOST_OK {
+                                true -> failed_open_outcome(target.resolved.status, target.os_error),
+                                false -> {
+                                    let final_plan: |cap|::OpenPlanResult = |cap|::plan_capability_open(target.resolved.is_dot, options);
+                                    match final_plan.status != |cap|::OPEN_OK {
+                                        true -> failed_open_outcome(HOST_ERR_OPEN_POLICY, |sys_fs|::ErrorKind::InvalidInput),
+                                        false ->
+                                            match target.resolved.length <= HOST_CAP_MAX_PATH {
+                                                false -> failed_open_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
+                                                true ->
+                                                    blocks? open_resolved_path(
+                                                        @target.resolved.bytes[0u64..target.resolved.length],
+                                                        target.resolved.is_dot,
+                                                        options
+                                                    )
+                                            }
+                                    }
+                                }
                             }
-                        }
+                        },
+                        false ->
+                            match initial.length <= HOST_CAP_MAX_PATH {
+                                false -> failed_open_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
+                                true -> {
+                                    let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @initial);
+                                    match parent_check.status != HOST_OK {
+                                        true -> failed_open_outcome(parent_check.status, parent_check.os_error),
+                                        false -> blocks? open_resolved_path(@initial.bytes[0u64..initial.length], initial.is_dot, options)
+                                    }
+                                }
+                            }
                     }
             }
         }
@@ -572,40 +937,111 @@ public machine open_file_with(
 
     machine open_resolved_path(
         host_path: @[u8],
+        is_root_dot: bool,
         open_options: @|cap|::OpenOptionsSpec
     ) -> HostOpenOutcome
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery {
         match |byte_obs|::no_nul(host_path) {
             false -> failed_open_outcome(HOST_ERR_INVALID_PATH, |sys_fs|::ErrorKind::InvalidInput),
-            true -> blocks? check_symlink_then_open(host_path, open_options)
+            true -> blocks? check_symlink_then_open(host_path, is_root_dot, open_options)
         }
     }
 
     machine check_symlink_then_open(
         host_path: @[u8],
+        is_root_dot: bool,
         open_options: @|cap|::OpenOptionsSpec
     ) -> HostOpenOutcome
         requires |byte_obs|::no_nul(host_path)
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery {
-        match !open_options.follow_symlinks {
-            true -> {
+        match is_root_dot {
+            true -> blocks? invoke_system_open(host_path, open_options),
+            false -> {
                 let sym_meta: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path);
                 match sym_meta {
                     |sys_fs|::MetadataResult::Ok { meta } ->
                         match |sys_fs|::metadata_is_symlink(@meta) {
                             true -> failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied),
-                            false -> blocks? invoke_system_open(host_path, open_options)
+                            false -> {
+                                let pre_stat: HostStatOutcome = stat_outcome_from_metadata(@meta);
+                                blocks? open_and_verify_identity(host_path, open_options, true, @pre_stat)
+                            }
                         },
                     |sys_fs|::MetadataResult::Error { kind } ->
                         match kind {
-                            |sys_fs|::ErrorKind::NotFound -> blocks? invoke_system_open(host_path, open_options),
+                            |sys_fs|::ErrorKind::NotFound -> {
+                                let absent_stat: HostStatOutcome = failed_stat_outcome(HOST_ERR_OS_IO, |sys_fs|::ErrorKind::NotFound);
+                                blocks? open_and_verify_identity(host_path, open_options, false, @absent_stat)
+                            },
                             _ -> failed_open_outcome(HOST_ERR_OS_IO, kind)
                         }
                 }
-            },
-            false -> blocks? invoke_system_open(host_path, open_options)
+            }
+        }
+    }
+
+    machine open_and_verify_identity(
+        host_path: @[u8],
+        open_options: @|cap|::OpenOptionsSpec,
+        had_pre_stat: bool,
+        pre_stat: @HostStatOutcome
+    ) -> HostOpenOutcome
+        requires |byte_obs|::no_nul(host_path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery {
+        let opened: HostOpenOutcome = blocks? invoke_system_open(host_path, open_options);
+        match opened.status != HOST_OK {
+            true -> opened,
+            false -> {
+                let handle_stat: HostStatOutcome = blocks? stat_open_file(opened.file);
+                match handle_stat.status != HOST_OK {
+                    true -> {
+                        let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                        failed_open_outcome(handle_stat.status, handle_stat.os_error)
+                    },
+                    false ->
+                        match had_pre_stat && pre_stat.status == HOST_OK && pre_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
+                                @pre_stat.identity,
+                                @handle_stat.identity
+                            ) {
+                            true -> {
+                                let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
+                            },
+                            false -> {
+                                let post_meta: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path);
+                                match post_meta {
+                                    |sys_fs|::MetadataResult::Ok { meta } ->
+                                        match |sys_fs|::metadata_is_symlink(@meta) {
+                                            true -> {
+                                                let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                                failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
+                                            },
+                                            false -> {
+                                                let post_stat: HostStatOutcome = stat_outcome_from_metadata(@meta);
+                                                match post_stat.status == HOST_OK && post_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
+                                                        @post_stat.identity,
+                                                        @handle_stat.identity
+                                                    ) {
+                                                    true -> {
+                                                        let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                                        failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
+                                                    },
+                                                    false -> opened
+                                                }
+                                            }
+                                        },
+                                    |sys_fs|::MetadataResult::Error { kind } -> {
+                                        let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                        failed_open_outcome(HOST_ERR_OS_IO, kind)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
         }
     }
 
@@ -754,42 +1190,57 @@ public machine stat_path(
 ) -> HostStatOutcome
     blocks?
     reaches |fsauth|::FilesystemMetadataQuery {
-    let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
-    match resolved.status != HOST_OK {
-        true -> failed_stat_outcome(resolved.status, |sys_fs|::ErrorKind::InvalidInput),
-        false ->
-            match resolved.length <= HOST_CAP_MAX_PATH {
-                false -> failed_stat_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
-                true -> {
-                    let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
-                    match parent_check.status != HOST_OK {
-                        true -> failed_stat_outcome(parent_check.status, parent_check.os_error),
-                        false -> blocks? stat_resolved_path(@resolved.bytes[0u64..resolved.length], follow_symlinks)
+    match follow_symlinks {
+        true -> {
+            let target: ConfinedTargetOutcome = blocks? resolve_confined_following_symlinks(root, relative_path);
+            match target.resolved.status != HOST_OK {
+                true -> failed_stat_outcome(target.resolved.status, target.os_error),
+                false ->
+                    match target.resolved.length <= HOST_CAP_MAX_PATH {
+                        false -> failed_stat_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
+                        true -> blocks? stat_resolved_path(@target.resolved.bytes[0u64..target.resolved.length], target.resolved.is_dot)
                     }
-                }
             }
+        },
+        false -> {
+            let resolved: ResolvedHostPath = resolve_confined_path(root, relative_path);
+            match resolved.status != HOST_OK {
+                true -> failed_stat_outcome(resolved.status, |sys_fs|::ErrorKind::InvalidInput),
+                false ->
+                    match resolved.length <= HOST_CAP_MAX_PATH {
+                        false -> failed_stat_outcome(HOST_ERR_CAPACITY, |sys_fs|::ErrorKind::InvalidInput),
+                        true -> {
+                            let parent_check: HostUnitOutcome = blocks? verify_parent_components_not_symlinks(root, @resolved);
+                            match parent_check.status != HOST_OK {
+                                true -> failed_stat_outcome(parent_check.status, parent_check.os_error),
+                                false -> blocks? stat_resolved_path(@resolved.bytes[0u64..resolved.length], resolved.is_dot)
+                            }
+                        }
+                    }
+            }
+        }
     }
 
     machine stat_resolved_path(
         host_path: @[u8],
-        should_follow: bool
+        use_metadata_path: bool
     ) -> HostStatOutcome
         blocks?
         reaches |fsauth|::FilesystemMetadataQuery {
         match |byte_obs|::no_nul(host_path) {
             false -> failed_stat_outcome(HOST_ERR_INVALID_PATH, |sys_fs|::ErrorKind::InvalidInput),
-            true -> blocks? query_host_metadata(host_path, should_follow)
+            true -> blocks? query_host_metadata(host_path, use_metadata_path)
         }
     }
 
     machine query_host_metadata(
         host_path: @[u8],
-        should_follow: bool
+        use_metadata_path: bool
     ) -> HostStatOutcome
         requires |byte_obs|::no_nul(host_path)
         blocks?
         reaches |fsauth|::FilesystemMetadataQuery {
-        let meta_result: |sys_fs|::MetadataResult = match should_follow {
+        let meta_result: |sys_fs|::MetadataResult = match use_metadata_path {
             true -> blocks? |sys_fs|::Filesystem::metadata_path(host_path as + |sys_paths|::Path),
             false -> blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path)
         };
