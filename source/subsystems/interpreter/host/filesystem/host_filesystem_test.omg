@@ -1,4 +1,5 @@
 use model.omg as fs_core;
+use guest_descriptors.omg as descriptors;
 use posix/linux.omg as fs_linux;
 use posix/private_posix.omg as fs_priv;
 use posix/darwin_mapped.omg as fs_darwin;
@@ -60,31 +61,114 @@ public machine test_filesystem_context_policy_and_services()
     require_true(|fs_core|::admit_core_filesystem_services(@one_foreign[..]) == |fs_core|::NAMESPACE_STATUS_UNPROVIDED_SERVICE);
 }
 
+public machine test_guest_descriptor_capacity_and_close_order()
+    satisfies InterpreterHostFilesystemTests::run
+    crashes? Trap {
+    mutable slots: [|descriptors|::GuestDescriptorSlot; 3];
+    let empty: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let first: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], empty, 91i64);
+    let second: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], first.table_state, 92i64);
+    require_true(first.succeeded && first.guest_descriptor == 3i64 && second.succeeded && second.guest_descriptor == 4i64);
+    require_true(|descriptors|::lookup_guest_descriptor(@slots[..], second.table_state.active_length, 3i64).native_descriptor == 91i32);
+    |descriptors|::mark_guest_descriptor_uncertain(@mutable slots[..], second.table_state.active_length, 3i64);
+    let third: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], second.table_state, 93i64);
+    require_true(third.succeeded && third.guest_descriptor == 5i64);
+    let full: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], third.table_state, 94i64);
+    require_true(!full.succeeded && full.table_state.active_length == 3u64 && full.table_state.first_free_slot == 3u64);
+    require_true(|descriptors|::lookup_guest_descriptor(@slots[..], full.table_state.active_length, 3i64).state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN);
+    let released: |descriptors|::GuestDescriptorTableState = |descriptors|::close_guest_descriptor_succeeded(@mutable slots[..], full.table_state, 4i64);
+    require_true(|descriptors|::lookup_guest_descriptor(@slots[..], released.active_length, 4i64).state == |descriptors|::DESCRIPTOR_SLOT_EMPTY);
+    let reused: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], released, 94i64);
+    require_true(reused.succeeded && reused.guest_descriptor == 4i64 && reused.table_state.active_length == 3u64);
+    require_true(|descriptors|::lookup_guest_descriptor(@slots[..], reused.table_state.active_length, 5i64).native_descriptor == 93i32);
+}
+
+public machine test_libc_descriptor_completion()
+    satisfies InterpreterHostFilesystemTests::run
+    crashes? Trap {
+    mutable call: |fs_core|::LibcFilesystemCallState = |fs_core|::LibcFilesystemCallState {
+        admit_status: |fs_core|::LIBC_ADMIT_OK,
+        call_kind: |fs_core|::LIBC_CALL_OPEN,
+        descriptor_effect: |fs_core|::DESCRIPTOR_EFFECT_ACQUIRE,
+        descriptor_scalar_index: 0u64,
+        allows_current_directory: false,
+        namespace_admission_status: |fs_core|::NAMESPACE_STATUS_OK,
+        path_argument_mask: 0u64,
+        flags_without_mode_index: |fs_core|::NO_FLAGS_WITHOUT_MODE
+    };
+    mutable slots: [|descriptors|::GuestDescriptorSlot; 1];
+    let empty: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let wrong_type: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, true, 0i64, 17u64);
+    require_true(wrong_type.status == |fs_core|::LIBC_RESULT_ERR_BAD_RESULT_TYPE && wrong_type.table_state.active_length == 0u64);
+    let failed: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, false, -1i64, 0u64);
+    require_true(failed.status == |fs_core|::LIBC_RESULT_OK && failed.signed_result == -1i64 && failed.table_state.active_length == 0u64);
+    let oversized: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, false, 2147483648i64, 0u64);
+    require_true(oversized.status == |fs_core|::LIBC_RESULT_ERR_BAD_RESULT_TYPE && oversized.table_state.active_length == 0u64);
+    let opened: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], empty, false, 0i64, false, 5i64, 0u64);
+    require_true(opened.status == |fs_core|::LIBC_RESULT_OK && opened.signed_result == 3i64 && opened.table_state.active_length == 1u64);
+    let full: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], opened.table_state, false, 0i64, false, 6i64, 0u64);
+    require_true(full.status == |fs_core|::LIBC_RESULT_ERR_EXHAUSTED && full.signed_result == -1i64 && slots[0u64].native_descriptor == 5i32);
+
+    call.descriptor_effect = 99u8;
+    let arguments: [i64; 1] = [3i64];
+    require_true(|fs_core|::translate_libc_arguments(call, @slots[..], 1u64, @arguments[..]).status == |fs_core|::LIBC_ARG_ERR_BAD_DESCRIPTOR);
+    require_true(|fs_core|::translate_libc_result(call, @mutable slots[..], opened.table_state, false, 0i64, false, 0i64, 0u64).status == |fs_core|::LIBC_RESULT_ERR_BAD_RESULT_TYPE);
+    call.call_kind = |fs_core|::LIBC_CALL_CLOSE;
+    call.descriptor_effect = |fs_core|::DESCRIPTOR_EFFECT_CLOSE;
+    let missing: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        opened.table_state,
+        false,
+        0i64,
+        false,
+        0i64,
+        0u64
+    );
+    require_true(missing.status == |fs_core|::LIBC_RESULT_ERR_MISSING_CLOSED_GUEST && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_OPEN);
+    let closed: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(call, @mutable slots[..], opened.table_state, true, 3i64, false, 0i64, 0u64);
+    require_true(closed.status == |fs_core|::LIBC_RESULT_OK && closed.table_state.first_free_slot == 0u64 && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_EMPTY);
+    call.call_kind = |fs_core|::LIBC_CALL_REALPATH;
+    call.descriptor_effect = |fs_core|::DESCRIPTOR_EFFECT_NONE;
+    let pointer: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(
+        call,
+        @mutable slots[..],
+        closed.table_state,
+        false,
+        0i64,
+        true,
+        0i64,
+        17u64
+    );
+    require_true(pointer.status == |fs_core|::LIBC_RESULT_OK && pointer.result_is_unsigned && pointer.unsigned_result == 17u64);
+    require_true(pointer.table_state.first_free_slot == 0u64 && slots[0u64].state == |descriptors|::DESCRIPTOR_SLOT_EMPTY);
+}
+
 public machine test_guest_descriptor_table_and_libc_translation()
     satisfies InterpreterHostFilesystemTests::run
     crashes? Trap {
-    mutable slots: [|fs_core|::GuestDescriptorSlot; 8];
-    let state_0: |fs_core|::GuestDescriptorTableState = |fs_core|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    mutable slots: [|descriptors|::GuestDescriptorSlot; 8];
+    let state_0: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
 
-    let acq_0: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable slots[..], state_0, 40i64);
+    let acq_0: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], state_0, 40i64);
     require_true(acq_0.succeeded && acq_0.guest_descriptor == 3i64);
-    let acq_1: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable slots[..], acq_0.table_state, 41i64);
+    let acq_1: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], acq_0.table_state, 41i64);
     require_true(acq_1.succeeded && acq_1.guest_descriptor == 4i64);
-    let acq_2: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable slots[..], acq_1.table_state, 42i64);
+    let acq_2: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], acq_1.table_state, 42i64);
     require_true(acq_2.succeeded && acq_2.guest_descriptor == 5i64);
 
     // Mark descriptor 4 uncertain, close descriptor 3 cleanly; next acquire reuses 3, then allocates 6.
-    |fs_core|::mark_guest_descriptor_uncertain(@mutable slots[..], acq_2.table_state.active_length, 4i64);
-    let after_close: |fs_core|::GuestDescriptorTableState = |fs_core|::close_guest_descriptor_succeeded(@mutable slots[..], acq_2.table_state, 3i64);
-    let acq_3: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable slots[..], after_close, 55i64);
+    |descriptors|::mark_guest_descriptor_uncertain(@mutable slots[..], acq_2.table_state.active_length, 4i64);
+    let after_close: |descriptors|::GuestDescriptorTableState = |descriptors|::close_guest_descriptor_succeeded(@mutable slots[..], acq_2.table_state, 3i64);
+    let acq_3: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], after_close, 55i64);
     require_true(acq_3.succeeded && acq_3.guest_descriptor == 3i64);
-    let acq_4: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable slots[..], acq_3.table_state, 56i64);
+    let acq_4: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], acq_3.table_state, 56i64);
     require_true(acq_4.succeeded && acq_4.guest_descriptor == 6i64);
 
-    let look_4: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@slots[..], acq_4.table_state.active_length, 4i64);
-    require_true(look_4.found && look_4.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN);
-    let look_3: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@slots[..], acq_4.table_state.active_length, 3i64);
-    require_true(look_3.found && look_3.state == |fs_core|::DESCRIPTOR_SLOT_OPEN && look_3.native_descriptor == 55i64);
+    let look_4: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@slots[..], acq_4.table_state.active_length, 4i64);
+    require_true(look_4.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN);
+    let look_3: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@slots[..], acq_4.table_state.active_length, 3i64);
+    require_true(look_3.state == |descriptors|::DESCRIPTOR_SLOT_OPEN && look_3.native_descriptor == 55i32);
 
     // Libc selection & argument/result translation.
     let host_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
@@ -209,6 +293,17 @@ public machine test_guest_descriptor_table_and_libc_translation()
         false
     );
     let close_state: |fs_core|::LibcFilesystemCallState = |fs_core|::admit_libc_filesystem_call(host_policy, darwin_close, |fs_core|::NAMESPACE_STATUS_OK, true);
+    let disallowed_cwd: |fs_core|::LibcArgumentTranslation = |fs_core|::translate_libc_arguments(
+        close_state,
+        @slots[..],
+        acq_4.table_state.active_length,
+        @cwd_args[..]
+    );
+    require_true(disallowed_cwd.status == |fs_core|::LIBC_ARG_OK && disallowed_cwd.has_translation && disallowed_cwd.translated_descriptor == -1i64);
+    let stdin: [i64; 1] = [0i64];
+    let stderr: [i64; 1] = [2i64];
+    require_true(|fs_core|::translate_libc_arguments(close_state, @slots[..], acq_4.table_state.active_length, @stdin[..]).status == |fs_core|::LIBC_ARG_ERR_STANDARD_STREAM);
+    require_true(|fs_core|::translate_libc_arguments(close_state, @slots[..], acq_4.table_state.active_length, @stderr[..]).status == |fs_core|::LIBC_ARG_ERR_STANDARD_STREAM);
     let failed_close: |fs_core|::LibcResultTranslation = |fs_core|::translate_libc_result(
         close_state,
         @mutable slots[..],
@@ -220,8 +315,8 @@ public machine test_guest_descriptor_table_and_libc_translation()
         0u64
     );
     require_true(failed_close.status == |fs_core|::LIBC_RESULT_OK && failed_close.signed_result == -1i64);
-    let look_6: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@slots[..], failed_close.table_state.active_length, 6i64);
-    require_true(look_6.found && look_6.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN);
+    let look_6: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@slots[..], failed_close.table_state.active_length, 6i64);
+    require_true(look_6.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN);
 
     // Modeled stream guard on DescriptorEffect::Io with denied namespace services.
     let io_sel: |fs_core|::LibcCandidateSelection = |fs_core|::select_libc_filesystem_candidate(
@@ -669,8 +764,8 @@ public machine test_windows_contracts_handles_and_mapped()
     require_true(extracted_units[0u64] == 97u16 && extracted_units[2u64] == 99u16);
 
     // Negative twin: unknown guest descriptor slot state fails closed as uncertain in filesystem.omg.
-    mutable bad_fd_slots: [|fs_core|::GuestDescriptorSlot; 2];
-    bad_fd_slots[0u64] = |fs_core|::GuestDescriptorSlot { state: 99u8, native_descriptor: 77i64 };
+    mutable bad_fd_slots: [|descriptors|::GuestDescriptorSlot; 2];
+    bad_fd_slots[0u64] = |descriptors|::GuestDescriptorSlot { state: 99u8, native_descriptor: 77i32 };
     let close_call: |fs_core|::LibcFilesystemCallState = |fs_core|::LibcFilesystemCallState {
         admit_status: |fs_core|::LIBC_ADMIT_OK,
         call_kind: |fs_core|::LIBC_CALL_CLOSE,
@@ -891,37 +986,37 @@ public machine test_hardened_tombstones_corrupt_slots_atomic_utf16_and_errno()
     crashes? Trap {
     // 1. Guest descriptor table: reject invalid native descriptors, preserve uncertain tombstones,
     //    and normalize corrupt open/unknown slots to uncertain on lookup.
-    mutable fd_slots: [|fs_core|::GuestDescriptorSlot; 4];
-    let empty_fd_state: |fs_core|::GuestDescriptorTableState = |fs_core|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
-    let bad_neg_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, -1i64);
+    mutable fd_slots: [|descriptors|::GuestDescriptorSlot; 4];
+    let empty_fd_state: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let bad_neg_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, -1i64);
     require_true(!bad_neg_acq.succeeded && bad_neg_acq.guest_descriptor == -1i64 && bad_neg_acq.table_state.active_length == 0u64);
-    let bad_hi_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 2147483648i64);
+    let bad_hi_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 2147483648i64);
     require_true(!bad_hi_acq.succeeded && bad_hi_acq.guest_descriptor == -1i64 && bad_hi_acq.table_state.active_length == 0u64);
 
-    let ok_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 19i64);
+    let ok_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 19i64);
     require_true(ok_acq.succeeded && ok_acq.guest_descriptor == 3i64 && ok_acq.table_state.active_length == 1u64);
-    |fs_core|::mark_guest_descriptor_uncertain(@mutable fd_slots[..], ok_acq.table_state.active_length, 3i64);
-    let after_tombstone_close: |fs_core|::GuestDescriptorTableState = |fs_core|::close_guest_descriptor_succeeded(
+    |descriptors|::mark_guest_descriptor_uncertain(@mutable fd_slots[..], ok_acq.table_state.active_length, 3i64);
+    let after_tombstone_close: |descriptors|::GuestDescriptorTableState = |descriptors|::close_guest_descriptor_succeeded(
         @mutable fd_slots[..],
         ok_acq.table_state,
         3i64
     );
     require_true(after_tombstone_close.first_free_slot == ok_acq.table_state.first_free_slot);
-    let tombstone_lookup: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@fd_slots[..], after_tombstone_close.active_length, 3i64);
-    require_true(tombstone_lookup.found && tombstone_lookup.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN);
-    let next_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], after_tombstone_close, 23i64);
+    let tombstone_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], after_tombstone_close.active_length, 3i64);
+    require_true(tombstone_lookup.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN);
+    let next_acq: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable fd_slots[..], after_tombstone_close, 23i64);
     require_true(next_acq.succeeded && next_acq.guest_descriptor == 4i64);
 
     // Corrupt open slot with negative native descriptor and corrupt unknown state tag both normalize to uncertain.
-    fd_slots[2u64] = |fs_core|::GuestDescriptorSlot {
-        state: |fs_core|::DESCRIPTOR_SLOT_OPEN,
-        native_descriptor: -7i64
+    fd_slots[2u64] = |descriptors|::GuestDescriptorSlot {
+        state: |descriptors|::DESCRIPTOR_SLOT_OPEN,
+        native_descriptor: -7i32
     };
-    fd_slots[3u64] = |fs_core|::GuestDescriptorSlot { state: 77u8, native_descriptor: 5i64 };
-    let bad_open_lookup: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@fd_slots[..], 4u64, 5i64);
-    require_true(bad_open_lookup.found && bad_open_lookup.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN && bad_open_lookup.native_descriptor == -1i64);
-    let bad_tag_lookup: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@fd_slots[..], 4u64, 6i64);
-    require_true(bad_tag_lookup.found && bad_tag_lookup.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN && bad_tag_lookup.native_descriptor == -1i64);
+    fd_slots[3u64] = |descriptors|::GuestDescriptorSlot { state: 77u8, native_descriptor: 5i32 };
+    let bad_open_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], 4u64, 5i64);
+    require_true(bad_open_lookup.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN && bad_open_lookup.native_descriptor == -1i32);
+    let bad_tag_lookup: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(@fd_slots[..], 4u64, 6i64);
+    require_true(bad_tag_lookup.state == |descriptors|::DESCRIPTOR_SLOT_UNCERTAIN && bad_tag_lookup.native_descriptor == -1i32);
 
     // 2. Windows handle table: preserve uncertain tombstones on close_succeeded and reject sentinel/corrupt slots.
     mutable win_slots: [|win_mapped|::WindowsHandleSlot; 4];

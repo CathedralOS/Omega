@@ -33,6 +33,8 @@ use super::{TerminalRuntimeError, native_provider::rejection};
 use crate::execution::TerminalFilesystemDelegation;
 
 pub(super) mod darwin_mapped;
+mod guest_descriptors;
+use guest_descriptors::{GuestDescriptorTable, NativeDescriptor};
 pub(super) mod linux;
 pub(super) mod private_posix;
 #[path = "windows/windows.rs"]
@@ -70,86 +72,6 @@ struct PrivateFilesystem {
     state: RefCell<native_provider_runtime::PrivateLinuxFilesystem>,
     output_paths: Vec<Vec<u8>>,
     capture_bytes: usize,
-}
-
-enum NativeDescriptor {
-    Open(i32),
-    Uncertain, // Failed close may have retired the OS number; never let reuse revive a guest handle.
-}
-
-#[derive(Default)]
-struct GuestDescriptorTable {
-    entries: Vec<Option<NativeDescriptor>>, // Indexed by `guest_fd - 3`; `None` is free, `Uncertain` stays tombstoned.
-    first_free_slot: usize,                 // Lower bound for the lowest reusable slot index.
-}
-
-impl GuestDescriptorTable {
-    fn slot_index(guest: i32) -> Option<usize> {
-        guest
-            .checked_sub(3)
-            .and_then(|offset| usize::try_from(offset).ok())
-    }
-
-    fn get(&self, guest: i32) -> Option<&NativeDescriptor> {
-        Self::slot_index(guest)
-            .and_then(|index| self.entries.get(index))
-            .and_then(Option::as_ref)
-    }
-
-    fn acquire(&mut self, native: i32) -> Result<i32, TerminalEffectRejection> {
-        if let Some(offset) = self
-            .entries
-            .get(self.first_free_slot..)
-            .and_then(|tail| tail.iter().position(Option::is_none))
-        {
-            let slot_index = self.first_free_slot + offset;
-            let guest = i32::try_from(slot_index)
-                .ok()
-                .and_then(|slot_offset| slot_offset.checked_add(3))
-                .ok_or_else(|| rejection("guest filesystem descriptor namespace is exhausted"))?;
-            self.entries[slot_index] = Some(NativeDescriptor::Open(native));
-            self.first_free_slot = slot_index + 1;
-            return Ok(guest);
-        }
-        let slot_index = self.entries.len();
-        let guest = i32::try_from(slot_index)
-            .ok()
-            .and_then(|slot_offset| slot_offset.checked_add(3))
-            .ok_or_else(|| rejection("guest filesystem descriptor namespace is exhausted"))?;
-        self.entries.push(Some(NativeDescriptor::Open(native)));
-        self.first_free_slot = self.entries.len();
-        Ok(guest)
-    }
-
-    fn close_succeeded(&mut self, guest: i32) {
-        if let Some(slot_index) = Self::slot_index(guest)
-            && let Some(slot) = self.entries.get_mut(slot_index)
-        {
-            *slot = None;
-            self.first_free_slot = self.first_free_slot.min(slot_index);
-        }
-    }
-
-    fn mark_uncertain(&mut self, guest: i32) {
-        if let Some(slot @ Some(_)) =
-            Self::slot_index(guest).and_then(|index| self.entries.get_mut(index))
-        {
-            *slot = Some(NativeDescriptor::Uncertain);
-        }
-    }
-
-    #[cfg(test)]
-    fn insert_for_test(&mut self, guest: i32, state: NativeDescriptor) {
-        let slot_index = Self::slot_index(guest).expect("test guest descriptor must be >= 3");
-        let previous_length = self.entries.len();
-        if slot_index >= previous_length {
-            self.entries.resize_with(slot_index + 1, || None);
-            if slot_index > previous_length {
-                self.first_free_slot = self.first_free_slot.min(previous_length);
-            }
-        }
-        self.entries[slot_index] = Some(state);
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -1334,20 +1256,6 @@ mod tests {
             path_argument_mask: 0,
             flags_without_mode: None,
         }
-    }
-
-    #[test]
-    fn guest_descriptor_table_reuses_lowest_free_slot_and_skips_uncertain() {
-        let mut table = GuestDescriptorTable::default();
-        assert_eq!(table.acquire(40).unwrap(), 3);
-        assert_eq!(table.acquire(41).unwrap(), 4);
-        assert_eq!(table.acquire(42).unwrap(), 5);
-        table.mark_uncertain(4);
-        table.close_succeeded(3);
-        assert_eq!(table.acquire(55).unwrap(), 3);
-        assert_eq!(table.acquire(56).unwrap(), 6);
-        assert!(matches!(table.get(4), Some(NativeDescriptor::Uncertain)));
-        assert!(matches!(table.get(3), Some(NativeDescriptor::Open(55))));
     }
 
     #[test]

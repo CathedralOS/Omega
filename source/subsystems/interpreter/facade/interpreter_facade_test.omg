@@ -904,6 +904,22 @@ machine assert_invalid_backing(
     assert_true(outcome.status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS && outcome.detail_code == |mref_placed|::PLACED_ERR_MALFORMED);
 }
 
+public machine test_extent_rejects_failed_native_descriptor()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap {
+    let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
+    mutable request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
+    request.native_fd = -1i32;
+    let refused: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..]);
+    assert_true(refused.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && refused.detail_code == |memrec|::FD_ACQUIRE_FAILED && refused.translated_native_fd == -1i32);
+    request.native_fd = 0i32;
+    let accepted: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..]);
+    assert_true(accepted.status == |memrec|::MEMORY_OK && accepted.translated_native_fd == 0i32);
+    request.translate_guest_fd = 0i32;
+    let standard: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..]);
+    assert_true(standard.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && standard.detail_code == |memrec|::FD_STANDARD_STREAM);
+}
+
 public machine test_memory_extent_rejects_stale_frame()
     satisfies InterpreterFacadeTests::run
     crashes? Trap {
