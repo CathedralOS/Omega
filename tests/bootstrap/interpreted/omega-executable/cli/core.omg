@@ -1,35 +1,14 @@
-use {compiler_cases}/alpha_stamp.omg as stamp;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {gate_lib}/ocreq.omg;
 use {omega_executable}/literal.omg as literal_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/blake3.omg as blake3_hash;
 use {omega}/language/core/memory/run.omg as run_mod;
-use {system}/filesystem/filesystem.omg;
-use {system}/filesystem/filesystem_host.omg as fs_paths;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {gate_lib}/snapshot.omg;
 
-// Installed `source/library` core image and catalog deployment builder
-// matching `core_deployment` in `tests/bootstrap/interpreted/omega-executable/gate.py`
-// and `tests/bootstrap/independent/construct.py`.
-
-const KIND_DIR: u8 = 1u8;
-const KIND_FILE: u8 = 2u8;
-const RECORD_BYTES: u64 = 40u64;
-
-public data LibraryTree [linear] {
-    paths_buffer: |byte_buffer|::ByteBuffer;
-    data_buffer: |byte_buffer|::ByteBuffer;
-    records_buffer: |byte_buffer|::ByteBuffer;
-}
-
-public data LibraryTreeOutcome {
-    case Ok(tree: LibraryTree);
-    case Failed;
-}
-
+// Bind the installed core image and catalog to the executable gate entry.
 public data CoreDeploymentOutcome {
     case Ok(patched_entry: |byte_buffer|::ByteBuffer, image: |byte_buffer|::ByteBuffer);
     case Failed;
@@ -39,1417 +18,6 @@ data CatalogLineOutcome {
     ok: bool8;
     next_offset: u64;
     catalog: |byte_buffer|::ByteBuffer;
-}
-
-data EntrySpan [copy] {
-    ok: bool8;
-    kind: u8;
-    executable: u8;
-    path_start: u64;
-    path_len: u64;
-    data_start: u64;
-    data_len: u64;
-}
-
-public machine library_tree_close(
-    tree: LibraryTree
-)
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    |byte_buffer|::buffer_close(move tree.paths_buffer);
-    |byte_buffer|::buffer_close(move tree.data_buffer);
-    |byte_buffer|::buffer_close(move tree.records_buffer);
-}
-
-machine sha256_bytes32(
-    input_bytes: @[u8],
-    out_digest: @mutable [u8; 32]
-) -> bool8
-    reaches none {
-    mutable hex_buffer: [u8; 64];
-    transition |stamp|::compute_sha256_hex(input_bytes, @mutable hex_buffer) {
-        false -> false,
-        true -> decode_hex(@hex_buffer[..], out_digest, 0u64)
-    }
-
-    machine hex_nibble(
-        ch: u8
-    ) -> u8
-        reaches none {
-        transition ch >= 48u8 && ch <= 57u8 {
-            true -> ch - 48u8,
-            false ->
-                match ch >= 97u8 && ch <= 102u8 {
-                    true -> 10u8 + (ch - 97u8),
-                    false -> 0u8
-                }
-        }
-    }
-
-    machine decode_hex(
-        hex_slice: @[u8],
-        out_digest: @mutable [u8; 32],
-        byte_index: u64
-    ) -> bool8
-        requires hex_slice.length == 64u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-        reaches none {
-        transition byte_index < 32u64 {
-            false -> true,
-            true -> {
-                let hi: u8 = hex_nibble(hex_slice[byte_index * 2u64]);
-                let lo: u8 = hex_nibble(hex_slice[byte_index * 2u64 + 1u64]);
-                out_digest[byte_index] = ((hi & 15u8) << 4u8) | (lo & 15u8);
-                decode_hex(hex_slice, out_digest, byte_index + 1u64)
-            }
-        }
-    }
-}
-
-machine open_empty_library_tree(
-) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    transition |byte_buffer|::buffer_open(65536u64) {
-        |byte_buffer|::BufferOpenOutcome::Failed -> LibraryTreeOutcome::Failed,
-        |byte_buffer|::BufferOpenOutcome::Ok { buffer as paths_buffer } ->
-            match |byte_buffer|::buffer_open(262144u64) {
-                |byte_buffer|::BufferOpenOutcome::Failed -> {
-                    |byte_buffer|::buffer_close(move paths_buffer);
-                    LibraryTreeOutcome::Failed
-                },
-                |byte_buffer|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
-                    match |byte_buffer|::buffer_open(16384u64) {
-                        |byte_buffer|::BufferOpenOutcome::Failed -> {
-                            |byte_buffer|::buffer_close(move data_buffer);
-                            |byte_buffer|::buffer_close(move paths_buffer);
-                            LibraryTreeOutcome::Failed
-                        },
-                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as records_buffer } ->
-                            LibraryTreeOutcome::Ok {
-                                tree: LibraryTree {
-                                    paths_buffer: move paths_buffer,
-                                    data_buffer: move data_buffer,
-                                    records_buffer: move records_buffer
-                                }
-                            }
-                    }
-            }
-    }
-}
-
-machine record_count(
-    records_len: u64
-) -> u64
-    reaches none {
-    records_len / RECORD_BYTES
-}
-
-machine read_record(
-    records: @[u8],
-    index: u64
-) -> EntrySpan
-    reaches none {
-    let offset: u64 = index *| 40u64;
-    let off1: u64 = offset +| 1u64;
-    let off8: u64 = offset +| 8u64;
-    let off16: u64 = offset +| 16u64;
-    let off24: u64 = offset +| 24u64;
-    let off32: u64 = offset +| 32u64;
-    transition records.length >= 40u64 && offset < records.length && off1 < records.length && off8 <= records.length - 8u64 && off16 <= records.length - 8u64
-            && off24 <= records.length - 8u64 && off32 <= records.length - 8u64 {
-        false -> EntrySpan {
-                ok: false,
-                kind: 0u8,
-                executable: 0u8,
-                path_start: 0u64,
-                path_len: 0u64,
-                data_start: 0u64,
-                data_len: 0u64
-            },
-        true ->
-            EntrySpan {
-                ok: true,
-                kind: records[offset],
-                executable: records[off1],
-                path_start: |byte_buffer|::read_u64_le(records, off8),
-                path_len: |byte_buffer|::read_u64_le(records, off16),
-                data_start: |byte_buffer|::read_u64_le(records, off24),
-                data_len: |byte_buffer|::read_u64_le(records, off32)
-            }
-    }
-}
-
-machine write_record_at(
-    records: @mutable [u8],
-    index: u64,
-    span: EntrySpan
-) -> bool8
-    reaches none {
-    let offset: u64 = index *| 40u64;
-    let off1: u64 = offset +| 1u64;
-    let off8: u64 = offset +| 8u64;
-    let off16: u64 = offset +| 16u64;
-    let off24: u64 = offset +| 24u64;
-    let off32: u64 = offset +| 32u64;
-    transition records.length >= 40u64 && offset < records.length && off1 < records.length && off8 <= records.length - 8u64 && off16 <= records.length - 8u64
-            && off24 <= records.length - 8u64 && off32 <= records.length - 8u64 {
-        false -> false,
-        true -> {
-            records[offset] = span.kind;
-            records[off1] = span.executable;
-            write_u64_slice(records, off8, span.path_start);
-            write_u64_slice(records, off16, span.path_len);
-            write_u64_slice(records, off24, span.data_start);
-            write_u64_slice(records, off32, span.data_len);
-            true
-        }
-    }
-
-    machine write_u64_slice(
-        target: @mutable [u8],
-        offset: u64,
-        value: u64
-    )
-        requires target.length >= 8u64 && offset <= target.length - 8u64
-        reaches none {
-        target [offset] = (value & 255u64) as u8;
-        target [offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
-        target [offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
-        target [offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
-        target [offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
-        target [offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
-        target [offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
-        target [offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
-    }
-}
-
-machine append_entry(
-    tree: LibraryTree,
-    kind: u8,
-    executable: u8,
-    relative_path: @[u8],
-    contents: @[u8]
-) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let LibraryTree { paths_buffer, data_buffer, records_buffer } = move tree;
-    let path_start: u64 = paths_buffer.length;
-    let data_start: u64 = data_buffer.length;
-    transition |byte_buffer|::buffer_push_slice(move paths_buffer, relative_path) {
-        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_paths } -> {
-            |byte_buffer|::buffer_close(move kept_paths);
-            |byte_buffer|::buffer_close(move data_buffer);
-            |byte_buffer|::buffer_close(move records_buffer);
-            LibraryTreeOutcome::Failed
-        },
-        |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_paths } ->
-            match |byte_buffer|::buffer_push_slice(move data_buffer, contents) {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_data } -> {
-                    |byte_buffer|::buffer_close(move next_paths);
-                    |byte_buffer|::buffer_close(move kept_data);
-                    |byte_buffer|::buffer_close(move records_buffer);
-                    LibraryTreeOutcome::Failed
-                },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_data } -> {
-                    mutable rec_bytes: [u8; 40];
-                    rec_bytes[0] = kind;
-                    rec_bytes[1] = executable;
-                    let dummy_span: EntrySpan = EntrySpan {
-                        ok: true,
-                        kind: kind,
-                        executable: executable,
-                        path_start: path_start,
-                        path_len: relative_path.length,
-                        data_start: data_start,
-                        data_len: contents.length
-                    };
-                    _ = write_record_at(@mutable rec_bytes[..], 0u64, dummy_span);
-                    match |byte_buffer|::buffer_push_slice(move records_buffer, @rec_bytes[..]) {
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_records } -> {
-                            |byte_buffer|::buffer_close(move next_paths);
-                            |byte_buffer|::buffer_close(move next_data);
-                            |byte_buffer|::buffer_close(move kept_records);
-                            LibraryTreeOutcome::Failed
-                        },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_records } ->
-                            LibraryTreeOutcome::Ok {
-                                tree: LibraryTree {
-                                    paths_buffer: move next_paths,
-                                    data_buffer: move next_data,
-                                    records_buffer: move next_records
-                                }
-                            }
-                    }
-                }
-            }
-    }
-}
-
-machine has_entry_path(
-    tree: @LibraryTree,
-    target_path: @[u8]
-) -> bool8
-    reaches none {
-    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
-    let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.paths_buffer.run);
-    let count: u64 = record_count(tree.records_buffer.length);
-    transition tree.records_buffer.length <= rec_raw.length && tree.paths_buffer.length <= paths_raw.length {
-        false -> false,
-        true -> scan_loop(@rec_raw[0..tree.records_buffer.length], @paths_raw[0..tree.paths_buffer.length], 0u64, count, target_path)
-    }
-
-    machine scan_loop(
-        rec_slice: @[u8],
-        paths_slice: @[u8],
-        index: u64,
-        count: u64,
-        target_path: @[u8]
-    ) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none {
-        transition index < count {
-            false -> false,
-            true -> {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let matched: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && |byte_buffer|::bytes_equal(@paths_slice[span.path_start..(span.path_start + span.path_len)], target_path);
-                match matched {
-                    true -> true,
-                    false -> scan_loop(rec_slice, paths_slice, index + 1u64, count, target_path)
-                }
-            }
-        }
-    }
-}
-
-machine sort_library_tree(
-    tree: LibraryTree
-) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let LibraryTree { paths_buffer, data_buffer, records_buffer } = move tree;
-    let count: u64 = record_count(records_buffer.length);
-    let rec_len: u64 = records_buffer.length;
-    let paths_len: u64 = paths_buffer.length;
-    mutable updated_records: |byte_buffer|::ByteBuffer = move records_buffer;
-    let sorted_ok: bool8 = insertion_sort_outer(@mutable updated_records, rec_len, @paths_buffer, paths_len, 1u64, count);
-    match sorted_ok {
-        false -> {
-            |byte_buffer|::buffer_close(move paths_buffer);
-            |byte_buffer|::buffer_close(move data_buffer);
-            |byte_buffer|::buffer_close(move updated_records);
-            LibraryTreeOutcome::Failed
-        },
-        true ->
-            LibraryTreeOutcome::Ok {
-                tree: LibraryTree {
-                    paths_buffer: move paths_buffer,
-                    data_buffer: move data_buffer,
-                    records_buffer: move updated_records
-                }
-            }
-    }
-
-    machine read_pair_spans(
-        records_buffer: @mutable |byte_buffer|::ByteBuffer,
-        rec_len: u64,
-        inner_index: u64,
-        out_left: @mutable [EntrySpan; 1],
-        out_right: @mutable [EntrySpan; 1]
-    ) -> bool8
-        requires inner_index > 0u64
-        reaches none {
-        let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@records_buffer.run);
-        transition rec_len <= rec_raw.length {
-            false -> false,
-            true -> {
-                out_left[0] = read_record(@rec_raw[0..rec_len], inner_index - 1u64);
-                out_right[0] = read_record(@rec_raw[0..rec_len], inner_index);
-                true
-            }
-        }
-    }
-
-    machine compare_span_paths(
-        paths_buffer: @|byte_buffer|::ByteBuffer,
-        paths_len: u64,
-        left: EntrySpan,
-        right: EntrySpan
-    ) -> i32
-        reaches none {
-        let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@paths_buffer.run);
-        transition paths_len <= paths_raw.length && left.path_start <= paths_len && left.path_len <= paths_len - left.path_start && right.path_start <= paths_len
-                && right.path_len <= paths_len - right.path_start {
-            false -> -2i32,
-            true ->
-                |byte_buffer|::bytes_compare(
-                    @paths_raw[left.path_start..(left.path_start + left.path_len)],
-                    @paths_raw[right.path_start..(right.path_start + right.path_len)]
-                )
-        }
-    }
-
-    machine write_swapped_spans(
-        records_buffer: @mutable |byte_buffer|::ByteBuffer,
-        rec_len: u64,
-        inner_index: u64,
-        left: EntrySpan,
-        right: EntrySpan
-    ) -> bool8
-        requires inner_index > 0u64
-        reaches none {
-        let rec_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable records_buffer.run);
-        transition rec_len <= rec_mut.length {
-            false -> false,
-            true -> {
-                _ = write_record_at(rec_mut, inner_index - 1u64, right);
-                _ = write_record_at(rec_mut, inner_index, left);
-                true
-            }
-        }
-    }
-
-    machine insertion_sort_outer(
-        records_buffer: @mutable |byte_buffer|::ByteBuffer,
-        rec_len: u64,
-        paths_buffer: @|byte_buffer|::ByteBuffer,
-        paths_len: u64,
-        outer_index: u64,
-        count: u64
-    ) -> bool8
-        terminates by count -| outer_index
-        reaches none {
-        transition outer_index < count {
-            false -> true,
-            true ->
-                match insertion_sort_inner(records_buffer, rec_len, paths_buffer, paths_len, outer_index) {
-                    false -> false,
-                    true -> insertion_sort_outer(records_buffer, rec_len, paths_buffer, paths_len, outer_index + 1u64, count)
-                }
-        }
-    }
-
-    machine insertion_sort_inner(
-        records_buffer: @mutable |byte_buffer|::ByteBuffer,
-        rec_len: u64,
-        paths_buffer: @|byte_buffer|::ByteBuffer,
-        paths_len: u64,
-        inner_index: u64
-    ) -> bool8
-        terminates by inner_index
-        reaches none {
-        transition inner_index == 0u64 {
-            true -> true,
-            false -> {
-                let empty_span: EntrySpan = EntrySpan {
-                    ok: false,
-                    kind: 0u8,
-                    executable: 0u8,
-                    path_start: 0u64,
-                    path_len: 0u64,
-                    data_start: 0u64,
-                    data_len: 0u64
-                };
-                mutable left_box: [EntrySpan; 1] = [empty_span];
-                mutable right_box: [EntrySpan; 1] = [empty_span];
-                match read_pair_spans(records_buffer, rec_len, inner_index, @mutable left_box, @mutable right_box) {
-                    false -> false,
-                    true -> {
-                        let left: EntrySpan = left_box[0];
-                        let right: EntrySpan = right_box[0];
-                        match left.ok && right.ok {
-                            false -> false,
-                            true -> {
-                                let cmp: i32 = compare_span_paths(paths_buffer, paths_len, left, right);
-                                match cmp == -2i32 {
-                                    true -> false,
-                                    false ->
-                                        match cmp > 0i32 {
-                                            false -> true,
-                                            true ->
-                                                match write_swapped_spans(records_buffer, rec_len, inner_index, left, right) {
-                                                    false -> false,
-                                                    true -> insertion_sort_inner(records_buffer, rec_len, paths_buffer, paths_len, inner_index - 1u64)
-                                                }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-data DirQueueState [linear] {
-    ok: bool8;
-    tree: LibraryTree;
-    pending_dirs: |byte_buffer|::ByteBuffer;
-}
-
-machine walk_directory_into_tree(
-    lib_root: @[u8],
-    rel_unused: @[u8],
-    tree: LibraryTree
-) -> LibraryTreeOutcome
-    blocks?
-    terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-    crashes? Trap
-    crashes? Abort {
-    let _unused_rel: @[u8] = rel_unused;
-    transition |byte_buffer|::buffer_open(4096u64) {
-        |byte_buffer|::BufferOpenOutcome::Failed -> {
-            library_tree_close(move tree);
-            LibraryTreeOutcome::Failed
-        },
-        |byte_buffer|::BufferOpenOutcome::Ok { buffer as queue_initial } ->
-            match |ocreq|::push_length_prefixed_field(move queue_initial, "") {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_queue } -> {
-                    |byte_buffer|::buffer_close(move kept_queue);
-                    library_tree_close(move tree);
-                    LibraryTreeOutcome::Failed
-                },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as pending_dirs } -> blocks? walk_bfs_queue(lib_root, move tree, move pending_dirs, 0u64)
-            }
-    }
-
-    machine walk_bfs_queue(
-        lib_root: @[u8],
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer,
-        cursor: u64
-    ) -> LibraryTreeOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        transition cursor >= pending_dirs.length {
-            true -> {
-                |byte_buffer|::buffer_close(move pending_dirs);
-                LibraryTreeOutcome::Ok { tree: move tree }
-            },
-            false -> blocks? step_one_dir_at(lib_root, move tree, move pending_dirs, cursor)
-        }
-    }
-
-    machine step_one_dir_at(
-        lib_root: @[u8],
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer,
-        cursor: u64
-    ) -> LibraryTreeOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        let queue_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pending_dirs.run);
-        let bounds_ok: bool8 = pending_dirs.length >= 4u64 && cursor <= pending_dirs.length - 4u64 && pending_dirs.length <= queue_slice.length;
-        transition bounds_ok {
-            false -> {
-                |byte_buffer|::buffer_close(move pending_dirs);
-                library_tree_close(move tree);
-                LibraryTreeOutcome::Failed
-            },
-            true -> {
-                let rel_len: u64 = |byte_buffer|::read_u32_le(queue_slice, cursor) as u64;
-                let rel_start: u64 = cursor +| 4u64;
-                let next_cursor: u64 = rel_start +| rel_len;
-                match rel_start <= next_cursor && next_cursor <= pending_dirs.length && next_cursor <= queue_slice.length {
-                    false -> {
-                        |byte_buffer|::buffer_close(move pending_dirs);
-                        library_tree_close(move tree);
-                        LibraryTreeOutcome::Failed
-                    },
-                    true ->
-                        match |byte_buffer|::buffer_open(4096u64) {
-                            |byte_buffer|::BufferOpenOutcome::Failed -> {
-                                |byte_buffer|::buffer_close(move pending_dirs);
-                                library_tree_close(move tree);
-                                LibraryTreeOutcome::Failed
-                            },
-                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as rel_copy_init } ->
-                                match |byte_buffer|::buffer_push_slice(move rel_copy_init, @queue_slice[rel_start..next_cursor]) {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_r } -> {
-                                        |byte_buffer|::buffer_close(move kept_r);
-                                        |byte_buffer|::buffer_close(move pending_dirs);
-                                        library_tree_close(move tree);
-                                        LibraryTreeOutcome::Failed
-                                    },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as rel_copy } -> {
-                                        let outcome: DirQueueState = blocks? process_rel_dir_owned(lib_root, @rel_copy, move tree, move pending_dirs);
-                                        |byte_buffer|::buffer_close(move rel_copy);
-                                        match outcome.ok {
-                                            false -> {
-                                                |byte_buffer|::buffer_close(move outcome.pending_dirs);
-                                                library_tree_close(move outcome.tree);
-                                                LibraryTreeOutcome::Failed
-                                            },
-                                            true -> blocks? walk_bfs_queue(lib_root, move outcome.tree, move outcome.pending_dirs, next_cursor)
-                                        }
-                                    }
-                                }
-                        }
-                }
-            }
-        }
-    }
-
-    machine process_rel_dir_owned(
-        lib_root: @[u8],
-        rel_copy: @|byte_buffer|::ByteBuffer,
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer
-    ) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rel_copy.run);
-        transition rel_copy.length <= rel_raw.length {
-            false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-            true -> blocks? process_rel_dir_checked(lib_root, @rel_raw[0..rel_copy.length], move tree, move pending_dirs)
-        }
-    }
-
-    machine process_rel_dir_checked(
-        lib_root: @[u8],
-        rel_slice: @[u8],
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer
-    ) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        transition |byte_buffer|::buffer_open(lib_root.length +| rel_slice.length +| 4u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as abs_init } -> {
-                let abs_step: |byte_buffer|::BufferGrowOutcome = match rel_slice.length == 0u64 {
-                    true -> |byte_buffer|::buffer_push_slice(move abs_init, lib_root),
-                    false -> |source_lib|::join_path(lib_root, rel_slice, move abs_init)
-                };
-                match abs_step {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_abs } -> {
-                        |byte_buffer|::buffer_close(move kept_abs);
-                        DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs }
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as abs_buffer } -> {
-                        let abs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@abs_buffer.run);
-                        let res: DirQueueState = match abs_buffer.length <= abs_raw.length {
-                            false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                            true -> blocks? open_and_iterate(@abs_raw[0..abs_buffer.length], rel_slice, move tree, move pending_dirs)
-                        };
-                        |byte_buffer|::buffer_close(move abs_buffer);
-                        res
-                    }
-                }
-            }
-        }
-    }
-
-    machine open_and_iterate(
-        abs_dir: @[u8],
-        rel_prefix: @[u8],
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer
-    ) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        transition |byte_obs|::no_nul(abs_dir) {
-            false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-            true ->
-                match blocks? |filesystem|::Filesystem::open_dir(abs_dir as + |fs_paths|::Path) {
-                    |filesystem|::OpenDirResult::Error { .. } -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                    |filesystem|::OpenDirResult::Ok { directory as init_dir } -> {
-                        mutable open_dir: |filesystem|::ReadDir = move init_dir;
-                        let walked: DirQueueState = blocks? iterate_dir(abs_dir, rel_prefix, @mutable open_dir, move tree, move pending_dirs);
-                        _ = blocks? |filesystem|::Filesystem::close_dir(move open_dir);
-                        walked
-                    }
-                }
-        }
-    }
-
-    machine iterate_dir(
-        abs_dir: @[u8],
-        rel_prefix: @[u8],
-        dir_cursor: @mutable |filesystem|::ReadDir,
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer
-    ) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        transition blocks? |filesystem|::Filesystem::read_dir_next(dir_cursor) {
-            |filesystem|::DirEntryResult::Error { .. } -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-            |filesystem|::DirEntryResult::End -> DirQueueState { ok: true, tree: move tree, pending_dirs: move pending_dirs },
-            |filesystem|::DirEntryResult::Ok { entry } ->
-                match entry.name_len > 0u64 && entry.name_len <= entry.name.length {
-                    false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                    true -> {
-                        let next_state: DirQueueState = blocks? handle_entry(abs_dir, rel_prefix, @entry.name[0..entry.name_len], move tree, move pending_dirs);
-                        match next_state.ok {
-                            false -> next_state,
-                            true -> blocks? iterate_dir(abs_dir, rel_prefix, dir_cursor, move next_state.tree, move next_state.pending_dirs)
-                        }
-                    }
-                }
-        }
-    }
-
-    machine handle_entry(
-        abs_dir: @[u8],
-        rel_prefix: @[u8],
-        child_name: @[u8],
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer
-    ) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as abs_init } ->
-                match |source_lib|::join_path(abs_dir, child_name, move abs_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                        |byte_buffer|::buffer_close(move kept_buffer);
-                        DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs }
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as child_abs } ->
-                        match |byte_buffer|::buffer_open(4096u64) {
-                            |byte_buffer|::BufferOpenOutcome::Failed -> {
-                                |byte_buffer|::buffer_close(move child_abs);
-                                DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs }
-                            },
-                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as rel_init } -> {
-                                let rel_step: |byte_buffer|::BufferGrowOutcome = match rel_prefix.length == 0u64 {
-                                    true -> |byte_buffer|::buffer_push_slice(move rel_init, child_name),
-                                    false -> |source_lib|::join_path(rel_prefix, child_name, move rel_init)
-                                };
-                                match rel_step {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                        |byte_buffer|::buffer_close(move kept_buffer);
-                                        |byte_buffer|::buffer_close(move child_abs);
-                                        DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs }
-                                    },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as child_rel } -> {
-                                        let abs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@child_abs.run);
-                                        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@child_rel.run);
-                                        let outcome: DirQueueState = match child_abs.length <= abs_raw.length && child_rel.length <= rel_raw.length {
-                                            false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                                            true ->
-                                                blocks? inspect_and_add_child(
-                                                    @abs_raw[0..child_abs.length],
-                                                    @rel_raw[0..child_rel.length],
-                                                    move tree,
-                                                    move pending_dirs
-                                                )
-                                        };
-                                        |byte_buffer|::buffer_close(move child_abs);
-                                        |byte_buffer|::buffer_close(move child_rel);
-                                        outcome
-                                    }
-                                }
-                            }
-                        }
-                }
-        }
-    }
-
-    machine inspect_and_add_child(
-        child_abs: @[u8],
-        child_rel: @[u8],
-        tree: LibraryTree,
-        pending_dirs: |byte_buffer|::ByteBuffer
-    ) -> DirQueueState
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        transition |byte_obs|::no_nul(child_abs) {
-            false -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-            true ->
-                match blocks? |filesystem|::Filesystem::symlink_metadata(child_abs as + |fs_paths|::Path) {
-                    |filesystem|::MetadataResult::Error { .. } -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                    |filesystem|::MetadataResult::Ok { meta } ->
-                        match meta.kind {
-                            |filesystem|::FileKind::Directory ->
-                                match append_entry(move tree, KIND_DIR, 0u8, child_rel, "") {
-                                    LibraryTreeOutcome::Failed -> {
-                                        |byte_buffer|::buffer_close(move pending_dirs);
-                                        open_failed_queue_dummy()
-                                    },
-                                    LibraryTreeOutcome::Ok { tree as after_dir } ->
-                                        match |ocreq|::push_length_prefixed_field(move pending_dirs, child_rel) {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_queue } ->
-                                                DirQueueState {
-                                                    ok: false,
-                                                    tree: move after_dir,
-                                                    pending_dirs: move kept_queue
-                                                },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_q } ->
-                                                DirQueueState { ok: true, tree: move after_dir, pending_dirs: move next_q }
-                                        }
-                                },
-                            |filesystem|::FileKind::File -> {
-                                let raw_size: u64 = match meta.length > 0i64 {
-                                    true -> meta.length as u64,
-                                    false -> 0u64
-                                };
-                                match blocks? read_and_add_file(child_abs, child_rel, executable_flag(meta.permissions), raw_size, move tree) {
-                                    LibraryTreeOutcome::Failed -> {
-                                        |byte_buffer|::buffer_close(move pending_dirs);
-                                        open_failed_queue_dummy()
-                                    },
-                                    LibraryTreeOutcome::Ok { tree as next_tree } ->
-                                        DirQueueState {
-                                            ok: true,
-                                            tree: move next_tree,
-                                            pending_dirs: move pending_dirs
-                                        }
-                                }
-                            },
-                            |filesystem|::FileKind::Symlink -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                            |filesystem|::FileKind::Other -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                            |filesystem|::FileKind::CharacterDevice -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                            |filesystem|::FileKind::BlockDevice -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                            |filesystem|::FileKind::Fifo -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs },
-                            |filesystem|::FileKind::Socket -> DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs }
-                        }
-                }
-        }
-    }
-
-    machine open_failed_queue_dummy(
-    ) -> DirQueueState
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        match open_empty_library_tree() {
-            LibraryTreeOutcome::Failed -> {
-                crash Trap;
-            },
-            LibraryTreeOutcome::Ok { tree } ->
-                match |byte_buffer|::buffer_open(16u64) {
-                    |byte_buffer|::BufferOpenOutcome::Failed -> {
-                        library_tree_close(move tree);
-                        crash Trap;
-                    },
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as pending_dirs } ->
-                        DirQueueState { ok: false, tree: move tree, pending_dirs: move pending_dirs }
-                }
-        }
-    }
-
-    machine executable_flag(
-        perms: |filesystem|::Permissions
-    ) -> u8
-        reaches none {
-        transition perms {
-            |filesystem|::Permissions::Posix { mode } ->
-                match (mode & 73u32) != 0u32 {
-                    true -> 1u8,
-                    false -> 0u8
-                },
-            |filesystem|::Permissions::Default -> 0u8,
-            |filesystem|::Permissions::Readonly { value as _ } -> 0u8
-        }
-    }
-
-    machine read_and_add_file(
-        child_abs: @[u8],
-        child_rel: @[u8],
-        executable: u8,
-        file_size: u64,
-        tree: LibraryTree
-    ) -> LibraryTreeOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let alloc_size: u64 = match file_size <= 4096u64 {
-            true -> 4096u64,
-            false ->
-                match file_size > 18446744073709547520u64 {
-                    true -> file_size,
-                    false -> (((file_size - 1u64) / 4096u64) + 1u64) *| 4096u64
-                }
-        };
-        transition |byte_buffer|::buffer_open(alloc_size) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> {
-                library_tree_close(move tree);
-                LibraryTreeOutcome::Failed
-            },
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as file_init } ->
-                match blocks? |source_lib|::read_host_file(child_abs, move file_init) {
-                    |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
-                        |byte_buffer|::buffer_close(move kept_buffer);
-                        library_tree_close(move tree);
-                        LibraryTreeOutcome::Failed
-                    },
-                    |source_lib|::ReadFileOutcome::Ok { buffer as content_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@content_buffer.run);
-                        match content_buffer.length <= raw.length {
-                            false -> {
-                                |byte_buffer|::buffer_close(move content_buffer);
-                                library_tree_close(move tree);
-                                LibraryTreeOutcome::Failed
-                            },
-                            true -> {
-                                let res: LibraryTreeOutcome = append_entry(move tree, KIND_FILE, executable, child_rel, @raw[0..content_buffer.length]);
-                                |byte_buffer|::buffer_close(move content_buffer);
-                                res
-                            }
-                        }
-                    }
-                }
-        }
-    }
-}
-
-machine compute_tree_identity(
-    tree: @LibraryTree,
-    out_digest: @mutable [u8; 32]
-) -> bool8
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
-    let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.paths_buffer.run);
-    let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.data_buffer.run);
-    let count: u64 = record_count(tree.records_buffer.length);
-    transition tree.records_buffer.length <= rec_raw.length && tree.paths_buffer.length <= paths_raw.length && tree.data_buffer.length <= data_raw.length {
-        false -> false,
-        true -> {
-            mutable hasher: |blake3_hash|::Hasher = |blake3_hash|::init();
-            |blake3_hash|::update_slice(@mutable hasher, "omega-source-tree-v4\x00");
-            mutable count_bytes: [u8; 8];
-            write_u64_le(@mutable count_bytes[..], count);
-            |blake3_hash|::update_slice(@mutable hasher, @count_bytes[..]);
-            let walked: bool8 = feed_entries(
-                @mutable hasher,
-                @rec_raw[0..tree.records_buffer.length],
-                @paths_raw[0..tree.paths_buffer.length],
-                @data_raw[0..tree.data_buffer.length],
-                0u64,
-                count
-            );
-            let digest: [u8; 32] = |blake3_hash|::finalize(@hasher);
-            copy_32(out_digest, @digest[..]);
-            walked
-        }
-    }
-
-    machine write_u64_le(
-        target: @mutable [u8],
-        value: u64
-    )
-        requires target.length >= 8u64
-        reaches none {
-        target [0] = (value & 255u64) as u8;
-        target [1] = ((value >> 8u64) & 255u64) as u8;
-        target [2] = ((value >> 16u64) & 255u64) as u8;
-        target [3] = ((value >> 24u64) & 255u64) as u8;
-        target [4] = ((value >> 32u64) & 255u64) as u8;
-        target [5] = ((value >> 40u64) & 255u64) as u8;
-        target [6] = ((value >> 48u64) & 255u64) as u8;
-        target [7] = ((value >> 56u64) & 255u64) as u8;
-    }
-
-    machine copy_32(
-        dest: @mutable [u8; 32],
-        src_bytes: @[u8]
-    )
-        requires src_bytes.length == 32u64
-        reaches none {
-        step(dest, src_bytes, 0u64);
-
-        machine step(
-            dest: @mutable [u8; 32],
-            src_bytes: @[u8],
-            index: u64
-        )
-            requires index <= 32u64 && src_bytes.length == 32u64
-            terminates by 32u64 - index
-            reaches none {
-            transition index < 32u64 {
-                false -> {},
-                true -> {
-                    dest[index] = src_bytes[index];
-                    step(dest, src_bytes, index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine feed_entries(
-        hasher: @mutable |blake3_hash|::Hasher,
-        rec_slice: @[u8],
-        paths_slice: @[u8],
-        data_slice: @[u8],
-        index: u64,
-        count: u64
-    ) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none {
-        transition index < count {
-            false -> true,
-            true -> {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start;
-                match bounds_ok {
-                    false -> false,
-                    true -> {
-                        let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
-                        let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
-                        |blake3_hash|::update_slice(hasher, "entry");
-                        mutable len_bytes: [u8; 8];
-                        write_u64_le(@mutable len_bytes[..], path_bytes.length);
-                        |blake3_hash|::update_slice(hasher, @len_bytes[..]);
-                        |blake3_hash|::update_slice(hasher, path_bytes);
-                        match span.kind == KIND_DIR {
-                            true -> {
-                                |blake3_hash|::update_slice(hasher, "directory");
-                                let mode_bytes: [u8; 2] = [109u8, 1u8];
-                                |blake3_hash|::update_slice(hasher, @mode_bytes[..]);
-                            },
-                            false -> {
-                                |blake3_hash|::update_slice(hasher, "file");
-                                let exec_byte: [u8; 1] = [span.executable];
-                                |blake3_hash|::update_slice(hasher, @exec_byte[..]);
-                                write_u64_le(@mutable len_bytes[..], content_bytes.length);
-                                |blake3_hash|::update_slice(hasher, @len_bytes[..]);
-                                |blake3_hash|::update_slice(hasher, content_bytes);
-                            }
-                        };
-                        feed_entries(hasher, rec_slice, paths_slice, data_slice, index + 1u64, count)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine compute_snapshot_identity(
-    tree: @LibraryTree,
-    out_digest: @mutable [u8; 32]
-) -> bool8
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
-    let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.paths_buffer.run);
-    let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.data_buffer.run);
-    let count: u64 = record_count(tree.records_buffer.length);
-    transition tree.records_buffer.length <= rec_raw.length && tree.paths_buffer.length <= paths_raw.length && tree.data_buffer.length <= data_raw.length {
-        false -> false,
-        true ->
-            match |byte_buffer|::buffer_open(4096u64) {
-                |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                |byte_buffer|::BufferOpenOutcome::Ok { buffer as stream_init } -> {
-                    let built: |byte_buffer|::BufferGrowOutcome = serialize_snapshot(
-                        @rec_raw[0..tree.records_buffer.length],
-                        @paths_raw[0..tree.paths_buffer.length],
-                        @data_raw[0..tree.data_buffer.length],
-                        0u64,
-                        count,
-                        move stream_init
-                    );
-                    match built {
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                            |byte_buffer|::buffer_close(move kept_buffer);
-                            false
-                        },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as stream_buffer } -> {
-                            let stream_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stream_buffer.run);
-                            let hashed: bool8 = match stream_buffer.length <= stream_raw.length {
-                                false -> false,
-                                true -> sha256_bytes32(@stream_raw[0..stream_buffer.length], out_digest)
-                            };
-                            |byte_buffer|::buffer_close(move stream_buffer);
-                            hashed
-                        }
-                    }
-                }
-            }
-    }
-
-    machine copy_digest(
-        dest: @mutable [u8; 32],
-        src_bytes: @[u8]
-    )
-        requires src_bytes.length == 32u64
-        reaches none {
-        step(dest, src_bytes, 0u64);
-
-        machine step(
-            dest: @mutable [u8; 32],
-            src_bytes: @[u8],
-            index: u64
-        )
-            requires index <= 32u64 && src_bytes.length == 32u64
-            terminates by 32u64 - index
-            reaches none {
-            transition index < 32u64 {
-                false -> {},
-                true -> {
-                    dest[index] = src_bytes[index];
-                    step(dest, src_bytes, index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine serialize_snapshot(
-        rec_slice: @[u8],
-        paths_slice: @[u8],
-        data_slice: @[u8],
-        index: u64,
-        count: u64,
-        output: |byte_buffer|::ByteBuffer
-    ) -> |byte_buffer|::BufferGrowOutcome
-        requires index <= count
-        terminates by count - index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition index < count {
-            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            true -> {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start && span.path_len <= 4294967295u64;
-                match bounds_ok {
-                    false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
-                    true -> {
-                        let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
-                        let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
-                        match |ocreq|::push_length_prefixed_field(move output, path_bytes) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_path } ->
-                                match span.kind == KIND_DIR {
-                                    true ->
-                                        match |byte_buffer|::buffer_push_byte(move after_path, 68u8) {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-                                                serialize_snapshot(rec_slice, paths_slice, data_slice, index + 1u64, count, move after_kind)
-                                        },
-                                    false ->
-                                        match |byte_buffer|::buffer_push_byte(move after_path, 70u8) {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_kind } -> {
-                                                mutable file_digest: [u8; 32];
-                                                match sha256_bytes32(content_bytes, @mutable file_digest) {
-                                                    false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move after_kind },
-                                                    true ->
-                                                        match |byte_buffer|::buffer_push_slice(move after_kind, @file_digest[..]) {
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_hash } ->
-                                                                serialize_snapshot(rec_slice, paths_slice, data_slice, index + 1u64, count, move after_hash)
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine append_ocreq_snapshot(
-    output: |byte_buffer|::ByteBuffer,
-    tree: @LibraryTree
-) -> |byte_buffer|::BufferGrowOutcome
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
-    let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.paths_buffer.run);
-    let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.data_buffer.run);
-    let count: u64 = record_count(tree.records_buffer.length);
-    transition tree.records_buffer.length <= rec_raw.length && tree.paths_buffer.length <= paths_raw.length && tree.data_buffer.length <= data_raw.length
-            && count <= 4294967295u64 {
-        false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
-        true ->
-            match |byte_buffer|::buffer_push_u32_le(move output, count as u32) {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_count } ->
-                    push_snap_rows(
-                        move after_count,
-                        @rec_raw[0..tree.records_buffer.length],
-                        @paths_raw[0..tree.paths_buffer.length],
-                        @data_raw[0..tree.data_buffer.length],
-                        0u64,
-                        count
-                    )
-            }
-    }
-
-    machine push_snap_rows(
-        output: |byte_buffer|::ByteBuffer,
-        rec_slice: @[u8],
-        paths_slice: @[u8],
-        data_slice: @[u8],
-        index: u64,
-        count: u64
-    ) -> |byte_buffer|::BufferGrowOutcome
-        requires index <= count
-        terminates by count - index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition index < count {
-            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            true -> {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start;
-                match bounds_ok {
-                    false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
-                    true -> {
-                        let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
-                        let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
-                        match |byte_buffer|::buffer_push_u32_le(move output, span.kind as u32) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_kind } ->
-                                match |ocreq|::push_length_prefixed_field(move after_kind, path_bytes) {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_path } ->
-                                        match span.kind == KIND_DIR {
-                                            true -> push_snap_rows(move after_path, rec_slice, paths_slice, data_slice, index + 1u64, count),
-                                            false ->
-                                                match |byte_buffer|::buffer_push_u32_le(move after_path, span.executable as u32) {
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_exec } ->
-                                                        match |ocreq|::push_length_prefixed_field(move after_exec, content_bytes) {
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_file } ->
-                                                                push_snap_rows(move after_file, rec_slice, paths_slice, data_slice, index + 1u64, count)
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine project_prefixed_tree(
-    library: @LibraryTree,
-    dir_prefix: @[u8],
-    only_omg_no_exec: bool8
-) -> LibraryTreeOutcome
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
-    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@library.records_buffer.run);
-    let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@library.paths_buffer.run);
-    let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@library.data_buffer.run);
-    let count: u64 = record_count(library.records_buffer.length);
-    transition library.records_buffer.length <= rec_raw.length && library.paths_buffer.length <= paths_raw.length && library.data_buffer.length <= data_raw.length {
-        false -> LibraryTreeOutcome::Failed,
-        true ->
-            match open_empty_library_tree() {
-                LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                LibraryTreeOutcome::Ok { tree as init_tree } ->
-                    match populate(
-                            @rec_raw[0..library.records_buffer.length],
-                            @paths_raw[0..library.paths_buffer.length],
-                            @data_raw[0..library.data_buffer.length],
-                            dir_prefix,
-                            only_omg_no_exec,
-                            0u64,
-                            count,
-                            move init_tree
-                        ) {
-                        LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                        LibraryTreeOutcome::Ok { tree as unsort_tree } -> sort_library_tree(move unsort_tree)
-                    }
-            }
-    }
-
-    machine add_parent_dirs(
-        rel_path: @[u8],
-        slash_scan: u64,
-        tree: LibraryTree
-    ) -> LibraryTreeOutcome
-        requires slash_scan <= rel_path.length
-        terminates by rel_path.length - slash_scan
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition slash_scan < rel_path.length {
-            false -> LibraryTreeOutcome::Ok { tree: move tree },
-            true ->
-                match rel_path[slash_scan] == 47u8 {
-                    false -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
-                    true -> {
-                        let parent_slice: @[u8] = @rel_path[0..slash_scan];
-                        match has_entry_path(@tree, parent_slice) {
-                            true -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
-                            false ->
-                                match append_entry(move tree, KIND_DIR, 0u8, parent_slice, "") {
-                                    LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                    LibraryTreeOutcome::Ok { tree as updated } -> add_parent_dirs(rel_path, slash_scan + 1u64, move updated)
-                                }
-                        }
-                    }
-                }
-        }
-    }
-
-    machine populate(
-        rec_slice: @[u8],
-        paths_slice: @[u8],
-        data_slice: @[u8],
-        dir_prefix: @[u8],
-        only_omg_no_exec: bool8,
-        index: u64,
-        count: u64,
-        tree: LibraryTree
-    ) -> LibraryTreeOutcome
-        requires index <= count
-        terminates by count - index
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition index < count {
-            false -> LibraryTreeOutcome::Ok { tree: move tree },
-            true -> {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start;
-                match bounds_ok {
-                    false -> {
-                        library_tree_close(move tree);
-                        LibraryTreeOutcome::Failed
-                    },
-                    true -> {
-                        let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
-                        let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
-                        let under_prefix: bool8 = path_bytes.length > dir_prefix.length && |byte_buffer|::bytes_starts_with(path_bytes, dir_prefix);
-                        let matched: bool8 = under_prefix && (!only_omg_no_exec || (span.kind == KIND_FILE && |byte_buffer|::bytes_ends_with(path_bytes, ".omg")));
-                        match matched {
-                            false -> populate(rec_slice, paths_slice, data_slice, dir_prefix, only_omg_no_exec, index + 1u64, count, move tree),
-                            true -> {
-                                let rel_path: @[u8] = @path_bytes[dir_prefix.length..path_bytes.length];
-                                match only_omg_no_exec {
-                                    true ->
-                                        match add_parent_dirs(rel_path, 0u64, move tree) {
-                                            LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                            LibraryTreeOutcome::Ok { tree as with_parents } ->
-                                                match append_entry(move with_parents, KIND_FILE, 0u8, rel_path, content_bytes) {
-                                                    LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                                    LibraryTreeOutcome::Ok { tree as next_tree } ->
-                                                        populate(
-                                                            rec_slice,
-                                                            paths_slice,
-                                                            data_slice,
-                                                            dir_prefix,
-                                                            only_omg_no_exec,
-                                                            index + 1u64,
-                                                            count,
-                                                            move next_tree
-                                                        )
-                                                }
-                                        },
-                                    false ->
-                                        match append_entry(move tree, span.kind, span.executable, rel_path, content_bytes) {
-                                            LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                            LibraryTreeOutcome::Ok { tree as next_tree } ->
-                                                populate(rec_slice, paths_slice, data_slice, dir_prefix, only_omg_no_exec, index + 1u64, count, move next_tree)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine find_entry_bytes(
-    tree: @LibraryTree,
-    target_path: @[u8],
-    out_start: @mutable [u64; 1],
-    out_len: @mutable [u64; 1]
-) -> bool8
-    reaches none {
-    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
-    let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.paths_buffer.run);
-    let count: u64 = record_count(tree.records_buffer.length);
-    transition tree.records_buffer.length <= rec_raw.length && tree.paths_buffer.length <= paths_raw.length {
-        false -> false,
-        true -> scan(@rec_raw[0..tree.records_buffer.length], @paths_raw[0..tree.paths_buffer.length], target_path, out_start, out_len, 0u64, count)
-    }
-
-    machine scan(
-        rec_slice: @[u8],
-        paths_slice: @[u8],
-        target_path: @[u8],
-        out_start: @mutable [u64; 1],
-        out_len: @mutable [u64; 1],
-        index: u64,
-        count: u64
-    ) -> bool8
-        requires index <= count
-        terminates by count - index
-        reaches none {
-        transition index < count {
-            false -> false,
-            true -> {
-                let span: EntrySpan = read_record(rec_slice, index);
-                let matched: bool8 = span.ok && span.kind == KIND_FILE && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
-                    && |byte_buffer|::bytes_equal(@paths_slice[span.path_start..(span.path_start + span.path_len)], target_path);
-                match matched {
-                    true -> {
-                        out_start[0] = span.data_start;
-                        out_len[0] = span.data_len;
-                        true
-                    },
-                    false -> scan(rec_slice, paths_slice, target_path, out_start, out_len, index + 1u64, count)
-                }
-            }
-        }
-    }
 }
 
 public machine build_core_deployment(
@@ -1503,56 +71,46 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition open_empty_library_tree() {
-            LibraryTreeOutcome::Failed -> blocks? fail_deployment_blocking(),
-            LibraryTreeOutcome::Ok { tree as init_tree } ->
-                match blocks? walk_directory_into_tree(lib_dir_path, "", move init_tree) {
-                    LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
-                    LibraryTreeOutcome::Ok { tree as raw_library } ->
-                        match sort_library_tree(move raw_library) {
-                            LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
-                            LibraryTreeOutcome::Ok { tree as library } -> {
-                                let res: CoreDeploymentOutcome = assemble_deployment(@library, entry_bytes, hook);
-                                library_tree_close(move library);
-                                res
-                            }
-                        }
-                }
+        transition blocks? |snapshot|::load_library(lib_dir_path) {
+            |snapshot|::LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
+            |snapshot|::LibraryTreeOutcome::Ok { tree as library } -> {
+                let res: CoreDeploymentOutcome = assemble_deployment(@library, entry_bytes, hook);
+                |snapshot|::library_tree_close(move library);
+                res
+            }
         }
     }
 
     machine assemble_deployment(
-        library: @LibraryTree,
+        library: @|snapshot|::LibraryTree,
         entry_bytes: @[u8],
         hook: @[u8]
     ) -> CoreDeploymentOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition project_prefixed_tree(library, "core/", true) {
-            LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
-            LibraryTreeOutcome::Ok { tree as core_tree } -> {
+        transition |snapshot|::project_prefixed_tree(library, "core/", true) {
+            |snapshot|::LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
+            |snapshot|::LibraryTreeOutcome::Ok { tree as core_tree } -> {
                 let core_data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@core_tree.data_buffer.run);
                 mutable def_start: [u64; 1] = [0u64];
                 mutable def_len: [u64; 1] = [0u64];
-                let has_default: bool8 = find_entry_bytes(@core_tree, "defaults/build.omg", @mutable def_start, @mutable def_len);
-                let has_local_build: bool8 = has_entry_path(@core_tree, "build.omg");
+                let has_default: bool8 = |snapshot|::find_entry_bytes(@core_tree, "defaults/build.omg", @mutable def_start, @mutable def_len);
+                let has_local_build: bool8 = |snapshot|::has_entry_path(@core_tree, "build.omg");
                 mutable core_id: [u8; 32];
                 mutable library_id: [u8; 32];
                 mutable default_id: [u8; 32];
                 let valid_core: bool8 = has_default && !has_local_build && def_start[0] <= core_data_raw.length && def_len[0] <= core_data_raw.length - def_start[0]
-                    && compute_snapshot_identity(@core_tree, @mutable core_id) && compute_tree_identity(library, @mutable library_id) && sha256_bytes32(
-                    @core_data_raw[def_start[0]..(def_start[0] + def_len[0])],
-                    @mutable default_id
-                );
+                    && |snapshot|::compute_snapshot_identity(@core_tree, @mutable core_id) && |snapshot|::compute_tree_identity(library, @mutable library_id)
+                    && |snapshot|::sha256_bytes32(@core_data_raw[def_start[0]..(def_start[0] + def_len[0])], @mutable default_id);
                 match valid_core {
                     false -> {
-                        library_tree_close(move core_tree);
+                        |snapshot|::library_tree_close(move core_tree);
                         CoreDeploymentOutcome::Failed
                     },
                     true -> {
                         let image_res: |byte_buffer|::BufferGrowOutcome = build_core_image(@core_tree, @core_id[..], @default_id[..]);
-                        library_tree_close(move core_tree);
+                        |snapshot|::library_tree_close(move core_tree);
                         match image_res {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                 |byte_buffer|::buffer_close(move kept_buffer);
@@ -1617,7 +175,7 @@ public machine build_core_deployment(
     }
 
     machine build_core_image(
-        core_tree: @LibraryTree,
+        core_tree: @|snapshot|::LibraryTree,
         core_id: @[u8],
         default_id: @[u8]
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -1641,7 +199,8 @@ public machine build_core_deployment(
                                         match |byte_buffer|::buffer_push_u32_le(move after_name, 1u32) {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_role } -> append_ocreq_snapshot(move after_role, core_tree)
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_role } ->
+                                                |snapshot|::append_ocreq_snapshot(move after_role, core_tree)
                                         }
                                 }
                         }
@@ -1650,7 +209,7 @@ public machine build_core_deployment(
     }
 
     machine build_catalog(
-        library: @LibraryTree,
+        library: @|snapshot|::LibraryTree,
         library_id: @[u8],
         core_id: @[u8],
         default_id: @[u8]
@@ -1662,7 +221,7 @@ public machine build_core_deployment(
         let lib_data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@library.data_buffer.run);
         mutable tsv_start: [u64; 1] = [0u64];
         mutable tsv_len: [u64; 1] = [0u64];
-        let found_tsv: bool8 = find_entry_bytes(library, "packages.tsv", @mutable tsv_start, @mutable tsv_len);
+        let found_tsv: bool8 = |snapshot|::find_entry_bytes(library, "packages.tsv", @mutable tsv_start, @mutable tsv_len);
         transition found_tsv && tsv_start[0] <= lib_data_raw.length && tsv_len[0] <= lib_data_raw.length - tsv_start[0] {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
             true ->
@@ -1694,7 +253,7 @@ public machine build_core_deployment(
     }
 
     machine step_catalog_line(
-        library: @LibraryTree,
+        library: @|snapshot|::LibraryTree,
         library_id: @[u8],
         core_id: @[u8],
         default_id: @[u8],
@@ -1751,7 +310,7 @@ public machine build_core_deployment(
     }
 
     machine catalog_lines_loop(
-        library: @LibraryTree,
+        library: @|snapshot|::LibraryTree,
         library_id: @[u8],
         core_id: @[u8],
         default_id: @[u8],
@@ -1816,7 +375,7 @@ public machine build_core_deployment(
     }
 
     machine append_catalog_entry(
-        library: @LibraryTree,
+        library: @|snapshot|::LibraryTree,
         library_id: @[u8],
         core_id: @[u8],
         default_id: @[u8],
@@ -1844,11 +403,15 @@ public machine build_core_deployment(
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move catalog }
                             },
                             true -> {
-                                let projected: LibraryTreeOutcome = project_prefixed_tree(library, @pfx_raw[0..pfx_buffer.length], false);
+                                let projected: |snapshot|::LibraryTreeOutcome = |snapshot|::project_prefixed_tree(
+                                    library,
+                                    @pfx_raw[0..pfx_buffer.length],
+                                    false
+                                );
                                 |byte_buffer|::buffer_close(move pfx_buffer);
                                 match projected {
-                                    LibraryTreeOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move catalog },
-                                    LibraryTreeOutcome::Ok { tree as member_tree } -> {
+                                    |snapshot|::LibraryTreeOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move catalog },
+                                    |snapshot|::LibraryTreeOutcome::Ok { tree as member_tree } -> {
                                         let row_outcome: |byte_buffer|::BufferGrowOutcome = build_package_row(
                                             library_id,
                                             core_id,
@@ -1857,7 +420,7 @@ public machine build_core_deployment(
                                             dir_rel,
                                             @member_tree
                                         );
-                                        library_tree_close(move member_tree);
+                                        |snapshot|::library_tree_close(move member_tree);
                                         match row_outcome {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                                 |byte_buffer|::buffer_close(move kept_buffer);
@@ -1894,15 +457,15 @@ public machine build_core_deployment(
         default_id: @[u8],
         pkg_name: @[u8],
         dir_rel: @[u8],
-        member_tree: @LibraryTree
+        member_tree: @|snapshot|::LibraryTree
     ) -> |byte_buffer|::BufferGrowOutcome
         requires library_id.length == 32u64 && core_id.length == 32u64 && default_id.length == 32u64 && dir_rel.length <= 4294967295u64
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         mutable tree_digest: [u8; 32];
-        let has_tree: bool8 = compute_tree_identity(member_tree, @mutable tree_digest);
-        let build_mode: u32 = match has_entry_path(member_tree, "build.omg") {
+        let has_tree: bool8 = |snapshot|::compute_tree_identity(member_tree, @mutable tree_digest);
+        let build_mode: u32 = match |snapshot|::has_entry_path(member_tree, "build.omg") {
             true -> 1u32,
             false -> 2u32
         };
@@ -1987,7 +550,7 @@ public machine build_core_deployment(
             lineage_bytes: @[u8],
             tree_id: @[u8],
             content_id: @[u8],
-            member_tree: @LibraryTree
+            member_tree: @|snapshot|::LibraryTree
         ) -> |byte_buffer|::BufferGrowOutcome
             requires core_id.length == 32u64 && default_id.length == 32u64
             reaches |vm|::OsPageMemory
@@ -2028,7 +591,7 @@ public machine build_core_deployment(
                                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_role } ->
-                                                                                    append_ocreq_snapshot(move after_role, member_tree)
+                                                                                    |snapshot|::append_ocreq_snapshot(move after_role, member_tree)
                                                                             }
                                                                     }
                                                             }
