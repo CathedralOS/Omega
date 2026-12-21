@@ -31,6 +31,7 @@ pub(super) fn foundation_identity(
 fn natural(
     context: &SideTableContext<'_>,
     subject: &str,
+    value_params: &[&str],
     value: ExpressionHandle,
     depth: u32,
 ) -> Result<Scalar, &'static str> {
@@ -39,7 +40,7 @@ fn natural(
     }
     let syntax = context.syntax;
     let expressions = &syntax.expressions;
-    let nested = |expression| natural(context, subject, expression, depth + 1);
+    let nested = |expression| natural(context, subject, value_params, expression, depth + 1);
     match expressions.expression(value) {
         ExpressionNode::Name { .. }
             if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::NaturalZero) =>
@@ -73,22 +74,43 @@ fn natural(
             let [argument] = expressions.expression_handles(call.arguments) else {
                 return Err("content projection embed requires a subject field");
             };
-            let ExpressionNode::Member(field) = expressions.expression(*argument) else {
-                return Err("content projection embed requires a subject field");
-            };
-            let ExpressionNode::Name { members, .. } = expressions.expression(field.receiver)
-            else {
-                return Err("content projection embed requires a subject field");
-            };
-            let [root] = expressions.identifier_path_members(*members) else {
-                return Err("content projection embed requires a subject field");
-            };
-            if root.as_str(syntax) != subject {
-                return Err("content projection embed requires a subject field");
+            match expressions.expression(*argument) {
+                ExpressionNode::Member(field) => {
+                    let ExpressionNode::Name { members, .. } =
+                        expressions.expression(field.receiver)
+                    else {
+                        return Err("content projection embed requires a subject field");
+                    };
+                    let [root] = expressions.identifier_path_members(*members) else {
+                        return Err("content projection embed requires a subject field");
+                    };
+                    if root.as_str(syntax) != subject {
+                        return Err("content projection embed requires a subject field");
+                    }
+                    let member_name = field.member.as_str(syntax);
+                    if value_params.contains(&member_name) {
+                        Ok(Scalar::RuntimeScalarEmbedding(vec![format!(
+                            "value_index::{member_name}"
+                        )]))
+                    } else {
+                        Ok(Scalar::RuntimeScalarEmbedding(vec![member_name.to_owned()]))
+                    }
+                }
+                ExpressionNode::Name { members, .. } => {
+                    let [param_name] = expressions.identifier_path_members(*members) else {
+                        return Err("content projection embed requires a subject field");
+                    };
+                    let spelling = param_name.as_str(syntax);
+                    if value_params.contains(&spelling) {
+                        Ok(Scalar::RuntimeScalarEmbedding(vec![format!(
+                            "value_index::{spelling}"
+                        )]))
+                    } else {
+                        Err("content projection embed requires a subject field")
+                    }
+                }
+                _ => Err("content projection embed requires a subject field"),
             }
-            Ok(Scalar::RuntimeScalarEmbedding(vec![
-                field.member.as_str(syntax).to_owned(),
-            ]))
         }
         ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::Add => {
             Ok(Scalar::Add(
@@ -146,22 +168,77 @@ fn carrier_types_match(
     ) else {
         return false;
     };
+    if carrier_row.data_first != target_row.data_first {
+        return false;
+    }
+    // Generic carriers declared on `domain Region<...>::Backed` and generic
+    // `Measure::project` machines share the same owner symbol and arity even
+    // though their parameter symbols are distinct.
+    if carrier_row.kind == TypeKind::GenericInstance
+        && target_row.kind == TypeKind::GenericInstance
+        && carrier_row.data_third == target_row.data_third
+    {
+        return true;
+    }
     // Stage 03 can intern a zero-argument data reference as either `Data` or a
     // zero-arity `GenericInstance` sharing `data_first`; treat both as the same carrier.
-    carrier_row.data_first == target_row.data_first
-        && matches!(
-            (carrier_row.kind, target_row.kind),
-            (TypeKind::GenericInstance, TypeKind::Data)
-                | (TypeKind::Data, TypeKind::GenericInstance)
-        )
-        && (carrier_row.kind != TypeKind::GenericInstance || carrier_row.data_third == 0)
+    matches!(
+        (carrier_row.kind, target_row.kind),
+        (TypeKind::GenericInstance, TypeKind::Data) | (TypeKind::Data, TypeKind::GenericInstance)
+    ) && (carrier_row.kind != TypeKind::GenericInstance || carrier_row.data_third == 0)
         && (target_row.kind != TypeKind::GenericInstance || target_row.data_third == 0)
+}
+
+fn generic_carrier_base_matches(
+    context: &SideTableContext<'_>,
+    subject_ref: syntax_trees::types::TypeReferenceHandle,
+    domain_target: syntax_trees::types::TypeReferenceHandle,
+) -> bool {
+    if let (Some(subject_name), Some(target_name)) = (
+        carrier_name_for_type_reference(context, subject_ref),
+        carrier_name_for_type_reference(context, domain_target),
+    ) && subject_name == target_name
+    {
+        return true;
+    }
+    carrier_types_match(context, subject_ref, domain_target)
+}
+
+fn concrete_algebra_parameter(
+    context: &SideTableContext<'_>,
+    concrete_carrier: Option<StructuralTypeId>,
+    param_index: usize,
+) -> Option<String> {
+    let record_id = concrete_carrier?;
+    let (_, args) = context.data_instances.find_by_record(record_id)?;
+    let arg = args.get(param_index)?;
+    let symbol = match arg {
+        super::super::context::CanonicalGenericArg::Raw(raw) => {
+            let ty = typed_trees::TypeId::new(*raw)?;
+            let row = context.typed.type_pool.row(ty)?;
+            matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                .then_some(row.data_first)?
+        }
+        super::super::context::CanonicalGenericArg::GenericInstance { owner_symbol, .. } => {
+            *owner_symbol
+        }
+        _ => return None,
+    };
+    let name = context
+        .item_for_symbol(symbol)
+        .and_then(|handle| match context.syntax.items.item(handle) {
+            syntax_trees::item::Item::Data(def) => Some(def.name.as_str(context.syntax).to_owned()),
+            _ => None,
+        })
+        .unwrap_or_else(|| format!("type#{symbol}"));
+    Some(format!("{name}#{symbol}"))
 }
 
 fn read_projection(
     context: &SideTableContext<'_>,
     machine: &Machine,
     domain: &DomainDefinition,
+    concrete_carrier: Option<StructuralTypeId>,
 ) -> Result<Definition, &'static str> {
     let syntax = context.syntax;
     let items = &syntax.items;
@@ -185,14 +262,21 @@ fn read_projection(
     };
     if !machine.contracts.is_empty()
         || !state.contracts.is_empty()
-        || !machine.type_parameters.is_empty()
-        || carrier_name_for_type_reference(context, parameter.type_reference)
-            .ok_or("content projection signature must match its declaring carrier")?
-            != carrier_name_for_type_reference(context, domain.target_type)
-                .ok_or("content projection signature must match its declaring carrier")?
+        || !generic_carrier_base_matches(context, *subject_inner, domain.target_type)
     {
         return Err("content projection signature must match its declaring carrier");
     }
+    let machine_type_params = items.type_parameters(machine.type_parameters);
+    let value_params: Vec<&str> = machine_type_params
+        .iter()
+        .filter(|param| {
+            matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            )
+        })
+        .map(|param| param.name.as_str(syntax))
+        .collect();
     let [clause] = items.satisfies_clauses(machine.satisfies) else {
         return Err("content projection signature must match its declaring carrier");
     };
@@ -213,6 +297,12 @@ fn read_projection(
         && let Some(target_item) = context.item_for_symbol(target_sym.raw())
         && let syntax_trees::item::Item::Data(data_def) = items.item(target_item)
     {
+        if !machine_type_params.is_empty() {
+            let expected_params = items.type_parameters(data_def.type_parameters);
+            if machine_type_params.len() != expected_params.len() {
+                return Err("content projection signature must match its declaring carrier");
+            }
+        }
         let expected_lifetimes = data_def.lifetime_parameters.len();
         let subject_lifetimes = type_reference_lifetimes(syntax, *subject_inner);
         let clause_lifetimes = type_reference_lifetimes(syntax, *carrier);
@@ -256,8 +346,16 @@ fn read_projection(
     let [unit] = syntax.type_references.type_reference_handles(*arguments) else {
         return Err("core Measure requires IntervalSet<Space> or Quantity<Unit>");
     };
-    let algebra_parameter = carrier_name_for_type_reference(context, *unit)
+    let unit_raw_name = carrier_name_for_type_reference(context, *unit)
         .ok_or("core Measure requires IntervalSet<Space> or Quantity<Unit>")?;
+    let algebra_parameter = if let Some(param_pos) = machine_type_params
+        .iter()
+        .position(|param| param.name.as_str(syntax) == unit_raw_name)
+    {
+        concrete_algebra_parameter(context, concrete_carrier, param_pos).unwrap_or(unit_raw_name)
+    } else {
+        unit_raw_name
+    };
     let [statement] = items.statements(state.statements) else {
         return Err("unresolved content projection body");
     };
@@ -280,7 +378,13 @@ fn read_projection(
             .iter()
             .find(|field| field.name.as_str(syntax) == name)
             .ok_or("unresolved content projection body")?;
-        natural(context, parameter.name.as_str(syntax), entry.value, 0)
+        natural(
+            context,
+            parameter.name.as_str(syntax),
+            &value_params,
+            entry.value,
+            0,
+        )
     };
     if context
         .resolved
@@ -355,6 +459,7 @@ pub(crate) fn has_projection(context: &SideTableContext<'_>, domain: &DomainDefi
 pub(crate) fn projection(
     context: &SideTableContext<'_>,
     domain: &DomainDefinition,
+    concrete_carrier: Option<StructuralTypeId>,
     machine_id: MachineId,
 ) -> Checked<Option<Definition>> {
     let mut result = None;
@@ -366,9 +471,11 @@ pub(crate) fn projection(
         if result.is_some() {
             return Err(super::super::access::unsupported(machine_id));
         }
-        result = Some(read_projection(context, machine, domain).map_err(|reason| {
-            refuse(machine_id, Construct::Machine, Unserved::Contract(reason))
-        })?);
+        result = Some(
+            read_projection(context, machine, domain, concrete_carrier).map_err(|reason| {
+                refuse(machine_id, Construct::Machine, Unserved::Contract(reason))
+            })?,
+        );
     }
     Ok(result)
 }
@@ -430,9 +537,6 @@ fn term(
     let Item::Domain(definition) = syntax.items.item(item_handle) else {
         return Ok(None);
     };
-    let Some((algebra, expression)) = projection(context, definition, scope.machine_id)? else {
-        return Ok(None);
-    };
     let [subject] = arguments else {
         return Ok(None);
     };
@@ -448,6 +552,11 @@ fn term(
         _ => (ContentPlaceVersion::Current, *subject),
     };
     let Some((root, path, carrier)) = resolve_structural_place(context, scope, source) else {
+        return Ok(None);
+    };
+    let Some((algebra, expression)) =
+        projection(context, definition, Some(carrier), scope.machine_id)?
+    else {
         return Ok(None);
     };
     if version == ContentPlaceVersion::Entry

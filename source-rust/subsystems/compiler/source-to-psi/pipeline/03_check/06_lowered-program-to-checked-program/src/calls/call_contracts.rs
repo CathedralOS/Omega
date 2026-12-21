@@ -621,16 +621,49 @@ fn provider_forwards_result_memberships(
                 })
             })
     };
-    let is_unconditional = |domain: &terminal_psi::StructuralDomainDeclaration| {
-        domain.carrier == result.structural_type
-            && domain.complete_predicate_theory
-            && domain
-                .predicate
-                .as_ref()
-                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
-            && domain.byte_predicate.is_none()
-    };
-    result.qualifications.iter().all(|id| {
+    let projected_tip_carrier =
+        |path: &[terminal_psi::StructuralPathSegment]| -> Option<semantic_vocabulary::StructuralTypeId> {
+            let mut current = result.structural_type;
+            let mut active_case: Option<semantic_vocabulary::StructuralCaseId> = None;
+            for step in path {
+                let decl = module.structural_type(current)?;
+                match (step, &decl.shape) {
+                    (terminal_psi::StructuralPathSegment::Case(case_id), shape) => {
+                        if !shape.cases().iter().any(|case| case.id == *case_id) {
+                            return None;
+                        }
+                        active_case = Some(*case_id);
+                    }
+                    (terminal_psi::StructuralPathSegment::Field(field_identity), shape) => {
+                        let fields = match active_case {
+                            Some(case_id) => shape
+                                .cases()
+                                .iter()
+                                .find(|case| case.id == case_id)
+                                .map(|case| case.fields.as_slice()),
+                            None => shape.direct_fields(),
+                        }?;
+                        let field = fields.iter().find(|field| field.identity == *field_identity)?;
+                        current = field.field_type.as_structural()?;
+                        active_case = None;
+                    }
+                    _ => return None,
+                }
+            }
+            Some(current)
+        };
+    let is_unconditional =
+        |domain: &terminal_psi::StructuralDomainDeclaration,
+         expected_carrier: semantic_vocabulary::StructuralTypeId| {
+            domain.carrier == expected_carrier
+                && domain.complete_predicate_theory
+                && domain
+                    .predicate
+                    .as_ref()
+                    .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+                && domain.byte_predicate.is_none()
+        };
+    let root_ok = result.qualifications.iter().all(|id| {
         let Some(domain) = module.structural_domain(*id) else {
             return false;
         };
@@ -652,7 +685,7 @@ fn provider_forwards_result_memberships(
             &module.types.structural_domains,
             &result.qualifications,
         );
-        if is_unconditional(domain)
+        if is_unconditional(domain, result.structural_type)
             && authorizes(domain)
             && prerequisites.is_some_and(|missing| missing.is_empty())
         {
@@ -662,9 +695,60 @@ fn provider_forwards_result_memberships(
             && domain
                 .required_domain_closure(&module.types.structural_domains)
                 .is_some_and(|closure| {
-                    closure
-                        .into_iter()
-                        .all(|row| is_unconditional(row) && row.content_projection.is_none())
+                    closure.into_iter().all(|row| {
+                        is_unconditional(row, result.structural_type)
+                            && row.content_projection.is_none()
+                    })
+                })
+    });
+    if !root_ok {
+        return false;
+    }
+    result.projected_qualifications.iter().all(|projected| {
+        let Some(domain) = module.structural_domain(projected.domain) else {
+            return false;
+        };
+        let Some(tip_carrier) = projected_tip_carrier(&projected.path) else {
+            return false;
+        };
+        if domain.carrier != tip_carrier {
+            return false;
+        }
+        let same_path_domains: Vec<semantic_vocabulary::StructuralDomainId> = result
+            .projected_qualifications
+            .iter()
+            .filter(|other| other.path == projected.path)
+            .map(|other| other.domain)
+            .collect();
+        let prerequisites = domain
+            .missing_membership_requirements(&module.types.structural_domains, &same_path_domains);
+        if is_unconditional(domain, tip_carrier)
+            && authorizes(domain)
+            && prerequisites.is_some_and(|missing| missing.is_empty())
+        {
+            return true;
+        }
+        let forwarded = boundary.structural_parameters.iter().any(|formal| {
+            matches!(
+                formal.access,
+                terminal_psi::StructuralAccess::Owned
+                    | terminal_psi::StructuralAccess::SharedBorrow
+            ) && (formal.qualifications.contains(&projected.domain)
+                || formal
+                    .projected_qualifications
+                    .iter()
+                    .any(|p| p.domain == projected.domain))
+        });
+        if forwarded {
+            return true;
+        }
+        checked_result
+            && domain
+                .required_domain_closure(&module.types.structural_domains)
+                .is_some_and(|closure| {
+                    closure.into_iter().all(|row| {
+                        is_unconditional(row, tip_carrier) && row.content_projection.is_none()
+                    })
                 })
     })
 }

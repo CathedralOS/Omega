@@ -206,6 +206,58 @@ pub(crate) fn lower_record_requires_facts(
     Ok(lowered)
 }
 
+fn bind_domain_value_parameters_to_record_fields(
+    context: &SideTableContext<'_>,
+    definition: &DomainDefinition,
+    record: StructuralTypeId,
+    scope: &mut ClauseScope<'_>,
+) {
+    let root_place = PlaceId::new(1).expect("self place id");
+    let Some(record_row) = context.records.get(record) else {
+        return;
+    };
+    let domain_params = context
+        .syntax
+        .items
+        .type_parameters(definition.type_parameters);
+    for (ordinal, param) in domain_params.iter().enumerate() {
+        if !matches!(
+            param.kind,
+            syntax_trees::item::TypeParameterKind::Value { .. }
+        ) {
+            continue;
+        }
+        let Some(erased_field) = record_row
+            .erased
+            .iter()
+            .find(|field| field.value_parameter == Some(ordinal))
+        else {
+            continue;
+        };
+        let ValueType::Scalar(scalar, ..) = erased_field.value_type else {
+            continue;
+        };
+        let path = vec![CanonicalStructuralPathSegment::Field(erased_field.id)];
+        let term = match scalar {
+            ScalarType::Integer(integer_type) => ScalarTerm::IntegerField {
+                version: ContentPlaceVersion::Current,
+                root: root_place,
+                path,
+                scalar_type: integer_type,
+            },
+            ScalarType::Boolean => ScalarTerm::BooleanField {
+                version: ContentPlaceVersion::Current,
+                root: root_place,
+                path,
+            },
+            _ => continue,
+        };
+        scope
+            .const_bindings
+            .push((param.name.as_str(context.syntax).to_owned(), term, scalar));
+    }
+}
+
 /// Publication has the closed type arguments of the domain instance, not
 /// the syntax or specialization scope of any one use of that instance.
 pub(in super::super) fn applied_record_predicate(
@@ -217,9 +269,22 @@ pub(in super::super) fn applied_record_predicate(
     arguments: &[u32],
 ) -> Checked<Proposition> {
     let mut scope = ClauseScope::for_data_record(machine, arguments, record);
+    bind_domain_value_parameters_to_record_fields(context, definition, record, &mut scope);
     scope.type_param_bindings =
         type_param_bindings_from_type_params(context, definition.type_parameters, arguments);
-    if scope.type_param_bindings.len() != arguments.len() {
+    let expected_type_params = context
+        .syntax
+        .items
+        .type_parameters(definition.type_parameters)
+        .iter()
+        .filter(|param| {
+            !matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            )
+        })
+        .count();
+    if scope.type_param_bindings.len() != expected_type_params {
         return Err(super::super::access::unsupported(machine));
     }
     let mut clauses = Vec::new();
@@ -262,7 +327,9 @@ pub(in super::super) fn domain_predicate_with_arguments(
             ClauseScope::for_domain_entry(machine, spec_type_args, scalar, bindings)
         }
         ValueType::Record(record, ..) => {
-            ClauseScope::for_data_record(machine, spec_type_args, record)
+            let mut scope = ClauseScope::for_data_record(machine, spec_type_args, record);
+            bind_domain_value_parameters_to_record_fields(context, definition, record, &mut scope);
+            scope
         }
         _ => return Err(super::super::access::unsupported(machine)),
     };
@@ -801,24 +868,34 @@ pub(super) fn lower_data_field_domain_constraints(
     let members = context.syntax.items.data_members(definition.members);
     match &record.shape {
         StorageShape::Record(record_fields) => {
-            let mut field_ordinal = 0usize;
             for member in members {
                 let syntax_trees::item::DataMember::Field(field) = member else {
                     continue;
                 };
-                if field.relevance == language_core::BindingRelevance::Erased {
+                let field_name = field.name.as_str(context.syntax);
+                let Some(record_field) = record_fields
+                    .iter()
+                    .find(|candidate| candidate.identity == field_name)
+                else {
                     continue;
-                }
-                let Some(record_field) = record_fields.get(field_ordinal) else {
-                    break;
                 };
-                field_ordinal += 1;
                 let path = vec![CanonicalStructuralPathSegment::Field(record_field.id)];
                 expand_type_ref_domain_constraints(
                     context,
                     scope,
                     root_place,
                     &path,
+                    record_field.value_type,
+                    field.type_reference,
+                    out,
+                )?;
+                lower_nested_field_value_indices(
+                    context,
+                    scope,
+                    root_place,
+                    &path,
+                    record_fields,
+                    None,
                     record_field.value_type,
                     field.type_reference,
                     out,
@@ -837,15 +914,15 @@ pub(super) fn lower_data_field_domain_constraints(
                 let current_case_ordinal = case_ordinal;
                 case_ordinal += 1;
                 let mut owed = Vec::new();
-                let mut payload_ordinal = 0usize;
                 for payload_field in context.syntax.items.data_payload_fields(variant.payload) {
-                    if payload_field.relevance == language_core::BindingRelevance::Erased {
+                    let payload_name = payload_field.name.as_str(context.syntax);
+                    let Some(record_field) = case_type
+                        .fields
+                        .iter()
+                        .find(|candidate| candidate.identity == payload_name)
+                    else {
                         continue;
-                    }
-                    let Some(record_field) = case_type.fields.get(payload_ordinal) else {
-                        break;
                     };
-                    payload_ordinal += 1;
                     let path = vec![
                         CanonicalStructuralPathSegment::Case(case_type.id),
                         CanonicalStructuralPathSegment::Field(record_field.id),
@@ -855,6 +932,17 @@ pub(super) fn lower_data_field_domain_constraints(
                         scope,
                         root_place,
                         &path,
+                        record_field.value_type,
+                        payload_field.type_reference,
+                        &mut owed,
+                    )?;
+                    lower_nested_field_value_indices(
+                        context,
+                        scope,
+                        root_place,
+                        &path,
+                        &case_type.fields,
+                        Some(case_type.id),
                         record_field.value_type,
                         payload_field.type_reference,
                         &mut owed,
@@ -893,6 +981,183 @@ pub(super) fn lower_data_field_domain_constraints(
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_nested_field_value_indices(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    root_place: PlaceId,
+    field_path: &[CanonicalStructuralPathSegment],
+    sibling_fields: &[crate::body::RecordField],
+    sibling_case: Option<semantic_vocabulary::StructuralCaseId>,
+    field_value_type: ValueType,
+    field_type_ref: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    use syntax_trees::types::TypeReferenceNode;
+    let ValueType::Record(inner_record_id, ..) = field_value_type else {
+        return Ok(());
+    };
+    let Some(inner_record) = context.records.get(inner_record_id) else {
+        return Ok(());
+    };
+    if !inner_record
+        .erased
+        .iter()
+        .any(|erased_field| erased_field.value_parameter.is_some())
+    {
+        return Ok(());
+    }
+    let syntax = context.syntax;
+    let mut unwrapped_ref = field_type_ref;
+    while unwrapped_ref.is_valid() {
+        let TypeReferenceNode::Constrained { base_type, .. } =
+            syntax.type_references.type_reference(unwrapped_ref)
+        else {
+            break;
+        };
+        unwrapped_ref = *base_type;
+    }
+    if !unwrapped_ref.is_valid() {
+        return Ok(());
+    }
+    let invalid = || {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Contract("unresolved value index on record field"),
+        )
+    };
+    let sibling_term = |sibling_name: &str, expected_scalar: ScalarType| -> Option<ScalarTerm> {
+        let sibling = sibling_fields
+            .iter()
+            .find(|candidate| candidate.identity == sibling_name)?;
+        let ValueType::Scalar(sibling_scalar, ..) = sibling.value_type else {
+            return None;
+        };
+        if sibling_scalar != expected_scalar {
+            return None;
+        }
+        let mut sibling_path = Vec::with_capacity(2);
+        if let Some(case_id) = sibling_case {
+            sibling_path.push(CanonicalStructuralPathSegment::Case(case_id));
+        }
+        sibling_path.push(CanonicalStructuralPathSegment::Field(sibling.id));
+        match sibling_scalar {
+            ScalarType::Integer(integer_type) => Some(ScalarTerm::IntegerField {
+                version: ContentPlaceVersion::Current,
+                root: root_place,
+                path: sibling_path,
+                scalar_type: integer_type,
+            }),
+            ScalarType::Boolean => Some(ScalarTerm::BooleanField {
+                version: ContentPlaceVersion::Current,
+                root: root_place,
+                path: sibling_path,
+            }),
+            _ => None,
+        }
+    };
+    for erased_field in inner_record
+        .erased
+        .iter()
+        .filter(|candidate| candidate.value_parameter.is_some())
+    {
+        let position = erased_field.value_parameter.ok_or_else(invalid)?;
+        let ValueType::Scalar(scalar, ..) = erased_field.value_type else {
+            return Err(invalid());
+        };
+        let expected = match syntax.type_references.type_reference(unwrapped_ref) {
+            TypeReferenceNode::Generic { arguments, .. } => {
+                let argument = *syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .get(position)
+                    .ok_or_else(invalid)?;
+                match syntax.type_references.type_reference(argument) {
+                    TypeReferenceNode::Named(name) => {
+                        let spelling = name.as_str(syntax);
+                        if let Some(term) = sibling_term(spelling, scalar) {
+                            term
+                        } else if let Some((_, bound_term, bound_scalar)) = scope
+                            .const_bindings
+                            .iter()
+                            .find(|(bound, _, _)| bound == spelling)
+                            && *bound_scalar == scalar
+                        {
+                            bound_term.clone()
+                        } else {
+                            return Err(invalid());
+                        }
+                    }
+                    TypeReferenceNode::ConstExpression(handle) => {
+                        lower_scalar_term(context, scope, *handle, Some(scalar))?.0
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            TypeReferenceNode::StaticSelection(selection)
+            | TypeReferenceNode::ConstructorCarrier(selection) => {
+                let mut static_args = Vec::new();
+                if let Some(app) = &selection.application {
+                    static_args.extend(app.arguments.iter());
+                    if app.member.is_valid()
+                        && let Some(member) = syntax.expressions.static_member(app.member)
+                        && let Some(member_app) = &member.application
+                    {
+                        static_args.extend(member_app.arguments.iter());
+                    }
+                }
+                let static_arg = *static_args.get(position).ok_or_else(invalid)?;
+                if let Some(const_lit) = &static_arg.const_literal
+                    && let Some(val) = const_lit.value_u64()
+                {
+                    let ScalarType::Integer(integer_type) = scalar else {
+                        return Err(invalid());
+                    };
+                    ScalarTerm::integer_literal(integer_type, bignum::BigInt::from(val))
+                        .map_err(|_| invalid())?
+                } else if static_arg.type_reference.is_valid() {
+                    match syntax
+                        .type_references
+                        .type_reference(static_arg.type_reference)
+                    {
+                        TypeReferenceNode::ConstExpression(handle) => {
+                            lower_scalar_term(context, scope, *handle, Some(scalar))?.0
+                        }
+                        TypeReferenceNode::Named(name) => {
+                            sibling_term(name.as_str(syntax), scalar).ok_or_else(invalid)?
+                        }
+                        _ => return Err(invalid()),
+                    }
+                } else if let Some(name) = static_arg.path.last() {
+                    sibling_term(name.as_str(syntax), scalar).ok_or_else(invalid)?
+                } else {
+                    return Err(invalid());
+                }
+            }
+            _ => return Err(invalid()),
+        };
+        let mut actual_path = field_path.to_vec();
+        actual_path.push(CanonicalStructuralPathSegment::Field(erased_field.id));
+        let actual = match scalar {
+            ScalarType::Integer(integer_type) => ScalarTerm::IntegerField {
+                version: ContentPlaceVersion::Current,
+                root: root_place,
+                path: actual_path,
+                scalar_type: integer_type,
+            },
+            ScalarType::Boolean => ScalarTerm::BooleanField {
+                version: ContentPlaceVersion::Current,
+                root: root_place,
+                path: actual_path,
+            },
+            _ => return Err(invalid()),
+        };
+        out.push(crate::canonical::equal(actual, expected, scope.machine_id)?);
     }
     Ok(())
 }

@@ -892,6 +892,12 @@ impl<'a> Analysis<'a> {
         // as the ordinary residual family. The event never invents a new home.
         for (case, field) in components.fields().rev() {
             if field.relevance.is_erased() {
+                if matches!(
+                    field.field_type,
+                    terminal_psi::StructuralFieldType::Erased { .. }
+                ) {
+                    continue;
+                }
                 return Err(Error::unsupported(
                     "erased component disposition is not served",
                 ));
@@ -1126,6 +1132,12 @@ impl<'a> Analysis<'a> {
         let mut resolved_field = false;
         for (case, field) in components.fields() {
             if field.relevance.is_erased() {
+                if matches!(
+                    field.field_type,
+                    terminal_psi::StructuralFieldType::Erased { .. }
+                ) {
+                    continue;
+                }
                 return Err(Error::unsupported(
                     "erased component disposition is not served",
                 ));

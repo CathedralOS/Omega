@@ -15,6 +15,33 @@ pub(super) fn checking_header<'a>(
     question: &'a StaticConformanceQuestion,
     selected: CallableContractView<'_>,
 ) -> Checked<Cow<'a, CallableHeader>> {
+    let boundary_authorizes =
+        |boundary: &terminal_psi::BoundaryMachineDeclaration,
+         decl: &terminal_psi::StructuralDomainDeclaration| {
+            decl.authorizes_boundary_requirement(
+                boundary.identity,
+                boundary
+                    .declaration
+                    .as_ref()
+                    .map(|callable| &callable.source.state),
+            ) || boundary
+                .declaration
+                .as_ref()
+                .and_then(|callable| callable.source.specialization.as_ref())
+                .is_some_and(|spec| {
+                    decl.establishment_routes.as_ref().is_some_and(|routes| {
+                        routes.iter().any(|route| {
+                            matches!(
+                                route,
+                                terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                                    requirement_identity,
+                                    ..
+                                } if *requirement_identity == spec.template_callable
+                            )
+                        })
+                    })
+                })
+        };
     let boundary_established_result_domain = |header: &CallableHeader| -> Option<(
         semantic_vocabulary::PlaceId,
         &terminal_psi::BoundaryMachineDeclaration,
@@ -36,16 +63,7 @@ pub(super) fn checking_header<'a>(
                         .types
                         .structural_domains
                         .iter()
-                        .any(|decl| {
-                            decl.id == *domain
-                                && decl.authorizes_boundary_requirement(
-                                    boundary.identity,
-                                    boundary
-                                        .declaration
-                                        .as_ref()
-                                        .map(|callable| &callable.source.state),
-                                )
-                        })
+                        .any(|decl| decl.id == *domain && boundary_authorizes(boundary, decl))
             )
         });
         has_established.then_some((result_place, boundary))
@@ -72,16 +90,7 @@ pub(super) fn checking_header<'a>(
                         .types
                         .structural_domains
                         .iter()
-                        .any(|decl| {
-                            decl.id == *domain
-                                && decl.authorizes_boundary_requirement(
-                                    boundary.identity,
-                                    boundary
-                                        .declaration
-                                        .as_ref()
-                                        .map(|callable| &callable.source.state),
-                                )
-                        })
+                        .any(|decl| decl.id == *domain && boundary_authorizes(boundary, decl))
             )
         });
     }

@@ -386,13 +386,29 @@ pub fn content_scalar_path<'a>(
     let mut canonical = Vec::with_capacity(path.len());
     for (index, identity) in path.iter().enumerate() {
         let declaration = types.unique(current)?;
+        let is_leaf = index + 1 == path.len();
         let field = exactly_one(declaration.shape.direct_fields()?.iter(), |field| {
             identities.text(field.identity) == Some(identity.as_str())
-                && !field.relevance.is_erased()
+                && (!field.relevance.is_erased()
+                    || (is_leaf
+                        && matches!(
+                            field.field_type,
+                            terminal_psi::StructuralFieldType::Erased {
+                                scalar: Some(_),
+                                ..
+                            }
+                        )))
         })?;
         canonical.push(Segment::Field(field.id));
-        if index + 1 == path.len() {
-            return Some((canonical, field.field_type.scalar_type()?));
+        if is_leaf {
+            let scalar = match field.field_type {
+                terminal_psi::StructuralFieldType::Erased {
+                    scalar: Some(scalar_type),
+                    ..
+                } => scalar_type,
+                _ => field.field_type.scalar_type()?,
+            };
+            return Some((canonical, scalar));
         }
         let terminal_psi::StructuralFieldType::Structural(child) = field.field_type else {
             return None;

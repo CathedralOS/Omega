@@ -24,8 +24,11 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, DomainDefinition> {
-    let (generic_parameters, input) =
-        parse_generic_parameters(syntax_trees, input, GenericParameterSyntax::TypeAndConst)?;
+    let (generic_parameters, input) = parse_generic_parameters(
+        syntax_trees,
+        input,
+        GenericParameterSyntax::DomainDeclaration,
+    )?;
     if !generic_parameters.lifetime_parameters.is_empty() {
         return Err(input.error_here(
             "domain families take a base type and const parameters, not lifetime parameters",

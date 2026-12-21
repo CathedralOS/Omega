@@ -219,13 +219,24 @@ pub fn canonical_primitive_read_type<'a>(
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<ScalarType> {
     if let Some((CanonicalStructuralPathSegment::Field(field), prefix)) = path.split_last() {
-        let field = crate::observed_field_declaration(declarations.clone(), root, prefix, *field)?;
+        let field = super::record_field::observed_contract_field_declaration(
+            declarations.clone(),
+            root,
+            prefix,
+            *field,
+        )?;
         if let StructuralFieldType::Structural(child) = field.field_type {
             let declaration = canonical_structural_path_tip(declarations, child, &[])?;
             match declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
                 _ => None,
             }
+        } else if let StructuralFieldType::Erased {
+            scalar: Some(scalar),
+            ..
+        } = field.field_type
+        {
+            Some(scalar)
         } else {
             primitive_read_scalar_field(&field.field_type)
         }

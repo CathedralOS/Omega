@@ -38,6 +38,8 @@ mod constant_domain_qualifications;
 mod content_projection_domains;
 #[path = "domains/domain_access_field_observations.rs"]
 mod domain_access_field_observations;
+#[path = "domains/erased_custody_and_issuance.rs"]
+mod erased_custody_and_issuance;
 #[path = "domains/retained_borrow_custody.rs"]
 mod retained_borrow_custody;
 #[path = "domains/retained_cast_membership.rs"]

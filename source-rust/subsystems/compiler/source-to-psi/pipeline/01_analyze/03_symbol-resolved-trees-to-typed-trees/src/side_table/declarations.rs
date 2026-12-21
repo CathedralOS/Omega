@@ -724,6 +724,35 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    pub(super) fn is_erased_data_type(&self, ty: TypeId) -> bool {
+        let Some(row) = self.typed.type_pool.row(ty) else {
+            return false;
+        };
+        match row.kind {
+            TypeKind::Data | TypeKind::GenericInstance => SymbolId::new(row.data_first)
+                .and_then(|symbol| self.data_definition_by_symbol(symbol))
+                .is_some_and(|data_def| data_def.properties.erased),
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => false,
+        }
+    }
+
     pub(super) fn resolve_alias_type(
         &mut self,
         symbol_id: u32,
@@ -1232,6 +1261,20 @@ impl<'input> SideTableTyper<'input> {
                         self.lower_type_reference(field.type_reference, field.name.source_span())
                     };
                     if let Some(field_type) = lowered_field {
+                        if data.properties.erased
+                            && field.relevance != language_core::BindingRelevance::Erased
+                            && field.mathematical_type.is_none()
+                            && !self.is_erased_data_type(field_type)
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                field.name.source_span(),
+                                None,
+                                Some(field_type),
+                                "an `[erased]` data declaration cannot contain runtime fields"
+                                    .to_owned(),
+                            );
+                        }
                         let field_name = field.name.as_str(self.ast);
                         // Witness fields (`State: |proof|::Type<0>`) need a parameter slot that never collides
                         // with declared type parameters, so we offset them by 1000 and expose `State` to sibling fields.
@@ -1258,6 +1301,23 @@ impl<'input> SideTableTyper<'input> {
                                 param_name: field_name.to_owned(),
                                 is_const: false,
                                 const_type: None,
+                            });
+                        } else if self
+                            .typed
+                            .type_pool
+                            .row(field_type)
+                            .is_some_and(|row| matches!(row.kind, TypeKind::Int | TypeKind::Bool))
+                        {
+                            // Expose earlier sibling scalar/address fields in scope so later
+                            // value-indexed fields (e.g. `region [erased]: Region<..., base, length>`)
+                            // can validate sibling value arguments against their declared types.
+                            self.active_generic_params.push(ActiveGenericParam {
+                                param_symbol: None,
+                                owner_symbol: owner_symbol.raw(),
+                                param_index: 2000 + field_index,
+                                param_name: field_name.to_owned(),
+                                is_const: true,
+                                const_type: Some(field_type),
                             });
                         }
                         self.record_data_field(DataFieldEntry {
@@ -1287,6 +1347,19 @@ impl<'input> SideTableTyper<'input> {
                                 payload_field.name.source_span(),
                             )
                             .unwrap_or(TypeId::UNIT);
+                        if data.properties.erased
+                            && payload_field.relevance != language_core::BindingRelevance::Erased
+                            && !self.is_erased_data_type(field_type)
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                payload_field.name.source_span(),
+                                None,
+                                Some(field_type),
+                                "an `[erased]` data declaration cannot contain runtime variant fields"
+                                    .to_owned(),
+                            );
+                        }
                         payload_fields.push(VariantPayloadField {
                             field_type_ref: payload_field.type_reference,
                             field_index: payload_index as u32,

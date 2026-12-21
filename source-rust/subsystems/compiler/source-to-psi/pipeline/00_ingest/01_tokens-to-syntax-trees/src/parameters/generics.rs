@@ -22,7 +22,7 @@ pub(crate) struct ParsedGenericParameters {
 
 #[derive(Clone, Copy)]
 pub(crate) enum GenericParameterSyntax {
-    TypeAndConst,
+    DomainDeclaration,
     StaticBinders,
     /// A structural callable signature's own binders. A proof binder such as
     /// `Inner: NonzeroIsPositive` belongs to that signature's header.
@@ -61,12 +61,13 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
     }
     let allow_inferred_machine_parameters = !matches!(
         syntax,
-        GenericParameterSyntax::TypeAndConst | GenericParameterSyntax::MathematicalDefinition
+        GenericParameterSyntax::DomainDeclaration | GenericParameterSyntax::MathematicalDefinition
     );
     let allow_proposition_parameters = matches!(syntax, GenericParameterSyntax::TraitRequirements);
     let allow_value_parameters = matches!(
         syntax,
-        GenericParameterSyntax::RequirementSignature
+        GenericParameterSyntax::DomainDeclaration
+            | GenericParameterSyntax::RequirementSignature
             | GenericParameterSyntax::CallableSignature
             | GenericParameterSyntax::MachineDeclaration
             | GenericParameterSyntax::MathematicalDefinition

@@ -224,7 +224,17 @@ impl<'a> Lowering<'a> {
                 fields: initializers,
             },
         )?;
+        let mut value_index_terms = Vec::new();
+        let record_erased = &self.record_type(record)?.erased;
         for (field, term) in captured_erased {
+            if record_erased.iter().any(|declared_erased| {
+                declared_erased.id == field && declared_erased.value_parameter.is_some()
+            }) && matches!(
+                term.scalar_type(),
+                ScalarType::Integer(_) | ScalarType::Boolean
+            ) {
+                value_index_terms.push((field, term.clone()));
+            }
             self.place_value_indices.insert((root, field), term);
         }
         let at = ProgramPoint::AfterOperation(operation);
@@ -232,6 +242,17 @@ impl<'a> Lowering<'a> {
             self.record_omitted_fields(operation, &fields[authored..], declared, &operands)?;
         }
         self.write_literal_fields(exact, at, declared, operands)?;
+        if !value_index_terms.is_empty() {
+            let (checked_root, checked_exact) = self.establish_value_index_invariant(
+                root,
+                record,
+                Vec::new(),
+                Vec::new(),
+                value_index_terms,
+                source,
+            )?;
+            return Ok(Reached::Value((checked_root, checked_exact)));
+        }
         Ok(Reached::Value((root, exact)))
     }
 

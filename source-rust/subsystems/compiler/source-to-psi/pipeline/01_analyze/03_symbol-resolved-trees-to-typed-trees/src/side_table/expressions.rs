@@ -171,13 +171,13 @@ impl<'input> SideTableTyper<'input> {
             let bindings = generic_bindings_for_owner(&self.generic_params, domain.raw(), &types);
             substitute_type(&mut self.typed.type_pool, required, &bindings)
         };
-        if !self.is_generic_parameter_type(carrier)
-            && self
-                .typed
-                .type_pool
-                .unify_types(required, carrier)
-                .is_none()
-        {
+        let carrier_matches = self
+            .typed
+            .type_pool
+            .unify_types(required, carrier)
+            .is_some()
+            || (arguments.is_empty() && self.generic_carrier_matches(required, carrier, 0));
+        if !self.is_generic_parameter_type(carrier) && !carrier_matches {
             let mut message = self.refusal_message(
                 TypeRefusalKind::TypeMismatch,
                 Some(required),
@@ -202,6 +202,53 @@ impl<'input> SideTableTyper<'input> {
                 message,
             );
         }
+    }
+
+    /// Matches a generic domain's declared carrier (e.g. `Region<AddressSpace, Access, Fill, base, length>`)
+    /// against an applied carrier (e.g. `Region<Virtual, ReadWrite, ZeroFilled, base, length>`),
+    /// accepting only `GenericParam` slots in `required` as wildcards while requiring all concrete
+    /// arguments and the nominal owner to match exactly.
+    fn generic_carrier_matches(&self, required: TypeId, actual: TypeId, depth: u8) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        if self.is_generic_parameter_type(required)
+            || self.typed.type_pool.unify_types(required, actual).is_some()
+        {
+            return true;
+        }
+        let (Some(req_row), Some(act_row)) = (
+            self.typed.type_pool.row(required),
+            self.typed.type_pool.row(actual),
+        ) else {
+            return false;
+        };
+        if req_row.kind != TypeKind::GenericInstance
+            || act_row.kind != TypeKind::GenericInstance
+            || req_row.data_first != act_row.data_first
+            || req_row.data_third != act_row.data_third
+        {
+            return false;
+        }
+        let req_args = self
+            .typed
+            .type_pool
+            .arguments_slice(req_row.data_second, req_row.data_third);
+        let act_args = self
+            .typed
+            .type_pool
+            .arguments_slice(act_row.data_second, act_row.data_third);
+        req_args
+            .iter()
+            .zip(act_args.iter())
+            .all(
+                |(&req_raw, &act_raw)| match (TypeId::new(req_raw), TypeId::new(act_raw)) {
+                    (Some(req_arg), Some(act_arg)) => {
+                        self.generic_carrier_matches(req_arg, act_arg, depth + 1)
+                    }
+                    _ => false,
+                },
+            )
     }
 
     fn byte_literal_destination(&self, ty: TypeId) -> bool {

@@ -652,6 +652,15 @@ fn bind_value_indices(
         )
     };
     let syntax = context.syntax;
+    let mut reference = reference;
+    while reference.is_valid() {
+        let TypeReferenceNode::Constrained { base_type, .. } =
+            syntax.type_references.type_reference(reference)
+        else {
+            break;
+        };
+        reference = *base_type;
+    }
     let definition = context.records.get(record).ok_or_else(invalid)?;
     for field in definition
         .erased

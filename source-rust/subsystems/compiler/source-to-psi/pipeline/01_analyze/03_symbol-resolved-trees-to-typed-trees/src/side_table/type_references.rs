@@ -711,7 +711,16 @@ impl<'input> SideTableTyper<'input> {
             }
             TypeReferenceNode::Named(identifier) => {
                 let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
-                if let Some(active) = resolved_sym.and_then(|symbol| self.const_parameter(symbol)) {
+                let active_match = resolved_sym
+                    .and_then(|symbol| self.const_parameter(symbol))
+                    .or_else(|| {
+                        let spelling = identifier.as_str(self.ast);
+                        self.active_generic_params
+                            .iter()
+                            .rev()
+                            .find(|param| param.is_const && param.param_name == spelling)
+                    });
+                if let Some(active) = active_match {
                     if let (Some(expected), Some(actual)) = (expected_type, active.const_type)
                         && !self.types_compatible_with_generic_expected(expected, actual, 0)
                     {
@@ -752,6 +761,19 @@ impl<'input> SideTableTyper<'input> {
                         return false;
                     }
                     return true;
+                }
+                if is_value_param
+                    && let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
+                    && let Some(actual) = self.symbol_type(sym)
+                    && !self.types_compatible_with_generic_expected(expected, actual, 0)
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::TypeMismatch,
+                        identifier.source_span(),
+                        Some(expected),
+                        Some(actual),
+                    );
+                    return false;
                 }
                 if !is_value_param
                     && let Some(expected) = expected_type

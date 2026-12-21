@@ -1214,6 +1214,7 @@ fn lowers_inline_call_struct_member_projection_soundly() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -2840,6 +2841,7 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,
@@ -2864,6 +2866,7 @@ fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
         conformance_bounds: Vec::new(),
         properties: DataProperties {
             multiplicity: language_core::Multiplicity::Unrestricted,
+            erased: false,
         },
         quotient: None,
         cleanup_selection: None,

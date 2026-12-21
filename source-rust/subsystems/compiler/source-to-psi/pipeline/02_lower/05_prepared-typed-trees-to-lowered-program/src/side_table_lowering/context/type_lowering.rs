@@ -604,20 +604,22 @@ impl<'a> SideTableContext<'a> {
                     .collect();
                 let mut new_cases = Vec::with_capacity(cases.len());
                 for (case_idx, mut case) in cases.into_iter().enumerate() {
-                    let payload_refs: Vec<TypeReferenceHandle> = variant_members
+                    let payload_refs: Vec<(&str, TypeReferenceHandle)> = variant_members
                         .get(case_idx)
                         .map(|variant| {
                             self.syntax
                                 .items
                                 .data_payload_fields(variant.payload)
                                 .iter()
-                                .filter(|f| f.relevance != language_core::BindingRelevance::Erased)
-                                .map(|f| f.type_reference)
+                                .map(|f| (f.name.as_str(self.syntax), f.type_reference))
                                 .collect()
                         })
                         .unwrap_or_default();
                     for (field_idx, field) in case.fields.iter_mut().enumerate() {
-                        if let Some(&type_ref) = payload_refs.get(field_idx) {
+                        if let Some(&(_, type_ref)) = payload_refs
+                            .iter()
+                            .find(|&&(name, _)| name == field.identity.as_str())
+                        {
                             if let Some(tp_idx) = param_index_for_type_ref(type_ref)
                                 && let Some(Some(qual_ty)) = lowered_args.get(tp_idx)
                                 && *qual_ty != field.value_type
@@ -665,20 +667,21 @@ impl<'a> SideTableContext<'a> {
                 StorageShape::Sum(new_cases)
             }
             StorageShape::Record(fields) => {
-                let field_refs: Vec<TypeReferenceHandle> = members
+                let field_refs: Vec<(&str, TypeReferenceHandle)> = members
                     .iter()
                     .filter_map(|member| match member {
-                        DataMember::Field(field)
-                            if field.relevance != language_core::BindingRelevance::Erased =>
-                        {
-                            Some(field.type_reference)
+                        DataMember::Field(field) => {
+                            Some((field.name.as_str(self.syntax), field.type_reference))
                         }
                         _ => None,
                     })
                     .collect();
                 let mut new_fields = Vec::with_capacity(fields.len());
                 for (field_idx, mut field) in fields.into_iter().enumerate() {
-                    if let Some(&type_ref) = field_refs.get(field_idx) {
+                    if let Some(&(_, type_ref)) = field_refs
+                        .iter()
+                        .find(|&&(name, _)| name == field.identity.as_str())
+                    {
                         if let Some(tp_idx) = param_index_for_type_ref(type_ref)
                             && let Some(Some(qual_ty)) = lowered_args.get(tp_idx)
                             && *qual_ty != field.value_type

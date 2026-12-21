@@ -599,7 +599,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             let (id, expected) = (field.id, field.value_type);
             let handle = if let Some(index) = field.value_parameter {
-                if !destination.is_valid() {
+                let mut unwrapped_destination = destination;
+                while unwrapped_destination.is_valid() {
+                    let TypeReferenceNode::Constrained { base_type, .. } =
+                        syntax.type_references.type_reference(unwrapped_destination)
+                    else {
+                        break;
+                    };
+                    unwrapped_destination = *base_type;
+                }
+                if !unwrapped_destination.is_valid() {
                     return Err(refuse(
                         machine_id,
                         Construct::Machine,
@@ -608,7 +617,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 let owner = self
                     .context
-                    .type_reference_type(destination)
+                    .type_reference_type(unwrapped_destination)
                     .and_then(|ty| self.context.typed.type_pool.row(ty))
                     .and_then(|row| self.context.item_for_symbol(row.data_first))
                     .ok_or_else(invalid)?;
@@ -626,7 +635,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Err(invalid());
                 }
-                match syntax.type_references.type_reference(destination) {
+                match syntax.type_references.type_reference(unwrapped_destination) {
                     TypeReferenceNode::Generic { arguments, .. } => {
                         let arguments = syntax.type_references.type_reference_handles(*arguments);
                         if arguments.len() != parameters.len() {

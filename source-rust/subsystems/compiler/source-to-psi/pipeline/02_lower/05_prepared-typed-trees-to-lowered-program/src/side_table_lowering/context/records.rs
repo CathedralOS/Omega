@@ -432,6 +432,7 @@ impl<'a> SideTableContext<'a> {
             && owner_intrinsic
                 == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::ActivationClaim);
         let mut packed_bits = Vec::new();
+        let mut erased_structural = Vec::new();
         let shape_result = if definition.supply_mode
             == language_core::DataSupplyMode::BoundaryOpaque
             && owner_intrinsic
@@ -471,6 +472,7 @@ impl<'a> SideTableContext<'a> {
                 type_args,
                 &mut erased,
                 &mut packed_bits,
+                &mut erased_structural,
             )
         };
         self.active_type_parameters = prev_active_tparams;
@@ -555,6 +557,10 @@ impl<'a> SideTableContext<'a> {
         if !packed_bits.is_empty() {
             self.packed_boolean_fields
                 .insert(record_id.get(), packed_bits);
+        }
+        if !erased_structural.is_empty() {
+            self.erased_structural_fields
+                .insert(record_id.get(), erased_structural);
         }
         if let Some((carrier_id, application)) = selected_opaque_carrier {
             self.opaque_representations
@@ -1610,6 +1616,21 @@ impl<'a> SideTableContext<'a> {
         ))
     }
 
+    pub(super) fn is_erased_structural_record(&self, record_id: StructuralTypeId) -> bool {
+        if let Some(owner) = self
+            .record_metadata_for(record_id)
+            .and_then(|metadata| metadata.owner)
+            .and_then(|symbol| self.item_for_symbol(symbol.raw()))
+            && let syntax_trees::item::Item::Data(definition) = self.syntax.items.item(owner)
+            && definition.properties.erased
+        {
+            return true;
+        }
+        self.records.get(record_id).is_some_and(
+            |record| matches!(&record.shape, StorageShape::Record(fields) if fields.is_empty()),
+        )
+    }
+
     pub(super) fn lower_data_shape(
         &mut self,
         machine_id: MachineId,
@@ -1617,6 +1638,7 @@ impl<'a> SideTableContext<'a> {
         type_args: &[u32],
         erased: &mut Vec<crate::body::ErasedField>,
         packed_bits: &mut Vec<u32>,
+        erased_structural: &mut Vec<semantic_vocabulary::StructuralFieldId>,
     ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
         let members = self.syntax.items.data_members(definition.members);
         let has_variants = members
@@ -1644,6 +1666,36 @@ impl<'a> SideTableContext<'a> {
                     .enumerate()
                 {
                     if field.relevance == language_core::BindingRelevance::Erased {
+                        if let Some(field_type_id) = self.type_reference_type(field.type_reference)
+                            && let Some(lowered_value) = self.lower_type_for_reference(
+                                machine_id,
+                                field.type_reference,
+                                field_type_id,
+                                type_args,
+                            )?
+                            && let ValueType::Record(inner_record, ..) = lowered_value
+                            && self.is_erased_structural_record(inner_record)
+                        {
+                            let effective_field_type =
+                                self.substitute_generic_field_type(field_type_id, type_args);
+                            let value_type = self.stored_field_type(
+                                machine_id,
+                                field.type_reference,
+                                effective_field_type,
+                                lowered_value,
+                            )?;
+                            let field_id = self.allocate_field_id();
+                            let field_name = field.name.as_str(self.syntax).to_owned();
+                            erased_structural.push(field_id);
+                            case_field_names.push_field(field_name.clone());
+                            payload_fields.push(RecordField {
+                                id: field_id,
+                                identity: field_name,
+                                value_type,
+                                byte_predicates: ByteSequencePredicateSet::EMPTY,
+                            });
+                            continue;
+                        }
                         erased.push(self.erased_scalar_field(
                             machine_id,
                             field.name.as_str(self.syntax).to_owned(),
@@ -1726,16 +1778,45 @@ impl<'a> SideTableContext<'a> {
                     let pos = fields.len() + erased.len();
                     if field.mathematical_type.is_some() {
                         erased.push(self.erased_evidence_field(field_name, None, pos));
-                    } else {
-                        erased.push(self.erased_scalar_field(
-                            machine_id,
-                            field_name,
-                            field.type_reference,
-                            type_args,
-                            None,
-                            pos,
-                        )?);
+                        continue;
                     }
+                    if let Some(field_type_id) = self.type_reference_type(field.type_reference)
+                        && let Some(lowered_value) = self.lower_type_for_reference(
+                            machine_id,
+                            field.type_reference,
+                            field_type_id,
+                            type_args,
+                        )?
+                        && let ValueType::Record(inner_record, ..) = lowered_value
+                        && self.is_erased_structural_record(inner_record)
+                    {
+                        let effective_field_type =
+                            self.substitute_generic_field_type(field_type_id, type_args);
+                        let value_type = self.stored_field_type(
+                            machine_id,
+                            field.type_reference,
+                            effective_field_type,
+                            lowered_value,
+                        )?;
+                        let field_id = self.allocate_field_id();
+                        erased_structural.push(field_id);
+                        field_names.push(field_name.clone());
+                        fields.push(RecordField {
+                            id: field_id,
+                            identity: field_name,
+                            value_type,
+                            byte_predicates: ByteSequencePredicateSet::EMPTY,
+                        });
+                        continue;
+                    }
+                    erased.push(self.erased_scalar_field(
+                        machine_id,
+                        field_name,
+                        field.type_reference,
+                        type_args,
+                        None,
+                        pos,
+                    )?);
                     continue;
                 }
                 let field_type_id =

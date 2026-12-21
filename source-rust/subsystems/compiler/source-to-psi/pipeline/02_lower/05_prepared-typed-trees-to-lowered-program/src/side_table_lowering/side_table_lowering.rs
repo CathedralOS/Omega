@@ -4697,7 +4697,7 @@ fn lower_from_side_tables_internal(
     if let Some(sources) = sources {
         declarations::qualify_cleanup_owners(&mut context, sources, entry)?;
     }
-    access::separate_boundary_grants(&domains, &mut signatures)?;
+    access::separate_boundary_grants(&context, &domains, &mut signatures)?;
     let mut unused_domain_checks: Vec<(MachineId, &str, source_text::SourceSpan)> = Vec::new();
     for &item_handle in input.syntax.root_item_handles() {
         let syntax_trees::item::Item::Domain(domain_def) = input.syntax.items.item(item_handle)

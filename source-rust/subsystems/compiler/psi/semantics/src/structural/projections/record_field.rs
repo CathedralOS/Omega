@@ -127,6 +127,31 @@ pub fn observed_field_declaration<'types>(
     live_field_by_id(fields, field)
 }
 
+pub(crate) fn observed_contract_field_declaration<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    root: StructuralTypeId,
+    path: &[CanonicalStructuralPathSegment],
+    field: semantic_vocabulary::StructuralFieldId,
+) -> Option<&'types StructuralFieldDeclaration> {
+    let fields = if let Some((CanonicalStructuralPathSegment::Case(case), prefix)) =
+        path.split_last()
+        && let Some((sum, _)) = walk_record_fields_with(types.clone(), root, prefix, None)
+        && let Some(cases) = crate::structural_shape(types.clone(), sum).and_then(|s| s.sum_cases())
+        && let Some(selected) = find_structural_case(cases, *case)
+    {
+        selected.fields.as_slice()
+    } else {
+        let (structural_type, _) = walk_record_fields_with(types.clone(), root, path, None)?;
+        let (terminal_psi::record_or_mixed_shape_pattern!(fields)) =
+            crate::structural_shape(types.clone(), structural_type)?
+        else {
+            return None;
+        };
+        fields
+    };
+    fields.iter().find(|candidate| candidate.id == field)
+}
+
 pub fn static_field_projection<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
