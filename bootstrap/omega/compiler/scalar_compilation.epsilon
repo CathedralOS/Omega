@@ -291,6 +291,7 @@ data OmegaScalarCompiler {
     byte_observations: [OmegaByteObservation; 65536];
     exit_service: i32;
     exit_result: i32;
+    exit_requirement: OmegaRelativeSpan;
     exit_primitive: i32;
     exit_primitive_start: i32;
     exit_provider_machine: i32;
@@ -6381,6 +6382,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.exit_primitive_start = 0;
     self.exit_provider_machine = -1;
     self.exit_result = -1;
+    self.exit_requirement.start = 0;
+    self.exit_requirement.end = 0;
     self.stdin_service = -1;
     self.stdout_service = -1;
     self.console_service = -1;
