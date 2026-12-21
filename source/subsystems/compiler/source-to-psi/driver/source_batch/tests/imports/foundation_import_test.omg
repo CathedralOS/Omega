@@ -948,3 +948,38 @@ public machine test_installed_stream_declarations_keep_their_authority()
     check(typed.boundary_owner[read - 1] == symbols.primitives.read_byte.service);
     check(typed.boundary_owner[write - 1] == symbols.primitives.write_byte.service)
 }
+
+public trait IdentitySignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_identity_checks_later_machine_signatures()
+    satisfies IdentitySignatureTests::run
+    crashes? Trap {
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    let valid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: u64) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
+    check(type_foundation(valid, 260, @mutable symbols, @mutable typed, @mutable output[..]) in |type_batch|::ModuleResult::Complete);
+    let invalid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: bool) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
+    match type_foundation(invalid, 261, @mutable symbols, @mutable typed, @mutable output[..]) {
+        |type_batch|::ModuleResult::Refused { source_id, refusal } ->
+            check(source_id == 0 && refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_negated_identity_prepares_only_its_subjects()
+    satisfies IdentitySignatureTests::run
+    crashes? Trap {
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof; data Pair { pos: u64; neg: u64; } domain Pair::NonZero requires !|proof|::Identity::<u64>(self.pos, self.neg); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        185,
+        0,
+        false,
+        true
+    );
+}

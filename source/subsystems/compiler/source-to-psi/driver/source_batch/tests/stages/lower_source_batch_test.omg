@@ -3678,3 +3678,23 @@ public machine test_prepared_layout_survives_record_lowering()
     check(|ir|::is_ok(@output) && output.record_plans.count == 0 && output.record_plans.field_count == 0 && output.record_plans.placement_count == 0
         && output.record_plans.retired_count == 0);
 }
+
+public trait LocalEstablishmentTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_mutable_borrow_requires_a_zero_constructible_local()
+    satisfies LocalEstablishmentTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let empty: @[u8] = "data State {} machine start() { mutable state: State; use_state(@mutable state); } machine use_state(state: @mutable State) {}";
+    check(|envelope|::parse_through_check_text(empty, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    let nested: @[u8] = "data Point [copy] { position: f64; } data State { point: Point; buffer: [u8; 256]; } machine start() { mutable state: State; use_state(@mutable state); } machine use_state(state: @mutable State) {}";
+    check(|envelope|::parse_through_check_text(nested, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.insts[1].op == |ir|::OP_STORE_LOCAL);
+    let borrowed: @[u8] = "data Point [copy] { position: @f64; } data State { point: Point; buffer: [u8; 256]; } machine start() { mutable state: State; use_state(@mutable state); } machine use_state(state: @mutable State) {}";
+    check(|envelope|::parse_through_check_text(borrowed, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(!work.lowered.locals[0].defaulted && work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+}

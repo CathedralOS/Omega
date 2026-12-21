@@ -40,6 +40,7 @@ public machine type_resolved_file(
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
             type_page_bodies(source, roots, resolved, @empty[..0], item_count, false, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -64,6 +65,7 @@ public machine type_file_headers(
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
             type_non_machine_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -344,7 +346,9 @@ machine type_signatures(
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
             let member: bool = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
-            match member == (phase in Pass::Members) {
+            // Identity operands can call a machine declared later, even on another page.
+            let mathematical: bool = root_entry in |parser|::Root::Mathematical;
+            match member == (phase in Pass::Members) && mathematical == (phase in Pass::Mathematics) {
                 false -> {},
                 true ->
                     match root_entry {
@@ -1023,6 +1027,7 @@ data Pass [copy] {
     case Aliases;
     case Members;
     case Signatures;
+    case Mathematics;
     case Bodies(headers_only: bool);
 }
 
@@ -1166,6 +1171,20 @@ machine retain_policy_operators(
     }
 }
 
+// Avoid loading and saving the full side tables for pages without proof terms.
+machine has_mathematical_definition(
+    roots: @|parser|::ParsedRootItems,
+    remaining: u64
+) -> bool
+    requires remaining <= roots.items.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> false,
+        roots.items[remaining - 1] in |parser|::Root::Mathematical -> true,
+        _ -> has_mathematical_definition(roots, remaining - 1)
+    }
+}
+
 machine visit(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -1182,6 +1201,7 @@ machine visit(
     transition {
         count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
+        phase in Pass::Mathematics && !has_mathematical_definition(roots, count) -> ModuleResult::Complete,
         resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE -> {
             page.source_id = id;
             page.generation = binding.generation;
@@ -1211,6 +1231,10 @@ machine visit(
                         true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
                         false -> {}
                     };
+                },
+                Pass::Mathematics -> {
+                    load_page(page, typed);
+                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
                 },
                 Pass::Bodies { headers_only } -> {
                     load_page(page, typed);
@@ -1279,10 +1303,11 @@ machine type_imports(
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
             let saved: ActiveBinding = current_binding(resolved);
-            let phases: [Pass; 4] = [
+            let phases: [Pass; 5] = [
                 Pass::Aliases,
                 Pass::Members,
                 Pass::Signatures,
+                Pass::Mathematics,
                 Pass::Bodies { headers_only: headers_only }
             ];
             let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases[..], 0);

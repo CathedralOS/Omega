@@ -229,6 +229,7 @@ machine build(
     _ = builder.tests.group::<|build_selection_protocol_test|::ProductDescriptionTests::run>();
     _ = builder.tests.group::<|retained_program_test|::RetainedProgramTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::LocalEstablishmentTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::InductiveSourceTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ImportedApplicationTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();
@@ -236,6 +237,7 @@ machine build(
     _ = builder.tests.group::<|stream_source_batch_test|::StreamSourceBatchTests::run>();
     _ = builder.tests.group::<|mark3_end_to_end_test|::Mark3EndToEndTests::run, |mark3_end_to_end_test|::with_mark3_e2e_bufs>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
+    _ = builder.tests.group::<|foundation_import_test|::IdentitySignatureTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
     _ = builder.tests.group::<|imported_types_test|::InstalledIdentityTests::run>();
     _ = builder.tests.group::<|imported_calls_test|::ImportedCallsTests::run>();
