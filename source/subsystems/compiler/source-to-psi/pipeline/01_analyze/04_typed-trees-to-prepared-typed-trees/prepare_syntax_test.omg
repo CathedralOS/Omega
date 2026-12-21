@@ -2,11 +2,13 @@ use prepare_syntax.omg as prep;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as type_nodes;
@@ -5033,4 +5035,64 @@ public machine test_const_string_literal_prepares_as_aggregate()
     let bad_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1u64), .. };
     prepare_one_constant(@tables, @resolved, @typed, bad_decl, c_bad_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+}
+
+public machine test_const_integer128_folds_and_refuses_overflow()
+    satisfies ConstStringPrepareTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    require_ok(|spelling_pool|::intern(@mutable tables.spellings, 0u32, "302231454903657293676542"));
+    require_ok(|spelling_pool|::intern(@mutable tables.spellings, 24u32, "340282366920938463463374607431768211456"));
+    tables.spellings.length = 63u64;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let name_ok: u32 = |rside|::intern_name(@mutable resolved.names, "OPT_ALL_MASK");
+    let name_bad: u32 = |rside|::intern_name(@mutable resolved.names, "TOO_BIG");
+    let ok_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_ok, true, 0u32, 0u64, 1u64);
+    let bad_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_bad, true, 1u32, 1u64, 2u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let wide_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32);
+    let lit_value: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        is_large: true,
+        radix: 10u8,
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::LandedIntegerType {
+                kind: |numbers|::LANDED_FIXED,
+                carrier: |carrier|::FixedInteger { sign: |carrier|::SIGN_UNSIGNED, width: 128u64 }
+            },
+            domain: |numeric|::ARITH_EXACT
+        },
+        ..
+    };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        value: lit_value,
+        digits: |rel|::SyntaxSpan { start: 0u64, end: 24u64 },
+        spelling_end: 24u64
+    };
+    typed.expr_types[0] = wide_ty;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        value: lit_value,
+        digits: |rel|::SyntaxSpan { start: 24u64, end: 63u64 },
+        spelling_end: 63u64
+    };
+    typed.expr_types[1] = wide_ty;
+    tables.expressions.count = 2u64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(0u64),.. }, ok_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    let val: |pside|::ConstValue = |pside|::get_sym_const(@prepared, ok_sym);
+    require_ok(val.kind == |pside|::CONST_INTEGER128 && val.u64_val == 18446744073709551614u64 && |pside|::const_integer128_high(val) == 16383u64);
+
+    // Negative twin: 2^128 exceeds u128 and refuses with PREP_REFUSAL_CONST_OVERFLOW.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(1u64),.. }, bad_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }

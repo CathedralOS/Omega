@@ -31,6 +31,9 @@ public const CONST_FLOAT: u8 = 5u8;
 public const CONST_AGGREGATE: u8 = 6u8;
 // The initializer owns a closed call. Its result still needs Psi evaluation.
 public const CONST_DEFERRED_CALL: u8 = 7u8;
+// A folded 128-bit integer stores its low word in `u64_val` and its high word
+// bit-packed into `i64_val`, keeping `ConstValue` at 32 bytes.
+public const CONST_INTEGER128: u8 = 8u8;
 
 // Constant evaluation cycle-tracking states.
 public const CONST_STATE_UNVISITED: u8 = 0u8;
@@ -376,6 +379,33 @@ public machine const_int(
         i64_val: value,
         bool_val: false,
         ..
+    }
+}
+
+public machine const_integer128(
+    low: u64,
+    high: u64
+) -> ConstValue {
+    let packed_high: i64 = match high <= 9223372036854775807u64 {
+        true -> high as i64,
+        false -> ((high - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
+    };
+    ConstValue {
+        kind: CONST_INTEGER128,
+        case_symbol: 0,
+        u64_val: low,
+        i64_val: packed_high,
+        bool_val: false,
+        ..
+    }
+}
+
+public machine const_integer128_high(
+    value: ConstValue
+) -> u64 {
+    match value.i64_val >= 0i64 {
+        true -> value.i64_val as u64,
+        false -> ((value.i64_val + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
     }
 }
 

@@ -32,6 +32,7 @@ use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as type_nodes;
@@ -3725,12 +3726,29 @@ machine finish_prep_expr(
                     let span_end: u64 = tables.expressions.spans[expr_slot].span.end;
                     let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
                     let evaluated: |pside|::ConstValue = match node {
-                        |exprs|::ExpressionNode::Integer { value,.. } ->
+                        |exprs|::ExpressionNode::Integer { value, digits,.. } ->
                             match {
-                                // Keep a runtime literal in its source-backed form until
-                                // Stage 05 can read both words. Required folds must still refuse.
-                                !require_const && !(context in ExpressionUse::IndexedPredicate) && |numbers|::needs_integer128(value) && value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && value.landing.landed_type.carrier.width == 128 ->
-                                    |pside|::const_none(),
+                                // Keep a runtime 128-bit literal in its source-backed form until
+                                // Stage 05 can read both words; fold const declarations with the
+                                // same exact 128-bit validator so cross-module constants preserve
+                                // all 128 bits without enlarging ConstValue.
+                                !(context in ExpressionUse::IndexedPredicate) && |numbers|::needs_integer128(value) && value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && value.landing.landed_type.carrier.width == 128 ->
+                                    match require_const {
+                                        false -> |pside|::const_none(),
+                                        true -> {
+                                            let decoded128: |numbers|::Integer128 = match digits.start < digits.end && digits.end <= tables.spellings.length {
+                                                true -> |numbers|::integer128(value, |spelling_pool|::spelling(@tables.spellings, digits.start, digits.end)),
+                                                false -> |numbers|::Integer128::Invalid
+                                            };
+                                            match decoded128 {
+                                                |numbers|::Integer128::Bits { low, high } -> |pside|::const_integer128(low, high),
+                                                |numbers|::Integer128::Invalid -> {
+                                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+                                                    |pside|::const_none()
+                                                }
+                                            }
+                                        }
+                                    },
                                 value.is_large || (value.has_landing && !fits_integer_suffix(value)) -> {
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
                                     |pside|::const_none()
