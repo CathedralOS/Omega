@@ -1,6 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/sealed_intrinsics/sealed_intrinsics.rs`.
 // Compiler-supplied sealed intrinsic catalog with O(1) file-indexed dispatch.
 
+use language-core/bundled_files.omg as files;
 use language-core/intrinsics/byte_predicates.omg as bp;
 use language-core/machine/cpu_features.omg as cf;
 use language-core/machine/native_arch.omg as na;
@@ -313,8 +314,7 @@ public machine sealed_intrinsic_classify_bundled(
 ) -> SealedIntrinsicResult
     reaches none {
     match bundled_file {
-        // BF_CORE_ACCESS (0)
-        0u8 -> {
+        |files|::BF_CORE_ACCESS -> {
             transition {
                 bytes_eq(declaration, "view") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "view_mut") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
@@ -326,8 +326,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_ACTIVATION (1)
-        1u8 -> {
+        |files|::BF_CORE_ACTIVATION -> {
             transition {
                 bytes_eq(declaration, "Activation::try_claim") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_TRY_CLAIM, 0u8),
                 bytes_eq(declaration, "ActivationClaim::bytes") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_BYTES, 0u8),
@@ -349,15 +348,13 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_ATOMIC (5)
-        5u8 -> {
+        |files|::BF_CORE_ATOMIC -> {
             transition {
                 bytes_eq(declaration, "fence") -> found_si(SI_COMPILER_PRIMITIVE, CP_ATOMIC_FENCE, 0u8),
                 _ -> none_si()
             }
         },
-        // BF_CORE_BYTE_OBSERVATION (6)
-        6u8 -> {
+        |files|::BF_CORE_BYTE_OBSERVATION -> {
             transition {
                 bytes_eq(declaration, "valid_utf8") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_VALID_UTF8),
                 bytes_eq(declaration, "no_nul") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_NO_NUL),
@@ -370,8 +367,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_EQUALITY (11)
-        11u8 -> {
+        |files|::BF_CORE_EQUALITY -> {
             transition {
                 bytes_eq(declaration, "Equatable") -> found_si(SI_EQUALITY_PROTOCOL, 0u8, 0u8),
                 bytes_eq(declaration, "EqualImpliesIdentity") -> found_si(SI_EQUALITY_EVIDENCE, 0u8, 0u8),
@@ -379,8 +375,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_EXTENT (12)
-        12u8 -> {
+        |files|::BF_CORE_EXTENT -> {
             transition {
                 bytes_eq(declaration, "ProgramStorageEntry::enter") -> found_si(SI_FIXED_IMAGE_REQUIREMENT, FIXED_IMG_PROGRAM_STORAGE_ENTRY, 0u8),
                 bytes_eq(declaration, "ProgramStorageEntryNativeProvider::ProgramStorageEntry::enter") ->
@@ -388,8 +383,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_FLOAT_OPERATIONS (18)
-        18u8 -> {
+        |files|::BF_CORE_FLOAT_OPERATIONS -> {
             transition {
                 bytes_eq(declaration, "Float::meaning32") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
                 bytes_eq(declaration, "Float::meaning64") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
@@ -408,8 +402,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_INDEXING (20)
-        20u8 -> {
+        |files|::BF_CORE_INDEXING -> {
             transition {
                 bytes_eq(declaration, "read") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_READ),
                 bytes_eq(declaration, "borrow") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_BORROW),
@@ -426,8 +419,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_INTEGER (21)
-        21u8 -> {
+        |files|::BF_CORE_INTEGER -> {
             transition {
                 bytes_eq(declaration, "trailing_zeros_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_TRAILING_ZEROS_U64),
                 bytes_eq(declaration, "trailing_zeros_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_TRAILING_ZEROS_U32),
@@ -438,8 +430,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_LAYOUT (23)
-        23u8 -> {
+        |files|::BF_CORE_LAYOUT -> {
             transition {
                 bytes_eq(declaration, "LayoutTarget") -> found_si(SI_LAYOUT_TARGET_DATA, 0u8, 0u8),
                 bytes_eq(declaration, "LayoutStorage") -> found_si(SI_LAYOUT_STORAGE_DATA, 0u8, 0u8),
@@ -454,8 +445,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_NAT (24)
-        24u8 -> {
+        |files|::BF_CORE_NAT -> {
             transition {
                 bytes_eq(declaration, "Nat::Descending") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
                 bytes_eq(declaration, "Nat::BoundedDistance") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
@@ -463,22 +453,19 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_PROCESS_EXIT (30)
-        30u8 -> {
+        |files|::BF_CORE_PROCESS_EXIT -> {
             transition {
                 bytes_eq(declaration, "ProcessExit::exit_process") -> found_si(SI_HOSTED_REQUIREMENT, HOSTED_OP_PROCESS_EXIT, 0u8),
                 _ -> none_si()
             }
         },
-        // BF_CORE_PROCESS_EXIT_NATIVE (31)
-        31u8 -> {
+        |files|::BF_CORE_PROCESS_EXIT_NATIVE -> {
             transition {
                 bytes_eq(declaration, "ProcessExitPrimitive") -> found_si(SI_HOSTED_PRIMITIVE, HOSTED_OP_PROCESS_EXIT, 0u8),
                 _ -> none_si()
             }
         },
-        // BF_CORE_PROGRAM_IMAGE (32)
-        32u8 -> {
+        |files|::BF_CORE_PROGRAM_IMAGE -> {
             transition {
                 bytes_eq(declaration, "ProgramImage::retained_suffix_start") -> found_si(SI_FIXED_IMAGE_REQUIREMENT, FIXED_IMG_RETAINED_SUFFIX_START, 0u8),
                 bytes_eq(declaration, "ProgramImageNativeProvider::ProgramImage::retained_suffix_start") ->
@@ -486,15 +473,13 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_PROVIDER (34)
-        34u8 -> {
+        |files|::BF_CORE_PROVIDER -> {
             transition {
                 bytes_eq(declaration, "Provider") -> found_si(SI_OWNED_PROVIDER_DATA, 0u8, 0u8),
                 _ -> none_si()
             }
         },
-        // BF_CORE_RUN (39)
-        39u8 -> {
+        |files|::BF_CORE_RUN -> {
             transition {
                 bytes_eq(declaration, "retire_empty") -> found_si(SI_EMPTY_RUN_RELEASE, 0u8, 0u8),
                 bytes_eq(declaration, "split") -> found_si(SI_COMPILER_PRIMITIVE, CP_RUN_PARTITION, RUN_PART_SPLIT),
@@ -511,8 +496,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_STATIC_INTERRUPT (40)
-        40u8 -> {
+        |files|::BF_CORE_STATIC_INTERRUPT -> {
             transition {
                 bytes_eq(declaration, "X86StaticInterruptScope::run") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
                 bytes_eq(declaration, "X86StaticInterruptScope::run_with_state") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
@@ -523,24 +507,21 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_TASK (41)
-        41u8 -> {
+        |files|::BF_CORE_TASK -> {
             transition {
                 bytes_eq(declaration, "TaskRuntime::start") -> found_si(SI_TASK_RUNTIME_START, 0u8, 0u8),
                 bytes_eq(declaration, "TaskRuntime::try_start") -> found_si(SI_TASK_RUNTIME_TRY_START, 0u8, 0u8),
                 _ -> none_si()
             }
         },
-        // BF_CORE_UEFI_HANDOFF_TERMINATION (43)
-        43u8 -> {
+        |files|::BF_CORE_UEFI_HANDOFF_TERMINATION -> {
             transition {
                 bytes_eq(declaration, "UefiOsHandoffTermination::transfer") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_TRANSFER, 0u8),
                 bytes_eq(declaration, "UefiOsHandoffTermination::firmware_return") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_FIRMWARE_RETURN, 0u8),
                 _ -> none_si()
             }
         },
-        // BF_CORE_UNSAFE (44)
-        44u8 -> {
+        |files|::BF_CORE_UNSAFE -> {
             match declaration.length {
                 9u64 ->
                     match bytes_eq(declaration, "borrow_at") {
@@ -570,8 +551,7 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_WASM_PRIMITIVES (46)
-        46u8 -> {
+        |files|::BF_CORE_WASM_PRIMITIVES -> {
             transition {
                 bytes_eq(declaration, "WasmMemory::grow_pages") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_MEMORY_GROW, 0u8),
                 bytes_eq(declaration, "WasmMemoryNativeProvider::WasmMemory::grow_pages") -> found_si(SI_WASM_REALIZATION, WASM_OP_MEMORY_GROW, 0u8),
@@ -588,14 +568,12 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_AARCH64 (47)
-        47u8 ->
+        |files|::BF_CORE_AARCH64 ->
             match bytes_eq(declaration, "cpu_supports") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_AARCH64),
                 _ -> none_si()
             },
-        // BF_CORE_CACHE_MEMORY (48)
-        48u8 -> {
+        |files|::BF_CORE_CACHE_MEMORY -> {
             match declaration.length {
                 9u64 ->
                     match bytes_eq(declaration, "cpu_pause") {
@@ -622,14 +600,12 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
-        // BF_CORE_X86_64 (49)
-        49u8 ->
+        |files|::BF_CORE_X86_64 ->
             match bytes_eq(declaration, "cpu_supports") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_X86_64),
                 _ -> none_si()
             },
-        // BF_CORE_ALPHA_PRIMITIVES (53)
-        53u8 -> {
+        |files|::BF_CORE_ALPHA_PRIMITIVES -> {
             transition {
                 bytes_eq(declaration, "AlphaConsoleReadBytePrimitive") -> found_si(SI_ALPHA_PRIMITIVE, ALPHA_OP_CONSOLE_READ_BYTE, 0u8),
                 bytes_eq(declaration, "AlphaConsoleWriteBytePrimitive") -> found_si(SI_ALPHA_PRIMITIVE, ALPHA_OP_CONSOLE_WRITE_BYTE, 0u8),

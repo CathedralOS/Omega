@@ -115,8 +115,6 @@ pub enum CoreVocabulary {
     ProgramStorageEntry,
     /// Core `run.omg`'s dense storage type.
     Run,
-    /// Core `fixed_vec.omg`'s `FixedVec<T, N>` data.
-    FixedVec,
     /// A primitive instruction-effect proposition in core `assembly_model.omg`.
     AssemblyEffect(AssemblyEffect),
     /// A native-binding vocabulary type in core `external_binding.omg`.
@@ -1164,12 +1162,6 @@ const ROWS: &[CoreVocabularyRow] = &[
         CoreVocabulary::Run,
     ),
     row(
-        "collections/fixed_vec.omg",
-        "FixedVec",
-        BundledFile::CoreFixedVec,
-        CoreVocabulary::FixedVec,
-    ),
-    row(
         "hardware/assembly_model.omg",
         "port_written",
         BundledFile::CoreAssemblyModel,
@@ -1395,7 +1387,6 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreExtent
             | BundledFile::CoreExternalBinding
             | BundledFile::CoreFilesystemAuthority
-            | BundledFile::CoreFixedVec
             | BundledFile::CoreIndexing
             | BundledFile::CoreInteger
             | BundledFile::CoreInterrupt
