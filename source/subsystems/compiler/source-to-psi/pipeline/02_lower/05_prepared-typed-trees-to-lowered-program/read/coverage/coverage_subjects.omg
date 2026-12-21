@@ -149,9 +149,9 @@ public machine classify(
                             let left: u32 = typed.expr_types[a];
                             let right: u32 = typed.expr_types[b];
                             let candidate: Test = match {
-                                left == |types|::TYPE_BOOL && right == |types|::TYPE_BOOL && equal ->
+                                |types|::is_boolean_type(@typed.pool, left) && |types|::is_boolean_type(@typed.pool, right) && equal ->
                                     boolean_comparison(expression, table.nodes[a], table.nodes[b]),
-                                (left == |types|::TYPE_BOOL && right == |types|::TYPE_BOOL) || (|types|::is_int_type(@typed.pool, left) && |types|::is_int_type(@typed.pool, right)) ->
+                                (|types|::is_boolean_type(@typed.pool, left) && |types|::is_boolean_type(@typed.pool, right)) || (|types|::is_int_type(@typed.pool, left) && |types|::is_int_type(@typed.pool, right)) ->
                                     comparison(expression, equal),
                                 _ -> opaque
                             };

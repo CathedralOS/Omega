@@ -1420,7 +1420,7 @@ machine atomic_op_code(
                     let raw_recv: u32 = get_expr_type(typed, value.receiver);
                     let recv: u32 = |tside|::reference_carrier(@typed.pool, raw_recv);
                     let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv);
-                    transition recv_kind == |tside|::TY_KIND_INT || recv == |tside|::TYPE_BOOL {
+                    transition recv_kind == |tside|::TY_KIND_INT || |tside|::is_boolean_type(@typed.pool, recv) {
                         false -> 0u32,
                         true -> {
                             let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
