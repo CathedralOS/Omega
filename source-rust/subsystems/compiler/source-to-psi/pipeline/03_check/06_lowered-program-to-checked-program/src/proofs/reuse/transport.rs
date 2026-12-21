@@ -588,7 +588,13 @@ impl Transport<'_> {
                 }
             }
             Proposition::IntegerMathEqual(left, right) => {
-                Proposition::IntegerMathEqual(self.math(left)?, self.math(right)?)
+                let mapped_left = self.math(left)?;
+                let mapped_right = self.math(right)?;
+                if mapped_left <= mapped_right {
+                    Proposition::IntegerMathEqual(mapped_left, mapped_right)
+                } else {
+                    Proposition::IntegerMathEqual(mapped_right, mapped_left)
+                }
             }
             Proposition::IntegerMathLessThan(left, right) => {
                 Proposition::IntegerMathLessThan(self.math(left)?, self.math(right)?)

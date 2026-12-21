@@ -2017,9 +2017,12 @@ impl Prover<'_> {
                         .collect();
                     for (index, prem_term, endpoint) in candidates {
                         let target_term = if endpoint == 0 { goal_left } else { goal_right };
-                        if let Some(equality) = self.linear_equality(
-                            &Proposition::IntegerMathEqual(prem_term, target_term.clone()),
-                        ) {
+                        let equality_goal = if prem_term <= *target_term {
+                            Proposition::IntegerMathEqual(prem_term, target_term.clone())
+                        } else {
+                            Proposition::IntegerMathEqual(target_term.clone(), prem_term)
+                        };
+                        if let Some(equality) = self.linear_equality(&equality_goal) {
                             return Some(node(
                                 goal.clone(),
                                 ProofRule::IntegerOrderSubstitution {
@@ -2264,7 +2267,11 @@ impl Prover<'_> {
             proof =
                 proof_admission::restate_integer_relation(lifted, proof, self.assumptions.len());
         }
-        let goal = Proposition::IntegerMathEqual(equation.left.clone(), equation.right.clone());
+        let goal = if equation.left <= equation.right {
+            Proposition::IntegerMathEqual(equation.left.clone(), equation.right.clone())
+        } else {
+            Proposition::IntegerMathEqual(equation.right.clone(), equation.left.clone())
+        };
         if goal == proof.conclusion {
             return Some(proof);
         }

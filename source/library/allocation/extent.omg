@@ -1,0 +1,234 @@
+use {omega}/language/core/memory/region.omg;
+
+// Untrusted library-defined linear memory extents over canonical protected
+// `omega::core::memory::Region`. Carries zero compiler privileges, zero
+// `boundary` declarations, and zero runtime bytes for its erased `Region`
+// authority.
+
+public data Extent [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+public data ZeroedExtent [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+public data VacantExtentParts [linear] {
+    taken: Extent;
+    rest: Extent;
+}
+
+public data ZeroedExtentParts [linear] {
+    taken: ZeroedExtent;
+    rest: ZeroedExtent;
+}
+
+public machine from_region<base: address, length: u64>(
+    runtime_base: address,
+    runtime_length: u64,
+    backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> Extent
+    requires runtime_base == base, runtime_length == length, |region|::no_wrap(base, length)
+    ensures result.base == runtime_base, result.length == runtime_length
+    reaches none {
+    Extent {
+        base: runtime_base,
+        length: runtime_length,
+        region: move backing
+    }
+}
+
+public machine from_zeroed_region<base: address, length: u64>(
+    runtime_base: address,
+    runtime_length: u64,
+    backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> ZeroedExtent
+    requires runtime_base == base, runtime_length == length, |region|::no_wrap(base, length)
+    ensures result.base == runtime_base, result.length == runtime_length
+    reaches none {
+    ZeroedExtent {
+        base: runtime_base,
+        length: runtime_length,
+        region: move backing
+    }
+}
+
+public machine forget_zeroed(
+    extent: ZeroedExtent
+) -> Extent
+    ensures result.base == extent.base, result.length == extent.length
+    reaches none {
+    let { base, length, region as zeroed } = move extent;
+    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+    Extent { base: base, length: length, region: move unknown }
+}
+
+// Splits a vacant `Extent` at `requested` bytes in zero runtime instructions
+// for the erased authority. When `requested == whole.length`, the empty right
+// half keeps `whole.base` so splitting at `address::Bound` never forms an
+// unrepresentable one-past `address`.
+public machine split_extent(
+    whole: Extent,
+    requested: u64
+) -> VacantExtentParts
+    requires requested <= whole.length
+    ensures result.taken.base == whole.base, result.taken.length == requested, result.taken.length <= whole.length, result.rest.length == whole.length - requested, embed(result.taken.length) + embed(result.rest.length) == embed(whole.length), requested != 0u64
+        || result.rest.base == whole.base, result.rest.length == 0u64
+        || embed(result.rest.base) == embed(whole.base) + embed(requested)
+    reaches none {
+    let { base, length, region as whole_region } = move whole;
+    let rest_length: u64 = length - requested;
+    match requested == length {
+        true -> {
+            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, requested, base, rest_length>(move whole_region);
+            let { left, right } = move parts;
+            VacantExtentParts {
+                taken: Extent { base: base, length: requested, region: move left },
+                rest: Extent { base: base, length: rest_length, region: move right }
+            }
+        },
+        false ->
+            match requested == 0u64 {
+                true -> {
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, requested, base, rest_length>(move whole_region);
+                    let { left, right } = move parts;
+                    VacantExtentParts {
+                        taken: Extent { base: base, length: requested, region: move left },
+                        rest: Extent { base: base, length: rest_length, region: move right }
+                    }
+                },
+                false -> {
+                    let rest_base: address = base + requested;
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, requested, rest_base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, requested, rest_base, rest_length>(move whole_region);
+                    let { left, right } = move parts;
+                    VacantExtentParts {
+                        taken: Extent { base: base, length: requested, region: move left },
+                        rest: Extent { base: rest_base, length: rest_length, region: move right }
+                    }
+                }
+            }
+    }
+}
+
+public machine split_zeroed_extent(
+    whole: ZeroedExtent,
+    requested: u64
+) -> ZeroedExtentParts
+    requires requested <= whole.length
+    ensures result.taken.base == whole.base, result.taken.length == requested, result.taken.length <= whole.length, result.rest.length == whole.length - requested, embed(result.taken.length) + embed(result.rest.length) == embed(whole.length), requested != 0u64
+        || result.rest.base == whole.base, result.rest.length == 0u64
+        || embed(result.rest.base) == embed(whole.base) + embed(requested)
+    reaches none {
+    let { base, length, region as whole_region } = move whole;
+    let rest_length: u64 = length - requested;
+    match requested == length {
+        true -> {
+            let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, requested, base, rest_length>(move whole_region);
+            let { left, right } = move parts;
+            ZeroedExtentParts {
+                taken: ZeroedExtent { base: base, length: requested, region: move left },
+                rest: ZeroedExtent { base: base, length: rest_length, region: move right }
+            }
+        },
+        false ->
+            match requested == 0u64 {
+                true -> {
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, requested, base, rest_length>(move whole_region);
+                    let { left, right } = move parts;
+                    ZeroedExtentParts {
+                        taken: ZeroedExtent { base: base, length: requested, region: move left },
+                        rest: ZeroedExtent { base: base, length: rest_length, region: move right }
+                    }
+                },
+                false -> {
+                    let rest_base: address = base + requested;
+                    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, requested, rest_base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, requested, rest_base, rest_length>(move whole_region);
+                    let { left, right } = move parts;
+                    ZeroedExtentParts {
+                        taken: ZeroedExtent { base: base, length: requested, region: move left },
+                        rest: ZeroedExtent { base: rest_base, length: rest_length, region: move right }
+                    }
+                }
+            }
+    }
+}
+
+public machine merge_extents(
+    left: Extent,
+    right: Extent
+) -> Extent
+    requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0u64
+        || right.length == 0u64
+        || embed(right.base) == embed(left.base) + embed(left.length)
+    ensures embed(result.length) == embed(left.length) + embed(right.length), left.length == 0u64
+        || result.base == left.base, left.length != 0u64
+        || result.base == right.base
+    reaches none {
+    let {
+        base as left_base,
+        length as left_length,
+        region as left_region
+    } = move left;
+    let {
+        base as right_base,
+        length as right_length,
+        region as right_region
+    } = move right;
+    let merged_base: address = match left_length == 0u64 {
+        true -> right_base,
+        false -> left_base
+    };
+    let merged_length: u64 = left_length + right_length;
+    let combined: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, merged_base, merged_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, left_base, left_length, right_base, right_length, merged_base, merged_length>(
+        move left_region,
+        move right_region
+    );
+    Extent {
+        base: merged_base,
+        length: merged_length,
+        region: move combined
+    }
+}
+
+public machine merge_zeroed_extents(
+    left: ZeroedExtent,
+    right: ZeroedExtent
+) -> ZeroedExtent
+    requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0u64
+        || right.length == 0u64
+        || embed(right.base) == embed(left.base) + embed(left.length)
+    ensures embed(result.length) == embed(left.length) + embed(right.length), left.length == 0u64
+        || result.base == left.base, left.length != 0u64
+        || result.base == right.base
+    reaches none {
+    let {
+        base as left_base,
+        length as left_length,
+        region as left_region
+    } = move left;
+    let {
+        base as right_base,
+        length as right_length,
+        region as right_region
+    } = move right;
+    let merged_base: address = match left_length == 0u64 {
+        true -> right_base,
+        false -> left_base
+    };
+    let merged_length: u64 = left_length + right_length;
+    let combined: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, merged_base, merged_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::merge_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, left_base, left_length, right_base, right_length, merged_base, merged_length>(
+        move left_region,
+        move right_region
+    );
+    ZeroedExtent {
+        base: merged_base,
+        length: merged_length,
+        region: move combined
+    }
+}

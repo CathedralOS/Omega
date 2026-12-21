@@ -433,6 +433,10 @@ name = "reflected_field_inspection"
 path = "tests/language/reflection/reflected_field_inspection.rs"
 
 [[test]]
+name = "allocation_core_memory"
+path = "tests/library/allocation_core_memory.rs"
+
+[[test]]
 name = "allocator_container_growth"
 path = "tests/library/allocator_container_growth.rs"
 

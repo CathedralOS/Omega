@@ -82,7 +82,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .context
                 .type_reference_type(destination)
                 .and_then(|ty| self.context.typed.type_pool.row(ty))
-                .map(|row| row.data_first);
+                .map(|row| row.data_first)
+                .or_else(|| {
+                    self.context
+                        .record_metadata_for(record_id)
+                        .and_then(|meta| meta.owner)
+                        .map(symbol_resolved_trees::side_table::SymbolId::raw)
+                });
             let constructor_symbol = self
                 .context
                 .effective_expression_symbol(self.active_spec, handle)

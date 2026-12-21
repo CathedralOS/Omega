@@ -718,14 +718,14 @@ impl ActiveLayoutStack {
 
 /// Flat segmented stack of enclosing specialization type arguments.
 #[derive(Debug, Default)]
-struct OuterSpecTypeArgsStack {
+pub(in crate::side_table_lowering) struct OuterSpecTypeArgsStack {
     spans: Vec<(u32, u32)>, // `(start, len)` into `values`; callers may temporarily mask top frames via `pop_frame_span`/`restore_frame_span`.
     frame_params: Vec<Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>>,
     values: Vec<u32>,
 }
 
 impl OuterSpecTypeArgsStack {
-    fn push(
+    pub(in crate::side_table_lowering) fn push(
         &mut self,
         spec_type_args: &[u32],
         type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
@@ -737,7 +737,7 @@ impl OuterSpecTypeArgsStack {
         self.frame_params.push(type_parameters);
     }
 
-    fn pop(&mut self) {
+    pub(in crate::side_table_lowering) fn pop(&mut self) {
         if let Some((start, _)) = self.spans.pop() {
             self.frame_params.pop();
             self.values.truncate(start as usize);
@@ -923,7 +923,7 @@ pub(crate) struct SideTableContext<'a> {
     active_layouts: ActiveLayoutStack,
     /// Enclosing specialization type arguments for each active data materialization,
     /// so compound arguments like `Outer<@T>` resolve `T` in their lexical scope.
-    outer_spec_type_args: OuterSpecTypeArgsStack,
+    pub(in crate::side_table_lowering) outer_spec_type_args: OuterSpecTypeArgsStack,
     expanding_aliases: Vec<u32>,
     /// Flat lookup from callable `TypeId` raw value to authored `StateSignatureHandle`.
     type_to_callable_signature: Vec<(u32, StateSignatureHandle)>,

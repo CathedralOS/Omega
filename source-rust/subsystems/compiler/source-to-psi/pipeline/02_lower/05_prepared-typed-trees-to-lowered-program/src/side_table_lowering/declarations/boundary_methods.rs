@@ -618,19 +618,146 @@ pub(super) fn unwrap_reference_type_id(
     ty
 }
 
+pub(super) fn type_contains_generic_param(
+    typed: &typed_trees::side_table::TypedSideTable,
+    ty: TypeId,
+) -> bool {
+    fn walk(typed: &typed_trees::side_table::TypedSideTable, ty: TypeId, depth: usize) -> bool {
+        if depth >= 16 {
+            return false;
+        }
+        let Some(row) = typed.type_pool.row(ty) else {
+            return false;
+        };
+        match row.kind {
+            typed_trees::side_table::TypeKind::GenericParam => true,
+            typed_trees::side_table::TypeKind::GenericInstance => typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+                .iter()
+                .any(|&arg| TypeId::new(arg).is_some_and(|arg_ty| walk(typed, arg_ty, depth + 1))),
+            typed_trees::side_table::TypeKind::Reference
+            | typed_trees::side_table::TypeKind::Slice
+            | typed_trees::side_table::TypeKind::Array => {
+                TypeId::new(row.data_first).is_some_and(|inner| walk(typed, inner, depth + 1))
+            }
+            _ => false,
+        }
+    }
+    walk(typed, ty, 0)
+}
+
 pub(super) fn substitute_caller_generic_param(
     typed: &typed_trees::side_table::TypedSideTable,
     ty: TypeId,
     caller_spec_args: &[u32],
 ) -> TypeId {
-    if let Some(row) = typed.type_pool.row(ty)
-        && row.kind == typed_trees::side_table::TypeKind::GenericParam
-        && let Some(&raw_arg) = caller_spec_args.get(row.data_second as usize)
-        && let Some(concrete) = TypeId::new(raw_arg)
-    {
-        return concrete;
+    fn walk(
+        typed: &typed_trees::side_table::TypedSideTable,
+        ty: TypeId,
+        caller_spec_args: &[u32],
+        depth: usize,
+    ) -> TypeId {
+        if depth >= 16 || caller_spec_args.is_empty() {
+            return ty;
+        }
+        let Some(row) = typed.type_pool.row(ty) else {
+            return ty;
+        };
+        match row.kind {
+            typed_trees::side_table::TypeKind::GenericParam => {
+                if let Some(&raw_arg) = caller_spec_args.get(row.data_second as usize)
+                    && let Some(concrete) = TypeId::new(raw_arg)
+                {
+                    return concrete;
+                }
+                ty
+            }
+            typed_trees::side_table::TypeKind::GenericInstance => {
+                let raw_args = typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third);
+                let mut changed = false;
+                let mut substituted = Vec::with_capacity(raw_args.len());
+                for &raw_arg in raw_args {
+                    if let Some(arg_ty) = TypeId::new(raw_arg) {
+                        let next = walk(typed, arg_ty, caller_spec_args, depth + 1);
+                        if next != arg_ty {
+                            changed = true;
+                        }
+                        substituted.push(next.raw());
+                    } else {
+                        substituted.push(raw_arg);
+                    }
+                }
+                if !changed {
+                    return ty;
+                }
+                typed
+                    .type_pool
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, candidate)| {
+                        (candidate.kind == typed_trees::side_table::TypeKind::GenericInstance
+                            && candidate.data_first == row.data_first
+                            && typed
+                                .type_pool
+                                .arguments_slice(candidate.data_second, candidate.data_third)
+                                == substituted.as_slice())
+                        .then(|| TypeId::new((idx + 1) as u32))
+                        .flatten()
+                    })
+                    .unwrap_or(ty)
+            }
+            typed_trees::side_table::TypeKind::Reference => {
+                let Some(inner) = TypeId::new(row.data_first) else {
+                    return ty;
+                };
+                let next = walk(typed, inner, caller_spec_args, depth + 1);
+                if next == inner {
+                    return ty;
+                }
+                typed
+                    .type_pool
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, candidate)| {
+                        (candidate.kind == typed_trees::side_table::TypeKind::Reference
+                            && candidate.data_first == next.raw()
+                            && candidate.data_second == row.data_second
+                            && candidate.data_third == row.data_third)
+                            .then(|| TypeId::new((idx + 1) as u32))
+                            .flatten()
+                    })
+                    .unwrap_or(ty)
+            }
+            typed_trees::side_table::TypeKind::Slice => {
+                let Some(inner) = TypeId::new(row.data_first) else {
+                    return ty;
+                };
+                let next = walk(typed, inner, caller_spec_args, depth + 1);
+                if next == inner {
+                    return ty;
+                }
+                typed
+                    .type_pool
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, candidate)| {
+                        (candidate.kind == typed_trees::side_table::TypeKind::Slice
+                            && candidate.data_first == next.raw())
+                        .then(|| TypeId::new((idx + 1) as u32))
+                        .flatten()
+                    })
+                    .unwrap_or(ty)
+            }
+            _ => ty,
+        }
     }
-    ty
+    walk(typed, ty, caller_spec_args, 0)
 }
 
 pub(super) fn register_specialized_generic_boundary_methods(

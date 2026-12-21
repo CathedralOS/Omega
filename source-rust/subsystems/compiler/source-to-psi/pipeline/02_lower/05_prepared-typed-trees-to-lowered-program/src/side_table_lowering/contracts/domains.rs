@@ -905,6 +905,7 @@ pub(super) fn lower_data_field_domain_constraints(
                     root_place,
                     &path,
                     record_fields,
+                    &record.erased,
                     None,
                     record_field.value_type,
                     field.type_reference,
@@ -952,7 +953,8 @@ pub(super) fn lower_data_field_domain_constraints(
                         root_place,
                         &path,
                         &case_type.fields,
-                        Some(case_type.id),
+                        &record.erased,
+                        Some((current_case_ordinal, case_type.id)),
                         record_field.value_type,
                         payload_field.type_reference,
                         &mut owed,
@@ -1002,7 +1004,8 @@ fn lower_nested_field_value_indices(
     root_place: PlaceId,
     field_path: &[CanonicalStructuralPathSegment],
     sibling_fields: &[crate::body::RecordField],
-    sibling_case: Option<semantic_vocabulary::StructuralCaseId>,
+    sibling_erased: &[crate::body::ErasedField],
+    sibling_case: Option<(usize, semantic_vocabulary::StructuralCaseId)>,
     field_value_type: ValueType,
     field_type_ref: syntax_trees::types::TypeReferenceHandle,
     out: &mut Vec<Proposition>,
@@ -1048,20 +1051,31 @@ fn lower_nested_field_value_indices(
         )
     };
     let sibling_term = |sibling_name: &str, expected_scalar: ScalarType| -> Option<ScalarTerm> {
-        let sibling = sibling_fields
+        let (sibling_id, sibling_value_type) = sibling_fields
             .iter()
-            .find(|candidate| candidate.identity == sibling_name)?;
-        let ValueType::Scalar(sibling_scalar, ..) = sibling.value_type else {
+            .find(|candidate| candidate.identity == sibling_name)
+            .map(|candidate| (candidate.id, candidate.value_type))
+            .or_else(|| {
+                sibling_erased
+                    .iter()
+                    .find(|candidate| {
+                        candidate.case == sibling_case.map(|(ordinal, _)| ordinal)
+                            && candidate.value_parameter.is_none()
+                            && candidate.identity == sibling_name
+                    })
+                    .map(|candidate| (candidate.id, candidate.value_type))
+            })?;
+        let ValueType::Scalar(sibling_scalar, ..) = sibling_value_type else {
             return None;
         };
         if sibling_scalar != expected_scalar {
             return None;
         }
         let mut sibling_path = Vec::with_capacity(2);
-        if let Some(case_id) = sibling_case {
+        if let Some((_, case_id)) = sibling_case {
             sibling_path.push(CanonicalStructuralPathSegment::Case(case_id));
         }
-        sibling_path.push(CanonicalStructuralPathSegment::Field(sibling.id));
+        sibling_path.push(CanonicalStructuralPathSegment::Field(sibling_id));
         match sibling_scalar {
             ScalarType::Integer(integer_type) => Some(ScalarTerm::IntegerField {
                 version: ContentPlaceVersion::Current,
