@@ -1,0 +1,72 @@
+// Standalone Phase X3 CLI runner for `check-rules`, `audit-diff`, and
+// `check-portable-services` with unbounded dynamic CLI argument collection.
+
+use {xtask_portable_services}/mod.omg as portable_services;
+use {xtask_rules}/audit_diff.omg;
+use {xtask_rules}/bytes_core.omg as byte_helpers;
+use {xtask_rules}/dynamic_storage.omg as dyn;
+use {xtask_rules}/mod.omg as rules_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg as stdout_api;
+use {system}/console/stderr.omg as stderr_api;
+use {system}/time/time_host.omg as clock_api;
+use {system}/virtual_memory/virtual_memory.omg as vm_api;
+
+public machine main()
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
+    let exit_code: i32 = match |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Failed -> {
+            |stderr_api|::ErrorConsole::write_line("x3-cli: out of memory allocating argument list");
+            1
+        },
+        |dyn|::StringListOutcome::Ok { list as initial_list } ->
+            match |dyn|::collect_all_cli_arguments(move initial_list) {
+                |dyn|::StringListPushOutcome::Failed { list as failed_list } -> {
+                    |dyn|::string_list_release(move failed_list);
+                    |stderr_api|::ErrorConsole::write_line("x3-cli: failed to read CLI arguments");
+                    1
+                },
+                |dyn|::StringListPushOutcome::Ok { list as arguments } -> {
+                    let result_code: i32 = match arguments.count < 2 {
+                        true -> {
+                            |stdout_api|::Console::write_line("usage: x3-cli <check-rules|audit-diff|check-portable-services> [options]");
+                            2
+                        },
+                        false -> {
+                            let arg_text_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@arguments.text.run);
+                            let subcommand_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@arguments, 1, arg_text_bytes.length);
+                            let subcommand: @[u8] = @arg_text_bytes[subcommand_span.start..subcommand_span.end_offset];
+                            match |byte_helpers|::slice_equal(subcommand, "check-rules") {
+                                true -> blocks? |rules_mod|::run_cli_from_list(@arguments, 2),
+                                false ->
+                                    match |byte_helpers|::slice_equal(subcommand, "audit-diff") {
+                                        true -> blocks? |audit_diff|::run_cli_from_list(@arguments, 2),
+                                        false ->
+                                            match |byte_helpers|::slice_equal(subcommand, "check-portable-services") {
+                                                true -> blocks? |portable_services|::run_cli_from_list(@arguments, 2),
+                                                false -> {
+                                                    |stderr_api|::ErrorConsole::write("x3-cli: unknown subcommand `");
+                                                    |stderr_api|::ErrorConsole::write(subcommand);
+                                                    |stderr_api|::ErrorConsole::write_line("`");
+                                                    2
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    |dyn|::string_list_release(move arguments);
+                    result_code
+                }
+            }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+}

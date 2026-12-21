@@ -1,0 +1,1681 @@
+// Lexical fact, limit, and provider-selection extractors for `portable_services`
+// ported 1:1 from `tools/xtask/src/portable_services.rs`.
+
+use {xtask_rules}/bytes_core.omg as byte_helpers;
+use {xtask_rules}/dynamic_storage.omg as dyn;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm_api;
+
+public data WordToken [copy] {
+    found: bool;
+    start: u64;
+    end: u64;
+    next_offset: u64;
+}
+
+public data SelectionLookupOutcome [linear] {
+    found: bool;
+    row_index: u64;
+    scratch: |byte_helpers|::DynamicBytes;
+}
+
+data SplitTwoOutcome<'a> {
+    valid: bool;
+    first: @'a [u8];
+    second: @'a [u8];
+}
+
+public data ProviderSelectionTable [linear] {
+    services: |dyn|::StringList;
+    targets: |dyn|::StringList;
+    files: |dyn|::StringList;
+    providers: |dyn|::StringList;
+    pair_map: |dyn|::StringMap;
+    distinct_services: |dyn|::StringList;
+    distinct_service_map: |dyn|::StringMap;
+}
+
+public data SelectionTableOutcome {
+    case Ok(table: ProviderSelectionTable);
+    case Failed(error_message: |byte_helpers|::DynamicBytes);
+}
+
+public data FileAliasTable [linear] {
+    aliases: |dyn|::StringList;
+    paths: |dyn|::StringList;
+    alias_map: |dyn|::StringMap;
+}
+
+public data AliasTableOutcome {
+    case Ok(table: FileAliasTable);
+    case Failed;
+}
+
+public data SourceReadOutcome {
+    case Ok(text: |byte_helpers|::DynamicBytes);
+    case Failed(error_message: |byte_helpers|::DynamicBytes);
+}
+
+machine append_bytes_safe(
+    target: |byte_helpers|::DynamicBytes,
+    slice: @[u8]
+) -> |byte_helpers|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |byte_helpers|::buffer_append_bytes(move target, slice) {
+        |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
+        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
+            |byte_helpers|::buffer_release(move failed);
+            crash Abort;
+        }
+    }
+}
+
+machine append_byte_safe(
+    target: |byte_helpers|::DynamicBytes,
+    byte_value: u8
+) -> |byte_helpers|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |byte_helpers|::buffer_append_byte(move target, byte_value) {
+        |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
+        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
+            |byte_helpers|::buffer_release(move failed);
+            crash Abort;
+        }
+    }
+}
+
+public machine make_bytes(
+    text: @[u8]
+) -> |byte_helpers|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let initial_capacity: u64 = match text.length > 64 {
+        true -> text.length +| 16,
+        false -> 64
+    };
+    transition |byte_helpers|::buffer_allocate(initial_capacity) {
+        |byte_helpers|::BufferCreateOutcome::Failed -> {
+            crash Abort;
+        },
+        |byte_helpers|::BufferCreateOutcome::Ok { buffer as allocated } -> append_bytes_safe(move allocated, text)
+    }
+}
+
+machine push_string_safe(
+    list: |dyn|::StringList,
+    text: @[u8]
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |dyn|::string_list_push(move list, text) {
+        |dyn|::StringListPushOutcome::Ok { list as updated } -> move updated,
+        |dyn|::StringListPushOutcome::Failed { list as unchanged } -> {
+            |dyn|::string_list_release(move unchanged);
+            crash Abort;
+        }
+    }
+}
+
+machine insert_map_safe(
+    map: |dyn|::StringMap,
+    key: @[u8],
+    mapped_value: u64
+) -> |dyn|::StringMap
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |dyn|::string_map_insert_or_set(move map, key, mapped_value) {
+        |dyn|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
+        |dyn|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
+        |dyn|::MapInsertOutcome::Failed { map as unchanged } -> {
+            |dyn|::string_map_release(move unchanged);
+            crash Abort;
+        }
+    }
+}
+
+public machine is_word(
+    byte_value: u8
+) -> bool
+    reaches none {
+    (byte_value >= 97 && byte_value <= 122) || (byte_value >= 65 && byte_value <= 90) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95
+}
+
+public machine is_ascii_alpha(
+    byte_value: u8
+) -> bool
+    reaches none {
+    (byte_value >= 97 && byte_value <= 122) || (byte_value >= 65 && byte_value <= 90)
+}
+
+public machine ident<'a>(
+    text: @'a [u8]
+) -> @'a [u8]
+    ensures result.length <= text.length
+    reaches none {
+    transition text.length == 0 {
+        true -> @text[0..0],
+        false -> {
+            let first_byte: u8 = text[0];
+            match is_ascii_alpha(first_byte) || first_byte == 95 {
+                false -> @text[0..0],
+                true -> {
+                    let ident_end: u64 = scan_word(text, 1);
+                    @text[0..ident_end]
+                }
+            }
+        }
+    }
+
+    machine scan_word(
+        text: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none
+        ensures result >= offset && result <= text.length {
+        transition offset < text.length {
+            false -> offset,
+            true ->
+                match is_word(text[offset]) {
+                    true -> scan_word(text, offset + 1),
+                    false -> offset
+                }
+        }
+    }
+}
+
+public machine next_word(
+    text: @[u8],
+    start_offset: u64
+) -> WordToken
+    ensures !result.found || (result.start <= result.end && result.end <= text.length && result.next_offset <= text.length)
+    terminates?
+    reaches none {
+    scan_loop(text, start_offset)
+
+    machine scan_loop(
+        text: @[u8],
+        offset: u64
+    ) -> WordToken
+        ensures !result.found || (result.start <= result.end && result.end <= text.length && result.next_offset <= text.length)
+        terminates?
+        reaches none {
+        transition offset < text.length {
+            false -> WordToken { found: false, start: 0, end: 0, next_offset: text.length },
+            true -> {
+                let starts_word: bool = is_word(text[offset]) && (offset == 0 || !is_word(text[offset - 1]));
+                match starts_word {
+                    false -> scan_loop(text, offset + 1),
+                    true -> {
+                        let word_end: u64 = advance_word(text, offset);
+                        match |byte_helpers|::is_ascii_digit(text[offset]) {
+                            true -> scan_loop(text, word_end),
+                            false -> WordToken {
+                                    found: true,
+                                    start: offset,
+                                    end: word_end,
+                                    next_offset: word_end
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine advance_word(
+        text: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none
+        ensures result >= offset && result <= text.length {
+        transition offset < text.length {
+            false -> offset,
+            true ->
+                match is_word(text[offset]) {
+                    true -> advance_word(text, offset + 1),
+                    false -> offset
+                }
+        }
+    }
+}
+
+public machine is_lower_ident(
+    word: @[u8]
+) -> bool
+    reaches none {
+    transition word.length == 0 {
+        true -> false,
+        false -> {
+            let first_byte: u8 = word[0];
+            match (first_byte >= 97 && first_byte <= 122) || first_byte == 95 {
+                false -> false,
+                true -> check_rest(word, 1)
+            }
+        }
+    }
+
+    machine check_rest(
+        word: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= word.length
+        terminates by word.length - offset
+        reaches none {
+        transition offset < word.length {
+            false -> true,
+            true -> {
+                let byte_value: u8 = word[offset];
+                let allowed: bool = (byte_value >= 97 && byte_value <= 122) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95;
+                match allowed {
+                    true -> check_rest(word, offset + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine skip_whitespace(
+    text: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= text.length
+    terminates by text.length - offset
+    reaches none
+    ensures result <= text.length {
+    transition offset < text.length {
+        false -> offset,
+        true ->
+            match |byte_helpers|::is_ascii_whitespace(text[offset]) {
+                true -> skip_whitespace(text, offset + 1),
+                false -> offset
+            }
+    }
+}
+
+public machine call_arguments_start(
+    text: @[u8]
+) -> |byte_helpers|::FindOutcome
+    reaches none {
+    let after_leading: u64 = skip_whitespace(text, 0);
+    let trimmed: @[u8] = @text[after_leading..text.length];
+    let after_generics: u64 = match |byte_helpers|::starts_with(trimmed, "::<") {
+        true ->
+            match text.length >= 3 && after_leading <= text.length - 3 {
+                true -> scan_generic_close(text, after_leading + 3),
+                false -> 18446744073709551615u64
+            },
+        false ->
+            match trimmed.length > 0 && trimmed[0] == 60 && text.length >= 1 && after_leading <= text.length - 1 {
+                true -> scan_generic_close(text, after_leading + 1),
+                false -> after_leading
+            }
+    };
+    transition after_generics == 18446744073709551615u64 || after_generics > text.length {
+        true -> |byte_helpers|::FindOutcome::NotFound,
+        false -> {
+            let after_ws: u64 = skip_whitespace(text, after_generics);
+            match after_ws < text.length && text[after_ws] == 40 {
+                true -> |byte_helpers|::FindOutcome::Found { index: after_ws + 1 },
+                false -> |byte_helpers|::FindOutcome::NotFound
+            }
+        }
+    }
+
+    machine scan_generic_close(
+        text: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= text.length
+        ensures result == 18446744073709551615u64 || result <= text.length
+        terminates by text.length - offset
+        reaches none {
+        transition offset < text.length {
+            false -> 18446744073709551615u64,
+            true -> {
+                let byte_value: u8 = text[offset];
+                match byte_value == 62 {
+                    true -> offset + 1,
+                    false ->
+                        match byte_value == 40 || byte_value == 41 {
+                            true -> 18446744073709551615u64,
+                            false -> scan_generic_close(text, offset + 1)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine opens_call(
+    text: @[u8]
+) -> bool
+    reaches none {
+    transition call_arguments_start(text) {
+        |byte_helpers|::FindOutcome::Found { index as _ } -> true,
+        |byte_helpers|::FindOutcome::NotFound -> false
+    }
+}
+
+public machine strip_comments(
+    text: @[u8],
+    output: |byte_helpers|::DynamicBytes
+) -> |byte_helpers|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    mutable mutable_output: |byte_helpers|::DynamicBytes = move output;
+    |byte_helpers|::buffer_clear(@mutable mutable_output);
+    strip_lines(text, 0, move mutable_output)
+
+    machine strip_lines(
+        text: @[u8],
+        offset: u64,
+        out: |byte_helpers|::DynamicBytes
+    ) -> |byte_helpers|::DynamicBytes
+        requires offset <= text.length
+        crashes? Trap
+        crashes? Abort
+        terminates by text.length - offset
+        reaches |vm_api|::OsPageMemory {
+        transition offset < text.length {
+            false -> move out,
+            true ->
+                match |byte_helpers|::find_byte_from(text, 10, offset) {
+                    |byte_helpers|::FindOutcome::Found { index } -> {
+                        let slice_end: u64 = index + 1;
+                        let line_chunk: @[u8] = @text[offset..slice_end];
+                        let next_out: |byte_helpers|::DynamicBytes = match |byte_helpers|::find_subslice_from(line_chunk, "//", 0) {
+                            |byte_helpers|::FindOutcome::NotFound -> append_bytes_safe(move out, line_chunk),
+                            |byte_helpers|::FindOutcome::Found { index as comment_at } -> {
+                                let with_code: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, @line_chunk[0..comment_at]);
+                                append_byte_safe(move with_code, 10)
+                            }
+                        };
+                        strip_lines(text, slice_end, move next_out)
+                    },
+                    |byte_helpers|::FindOutcome::NotFound -> {
+                        let line_chunk: @[u8] = @text[offset..text.length];
+                        match |byte_helpers|::find_subslice_from(line_chunk, "//", 0) {
+                            |byte_helpers|::FindOutcome::NotFound -> append_bytes_safe(move out, line_chunk),
+                            |byte_helpers|::FindOutcome::Found { index as comment_at } -> append_bytes_safe(move out, @line_chunk[0..comment_at])
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine service_name<'a>(
+    name: @'a [u8]
+) -> @'a [u8]
+    reaches none {
+    scan_last_colon(name, name.length)
+
+    machine scan_last_colon(
+        name: @'a [u8],
+        remaining_position: u64
+    ) -> @'a [u8]
+        requires remaining_position <= name.length
+        terminates by remaining_position
+        reaches none {
+        transition remaining_position >= 2 {
+            false -> name,
+            true ->
+                match name[remaining_position - 2] == 58 && name[remaining_position - 1] == 58 {
+                    true -> @name[remaining_position..name.length],
+                    false -> scan_last_colon(name, remaining_position - 1)
+                }
+        }
+    }
+}
+
+public machine release_file_alias_table(
+    table: FileAliasTable
+)
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    |dyn|::string_list_release(move table.aliases);
+    |dyn|::string_list_release(move table.paths);
+    |dyn|::string_map_release(move table.alias_map);
+}
+
+public machine file_aliases(
+    source: @[u8]
+) -> AliasTableOutcome
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    transition |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Failed -> AliasTableOutcome::Failed,
+        |dyn|::StringListOutcome::Ok { list as aliases_list } ->
+            match |dyn|::string_list_new() {
+                |dyn|::StringListOutcome::Failed -> {
+                    |dyn|::string_list_release(move aliases_list);
+                    AliasTableOutcome::Failed
+                },
+                |dyn|::StringListOutcome::Ok { list as paths_list } ->
+                    match |dyn|::string_map_new() {
+                        |dyn|::StringMapOutcome::Failed -> {
+                            |dyn|::string_list_release(move aliases_list);
+                            |dyn|::string_list_release(move paths_list);
+                            AliasTableOutcome::Failed
+                        },
+                        |dyn|::StringMapOutcome::Ok { map as created_map } -> {
+                            let built: FileAliasTable = parse_lines(
+                                source,
+                                0,
+                                FileAliasTable {
+                                    aliases: move aliases_list,
+                                    paths: move paths_list,
+                                    alias_map: move created_map
+                                }
+                            );
+                            AliasTableOutcome::Ok { table: move built }
+                        }
+                    }
+            }
+    }
+
+    machine parse_lines(
+        source: @[u8],
+        offset: u64,
+        table: FileAliasTable
+    ) -> FileAliasTable
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition offset < source.length {
+            false -> move table,
+            true -> {
+                let split: |dyn|::LineSplit = |dyn|::next_line_split(source, offset);
+                match split.has_line {
+                    false -> move table,
+                    true -> {
+                        let line_view: @[u8] = @source[split.line_start..split.line_end];
+                        let trim_s: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(line_view);
+                        let trimmed: @[u8] = @line_view[trim_s.start..trim_s.end_offset];
+                        let is_use: bool = trimmed.length >= 5 && |byte_helpers|::starts_with(trimmed, "use ") && |byte_helpers|::ends_with(trimmed, ";");
+                        let next_table: FileAliasTable = match is_use {
+                            false -> move table,
+                            true -> {
+                                let import_body: @[u8] = @trimmed[4..(trimmed.length - 1)];
+                                record_import(import_body, move table)
+                            }
+                        };
+                        parse_lines(source, split.next_offset, move next_table)
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_import(
+        import_body: @[u8],
+        table: FileAliasTable
+    ) -> FileAliasTable
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |byte_helpers|::find_subslice_from(import_body, " as ", 0) {
+            |byte_helpers|::FindOutcome::Found { index as as_position } -> {
+                let file_part_view: @[u8] = @import_body[0..as_position];
+                let alias_part_view: @[u8] = @import_body[(as_position + 4)..import_body.length];
+                let file_trim: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(file_part_view);
+                let alias_trim: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(alias_part_view);
+                commit_import(@file_part_view[file_trim.start..file_trim.end_offset], @alias_part_view[alias_trim.start..alias_trim.end_offset], move table)
+            },
+            |byte_helpers|::FindOutcome::NotFound -> {
+                let name_span: |byte_helpers|::ByteSpan = |byte_helpers|::path_file_name_span(import_body);
+                let file_name: @[u8] = @import_body[name_span.start..name_span.end_offset];
+                let resolved_alias: @[u8] = match |byte_helpers|::rfind_byte(file_name, 46) {
+                    |byte_helpers|::FindOutcome::Found { index as dot_position } -> @file_name[0..dot_position],
+                    |byte_helpers|::FindOutcome::NotFound -> file_name
+                };
+                commit_import(import_body, resolved_alias, move table)
+            }
+        }
+    }
+
+    machine commit_import(
+        resolved_file: @[u8],
+        resolved_alias: @[u8],
+        table: FileAliasTable
+    ) -> FileAliasTable
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition resolved_alias.length > 0 && resolved_file.length > 0 {
+            false -> move table,
+            true -> {
+                let FileAliasTable {
+                    aliases as old_aliases,
+                    paths as old_paths,
+                    alias_map as old_map
+                } = move table;
+                let entry_index: u64 = old_aliases.count;
+                let new_aliases: |dyn|::StringList = push_string_safe(move old_aliases, resolved_alias);
+                let new_paths: |dyn|::StringList = push_string_safe(move old_paths, resolved_file);
+                let new_map: |dyn|::StringMap = insert_map_safe(move old_map, resolved_alias, entry_index);
+                FileAliasTable {
+                    aliases: move new_aliases,
+                    paths: move new_paths,
+                    alias_map: move new_map
+                }
+            }
+        }
+    }
+}
+
+machine new_list_abort(
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Ok { list } -> move list,
+        |dyn|::StringListOutcome::Failed -> {
+            crash Abort;
+        }
+    }
+}
+
+machine new_map_abort(
+) -> |dyn|::StringMap
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |dyn|::string_map_new() {
+        |dyn|::StringMapOutcome::Ok { map } -> move map,
+        |dyn|::StringMapOutcome::Failed -> {
+            crash Abort;
+        }
+    }
+}
+
+public machine provider_selection_table_new(
+) -> SelectionTableOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    SelectionTableOutcome::Ok {
+        table: ProviderSelectionTable {
+            services: new_list_abort(),
+            targets: new_list_abort(),
+            files: new_list_abort(),
+            providers: new_list_abort(),
+            pair_map: new_map_abort(),
+            distinct_services: new_list_abort(),
+            distinct_service_map: new_map_abort()
+        }
+    }
+}
+
+public machine release_provider_selection_table(
+    table: ProviderSelectionTable
+)
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    |dyn|::string_list_release(move table.services);
+    |dyn|::string_list_release(move table.targets);
+    |dyn|::string_list_release(move table.files);
+    |dyn|::string_list_release(move table.providers);
+    |dyn|::string_map_release(move table.pair_map);
+    |dyn|::string_list_release(move table.distinct_services);
+    |dyn|::string_map_release(move table.distinct_service_map);
+}
+
+public machine format_selection_key(
+    service: @[u8],
+    target: @[u8],
+    storage: |byte_helpers|::DynamicBytes
+) -> |byte_helpers|::DynamicBytes
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    mutable cleared_out: |byte_helpers|::DynamicBytes = move storage;
+    |byte_helpers|::buffer_clear(@mutable cleared_out);
+    let out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move cleared_out, service);
+    let out1: |byte_helpers|::DynamicBytes = append_byte_safe(move out0, 9);
+    append_bytes_safe(move out1, target)
+}
+
+public machine selection_lookup(
+    table: @ProviderSelectionTable,
+    service: @[u8],
+    target: @[u8],
+    scratch: |byte_helpers|::DynamicBytes
+) -> SelectionLookupOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let key_storage: |byte_helpers|::DynamicBytes = format_selection_key(service, target, move scratch);
+    let key_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_storage.run);
+    let safe_key_length: u64 = |byte_helpers|::min_u64(key_storage.length, key_view.length);
+    let key_slice: @[u8] = @key_view[0..safe_key_length];
+    transition |dyn|::string_map_lookup(@table.pair_map, key_slice) {
+        |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> SelectionLookupOutcome { found: true, row_index: value, scratch: move key_storage },
+        |dyn|::MapLookupOutcome::NotFound -> SelectionLookupOutcome { found: false, row_index: 0, scratch: move key_storage }
+    }
+}
+
+machine selection_insert_entry(
+    table: ProviderSelectionTable,
+    service: @[u8],
+    target: @[u8],
+    file: @[u8],
+    provider: @[u8],
+    reject_duplicate: bool,
+    source_file_for_error: @[u8]
+) -> SelectionTableOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let key_storage: |byte_helpers|::DynamicBytes = format_selection_key(service, target, make_bytes(""));
+    let key_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_storage.run);
+    let safe_key_length: u64 = |byte_helpers|::min_u64(key_storage.length, key_view.length);
+    let key_slice: @[u8] = @key_view[0..safe_key_length];
+    let existing: bool = match |dyn|::string_map_lookup(@table.pair_map, key_slice) {
+        |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
+        |dyn|::MapLookupOutcome::NotFound -> false
+    };
+    match existing && reject_duplicate {
+        true -> {
+            let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("duplicate provider for "), service);
+            let error_step_one: |byte_helpers|::DynamicBytes = append_bytes_safe(move error_step_zero, " on ");
+            let error_step_two: |byte_helpers|::DynamicBytes = append_bytes_safe(move error_step_one, target);
+            let error_step_three: |byte_helpers|::DynamicBytes = append_bytes_safe(move error_step_two, " in ");
+            let error_step_four: |byte_helpers|::DynamicBytes = append_bytes_safe(move error_step_three, source_file_for_error);
+            |byte_helpers|::buffer_release(move key_storage);
+            release_provider_selection_table(move table);
+            SelectionTableOutcome::Failed { error_message: move error_step_four }
+        },
+        false -> {
+            let ProviderSelectionTable {
+                services as old_services,
+                targets as old_targets,
+                files as old_files,
+                providers as old_providers,
+                pair_map as old_pair_map,
+                distinct_services as old_distinct,
+                distinct_service_map as old_distinct_map
+            } = move table;
+            let row_index: u64 = old_services.count;
+            let new_services: |dyn|::StringList = push_string_safe(move old_services, service);
+            let new_targets: |dyn|::StringList = push_string_safe(move old_targets, target);
+            let new_files: |dyn|::StringList = push_string_safe(move old_files, file);
+            let new_providers: |dyn|::StringList = push_string_safe(move old_providers, provider);
+            let new_pair_map: |dyn|::StringMap = insert_map_safe(move old_pair_map, key_slice, row_index);
+            |byte_helpers|::buffer_release(move key_storage);
+            let has_service: bool = match |dyn|::string_map_lookup(@old_distinct_map, service) {
+                |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
+                |dyn|::MapLookupOutcome::NotFound -> false
+            };
+            let svc_index: u64 = old_distinct.count;
+            let new_distinct: |dyn|::StringList = match has_service {
+                true -> move old_distinct,
+                false -> push_string_safe(move old_distinct, service)
+            };
+            let new_distinct_map: |dyn|::StringMap = match has_service {
+                true -> move old_distinct_map,
+                false -> insert_map_safe(move old_distinct_map, service, svc_index)
+            };
+            SelectionTableOutcome::Ok {
+                table: ProviderSelectionTable {
+                    services: move new_services,
+                    targets: move new_targets,
+                    files: move new_files,
+                    providers: move new_providers,
+                    pair_map: move new_pair_map,
+                    distinct_services: move new_distinct,
+                    distinct_service_map: move new_distinct_map
+                }
+            }
+        }
+    }
+}
+
+public machine provider_selections(
+    build_text: @[u8],
+    table: ProviderSelectionTable
+) -> SelectionTableOutcome
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    transition file_aliases(build_text) {
+        AliasTableOutcome::Failed -> {
+            release_provider_selection_table(move table);
+            SelectionTableOutcome::Failed { error_message: make_bytes("out of memory") }
+        },
+        AliasTableOutcome::Ok { table as aliases } -> {
+            let result: SelectionTableOutcome = parse_calls(build_text, 0, @aliases, move table);
+            release_file_alias_table(move aliases);
+            move result
+        }
+    }
+
+    machine parse_calls(
+        build_text: @[u8],
+        offset: u64,
+        aliases: @FileAliasTable,
+        table: ProviderSelectionTable
+    ) -> SelectionTableOutcome
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let marker: @[u8] = "Build::select_provider::<";
+        transition |byte_helpers|::find_subslice_from(build_text, marker, offset) {
+            |byte_helpers|::FindOutcome::NotFound -> SelectionTableOutcome::Ok { table: move table },
+            |byte_helpers|::FindOutcome::Found { index as start_at } -> {
+                let after_marker: u64 = start_at + marker.length;
+                match |byte_helpers|::find_byte_from(build_text, 62, after_marker) {
+                    |byte_helpers|::FindOutcome::NotFound -> SelectionTableOutcome::Ok { table: move table },
+                    |byte_helpers|::FindOutcome::Found { index as close_gt } -> {
+                        let generics_slice: @[u8] = @build_text[after_marker..close_gt];
+                        let after_ws: u64 = skip_whitespace(build_text, close_gt + 1);
+                        match after_ws < build_text.length && build_text[after_ws] == 40 {
+                            false -> parse_calls(build_text, after_marker, aliases, move table),
+                            true -> {
+                                let args_start: u64 = after_ws + 1;
+                                match |byte_helpers|::find_byte_from(build_text, 41, args_start) {
+                                    |byte_helpers|::FindOutcome::NotFound -> parse_calls(build_text, after_marker, aliases, move table),
+                                    |byte_helpers|::FindOutcome::Found { index as close_paren } -> {
+                                        let args_slice: @[u8] = @build_text[args_start..close_paren];
+                                        let step_outcome: SelectionTableOutcome = handle_match(generics_slice, args_slice, aliases, move table);
+                                        match step_outcome {
+                                            SelectionTableOutcome::Failed { error_message } ->
+                                                SelectionTableOutcome::Failed { error_message: move error_message },
+                                            SelectionTableOutcome::Ok { table as updated } -> parse_calls(build_text, after_marker, aliases, move updated)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine split_two_trimmed<'a>(
+        text: @'a [u8]
+    ) -> SplitTwoOutcome<'a>
+        reaches none {
+        transition |byte_helpers|::find_byte_from(text, 44, 0) {
+            |byte_helpers|::FindOutcome::NotFound -> SplitTwoOutcome { valid: false, first: "", second: "" },
+            |byte_helpers|::FindOutcome::Found { index as first_comma } ->
+                match |byte_helpers|::find_byte_from(text, 44, first_comma + 1) {
+                    |byte_helpers|::FindOutcome::Found { index as _ } -> SplitTwoOutcome { valid: false, first: "", second: "" },
+                    |byte_helpers|::FindOutcome::NotFound ->
+                        SplitTwoOutcome {
+                            valid: true,
+                            first: |byte_helpers|::trim_ascii_whitespace(@text[0..first_comma]),
+                            second: |byte_helpers|::trim_ascii_whitespace(@text[(first_comma + 1)..text.length])
+                        }
+                }
+        }
+    }
+
+    machine handle_match(
+        generics_slice: @[u8],
+        args_slice: @[u8],
+        aliases: @FileAliasTable,
+        table: ProviderSelectionTable
+    ) -> SelectionTableOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        let generic_parts: SplitTwoOutcome<'_> = split_two_trimmed(generics_slice);
+        let arg_parts: SplitTwoOutcome<'_> = split_two_trimmed(args_slice);
+        transition generic_parts.valid && arg_parts.valid {
+            false -> SelectionTableOutcome::Ok { table: move table },
+            true -> {
+                let service_view: @[u8] = generic_parts.first;
+                let provider_expr: @[u8] = generic_parts.second;
+                let target_expr: @[u8] = arg_parts.second;
+                match provider_expr.length > 0 && provider_expr[0] == 124 {
+                    false -> selection_insert_entry(move table, service_name(service_view), target_expr, "build.omg", provider_expr, false, "build.omg"),
+                    true ->
+                        match |byte_helpers|::find_subslice_from(provider_expr, "|::", 1) {
+                            |byte_helpers|::FindOutcome::NotFound ->
+                                selection_insert_entry(move table, service_name(service_view), target_expr, "build.omg", provider_expr, false, "build.omg"),
+                            |byte_helpers|::FindOutcome::Found { index as sep_position } -> {
+                                let alias: @[u8] = @provider_expr[1..sep_position];
+                                let provider_name: @[u8] = @provider_expr[(sep_position + 3)..provider_expr.length];
+                                match |dyn|::string_map_lookup(@aliases.alias_map, alias) {
+                                    |dyn|::MapLookupOutcome::NotFound -> {
+                                        let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(
+                                            make_bytes("unknown provider file alias `"),
+                                            alias
+                                        );
+                                        let failure_message_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(move error_step_zero, "`");
+                                        release_provider_selection_table(move table);
+                                        SelectionTableOutcome::Failed { error_message: move failure_message_buffer }
+                                    },
+                                    |dyn|::MapLookupOutcome::Found { entry_index as _, value as alias_index } -> {
+                                        let ap_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.paths.text.run);
+                                        let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.paths, alias_index, ap_text_view.length);
+                                        let file_path: @[u8] = @ap_text_view[fp_span.start..fp_span.end_offset];
+                                        selection_insert_entry(
+                                            move table,
+                                            service_name(service_view),
+                                            target_expr,
+                                            file_path,
+                                            provider_name,
+                                            false,
+                                            "build.omg"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine is_package_relative_import(
+    file: @[u8]
+) -> bool
+    reaches none {
+    transition file.length == 0 || |byte_helpers|::is_path_separator(file[0]) {
+        true -> false,
+        false -> check_segments(file, 0)
+    }
+
+    machine check_segments(
+        file: @[u8],
+        segment_start: u64
+    ) -> bool
+        requires segment_start <= file.length
+        terminates by file.length - segment_start
+        reaches none {
+        transition segment_start < file.length {
+            false -> true,
+            true -> {
+                let next_slash: u64 = next_sep(file, segment_start);
+                let segment: @[u8] = @file[segment_start..next_slash];
+                let bad_segment: bool = segment.length == 0 || |byte_helpers|::slice_equal(segment, ".") || |byte_helpers|::slice_equal(segment, "..")
+                    || has_drive_colon(segment);
+                match bad_segment {
+                    true -> false,
+                    false -> {
+                        let advance_position: u64 = match next_slash < file.length {
+                            true -> next_slash + 1,
+                            false -> file.length
+                        };
+                        match next_slash < file.length && advance_position == file.length {
+                            true -> false,
+                            false -> check_segments(file, advance_position)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine next_sep(
+        file: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= file.length
+        terminates by file.length - offset
+        reaches none
+        ensures result >= offset && result <= file.length {
+        transition offset < file.length {
+            false -> offset,
+            true ->
+                match |byte_helpers|::is_path_separator(file[offset]) {
+                    true -> offset,
+                    false -> next_sep(file, offset + 1)
+                }
+        }
+    }
+
+    machine has_drive_colon(
+        segment: @[u8]
+    ) -> bool
+        reaches none {
+        segment.length >= 2 && segment[1] == 58 && is_ascii_alpha(segment[0])
+    }
+}
+
+public machine system_source(
+    system_root: @[u8],
+    relative_file: @[u8]
+) -> SourceReadOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    transition is_package_relative_import(relative_file) {
+        false -> {
+            let failure_message_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("expected a package-relative import: "), relative_file);
+            SourceReadOutcome::Failed { error_message: move failure_message_buffer }
+        },
+        true -> {
+            let full_path: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(make_bytes(""), system_root, relative_file) {
+                |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
+                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
+            };
+            let bytes_view: |byte_helpers|::DynamicBytes = make_bytes("");
+            let full_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+            let safe_fp_length: u64 = |byte_helpers|::min_u64(full_path.length, full_path_view.length);
+            let read_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(@full_path_view[0..safe_fp_length], move bytes_view);
+            match read_outcome {
+                |dyn|::FileReadOutcome::Failed { buffer as failed_read } -> {
+                    |byte_helpers|::buffer_release(move failed_read);
+                    let fp_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+                    let safe_fp_err_length: u64 = |byte_helpers|::min_u64(full_path.length, fp_err_view.length);
+                    let failure_message_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(
+                        make_bytes("cannot read "),
+                        @fp_err_view[0..safe_fp_err_length]
+                    );
+                    |byte_helpers|::buffer_release(move full_path);
+                    SourceReadOutcome::Failed { error_message: move failure_message_buffer }
+                },
+                |dyn|::FileReadOutcome::Ok { buffer as loaded } -> {
+                    let loaded_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@loaded.run);
+                    let safe_loaded_length: u64 = |byte_helpers|::min_u64(loaded.length, loaded_view.length);
+                    let valid_text: bool8 = |byte_obs|::valid_utf8(@loaded_view[0..safe_loaded_length]);
+                    match valid_text {
+                        false -> {
+                            |byte_helpers|::buffer_release(move loaded);
+                            let fp_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+                            let safe_fp_err_length: u64 = |byte_helpers|::min_u64(full_path.length, fp_err_view.length);
+                            let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(
+                                make_bytes("cannot read "),
+                                @fp_err_view[0..safe_fp_err_length]
+                            );
+                            let error_step_one: |byte_helpers|::DynamicBytes = append_bytes_safe(move error_step_zero, ": invalid UTF-8");
+                            |byte_helpers|::buffer_release(move full_path);
+                            SourceReadOutcome::Failed { error_message: move error_step_one }
+                        },
+                        true -> {
+                            |byte_helpers|::buffer_release(move full_path);
+                            let loaded_ok_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@loaded.run);
+                            let safe_loaded_ok_length: u64 = |byte_helpers|::min_u64(loaded.length, loaded_ok_view.length);
+                            let stripped: |byte_helpers|::DynamicBytes = strip_comments(@loaded_ok_view[0..safe_loaded_ok_length], make_bytes(""));
+                            |byte_helpers|::buffer_release(move loaded);
+                            SourceReadOutcome::Ok { text: move stripped }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine system_selections(
+    system_root: @[u8]
+) -> SelectionTableOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    transition blocks? system_source(system_root, "build.omg") {
+        SourceReadOutcome::Failed { error_message } -> SelectionTableOutcome::Failed { error_message: move error_message },
+        SourceReadOutcome::Ok { text as build_source } ->
+            match provider_selection_table_new() {
+                SelectionTableOutcome::Failed { error_message } -> {
+                    |byte_helpers|::buffer_release(move build_source);
+                    SelectionTableOutcome::Failed { error_message: move error_message }
+                },
+                SelectionTableOutcome::Ok { table as initial_table } -> {
+                    let bs0_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@build_source.run);
+                    let safe_bs0_length: u64 = |byte_helpers|::min_u64(build_source.length, bs0_view.length);
+                    match provider_selections(@bs0_view[0..safe_bs0_length], move initial_table) {
+                        SelectionTableOutcome::Failed { error_message } -> {
+                            |byte_helpers|::buffer_release(move build_source);
+                            SelectionTableOutcome::Failed { error_message: move error_message }
+                        },
+                        SelectionTableOutcome::Ok { table as base_table } -> {
+                            let bs1_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@build_source.run);
+                            let safe_bs1_length: u64 = |byte_helpers|::min_u64(build_source.length, bs1_view.length);
+                            match file_aliases(@bs1_view[0..safe_bs1_length]) {
+                                AliasTableOutcome::Failed -> {
+                                    |byte_helpers|::buffer_release(move build_source);
+                                    release_provider_selection_table(move base_table);
+                                    SelectionTableOutcome::Failed { error_message: make_bytes("out of memory") }
+                                },
+                                AliasTableOutcome::Ok { table as aliases } -> {
+                                    let bs2_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@build_source.run);
+                                    let safe_bs2_length: u64 = |byte_helpers|::min_u64(build_source.length, bs2_view.length);
+                                    let final_outcome: SelectionTableOutcome = blocks? merge_configured_bindings(
+                                        system_root,
+                                        @bs2_view[0..safe_bs2_length],
+                                        @aliases,
+                                        0,
+                                        move base_table
+                                    );
+                                    release_file_alias_table(move aliases);
+                                    |byte_helpers|::buffer_release(move build_source);
+                                    move final_outcome
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine merge_configured_bindings(
+        system_root: @[u8],
+        build_text: @[u8],
+        aliases: @FileAliasTable,
+        alias_position: u64,
+        table: ProviderSelectionTable
+    ) -> SelectionTableOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition alias_position < aliases.aliases.count {
+            false -> SelectionTableOutcome::Ok { table: move table },
+            true -> {
+                let al_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.aliases.text.run);
+                let pa_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.paths.text.run);
+                let al_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.aliases, alias_position, al_text_view.length);
+                let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.paths, alias_position, pa_text_view.length);
+                let alias: @[u8] = @al_text_view[al_span.start..al_span.end_offset];
+                let file_path: @[u8] = @pa_text_view[fp_span.start..fp_span.end_offset];
+                let call_pattern0: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("|"), alias);
+                let call_pattern: |byte_helpers|::DynamicBytes = append_bytes_safe(move call_pattern0, "|::configure(");
+                let pat_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@call_pattern.run);
+                let safe_pat_length: u64 = |byte_helpers|::min_u64(call_pattern.length, pat_view.length);
+                let is_configured: bool = match |byte_helpers|::find_subslice_from(build_text, @pat_view[0..safe_pat_length], 0) {
+                    |byte_helpers|::FindOutcome::Found { index as _ } -> true,
+                    |byte_helpers|::FindOutcome::NotFound -> false
+                };
+                |byte_helpers|::buffer_release(move call_pattern);
+                match is_configured {
+                    false -> blocks? merge_configured_bindings(system_root, build_text, aliases, alias_position + 1, move table),
+                    true ->
+                        match blocks? system_source(system_root, file_path) {
+                            SourceReadOutcome::Failed { error_message } -> {
+                                release_provider_selection_table(move table);
+                                SelectionTableOutcome::Failed { error_message: move error_message }
+                            },
+                            SourceReadOutcome::Ok { text as binding_source } ->
+                                match provider_selection_table_new() {
+                                    SelectionTableOutcome::Failed { error_message } -> {
+                                        |byte_helpers|::buffer_release(move binding_source);
+                                        release_provider_selection_table(move table);
+                                        SelectionTableOutcome::Failed { error_message: move error_message }
+                                    },
+                                    SelectionTableOutcome::Ok { table as empty_sub } -> {
+                                        let bind_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@binding_source.run);
+                                        let safe_bind_length: u64 = |byte_helpers|::min_u64(binding_source.length, bind_view.length);
+                                        let selection_outcome: SelectionTableOutcome = provider_selections(@bind_view[0..safe_bind_length], move empty_sub);
+                                        |byte_helpers|::buffer_release(move binding_source);
+                                        match selection_outcome {
+                                            SelectionTableOutcome::Failed { error_message } -> {
+                                                release_provider_selection_table(move table);
+                                                SelectionTableOutcome::Failed { error_message: move error_message }
+                                            },
+                                            SelectionTableOutcome::Ok { table as sub_table } -> {
+                                                let merged_outcome: SelectionTableOutcome = merge_rows(@sub_table, 0, file_path, move table);
+                                                release_provider_selection_table(move sub_table);
+                                                match merged_outcome {
+                                                    SelectionTableOutcome::Failed { error_message } ->
+                                                        SelectionTableOutcome::Failed { error_message: move error_message },
+                                                    SelectionTableOutcome::Ok { table as next_table } ->
+                                                        blocks? merge_configured_bindings(system_root, build_text, aliases, alias_position + 1, move next_table)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine merge_rows(
+        source: @ProviderSelectionTable,
+        row_position: u64,
+        source_file: @[u8],
+        destination: ProviderSelectionTable
+    ) -> SelectionTableOutcome
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition row_position < source.services.count {
+            false -> SelectionTableOutcome::Ok { table: move destination },
+            true -> {
+                let ss_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.services.text.run);
+                let st_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.targets.text.run);
+                let sf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.files.text.run);
+                let sp_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.providers.text.run);
+                let ss_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.services, row_position, ss_text_view.length);
+                let selection_target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.targets, row_position, st_text_view.length);
+                let selection_file_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.files, row_position, sf_text_view.length);
+                let sp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.providers, row_position, sp_text_view.length);
+                let inserted: SelectionTableOutcome = selection_insert_entry(
+                    move destination,
+                    @ss_text_view[ss_span.start..ss_span.end_offset],
+                    @st_text_view[selection_target_span.start..selection_target_span.end_offset],
+                    @sf_text_view[selection_file_span.start..selection_file_span.end_offset],
+                    @sp_text_view[sp_span.start..sp_span.end_offset],
+                    true,
+                    source_file
+                );
+                match inserted {
+                    SelectionTableOutcome::Failed { error_message } -> SelectionTableOutcome::Failed { error_message: move error_message },
+                    SelectionTableOutcome::Ok { table as updated } -> merge_rows(source, row_position + 1, source_file, move updated)
+                }
+            }
+        }
+    }
+}
+
+public machine comparison_operand<'a>(
+    text: @'a [u8]
+) -> @'a [u8]
+    reaches none {
+    let digit_length: u64 = count_digits(text, 0);
+    transition digit_length > 0 {
+        true -> {
+            let boundary_ok: bool = match digit_length < text.length {
+                false -> true,
+                true -> !is_word(text[digit_length])
+            };
+            match boundary_ok {
+                true -> @text[0..digit_length],
+                false -> @text[0..0]
+            }
+        },
+        false -> {
+            let name_length: u64 = count_lower_snake(text, 0);
+            match name_length > 0 && text.length >= 7 && name_length <= text.length - 7 {
+                false -> @text[0..0],
+                true ->
+                    match |byte_helpers|::starts_with(@text[name_length..text.length], ".length") {
+                        false -> @text[0..0],
+                        true -> {
+                            let end_position: u64 = name_length + 7;
+                            let boundary_ok: bool = match end_position < text.length {
+                                false -> true,
+                                true -> !is_word(text[end_position])
+                            };
+                            match boundary_ok {
+                                true -> @text[0..end_position],
+                                false -> @text[0..0]
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine count_digits(
+        text: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none
+        ensures result <= text.length {
+        transition offset < text.length {
+            false -> offset,
+            true ->
+                match |byte_helpers|::is_ascii_digit(text[offset]) {
+                    true -> count_digits(text, offset + 1),
+                    false -> offset
+                }
+        }
+    }
+
+    machine count_lower_snake(
+        text: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none
+        ensures result <= text.length {
+        transition offset < text.length {
+            false -> offset,
+            true -> {
+                let byte_value: u8 = text[offset];
+                match (byte_value >= 97 && byte_value <= 122) || byte_value == 95 {
+                    true -> count_lower_snake(text, offset + 1),
+                    false -> offset
+                }
+            }
+        }
+    }
+}
+
+public machine limits(
+    clause: @[u8],
+    out_facts: |dyn|::StringMap
+) -> |dyn|::StringMap
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    scan_clause(clause, 0, move out_facts)
+
+    machine match_operator(
+        slice: @[u8]
+    ) -> @[u8]
+        ensures result.length <= slice.length
+        reaches none {
+        match |byte_helpers|::starts_with(slice, "<=") {
+            true -> "<=",
+            false ->
+                match |byte_helpers|::starts_with(slice, ">=") {
+                    true -> ">=",
+                    false ->
+                        match |byte_helpers|::starts_with(slice, "==") {
+                            true -> "==",
+                            false ->
+                                match |byte_helpers|::starts_with(slice, "!=") {
+                                    true -> "!=",
+                                    false ->
+                                        match slice.length > 0 && slice[0] == 60 {
+                                            true -> "<",
+                                            false ->
+                                                match slice.length > 0 && slice[0] == 62 {
+                                                    true -> ">",
+                                                    false -> ""
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine is_trivial_bound(
+        text: @[u8]
+    ) -> bool
+        reaches none {
+        |byte_helpers|::slice_equal(text, "0") || |byte_helpers|::slice_equal(text, "1")
+    }
+
+    machine scan_clause(
+        clause: @[u8],
+        offset: u64,
+        out_facts: |dyn|::StringMap
+    ) -> |dyn|::StringMap
+        requires offset <= clause.length
+        crashes? Trap
+        crashes? Abort
+        terminates by clause.length - offset
+        reaches |vm_api|::OsPageMemory {
+        transition offset < clause.length {
+            false -> move out_facts,
+            true -> {
+                let operator_text: @[u8] = match_operator(@clause[offset..clause.length]);
+                match operator_text.length > 0 && operator_text.length <= clause.length - offset {
+                    false -> scan_clause(clause, offset + 1, move out_facts),
+                    true -> {
+                        let rhs_start: u64 = skip_whitespace(clause, offset + operator_text.length);
+                        let rhs_text: @[u8] = @clause[rhs_start..clause.length];
+                        let next_facts: |dyn|::StringMap = match rhs_text.length > 0 && rhs_text[0] == 45 {
+                            true -> {
+                                let mag_start: u64 = skip_whitespace(rhs_text, 1);
+                                let digits: @[u8] = comparison_operand(@rhs_text[mag_start..rhs_text.length]);
+                                match digits.length > 0 && |byte_helpers|::is_ascii_digit(digits[0]) && !is_trivial_bound(digits) {
+                                    false -> move out_facts,
+                                    true -> record_limit(operator_text, true, digits, move out_facts)
+                                }
+                            },
+                            false -> {
+                                let rhs: @[u8] = comparison_operand(rhs_text);
+                                match rhs.length > 0 && !is_trivial_bound(rhs) {
+                                    false -> move out_facts,
+                                    true -> record_limit(operator_text, false, rhs, move out_facts)
+                                }
+                            }
+                        };
+                        scan_clause(clause, offset + operator_text.length, move next_facts)
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_limit(
+        operator_text: @[u8],
+        negated: bool,
+        operand: @[u8],
+        out_facts: |dyn|::StringMap
+    ) -> |dyn|::StringMap
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        let fact0: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("limit "), operator_text);
+        let fact1: |byte_helpers|::DynamicBytes = append_byte_safe(move fact0, 32);
+        let fact2: |byte_helpers|::DynamicBytes = match negated {
+            true -> append_byte_safe(move fact1, 45),
+            false -> move fact1
+        };
+        let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact2, operand);
+        let ft_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+        let safe_ft_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_view.length);
+        let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_view[0..safe_ft_length], 1);
+        |byte_helpers|::buffer_release(move fact_text);
+        move updated
+    }
+}
+
+public machine top_level_arguments(
+    text: @[u8],
+    out_args: |dyn|::StringList
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    scan_args(text, 0, 0, 0, move out_args)
+
+    machine scan_args(
+        text: @[u8],
+        offset: u64,
+        depth: u64,
+        arg_start: u64,
+        out_args: |dyn|::StringList
+    ) -> |dyn|::StringList
+        requires arg_start <= offset && offset <= text.length
+        crashes? Trap
+        crashes? Abort
+        terminates by text.length - offset
+        reaches |vm_api|::OsPageMemory {
+        transition offset < text.length {
+            false -> {
+                mutable cleared: |dyn|::StringList = move out_args;
+                |dyn|::string_list_clear(@mutable cleared);
+                move cleared
+            },
+            true -> {
+                let byte_value: u8 = text[offset];
+                let is_open: bool = byte_value == 40 || byte_value == 91 || byte_value == 123;
+                let is_close: bool = byte_value == 41 || byte_value == 93 || byte_value == 125;
+                match is_open {
+                    true -> scan_args(text, offset + 1, depth +| 1, arg_start, move out_args),
+                    false ->
+                        match is_close {
+                            true ->
+                                match depth == 0 {
+                                    true -> push_string_safe(move out_args, |byte_helpers|::trim_ascii_whitespace(@text[arg_start..offset])),
+                                    false -> scan_args(text, offset + 1, depth - 1, arg_start, move out_args)
+                                },
+                            false ->
+                                match byte_value == 44 && depth == 0 {
+                                    true -> {
+                                        let next_args: |dyn|::StringList = push_string_safe(
+                                            move out_args,
+                                            |byte_helpers|::trim_ascii_whitespace(@text[arg_start..offset])
+                                        );
+                                        scan_args(text, offset + 1, depth, offset + 1, move next_args)
+                                    },
+                                    false -> scan_args(text, offset + 1, depth, arg_start, move out_args)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine facts(
+    body: @[u8],
+    out_facts: |dyn|::StringMap
+) -> |dyn|::StringMap
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    let after_errors: |dyn|::StringMap = scan_error_kinds(body, 0, move out_facts);
+    let args_scratch: |dyn|::StringList = match |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Ok { list } -> move list,
+        |dyn|::StringListOutcome::Failed -> {
+            crash Abort;
+        }
+    };
+    let final_facts: |dyn|::StringMap = scan_words(body, 0, move args_scratch, move after_errors);
+    move final_facts
+
+    machine scan_error_kinds(
+        body: @[u8],
+        offset: u64,
+        out_facts: |dyn|::StringMap
+    ) -> |dyn|::StringMap
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let marker: @[u8] = "ErrorKind::";
+        transition |byte_helpers|::find_subslice_from(body, marker, offset) {
+            |byte_helpers|::FindOutcome::NotFound -> move out_facts,
+            |byte_helpers|::FindOutcome::Found { index as match_at } -> {
+                let kind_start: u64 = match_at + marker.length;
+                let kind_end: u64 = scan_alpha_end(body, kind_start);
+                let after_ws: u64 = skip_whitespace(body, kind_end);
+                let next_facts: |dyn|::StringMap = match kind_end > kind_start && after_ws < body.length && body[after_ws] == 125 {
+                    false -> move out_facts,
+                    true -> {
+                        let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("refuse "), @body[kind_start..kind_end]);
+                        let ft_ref_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+                        let safe_ft_ref_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_ref_view.length);
+                        let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_ref_view[0..safe_ft_ref_length], 1);
+                        |byte_helpers|::buffer_release(move fact_text);
+                        move updated
+                    }
+                };
+                scan_error_kinds(body, match_at +| 1, move next_facts)
+            }
+        }
+    }
+
+    machine scan_alpha_end(
+        text: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+        reaches none
+        ensures result <= text.length {
+        transition offset < text.length {
+            false -> offset,
+            true ->
+                match is_ascii_alpha(text[offset]) {
+                    true -> scan_alpha_end(text, offset + 1),
+                    false -> offset
+                }
+        }
+    }
+
+    machine is_all_digits(
+        text: @[u8],
+        offset: u64
+    ) -> bool
+        terminates?
+        reaches none {
+        transition offset < text.length {
+            false -> true,
+            true ->
+                match |byte_helpers|::is_ascii_digit(text[offset]) {
+                    true -> is_all_digits(text, offset + 1),
+                    false -> false
+                }
+        }
+    }
+
+    machine contains_bytes(
+        haystack: @[u8],
+        needle: @[u8]
+    ) -> bool
+        reaches none {
+        transition |byte_helpers|::find_subslice_from(haystack, needle, 0) {
+            |byte_helpers|::FindOutcome::Found { index as _ } -> true,
+            |byte_helpers|::FindOutcome::NotFound -> false
+        }
+    }
+
+    machine scan_clause_lines(
+        clause: @[u8],
+        offset: u64,
+        line_index: u64,
+        out_facts: |dyn|::StringMap
+    ) -> |dyn|::StringMap
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition offset < clause.length {
+            false -> move out_facts,
+            true -> {
+                let split: |dyn|::LineSplit = |dyn|::next_line_split(clause, offset);
+                match split.has_line {
+                    false -> move out_facts,
+                    true -> {
+                        let line_view: @[u8] = @clause[split.line_start..split.line_end];
+                        let leading: u64 = skip_whitespace(line_view, 0);
+                        let line: @[u8] = @line_view[leading..line_view.length];
+                        let continues: bool = line_index == 0 || |byte_helpers|::starts_with(line, "&&") || |byte_helpers|::starts_with(line, "||");
+                        match continues {
+                            false -> move out_facts,
+                            true ->
+                                match |byte_helpers|::find_byte_from(line, 123, 0) {
+                                    |byte_helpers|::FindOutcome::Found { index as brace_position } -> limits(@line[0..brace_position], move out_facts),
+                                    |byte_helpers|::FindOutcome::NotFound -> {
+                                        let next_facts: |dyn|::StringMap = limits(line, move out_facts);
+                                        scan_clause_lines(clause, split.next_offset, line_index +| 1, move next_facts)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_call_args(
+        word: @[u8],
+        args: @|dyn|::StringList,
+        position: u64,
+        out_facts: |dyn|::StringMap
+    ) -> |dyn|::StringMap
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition position < args.count {
+            false -> move out_facts,
+            true -> {
+                let a_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@args.text.run);
+                let arg_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(args, position, a_text_view.length);
+                let argument: @[u8] = @a_text_view[arg_span.start..arg_span.end_offset];
+                let next_facts: |dyn|::StringMap = match argument.length >= 3 && is_all_digits(argument, 0) {
+                    false -> move out_facts,
+                    true -> {
+                        let fact0: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("const "), word);
+                        let fact1: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact0, "(..");
+                        let fact2: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact1, argument);
+                        let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact2, "..)");
+                        let ft_const_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+                        let safe_ft_const_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_const_view.length);
+                        let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_const_view[0..safe_ft_const_length], 1);
+                        |byte_helpers|::buffer_release(move fact_text);
+                        move updated
+                    }
+                };
+                record_call_args(word, args, position + 1, move next_facts)
+            }
+        }
+    }
+
+    machine scan_words(
+        body: @[u8],
+        offset: u64,
+        args_scratch: |dyn|::StringList,
+        out_facts: |dyn|::StringMap
+    ) -> |dyn|::StringMap
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let token: WordToken = next_word(body, offset);
+        transition token.found {
+            false -> {
+                |dyn|::string_list_release(move args_scratch);
+                move out_facts
+            },
+            true -> {
+                let word: @[u8] = @body[token.start..token.end];
+                let after: @[u8] = @body[token.end..body.length];
+                let is_clause_kw: bool = |byte_helpers|::slice_equal(word, "transition") || |byte_helpers|::slice_equal(word, "requires") || |byte_helpers|::slice_equal(
+                    word,
+                    "ensures"
+                );
+                let next_facts0: |dyn|::StringMap = match is_clause_kw && after.length > 0 && |byte_helpers|::is_ascii_whitespace(after[0]) {
+                    false -> move out_facts,
+                    true -> {
+                        let clause_start: u64 = skip_whitespace(after, 0);
+                        scan_clause_lines(@after[clause_start..after.length], 0, 0, move out_facts)
+                    }
+                };
+                let call_target: bool = is_lower_ident(word) && !|byte_helpers|::slice_equal(word, "transition") && !|byte_helpers|::slice_equal(word, "match");
+                match call_target {
+                    false -> scan_words(body, token.next_offset, move args_scratch, move next_facts0),
+                    true ->
+                        match call_arguments_start(after) {
+                            |byte_helpers|::FindOutcome::NotFound -> scan_words(body, token.next_offset, move args_scratch, move next_facts0),
+                            |byte_helpers|::FindOutcome::Found { index as open_position } -> {
+                                let is_clamp: bool = contains_bytes(word, "min_u64") || contains_bytes(word, "saturating") || contains_bytes(word, "wrapping");
+                                let next_facts1: |dyn|::StringMap = match is_clamp {
+                                    false -> move next_facts0,
+                                    true -> {
+                                        let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("clamp "), word);
+                                        let ft_cl_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+                                        let safe_ft_cl_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_cl_view.length);
+                                        let clamped: |dyn|::StringMap = insert_map_safe(move next_facts0, @ft_cl_view[0..safe_ft_cl_length], 1);
+                                        |byte_helpers|::buffer_release(move fact_text);
+                                        move clamped
+                                    }
+                                };
+                                mutable cleared_args: |dyn|::StringList = move args_scratch;
+                                |dyn|::string_list_clear(@mutable cleared_args);
+                                let next_args: |dyn|::StringList = match open_position <= after.length {
+                                    true -> top_level_arguments(@after[open_position..after.length], move cleared_args),
+                                    false -> move cleared_args
+                                };
+                                let next_facts2: |dyn|::StringMap = record_call_args(word, @next_args, 0, move next_facts1);
+                                scan_words(body, token.next_offset, move next_args, move next_facts2)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,1128 @@
+// Support module for `rules`: enforces the self-host Omega compiler subset
+// ceiling (`bootstrap/omega/SUBSET.md`) over `source/` (excluding
+// `source/library/` and `*_test.omg`).
+
+use bytes_core.omg as byte_helpers;
+use dynamic_storage.omg as dyn;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm_api;
+
+public machine subset_contract(
+) -> @[u8]
+    reaches none {
+    "bootstrap/omega/SUBSET.md"
+}
+
+data BlockCommentOutcome [copy] {
+    next_index: u64;
+    next_line: u64;
+}
+
+data GatherOutcome [linear] {
+    files: |dyn|::StringList;
+    violations: |dyn|::StringList;
+}
+
+public machine is_ident_byte(
+    byte: u8
+) -> bool
+    reaches none {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95
+}
+
+machine is_identifier(
+    text: @[u8]
+) -> bool
+    reaches none {
+    transition text.length > 0 {
+        false -> false,
+        true -> {
+            let first: u8 = text[0];
+            let valid_first: bool = (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95;
+            match valid_first {
+                false -> false,
+                true -> all_ident(text, 1, text.length - 1)
+            }
+        }
+    }
+
+    machine all_ident(
+        text: @[u8],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        requires remaining <= text.length && index == text.length - remaining
+        reaches none
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> true,
+            true ->
+                match is_ident_byte(text[index]) {
+                    true -> all_ident(text, index + 1, remaining - 1),
+                    false -> false
+                }
+        }
+    }
+}
+
+data SubsetTokenList [linear] {
+    tokens: |dyn|::StringList;
+    meta: |dyn|::U64List;
+}
+
+machine token_list_release(
+    list: SubsetTokenList
+)
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let SubsetTokenList { tokens, meta } = move list;
+    |dyn|::string_list_release(move tokens);
+    |dyn|::u64_list_release(move meta);
+}
+
+machine push_token(
+    list: SubsetTokenList,
+    token_text: @[u8],
+    line: u64,
+    depth: u64
+) -> SubsetTokenList
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let SubsetTokenList { tokens, meta } = move list;
+    let next_tokens: |dyn|::StringList = match |dyn|::string_list_push(move tokens, token_text) {
+        |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
+        |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+    };
+    let meta_with_line: |dyn|::U64List = match |dyn|::u64_list_push(move meta, line) {
+        |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+        |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+    };
+    let meta_with_depth: |dyn|::U64List = match |dyn|::u64_list_push(move meta_with_line, depth) {
+        |dyn|::U64ListPushOutcome::Ok { list as ok } -> move ok,
+        |dyn|::U64ListPushOutcome::Failed { list as failed_item } -> move failed_item
+    };
+    SubsetTokenList { tokens: move next_tokens, meta: move meta_with_depth }
+}
+
+machine lex_omega_for_subset(
+    text: @[u8],
+    initial: SubsetTokenList
+) -> SubsetTokenList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    lex_loop(text, 0, 1, 0, move initial)
+
+    machine lex_loop(
+        text: @[u8],
+        byte_index: u64,
+        line: u64,
+        depth: u64,
+        list: SubsetTokenList
+    ) -> SubsetTokenList
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition byte_index < text.length {
+            false -> move list,
+            true -> {
+                let byte: u8 = text[byte_index];
+                match byte == 10 {
+                    true -> lex_loop(text, byte_index + 1, line +| 1, depth, move list),
+                    false ->
+                        match |byte_helpers|::is_ascii_whitespace(byte) {
+                            true -> lex_loop(text, byte_index + 1, line, depth, move list),
+                            false ->
+                                match byte == 47 && (byte_index + 1) < text.length && text[byte_index + 1] == 47 {
+                                    true -> {
+                                        let next_position: u64 = skip_line_comment(text, byte_index + 2);
+                                        lex_loop(text, next_position, line, depth, move list)
+                                    },
+                                    false ->
+                                        match byte == 47 && (byte_index + 1) < text.length && text[byte_index + 1] == 42 {
+                                            true -> {
+                                                let end_state: BlockCommentOutcome = skip_block_comment(text, byte_index + 2, line, 1);
+                                                lex_loop(text, end_state.next_index, end_state.next_line, depth, move list)
+                                            },
+                                            false -> lex_after_comments(text, byte_index, line, depth, move list)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine skip_line_comment(
+        text: @[u8],
+        scan_position: u64
+    ) -> u64
+        requires scan_position <= text.length
+        ensures result >= scan_position && result <= text.length
+        reaches none
+        terminates by text.length - scan_position {
+        transition scan_position < text.length {
+            false -> scan_position,
+            true ->
+                match text[scan_position] == 10 {
+                    true -> scan_position,
+                    false -> skip_line_comment(text, scan_position + 1)
+                }
+        }
+    }
+
+    machine skip_block_comment(
+        text: @[u8],
+        scan_position: u64,
+        line: u64,
+        comment_depth: u64
+    ) -> BlockCommentOutcome
+        terminates?
+        reaches none {
+        transition scan_position < text.length && comment_depth > 0 {
+            false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
+            true ->
+                match text[scan_position] == 10 {
+                    true -> skip_block_comment(text, scan_position + 1, line +| 1, comment_depth),
+                    false ->
+                        match text[scan_position] == 47 && (scan_position + 1) < text.length && text[scan_position + 1] == 42 {
+                            true -> skip_block_comment(text, scan_position + 2, line, comment_depth +| 1),
+                            false ->
+                                match text[scan_position] == 42 && (scan_position + 1) < text.length && text[scan_position + 1] == 47 {
+                                    true -> skip_block_comment(text, scan_position + 2, line, comment_depth - 1),
+                                    false -> skip_block_comment(text, scan_position + 1, line, comment_depth)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine count_hashes(
+        text: @[u8],
+        scan_position: u64,
+        acc: u64
+    ) -> u64
+        requires scan_position <= text.length
+        reaches none
+        terminates by text.length - scan_position {
+        transition scan_position < text.length {
+            false -> acc,
+            true ->
+                match text[scan_position] == 35 {
+                    true -> count_hashes(text, scan_position + 1, acc +| 1),
+                    false -> acc
+                }
+        }
+    }
+
+    machine matches_hashes(
+        text: @[u8],
+        scan_position: u64,
+        needed: u64
+    ) -> bool
+        reaches none
+        terminates by needed {
+        transition needed > 0 {
+            false -> true,
+            true ->
+                match scan_position < text.length && text[scan_position] == 35 {
+                    true -> matches_hashes(text, scan_position + 1, needed - 1),
+                    false -> false
+                }
+        }
+    }
+
+    machine skip_raw_string(
+        text: @[u8],
+        scan_position: u64,
+        line: u64,
+        hash_count: u64
+    ) -> BlockCommentOutcome
+        terminates?
+        reaches none {
+        transition scan_position < text.length {
+            false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
+            true ->
+                match text[scan_position] == 10 {
+                    true -> skip_raw_string(text, scan_position + 1, line +| 1, hash_count),
+                    false ->
+                        match text[scan_position] == 34 && matches_hashes(text, scan_position + 1, hash_count) {
+                            true -> BlockCommentOutcome {
+                                    next_index: scan_position +| 1 +| hash_count,
+                                    next_line: line
+                                },
+                            false -> skip_raw_string(text, scan_position + 1, line, hash_count)
+                        }
+                }
+        }
+    }
+
+    machine skip_normal_string(
+        text: @[u8],
+        scan_position: u64,
+        line: u64
+    ) -> BlockCommentOutcome
+        terminates?
+        reaches none {
+        transition scan_position < text.length {
+            false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
+            true ->
+                match text[scan_position] == 92 {
+                    true -> {
+                        let next_line: u64 = match (scan_position + 1) < text.length && text[scan_position + 1] == 10 {
+                            true -> line +| 1,
+                            false -> line
+                        };
+                        let next_position: u64 = |byte_helpers|::min_u64(scan_position +| 2, text.length);
+                        skip_normal_string(text, next_position, next_line)
+                    },
+                    false ->
+                        match text[scan_position] == 10 {
+                            true -> skip_normal_string(text, scan_position + 1, line +| 1),
+                            false ->
+                                match text[scan_position] == 34 {
+                                    true -> BlockCommentOutcome { next_index: scan_position + 1, next_line: line },
+                                    false -> skip_normal_string(text, scan_position + 1, line)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine lex_after_comments(
+        text: @[u8],
+        byte_index: u64,
+        line: u64,
+        depth: u64,
+        list: SubsetTokenList
+    ) -> SubsetTokenList
+        requires byte_index < text.length
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let byte: u8 = text[byte_index];
+        let hashes_view: u64 = match byte == 114 {
+            true -> count_hashes(text, byte_index + 1, 0),
+            false -> 0
+        };
+        let quote_idx_view: u64 = byte_index +| 1 +| hashes_view;
+        let is_raw_string: bool = byte == 114 && quote_idx_view < text.length && text[quote_idx_view] == 34;
+        transition is_raw_string {
+            true -> {
+                let ending_offset_view: BlockCommentOutcome = skip_raw_string(text, quote_idx_view +| 1, line, hashes_view);
+                let next_list: SubsetTokenList = push_token(move list, "\"\"", ending_offset_view.next_line, depth);
+                lex_loop(text, ending_offset_view.next_index, ending_offset_view.next_line, depth, move next_list)
+            },
+            false ->
+                match byte == 34 {
+                    true -> {
+                        let start_line: u64 = line;
+                        let string_end_outcome: BlockCommentOutcome = skip_normal_string(text, byte_index + 1, line);
+                        let next_list: SubsetTokenList = push_token(move list, "\"\"", start_line, depth);
+                        lex_loop(text, string_end_outcome.next_index, string_end_outcome.next_line, depth, move next_list)
+                    },
+                    false -> lex_char_or_punct(text, byte_index, line, depth, move list)
+                }
+        }
+    }
+
+    machine lex_char_or_punct(
+        text: @[u8],
+        byte_index: u64,
+        line: u64,
+        depth: u64,
+        list: SubsetTokenList
+    ) -> SubsetTokenList
+        requires byte_index < text.length
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let byte: u8 = text[byte_index];
+        let esc1: u64 = byte_index +| 1;
+        let esc2: u64 = byte_index +| 2;
+        let esc3: u64 = byte_index +| 3;
+        let is_esc_char: bool = byte == 39 && esc1 < text.length && esc2 < text.length && esc3 < text.length && text[esc1] == 92 && text[esc3] == 39;
+        let is_plain_char: bool = byte == 39 && esc1 < text.length && esc2 < text.length && text[esc1] != 10 && text[esc1] != 39 && text[esc2] == 39;
+        transition is_esc_char {
+            true -> {
+                let next_list: SubsetTokenList = push_token(move list, "''", line, depth);
+                lex_loop(text, byte_index +| 4, line, depth, move next_list)
+            },
+            false ->
+                match is_plain_char {
+                    true -> {
+                        let next_list: SubsetTokenList = push_token(move list, "''", line, depth);
+                        lex_loop(text, esc3, line, depth, move next_list)
+                    },
+                    false -> lex_delim_or_ident(text, byte_index, line, depth, move list)
+                }
+        }
+    }
+
+    machine lex_delim_or_ident(
+        text: @[u8],
+        byte_index: u64,
+        line: u64,
+        depth: u64,
+        list: SubsetTokenList
+    ) -> SubsetTokenList
+        requires byte_index < text.length
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let byte: u8 = text[byte_index];
+        transition byte == 123 {
+            true -> {
+                let next_list: SubsetTokenList = push_token(move list, "{", line, depth);
+                lex_loop(text, byte_index + 1, line, depth +| 1, move next_list)
+            },
+            false ->
+                match byte == 125 {
+                    true -> {
+                        let next_depth: u64 = match depth > 0 {
+                            true -> depth - 1,
+                            false -> 0
+                        };
+                        let next_list: SubsetTokenList = push_token(move list, "}", line, next_depth);
+                        lex_loop(text, byte_index + 1, line, next_depth, move next_list)
+                    },
+                    false ->
+                        match byte == 58 && (byte_index + 1) < text.length && text[byte_index + 1] == 58 {
+                            true -> {
+                                let next_list: SubsetTokenList = push_token(move list, "::", line, depth);
+                                lex_loop(text, byte_index + 2, line, depth, move next_list)
+                            },
+                            false ->
+                                match is_ident_byte(byte) {
+                                    true -> {
+                                        let ident_end: u64 = consume_ident(text, byte_index);
+                                        let next_list: SubsetTokenList = push_token(move list, @text[byte_index..ident_end], line, depth);
+                                        lex_loop(text, ident_end, line, depth, move next_list)
+                                    },
+                                    false -> {
+                                        let next_list: SubsetTokenList = push_token(move list, @text[byte_index..(byte_index + 1)], line, depth);
+                                        lex_loop(text, byte_index + 1, line, depth, move next_list)
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine consume_ident(
+        text: @[u8],
+        scan_position: u64
+    ) -> u64
+        requires scan_position <= text.length
+        ensures result >= scan_position && result <= text.length
+        reaches none
+        terminates by text.length - scan_position {
+        transition scan_position < text.length {
+            false -> scan_position,
+            true ->
+                match is_ident_byte(text[scan_position]) {
+                    true -> consume_ident(text, scan_position + 1),
+                    false -> scan_position
+                }
+        }
+    }
+}
+
+machine token_span(
+    list: @SubsetTokenList,
+    token_index: u64,
+    max_length: u64
+) -> |byte_helpers|::ByteSpan
+    reaches none
+    ensures result.start <= result.end_offset && result.end_offset <= max_length {
+    |dyn|::string_list_span(@list.tokens, token_index, max_length)
+}
+
+machine token_line(
+    list: @SubsetTokenList,
+    token_index: u64
+) -> u64
+    reaches none {
+    |dyn|::u64_list_get(@list.meta, token_index *| 2)
+}
+
+machine token_depth(
+    list: @SubsetTokenList,
+    token_index: u64
+) -> u64
+    reaches none {
+    |dyn|::u64_list_get(@list.meta, (token_index *| 2) +| 1)
+}
+
+machine is_statement_or_item_start(
+    prev: @[u8],
+    token_index: u64
+) -> bool
+    reaches none {
+    transition token_index == 0 {
+        true -> true,
+        false ->
+            |byte_helpers|::slice_equal(prev, ";") || |byte_helpers|::slice_equal(prev, "{") || |byte_helpers|::slice_equal(prev, "}") || |byte_helpers|::slice_equal(
+                prev,
+                "public"
+            ) || |byte_helpers|::slice_equal(prev, "boundary")
+    }
+}
+
+machine emit_subset_violation(
+    violations: |dyn|::StringList,
+    rel_path: @[u8],
+    line: u64,
+    part1: @[u8],
+    part2: @[u8],
+    part3: @[u8]
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    transition |byte_helpers|::buffer_allocate(4096) {
+        |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
+        |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
+            let message_step_zero: |byte_helpers|::DynamicBytes = append_slice(move output_storage, rel_path);
+            let message_step_one: |byte_helpers|::DynamicBytes = append_slice(move message_step_zero, ":");
+            let message_step_two: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move message_step_one, line) {
+                |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
+                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
+            };
+            let message_step_three: |byte_helpers|::DynamicBytes = append_slice(move message_step_two, ": ");
+            let message_step_four: |byte_helpers|::DynamicBytes = append_slice(move message_step_three, part1);
+            let message_step_five: |byte_helpers|::DynamicBytes = append_slice(move message_step_four, part2);
+            let message_step_six: |byte_helpers|::DynamicBytes = append_slice(move message_step_five, part3);
+            let message_step_seven: |byte_helpers|::DynamicBytes = append_slice(move message_step_six, " (");
+            let message_step_eight: |byte_helpers|::DynamicBytes = append_slice(move message_step_seven, subset_contract());
+            let message_step_nine: |byte_helpers|::DynamicBytes = append_slice(move message_step_eight, ")");
+            let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_nine) {
+                |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+            };
+            |byte_helpers|::buffer_release(move message_step_nine);
+            move next_v
+        }
+    }
+
+    machine append_slice(
+        buffer: |byte_helpers|::DynamicBytes,
+        slice: @[u8]
+    ) -> |byte_helpers|::DynamicBytes
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |byte_helpers|::buffer_append_bytes(move buffer, slice) {
+            |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
+            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
+        }
+    }
+}
+
+public machine check_source_text(
+    rel_path: @[u8],
+    text: @[u8],
+    violations: |dyn|::StringList
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    transition |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Failed -> move violations,
+        |dyn|::StringListOutcome::Ok { list as tok_strings } ->
+            match |dyn|::u64_list_new(64) {
+                |dyn|::U64ListOutcome::Failed -> {
+                    |dyn|::string_list_release(move tok_strings);
+                    move violations
+                },
+                |dyn|::U64ListOutcome::Ok { list as tok_meta } -> {
+                    let tokens: SubsetTokenList = lex_omega_for_subset(text, SubsetTokenList { tokens: move tok_strings, meta: move tok_meta });
+                    let next_v: |dyn|::StringList = scan_tokens(rel_path, @tokens, 0, move violations);
+                    token_list_release(move tokens);
+                    move next_v
+                }
+            }
+    }
+
+    machine scan_tokens(
+        rel_path: @[u8],
+        tokens: @SubsetTokenList,
+        token_index: u64,
+        violations: |dyn|::StringList
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition token_index < tokens.tokens.count {
+            false -> move violations,
+            true -> {
+                let tok_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@tokens.tokens.text.run);
+                let tok_span: |byte_helpers|::ByteSpan = token_span(tokens, token_index, tok_text_view.length);
+                let tok: @[u8] = @tok_text_view[tok_span.start..tok_span.end_offset];
+                let line: u64 = token_line(tokens, token_index);
+                let depth: u64 = token_depth(tokens, token_index);
+                let prev_tok: @[u8] = match token_index > 0 {
+                    true -> {
+                        let prev_span: |byte_helpers|::ByteSpan = token_span(tokens, token_index - 1, tok_text_view.length);
+                        @tok_text_view[prev_span.start..prev_span.end_offset]
+                    },
+                    false -> @tok[0..0]
+                };
+                let has_next1: bool = (token_index +| 1) < tokens.tokens.count && token_index < (token_index +| 1);
+                let has_next2: bool = (token_index +| 2) < tokens.tokens.count && token_index < (token_index +| 2);
+                let has_next3: bool = (token_index +| 3) < tokens.tokens.count && token_index < (token_index +| 3);
+                let next1: @[u8] = match has_next1 {
+                    true -> {
+                        let n1_span: |byte_helpers|::ByteSpan = token_span(tokens, token_index +| 1, tok_text_view.length);
+                        @tok_text_view[n1_span.start..n1_span.end_offset]
+                    },
+                    false -> @tok[0..0]
+                };
+                let next2: @[u8] = match has_next2 {
+                    true -> {
+                        let n2_span: |byte_helpers|::ByteSpan = token_span(tokens, token_index +| 2, tok_text_view.length);
+                        @tok_text_view[n2_span.start..n2_span.end_offset]
+                    },
+                    false -> @tok[0..0]
+                };
+                let next3: @[u8] = match has_next3 {
+                    true -> {
+                        let n3_span: |byte_helpers|::ByteSpan = token_span(tokens, token_index +| 3, tok_text_view.length);
+                        @tok_text_view[n3_span.start..n3_span.end_offset]
+                    },
+                    false -> @tok[0..0]
+                };
+                let item_start: bool = is_statement_or_item_start(prev_tok, token_index);
+                match depth == 0 && item_start {
+                    true ->
+                        check_top_level(
+                            rel_path,
+                            tokens,
+                            token_index,
+                            tok,
+                            prev_tok,
+                            line,
+                            has_next1,
+                            has_next2,
+                            has_next3,
+                            next1,
+                            next2,
+                            next3,
+                            move violations
+                        ),
+                    false ->
+                        check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move violations)
+                }
+            }
+        }
+    }
+
+    machine check_top_level(
+        rel_path: @[u8],
+        tokens: @SubsetTokenList,
+        token_index: u64,
+        tok: @[u8],
+        prev_tok: @[u8],
+        line: u64,
+        has_next1: bool,
+        has_next2: bool,
+        has_next3: bool,
+        next1: @[u8],
+        next2: @[u8],
+        next3: @[u8],
+        violations: |dyn|::StringList
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition |byte_helpers|::slice_equal(tok, "boundary") && has_next1 && |byte_helpers|::slice_equal(next1, "trait") {
+            true -> {
+                let next_v: |dyn|::StringList = emit_subset_violation(
+                    move violations,
+                    rel_path,
+                    line,
+                    "`boundary trait` declaration is outside the self-host subset",
+                    "",
+                    ""
+                );
+                scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
+            },
+            false ->
+                match |byte_helpers|::slice_equal(tok, "boundary") && has_next1 && |byte_helpers|::slice_equal(next1, "data") {
+                    true -> {
+                        let next_v: |dyn|::StringList = emit_subset_violation(
+                            move violations,
+                            rel_path,
+                            line,
+                            "`boundary data` declaration is outside the self-host subset",
+                            "",
+                            ""
+                        );
+                        scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
+                    },
+                    false ->
+                        match |byte_helpers|::slice_equal(tok, "trait") && has_next1 && (is_identifier(next1) || |byte_helpers|::slice_equal(next1, "<")) {
+                            true -> {
+                                let next_v: |dyn|::StringList = emit_subset_violation(
+                                    move violations,
+                                    rel_path,
+                                    line,
+                                    "`trait` declaration is outside the self-host subset",
+                                    "",
+                                    ""
+                                );
+                                scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
+                            },
+                            false ->
+                                match |byte_helpers|::slice_equal(tok, "conformance") {
+                                    true -> {
+                                        let next_v: |dyn|::StringList = emit_subset_violation(
+                                            move violations,
+                                            rel_path,
+                                            line,
+                                            "`conformance` declaration is outside the self-host subset",
+                                            "",
+                                            ""
+                                        );
+                                        scan_tokens(rel_path, tokens, token_index +| 1, move next_v)
+                                    },
+                                    false ->
+                                        match |byte_helpers|::slice_equal(tok, "domain") {
+                                            true -> {
+                                                let next_v: |dyn|::StringList = emit_subset_violation(
+                                                    move violations,
+                                                    rel_path,
+                                                    line,
+                                                    "`domain` declaration is outside the self-host subset",
+                                                    "",
+                                                    ""
+                                                );
+                                                scan_tokens(rel_path, tokens, token_index +| 1, move next_v)
+                                            },
+                                            false ->
+                                                check_top_level_more(
+                                                    rel_path,
+                                                    tokens,
+                                                    token_index,
+                                                    tok,
+                                                    prev_tok,
+                                                    line,
+                                                    has_next1,
+                                                    has_next2,
+                                                    has_next3,
+                                                    next1,
+                                                    next2,
+                                                    next3,
+                                                    move violations
+                                                )
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine check_top_level_more(
+        rel_path: @[u8],
+        tokens: @SubsetTokenList,
+        token_index: u64,
+        tok: @[u8],
+        prev_tok: @[u8],
+        line: u64,
+        has_next1: bool,
+        has_next2: bool,
+        has_next3: bool,
+        next1: @[u8],
+        next2: @[u8],
+        next3: @[u8],
+        violations: |dyn|::StringList
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        let is_proof_decl: bool = (|byte_helpers|::slice_equal(tok, "lemma") || |byte_helpers|::slice_equal(tok, "axiom") || |byte_helpers|::slice_equal(
+            tok,
+            "theorem"
+        ) || |byte_helpers|::slice_equal(tok, "proof")) && has_next1 && is_identifier(next1);
+        transition |byte_helpers|::slice_equal(tok, "alias") && has_next1 && is_identifier(next1) {
+            true -> {
+                let next_v: |dyn|::StringList = emit_subset_violation(
+                    move violations,
+                    rel_path,
+                    line,
+                    "`alias` declaration is outside the self-host subset",
+                    "",
+                    ""
+                );
+                scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
+            },
+            false ->
+                match is_proof_decl {
+                    true -> {
+                        let next_v: |dyn|::StringList = emit_subset_violation(
+                            move violations,
+                            rel_path,
+                            line,
+                            "`",
+                            tok,
+                            "` declaration is outside the self-host subset"
+                        );
+                        scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
+                    },
+                    false ->
+                        match |byte_helpers|::slice_equal(tok, "data") && has_next1 && is_identifier(next1) && has_next2 && |byte_helpers|::slice_equal(
+                                next2,
+                                "<"
+                            ) {
+                            true -> {
+                                let next_v: |dyn|::StringList = emit_subset_violation(
+                                    move violations,
+                                    rel_path,
+                                    line,
+                                    "generic/lifetime `data ",
+                                    next1,
+                                    "<...>` declaration is outside the self-host subset"
+                                );
+                                scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
+                            },
+                            false ->
+                                match |byte_helpers|::slice_equal(tok, "data") && has_next1 && is_identifier(next1) && has_next2 && |byte_helpers|::slice_equal(
+                                        next2,
+                                        "="
+                                    ) && has_next3 && |byte_helpers|::slice_equal(next3, "machine") {
+                                    true -> {
+                                        let next_v: |dyn|::StringList = emit_subset_violation(
+                                            move violations,
+                                            rel_path,
+                                            line,
+                                            "callable alias `data ",
+                                            next1,
+                                            " = machine...` is outside the self-host subset"
+                                        );
+                                        scan_tokens(rel_path, tokens, token_index +| 4, move next_v)
+                                    },
+                                    false ->
+                                        match is_identifier(tok) && has_next1 && |byte_helpers|::slice_equal(next1, "satisfies") && has_next2
+                                                && is_identifier(next2) {
+                                            true -> {
+                                                let next_v: |dyn|::StringList = emit_satisfies_violation(move violations, rel_path, line, tok, next2);
+                                                scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
+                                            },
+                                            false ->
+                                                check_any_depth(
+                                                    rel_path,
+                                                    tokens,
+                                                    token_index,
+                                                    tok,
+                                                    prev_tok,
+                                                    line,
+                                                    has_next1,
+                                                    has_next2,
+                                                    next1,
+                                                    next2,
+                                                    true,
+                                                    move violations
+                                                )
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine emit_satisfies_violation(
+        violations: |dyn|::StringList,
+        rel_path: @[u8],
+        line: u64,
+        left_type: @[u8],
+        right_trait: @[u8]
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |byte_helpers|::buffer_allocate(4096) {
+            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
+            |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
+                let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, "conformance `") {
+                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
+                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
+                };
+                let message_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_zero, left_type) {
+                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
+                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
+                };
+                let message_step_two: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_one, " satisfies ") {
+                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
+                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
+                };
+                let message_step_two_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@message_step_two.run);
+                let safe_msg2_length: u64 = |byte_helpers|::min_u64(message_step_two.length, message_step_two_view.length);
+                let next_v: |dyn|::StringList = emit_subset_violation(
+                    move violations,
+                    rel_path,
+                    line,
+                    @message_step_two_view[0..safe_msg2_length],
+                    right_trait,
+                    "` is outside the self-host subset"
+                );
+                |byte_helpers|::buffer_release(move message_step_two);
+                move next_v
+            }
+        }
+    }
+
+    machine check_any_depth(
+        rel_path: @[u8],
+        tokens: @SubsetTokenList,
+        token_index: u64,
+        tok: @[u8],
+        prev_tok: @[u8],
+        line: u64,
+        has_next1: bool,
+        has_next2: bool,
+        next1: @[u8],
+        next2: @[u8],
+        item_start: bool,
+        violations: |dyn|::StringList
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm_api|::OsPageMemory {
+        transition |byte_helpers|::slice_equal(tok, "machine") && item_start && has_next1 && is_identifier(next1) && has_next2 && |byte_helpers|::slice_equal(
+                next2,
+                "<"
+            ) {
+            true -> {
+                let next_v: |dyn|::StringList = emit_subset_violation(
+                    move violations,
+                    rel_path,
+                    line,
+                    "generic/lifetime `machine ",
+                    next1,
+                    "<...>` declaration is outside the self-host subset"
+                );
+                scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
+            },
+            false ->
+                match |byte_helpers|::slice_equal(tok, "assembly") && has_next1 && |byte_helpers|::slice_equal(next1, "{") {
+                    true -> {
+                        let next_v: |dyn|::StringList = emit_subset_violation(
+                            move violations,
+                            rel_path,
+                            line,
+                            "inline `assembly { ... }` is outside the self-host subset",
+                            "",
+                            ""
+                        );
+                        scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
+                    },
+                    false ->
+                        match |byte_helpers|::slice_equal(tok, "Build") && has_next1 && |byte_helpers|::slice_equal(next1, "::") && has_next2
+                                && |byte_helpers|::slice_equal(next2, "enable_unsafe") {
+                            true -> {
+                                let next_v: |dyn|::StringList = emit_subset_violation(
+                                    move violations,
+                                    rel_path,
+                                    line,
+                                    "`Build::enable_unsafe` is outside the self-host subset",
+                                    "",
+                                    ""
+                                );
+                                scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
+                            },
+                            false -> {
+                                let is_unsafe_reach: bool = match |byte_helpers|::slice_equal(tok, "Unsafe") && token_index > 0 {
+                                    false -> false,
+                                    true -> |byte_helpers|::slice_equal(prev_tok, "reaches") || |byte_helpers|::slice_equal(prev_tok, "::")
+                                };
+                                let next_v: |dyn|::StringList = match is_unsafe_reach {
+                                    true -> emit_subset_violation(move violations, rel_path, line, "`Unsafe` reach is outside the self-host subset", "", ""),
+                                    false -> move violations
+                                };
+                                scan_tokens(rel_path, tokens, token_index +| 1, move next_v)
+                            }
+                        }
+                }
+        }
+    }
+}
+
+public machine bootstrap_subset_violations(
+    repo_root: @[u8],
+    violations: |dyn|::StringList
+) -> |dyn|::StringList
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    let roots: [@[u8]; 5] = [
+        "source/foundation",
+        "source/subsystems/source",
+        "source/subsystems/compiler",
+        "source/subsystems/interpreter",
+        "source/subsystems/package-manager"
+    ];
+    transition |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Failed -> move violations,
+        |dyn|::StringListOutcome::Ok { list as collected } -> {
+            let gathered: GatherOutcome = blocks? gather_roots(@roots[..], 0, repo_root, move collected, move violations);
+            let files: |dyn|::StringList = gathered.files;
+            let errors_after_walk: |dyn|::StringList = gathered.violations;
+            let final_v: |dyn|::StringList = blocks? scan_files(repo_root, @files, 0, move errors_after_walk);
+            |dyn|::string_list_release(move files);
+            move final_v
+        }
+    }
+
+    machine gather_roots(
+        roots: @[@[u8]],
+        root_index: u64,
+        repo_root: @[u8],
+        files: |dyn|::StringList,
+        violations: |dyn|::StringList
+    ) -> GatherOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition root_index < roots.length {
+            false -> GatherOutcome { files: move files, violations: move violations },
+            true ->
+                match |byte_helpers|::buffer_allocate(repo_root.length +| roots[root_index].length +| 4) {
+                    |byte_helpers|::BufferCreateOutcome::Failed -> GatherOutcome { files: move files, violations: move violations },
+                    |byte_helpers|::BufferCreateOutcome::Ok { buffer as joined_storage } ->
+                        match |dyn|::path_join_posix(move joined_storage, repo_root, roots[root_index]) {
+                            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
+                                |byte_helpers|::buffer_release(move failed);
+                                GatherOutcome { files: move files, violations: move violations }
+                            },
+                            |byte_helpers|::BufferAppendOutcome::Ok { buffer as directory_storage } -> {
+                                let directory_storage_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@directory_storage.run);
+                                let safe_dir_length: u64 = |byte_helpers|::min_u64(directory_storage.length, directory_storage_view.length);
+                                let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
+                                    @directory_storage_view[0..safe_dir_length],
+                                    repo_root,
+                                    ".omg",
+                                    false,
+                                    false,
+                                    move files,
+                                    move violations
+                                );
+                                |byte_helpers|::buffer_release(move directory_storage);
+                                match call_outcome {
+                                    |dyn|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } ->
+                                        blocks? gather_roots(roots, root_index + 1, repo_root, move f_files, move f_errs),
+                                    |dyn|::CollectFilesOutcome::Ok { files as n_files, errors as n_errs, cargo_toml_count as _ } ->
+                                        blocks? gather_roots(roots, root_index + 1, repo_root, move n_files, move n_errs)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine scan_files(
+        repo_root: @[u8],
+        files: @|dyn|::StringList,
+        file_index: u64,
+        violations: |dyn|::StringList
+    ) -> |dyn|::StringList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition file_index < files.count {
+            false -> move violations,
+            true -> {
+                let f_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@files.text.run);
+                let full_path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, file_index, f_text_view.length);
+                let full_path: @[u8] = @f_text_view[full_path_span.start..full_path_span.end_offset];
+                let name_span: |byte_helpers|::ByteSpan = |byte_helpers|::path_file_name_span(full_path);
+                let name: @[u8] = @full_path[name_span.start..name_span.end_offset];
+                match |byte_helpers|::ends_with(name, "_test.omg") {
+                    true -> blocks? scan_files(repo_root, files, file_index + 1, move violations),
+                    false -> {
+                        let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, full_path);
+                        let rel: @[u8] = @full_path[rel_span.start..rel_span.end_offset];
+                        let next_v: |dyn|::StringList = blocks? check_one_file(full_path, rel, move violations);
+                        blocks? scan_files(repo_root, files, file_index + 1, move next_v)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_one_file(
+        full_path: @[u8],
+        rel: @[u8],
+        violations: |dyn|::StringList
+    ) -> |dyn|::StringList
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition |byte_helpers|::buffer_allocate(4096) {
+            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
+            |byte_helpers|::BufferCreateOutcome::Ok { buffer as source_file_storage } ->
+                match blocks? |dyn|::read_entire_file_exact(full_path, move source_file_storage) {
+                    |dyn|::FileReadOutcome::Failed { buffer as failed } -> {
+                        |byte_helpers|::buffer_release(move failed);
+                        emit_read_error(rel, move violations)
+                    },
+                    |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
+                        let ready_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@ready.run);
+                        let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
+                        let text: @[u8] = @ready_view[0..safe_ready_length];
+                        let next_v: |dyn|::StringList = check_source_text(rel, text, move violations);
+                        |byte_helpers|::buffer_release(move ready);
+                        move next_v
+                    }
+                }
+        }
+    }
+
+    machine emit_read_error(
+        rel: @[u8],
+        violations: |dyn|::StringList
+    ) -> |dyn|::StringList
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition |byte_helpers|::buffer_allocate(rel.length +| 64) {
+            |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
+            |byte_helpers|::BufferCreateOutcome::Ok { buffer as message_buffer } -> {
+                let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_buffer, rel) {
+                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
+                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
+                };
+                let message_step_one: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_step_zero, ": cannot read file") {
+                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
+                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
+                };
+                let next_v: |dyn|::StringList = match |dyn|::string_list_push_buffer(move violations, @message_step_one) {
+                    |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
+                    |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
+                };
+                |byte_helpers|::buffer_release(move message_step_one);
+                move next_v
+            }
+        }
+    }
+}
