@@ -1,0 +1,43 @@
+use {omega}/language/core/memory/allocator.omg;
+use {omega}/language/core/hardware/device.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+
+public machine finish(
+    loan: |device|::DeviceLoan
+) -> |device|::DeviceCompletionAttempt
+    reaches |device|::DeviceLoanProvider {
+    |device|::DeviceLoanProvider::complete(move loan)
+}
+
+public machine mask()
+    reaches |assembly|::InterruptControl {
+    let guard: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active = |interrupt|::InterruptMaskControl::save_and_mask();
+    |interrupt|::InterruptMaskRestore::restore(move guard);
+}
+
+public machine transfer(
+    storage: |extent|::Extent in |extent|::Extent::Granted
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    reaches |extent|::VacantContentTransfer {
+    |extent|::VacantContentTransfer::transfer(move storage) as + |extent|::Extent::Granted + |extent|::Extent::Vacant
+}
+
+public data Backing {}
+
+public machine dispose<'storage>(
+    allocation: |allocator|::Allocation<'storage, Backing, |allocator|::ReadWrite, |allocator|::ExplicitRelease>
+)
+    reaches |allocator|::Allocator<Backing, |allocator|::ReadWrite, |allocator|::ExplicitRelease> {
+    |allocator|::Allocator::<Backing, |allocator|::ReadWrite, |allocator|::ExplicitRelease>::deallocate(move allocation);
+}
+
+public machine attempt<'storage>(
+) -> |allocator|::AllocationOutcome<|allocator|::Allocation<'storage, Backing, |allocator|::ReadWrite, |allocator|::ExplicitRelease>>
+    reaches |allocator|::Allocator<Backing, |allocator|::ReadWrite, |allocator|::ExplicitRelease> {
+    |allocator|::Allocator::<Backing, |allocator|::ReadWrite, |allocator|::ExplicitRelease>::try_allocate(64u64, 8u64)
+}
+
+machine main() {
+}

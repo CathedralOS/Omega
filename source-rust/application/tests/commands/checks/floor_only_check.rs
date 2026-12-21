@@ -52,6 +52,35 @@ fn floor_only_without_check_is_a_usage_error() {
 }
 
 #[test]
+fn checked_resource_operations_do_not_require_crash_permissions() {
+    let source = include_str!("../../fixtures/resources/positive/no_crash_permissions/main.omg");
+    let directory = write_project("resource-effects", source);
+    for arguments in [
+        &["--check", "main.omg"][..],
+        &["--check", "--floor-only", "main.omg"][..],
+    ] {
+        let (output, report) = run_omega(&directory, arguments);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Direct allocation has no rejection outcome. Its provider can still crash.
+    let direct = source
+        .replace(
+            "|allocator|::AllocationOutcome<|allocator|::Allocation",
+            "|allocator|::Allocation",
+        )
+        .replace("ExplicitRelease>>", "ExplicitRelease>")
+        .replace("::try_allocate(", "::allocate(");
+    std::fs::write(directory.join("main.omg"), direct).unwrap();
+    let (output, report) = run_omega(&directory, &["--check", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(
+        !output.status.success() && report.contains("uncovered Abort crash"),
+        "{report}"
+    );
+}
+
+#[test]
 fn floor_corpus_passes_under_omega_check_floor_only() {
     let source = "\
 machine get(items: @[u8], i: u64, n: u64) -> u8
@@ -168,9 +197,9 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
 
     machine wake_one(
         word: @AtomicU64
-    ) -> u64
+    ) -> |wait_wake|::WakeCount
         reaches |wait_wake|::WaitWake {
-        0u64
+        |wait_wake|::WakeCount::Known { count: 0u64 }
     }
 }
 

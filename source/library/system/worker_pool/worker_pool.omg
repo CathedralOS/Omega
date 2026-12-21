@@ -698,7 +698,7 @@ public machine dispatch_fetch_add(
         pool.ticket_limit.store(ticket_count, Publish);
         pool.active_workers.store(worker_count, Publish);
         let _prev_epoch: u64 = pool.epoch.fetch_add(1u64, ReceivePublish);
-        let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.epoch, worker_count);
+        let _woke: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_many(@pool.epoch, worker_count);
         blocks? wait_idle(pool);
     }
 
@@ -743,7 +743,7 @@ public machine dispatch_tasks(
         pool.ticket_limit.store(ticket_count, Publish);
         pool.active_workers.store(worker_count, Publish);
         let _prev_epoch: u64 = pool.epoch.fetch_add(1u64, ReceivePublish);
-        let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.epoch, worker_count);
+        let _woke: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_many(@pool.epoch, worker_count);
         blocks? wait_idle(pool);
     }
 
@@ -816,7 +816,7 @@ public machine shutdown_and_join(
     blocks? wait_idle(pool);
     pool.shutdown.store(1u64, Publish);
     let _prev_epoch: u64 = pool.epoch.fetch_add(1u64, ReceivePublish);
-    let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.epoch, handles.worker_count);
+    let _woke: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_many(@pool.epoch, handles.worker_count);
     blocks? join_worker_handles(move handles);
 }
 
@@ -1195,7 +1195,7 @@ machine compute_locked_slice_dispatch(
     pool.completed_shards.store(0u64, NoOrdering);
     pool.active_workers.store(worker_count, Publish);
     let _previous_epoch: u64 = pool.dispatch_epoch.fetch_add(1u64, ReceivePublish);
-    let _woken_workers: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, worker_count);
+    let _woken_workers: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, worker_count);
     FloatSliceShardTask::run(weights, activations, @mutable output[0u64..first_width], 0u64);
     let _completed: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
     spin_for_idle(pool, SLICE_DISPATCH_SPIN_BUDGET);
@@ -1401,7 +1401,7 @@ public machine worker_pool_run_float_slice_loop(
     crashes? Abort {
     let worker_index: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
-    let _woken_coordinator: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
+    let _woken_coordinator: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
     blocks? await_dispatch(pool, worker_index +% 1u64, 0u64);
 
     machine await_dispatch(
@@ -1484,7 +1484,7 @@ public machine worker_pool_run_float_slice_loop(
         terminates?
         crashes? Trap
         crashes? Abort {
-        let _woken: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
+        let _woken: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_dispatch(pool, shard_index, current_epoch)
     }
 }
@@ -1539,7 +1539,7 @@ machine finish_slice_shutdown(
     pool.slice_worker_count.store(0u64, NoOrdering);
     pool.shutdown.store(1u64, Publish);
     let _previous_epoch: u64 = pool.dispatch_epoch.fetch_add(1u64, ReceivePublish);
-    let _woken_workers: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, handles.worker_count);
+    let _woken_workers: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, handles.worker_count);
     pool.dispatch_lock.store(0u64, Publish);
     blocks? join_worker_handles(move handles);
 }
@@ -2001,7 +2001,7 @@ machine compute_locked_byte_dispatch(
     pool.completed_shards.store(0u64, NoOrdering);
     pool.active_workers.store(worker_count, Publish);
     let _prev_epoch: u64 = pool.dispatch_epoch.fetch_add(1u64, ReceivePublish);
-    let _woken: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, worker_count);
+    let _woken: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, worker_count);
     ByteSliceShardTask::run(input0, input1, @mutable output[0u64..first_bytes], 0u64, task_arg);
     let _done: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
     spin_for_idle(pool, SLICE_DISPATCH_SPIN_BUDGET);
@@ -2033,7 +2033,7 @@ machine byte_slice_base_address(
     ) -> u64
         requires data.length > 0u64
         reaches none {
-        address_of(@data[0u64]) as u64
+        address_of(@data [0u64]) as u64
     }
 }
 
@@ -2115,7 +2115,7 @@ public machine worker_pool_run_byte_slice_loop(
     crashes? Abort {
     let worker_index: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
-    let _woken_coordinator: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
+    let _woken_coordinator: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
     blocks? await_byte_dispatch(pool, worker_index +% 1u64, 0u64);
 
     machine await_byte_dispatch(
@@ -2214,7 +2214,7 @@ public machine worker_pool_run_byte_slice_loop(
         terminates?
         crashes? Trap
         crashes? Abort {
-        let _woken: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
+        let _woken: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_byte_dispatch(pool, shard_index, current_epoch)
     }
 

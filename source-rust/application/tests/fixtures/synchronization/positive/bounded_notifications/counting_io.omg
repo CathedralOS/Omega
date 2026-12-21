@@ -1,0 +1,42 @@
+// Single and broadcast notifications leave distinct signatures on the test word.
+public CountingIo satisfies WindowsWaitWakeIo {
+    machine wait_on_address(
+        address: @u64,
+        compare_address: @u64,
+        address_size: u64,
+        timeout_milliseconds: u32
+    ) -> i32 {
+        0i32
+    }
+
+    machine wake_by_address_single(
+        address: @u64
+    ) {
+    }
+
+    machine wake_by_address_all(
+        address: @u64
+    ) {
+    }
+
+    machine atomic_wait_on_address(
+        address: @AtomicU64,
+        compare_address: @u64,
+        address_size: u64,
+        timeout_milliseconds: u32
+    ) -> i32 {
+        0i32
+    }
+
+    machine atomic_wake_by_address_single(
+        address: @AtomicU64
+    ) {
+        let _previous: u64 = address.fetch_add(1u64, ReceivePublish);
+    }
+
+    machine atomic_wake_by_address_all(
+        address: @AtomicU64
+    ) {
+        let _previous: u64 = address.fetch_add(100u64, ReceivePublish);
+    }
+}

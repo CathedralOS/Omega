@@ -22,7 +22,7 @@ const FORWARD: &str = r#"
 use {omega}/language/core/types/option.omg;
 use {omega}/language/core/concurrency/task.omg;
 machine complete(task: |task|::Task<u32> in |task|::Task::Live<u32>) -> |task|::TaskOutcome<u32>
-reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort {
+reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? {
     |task|::TaskLifecycle::request_cancel::<u32>(@task);
     suspends? blocks? |task|::TaskLifecycle::finish::<u32>(task)
 }

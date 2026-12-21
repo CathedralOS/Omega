@@ -94,18 +94,14 @@ public boundary trait TaskLifecycle {
     machine request_cancel<T>(
         task: @Task<T> in Live<T>
     )
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 
     machine finish<T>(
         task: Task<T> in Live<T>
     ) -> TaskOutcome<T>
         reaches none
         suspends?
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 }
 
 // Stack storage strategy chosen at compile time when starting a task.

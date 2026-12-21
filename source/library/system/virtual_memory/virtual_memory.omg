@@ -101,9 +101,7 @@ public SystemOsPageExtentProvider satisfies |extent|::OsPageExtentProvider {
     ) -> |extent|::Extent
         reaches none
         requires root.base != 0, |extent|::no_wrap(root.base, root.length)
-        ensures result in |extent|::Extent::Granted, result in |extent|::Extent::Vacant, result.base == root.base, result.length == root.length
-        crashes? Trap
-        crashes? Abort {
+        ensures result in |extent|::Extent::Granted, result in |extent|::Extent::Vacant, result.base == root.base, result.length == root.length {
         root
     }
 }

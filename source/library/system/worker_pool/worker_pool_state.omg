@@ -305,7 +305,7 @@ public machine worker_pool_run_loop(
     let worker_id: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     mark_worker_state(pool, worker_id, 1u64);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
-    let _woke_start: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
+    let _woke_start: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
     blocks? await_epoch(pool, worker_id, 0u64);
 
     machine await_epoch(
@@ -453,7 +453,7 @@ public machine worker_pool_run_loop(
         terminates?
         crashes? Trap
         crashes? Abort {
-        let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
+        let _woke: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_epoch(pool, worker_id, current_epoch)
     }
 
@@ -478,7 +478,7 @@ public machine worker_pool_run_task_loop(
     let worker_id: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     mark_worker_state(pool, worker_id, 1u64);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
-    let _woke_start: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
+    let _woke_start: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
     blocks? await_epoch(pool, worker_id, 0u64);
 
     machine await_epoch(
@@ -627,7 +627,7 @@ public machine worker_pool_run_task_loop(
         terminates?
         crashes? Trap
         crashes? Abort {
-        let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
+        let _woke: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_epoch(pool, worker_id, current_epoch)
     }
 

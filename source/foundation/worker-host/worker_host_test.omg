@@ -109,20 +109,20 @@ public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
 
     machine wake_one(
         word: @AtomicU64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         let _unused_word: @AtomicU64 = word;
-        0u64
+        |core_wait|::WakeCount::Known { count: 0u64 }
     }
 
     machine wake_many(
         word: @AtomicU64,
         limit: u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         let _unused_word: @AtomicU64 = word;
         let _unused_limit: u64 = limit;
-        0u64
+        |core_wait|::WakeCount::Known { count: 0u64 }
     }
 }
 

@@ -94,25 +94,19 @@ public boundary trait DeviceLoanProvider {
     machine release(
         range: |extent|::Extent in |extent|::Extent::Granted
     )
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 
     machine lend_for_read(
         range: |extent|::Extent in |extent|::Extent::Granted
     ) -> DeviceLoan
         reaches none
-        ensures result in DeviceLoan::DeviceReads
-        crashes? Trap
-        crashes? Abort;
+        ensures result in DeviceLoan::DeviceReads;
 
     machine lend_for_write(
         range: |extent|::Extent in |extent|::Extent::Granted
     ) -> DeviceLoan
         reaches none
-        ensures result in DeviceLoan::DeviceWrites
-        crashes? Trap
-        crashes? Abort;
+        ensures result in DeviceLoan::DeviceWrites;
 
     // Records the loan's range and write state as ready for the device. Any
     // overlapping CPU write afterward invalidates the returned event before
@@ -121,9 +115,7 @@ public boundary trait DeviceLoanProvider {
         loan: @DeviceLoan
     ) -> DeviceOrderingEvent
         reaches none
-        ensures result in DeviceOrderingEvent::Publication
-        crashes? Trap
-        crashes? Abort;
+        ensures result in DeviceOrderingEvent::Publication;
 
     // Performs the target's required fence or cache maintenance for the loan's
     // address space and direction, returning an event to retire with `settle`.
@@ -132,9 +124,7 @@ public boundary trait DeviceLoanProvider {
         loan: @DeviceLoan
     ) -> DeviceOrderingEvent
         reaches none
-        ensures result in DeviceOrderingEvent::CacheMaintenance
-        crashes? Trap
-        crashes? Abort;
+        ensures result in DeviceOrderingEvent::CacheMaintenance;
 
     // Notifies the device using a still-valid `Publication` event and returns
     // a `Notification` event, or rejects a publication invalidated by a CPU
@@ -143,18 +133,14 @@ public boundary trait DeviceLoanProvider {
         publication: DeviceOrderingEvent in DeviceOrderingEvent::Publication
     ) -> DeviceOrderingEvent
         reaches none
-        ensures result in DeviceOrderingEvent::Notification
-        crashes? Trap
-        crashes? Abort;
+        ensures result in DeviceOrderingEvent::Notification;
 
     // Consumes an ordering event that the protocol no longer needs. This does
     // not restore CPU access or prove completion.
     machine settle(
         event: DeviceOrderingEvent
     )
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 
     // Attempts to finish a live loan. Returns `Completed` with a `Completion`
     // event for `acquire` once the device has released the range, or `Pending`
@@ -162,9 +148,7 @@ public boundary trait DeviceLoanProvider {
     machine complete(
         loan: DeviceLoan
     ) -> DeviceCompletionAttempt
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 
     // Reclaims Stable CPU access from a `Completion` event for the same loan
     // and device: returns `Acquired` with the restored `Extent::Granted` range
@@ -172,7 +156,5 @@ public boundary trait DeviceLoanProvider {
     machine acquire(
         completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion
     ) -> DeviceAcquisitionAttempt
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 }

@@ -16,7 +16,7 @@ public boundary trait AtomicParking {
 
     machine wake_one(
         word: @AtomicU64
-    ) -> u64
+    ) -> |wait_wake|::WakeCount
         reaches |wait_wake|::WaitWake;
 }
 
@@ -35,7 +35,7 @@ machine notify(
     word: @AtomicU64
 )
     reaches |wait_wake|::WaitWake {
-    let _count: u64 = AtomicParking::wake_one(word);
+    let _count: |wait_wake|::WakeCount = AtomicParking::wake_one(word);
 }
 
 // The protected resident and mailbox payload use Omega's atomic load/store

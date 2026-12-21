@@ -88,7 +88,7 @@ public LinuxArm64WaitWake satisfies |core_wait|::WaitWake {
 
     machine wake_one(
         word: @u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         |linux_wait|::wake_one::<LinuxArm64FutexSyscalls>(word)
     }
@@ -96,7 +96,7 @@ public LinuxArm64WaitWake satisfies |core_wait|::WaitWake {
     machine wake_many(
         word: @u64,
         limit: u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         |linux_wait|::wake_many::<LinuxArm64FutexSyscalls>(word, limit)
     }
@@ -128,7 +128,7 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
 
     machine wake_one(
         word: @AtomicU64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         |linux_wait|::wake_result(LinuxArm64FutexIo::atomic_futex_wake(word, 129i32, 1i32, 0u64, 0u64, 0u32))
     }
@@ -136,17 +136,17 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     machine wake_many(
         word: @AtomicU64,
         limit: u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         transition limit == 0u64 {
-            true -> 0u64,
+            true -> |core_wait|::WakeCount::Known { count: 0u64 },
             false -> wake_nonzero(word, limit)
         }
 
         machine wake_nonzero(
             word: @AtomicU64,
             limit: u64
-        ) -> u64
+        ) -> |core_wait|::WakeCount
             reaches |core_wait|::WaitWake {
             let count: i32 = |linux_wait|::clamp_wake_count(limit);
             |linux_wait|::wake_result(LinuxArm64FutexIo::atomic_futex_wake(word, 129i32, count, 0u64, 0u64, 0u32))

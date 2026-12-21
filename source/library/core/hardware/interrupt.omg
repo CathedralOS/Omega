@@ -28,9 +28,7 @@ public boundary trait InterruptMaskControl {
     machine save_and_mask(
     ) -> InterruptMaskGuard in Active
         reaches |assembly|::InterruptControl
-        ensures result in InterruptMaskGuard::Active
-        crashes? Trap
-        crashes? Abort;
+        ensures result in InterruptMaskGuard::Active;
 }
 
 // Marks an inbound `InterruptAcknowledgement` as pending completion.
@@ -51,9 +49,7 @@ public boundary trait InterruptMaskRestore {
     machine restore(
         guard: InterruptMaskGuard in Active
     )
-        reaches |assembly|::InterruptControl
-        crashes? Trap
-        crashes? Abort;
+        reaches |assembly|::InterruptControl;
 }
 
 public boundary trait InterruptAcknowledgementCompletion {
