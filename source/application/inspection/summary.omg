@@ -18,7 +18,7 @@
 use diagnostics/diagnostics.omg as diag;
 
 public data SummaryWriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -54,7 +54,7 @@ public data StructuralTypeRow [copy] {
     id: u64;
     identity: u64;
     shape: StructuralTypeShapeRow;
-    copyable: bool;
+    copyable: bool8;
 }
 
 public data StructuralDomainRow [copy] {
@@ -80,7 +80,7 @@ public data BoundaryRequirementRow [copy] {
 public data BoundaryMachineRow [copy] {
     id: u64;
     identity: u64;
-    has_attachment: bool;
+    has_attachment: bool8;
     attachment_type_id: u64;
     services_start: u64;
     services_len: u64;
@@ -123,7 +123,7 @@ public data OperationSummaryKind [copy] {
 public data OperationRow [copy] {
     id: u64;
     kind: OperationSummaryKind;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     structural_result_span: TextSpan;
     callee_or_boundary_or_service_id: u64;
     runtime_scalars_span: TextSpan;
@@ -160,7 +160,7 @@ public data BlockRow [copy] {
 
 public data MachineRow [copy] {
     id: u64;
-    has_attachment: bool;
+    has_attachment: bool8;
     attachment_type_id: u64;
     result_kind: |diag|::TerminalResultKind;
     services_start: u64;
@@ -197,7 +197,7 @@ machine append_byte_mode(
     out: @mutable [u8],
     pos: u64,
     byte: u8,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -236,7 +236,7 @@ machine append_bytes_mode(
     out: @mutable [u8],
     pos: u64,
     src: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -300,7 +300,7 @@ machine append_u64_dec_mode(
     out: @mutable [u8],
     pos: u64,
     value: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -341,7 +341,7 @@ machine append_hex_u16_4_mode(
     out: @mutable [u8],
     pos: u64,
     value: u16,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -381,7 +381,7 @@ machine append_hex_u8_2_mode(
     out: @mutable [u8],
     pos: u64,
     value: u8,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -418,7 +418,7 @@ machine then_byte(
     out: @mutable [u8],
     prev: SummaryWriteResult,
     byte: u8,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -432,7 +432,7 @@ machine then_bytes(
     out: @mutable [u8],
     prev: SummaryWriteResult,
     src: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -447,7 +447,7 @@ machine then_span(
     prev: SummaryWriteResult,
     pool: @[u8],
     span: TextSpan,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -465,7 +465,7 @@ machine then_u64(
     out: @mutable [u8],
     prev: SummaryWriteResult,
     value: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -478,8 +478,8 @@ machine then_u64(
 machine then_bool(
     out: @mutable [u8],
     prev: SummaryWriteResult,
-    value: bool,
-    write_output: bool
+    value: bool8,
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -497,7 +497,7 @@ machine then_hex_u16_4(
     out: @mutable [u8],
     prev: SummaryWriteResult,
     value: u16,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -511,7 +511,7 @@ machine then_hex_u8_2(
     out: @mutable [u8],
     prev: SummaryWriteResult,
     value: u8,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -528,7 +528,7 @@ machine then_identity_or(
     identities_spans: @[TextSpan],
     identity_id: u64,
     fallback: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -628,7 +628,7 @@ machine then_structural_type_identity_or(
     types: @[StructuralTypeRow],
     type_id: u64,
     fallback: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -650,9 +650,9 @@ machine then_attachment_identity(
     identities_bytes: @[u8],
     identities_spans: @[TextSpan],
     types: @[StructuralTypeRow],
-    has_attachment: bool,
+    has_attachment: bool8,
     attachment_type_id: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -669,7 +669,7 @@ machine then_service_identity_or_unknown(
     identities_spans: @[TextSpan],
     services: @[ServiceRow],
     service_id: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -690,7 +690,7 @@ machine format_type_shape_impl(
     pos: u64,
     text_pool: @[u8],
     shape: StructuralTypeShapeRow,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -794,7 +794,7 @@ machine append_prefixed_id_list_loop(
     items: @[u64],
     idx: u64,
     prefix: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= items.length
@@ -821,7 +821,7 @@ machine then_bracketed_prefixed_ids(
     start: u64,
     len: u64,
     prefix: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -847,7 +847,7 @@ machine append_service_ceiling_loop(
     services: @[ServiceRow],
     ceiling: @[u64],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= ceiling.length
@@ -879,7 +879,7 @@ machine format_service_ceiling_impl(
     service_ids_pool: @[u64],
     start: u64,
     len: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -930,7 +930,7 @@ machine then_service_ceiling(
     service_ids_pool: @[u64],
     start: u64,
     len: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -947,7 +947,7 @@ machine append_proof_formals_loop(
     identities_spans: @[TextSpan],
     formals: @[ProofFormalRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= formals.length
@@ -981,7 +981,7 @@ machine format_proof_formals_impl(
     formals_pool: @[ProofFormalRow],
     start: u64,
     len: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -1029,7 +1029,7 @@ machine then_proof_formals(
     formals_pool: @[ProofFormalRow],
     start: u64,
     len: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -1044,7 +1044,7 @@ machine append_claim_transfers_loop(
     prev: SummaryWriteResult,
     transfers: @[ClaimTransferRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= transfers.length
@@ -1073,7 +1073,7 @@ machine then_bracketed_claim_transfers(
     pool: @[ClaimTransferRow],
     start: u64,
     len: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -1097,7 +1097,7 @@ machine append_boundary_requires_loop(
     text_pool: @[u8],
     requires_list: @[BoundaryRequirementRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= requires_list.length
@@ -1129,7 +1129,7 @@ machine then_bracketed_boundary_requires(
     pool: @[BoundaryRequirementRow],
     start: u64,
     len: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -1153,7 +1153,7 @@ machine write_operation_prefix(
     machine_id: u64,
     block_id: u64,
     operation_id: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -1180,7 +1180,7 @@ machine write_operation_summary(
     machine_id: u64,
     block_id: u64,
     op: OperationRow,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -1298,7 +1298,7 @@ machine write_block_operations_loop(
     block_id: u64,
     ops: @[OperationRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= ops.length
@@ -1354,7 +1354,7 @@ machine write_block_params_loop(
     block_id: u64,
     params: @[TextSpan],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= params.length
@@ -1395,7 +1395,7 @@ machine write_blocks_loop(
     machine_id: u64,
     blocks: @[BlockRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <=
@@ -1512,7 +1512,7 @@ machine write_control_cycles_loop(
     machine_id: u64,
     cycles: @[u64],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= cycles.length
@@ -1542,7 +1542,7 @@ machine write_machine_params_loop(
     machine_id: u64,
     params: @[StructuralParameterRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= params.length
@@ -1599,7 +1599,7 @@ machine write_entry_claims_loop(
     machine_id: u64,
     claims: @[EntryClaimRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= claims.length
@@ -1643,7 +1643,7 @@ machine write_machine_summary(
     arg_places_pool: @[u64],
     transfers_pool: @[ClaimTransferRow],
     mach: MachineRow,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -1766,7 +1766,7 @@ machine write_provider_candidates_loop(
     identities_spans: @[TextSpan],
     candidates: @[ProviderCandidateRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= candidates.length
@@ -1798,7 +1798,7 @@ machine write_access_inputs_loop(
     text_pool: @[u8],
     inputs: @[TextSpan],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= inputs.length
@@ -1823,7 +1823,7 @@ machine write_structural_types_loop(
     text_pool: @[u8],
     types: @[StructuralTypeRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= types.length
@@ -1858,7 +1858,7 @@ machine write_structural_domains_loop(
     text_pool: @[u8],
     domains: @[StructuralDomainRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= domains.length
@@ -1890,7 +1890,7 @@ machine write_services_loop(
     services: @[ServiceRow],
     service_parents_pool: @[u64],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= services.length
@@ -1932,7 +1932,7 @@ machine write_boundaries_loop(
     boundaries: @[BoundaryMachineRow],
     boundary_requires_pool: @[BoundaryRequirementRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= boundaries.length
@@ -2020,7 +2020,7 @@ machine write_machines_loop(
     arg_places_pool: @[u64],
     transfers_pool: @[ClaimTransferRow],
     idx: u64,
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     requires prev.written <= out.length
     requires idx <= machines.length
@@ -2108,7 +2108,7 @@ machine format_terminal_summary_impl(
     ops_pool: @[OperationRow],
     arg_places_pool: @[u64],
     transfers_pool: @[ClaimTransferRow],
-    write_output: bool
+    write_output: bool8
 ) -> SummaryWriteResult
     ensures result.written <= out.length {
     let h1: SummaryWriteResult = append_bytes_mode(out, 0u64, "psi selected_machine=", write_output);

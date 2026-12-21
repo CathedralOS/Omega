@@ -127,7 +127,7 @@ public const TOK_CLOBBERS: u16 = 106; // `clobbers` (asm clobber specification c
 // File paths can contain words that are keywords in declarations.
 public machine is_word_token(
     kind: u16
-) -> bool {
+) -> bool8 {
     kind == TOK_IDENT || (kind >= TOK_MACHINE && kind <= TOK_DOMAIN) || (kind >= TOK_TERMINATES && kind <= TOK_CLOBBERS)
 }
 
@@ -158,14 +158,14 @@ public data TokenStream {
     err_pos: u64; // Byte offset of the first lexical failure when ok == false.
     err_len: u64;
     err_kind: u16;
-    ok: bool; // True only if the entire input lexed without error or overflow.
+    ok: bool8; // True only if the entire input lexed without error or overflow.
 }
 
 public data SmallTokenStream {
     tokens: [Token; 128]; // Compact 3 KiB token buffer for contracts, domain predicates, and rank expressions.
     count: u64; // Always <= 127.
     err_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 // Parsed lifecycle example (unexported, checked by the compiler on every build):
@@ -175,9 +175,9 @@ public data SmallTokenStream {
 //   4. Reuse the same TokenStream for the next file/body via lex_slice (auto-resets).
 public machine lifecycle_example(
     stream: @mutable TokenStream
-) -> bool {
+) -> bool8 {
     let source: [u8; 10] = "let x = 1;";
-    let ok: bool = lex_slice(@source[..], stream);
+    let ok: bool8 = lex_slice(@source[..], stream);
     // Misuse note: reading ts.tokens[1] without checking `ok` would observe
     // partial tokens left behind by a failed scan. Always gate on `ok`.
     ok && stream.count == 5 && stream.tokens[1].kind == TOK_LET
@@ -420,7 +420,7 @@ const BYTE_CLASS: [u8; 256] = "\x08\x08\x08\x08\x08\x08\x08\x08\x08\x03\x03\x08\
 
 machine is_digit(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 48 && byte <= 57
 }
 
@@ -441,7 +441,7 @@ public const INT_SUF_IW_BASE: u8 = 128; // 128 + width (1..=64) for non-standard
 public data ParsedInt [copy] {
     val: u64;
     suf_kind: u8; // INT_SUF_* constant
-    ok: bool;
+    ok: bool8;
 }
 
 public const FLT_SUF_NONE: u8 = 0;
@@ -452,7 +452,7 @@ public data ParsedFloat [copy] {
     bits: u64; // Exact IEEE 754 binary32 (zero-extended) or binary64 bit pattern
     is_f64: u8; // 0 = f32, 1 = f64
     suf_kind: u8; // FLT_SUF_* constant
-    ok: bool;
+    ok: bool8;
 }
 
 // The source spelling can name any positive u64 width. Length zero means
@@ -460,7 +460,7 @@ public data ParsedFloat [copy] {
 public data IntegerSuffix [copy] {
     length: u64;
     width: u64;
-    is_signed: bool;
+    is_signed: bool8;
 }
 
 machine no_suffix(
@@ -475,7 +475,7 @@ machine suffix_at(
 ) -> IntegerSuffix {
     transition start < end && end <= source.length && end - start <= 21 && (source[start] == 117 || source[start] == 105) {
         true -> {
-            let signed: bool = source[start] == 105;
+            let signed: bool8 = source[start] == 105;
             transition {
                 start + 1 == end -> IntegerSuffix { length: 1, width: 0, is_signed: signed },
                 start + 1 < end && source[start + 1] != 48 -> {
@@ -671,7 +671,7 @@ public machine parse_int_span(
         end: u64,
         radix: u64,
         acc: u64,
-        has_digit: bool
+        has_digit: bool8
     ) -> ParsedInt
         requires byte_index <= end, end <= source.length
         terminates by end - byte_index {
@@ -695,7 +695,7 @@ public machine parse_int_span(
         byte_index: u64,
         end: u64,
         acc: u64,
-        has_digit: bool
+        has_digit: bool8
     ) -> ParsedInt
         requires byte_index < end, end <= source.length {
         let suffix_kind: u8 = compact_suffix(suffix_at(source, byte_index, end));
@@ -734,7 +734,7 @@ public machine parse_float_span(
     source: @[u8],
     start: u64,
     len: u64,
-    want_f64: bool
+    want_f64: bool8
 ) -> ParsedFloat {
     let parsed: |float_lit|::ParsedFloat = |float_lit|::parse_float_span(source, start, len, want_f64);
     ParsedFloat {
@@ -1094,13 +1094,13 @@ data ScanResult [copy] {
     err_pos: u64;
     err_len: u64;
     err_kind: u16;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine lex_slice(
     source: @[u8],
     stream: @mutable TokenStream
-) -> bool {
+) -> bool8 {
     let result: ScanResult = scan(source, @mutable stream.tokens[..]);
     stream.count = result.count;
     stream.err_pos = result.err_pos;
@@ -1113,7 +1113,7 @@ public machine lex_slice(
 public machine lex_slice_small(
     source: @[u8],
     stream: @mutable SmallTokenStream
-) -> bool {
+) -> bool8 {
     let result: ScanResult = scan(source, @mutable stream.tokens[..]);
     stream.count = result.count;
     stream.err_pos = result.err_pos;
@@ -1488,7 +1488,7 @@ machine scan(
     machine is_in_use_path(
         tokens: @[Token],
         token_count: u64
-    ) -> bool {
+    ) -> bool8 {
         transition token_count > 0 && token_count < tokens.length {
             true -> {
                 let kind: u16 = tokens[token_count].kind;
@@ -1504,13 +1504,13 @@ machine scan(
         machine walk_use_path_prefix(
             tokens: @[Token],
             token_index: u64
-        ) -> bool
+        ) -> bool8
             requires token_index < tokens.length
             terminates by token_index {
             transition token_index > 0 {
                 true -> {
                     let kind: u16 = tokens[token_index].kind;
-                    let is_path_tok: bool = kind == TOK_IDENT || kind == TOK_INT || (kind >= 10 && kind <= 39 && kind != TOK_AS) || kind == TOK_SLASH
+                    let is_path_tok: bool8 = kind == TOK_IDENT || kind == TOK_INT || (kind >= 10 && kind <= 39 && kind != TOK_AS) || kind == TOK_SLASH
                         || kind == TOK_MINUS || kind == TOK_DOT || kind == TOK_LBRACE || kind == TOK_RBRACE;
                     transition {
                         kind == TOK_USE -> true,

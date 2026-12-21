@@ -77,9 +77,9 @@ public data DecodedTermination [copy] {
 
 public data DescriptorOriginRow [copy] {
     application: u32;
-    has_conformance: bool;
+    has_conformance: bool8;
     conformance: u32;
-    has_requirement: bool;
+    has_requirement: bool8;
     requirement: u32;
 }
 
@@ -90,12 +90,12 @@ public data DecodedDescriptorOrigin [copy] {
 }
 
 public data EnvelopeRow [copy] {
-    has_service_reach: bool;
+    has_service_reach: bool8;
     service_reach_id: u32;
-    has_invocation: bool;
+    has_invocation: bool8;
     invocation: InvocationRow;
-    suspends: bool;
-    blocks: bool;
+    suspends: bool8;
+    blocks: bool8;
     termination: TerminationRow;
 }
 
@@ -172,7 +172,7 @@ machine write_u8(
 machine write_bool(
     buf: @mutable [u8],
     offset: u64,
-    value: bool
+    value: bool8
 ) -> WireCursor {
     match value {
         false -> write_u8(buf, offset, 0u8),
@@ -280,7 +280,7 @@ machine has_space(
     buf_len: u64,
     offset: u64,
     needed: u64
-) -> bool {
+) -> bool8 {
     offset <= buf_len && needed <= buf_len - offset
 }
 
@@ -624,7 +624,7 @@ public machine decode_descriptor_origin(
             match r_cflag.code != OK {
                 true -> DecodedDescriptorOrigin { code: r_cflag.code, offset: offset, row: empty_origin() },
                 false -> {
-                    let has_conf: bool = r_cflag.value == 1u8;
+                    let has_conf: bool8 = r_cflag.value == 1u8;
                     let r_conf: ReadU32 = match has_conf {
                         false -> ReadU32 { code: OK, offset: r_cflag.offset, value: 0u32 },
                         true -> read_u32_le(buf, r_cflag.offset)
@@ -636,7 +636,7 @@ public machine decode_descriptor_origin(
                             match r_rflag.code != OK {
                                 true -> DecodedDescriptorOrigin { code: r_rflag.code, offset: offset, row: empty_origin() },
                                 false -> {
-                                    let has_req: bool = r_rflag.value == 1u8;
+                                    let has_req: bool8 = r_rflag.value == 1u8;
                                     let r_req: ReadU32 = match has_req {
                                         false -> ReadU32 { code: OK, offset: r_rflag.offset, value: 0u32 },
                                         true -> read_u32_le(buf, r_rflag.offset)
@@ -773,7 +773,7 @@ public machine decode_envelope(
                         row: empty_envelope()
                     },
                 false -> {
-                    let has_sr: bool = r_sr_cnt.value == 1u32;
+                    let has_sr: bool8 = r_sr_cnt.value == 1u32;
                     let r_sr: ReadU32 = match has_sr {
                         false -> ReadU32 { code: OK, offset: r_sr_cnt.offset, value: 0u32 },
                         true -> read_id(buf, r_sr_cnt.offset)
@@ -792,7 +792,7 @@ public machine decode_envelope(
                                                 row: empty_envelope()
                                             },
                                         false -> {
-                                            let has_inv: bool = r_inv_cnt.value == 1u32;
+                                            let has_inv: bool8 = r_inv_cnt.value == 1u32;
                                             let r_inv: DecodedInvocation = match has_inv {
                                                 false -> DecodedInvocation { code: OK, offset: r_inv_cnt.offset, row: empty_invocation() },
                                                 true -> decode_invocation(buf, r_inv_cnt.offset)

@@ -20,27 +20,27 @@ public const SUPPLY_MODE_BOUNDARY_OPAQUE: u8 = 1u8;
 public const SUPPLY_MODE_OTHER: u8 = 2u8;
 
 public machine may_omit_unreached_generic_method(
-    canonical_contains_template_marker: bool,
-    has_type_parameters: bool,
-    has_required_instance: bool,
-    has_candidate: bool
-) -> bool {
+    canonical_contains_template_marker: bool8,
+    has_type_parameters: bool8,
+    has_required_instance: bool8,
+    has_candidate: bool8
+) -> bool8 {
     canonical_contains_template_marker && has_type_parameters && !has_required_instance && !has_candidate
 }
 
 public machine provider_effects_within_boundary_ceiling(
-    outside_service_reach: bool,
-    outside_synchronous_invocations: bool,
-    body_may_suspend: bool,
-    body_published_may_suspend: bool,
-    ceiling_may_suspend: bool,
-    body_may_block: bool,
-    body_published_may_block: bool,
-    ceiling_may_block: bool,
-    crash_routes_accepted: bool
-) -> bool {
-    let suspend_allowed: bool = !(body_may_suspend || body_published_may_suspend) || ceiling_may_suspend;
-    let block_allowed: bool = !(body_may_block || body_published_may_block) || ceiling_may_block;
+    outside_service_reach: bool8,
+    outside_synchronous_invocations: bool8,
+    body_may_suspend: bool8,
+    body_published_may_suspend: bool8,
+    ceiling_may_suspend: bool8,
+    body_may_block: bool8,
+    body_published_may_block: bool8,
+    ceiling_may_block: bool8,
+    crash_routes_accepted: bool8
+) -> bool8 {
+    let suspend_allowed: bool8 = !(body_may_suspend || body_published_may_suspend) || ceiling_may_suspend;
+    let block_allowed: bool8 = !(body_may_block || body_published_may_block) || ceiling_may_block;
     !outside_service_reach && !outside_synchronous_invocations && suspend_allowed && block_allowed && crash_routes_accepted
 }
 
@@ -66,9 +66,9 @@ public machine reference_result_multiplicity_matches(
     actual_access: u8,
     declaration_multiplicity: u8,
     result_multiplicity: u8
-) -> bool {
+) -> bool8 {
     let expected_access: u8 = expected_structural_access_for_reference(declared_access);
-    let multiplicity_allowed: bool = match actual_access == STRUCTURAL_ACCESS_MUTABLE_BORROW || actual_access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
+    let multiplicity_allowed: bool8 = match actual_access == STRUCTURAL_ACCESS_MUTABLE_BORROW || actual_access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
         true -> result_multiplicity == MULTIPLICITY_AFFINE,
         false ->
             match actual_access == STRUCTURAL_ACCESS_SHARED_BORROW {
@@ -81,20 +81,20 @@ public machine reference_result_multiplicity_matches(
 
 public machine data_multiplicity_retained(
     result_multiplicity: u8,
-    data_is_public: bool,
-    has_private_owner: bool,
-    data_owner_matches_private_owner: bool,
+    data_is_public: bool8,
+    has_private_owner: bool8,
+    data_owner_matches_private_owner: bool8,
     data_supply_mode: u8,
     declaration_multiplicity: u8,
     data_declared_multiplicity: u8
-) -> bool {
+) -> bool8 {
     match result_multiplicity == MULTIPLICITY_UNRESTRICTED {
         true -> true,
         false -> {
-            let readable: bool = data_is_public || (has_private_owner && data_owner_matches_private_owner);
-            let supply_allowed: bool = data_supply_mode == SUPPLY_MODE_CHECKED_SHAPE || data_supply_mode == SUPPLY_MODE_BOUNDARY_OPAQUE;
-            let exact_multiplicity: bool = (data_declared_multiplicity == MULTIPLICITY_AFFINE && result_multiplicity == MULTIPLICITY_AFFINE) || (data_declared_multiplicity == MULTIPLICITY_LINEAR
-                && result_multiplicity == MULTIPLICITY_LINEAR);
+            let readable: bool8 = data_is_public || (has_private_owner && data_owner_matches_private_owner);
+            let supply_allowed: bool8 = data_supply_mode == SUPPLY_MODE_CHECKED_SHAPE || data_supply_mode == SUPPLY_MODE_BOUNDARY_OPAQUE;
+            let exact_multiplicity: bool8 = (data_declared_multiplicity == MULTIPLICITY_AFFINE && result_multiplicity == MULTIPLICITY_AFFINE)
+                || (data_declared_multiplicity == MULTIPLICITY_LINEAR && result_multiplicity == MULTIPLICITY_LINEAR);
             readable && supply_allowed && declaration_multiplicity == result_multiplicity && exact_multiplicity
         }
     }
@@ -104,11 +104,10 @@ machine sorted_strictly_increasing_u64(
     values: @[u64],
     count: u64,
     value_index: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires value_index <= count
-    terminates by count - value_index
-{
+    terminates by count - value_index {
     match count > 1u64 && value_index < count - 1u64 {
         true ->
             match values[value_index] < values[value_index + 1u64] {
@@ -124,12 +123,11 @@ machine arrays_equal_u64(
     right: @[u64],
     count: u64,
     element_index: u64
-) -> bool
+) -> bool8
     requires count <= left.length
     requires count <= right.length
     requires element_index <= count
-    terminates by count - element_index
-{
+    terminates by count - element_index {
     match element_index < count {
         true ->
             match left[element_index] == right[element_index] {
@@ -145,10 +143,9 @@ public machine published_domains_match_declared(
     declared_count: u64,
     published_sorted: @[u64],
     published_count: u64
-) -> bool
+) -> bool8
     requires declared_count <= declared_sorted_unique.length
-    requires published_count <= published_sorted.length
-{
+    requires published_count <= published_sorted.length {
     match published_count == 0u64 {
         true -> true,
         false ->
@@ -165,21 +162,21 @@ public machine published_domains_match_declared(
 
 public data DomainDefinitionEntry [copy] {
     coordinate: u64;
-    is_public: bool;
+    is_public: bool8;
     package_id: u64;
-    is_alias: bool;
+    is_alias: bool8;
     child_start: u64;
     child_count: u64;
 }
 
 public data ExpandDomainsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     declared_count: u64;
 }
 
 data SortedInsertOutcome [copy] {
-    inserted: bool;
-    overflow: bool;
+    inserted: bool8;
+    overflow: bool8;
     new_len: u64;
 }
 
@@ -192,8 +189,7 @@ machine lower_bound_u64(
     requires lo <= hi
     requires hi <= values.length
     ensures result >= lo && result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -223,8 +219,7 @@ machine shift_right_u64(
 ) -> u64
     requires slot <= cursor
     requires cursor < values.length
-    terminates by cursor - slot
-{
+    terminates by cursor - slot {
     match cursor > slot {
         true -> {
             values[cursor] = values[cursor - 1u64];
@@ -241,8 +236,7 @@ machine insert_sorted_unique_u64(
 ) -> SortedInsertOutcome
     requires count <= values.length
     ensures result.new_len <= values.length
-    ensures result.new_len >= count
-{
+    ensures result.new_len >= count {
     match count > 0u64 {
         true -> {
             let last_index: u64 = count - 1u64;
@@ -322,8 +316,7 @@ machine find_domain_def_index(
     requires def_count <= defs.length
     requires index <= def_count
     ensures result <= def_count
-    terminates by def_count - index
-{
+    terminates by def_count - index {
     match index < def_count {
         true ->
             match defs[index].coordinate == coordinate {
@@ -347,8 +340,7 @@ machine copy_slice_to_stack(
     requires dst_start <= stack.length
     requires count <= stack.length - dst_start
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             stack[dst_start + idx] = source[src_start + idx];
@@ -362,7 +354,7 @@ machine expand_declared_domains_loop(
     defs: @[DomainDefinitionEntry],
     def_count: u64,
     edges: @[u64],
-    has_private_owner: bool,
+    has_private_owner: bool8,
     private_owner_pkg: u64,
     work_stack: @mutable [u64],
     stack_len: u64,
@@ -376,8 +368,7 @@ machine expand_declared_domains_loop(
     requires stack_len <= work_stack.length
     requires visited_len <= visited_sorted.length
     requires declared_len <= declared_sorted.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     match stack_len == 0u64 {
         true -> ExpandDomainsOutcome { ok: true, declared_count: declared_len },
         false ->
@@ -412,7 +403,7 @@ machine expand_declared_domains_loop(
                                         true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                         false -> {
                                             let def: DomainDefinitionEntry = defs[def_idx];
-                                            let visible: bool = def.is_public || (has_private_owner && def.package_id == private_owner_pkg);
+                                            let visible: bool8 = def.is_public || (has_private_owner && def.package_id == private_owner_pkg);
                                             match !visible {
                                                 true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                                 false -> {
@@ -492,15 +483,14 @@ public machine expand_declared_domains(
     edges: @[u64],
     roots: @[u64],
     root_count: u64,
-    has_private_owner: bool,
+    has_private_owner: bool8,
     private_owner_pkg: u64,
     work_stack: @mutable [u64],
     visited_sorted: @mutable [u64],
     declared_sorted: @mutable [u64]
 ) -> ExpandDomainsOutcome
     requires def_count <= defs.length
-    requires root_count <= roots.length
-{
+    requires root_count <= roots.length {
     match root_count <= work_stack.length {
         false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
         true -> {
@@ -531,12 +521,11 @@ machine defs_strictly_sorted_loop(
     defs: @[DomainDefinitionEntry],
     def_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires def_count <= defs.length
     requires idx >= 1u64
     requires idx <= def_count
-    terminates by def_count - idx
-{
+    terminates by def_count - idx {
     match idx < def_count {
         true ->
             match defs[idx - 1u64].coordinate < defs[idx].coordinate {
@@ -558,8 +547,7 @@ machine find_domain_def_index_bsearch(
     requires lo <= def_count
     requires span <= def_count - lo
     ensures result <= def_count
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> def_count,
         false -> {
@@ -590,14 +578,13 @@ machine find_domain_def_index_bsearch(
 }
 
 machine clear_bool_flags(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     idx: u64
 ) -> u64
     requires count <= flags.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             flags[idx] = false;
@@ -611,12 +598,11 @@ machine is_sorted_asc_u64_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true ->
             match values[idx - 1u64] <= values[idx] {
@@ -634,8 +620,7 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -672,8 +657,7 @@ machine heapify_u64(
 )
     requires count <= values.length
     requires remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -689,8 +673,7 @@ machine drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -708,8 +691,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     count: u64
 ) -> u64
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -728,11 +710,11 @@ machine expand_declared_domains_sorted_loop(
     defs: @[DomainDefinitionEntry],
     def_count: u64,
     edges: @[u64],
-    has_private_owner: bool,
+    has_private_owner: bool8,
     private_owner_pkg: u64,
     work_stack: @mutable [u64],
     stack_len: u64,
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     declared_sorted: @mutable [u64],
     declared_len: u64,
     step_budget: u64
@@ -742,8 +724,7 @@ machine expand_declared_domains_sorted_loop(
     requires stack_len <= work_stack.length
     requires declared_len <= declared_sorted.length
     ensures result.declared_count <= declared_sorted.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     match stack_len == 0u64 {
         true -> ExpandDomainsOutcome { ok: true, declared_count: declared_len },
         false ->
@@ -774,7 +755,7 @@ machine expand_declared_domains_sorted_loop(
                                 false -> {
                                     visited_flags[def_idx] = true;
                                     let def: DomainDefinitionEntry = defs[def_idx];
-                                    let visible: bool = def.is_public || (has_private_owner && def.package_id == private_owner_pkg);
+                                    let visible: bool8 = def.is_public || (has_private_owner && def.package_id == private_owner_pkg);
                                     match !visible {
                                         true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                         false -> {
@@ -847,19 +828,18 @@ public machine expand_declared_domains_sorted(
     edges: @[u64],
     roots: @[u64],
     root_count: u64,
-    has_private_owner: bool,
+    has_private_owner: bool8,
     private_owner_pkg: u64,
     work_stack: @mutable [u64],
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     declared_sorted: @mutable [u64]
 ) -> ExpandDomainsOutcome
     requires def_count <= defs.length
-    requires root_count <= roots.length
-{
+    requires root_count <= roots.length {
     match root_count <= work_stack.length && def_count <= visited_flags.length {
         false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
         true -> {
-            let sorted_ok: bool = match def_count <= 1u64 {
+            let sorted_ok: bool8 = match def_count <= 1u64 {
                 true -> true,
                 false -> defs_strictly_sorted_loop(defs, def_count, 1u64)
             };
@@ -901,16 +881,16 @@ public machine expand_declared_domains_sorted(
 // Source-free structural data summary & multiplicity retention check
 // (`#19982`, `structural_data.rs::{SourceFreeStructuralDataSummary, multiplicity_retained_from_summary}`).
 public data SourceFreeStructuralDataSummary [copy] {
-    is_public: bool;
-    has_owner_package: bool;
+    is_public: bool8;
+    has_owner_package: bool8;
     owner_package_id: u64;
     supply_mode: u8;
     multiplicity: u8;
 }
 
 public data StructuralTypeSummary [copy] {
-    exists: bool;
-    is_reference_shape: bool;
+    exists: bool8;
+    is_reference_shape: bool8;
     reference_access: u8;
     multiplicity: u8;
 }
@@ -918,13 +898,13 @@ public data StructuralTypeSummary [copy] {
 public machine multiplicity_retained_from_summary(
     published_type: StructuralTypeSummary,
     result_multiplicity: u8,
-    has_authored_reference_access: bool,
+    has_authored_reference_access: bool8,
     authored_reference_access: u8,
-    has_data_summary: bool,
+    has_data_summary: bool8,
     data: SourceFreeStructuralDataSummary,
-    has_private_owner: bool,
+    has_private_owner: bool8,
     private_owner_package_id: u64
-) -> bool {
+) -> bool8 {
     match result_multiplicity == MULTIPLICITY_UNRESTRICTED {
         true -> true,
         false ->
@@ -940,7 +920,7 @@ public machine multiplicity_retained_from_summary(
                     match published_type.exists && has_data_summary {
                         false -> false,
                         true -> {
-                            let owner_matches: bool = has_private_owner && data.has_owner_package && data.owner_package_id == private_owner_package_id;
+                            let owner_matches: bool8 = has_private_owner && data.has_owner_package && data.owner_package_id == private_owner_package_id;
                             data_multiplicity_retained(
                                 result_multiplicity,
                                 data.is_public,

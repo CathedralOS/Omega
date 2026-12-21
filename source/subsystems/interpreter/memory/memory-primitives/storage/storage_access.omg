@@ -34,14 +34,14 @@ public const RESTRICT_OUT_OF_RANGE: u8 = 3u8;
 
 public data FieldPermissions [copy] {
     observation: u8;
-    read: bool;
-    take: bool;
-    write: bool;
-    swap: bool;
-    atomic_load: bool;
-    atomic_store: bool;
-    atomic_rmw: bool;
-    atomic_cmpxchg: bool;
+    read: bool8;
+    take: bool8;
+    write: bool8;
+    swap: bool8;
+    atomic_load: bool8;
+    atomic_store: bool8;
+    atomic_rmw: bool8;
+    atomic_cmpxchg: bool8;
 }
 
 public data BoundProfileAuthority [copy] {
@@ -68,20 +68,20 @@ public data ExtentLoanMeta [copy] {
 
 public machine ordering_valid_for_load(
     ord: u8
-) -> bool {
+) -> bool8 {
     ord == ORD_RELAXED || ord == ORD_ACQUIRE || ord == ORD_SEQ_CST
 }
 
 public machine ordering_valid_for_store(
     ord: u8
-) -> bool {
+) -> bool8 {
     ord == ORD_RELAXED || ord == ORD_RELEASE || ord == ORD_SEQ_CST
 }
 
 public machine ordering_valid_cmpxchg_failure(
     success: u8,
     failure: u8
-) -> bool {
+) -> bool8 {
     transition (success > ORD_SEQ_CST || !ordering_valid_for_load(failure)) {
         true -> false,
         false -> {
@@ -106,7 +106,7 @@ public machine validate_operation_ordering(
     op: u8,
     ord1: u8,
     ord2: u8
-) -> bool {
+) -> bool8 {
     transition {
         op <= OP_COMPOUND_MUTATION -> true,
         op == OP_ATOMIC_LOAD -> ordering_valid_for_load(ord1),
@@ -119,14 +119,14 @@ public machine validate_operation_ordering(
 
 public machine operation_requires_exclusive(
     op: u8
-) -> bool {
+) -> bool8 {
     op == OP_TAKE || op == OP_WRITE || op == OP_SWAP || op == OP_COMPOUND_MUTATION
 }
 
 public machine permission_admits_op(
     perms: FieldPermissions,
     op: u8
-) -> bool {
+) -> bool8 {
     transition (op == OP_READ) {
         true -> perms.read,
         false -> {
@@ -186,8 +186,8 @@ public machine authorize_descriptor(
     transition (!validate_operation_ordering(op, ord1, ord2)) {
         true -> AUTH_INVALID_ORDERING,
         false -> {
-            let polarities_valid: bool = current_borrow <= POLARITY_EXCLUSIVE && source_loan <= POLARITY_EXCLUSIVE;
-            let borrow_ok: bool = polarities_valid && (!operation_requires_exclusive(op) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE));
+            let polarities_valid: bool8 = current_borrow <= POLARITY_EXCLUSIVE && source_loan <= POLARITY_EXCLUSIVE;
+            let borrow_ok: bool8 = polarities_valid && (!operation_requires_exclusive(op) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE));
             transition (borrow_ok && perms.observation <= OBS_VOLATILE && permission_admits_op(perms, op)) {
                 true -> AUTH_OK,
                 false -> AUTH_DENIED

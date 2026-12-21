@@ -10,6 +10,6 @@ public machine order_and_domains_decode_multiplicity_tag(
 public machine order_and_domains_crash_routes_are_canonical(
     buckets: @[|pcr|::CrashBucketEntry],
     guards: @[|pcr|::CrashGuardEntry]
-) -> bool {
+) -> bool8 {
     |pcr|::crash_routes_are_canonical(buckets, guards)
 }

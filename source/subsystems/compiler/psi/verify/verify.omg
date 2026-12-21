@@ -277,7 +277,7 @@ machine verify_module_custody_and_admission(
             },
         false -> {
             mutable manifest: |wire_loading|::TerminalArtifactManifest;
-            let custody_ok: bool = match |module_inspection|::derive_manifest(artifact_bytes, summary, @mutable workspace.digest, @mutable manifest) {
+            let custody_ok: bool8 = match |module_inspection|::derive_manifest(artifact_bytes, summary, @mutable workspace.digest, @mutable manifest) {
                 false -> false,
                 true ->
                     match policy.manifest {
@@ -334,7 +334,7 @@ machine verify_entry_and_bodies(
         |semantic_prefix|::CallableEntry::Machine { id } -> id,
         _ -> 0u64
     };
-    let valid_entry: bool = match policy.entry {
+    let valid_entry: bool8 = match policy.entry {
         EntryRequirement::Machine -> entry_machine_id != 0,
         EntryRequirement::Target { name, length } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -424,7 +424,7 @@ machine verify_scalar_program_bodies(
     };
     // A named host entry can carry local storage into native emission.
     // Generic and contained policies still require scalar closure.
-    let native_admission: bool = selected.length != 0 && policy.admission_mode in |refusals|::VerifyAdmissionMode::Host;
+    let native_admission: bool8 = selected.length != 0 && policy.admission_mode in |refusals|::VerifyAdmissionMode::Host;
     match |scalar_inspection|::inspect_bodies(
             artifact_bytes,
             module_summary,
@@ -449,8 +449,8 @@ machine verify_scalar_program_bodies(
 // distinction here. A checked integer is never an ordinary scalar leaf.
 machine operation_is_admitted(
     operation: @|scalar_body|::ScalarOperation,
-    native_admission: bool
-) -> bool {
+    native_admission: bool8
+) -> bool8 {
     let kind: u8 = operation.kind;
     transition {
         operation.obligation != 0 -> native_admission && |scalar_body|::native_checked_integer(kind),
@@ -495,7 +495,7 @@ machine audit_machine_operations(
     first_operation: u64,
     operation_count: u64,
     operation_offset: u64,
-    native_admission: bool
+    native_admission: bool8
 ) -> |refusals|::AspectVerifyOutcome
     requires operation_offset <= operation_count
     terminates by operation_count - operation_offset {
@@ -566,7 +566,7 @@ machine audit_machine_cfg(
     machine ordered(
         rows: @[|scalar_body|::ScalarBlock],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition {
@@ -583,14 +583,14 @@ machine audit_machine_cfg(
         body: @|scalar_body|::ScalarBodyResult,
         rows: @[|scalar_body|::ScalarBlock],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
             true -> {
                 let row: |scalar_body|::ScalarBlock = rows[i];
-                let valid: bool = match row.exit {
+                let valid: bool8 = match row.exit {
                     |scalar_body|::ScalarExit::Jump { successor } ->
                         |scalar_body|::block_index(blocks, body, successor.target, body.block_count) < |scalar_body|::MAX_BLOCKS,
                     |scalar_body|::ScalarExit::Conditional { when_true, when_false,.. } ->
@@ -620,7 +620,7 @@ machine audit_machine_cfg(
         body: @|scalar_body|::ScalarBodyResult,
         first_arm: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -636,7 +636,7 @@ const MACHINE_HANDLES: u64 = |catalog|::MAX_MACHINES + 1u64;
 machine audit_all_machines(
     program: @|scalar_inspection|::ScalarProgram,
     operations: @[|scalar_body|::ScalarOperation],
-    native_admission: bool
+    native_admission: bool8
 ) -> BodyAudit {
     transition program.count > |catalog|::MAX_MACHINES {
         true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported },
@@ -676,7 +676,7 @@ machine audit_all_machines(
         operations: @[|scalar_body|::ScalarOperation],
         total_blocks: u64,
         total_operations: u64,
-        native_admission: bool
+        native_admission: bool8
     ) -> BodyAudit
         requires machine_count <= |catalog|::MAX_MACHINES
         requires machine_index <= machine_count
@@ -743,7 +743,7 @@ public machine verify_machine_control_graph(
     target_slots: @[u64],
     block_count: u64,
     machine_id: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending_stack: @mutable [u64]
 ) -> |refusals|::AspectVerifyOutcome {
     let status: u32 = |control_graph|::csr_validate_control_graph(

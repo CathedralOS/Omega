@@ -88,7 +88,7 @@ public machine symbol_handle_invalid(
 
 public machine symbol_handle_is_valid(
     h: SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     h.raw != HANDLE_INVALID
 }
@@ -102,7 +102,7 @@ public machine symbol_name_handle_invalid(
 public machine source_span_eq(
     a: SourceSpan,
     b: SourceSpan
-) -> bool
+) -> bool8
     reaches none {
     a.source_id == b.source_id && a.start == b.start && a.end == b.end
 }
@@ -202,21 +202,21 @@ public machine symbol_name_owned(
 
 public machine symbol_name_has_spelling(
     name: SymbolName
-) -> bool
+) -> bool8
     reaches none {
     name.storage_kind != NAME_SOURCE
 }
 
 public machine symbol_name_has_source_span(
     name: SymbolName
-) -> bool
+) -> bool8
     reaches none {
     name.storage_kind == NAME_SOURCE || name.storage_kind == NAME_SOURCE_SLICE || name.storage_kind == NAME_OWNED_SOURCE
 }
 
 machine is_retained_source_spelling(
     kind: u8
-) -> bool
+) -> bool8
     reaches none {
     kind == NAME_SOURCE_SLICE || kind == NAME_OWNED_SOURCE
 }
@@ -228,7 +228,7 @@ machine text_spans_eq(
     buf_b: @[u8],
     sb: u64,
     lb: u64
-) -> bool
+) -> bool8
     reaches none {
     transition la == lb && sa <= buf_a.length && la <= buf_a.length - sa && sb <= buf_b.length && lb <= buf_b.length - sb {
         true -> walk(buf_a, sa, buf_b, sb, la, 0u64),
@@ -242,7 +242,7 @@ machine text_spans_eq(
         sb: u64,
         len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb, byte_index <= len
         reaches none
         terminates by len - byte_index {
@@ -265,7 +265,7 @@ public machine symbol_name_eq(
     buf_a: @[u8],
     b: SymbolName,
     buf_b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_retained_source_spelling(a.storage_kind) && is_retained_source_spelling(b.storage_kind) ->

@@ -23,7 +23,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -428,7 +428,7 @@ public machine test_selects_callable_and_leaf_agreement()
     crashes? Trap {
     // Scalar root fast path -> false.
     let scalar_only: [|cv|::ConstNodeRow; 1] = [|cv|::ConstNodeRow { kind: |cv|::CONST_INTEGER, child_start: 0u64, child_len: 0u64 }];
-    mutable flags1: [bool; 1] = [false];
+    mutable flags1: [bool8; 1] = [false];
     assert_true(!|cv|::selects_callable_arena(@scalar_only[..], @mutable flags1[..]));
 
     // Nested Record([Integer, StaticCallable]) -> true.
@@ -445,7 +445,7 @@ public machine test_selects_callable_and_leaf_agreement()
         },
         |cv|::ConstNodeRow { kind: |cv|::CONST_RECORD, child_start: 0u64, child_len: 2u64 }
     ];
-    mutable flags3: [bool; 3] = [false, false, false];
+    mutable flags3: [bool8; 3] = [false, false, false];
     assert_true(|cv|::selects_callable_arena(@nested[..], @mutable flags3[..]));
 
     // Leaf agreement: plain leaf with 0 unwraps passes; record with requires lacking initializer -> ForeignIdentity.

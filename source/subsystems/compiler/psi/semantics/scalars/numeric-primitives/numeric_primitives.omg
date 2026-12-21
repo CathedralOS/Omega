@@ -34,7 +34,7 @@ public const GUARD_TRUTH: u8 = 0u8;
 public const GUARD_PREDICATE: u8 = 1u8;
 
 public data NormalizedComparison [copy] {
-    ok: bool;
+    ok: bool8;
     ieee_kind: u8;
     format: u8;
     left_key: u64;
@@ -46,7 +46,7 @@ public data CrashRouteRow [copy] {
     guard_kind: u8;
     pred_left: u64;
     pred_right: u64;
-    pred_commutative: bool;
+    pred_commutative: bool8;
 }
 
 public data ProviderCandidateRow [copy] {
@@ -54,20 +54,20 @@ public data ProviderCandidateRow [copy] {
     provider_id: u32;
     provider_decl_id: u32;
     candidate_id: u32;
-    has_blocks: bool;
-    has_decl: bool;
+    has_blocks: bool8;
+    has_decl: bool8;
     decl_callable: u32;
     decl_machine: u32;
 }
 
 public data CheckedCandidateResult [copy] {
-    ok: bool;
+    ok: bool8;
     position: u64;
 }
 
 public machine ieee_kind_is_symmetric(
     ieee_kind: u8
-) -> bool {
+) -> bool8 {
     ieee_kind == IEEE_EQ || ieee_kind == IEEE_NE
 }
 
@@ -168,7 +168,7 @@ public machine build_comparison_predicate(
 
 public machine is_float_format(
     fmt: u8
-) -> bool {
+) -> bool8 {
     fmt == FMT_F32 || fmt == FMT_F64
 }
 
@@ -195,7 +195,7 @@ public machine conversion_has_requires(
     src_fmt: u8,
     dst_fmt: u8,
     domain: u8
-) -> bool {
+) -> bool8 {
     is_float_format(src_fmt) && dst_fmt == FMT_INT && domain == DOMAIN_EXACT
 }
 
@@ -204,13 +204,13 @@ public machine conversion_has_trap_route(
     src_fmt: u8,
     dst_fmt: u8,
     domain: u8
-) -> bool {
+) -> bool8 {
     is_float_format(src_fmt) && dst_fmt == FMT_INT && domain == DOMAIN_TRAPPING
 }
 
 // Mirrors `ensures` clause multiplicity (2 bidirectional implications for boolean predicates/comparisons, 1 for equations/conversions).
 public machine ensures_clause_count(
-    is_bool_predicate_or_cmp: bool
+    is_bool_predicate_or_cmp: bool8
 ) -> u64 {
     transition is_bool_predicate_or_cmp {
         true -> 2u64,
@@ -223,7 +223,7 @@ machine crash_routes_match_step(
     actual: @[CrashRouteRow],
     expected: @[CrashRouteRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= actual.length
     requires actual.length == expected.length
     terminates by actual.length - idx {
@@ -232,15 +232,15 @@ machine crash_routes_match_step(
         false -> {
             let a: CrashRouteRow = actual[idx];
             let e: CrashRouteRow = expected[idx];
-            let same_basic: bool = a.cause == e.cause && a.guard_kind == e.guard_kind;
+            let same_basic: bool8 = a.cause == e.cause && a.guard_kind == e.guard_kind;
             transition !same_basic {
                 true -> false,
                 false -> {
                     transition a.guard_kind == GUARD_TRUTH {
                         true -> crash_routes_match_step(actual, expected, idx + 1u64),
                         false -> {
-                            let direct: bool = a.pred_left == e.pred_left && a.pred_right == e.pred_right;
-                            let commuted: bool = a.pred_commutative && e.pred_commutative && a.pred_left == e.pred_right && a.pred_right == e.pred_left;
+                            let direct: bool8 = a.pred_left == e.pred_left && a.pred_right == e.pred_right;
+                            let commuted: bool8 = a.pred_commutative && e.pred_commutative && a.pred_left == e.pred_right && a.pred_right == e.pred_left;
                             transition direct || commuted {
                                 true -> crash_routes_match_step(actual, expected, idx + 1u64),
                                 false -> false
@@ -256,7 +256,7 @@ machine crash_routes_match_step(
 public machine crash_routes_match(
     actual: @[CrashRouteRow],
     expected: @[CrashRouteRow]
-) -> bool {
+) -> bool8 {
     transition actual.length == expected.length {
         false -> false,
         true -> crash_routes_match_step(actual, expected, 0u64)
@@ -285,7 +285,7 @@ machine find_checked_candidate_step(
                         false -> CheckedCandidateResult { ok: false, position: 0u64 },
                         true -> {
                             let c: ProviderCandidateRow = rows[found_pos];
-                            let body_ok: bool = c.has_blocks && c.has_decl && c.decl_callable == c.candidate_id && c.decl_machine == expected_decl_id;
+                            let body_ok: bool8 = c.has_blocks && c.has_decl && c.decl_callable == c.candidate_id && c.decl_machine == expected_decl_id;
                             CheckedCandidateResult { ok: body_ok, position: found_pos }
                         }
                     }
@@ -294,7 +294,7 @@ machine find_checked_candidate_step(
         },
         false -> {
             let r: ProviderCandidateRow = rows[idx];
-            let matched: bool = r.boundary == boundary && r.provider_id == provider_id && r.provider_decl_id == expected_decl_id;
+            let matched: bool8 = r.boundary == boundary && r.provider_id == provider_id && r.provider_decl_id == expected_decl_id;
             transition matched {
                 false -> find_checked_candidate_step(rows, idx + 1u64, boundary, provider_id, expected_decl_id, found_count, found_pos),
                 true -> {
@@ -319,21 +319,21 @@ public machine checked_float_machine_candidate(
 
 // Mirrors structural & operational invariants checked in `validate_boundary`.
 public machine validate_boundary_contract(
-    is_numeric_exec: bool,
+    is_numeric_exec: bool8,
     actual_kind: u8,
     expected_kind: u8,
-    is_callable_role: bool,
-    contract_nonzero: bool,
-    service_matches_contract: bool,
-    may_suspend: bool,
-    may_block: bool,
-    is_static_app: bool,
-    scalar_params_match: bool,
-    structural_params_empty: bool,
-    result_matches: bool,
-    normal_unconditional: bool,
-    extra_obligations_empty: bool
-) -> bool {
+    is_callable_role: bool8,
+    contract_nonzero: bool8,
+    service_matches_contract: bool8,
+    may_suspend: bool8,
+    may_block: bool8,
+    is_static_app: bool8,
+    scalar_params_match: bool8,
+    structural_params_empty: bool8,
+    result_matches: bool8,
+    normal_unconditional: bool8,
+    extra_obligations_empty: bool8
+) -> bool8 {
     is_numeric_exec && actual_kind == expected_kind && is_callable_role && contract_nonzero && service_matches_contract && !may_suspend && !may_block
         && is_static_app && scalar_params_match && structural_params_empty && result_matches && normal_unconditional && extra_obligations_empty
 }

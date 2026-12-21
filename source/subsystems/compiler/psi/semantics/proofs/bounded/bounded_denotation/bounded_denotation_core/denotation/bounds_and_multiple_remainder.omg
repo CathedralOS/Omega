@@ -20,7 +20,7 @@ public const QUOT_ROUTE_NEG_LOWER_POS_Q: u8 = 7u8;
 public const QUOT_ROUTE_NEG_LOWER_STRICT: u8 = 8u8;
 
 public data SignedOrUnsigned [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     signed_val: i64;
     unsigned_val: u64;
 }
@@ -56,17 +56,17 @@ public data ChainOpSpec [copy] {
 }
 
 public data QuotConstBoundPlan [copy] {
-    ok: bool;
+    ok: bool8;
     route: u8;
     quotient: i64;
     witness_multiplier: i64;
-    next_lower: bool;
+    next_lower: bool8;
 }
 
 public data ChainBoundResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_val: i64;
-    next_lower: bool;
+    next_lower: bool8;
 }
 
 public data KnownDivisibleEntry [copy] {
@@ -82,7 +82,7 @@ public data KnownDivisible {
 }
 
 public data KnownDivisibleLookup [copy] {
-    found: bool;
+    found: bool8;
     ty_handle: u32;
     ev_handle: u32;
     slot: u64;
@@ -97,7 +97,7 @@ public data KnownDivisibleLookup [copy] {
 public machine integer_values_equal(
     lhs: SignedOrUnsigned,
     rhs: SignedOrUnsigned
-) -> bool {
+) -> bool8 {
     match lhs.is_signed {
         true ->
             match rhs.is_signed {
@@ -117,8 +117,8 @@ public machine cmp_integer_values(
     lo: SignedOrUnsigned,
     hi: SignedOrUnsigned
 ) -> i8 {
-    let lo_neg: bool = lo.is_signed && lo.signed_val < 0i64;
-    let hi_neg: bool = hi.is_signed && hi.signed_val < 0i64;
+    let lo_neg: bool8 = lo.is_signed && lo.signed_val < 0i64;
+    let hi_neg: bool8 = hi.is_signed && hi.signed_val < 0i64;
     match lo_neg {
         true ->
             match hi_neg {
@@ -234,7 +234,7 @@ public machine u64_naf_weight(
 // the exact 1-of-8 kernel lemma route, and the witness multiplier (`q`, `q + 1`, or `q - 1`).
 public machine quot_const_bound_route(
     cur_val: i64,
-    cur_lower: bool,
+    cur_lower: bool8,
     divisor: i64
 ) -> QuotConstBoundPlan {
     let min_i64: i64 = -9223372036854775807i64 - 1i64;
@@ -248,8 +248,8 @@ public machine quot_const_bound_route(
             },
         false -> {
             let q: i64 = cur_val / divisor;
-            let div_neg: bool = divisor < 0i64;
-            let next_lower: bool = cur_lower != div_neg;
+            let div_neg: bool8 = divisor < 0i64;
+            let next_lower: bool8 = cur_lower != div_neg;
             match !div_neg {
                 true ->
                     match !next_lower {
@@ -396,11 +396,11 @@ public machine quot_const_bound_route(
 
 // Mirrors `chain_parse.rs::parse_chain_steps` witness/defs arity validation.
 public machine validate_chain_witness_arity(
-    is_computational: bool,
+    is_computational: bool8,
     def_axiom_count: u64,
-    lit_axiom_present: @[bool],
+    lit_axiom_present: @[bool8],
     defs_len: u64
-) -> bool {
+) -> bool8 {
     match !is_computational || def_axiom_count != lit_axiom_present.length {
         true -> false,
         false -> {
@@ -410,7 +410,7 @@ public machine validate_chain_witness_arity(
     }
 
     machine count_present(
-        flags: @[bool],
+        flags: @[bool8],
         idx: u64,
         acc: u64
     ) -> u64
@@ -448,7 +448,7 @@ machine clamp_i64(
 public machine chain_step_propagate_bound(
     op: ChainOpSpec,
     cur_val: i64,
-    cur_lower: bool,
+    cur_lower: bool8,
     carrier_min: i64,
     carrier_max: i64
 ) -> ChainBoundResult {
@@ -466,7 +466,7 @@ public machine chain_step_propagate_bound(
                 true -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false },
                 false -> {
                     let r: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Mul, cur_val, op.operand);
-                    let flipped: bool = cur_lower != (op.operand < 0i64);
+                    let flipped: bool8 = cur_lower != (op.operand < 0i64);
                     ChainBoundResult { ok: r.ok, next_val: r.value, next_lower: flipped }
                 }
             },
@@ -611,7 +611,7 @@ public machine known_divisible_insert_if_absent(
     value_id: u32,
     ty_handle: u32,
     ev_handle: u32
-) -> bool {
+) -> bool8 {
     let existing: KnownDivisibleLookup = known_divisible_get(table, type_id, value_id);
     match existing.found {
         true -> true,
@@ -640,7 +640,7 @@ public machine known_divisible_insert_or_replace(
     value_id: u32,
     ty_handle: u32,
     ev_handle: u32
-) -> bool {
+) -> bool8 {
     let existing: KnownDivisibleLookup = known_divisible_get(table, type_id, value_id);
     match existing.found && existing.slot < KNOWN_DIVISIBLE_CAP {
         true -> {
@@ -678,12 +678,12 @@ public machine poly_term_is_divisible(
     var_ids: @[u32],
     divisor: i64,
     known: @KnownDivisible
-) -> bool {
+) -> bool8 {
     let min_i64: i64 = -9223372036854775807i64 - 1i64;
     match divisor == 0i64 || var_types.length != var_ids.length {
         true -> false,
         false -> {
-            let coeff_div: bool = match coeff == min_i64 && divisor == -1i64 {
+            let coeff_div: bool8 = match coeff == min_i64 && divisor == -1i64 {
                 true -> true,
                 false -> (coeff % divisor) == 0i64
             };
@@ -699,7 +699,7 @@ public machine poly_term_is_divisible(
         var_ids: @[u32],
         known: @KnownDivisible,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires var_types.length == var_ids.length && idx <= var_types.length
         terminates by var_types.length - idx {
         transition idx < var_types.length {
@@ -722,7 +722,7 @@ public machine poly_all_terms_divisible(
     var_ids: @[u32],
     divisor: i64,
     known: @KnownDivisible
-) -> bool {
+) -> bool8 {
     match divisor == 0i64 || coeffs.length != var_starts.length || coeffs.length != var_counts.length || var_types.length != var_ids.length {
         true -> false,
         false -> scan_terms(coeffs, var_starts, var_counts, var_types, var_ids, divisor, known, 0u64)
@@ -737,7 +737,7 @@ public machine poly_all_terms_divisible(
         divisor: i64,
         known: @KnownDivisible,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires coeffs.length == var_starts.length && coeffs.length == var_counts.length
         requires var_types.length == var_ids.length
         requires idx <= coeffs.length

@@ -11,7 +11,7 @@ public const VIA_IMPORT_REQUESTER: u8 = 2u8;
 public const VIA_CALL: u8 = 3u8;
 
 public data CallableId [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     id: u32;
 }
 
@@ -45,7 +45,7 @@ public data BfsQueue [copy] {
 public machine callable_eq(
     a: CallableId,
     b: CallableId
-) -> bool {
+) -> bool8 {
     a.is_boundary == b.is_boundary && a.id == b.id
 }
 
@@ -100,7 +100,7 @@ public machine path_table_insert_if_vacant_slice(
     node: CallableId,
     via_kind: u8,
     predecessor: CallableId
-) -> bool {
+) -> bool8 {
     let cur: u64 = $count;
     match cur <= entries.length {
         false -> false,
@@ -127,7 +127,7 @@ public machine path_table_insert_if_vacant(
     node: CallableId,
     via_kind: u8,
     predecessor: CallableId
-) -> bool {
+) -> bool8 {
     path_table_insert_if_vacant_slice(@mutable table.entries[..], @mutable table.count, node, via_kind, predecessor)
 }
 
@@ -135,7 +135,7 @@ public machine queue_push_slice(
     items: @mutable [CallableId],
     tail: @mutable u64,
     node: CallableId
-) -> bool {
+) -> bool8 {
     let cur_tail: u64 = $tail;
     match cur_tail < items.length {
         true -> {
@@ -150,7 +150,7 @@ public machine queue_push_slice(
 public machine queue_push(
     q: @mutable BfsQueue,
     node: CallableId
-) -> bool {
+) -> bool8 {
     queue_push_slice(@mutable q.items[..], @mutable q.tail, node)
 }
 
@@ -185,7 +185,7 @@ public machine complete_paths_slice(
                 let edge: CallEdge = edges[e];
                 match callable_eq(edge.caller, current) {
                     true -> {
-                        let inserted: bool = path_table_insert_if_vacant_slice(path_entries, path_count, edge.callee, VIA_CALL, current);
+                        let inserted: bool8 = path_table_insert_if_vacant_slice(path_entries, path_count, edge.callee, VIA_CALL, current);
                         match inserted {
                             true -> {
                                 _ = queue_push_slice(queue_items, queue_tail, edge.callee);
@@ -302,7 +302,7 @@ public machine call_path_slice(
         path_count: u64,
         root_entries: @[PathEntry],
         root_count: u64,
-        in_roots: bool,
+        in_roots: bool8,
         cursor: CallableId,
         out: @mutable [CallableId],
         len: u64
@@ -448,7 +448,7 @@ public machine dense_path_insert_if_vacant_slice(
     node: CallableId,
     kind: u8,
     pred: CallableId
-) -> bool
+) -> bool8
     requires via_kind.length == predecessor.length {
     let total_cap: u64 = via_kind.length;
     let slot: u64 = dense_callable_slot_with_half(node, half_cap, total_cap);
@@ -478,7 +478,7 @@ public machine dense_path_insert_if_vacant(
     node: CallableId,
     via_kind: u8,
     predecessor: CallableId
-) -> bool {
+) -> bool8 {
     dense_path_insert_if_vacant_slice(
         @mutable table.via_kind[..],
         @mutable table.predecessor[..],
@@ -498,7 +498,7 @@ public machine dense_path_upsert_slice(
     node: CallableId,
     kind: u8,
     pred: CallableId
-) -> bool
+) -> bool8
     requires via_kind.length == predecessor.length {
     let total_cap: u64 = via_kind.length;
     let slot: u64 = dense_callable_slot_with_half(node, half_cap, total_cap);
@@ -524,7 +524,7 @@ public machine dense_path_upsert(
     node: CallableId,
     via_kind: u8,
     predecessor: CallableId
-) -> bool {
+) -> bool8 {
     dense_path_upsert_slice(@mutable table.via_kind[..], @mutable table.predecessor[..], @mutable table.populated, DENSE_HALF_CAP, node, via_kind, predecessor)
 }
 
@@ -564,7 +564,7 @@ public machine dense_complete_paths_slice(
                 let edge: CallEdge = edges[e];
                 match callable_eq(edge.caller, current) {
                     true -> {
-                        let inserted: bool = dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, edge.callee, VIA_CALL, current);
+                        let inserted: bool8 = dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, edge.callee, VIA_CALL, current);
                         match inserted {
                             true -> {
                                 _ = queue_push_slice(queue_items, queue_tail, edge.callee);
@@ -645,7 +645,7 @@ public machine dense_complete_paths_csr(
         transition idx < end {
             true -> {
                 let callee: CallableId = edge_callees[idx];
-                let inserted: bool = dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, callee, VIA_CALL, current);
+                let inserted: bool8 = dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, callee, VIA_CALL, current);
                 match inserted {
                     true -> {
                         _ = queue_push_slice(queue_items, queue_tail, callee);
@@ -763,7 +763,7 @@ public machine dense_call_path_slice(
         roots_pred: @[CallableId],
         roots_populated: u64,
         half_cap: u64,
-        in_roots: bool,
+        in_roots: bool8,
         cursor: CallableId,
         buf: @mutable [CallableId],
         len: u64

@@ -16,7 +16,7 @@ public const VAL_RIGID: u64 = 2u64;
 public const NO_RIGID: u64 = 18446744073709551615u64;
 
 public data ParameterStorageSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     rigid_ordinal: u64;
     declaration_symbol: u64;
     storage_id: u64;
@@ -25,13 +25,13 @@ public data ParameterStorageSlot [copy] {
 }
 
 public data ParamAllocInput [copy] {
-    is_named_ref: bool;
-    symbol_valid: bool;
+    is_named_ref: bool8;
+    symbol_valid: bool8;
     symbol: u64;
     rigid_ordinal: u64;
-    has_declaring_binder: bool;
+    has_declaring_binder: bool8;
     param_kind: u64;
-    is_mathematical: bool;
+    is_mathematical: bool8;
     identity_tag: u64;
     multiplicity: u64;
     next_storage_id: u64;
@@ -40,33 +40,33 @@ public data ParamAllocInput [copy] {
 public data ParamAllocResult [copy] {
     status: u64;
     storage_id: u64;
-    reused: bool;
+    reused: bool8;
     new_rigid_count: u64;
 }
 
 public data ValueTypeTag [copy] {
     kind: u64;
     id: u64;
-    qual_is_none: bool;
+    qual_is_none: bool8;
 }
 
 public data RecordShapeTag [copy] {
-    is_type_parameter: bool;
+    is_type_parameter: bool8;
     rigid_ordinal: u64;
     stored_identity_tag: u64;
 }
 
 public data LogicalParamLookup [copy] {
     rigid_ordinal: u64;
-    skipped_record_probe: bool;
+    skipped_record_probe: bool8;
 }
 
 public machine can_check_implementation_parameter(
     param_kind: u64,
-    has_default_bounds: bool,
-    const_carrier_supported: bool,
-    is_reflection_callable_info: bool
-) -> bool {
+    has_default_bounds: bool8,
+    const_carrier_supported: bool8,
+    is_reflection_callable_info: bool8
+) -> bool8 {
     match param_kind == KIND_TYPE {
         true -> true,
         false -> param_kind == KIND_CONST && has_default_bounds && (const_carrier_supported || is_reflection_callable_info)
@@ -104,7 +104,7 @@ public machine allocate_parameter_storage(
                             }
                     },
                 false -> {
-                    let kind_ok: bool = input.param_kind == KIND_TYPE || (input.is_mathematical && input.param_kind == KIND_VALUE_SORT);
+                    let kind_ok: bool8 = input.param_kind == KIND_TYPE || (input.is_mathematical && input.param_kind == KIND_VALUE_SORT);
                     match !input.has_declaring_binder || !kind_ok || input.identity_tag == 0u64 || rigid_count >= 18446744073709551615u64 {
                         true -> ParamAllocResult {
                                 status: STATUS_FOREIGN_IDENTITY,
@@ -170,7 +170,7 @@ machine same_type_arguments_loop(
     rigid_count: u64,
     records: @[RecordShapeTag],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= left.length
     requires left.length == right.length
     terminates by left.length - pos {
@@ -179,7 +179,7 @@ machine same_type_arguments_loop(
         false -> {
             let l: ValueTypeTag = left[pos];
             let r: ValueTypeTag = right[pos];
-            let exact: bool = l.kind == r.kind && l.id == r.id && l.qual_is_none == r.qual_is_none;
+            let exact: bool8 = l.kind == r.kind && l.id == r.id && l.qual_is_none == r.qual_is_none;
             match exact {
                 true -> same_type_arguments_loop(left, right, rigid_count, records, pos + 1u64),
                 false -> {
@@ -200,7 +200,7 @@ public machine same_type_arguments(
     right: @[ValueTypeTag],
     rigid_count: u64,
     records: @[RecordShapeTag]
-) -> bool {
+) -> bool8 {
     match left.length != right.length {
         true -> false,
         false -> same_type_arguments_loop(left, right, rigid_count, records, 0u64)

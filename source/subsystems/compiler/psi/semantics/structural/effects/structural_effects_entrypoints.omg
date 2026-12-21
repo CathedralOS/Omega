@@ -20,7 +20,7 @@ public machine se_goal_for_action(
 
 // 2. byte_predicate.omg
 public machine se_byte_predicate_equation(
-    is_byte_predicate_obs: bool,
+    is_byte_predicate_obs: bool8,
     operand_kind: u8,
     root_place: u64,
     static_path_len: u64,
@@ -41,6 +41,6 @@ public machine se_same_descriptor_coordinate(
     right_place: u64,
     right_access: u8,
     right_path: @[|obs|::CoordPathSeg]
-) -> bool {
+) -> bool8 {
     |obs|::same_descriptor_coordinate(left_place, left_access, left_path, right_place, right_access, right_path)
 }

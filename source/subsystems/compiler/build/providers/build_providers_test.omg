@@ -55,7 +55,7 @@ machine short_text(
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -235,7 +235,7 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
     machine check_binding(
         role: u8,
         path: @[u8],
-        selected: bool,
+        selected: bool8,
         digest: [u8; 32],
         permissions: @[|acc|::ServiceTerminalAuthorityPermission],
         names: @[u8],
@@ -931,7 +931,7 @@ public machine test_provider_review_indexed_lookups(
             coordinate: |ri|::DomainCoordinate { arena_index: 3u32, generation: 1u32, semantic_id: 1u32 }
         }
     ];
-    mutable consumed: [bool; 3] = [false, false, false];
+    mutable consumed: [bool8; 3] = [false, false, false];
     let target_mid: |ri|::PendingFieldDomain = pending[1u64];
     let target_miss: |ri|::PendingFieldDomain = |ri|::PendingFieldDomain {
         path_tag: 15u64,
@@ -1733,18 +1733,18 @@ machine verify_sorted_reinterned_perms(
     out_spans: @[|acc|::TextSpan],
     ident_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= out_perms.length
     terminates by out_perms.length - idx {
     transition idx < out_perms.length {
         true -> {
-            let id_ok: bool = (out_perms[idx].requirement_identity as u64) == idx + 1 && |acc|::id_slice_text_valid(
+            let id_ok: bool8 = (out_perms[idx].requirement_identity as u64) == idx + 1 && |acc|::id_slice_text_valid(
                 out_bytes,
                 out_spans,
                 ident_count,
                 out_perms[idx].requirement_identity
             ) && !|acc|::id_slice_text_valid(out_bytes, out_spans, ident_count, 4294967295u32);
-            let order_ok: bool = match idx > 0u64 {
+            let order_ok: bool8 = match idx > 0u64 {
                 true ->
                     |acc|::id_slice_cmp(out_bytes, out_spans, ident_count, out_perms[idx - 1u64].requirement_identity, out_perms[idx].requirement_identity) == -1i8,
                 false -> true
@@ -2143,8 +2143,8 @@ machine fill_methods_96(
 machine fill_calling_apps_96(
     apps: @mutable [|ss|::ServiceCallingApplication],
     idx: u64,
-    reverse_order: bool,
-    single_req: bool,
+    reverse_order: bool8,
+    single_req: bool8,
     req_override: u32
 )
     requires idx <= 96u64 && apps.length >= 96u64

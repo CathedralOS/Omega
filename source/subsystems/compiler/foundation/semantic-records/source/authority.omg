@@ -38,13 +38,13 @@ public data TerminalAuthorityDisposition [copy] {
 }
 
 public data OptDisposition [copy] {
-    some: bool;
+    some: bool8;
     disposition: TerminalAuthorityDisposition;
 }
 
 public machine authority_class_is_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag < AUTH_CLASS_COUNT
 }
 
@@ -100,7 +100,7 @@ public machine disposition_try_from_canonical_tags(
     machine scan(
         tags: @[u8],
         tag_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev: u8,
         mask: u16
     ) -> OptDisposition
@@ -164,7 +164,7 @@ public machine disposition_from_fs_facets(
 public machine disposition_contains_all(
     self_disp: TerminalAuthorityDisposition,
     other: TerminalAuthorityDisposition
-) -> bool {
+) -> bool8 {
     (other.mask & (~self_disp.mask)) == 0u16
 }
 

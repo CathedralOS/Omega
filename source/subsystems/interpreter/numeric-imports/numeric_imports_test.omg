@@ -17,7 +17,7 @@ public machine with_numeric_imports_bufs<const Test: NumericImportsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

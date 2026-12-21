@@ -13,22 +13,22 @@
 //   7 = PlainMachine
 
 public data CallDispatchInput [copy] {
-    has_selection: bool;
+    has_selection: bool8;
     selection_target: u64;
-    selection_occurrence_valid: bool;
-    selection_is_boundary_param: bool;
+    selection_occurrence_valid: bool8;
+    selection_is_boundary_param: bool8;
     selection_trait: u64;
     selection_req: u64;
     target: u64;
-    is_machine_or_state: bool;
+    is_machine_or_state: bool8;
     resolved_machine_target: u64;
-    visible_ok: bool;
-    is_atomic_fence: bool;
-    is_byte_observation: bool;
-    is_slot_boundary: bool;
-    has_inherited_application: bool;
+    visible_ok: bool8;
+    is_atomic_fence: bool8;
+    is_byte_observation: bool8;
+    is_slot_boundary: bool8;
+    has_inherited_application: bool8;
     target_conforms_trait: u64;
-    target_conforms_req_matches: bool;
+    target_conforms_req_matches: bool8;
 }
 
 public data CallDispatchResult [copy] {
@@ -37,7 +37,7 @@ public data CallDispatchResult [copy] {
 }
 
 public machine argument_source(
-    arg_is_borrow: bool,
+    arg_is_borrow: bool8,
     arg_span: u64,
     place_span: u64
 ) -> u64 {
@@ -78,7 +78,7 @@ public machine call_from_in_slot(
                                                             match input.has_inherited_application {
                                                                 true -> CallDispatchResult { kind: 5u64, resolved_target: target },
                                                                 false -> {
-                                                                    let is_provider: bool = input.has_selection && input.selection_is_boundary_param
+                                                                    let is_provider: bool8 = input.has_selection && input.selection_is_boundary_param
                                                                         && (input.target_conforms_trait == input.selection_trait) && input.target_conforms_req_matches;
                                                                     match is_provider {
                                                                         true -> CallDispatchResult { kind: 6u64, resolved_target: target },

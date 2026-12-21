@@ -27,7 +27,7 @@ machine collect_providers(
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.count
     terminates by rows.count - index {
     transition {
@@ -59,7 +59,7 @@ machine start(
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
-) -> bool {
+) -> bool8 {
     let invocation: u64 = host.registrations.owner.activation_id;
     let receiver: u64 = host.receiver_type;
     let count: u64 = companion.count;
@@ -101,7 +101,7 @@ machine start(
         host: @mutable |tickets|::Activation,
         rows: @[|providers|::Binding],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition {
@@ -234,7 +234,7 @@ machine can_pause(
     host: @|dependencies|::Host,
     calls: @[|requests|::Site],
     waiting: @|requests|::Waiting
-) -> bool {
+) -> bool8 {
     let call: |requests|::Pending = waiting.call;
     transition {
         !call.aggregate || call.serial <= host.last_serial || !host.roots.active -> false,

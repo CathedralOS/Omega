@@ -39,7 +39,7 @@ public machine stage06_effects_validate_static_reach_module(
     req_count: u64,
     sorted_undeclared: @[u64],
     undecl_count: u64,
-    has_generic_binders: bool,
+    has_generic_binders: bool8,
     params: @[|sreach|::StaticReachParamRow],
     param_count: u64,
     app_roots: @[u64],

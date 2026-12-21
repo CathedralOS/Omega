@@ -57,7 +57,7 @@ public machine runtime_nominal_owner_toolchain(
 machine bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     cmp(a, b, 0u64)
 
@@ -65,7 +65,7 @@ machine bytes32_eq(
         a: [u8; 32],
         b: [u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         reaches none
         terminates by 32u64 - i {
@@ -82,7 +82,7 @@ public machine text_span_eq(
     span_a: |cu|::TextSpan,
     pool_b: @[u8],
     span_b: |cu|::TextSpan
-) -> bool
+) -> bool8
     reaches none {
     match span_a.len == span_b.len && span_a.len <= pool_a.length && span_a.start <= pool_a.length - span_a.len && span_b.len <= pool_b.length
             && span_b.start <= pool_b.length - span_b.len {
@@ -97,7 +97,7 @@ public machine text_span_eq(
         sb: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= len && sa <= pa.length && sb <= pb.length
         reaches none
         terminates by len - i {
@@ -116,7 +116,7 @@ public machine text_span_eq_slice(
     pool: @[u8],
     span: |cu|::TextSpan,
     target: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     text_span_eq(pool, span, target, |cu|::TextSpan { start: 0u64, len: target.length })
 }
@@ -124,7 +124,7 @@ public machine text_span_eq_slice(
 public machine package_identity_eq(
     a: |sp|::PackageKeyIdentity,
     b: |sp|::PackageKeyIdentity
-) -> bool
+) -> bool8
     reaches none {
     bytes32_eq(a.digest, b.digest)
 }
@@ -132,7 +132,7 @@ public machine package_identity_eq(
 public machine runtime_nominal_owner_eq(
     a: RuntimeNominalOwner,
     b: RuntimeNominalOwner
-) -> bool
+) -> bool8
     reaches none {
     match a.kind == b.kind {
         false -> false,
@@ -149,7 +149,7 @@ public machine runtime_nominal_identity_eq(
     a: RuntimeNominalIdentity,
     pool_b: @[u8],
     b: RuntimeNominalIdentity
-) -> bool
+) -> bool8
     reaches none {
     runtime_nominal_owner_eq(a.owner, b.owner) && text_span_eq(pool_a, a.path, pool_b, b.path)
 }
@@ -189,7 +189,7 @@ public machine toolchain_digest_cache_set_ok(
     slots: @mutable [ToolchainDigestSlot],
     source_id: |st|::SourceId,
     digest: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     match source_id.index < slots.length {
         true -> {
@@ -203,7 +203,7 @@ public machine toolchain_digest_cache_set_ok(
 public machine toolchain_digest_cache_set_err(
     slots: @mutable [ToolchainDigestSlot],
     source_id: |st|::SourceId
-) -> bool
+) -> bool8
     reaches none {
     match source_id.index < slots.length {
         true -> {
@@ -219,16 +219,16 @@ public machine toolchain_digest_cache_set_err(
 
 public data RuntimeServiceRequirementDeclaration [copy] {
     callable: |cu|::TextSpan;
-    identity_ok: bool;
+    identity_ok: bool8;
     identity: RuntimeNominalIdentity;
 }
 
 public data RuntimeServiceDeclaration [copy] {
     display_path: |cu|::TextSpan;
-    has_package: bool;
+    has_package: bool8;
     package: |sp|::PackageKeyIdentity;
-    is_process_exit_service: bool;
-    identity_ok: bool;
+    is_process_exit_service: bool8;
+    identity_ok: bool8;
     identity: RuntimeNominalIdentity;
     requirements_start: u64;
     requirements_len: u64;
@@ -246,10 +246,10 @@ public data ServiceLookupResult [copy] {
 
 public data AuthoredRootGrantRecord [copy] {
     selector: |cu|::TextSpan;
-    has_subject_package: bool;
+    has_subject_package: bool8;
     subject_package: |sp|::PackageKeyIdentity;
     selecting_machine: |sym|::SymbolHandle;
-    has_selecting_package: bool;
+    has_selecting_package: bool8;
     selecting_package: |sp|::PackageKeyIdentity;
     source_span: |st|::SourceSpan;
 }
@@ -371,8 +371,8 @@ public machine verify_root_provider_grants(
                 },
             true -> {
                 let g: AuthoredRootGrantRecord = grants[idx];
-                let bad_selecting: bool = !g.has_selecting_package || !package_identity_eq(g.selecting_package, root);
-                let bad_subject: bool = g.has_subject_package && !package_identity_eq(g.subject_package, root);
+                let bad_selecting: bool8 = !g.has_selecting_package || !package_identity_eq(g.selecting_package, root);
+                let bad_subject: bool8 = g.has_subject_package && !package_identity_eq(g.subject_package, root);
                 match bad_selecting || bad_subject {
                     true -> RootGrantCheckResult {
                             status: DECL_ERR_LOCKED_ROOT_GRANT_INVALID,
@@ -392,7 +392,7 @@ public machine find_service_declaration(
     services: @[RuntimeServiceDeclaration],
     declaration_path: @[u8],
     package: |sp|::PackageKeyIdentity,
-    is_process_exit_service: bool
+    is_process_exit_service: bool8
 ) -> ServiceLookupResult
     reaches none {
     scan(pool, services, declaration_path, package, is_process_exit_service, 0u64, 0u64, 0u64)
@@ -402,7 +402,7 @@ public machine find_service_declaration(
         services: @[RuntimeServiceDeclaration],
         declaration_path: @[u8],
         package: |sp|::PackageKeyIdentity,
-        is_exit: bool,
+        is_exit: bool8,
         idx: u64,
         matches: u64,
         matched_idx: u64
@@ -421,7 +421,7 @@ public machine find_service_declaration(
                 },
             true -> {
                 let svc: RuntimeServiceDeclaration = services[idx];
-                let owner_match: bool = match is_exit {
+                let owner_match: bool8 = match is_exit {
                     true -> svc.is_process_exit_service,
                     false -> svc.has_package && package_identity_eq(svc.package, package)
                 };

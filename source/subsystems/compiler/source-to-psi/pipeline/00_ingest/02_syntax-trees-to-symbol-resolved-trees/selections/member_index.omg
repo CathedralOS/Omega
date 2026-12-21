@@ -31,7 +31,7 @@ public data MemberRecord [copy] {
     machine_generation: u32;
     entry_index: u32;
     entry_generation: u32;
-    complete: bool;
+    complete: bool8;
 }
 
 public data MemberRow [copy] {
@@ -126,8 +126,8 @@ machine mi_key_cmp_slices(
                             transition a_owner_gen > b_owner_gen {
                                 true -> 1i8,
                                 _ -> {
-                                    let a_ok: bool = a_start <= a_buf.length && a_len <= a_buf.length - a_start;
-                                    let b_ok: bool = b_start <= b_buf.length && b_len <= b_buf.length - b_start;
+                                    let a_ok: bool8 = a_start <= a_buf.length && a_len <= a_buf.length - a_start;
+                                    let b_ok: bool8 = b_start <= b_buf.length && b_len <= b_buf.length - b_start;
                                     transition a_ok && b_ok {
                                         true -> mi_bytes_cmp_loop(a_buf, a_start, a_start + a_len, b_buf, b_start, b_start + b_len),
                                         _ -> 0i8
@@ -173,7 +173,7 @@ public machine mi_push_raw(
     idx: @mutable MemberIndex,
     key: MemberKey,
     member: MemberRecord
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = idx.len;
     transition len < MI_MAX_ROWS {
@@ -191,7 +191,7 @@ machine mi_is_strictly_sorted(
     names: @[u8],
     i: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= MI_MAX_ROWS && i <= len
     reaches none
     terminates by len - i {

@@ -12,18 +12,18 @@ public const SPILL_F64: u8 = 4u8;
 public const SPILL_RUNTIME_ONLY: u8 = 5u8;
 
 public data SpillEncoded [copy] {
-    should_spill: bool;
+    should_spill: bool8;
     width: u64;
     bytes: [u8; 8];
 }
 
 public data SpillDecoded [copy] {
-    ok: bool;
+    ok: bool8;
     bits: u64;
 }
 
 machine pick_u8_sp(
-    cond: bool,
+    cond: bool8,
     a: u8,
     b: u8
 ) -> u8 {
@@ -169,7 +169,7 @@ machine decode_le_8_loop(
 }
 
 machine extend_tail_bytes(
-    need_ext: bool,
+    need_ext: bool8,
     encoded: [u8; 8],
     width: u64
 ) -> [u8; 8]
@@ -195,7 +195,7 @@ public machine decode_spill_scalar(
                 true -> SpillDecoded { ok: false, bits: 0u64 },
                 false -> {
                     let last_b: u8 = encoded[width - 1u64];
-                    let need_sign_ext: bool = kind == SPILL_SINT && last_b >= 128u8;
+                    let need_sign_ext: bool8 = kind == SPILL_SINT && last_b >= 128u8;
                     let full_buf: [u8; 8] = extend_tail_bytes(need_sign_ext, encoded, width);
                     let bits: u64 = decode_le_8_loop(full_buf, 8u64, 0u64);
                     transition (kind == SPILL_BOOL) {

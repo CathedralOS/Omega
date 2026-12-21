@@ -15,8 +15,8 @@ public const SYM_EXPAND_ELEMENT: u64 = 1u64;
 public const SYM_REJECT: u64 = 2u64;
 
 public data InputDebtFlags [copy] {
-    add_direct_parameter_debt: bool;
-    collect_borrowed_contents: bool;
+    add_direct_parameter_debt: bool8;
+    collect_borrowed_contents: bool8;
 }
 
 public data ProviderChain [copy] {
@@ -28,7 +28,7 @@ public data ProviderChain [copy] {
 // Mirrors `retained_input_debts_indexed` per-parameter debt selection.
 public machine retained_input_debt_flags(
     access: u64,
-    is_view_descriptor: bool
+    is_view_descriptor: bool8
 ) -> InputDebtFlags {
     transition (access > ACCESS_WRITE_ONLY) {
         true -> InputDebtFlags {
@@ -47,8 +47,8 @@ public machine retained_input_debt_flags(
 public machine symbolic_array_unknown_check(
     unknown_kind: u64,
     formal_access: u64,
-    ends_with_unknown_contents: bool,
-    is_fixed_array: bool
+    ends_with_unknown_contents: bool8,
+    is_fixed_array: bool8
 ) -> u64 {
     transition {
         unknown_kind > UNKNOWN_SYMBOLIC_ARRAY || formal_access > ACCESS_WRITE_ONLY -> SYM_REJECT,
@@ -63,8 +63,8 @@ public machine symbolic_array_unknown_check(
 public machine input_contents_step(
     unknown_kind: u64,
     formal_access: u64,
-    ends_with_unknown_contents: bool,
-    is_fixed_array: bool,
+    ends_with_unknown_contents: bool8,
+    is_fixed_array: bool8,
     formal_type: u64,
     element_prefix: @[u64],
     element_type: u64
@@ -92,7 +92,7 @@ public machine input_contents_step(
 }
 
 public data ProviderChainSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -153,7 +153,7 @@ machine union_dep_words_loop(
 public machine union_dep_words_slices(
     dst: @mutable [u64],
     src: @[u64]
-) -> bool {
+) -> bool8 {
     transition (dst.length != src.length) {
         true -> false,
         false -> {

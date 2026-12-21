@@ -22,8 +22,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -469,7 +469,7 @@ public machine test_iterative_declared_type_argument_inference()
     let params: [u32; 1] = [10u32];
     mutable substs: [u32; 1] = [|result_types|::RESULT_ABSENT];
     mutable stack: [|result_types|::TypePairWork; 8];
-    let ok: bool = |result_types|::infer_declared_type_arguments_iterative(
+    let ok: bool8 = |result_types|::infer_declared_type_arguments_iterative(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -484,7 +484,7 @@ public machine test_iterative_declared_type_argument_inference()
 
     // Undersized work stack (1 slot cannot hold 2 generic arguments) must fail closed (`false`).
     mutable substs2: [u32; 1] = [|result_types|::RESULT_ABSENT];
-    let stack_oob: bool = |result_types|::infer_declared_type_arguments_iterative(
+    let stack_oob: bool8 = |result_types|::infer_declared_type_arguments_iterative(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -629,7 +629,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     mutable seen_concrete: [u32; 80];
 
     // 73 distinct pairs succeed with caller-supplied 80-entry seen scratch.
-    let ok: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
+    let ok: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -645,7 +645,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
 
     // Negative twin: 64-entry seen scratch fails closed on the 73-pair tree.
     mutable substs_small: [u32; 1] = [|result_types|::RESULT_ABSENT];
-    let too_small: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
+    let too_small: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -659,7 +659,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     assert_equal_bool(too_small, false);
 
     // Negative twin: mismatched seen slice lengths fail closed.
-    let mismatch: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
+    let mismatch: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],
@@ -688,7 +688,7 @@ public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
         arg_count: 0u32
     };
     mutable substs_cycle: [u32; 1] = [|result_types|::RESULT_ABSENT];
-    let cycle_ok: bool = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
+    let cycle_ok: bool8 = |entry|::typing_queries_infer_declared_type_arguments_with_scratch(
         @nodes[..],
         @child_args[..],
         @params[..],

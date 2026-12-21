@@ -30,7 +30,7 @@ public machine parse_domain_definition(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    visible: bool,
+    visible: bool8,
     clauses: @mutable |machine_decls|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
@@ -48,7 +48,7 @@ public machine parse_domain_definition(
                     },
                 _ -> {
                     let slot: u64 = tables.type_references.used;
-                    let bracket: bool = code == |input|::PUNCT_LEFT_BRACKET;
+                    let bracket: bool8 = code == |input|::PUNCT_LEFT_BRACKET;
                     let position: |refs|::TypePosition = match bracket {
                         true -> |refs|::TypePosition::Ordinary,
                         false -> |refs|::TypePosition::DomainTarget
@@ -71,7 +71,7 @@ public machine parse_domain_definition(
                                     let carrier: |ids|::Identifier = match bracket {
                                         false -> {
                                             let parameters: |spans|::PageHandleSpan = binders.type_parameters;
-                                            let generic: bool = type_parameter(source, target.source_span.span, @tables.generics, parameters, 0u32);
+                                            let generic: bool8 = type_parameter(source, target.source_span.span, @tables.generics, parameters, 0u32);
                                             match |domains|::should_include_domain_target_label(parameters.count as u64, code == |input|::PUNCT_PIPE, generic) {
                                                 true -> target,
                                                 false -> |ids|::ident_missing()
@@ -103,7 +103,7 @@ machine type_parameter(
     page: @|decl|::GenericParameterPage,
     parameters: |spans|::PageHandleSpan,
     offset: u32
-) -> bool
+) -> bool8
     terminates by 4294967295u32 - offset
     crashes? Trap {
     let first: u64 = parameters.start.arena_index as u64;
@@ -347,7 +347,7 @@ machine copy_parents(
     parents: @[u32],
     members: @mutable [|ids|::Identifier],
     index: u64
-) -> bool
+) -> bool8
     requires index <= parents.length
     terminates by parents.length - index {
     transition {
@@ -427,7 +427,7 @@ machine exposed_name(
     let base: u64 = table.generated_names.owned_len;
     let node_count: u64 = table.count;
     let name_count: u64 = table.used;
-    let generic: bool = carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32;
+    let generic: bool8 = carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32;
     transition {
         generic && ancestors.length == 0 -> member,
         base >= table.generated_names.owned_bytes.length || node_count > table.nodes.length || name_count > table.names.length -> |ids|::ident_missing(),

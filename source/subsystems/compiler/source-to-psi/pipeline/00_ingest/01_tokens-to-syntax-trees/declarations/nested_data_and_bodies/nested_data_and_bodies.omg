@@ -15,7 +15,7 @@ public machine nested_data_assembly_prefix(
     stream: @|tokens|::CompactTokenStream,
     kinds: @[u8],
     index: u64
-) -> bool {
+) -> bool8 {
     |machine_bodies|::assembly_prefix(source, stream, kinds, index)
 }
 
@@ -36,9 +36,9 @@ public machine nested_data_classify_family_shape(
 }
 
 public machine nested_data_classify_identifier_item_prefix(
-    starts_with_identifier: bool,
+    starts_with_identifier: bool8,
     follower_kind: u32,
-    generic_followed_by_satisfies: bool
+    generic_followed_by_satisfies: bool8
 ) -> u32 {
     |nested_data_scopes|::classify_identifier_item_prefix(starts_with_identifier, follower_kind, generic_followed_by_satisfies)
 }

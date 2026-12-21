@@ -56,41 +56,41 @@ public data DescriptorResolution [copy] {
 }
 
 public data ByteSeqStoreSpec [copy] {
-    is_unit_result: bool;
-    has_reference_or_owned_carrier: bool;
-    has_arrival_param: bool;
+    is_unit_result: bool8;
+    has_reference_or_owned_carrier: bool8;
+    has_arrival_param: bool8;
     arrival_access: u32;
     arrival_multiplicity: u32;
-    arrival_has_quals: bool;
-    is_static_store_path: bool;
-    dest_has_entry_claims: bool;
-    source_has_entry_claims: bool;
-    field_is_non_erased_bounded_owned: bool;
-    source_exists: bool;
+    arrival_has_quals: bool8;
+    is_static_store_path: bool8;
+    dest_has_entry_claims: bool8;
+    source_has_entry_claims: bool8;
+    field_is_non_erased_bounded_owned: bool8;
+    source_exists: bool8;
     source_kind: u32;
-    source_param_unrestricted_clean: bool;
+    source_param_unrestricted_clean: bool8;
     source_param_access: u32;
-    source_param_quals_empty: bool;
-    source_param_byte_preds_ok: bool;
+    source_param_quals_empty: bool8;
+    source_param_byte_preds_ok: bool8;
     producer_count: u32;
-    producer_is_subslice_or_concat: bool;
-    producer_is_concat: bool;
-    producer_is_owned_call: bool;
-    producer_result_valid: bool;
-    producer_result_quals_empty: bool;
+    producer_is_subslice_or_concat: bool8;
+    producer_is_concat: bool8;
+    producer_is_owned_call: bool8;
+    producer_result_valid: bool8;
+    producer_result_quals_empty: bool8;
     source_carrier_kind: u32;
-    has_exact_u64_len_op: bool;
+    has_exact_u64_len_op: bool8;
 }
 
 public machine validate_byte_descriptor_source(
     source_access: u32,
-    has_root: bool,
+    has_root: bool8,
     root_type: u64,
     selected_type: u64,
     selected_carrier_kind: u32,
-    borrowed_only: bool
+    borrowed_only: bool8
 ) -> DescriptorResolution {
-    let readable_access: bool = source_access == ACCESS_OWNED || source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
+    let readable_access: bool8 = source_access == ACCESS_OWNED || source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
     match !readable_access {
         true -> DescriptorResolution {
                 code: ERR_DESC_READABLE,
@@ -105,7 +105,7 @@ public machine validate_byte_descriptor_source(
                         selected_type: 0u64
                     },
                 false -> {
-                    let ok_carrier: bool = selected_carrier_kind == CARRIER_BORROWED_VIEW || (!borrowed_only && (selected_carrier_kind == CARRIER_BOUNDED_OWNED
+                    let ok_carrier: bool8 = selected_carrier_kind == CARRIER_BORROWED_VIEW || (!borrowed_only && (selected_carrier_kind == CARRIER_BOUNDED_OWNED
                         || selected_carrier_kind == CARRIER_FIXED_BYTE_ARRAY));
                     match ok_carrier {
                         true -> DescriptorResolution {
@@ -125,19 +125,19 @@ public machine validate_byte_descriptor_source(
 }
 
 public machine validate_structural_byte_view_field_store(
-    is_unit_result: bool,
+    is_unit_result: bool8,
     destination: u64,
     source: u64,
-    has_field: bool,
-    field_is_shared_view: bool,
-    path_empty: bool,
-    home_is_shared_or_unmarked_view: bool,
-    source_is_borrowed_byte_view: bool
+    has_field: bool8,
+    field_is_shared_view: bool8,
+    path_empty: bool8,
+    home_is_shared_or_unmarked_view: bool8,
+    source_is_borrowed_byte_view: bool8
 ) -> u32 {
     match !is_unit_result || destination == source {
         true -> ERR_VIEW_STORE_UNIT_DISTINCT,
         false -> {
-            let view_slot: bool = match has_field {
+            let view_slot: bool8 = match has_field {
                 true -> field_is_shared_view,
                 false -> path_empty && home_is_shared_or_unmarked_view
             };
@@ -193,9 +193,9 @@ public machine validate_structural_byte_sequence_field_store(
 
     machine check_carrier_and_len(
         spec: ByteSeqStoreSpec,
-        owned_source: bool
+        owned_source: bool8
     ) -> u32 {
-        let carrier_ok: bool = match spec.source_carrier_kind == CARRIER_BORROWED_VIEW {
+        let carrier_ok: bool8 = match spec.source_carrier_kind == CARRIER_BORROWED_VIEW {
             true -> !owned_source,
             false ->
                 match spec.source_carrier_kind == CARRIER_BOUNDED_OWNED {
@@ -217,8 +217,8 @@ public machine validate_structural_byte_sequence_field_store(
             false ->
                 match spec.source_kind == SOURCE_KIND_PARAM {
                     true -> {
-                        let shared_ok: bool = spec.source_param_access == ACCESS_SHARED_BORROW && spec.source_param_quals_empty;
-                        let owned_ok: bool = spec.source_param_access == ACCESS_OWNED && spec.source_param_byte_preds_ok;
+                        let shared_ok: bool8 = spec.source_param_access == ACCESS_SHARED_BORROW && spec.source_param_quals_empty;
+                        let owned_ok: bool8 = spec.source_param_access == ACCESS_OWNED && spec.source_param_byte_preds_ok;
                         match !spec.source_param_unrestricted_clean || !(shared_ok || owned_ok) {
                             true -> ERR_SEQ_STORE_SOURCE_PARAM,
                             false -> check_carrier_and_len(spec, spec.source_param_access == ACCESS_OWNED)
@@ -230,9 +230,9 @@ public machine validate_structural_byte_sequence_field_store(
                                 match spec.producer_count == 0u32 {
                                     true -> ERR_SEQ_STORE_SOURCE_NO_PRODUCER,
                                     false -> {
-                                        let owned_call: bool = !spec.producer_is_subslice_or_concat && spec.producer_is_owned_call;
-                                        let kind_ok: bool = owned_call || spec.producer_is_subslice_or_concat;
-                                        let quals_ok: bool = owned_call || spec.producer_result_quals_empty;
+                                        let owned_call: bool8 = !spec.producer_is_subslice_or_concat && spec.producer_is_owned_call;
+                                        let kind_ok: bool8 = owned_call || spec.producer_is_subslice_or_concat;
+                                        let quals_ok: bool8 = owned_call || spec.producer_result_quals_empty;
                                         match spec.producer_count > 1u32 || !kind_ok || !spec.producer_result_valid || !quals_ok {
                                             true -> ERR_SEQ_STORE_SOURCE_PRODUCER,
                                             false -> check_carrier_and_len(spec, owned_call || spec.producer_is_concat)
@@ -247,19 +247,19 @@ public machine validate_structural_byte_sequence_field_store(
 }
 
 public machine validate_byte_sequence_subslice(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     result_multiplicity: u32,
-    result_clean_and_fresh: bool,
-    result_is_borrowed_view: bool,
+    result_clean_and_fresh: bool8,
+    result_is_borrowed_view: bool8,
     source_access: u32,
-    has_root: bool,
+    has_root: bool8,
     root_type: u64,
     selected_type: u64,
     selected_carrier_kind: u32,
-    has_result_access: bool,
-    reborrow_matches: bool
+    has_result_access: bool8,
+    reborrow_matches: bool8
 ) -> u32 {
-    let mult_ok: bool = result_multiplicity == MULT_UNRESTRICTED || result_multiplicity == MULT_AFFINE;
+    let mult_ok: bool8 = result_multiplicity == MULT_UNRESTRICTED || result_multiplicity == MULT_AFFINE;
     match !has_structural_result || !mult_ok || !result_clean_and_fresh || !result_is_borrowed_view {
         true -> ERR_SUBSLICE_RESULT,
         false -> {
@@ -281,9 +281,9 @@ public machine validate_byte_sequence_subslice(
 }
 
 public machine validate_byte_sequence_length(
-    result_is_u64: bool,
+    result_is_u64: bool8,
     source_access: u32,
-    has_root: bool,
+    has_root: bool8,
     root_type: u64,
     selected_type: u64,
     selected_carrier_kind: u32
@@ -295,17 +295,17 @@ public machine validate_byte_sequence_length(
 }
 
 public machine validate_byte_sequence_read(
-    has_scalar_result: bool,
-    is_unsigned_non_addr: bool,
+    has_scalar_result: bool8,
+    is_unsigned_non_addr: bool8,
     bits: u16,
-    quals_empty: bool,
+    quals_empty: bool8,
     source_access: u32,
-    has_root: bool,
+    has_root: bool8,
     root_type: u64,
     selected_type: u64,
     selected_carrier_kind: u32
 ) -> u32 {
-    let valid_bits: bool = bits == 8u16 || bits == 32u16 || bits == 64u16;
+    let valid_bits: bool8 = bits == 8u16 || bits == 32u16 || bits == 64u16;
     match !has_scalar_result || !is_unsigned_non_addr || !valid_bits || !quals_empty {
         true -> ERR_READ_RESULT_SCALAR,
         false -> validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, false).code
@@ -313,9 +313,9 @@ public machine validate_byte_sequence_read(
 }
 
 public machine validate_byte_sequence_write(
-    is_unit_result: bool,
+    is_unit_result: bool8,
     dest_access: u32,
-    has_root: bool,
+    has_root: bool8,
     selected_carrier_kind: u32
 ) -> u32 {
     match !is_unit_result {

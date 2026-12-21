@@ -51,7 +51,7 @@ public data FreeTargetRow [copy] {
 }
 
 public data PropMatchPatternRow [copy] {
-    is_destructure: bool;
+    is_destructure: bool8;
     head_expr: u32;
     condition_expr: u32;
 }
@@ -66,16 +66,16 @@ public data PropMatchArmRow [copy] {
 public data PropExprNode [copy] {
     kind: u32;
     name_hash: u64;
-    is_single_segment: bool;
-    has_reserved_result: bool;
+    is_single_segment: bool8;
+    has_reserved_result: bool8;
     left_or_receiver: u32;
     right_or_secondary: u32;
     span_start: u32;
     span_count: u32;
     resolved_symbol: u32;
     resolved_head_symbol: u32;
-    normalized_case_value: bool;
-    unresolved_marked: bool;
+    normalized_case_value: bool8;
+    unresolved_marked: bool8;
 }
 
 public data PropWorkItem [copy] {
@@ -86,7 +86,7 @@ public data PropWorkItem [copy] {
 public data MathScopeTypeNode [copy] {
     kind: u32;
     name_hash: u64;
-    has_binder: bool;
+    has_binder: bool8;
     binder_name_hash: u64;
     binder_symbol: u32;
     domain_type: u32;
@@ -124,7 +124,7 @@ machine lookup_innermost_local(
             false -> {
                 let idx: u64 = remaining - 1u64;
                 let entry: BinderEntry = binders[idx];
-                let is_local: bool = entry.symbol_kind == PROP_SYM_LOCAL || entry.symbol_kind == PROP_SYM_PARAMETER;
+                let is_local: bool8 = entry.symbol_kind == PROP_SYM_LOCAL || entry.symbol_kind == PROP_SYM_PARAMETER;
                 match is_local && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
                     true -> entry.symbol,
                     false -> lookup_step(binders, idx, name_hash)
@@ -180,7 +180,7 @@ machine lookup_owner_child_for_name(
             true -> PROP_ABSENT,
             false -> {
                 let entry: BinderEntry = owner_children[idx];
-                let allowed: bool = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_TYPE_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER;
+                let allowed: bool8 = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_TYPE_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER;
                 match allowed && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
                     true -> entry.symbol,
                     false -> scan(owner_children, idx + 1u64, name_hash)
@@ -192,14 +192,14 @@ machine lookup_owner_child_for_name(
 
 machine lookup_owner_child_for_call(
     owner_children: @[BinderEntry],
-    owner_is_trait: bool,
+    owner_is_trait: bool8,
     name_hash: u64
 ) -> u32 {
     scan(owner_children, owner_is_trait, 0u64, name_hash)
 
     machine scan(
         owner_children: @[BinderEntry],
-        owner_is_trait: bool,
+        owner_is_trait: bool8,
         idx: u64,
         name_hash: u64
     ) -> u32
@@ -209,7 +209,7 @@ machine lookup_owner_child_for_call(
             true -> PROP_ABSENT,
             false -> {
                 let entry: BinderEntry = owner_children[idx];
-                let allowed: bool = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER || entry.symbol_kind == PROP_SYM_MACHINE_PARAMETER
+                let allowed: bool8 = entry.symbol_kind == PROP_SYM_PARAMETER || entry.symbol_kind == PROP_SYM_PROPOSITION_PARAMETER || entry.symbol_kind == PROP_SYM_MACHINE_PARAMETER
                     || (owner_is_trait && entry.symbol_kind == PROP_SYM_STATE);
                 match allowed && entry.name_hash == name_hash && entry.symbol != PROP_ABSENT {
                     true -> entry.symbol,
@@ -409,7 +409,7 @@ machine push_match_arms(
 // and foundation Box/Squash static application recursion.
 public machine resolve_proposition_expression_tree(
     root_expr: u32,
-    owner_is_trait: bool,
+    owner_is_trait: bool8,
     local_binders: @[BinderEntry],
     local_binder_len: u64,
     owner_children: @[BinderEntry],
@@ -440,7 +440,7 @@ public machine resolve_proposition_expression_tree(
     )
 
     machine drain(
-        owner_is_trait: bool,
+        owner_is_trait: bool8,
         local_binders: @[BinderEntry],
         local_binder_len: u64,
         owner_children: @[BinderEntry],
@@ -479,14 +479,14 @@ public machine resolve_proposition_expression_tree(
                                     false -> PROP_ABSENT
                                 };
                                 let free_row: FreeTargetRow = lookup_free_target(free_targets, node.name_hash);
-                                let use_param_only: bool = param != PROP_ABSENT || (node.is_single_segment && item.role == PROP_ROLE_VALUE);
+                                let use_param_only: bool8 = param != PROP_ABSENT || (node.is_single_segment && item.role == PROP_ROLE_VALUE);
                                 let head_sym: u32 = match use_param_only {
                                     true -> param,
                                     false -> free_row.symbol
                                 };
                                 let resolved_sym: u32 = head_sym;
-                                let head_is_namespace: bool = head_sym == PROP_ABSENT || free_row.head_symbol_kind == PROP_SYM_DATA || free_row.head_symbol_kind == PROP_SYM_MODULE;
-                                let is_qualified_case: bool = item.role == PROP_ROLE_VALUE && !node.is_single_segment && head_is_namespace && free_row.symbol_kind == PROP_SYM_VARIANT;
+                                let head_is_namespace: bool8 = head_sym == PROP_ABSENT || free_row.head_symbol_kind == PROP_SYM_DATA || free_row.head_symbol_kind == PROP_SYM_MODULE;
+                                let is_qualified_case: bool8 = item.role == PROP_ROLE_VALUE && !node.is_single_segment && head_is_namespace && free_row.symbol_kind == PROP_SYM_VARIANT;
                                 match is_qualified_case {
                                     true -> {
                                         nodes[expr_idx] = PropExprNode {
@@ -506,7 +506,7 @@ public machine resolve_proposition_expression_tree(
                                         top_idx
                                     },
                                     false -> {
-                                        let mark_unresolved: bool = resolved_sym == PROP_ABSENT && !node.has_reserved_result;
+                                        let mark_unresolved: bool8 = resolved_sym == PROP_ABSENT && !node.has_reserved_result;
                                         nodes[expr_idx] = PropExprNode {
                                             kind: node.kind,
                                             name_hash: node.name_hash,
@@ -527,7 +527,7 @@ public machine resolve_proposition_expression_tree(
                             },
                             2u32 -> {
                                 // Call
-                                let has_receiver: bool = node.left_or_receiver != PROP_ABSENT;
+                                let has_receiver: bool8 = node.left_or_receiver != PROP_ABSENT;
                                 let target_sym: u32 = match has_receiver {
                                     true -> PROP_ABSENT,
                                     false -> {
@@ -544,7 +544,7 @@ public machine resolve_proposition_expression_tree(
                                         }
                                     }
                                 };
-                                let mark_unresolved: bool = target_sym == PROP_ABSENT && !has_receiver;
+                                let mark_unresolved: bool8 = target_sym == PROP_ABSENT && !has_receiver;
                                 nodes[expr_idx] = PropExprNode {
                                     kind: node.kind,
                                     name_hash: node.name_hash,
@@ -583,7 +583,7 @@ public machine resolve_proposition_expression_tree(
                             7u32 -> {
                                 // Foundation static application (Box / Squash): resolve head and enqueue nested formula arguments
                                 let free_row: FreeTargetRow = lookup_free_target(free_targets, node.name_hash);
-                                let is_foundation: bool = free_row.symbol_kind == PROP_SYM_FOUNDATION_BOX || free_row.symbol_kind == PROP_SYM_FOUNDATION_SQUASH;
+                                let is_foundation: bool8 = free_row.symbol_kind == PROP_SYM_FOUNDATION_BOX || free_row.symbol_kind == PROP_SYM_FOUNDATION_SQUASH;
                                 match is_foundation {
                                     true -> {
                                         nodes[expr_idx] = PropExprNode {

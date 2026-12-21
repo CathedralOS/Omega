@@ -40,47 +40,47 @@ public const CBIND_INVOKE_RETURN_CUSTODY_ERR: u32 = 3u32;
 public const CBIND_INVOKE_REJECTED: u32 = 4u32;
 
 public data ComponentBindingNewSpec [copy] {
-    program_identity_matches_provider: bool;
-    supplies_identity_matches_provider: bool;
-    resolved_entry_matches_candidate: bool;
-    synchronization_rows_ok: bool;
-    closure_requirements_ok: bool;
-    has_scalar_admission: bool;
-    scalar_admission_ok: bool;
+    program_identity_matches_provider: bool8;
+    supplies_identity_matches_provider: bool8;
+    resolved_entry_matches_candidate: bool8;
+    synchronization_rows_ok: bool8;
+    closure_requirements_ok: bool8;
+    has_scalar_admission: bool8;
+    scalar_admission_ok: bool8;
     missing_provider_count: u64;
     external_completion_count: u64;
 }
 
 public data ComponentPrepareSpec [copy] {
-    binding_ready: bool;
-    caller_has_namespace: bool;
-    has_non_owned_structural_operand: bool;
-    instantiation_ok: bool;
-    required_imports_match_preflight: bool;
-    has_live_execution: bool;
-    lent_inputs_established: bool;
+    binding_ready: bool8;
+    caller_has_namespace: bool8;
+    has_non_owned_structural_operand: bool8;
+    instantiation_ok: bool8;
+    required_imports_match_preflight: bool8;
+    has_live_execution: bool8;
+    lent_inputs_established: bool8;
 }
 
 public data ComponentInvokeSpec [copy] {
-    has_pending: bool;
-    caller_matches: bool;
-    operation_matches: bool;
-    arguments_match: bool;
-    structural_operands_match: bool;
+    has_pending: bool8;
+    caller_matches: bool8;
+    operation_matches: bool8;
+    arguments_match: bool8;
+    structural_operands_match: bool8;
     structural_operand_count: u64;
     input_values_count: u64;
-    has_input_source: bool;
+    has_input_source: bool8;
     input_source_values_count: u64;
-    already_completed: bool;
-    has_live_instance: bool;
+    already_completed: bool8;
+    has_live_instance: bool8;
     execution_status_kind: u32;
-    into_component_return_ok: bool;
+    into_component_return_ok: bool8;
 }
 
 public data ComponentInvokeOutcome [copy] {
     outcome_kind: u32;
     status: u32;
-    retain_instance_on_error: bool;
+    retain_instance_on_error: bool8;
 }
 
 // Mirrors `TerminalComponentBinding::new`.
@@ -104,7 +104,7 @@ machine bsearch_boundary_id_interior(
     limit_index: u64,
     low_index: u64,
     span: u64
-) -> bool
+) -> bool8
     requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
     terminates by span {
     match span == 0u64 {
@@ -133,7 +133,7 @@ machine bsearch_boundary_id_interior(
 public machine contains_sorted_boundary_id(
     ids: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     match ids.length == 0u64 {
         true -> false,
         false -> {
@@ -176,7 +176,7 @@ machine count_unbound_loop(
         false -> acc,
         true -> {
             let boundary: u64 = required_imports[index];
-            let is_bound: bool = contains_sorted_boundary_id(bound_imports, boundary) || contains_sorted_boundary_id(bound_components, boundary);
+            let is_bound: bool8 = contains_sorted_boundary_id(bound_imports, boundary) || contains_sorted_boundary_id(bound_components, boundary);
             let next_acc: u64 = match is_bound {
                 true -> acc,
                 false -> acc + 1u64
@@ -197,11 +197,11 @@ public machine count_unbound_imports(
 
 // Mirrors `TerminalComponentBinding::require_ready`.
 public machine validate_component_ready(
-    has_pending: bool,
+    has_pending: bool8,
     required_imports: @[u64],
     bound_imports: @[u64],
     bound_components: @[u64],
-    all_nested_components_ready: bool
+    all_nested_components_ready: bool8
 ) -> u32 {
     match has_pending || count_unbound_imports(required_imports, bound_imports, bound_components) != 0u64 || !all_nested_components_ready {
         true -> CBIND_ERR_NOT_READY,
@@ -211,8 +211,8 @@ public machine validate_component_ready(
 
 // Mirrors `TerminalComponentBinding::bind_storage_resolver`.
 public machine validate_bind_storage_resolver(
-    has_pending: bool,
-    has_storage_resolver: bool
+    has_pending: bool8,
+    has_storage_resolver: bool8
 ) -> u32 {
     match has_pending || has_storage_resolver {
         true -> CBIND_ERR_ACTIVE_OR_BOUND,
@@ -226,10 +226,10 @@ public machine validate_bind_import(
     bound_imports: @[u64],
     bound_components: @[u64],
     boundary_id: u64,
-    declaration_exists: bool,
-    has_pending: bool,
+    declaration_exists: bool8,
+    has_pending: bool8,
     supply_kind: u32,
-    signature_matches: bool
+    signature_matches: bool8
 ) -> u32 {
     transition {
         !contains_sorted_boundary_id(required_imports, boundary_id) || !declaration_exists -> CBIND_ERR_SLOT_NOT_DEMANDED,
@@ -247,10 +247,10 @@ public machine validate_bind_component(
     bound_imports: @[u64],
     bound_components: @[u64],
     receiving_boundary_id: u64,
-    has_pending: bool,
-    receiver_matches_program: bool,
-    supply_matches_child: bool,
-    child_is_ready: bool
+    has_pending: bool8,
+    receiver_matches_program: bool8,
+    supply_matches_child: bool8,
+    child_is_ready: bool8
 ) -> u32 {
     transition {
         has_pending || !contains_sorted_boundary_id(required_imports, receiving_boundary_id) || contains_sorted_boundary_id(bound_imports, receiving_boundary_id) || contains_sorted_boundary_id(bound_components, receiving_boundary_id) || !receiver_matches_program || !supply_matches_child ->
@@ -279,7 +279,7 @@ public machine validate_component_prepare(
 public machine classify_component_invoke(
     spec: ComponentInvokeSpec
 ) -> ComponentInvokeOutcome {
-    let snapshot_matches: bool = spec.caller_matches && spec.operation_matches && spec.arguments_match && spec.structural_operands_match && spec.input_values_count == spec.structural_operand_count
+    let snapshot_matches: bool8 = spec.caller_matches && spec.operation_matches && spec.arguments_match && spec.structural_operands_match && spec.input_values_count == spec.structural_operand_count
         && (!spec.has_input_source || spec.input_source_values_count == spec.structural_operand_count);
     transition {
         !spec.has_pending -> ComponentInvokeOutcome {
@@ -348,18 +348,18 @@ public machine classify_component_invoke(
 // clear verification, and parent `classify_synchronization_rows` requires a
 // verified, ready child matching receiving boundary, receiver, and supply.
 public machine component_synchronization_verified_after_bind(
-    previously_verified: bool,
-    binding_changed: bool
-) -> bool {
+    previously_verified: bool8,
+    binding_changed: bool8
+) -> bool8 {
     previously_verified && !binding_changed
 }
 
 public machine is_component_admitted_for_parent_sync(
-    synchronization_verified: bool,
-    child_is_ready: bool,
-    receiving_boundary_matches: bool,
-    receiver_matches_program: bool,
-    supply_matches_expected: bool
-) -> bool {
+    synchronization_verified: bool8,
+    child_is_ready: bool8,
+    receiving_boundary_matches: bool8,
+    receiver_matches_program: bool8,
+    supply_matches_expected: bool8
+) -> bool8 {
     synchronization_verified && child_is_ready && receiving_boundary_matches && receiver_matches_program && supply_matches_expected
 }

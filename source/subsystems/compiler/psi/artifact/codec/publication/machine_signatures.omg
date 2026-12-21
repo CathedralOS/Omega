@@ -202,7 +202,7 @@ machine reference_producer(
                 _ -> {
                     let producer: |canon|::PublishedStructOp = input.struct_ops[slot];
                     let index: u64 = producer.result_idx as u64;
-                    let matches: bool = producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count && index < input.struct_op_results.length
+                    let matches: bool8 = producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count && index < input.struct_op_results.length
                         && input.struct_op_results[index].structural_type == spec.result_structural_type && input.struct_op_results[index].place_id == source_place;
                     transition matches {
                         true -> producer,
@@ -220,7 +220,7 @@ machine matches_borrowed_param(
     arg: |canon|::PublishedStructArg,
     param_slot: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || param_slot >= input.structural_param_count || param_slot >= input.structural_params.length -> false,
@@ -240,7 +240,7 @@ machine origin_present(
     origins: @|canon|::ReferenceOriginList,
     place_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= origins.place_ids.length
     terminates by origins.place_ids.length - index {
     transition {
@@ -256,7 +256,7 @@ machine add_reference_arg(
     ty: |canon|::PublishedStructuralTypeSpec,
     slot: u64,
     origins: @mutable |canon|::ReferenceOriginList
-) -> bool {
+) -> bool8 {
     let count: u64 = origins.count;
     transition {
         slot >= input.struct_arg_count || slot >= input.struct_args.length -> false,
@@ -288,7 +288,7 @@ machine map_reference_args(
     origins: @mutable |canon|::ReferenceOriginList,
     index: u64,
     matched: u64
-) -> bool
+) -> bool8
     requires index <= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS
     terminates by |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS - index {
     let param: u64 = (callee.first_structural_param as u64) +| index;
@@ -313,7 +313,7 @@ machine collect_reference_origins(
     id: u64,
     cache: @mutable [|canon|::ReferenceOriginList],
     fuel: u64
-) -> bool
+) -> bool8
     terminates by fuel {
     transition {
         fuel == 0 || id == 0 || id > input.machine_count || id > input.machines.length || id > cache.length -> false,
@@ -330,7 +330,7 @@ machine collect_reference_origins(
 
 // A valid step with no parent completes the traversal.
 data OriginStep [copy] {
-    valid: bool;
+    valid: bool8;
     next_machine: u64;
 }
 
@@ -385,7 +385,7 @@ machine follow_reference_producer(
     requires spec.id > 0, spec.id <= cache.length {
     mutable origins: |canon|::ReferenceOriginList = current;
     let target: u64 = producer.id_a;
-    let direct: bool = producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+    let direct: bool8 = producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
     transition {
         direct && (target == spec.id || target == 0 || target > input.machine_count || target > input.machines.length || target > cache.length) ->
             OriginStep { .. },
@@ -396,7 +396,7 @@ machine follow_reference_producer(
             OriginStep { valid: true, next_machine: target }
         },
         _ -> {
-            let valid: bool = match {
+            let valid: bool8 = match {
                 producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 ->
                     add_reference_arg(input, spec, ty, producer.first_a as u64, @mutable origins),
                 direct && target > 0 && target <= input.machines.length && target <= cache.length -> {
@@ -475,7 +475,7 @@ machine write_reference_source(
         spec.structural_param_count == 0 || spec.block_ext_count == 0 -> invalid,
         _ -> {
             let ty: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
-            let valid: bool = collect_reference_origins(
+            let valid: bool8 = collect_reference_origins(
                 input,
                 ty,
                 spec.id,
@@ -696,7 +696,7 @@ machine write_contract_tail(
 machine optional_id_list(
     out: @mutable [u8],
     start: |codec_bytes|::WriteResult,
-    declared: bool,
+    declared: bool8,
     ids: @[u64]
 ) -> |codec_bytes|::WriteResult {
     transition {

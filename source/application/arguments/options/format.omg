@@ -16,15 +16,15 @@ public data Selection [copy] {
 
 public data Options [copy] {
     selection: Selection;
-    check: bool;
-    literal: bool;
+    check: bool8;
+    literal: bool8;
 }
 
 public machine take(
     options: @mutable Options,
     token: @[u8]
-) -> bool {
-    let no_input: bool = options.selection in Selection::Missing;
+) -> bool8 {
+    let no_input: bool8 = options.selection in Selection::Missing;
     transition {
         options.selection in Selection::Help -> false,
         !options.literal && |tokens|::bytes_equal(token, "--") -> {

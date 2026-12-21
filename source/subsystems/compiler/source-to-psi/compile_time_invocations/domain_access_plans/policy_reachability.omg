@@ -19,7 +19,7 @@ machine validate_specializations_loop(
         false -> |demanded|::DEMAND_OK,
         true -> {
             let receipt: |demanded|::SpecializationReceiptRecord = specializations[receipt_index];
-            let template_matches: bool = generic_methods_has_template_loop(generic_supplied_methods, receipt.template_symbol, 0u64);
+            let template_matches: bool8 = generic_methods_has_template_loop(generic_supplied_methods, receipt.template_symbol, 0u64);
             match !template_matches {
                 true -> validate_specializations_loop(generic_supplied_methods, specializations, receipt_index + 1u64, specialized_calls, specialized_count),
                 false ->
@@ -54,7 +54,7 @@ machine generic_methods_has_template_loop(
     generic_methods: @[|demanded|::SymbolPair],
     template_symbol: |reflection|::SymbolKey,
     entry_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires entry_index <= generic_methods.length
     terminates by generic_methods.length - entry_index {
@@ -73,7 +73,7 @@ machine generic_methods_has_pair_loop(
     requirement_template: |reflection|::SymbolKey,
     template_symbol: |reflection|::SymbolKey,
     entry_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires entry_index <= generic_methods.length
     terminates by generic_methods.length - entry_index {
@@ -140,7 +140,7 @@ machine symbol_slice_contains_loop(
     range_length: u64,
     offset: u64,
     target_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none
     requires range_start <= symbols.length && range_length <= symbols.length - range_start
     requires offset <= range_length
@@ -177,7 +177,7 @@ machine push_non_described_edges_loop(
             match |reflection|::symbol_key_is_valid(edge_symbol) {
                 true -> {
                     // CRITICAL: skip `only_described` edges so mutual `reflect::callable` policies do not form cycles!
-                    let is_only_described: bool = symbol_slice_contains_loop(
+                    let is_only_described: bool8 = symbol_slice_contains_loop(
                         dependency_edge_pool,
                         only_described_start,
                         only_described_length,
@@ -246,7 +246,7 @@ machine transitive_reachability_loop(
     specialized_count: u64,
     dependency_rows: @[|demanded|::DependencyRowRecord],
     dependency_edge_pool: @[|reflection|::SymbolKey],
-    visited_dep_rows: @mutable [bool],
+    visited_dep_rows: @mutable [bool8],
     seen_unindexed: @mutable [|reflection|::SymbolKey],
     seen_unindexed_count: @mutable u64,
     locals: @mutable [|demanded|::LocalBinding],
@@ -297,7 +297,7 @@ machine transitive_reachability_loop(
                                 false -> {},
                                 true -> {
                                     let row_index: u64 = find_dependency_row_loop(dependency_rows, symbol, 0u64);
-                                    mutable should_visit: bool = false;
+                                    mutable should_visit: bool8 = false;
                                     match row_index < dependency_rows.length && row_index < visited_dep_rows.length {
                                         true -> {
                                             match !visited_dep_rows[row_index] {

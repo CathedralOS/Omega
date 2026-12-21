@@ -8,7 +8,7 @@ public machine affine_and_quotient_bounds_bitwise_prefix_image(
     lower: u64,
     upper: u64,
     literal: u64,
-    is_and: bool
+    is_and: bool8
 ) -> |prefix_image|::BitwisePrefixImage {
     |prefix_image|::bitwise_prefix_image(lower, upper, literal, is_and)
 }
@@ -16,15 +16,15 @@ public machine affine_and_quotient_bounds_bitwise_prefix_image(
 public machine affine_and_quotient_bounds_unconditional_remainder_holds(
     divisor: i64,
     bound: i64,
-    term_on_left: bool,
-    strict: bool
-) -> bool {
+    term_on_left: bool8,
+    strict: bool8
+) -> bool8 {
     |quotient_bounds|::unconditional_remainder_bound_holds(divisor, bound, term_on_left, strict)
 }
 
 public machine affine_and_quotient_bounds_implication_holds(
     interval: |quotient_bounds|::DividendInterval,
     goal: |quotient_bounds|::QuotientRemConclusion
-) -> bool {
+) -> bool8 {
     |quotient_bounds|::quotient_or_remainder_implication_holds(interval, goal)
 }

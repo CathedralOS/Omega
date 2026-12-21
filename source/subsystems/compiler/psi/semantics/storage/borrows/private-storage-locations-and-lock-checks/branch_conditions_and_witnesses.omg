@@ -43,7 +43,7 @@ public machine unrestricted_conds(
 
 public machine is_empty_conj(
     c: GuardConj
-) -> bool {
+) -> bool8 {
     c.pos_mask == 0u64 && c.neg_mask == 0u64
 }
 
@@ -51,7 +51,7 @@ public machine is_empty_conj(
 public machine compatible(
     a: GuardConj,
     b: GuardConj
-) -> bool {
+) -> bool8 {
     ((a.pos_mask & b.neg_mask) == 0u64) && ((a.neg_mask & b.pos_mask) == 0u64)
 }
 
@@ -59,13 +59,13 @@ public machine compatible(
 public machine subsumes(
     a: GuardConj,
     b: GuardConj
-) -> bool {
+) -> bool8 {
     ((a.pos_mask & b.pos_mask) == a.pos_mask) && ((a.neg_mask & b.neg_mask) == a.neg_mask)
 }
 
 machine is_power_of_two(
     x: u64
-) -> bool {
+) -> bool8 {
     x != 0u64 && ((x & (x - 1u64)) == 0u64)
 }
 
@@ -80,10 +80,10 @@ public machine complementary_single_diff(
     transition (pos_diff == neg_diff && is_power_of_two(pos_diff)) {
         true -> {
             // Confirm that the single differing bit is strictly opposite between a and b.
-            let a_has_pos: bool = (a.pos_mask & pos_diff) != 0u64;
-            let b_has_neg: bool = (b.neg_mask & pos_diff) != 0u64;
-            let a_has_neg: bool = (a.neg_mask & pos_diff) != 0u64;
-            let b_has_pos: bool = (b.pos_mask & pos_diff) != 0u64;
+            let a_has_pos: bool8 = (a.pos_mask & pos_diff) != 0u64;
+            let b_has_neg: bool8 = (b.neg_mask & pos_diff) != 0u64;
+            let a_has_neg: bool8 = (a.neg_mask & pos_diff) != 0u64;
+            let b_has_pos: bool8 = (b.pos_mask & pos_diff) != 0u64;
             transition ((a_has_pos && b_has_neg) || (a_has_neg && b_has_pos)) {
                 true -> pos_diff,
                 false -> 0u64
@@ -97,7 +97,7 @@ public const MAX_UNBOUNDED_ACTIVE_CONDS: u64 = 65536u64;
 
 public data ActiveCondSliceResult [copy] {
     len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine copy_cond_masks_loop(
@@ -235,7 +235,7 @@ machine active_permits_slice_loop(
     cond_len: u64,
     guards: GuardConj,
     row_cursor: u64
-) -> bool
+) -> bool8
     requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
     requires row_cursor <= cond_len
     terminates by cond_len - row_cursor {
@@ -260,7 +260,7 @@ public machine active_permits_slice(
     neg_masks: @[u64],
     cond_len: u64,
     guards: GuardConj
-) -> bool
+) -> bool8
     requires cond_len <= pos_masks.length && cond_len <= neg_masks.length {
     transition (cond_len == 0u64) {
         true -> true,
@@ -272,7 +272,7 @@ public machine active_permits_slice(
 public machine active_permits(
     s: ActiveCondSet,
     guards: GuardConj
-) -> bool
+) -> bool8
     requires s.len <= 16u64 {
     active_permits_slice(@s.pos[..], @s.neg[..], s.len, guards)
 }
@@ -320,7 +320,7 @@ machine has_empty_row_slice(
     neg_masks: @[u64],
     cond_len: u64,
     row_cursor: u64
-) -> bool
+) -> bool8
     requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
     requires row_cursor <= cond_len
     terminates by cond_len - row_cursor {

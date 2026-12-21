@@ -27,7 +27,7 @@ public data LexicalSymbolRow [copy] {
     parent: u32;
     kind: u8;
     name_id: u32;
-    selected: bool;
+    selected: bool8;
 }
 
 public data PositionedSymbol [copy] {
@@ -38,8 +38,8 @@ public data PositionedSymbol [copy] {
 public data TopLevelCandidateInfo [copy] {
     symbol: u32;
     source_id: u32;
-    same_checked_instance: bool;
-    same_source_package: bool;
+    same_checked_instance: bool8;
+    same_source_package: bool8;
 }
 
 public machine lookup_not_found(
@@ -80,7 +80,7 @@ public machine symbol_kind_bit(
 public machine symbol_kind_in_mask(
     kind: u8,
     mask: u32
-) -> bool {
+) -> bool8 {
     (mask & symbol_kind_bit(kind)) != 0u32
 }
 
@@ -136,7 +136,7 @@ machine scan_scope_children_loop(
         false -> answer,
         true -> {
             let row: LexicalSymbolRow = rows[idx];
-            let matched: bool = row.parent == scope && row.name_id == name_id && row.selected && symbol_kind_in_mask(row.kind, kind_mask);
+            let matched: bool8 = row.parent == scope && row.name_id == name_id && row.selected && symbol_kind_in_mask(row.kind, kind_mask);
             match matched {
                 false -> scan_scope_children_loop(rows, scope, name_id, kind_mask, idx + 1u64, answer),
                 true -> {
@@ -412,7 +412,7 @@ machine has_same_package_loop(
     candidates: @[TopLevelCandidateInfo],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= candidates.length
     requires idx <= len
     terminates by len - idx {

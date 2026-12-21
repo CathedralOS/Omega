@@ -53,7 +53,7 @@ machine matches(
     names: @[|prefix|::IdentitySlot],
     id: u32,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let index: u64 = id as u64;
     transition {
         index == 0 || index >= names.length -> false,
@@ -100,7 +100,7 @@ machine check_selection(
     mutable typed: |types|::TypedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
-    let imported: bool = !(location in Location::Root);
+    let imported: bool8 = !(location in Location::Root);
     let scope: u32 = match imported {
         false -> |symbols|::ROOT_SYMBOL,
         true -> |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, "selected")

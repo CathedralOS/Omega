@@ -28,7 +28,7 @@ public machine with_policy_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -372,7 +372,7 @@ machine fill_unbounded_subjects_and_decisions(
             // Descending digests (1000 - idx) to exercise binary search + shift past MAX_SUBJECTS (16).
             // First 24 (digests 1000..977) are required; last 8 (digests 976..969) are non-blocking.
             let digest: u64 = 1000u64 - idx;
-            let req: bool = idx < 24u64;
+            let req: bool8 = idx < 24u64;
             subjects[idx] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: digest, required: req };
             match idx < 24u64 {
                 true -> {
@@ -539,7 +539,7 @@ machine fill_interleaved_subjects96_and_decisions64(
                 true -> 0u64,
                 false -> 5000u64 - idx * 17u64
             };
-            let req: bool = idx < 63u64 || idx == 95u64;
+            let req: bool8 = idx < 63u64 || idx == 95u64;
             subjects[idx] = |db|::PolicySubjectEntry { kind: kind, digest_id: digest, required: req };
             match idx < 63u64 {
                 true -> {
@@ -570,7 +570,7 @@ machine fill_interleaved_subjects96_and_decisions64(
 machine verify_decisions_strictly_ascending(
     decs: @[|db|::PolicyDecisionEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= decs.length
     terminates by decs.length - idx {
     transition idx < decs.length {
@@ -581,7 +581,7 @@ machine verify_decisions_strictly_ascending(
                 false -> {
                     let prev: |db|::PolicyDecisionEntry = decs[idx - 1u64];
                     let cur: |db|::PolicyDecisionEntry = decs[idx];
-                    let asc: bool = match prev.kind != cur.kind {
+                    let asc: bool8 = match prev.kind != cur.kind {
                         true -> prev.kind < cur.kind,
                         false -> prev.digest_id < cur.digest_id
                     };
@@ -599,7 +599,7 @@ machine verify_decisions_equal(
     a: @[|db|::PolicyDecisionEntry],
     b: @[|db|::PolicyDecisionEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -761,7 +761,7 @@ machine verify_groups_equal(
     a: @[|db|::ConsumerGroup],
     b: @[|db|::ConsumerGroup],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {

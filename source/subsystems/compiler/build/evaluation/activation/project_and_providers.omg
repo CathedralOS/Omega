@@ -37,13 +37,13 @@ public data ProviderCandidateSelection [copy] {
 
 public machine product_variant_has_named_identity(
     product_variant: u8
-) -> bool {
+) -> bool8 {
     product_variant == PRODUCT_VARIANT_PACKAGE || product_variant == PRODUCT_VARIANT_APPLICATION || product_variant == PRODUCT_VARIANT_SHARED_LIBRARY
 }
 
 public machine apply_artifact_only_requests(
     product_variant: u8,
-    already_artifact_only: bool,
+    already_artifact_only: bool8,
     artifact_only_request_count: u64
 ) -> u8 {
     match product_variant > PRODUCT_VARIANT_WORKSPACE {
@@ -66,8 +66,8 @@ public machine apply_artifact_only_requests(
 
 public machine validate_workspace_observation_root(
     product_variant: u8,
-    is_returned_argument_zero: bool
-) -> bool {
+    is_returned_argument_zero: bool8
+) -> bool8 {
     match product_variant > PRODUCT_VARIANT_WORKSPACE {
         true -> false,
         false ->
@@ -79,10 +79,10 @@ public machine validate_workspace_observation_root(
 }
 
 public machine validate_build_provider_backing(
-    declaration_matches: bool,
-    requirement_matches: bool,
-    application_matches: bool,
-    has_artifact_code: bool,
+    declaration_matches: bool8,
+    requirement_matches: bool8,
+    application_matches: bool8,
+    has_artifact_code: bool8,
     demanded_boundary_count: u64
 ) -> u8 {
     match !declaration_matches {
@@ -108,8 +108,7 @@ machine lower_bound_provider_candidate_loop(
     requires low_index <= high_index
     requires high_index <= sorted_candidates.length
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> low_index,
         false -> {
@@ -138,8 +137,7 @@ machine lower_bound_provider_candidate_fast(
     requirement_identity: u64
 ) -> u64
     requires candidate_count <= sorted_candidates.length
-    ensures result <= candidate_count
-{
+    ensures result <= candidate_count {
     match candidate_count == 0u64 {
         true -> 0u64,
         false ->
@@ -168,12 +166,11 @@ machine candidates_non_decreasing_step(
     candidates: @[SortedProviderCandidate],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= candidates.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -188,9 +185,8 @@ machine candidates_non_decreasing_step(
 machine candidates_non_decreasing(
     candidates: @[SortedProviderCandidate],
     count: u64
-) -> bool
-    requires count <= candidates.length
-{
+) -> bool8
+    requires count <= candidates.length {
     transition count <= 1u64 {
         true -> true,
         false -> candidates_non_decreasing_step(candidates, count, 1u64)
@@ -207,8 +203,7 @@ machine scan_unique_provider_candidate(
 ) -> ProviderCandidateSelection
     requires count <= candidates.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true ->
             match found_count == 0u64 {
@@ -232,8 +227,7 @@ public machine select_unique_provider_candidate(
     candidate_count: u64,
     requirement_identity: u64
 ) -> ProviderCandidateSelection
-    requires candidate_count <= sorted_candidates.length
-{
+    requires candidate_count <= sorted_candidates.length {
     match !candidates_non_decreasing(sorted_candidates, candidate_count) {
         true -> scan_unique_provider_candidate(sorted_candidates, candidate_count, requirement_identity, 0u64, 0u64, 0u64),
         false -> {
@@ -242,7 +236,7 @@ public machine select_unique_provider_candidate(
                 false -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_MISSING, candidate_id: 0u64 },
                 true -> {
                     let next_index: u64 = first_match_index + 1u64;
-                    let has_duplicate: bool = next_index < candidate_count && sorted_candidates[next_index].requirement_identity == requirement_identity;
+                    let has_duplicate: bool8 = next_index < candidate_count && sorted_candidates[next_index].requirement_identity == requirement_identity;
                     match has_duplicate {
                         true -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_AMBIGUOUS, candidate_id: 0u64 },
                         false -> ProviderCandidateSelection {

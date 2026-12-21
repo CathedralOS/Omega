@@ -11,7 +11,7 @@ public trait StructuralStoreTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -101,7 +101,7 @@ public machine test_structural_store_runtime_index_and_truncations()
     machine reject(
         input: @[u8],
         expected: u8
-    ) -> bool {
+    ) -> bool8 {
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
         mutable store: |stores|::StructuralStore;
         store.destination = 17;
@@ -112,7 +112,7 @@ public machine test_structural_store_runtime_index_and_truncations()
     machine reject_prefixes(
         input: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= input.length
         terminates by length {
         transition {

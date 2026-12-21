@@ -20,7 +20,7 @@ public const PREDICATE_LENGTH_OUT_OF_RANGE: u8 = 3u8;
 
 public data ByteSequencePredicateOutcome [copy] {
     status: u8;
-    verdict: bool;
+    verdict: bool8;
 }
 
 // RFC 3629 strict UTF-8 validation (rejects overlongs, UTF-16 surrogates, > U+10FFFF)
@@ -32,7 +32,7 @@ machine validate_utf8_loop(
     remaining_continuations: u8,
     next_min: u8,
     next_max: u8
-) -> bool
+) -> bool8
     requires cursor <= byte_length
     requires byte_length <= bytes.length
     terminates by byte_length - cursor {
@@ -87,7 +87,7 @@ machine validate_utf8_loop(
 public machine bytes_are_valid_utf8(
     bytes: @[u8],
     byte_length: u64
-) -> bool {
+) -> bool8 {
     match byte_length > bytes.length {
         true -> false,
         false -> validate_utf8_loop(bytes, byte_length, 0u64, 0u8, 0u8, 0u8)
@@ -98,7 +98,7 @@ machine bytes_have_no_nul_loop(
     bytes: @[u8],
     byte_length: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= byte_length
     requires byte_length <= bytes.length
     terminates by byte_length - cursor {
@@ -115,7 +115,7 @@ machine bytes_have_no_nul_loop(
 public machine bytes_have_no_nul(
     bytes: @[u8],
     byte_length: u64
-) -> bool {
+) -> bool8 {
     match byte_length > bytes.length {
         true -> false,
         false -> bytes_have_no_nul_loop(bytes, byte_length, 0u64)
@@ -126,7 +126,7 @@ machine bytes_are_ascii_only_loop(
     bytes: @[u8],
     byte_length: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= byte_length
     requires byte_length <= bytes.length
     terminates by byte_length - cursor {
@@ -143,7 +143,7 @@ machine bytes_are_ascii_only_loop(
 public machine bytes_are_ascii_only(
     bytes: @[u8],
     byte_length: u64
-) -> bool {
+) -> bool8 {
     match byte_length > bytes.length {
         true -> false,
         false -> bytes_are_ascii_only_loop(bytes, byte_length, 0u64)
@@ -152,7 +152,7 @@ public machine bytes_are_ascii_only(
 
 public machine bytes_are_non_empty(
     byte_length: u64
-) -> bool {
+) -> bool8 {
     byte_length > 0u64
 }
 
@@ -187,7 +187,7 @@ public machine byte_sequence_predicates_holding_mask(
 public machine byte_sequence_predicate_implies(
     assumed_mask: u8,
     required_mask: u8
-) -> bool {
+) -> bool8 {
     match (assumed_mask & 240u8) != 0u8 || (required_mask & 240u8) != 0u8 {
         true -> false,
         false -> {
@@ -208,19 +208,19 @@ public machine byte_sequence_predicate_subslice_mask(
 
 public machine byte_sequence_predicate_is_concat_preserving(
     predicate_kind: u8
-) -> bool {
+) -> bool8 {
     predicate_kind == BYTE_PREDICATE_VALID_UTF8 || predicate_kind == BYTE_PREDICATE_NO_NUL || predicate_kind == BYTE_PREDICATE_ASCII_ONLY || predicate_kind == BYTE_PREDICATE_NON_EMPTY
 }
 
 public machine byte_sequence_predicate_is_subslice_preserving(
     predicate_kind: u8
-) -> bool {
+) -> bool8 {
     predicate_kind == BYTE_PREDICATE_NO_NUL || predicate_kind == BYTE_PREDICATE_ASCII_ONLY
 }
 
 // Mirrors `TerminalExecution::execute_byte_sequence_predicate`.
 public machine execute_byte_sequence_predicate(
-    result_is_boolean: bool,
+    result_is_boolean: bool8,
     predicate_kind: u8,
     bytes: @[u8],
     byte_length: u64

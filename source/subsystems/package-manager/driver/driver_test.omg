@@ -49,7 +49,7 @@ public trait PackageManagerDriverTests {
 }
 
 machine require_condition(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -150,7 +150,7 @@ public machine test_lockfile_negative_twins()
 
     // Negative twin 1: CRLF rejected.
     let crlf_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4("omega_lock 4\r\ntargets 0\r\nend\r\n", limits);
-    let is_crlf: bool = match crlf_result.status {
+    let is_crlf: bool8 = match crlf_result.status {
         |pm_driver|::LockfileStatus::CrlfRejected -> true,
         _ -> false
     };
@@ -158,7 +158,7 @@ public machine test_lockfile_negative_twins()
 
     // Negative twin 2: v3 header rejected.
     let v3_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4("omega_lock 3\ntargets 0\nend\n", limits);
-    let is_unsupported: bool = match v3_result.status {
+    let is_unsupported: bool8 = match v3_result.status {
         |pm_driver|::LockfileStatus::UnsupportedVersion -> true,
         _ -> false
     };
@@ -167,7 +167,7 @@ public machine test_lockfile_negative_twins()
     // Negative twin 3: out-of-order targets rejected (windows before linux).
     let bad_order_text: @[u8] = "omega_lock 4\ntargets 2\ntarget omega.target-profile.v1:windows_x86_64\nsource 86\nomega-source-closure 8\ntarget \"omega.target-profile.v1:windows_x86_64\"\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:windows_x86_64\nacceptance 43\nacceptance_schema 81\nrows 0\nend_acceptance\ncompilation 251\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:windows_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\ntarget omega.target-profile.v1:linux_x86_64\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 81\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n";
     let order_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(bad_order_text, limits);
-    let is_order_err: bool = match order_result.status {
+    let is_order_err: bool8 = match order_result.status {
         |pm_driver|::LockfileStatus::TargetOrder -> true,
         _ -> false
     };
@@ -176,7 +176,7 @@ public machine test_lockfile_negative_twins()
     // Negative twin 4: zero compiler identity rejected.
     let zero_compiler_text: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 81\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0000000000000000000000000000000000000000000000000000000000000000\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n";
     let zero_comp_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(zero_compiler_text, limits);
-    let is_zero_comp: bool = match zero_comp_result.status {
+    let is_zero_comp: bool8 = match zero_comp_result.status {
         |pm_driver|::LockfileStatus::ZeroCompilerIdentity -> true,
         _ -> false
     };
@@ -185,7 +185,7 @@ public machine test_lockfile_negative_twins()
     // Negative twin 5: trailing bytes rejected.
     let trailing_text: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 81\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\nextra\n";
     let trailing_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(trailing_text, limits);
-    let is_trailing: bool = match trailing_result.status {
+    let is_trailing: bool8 = match trailing_result.status {
         |pm_driver|::LockfileStatus::TrailingBytes -> true,
         _ -> false
     };
@@ -194,7 +194,7 @@ public machine test_lockfile_negative_twins()
     // Negative twin 6: superseded acceptance schema rejected.
     let old_schema_text: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 79\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n";
     let old_schema_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(old_schema_text, limits);
-    let is_old_schema: bool = match old_schema_result.status {
+    let is_old_schema: bool8 = match old_schema_result.status {
         |pm_driver|::LockfileStatus::UnsupportedAcceptanceSchema -> true,
         _ -> false
     };
@@ -266,7 +266,7 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @mutable valid_baselines[..],
         1u64
     );
-    let acyclic_ok: bool = match acyclic_summary.status {
+    let acyclic_ok: bool8 = match acyclic_summary.status {
         |pm_driver|::GraphValidationStatus::Valid -> true,
         _ -> false
     };
@@ -329,7 +329,7 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @mutable valid_baselines[..],
         0u64
     );
-    let cycle_detected: bool = match cyclic_summary.status {
+    let cycle_detected: bool8 = match cyclic_summary.status {
         |pm_driver|::GraphValidationStatus::CycleDetected -> true,
         _ -> false
     };
@@ -345,7 +345,7 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @mutable valid_baselines[..],
         0u64
     );
-    let dangling_refused: bool = match dangling_summary.status {
+    let dangling_refused: bool8 = match dangling_summary.status {
         |pm_driver|::GraphValidationStatus::MissingOrInvalidEdge -> true,
         _ -> false
     };
@@ -361,7 +361,7 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @mutable missing_pkg_baselines[..],
         1u64
     );
-    let membership_refused: bool = match membership_summary.status {
+    let membership_refused: bool8 = match membership_summary.status {
         |pm_driver|::GraphValidationStatus::PolicyMembershipMismatch -> true,
         _ -> false
     };
@@ -397,12 +397,12 @@ public machine test_source_audit_and_review_decisions()
     require_condition(!|pm_driver|::is_local_entry_excluded(0u64, "main.omg"));
 
     // Project file state gate.
-    let valid_files: bool = match |pm_driver|::check_project_files_state(false, true, true) {
+    let valid_files: bool8 = match |pm_driver|::check_project_files_state(false, true, true) {
         |pm_driver|::ProjectFilesVerdict::Valid -> true,
         _ -> false
     };
     require_condition(valid_files);
-    let missing_build: bool = match |pm_driver|::check_project_files_state(false, true, false) {
+    let missing_build: bool8 = match |pm_driver|::check_project_files_state(false, true, false) {
         |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> true,
         _ -> false
     };
@@ -440,7 +440,7 @@ public machine test_source_audit_and_review_decisions()
         accepted_text,
         4096u64
     );
-    let was_accepted: bool = match accepted_res.status {
+    let was_accepted: bool8 = match accepted_res.status {
         |pm_driver|::ReviewVerificationStatus::Accepted -> true,
         _ -> false
     };
@@ -454,7 +454,7 @@ public machine test_source_audit_and_review_decisions()
         rejected_text,
         4096u64
     );
-    let was_rejected: bool = match rejected_res.status {
+    let was_rejected: bool8 = match rejected_res.status {
         |pm_driver|::ReviewVerificationStatus::RejectedByReviewer -> true,
         _ -> false
     };
@@ -468,7 +468,7 @@ public machine test_source_audit_and_review_decisions()
         template_text,
         4096u64
     );
-    let was_unresolved: bool = match pending_res.status {
+    let was_unresolved: bool8 = match pending_res.status {
         |pm_driver|::ReviewVerificationStatus::UnresolvedDecision -> true,
         _ -> false
     };
@@ -482,7 +482,7 @@ public machine test_source_audit_and_review_decisions()
         tampered_text,
         4096u64
     );
-    let was_tampered: bool = match tampered_res.status {
+    let was_tampered: bool8 = match tampered_res.status {
         |pm_driver|::ReviewVerificationStatus::ChangedFindings -> true,
         _ -> false
     };
@@ -496,7 +496,7 @@ public machine test_source_audit_and_review_decisions()
         wrong_comp_text,
         4096u64
     );
-    let was_wrong_comp: bool = match wrong_comp_res.status {
+    let was_wrong_comp: bool8 = match wrong_comp_res.status {
         |pm_driver|::ReviewVerificationStatus::WrongComparison -> true,
         _ -> false
     };
@@ -520,7 +520,7 @@ public machine test_staged_entry_retains_the_invocation_parent()
 
     machine check(
         path: @[u8],
-        windows: bool,
+        windows: bool8,
         parent: u64,
         start: u64,
         end: u64
@@ -573,7 +573,7 @@ machine filled_digest32(
 machine sample_acceptance_row(
     key_byte: u8,
     content_byte: u8,
-    requires_update_decision: bool
+    requires_update_decision: bool8
 ) -> |compare_merge|::AcceptanceRowRecord {
     mutable row: |compare_merge|::AcceptanceRowRecord = |compare_merge|::empty_row();
     row.kind_tag = 1u8;
@@ -1398,15 +1398,15 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         false
     );
     require_condition(admitted_apply.admitted);
-    let build_replaces_existing: bool = match admitted_apply.build_replace_action {
+    let build_replaces_existing: bool8 = match admitted_apply.build_replace_action {
         |publication_txn|::ReplaceAction::ReplaceExisting -> true,
         _ -> false
     };
-    let lock_writes_new: bool = match admitted_apply.lock_replace_action {
+    let lock_writes_new: bool8 = match admitted_apply.lock_replace_action {
         |publication_txn|::ReplaceAction::WriteNew -> true,
         _ -> false
     };
-    let step_advanced: bool = match admitted_apply.next_step {
+    let step_advanced: bool8 = match admitted_apply.next_step {
         |publication_txn|::PublicationStep::BuildReplaced -> true,
         _ -> false
     };
@@ -1424,7 +1424,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         false
     );
     require_condition(!concurrent_apply.admitted);
-    let is_build_concurrent: bool = match concurrent_apply.apply_status {
+    let is_build_concurrent: bool8 = match concurrent_apply.apply_status {
         |publication_txn|::ApplyPreconditionStatus::BuildConcurrentEdit -> true,
         _ -> false
     };
@@ -1441,7 +1441,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         false
     );
     require_condition(!missing_proposal_apply.admitted);
-    let is_missing_proposal: bool = match missing_proposal_apply.apply_status {
+    let is_missing_proposal: bool8 = match missing_proposal_apply.apply_status {
         |publication_txn|::ApplyPreconditionStatus::MissingProposalBeforeCompletion -> true,
         _ -> false
     };
@@ -1458,7 +1458,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true
     );
     require_condition(!state_dir_race_apply.admitted);
-    let is_state_dir_appeared: bool = match state_dir_race_apply.read_only_verify {
+    let is_state_dir_appeared: bool8 = match state_dir_race_apply.read_only_verify {
         |publication_txn|::ReadOnlyVerifyStatus::StateDirectoryAppeared -> true,
         _ -> false
     };
@@ -1893,7 +1893,7 @@ public machine test_proposal_recovery_matches_rust_canonical_format_and_refusals
 // Independent BLAKE3("abc") reference, as recorded by the Rust publisher.
 machine recovery_journal(
     command: u8,
-    before_lock: bool,
+    before_lock: bool8,
     before_build: @[u8],
     buffer: @mutable [u8]
 ) -> u64
@@ -2734,7 +2734,7 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     require_condition(|pm_driver|::is_lockfile_valid(lock_summary.status) && lock_summary.target_count == 2u64);
 
     // 6. Publication plan + commit-intent journal encoding: blocked when unresolved, ready + valid journal when accepted.
-    mutable present_flags: [bool; 8] = [true, true, false, false, false, false, false, false];
+    mutable present_flags: [bool8; 8] = [true, true, false, false, false, false, false, false];
     mutable doc_sizes: [u64; 8] = [
         length,
         accepted.edited_bytes,
@@ -2961,7 +2961,7 @@ public machine test_driver_policy_and_publication_unbounded_with_scratch()
     };
     mutable lru_entries: [|artifact_store|::LruEntry; 12];
     mutable lru_candidates: [|artifact_store|::LruCandidate; 12];
-    mutable lru_evicted: [bool; 12];
+    mutable lru_evicted: [bool8; 12];
     fill_12_lru_entries(@mutable lru_entries[..], 0u64, 12u64);
     // Total 12,000 bytes > 10,000 max -> target 7,500 (3/4) -> evicts 5 oldest unprotected (indices 1..5).
     let cache_ok: |cache_policy|::CacheCustodyPolicySummary = |pm_ep|::pm_evaluate_cache_custody_policy_with_scratch(
@@ -3262,7 +3262,7 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
 }
 
 machine fill_12_review_outcomes(
-    present_flags: @mutable [bool],
+    present_flags: @mutable [bool8],
     byte_sizes: @mutable [u64],
     outcomes: @mutable [u64],
     row_cursor: u64
@@ -3377,7 +3377,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     );
     require_condition(prop_ok.ok && prop_ok.written > 0u64);
 
-    mutable present_flags: [bool; 12];
+    mutable present_flags: [bool8; 12];
     mutable byte_sizes: [u64; 12];
     mutable accepted_outcomes: [u64; 12];
     fill_12_review_outcomes(@mutable present_flags[..], @mutable byte_sizes[..], @mutable accepted_outcomes[..], 0u64);

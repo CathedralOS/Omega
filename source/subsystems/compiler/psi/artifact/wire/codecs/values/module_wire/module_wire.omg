@@ -278,7 +278,7 @@ public machine decode_assembly_linear_disposal(
 public machine is_strictly_increasing_u32_loop(
     items: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match items.length < 2u64 {
@@ -315,7 +315,7 @@ public machine validate_mathematical_carrier(
     type_identity: u32,
     level_arity: u32,
     context_len: u32,
-    term_equals_expected: bool
+    term_equals_expected: bool8
 ) -> u32 {
     match type_identity == 0u32 || level_arity != 0u32 || context_len != 0u32 || !term_equals_expected {
         true -> ERR_INVALID_MATHEMATICAL_CARRIER,

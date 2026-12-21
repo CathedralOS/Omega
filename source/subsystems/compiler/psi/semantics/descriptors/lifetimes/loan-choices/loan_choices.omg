@@ -41,7 +41,7 @@ machine contains_overflow_source(
     overflow_sources: @[u64],
     overflow_count: u64,
     target_source: u64
-) -> bool
+) -> bool8
     reaches none
     requires overflow_count <= overflow_sources.length {
     walk(overflow_sources, overflow_count, target_source, 0u64)
@@ -51,7 +51,7 @@ machine contains_overflow_source(
         overflow_count: u64,
         target_source: u64,
         slot_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires overflow_count <= overflow_sources.length
         requires slot_index <= overflow_count
@@ -72,7 +72,7 @@ machine contains_overflow_source(
 public machine validate_returned_loan_family(
     candidates: @[ReturnedOriginCandidate],
     overflow_sources: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match candidates.length == 0u64 {
         true -> false,
         _ -> {
@@ -92,7 +92,7 @@ public machine validate_returned_loan_family(
         candidate_index: u64,
         seen_mask: u64,
         overflow_count: u64
-    ) -> bool
+    ) -> bool8
         requires candidate_index <= candidates.length
         requires overflow_count <= overflow_sources.length
         terminates by candidates.length - candidate_index {
@@ -173,7 +173,7 @@ public machine normalize_element_loans(
         loans: @[u64],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= loans.length && idx <= count
         terminates by count - idx {
         transition idx < count {
@@ -298,9 +298,9 @@ public machine normalize_element_loans(
 // a single live, authorized `Loan` or `Incoming` leaf without stepping backward.
 public machine can_resolve_as_single_authorized_leaf(
     reaching_source_count: u64,
-    is_live_at_position: bool,
-    is_authorized_at_position: bool
-) -> bool
+    is_live_at_position: bool8,
+    is_authorized_at_position: bool8
+) -> bool8
     reaches none {
     reaching_source_count == 1u64 && is_live_at_position && is_authorized_at_position
 }
@@ -309,7 +309,7 @@ public machine can_resolve_as_single_authorized_leaf(
 // descriptor, failing closed if zero or multiple sources match.
 public machine select_unique_predecessor_source(
     source_ids: @[u64],
-    reaches_target: @[bool]
+    reaches_target: @[bool8]
 ) -> PredecessorCandidateMatch
     reaches none
     requires source_ids.length == reaches_target.length {
@@ -317,9 +317,9 @@ public machine select_unique_predecessor_source(
 
     machine walk(
         source_ids: @[u64],
-        reaches_target: @[bool],
+        reaches_target: @[bool8],
         source_index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_source_id: u64
     ) -> PredecessorCandidateMatch
         reaches none
@@ -350,10 +350,10 @@ public machine select_unique_predecessor_source(
 
 machine any_arrival_source_grounded(
     arrival_sources: @[u64],
-    grounded: @[bool],
+    grounded: @[bool8],
     arrival_start: u64,
     arrival_count: u64
-) -> bool
+) -> bool8
     reaches none
     requires arrival_start <= arrival_sources.length
     requires arrival_count <= arrival_sources.length - arrival_start {
@@ -361,11 +361,11 @@ machine any_arrival_source_grounded(
 
     machine walk(
         arrival_sources: @[u64],
-        grounded: @[bool],
+        grounded: @[bool8],
         arrival_start: u64,
         arrival_count: u64,
         offset_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires arrival_start <= arrival_sources.length
         requires arrival_count <= arrival_sources.length - arrival_start
@@ -375,7 +375,7 @@ machine any_arrival_source_grounded(
             false -> false,
             true -> {
                 let source_node_index: u64 = arrival_sources[arrival_start + offset_index];
-                let source_is_grounded: bool = match source_node_index < grounded.length {
+                let source_is_grounded: bool8 = match source_node_index < grounded.length {
                     true -> grounded[source_node_index],
                     _ -> false
                 };
@@ -394,8 +394,8 @@ machine any_arrival_source_grounded(
 public machine verify_inductive_grounding(
     nodes: @[LoanChoiceNode],
     arrival_sources: @[u64],
-    grounded: @mutable [bool]
-) -> bool
+    grounded: @mutable [bool8]
+) -> bool8
     requires nodes.length == grounded.length {
     let initial_grounded_count: u64 = seed_base_nodes(nodes, grounded, 0u64, 0u64);
     match initial_grounded_count == nodes.length {
@@ -409,7 +409,7 @@ public machine verify_inductive_grounding(
 
     machine seed_base_nodes(
         nodes: @[LoanChoiceNode],
-        grounded: @mutable [bool],
+        grounded: @mutable [bool8],
         node_index: u64,
         grounded_count: u64
     ) -> u64
@@ -422,7 +422,7 @@ public machine verify_inductive_grounding(
             false -> grounded_count,
             true -> {
                 let kind: u8 = nodes[node_index].node_kind;
-                let is_base: bool = kind == NODE_KIND_LOAN || kind == NODE_KIND_INCOMING;
+                let is_base: bool8 = kind == NODE_KIND_LOAN || kind == NODE_KIND_INCOMING;
                 grounded[node_index] = is_base;
                 let next_count: u64 = match is_base {
                     true -> grounded_count + 1u64,
@@ -436,7 +436,7 @@ public machine verify_inductive_grounding(
     machine propagate_pass(
         nodes: @[LoanChoiceNode],
         arrival_sources: @[u64],
-        grounded: @mutable [bool],
+        grounded: @mutable [bool8],
         node_index: u64,
         newly_grounded: u64
     ) -> u64
@@ -452,7 +452,7 @@ public machine verify_inductive_grounding(
                     true -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded),
                     _ -> {
                         let node: LoanChoiceNode = nodes[node_index];
-                        let can_ground: bool = match node.node_kind == NODE_KIND_ARRIVALS {
+                        let can_ground: bool8 = match node.node_kind == NODE_KIND_ARRIVALS {
                             false -> false,
                             _ ->
                                 match node.arrival_start <= arrival_sources.length && node.arrival_count <= arrival_sources.length - node.arrival_start {
@@ -475,9 +475,9 @@ public machine verify_inductive_grounding(
     machine propagate(
         nodes: @[LoanChoiceNode],
         arrival_sources: @[u64],
-        grounded: @mutable [bool],
+        grounded: @mutable [bool8],
         ungrounded_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires nodes.length == grounded.length
         requires ungrounded_remaining <= nodes.length
         terminates by ungrounded_remaining {

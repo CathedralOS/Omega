@@ -21,7 +21,7 @@ public data ProjectionSub [copy] {
 }
 
 public data ProjectionSubResult [copy] {
-    ok: bool;
+    ok: bool8;
     left_id: u64;
     right_id: u64;
 }
@@ -31,7 +31,7 @@ machine canonical_pair_matches(
     b: u64,
     exp_lo: u64,
     exp_hi: u64
-) -> bool {
+) -> bool8 {
     let lo: u64 = match a <= b {
         true -> a,
         false -> b
@@ -69,14 +69,14 @@ public machine check_content_conservation_transitivity(
     match lhs.algebra_id != rhs.algebra_id || lhs.algebra_id != expected.algebra_id {
         true -> EqualityVerdict::AlgebraMismatch,
         false -> {
-            let m00: bool = lhs.left_term == rhs.left_term;
-            let m01: bool = lhs.left_term == rhs.right_term;
-            let m10: bool = lhs.right_term == rhs.left_term;
-            let m11: bool = lhs.right_term == rhs.right_term;
-            let ok00: bool = m00 && canonical_pair_matches(lhs.right_term, rhs.right_term, expected.left_term, expected.right_term);
-            let ok01: bool = m01 && canonical_pair_matches(lhs.right_term, rhs.left_term, expected.left_term, expected.right_term);
-            let ok10: bool = m10 && canonical_pair_matches(lhs.left_term, rhs.right_term, expected.left_term, expected.right_term);
-            let ok11: bool = m11 && canonical_pair_matches(lhs.left_term, rhs.left_term, expected.left_term, expected.right_term);
+            let m00: bool8 = lhs.left_term == rhs.left_term;
+            let m01: bool8 = lhs.left_term == rhs.right_term;
+            let m10: bool8 = lhs.right_term == rhs.left_term;
+            let m11: bool8 = lhs.right_term == rhs.right_term;
+            let ok00: bool8 = m00 && canonical_pair_matches(lhs.right_term, rhs.right_term, expected.left_term, expected.right_term);
+            let ok01: bool8 = m01 && canonical_pair_matches(lhs.right_term, rhs.left_term, expected.left_term, expected.right_term);
+            let ok10: bool8 = m10 && canonical_pair_matches(lhs.left_term, rhs.right_term, expected.left_term, expected.right_term);
+            let ok11: bool8 = m11 && canonical_pair_matches(lhs.left_term, rhs.left_term, expected.left_term, expected.right_term);
             match ok00 || ok01 || ok10 || ok11 {
                 true -> EqualityVerdict::Valid,
                 false ->
@@ -102,8 +102,8 @@ machine apply_projection_step(
         true -> ProjectionSubResult { ok: true, left_id: left_id, right_id: right_id },
         false -> {
             let sub: ProjectionSub = subs[index];
-            let hit_l: bool = left_id == sub.subject_id;
-            let hit_r: bool = right_id == sub.subject_id;
+            let hit_l: bool8 = left_id == sub.subject_id;
+            let hit_r: bool8 = right_id == sub.subject_id;
             match !hit_l && !hit_r {
                 true -> ProjectionSubResult { ok: false, left_id: left_id, right_id: right_id },
                 false -> {

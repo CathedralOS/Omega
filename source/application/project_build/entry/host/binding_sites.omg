@@ -13,7 +13,7 @@ machine insert(
     calls: @mutable [|requests|::Site],
     site: |roots|::Site,
     index: u64
-) -> bool
+) -> bool8
     terminates by index {
     transition {
         index >= calls.length || site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
@@ -38,7 +38,7 @@ public machine collect(
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count
     terminates by roots.count - index {
     transition {
@@ -75,7 +75,7 @@ machine install(
     rows: @[|roots|::Binding],
     host: @mutable |tickets|::Activation,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition index == rows.length {
@@ -113,7 +113,7 @@ public machine start(
     fingerprint: [u8; 32],
     receiver: u64,
     step: |engine|::RecordStart
-) -> bool {
+) -> bool8 {
     let count: u64 = roots.count;
     transition {
         count > roots.rows.length || count > host.pairs.length || count > host.roots.length -> false,

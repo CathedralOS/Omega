@@ -25,10 +25,10 @@ public const PIN_RES_ERR_OFFLINE_NEEDS_PIN: u64 = 6u64;
 public const PIN_RES_ERR_INVALID_INPUT: u64 = 7u64;
 
 public data AcceptedGitEntry [copy] {
-    is_git_request: bool;
+    is_git_request: bool8;
     locator_id: u64;
     revision_id: u64;
-    resolution_is_git: bool;
+    resolution_is_git: bool8;
     commit_id: u64;
     tree_id: u64;
 }
@@ -36,7 +36,7 @@ public data AcceptedGitEntry [copy] {
 public data GitPinOutcome [copy] {
     status: u64;
     commit_id: u64;
-    has_tree: bool;
+    has_tree: bool8;
     tree_id: u64;
     acquisition: u64;
 }
@@ -46,7 +46,7 @@ machine slice_contains_u64(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -108,7 +108,7 @@ public machine validate_git_pin_updates(
 }
 
 data SeenSearch [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -193,7 +193,7 @@ machine slice_contains_prefix_u64(
     limit: u64,
     target: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= limit && limit <= items.length
     terminates by limit - index {
     transition index < limit {
@@ -222,8 +222,8 @@ public machine first_duplicate_update_slice(
         updates: @[u64],
         seen_scratch: @mutable [u64],
         index: u64,
-        strictly_ascending: bool,
-        seen_ready: bool,
+        strictly_ascending: bool8,
+        seen_ready: bool8,
         seen_len: u64
     ) -> u64
         requires seen_scratch.length >= updates.length
@@ -289,9 +289,9 @@ public machine first_duplicate_update_slice(
 }
 
 data Consensus [copy] {
-    disagreed: bool;
-    found: bool;
-    is_git: bool;
+    disagreed: bool8;
+    found: bool8;
+    is_git: bool8;
     commit_id: u64;
     tree_id: u64;
 }
@@ -310,13 +310,13 @@ machine scan_accepted_git_slice_loop(
         false -> acc,
         true -> {
             let e: AcceptedGitEntry = entries[idx];
-            let matches: bool = e.is_git_request && e.locator_id == req_locator && e.revision_id == req_revision;
+            let matches: bool8 = e.is_git_request && e.locator_id == req_locator && e.revision_id == req_revision;
             transition !matches {
                 true -> scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, idx + 1u64, acc),
                 false -> {
                     transition acc.found {
                         true -> {
-                            let same_res: bool = acc.is_git == e.resolution_is_git && acc.commit_id == e.commit_id && acc.tree_id == e.tree_id;
+                            let same_res: bool8 = acc.is_git == e.resolution_is_git && acc.commit_id == e.commit_id && acc.tree_id == e.tree_id;
                             transition !same_res {
                                 true -> Consensus {
                                         disagreed: true,
@@ -346,7 +346,7 @@ machine scan_accepted_git_slice_loop(
 }
 
 machine select_acq(
-    offline: bool,
+    offline: bool8,
     online_acq: u64
 ) -> u64 {
     transition offline {
@@ -356,8 +356,8 @@ machine select_acq(
 }
 
 public machine resolve_git_exact_revision_in_slice(
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acq: u64,
     update_lineages: @[u64],
     update_lineage_len: u64,
@@ -366,7 +366,7 @@ public machine resolve_git_exact_revision_in_slice(
     req_lineage: u64,
     req_locator: u64,
     req_revision: u64,
-    req_is_full_hex_commit: bool,
+    req_is_full_hex_commit: bool8,
     req_hex_commit_id: u64
 ) -> GitPinOutcome {
     transition update_lineage_len > update_lineages.length || accepted_entry_len > accepted_entries.length || pin_policy_acq > ACQ_PIN_DEFAULT {
@@ -380,7 +380,7 @@ public machine resolve_git_exact_revision_in_slice(
         false -> {
             transition has_pins {
                 true -> {
-                    let refreshed: bool = slice_contains_u64(update_lineages, update_lineage_len, req_lineage, 0u64);
+                    let refreshed: bool8 = slice_contains_u64(update_lineages, update_lineage_len, req_lineage, 0u64);
                     transition refreshed {
                         true -> {
                             transition offline {
@@ -506,8 +506,8 @@ public machine resolve_git_exact_revision_in_slice(
 }
 
 public machine resolve_git_exact_revision(
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acq: u64,
     update_lineages: @[u64; 16],
     update_lineage_len: u64,
@@ -516,7 +516,7 @@ public machine resolve_git_exact_revision(
     req_lineage: u64,
     req_locator: u64,
     req_revision: u64,
-    req_is_full_hex_commit: bool,
+    req_is_full_hex_commit: bool8,
     req_hex_commit_id: u64
 ) -> GitPinOutcome {
     resolve_git_exact_revision_in_slice(

@@ -14,8 +14,8 @@ use component_contents_and_scalars.omg as cc_ccs;
 use component_dispatch.omg as cc_comp;
 
 public machine cc_select_boundary_effect_dispatch(
-    is_layout_snapshot: bool,
-    uses_wasm_guest_memory: bool
+    is_layout_snapshot: bool8,
+    uses_wasm_guest_memory: bool8
 ) -> u8 {
     |cc_bc|::select_boundary_effect_dispatch(is_layout_snapshot, uses_wasm_guest_memory)
 }
@@ -112,7 +112,7 @@ public machine cc_establish_lent_inputs_slices(
     entry_parameters: @[|cc_carg|::ComponentParameterSpec],
     entry_parameter_count: u64,
     out_bound_byte_places: @mutable [u64],
-    out_bound_byte_mutable: @mutable [bool],
+    out_bound_byte_mutable: @mutable [bool8],
     out_lent_host_atom_places: @mutable [u64],
     out_lent_host_atom_identities: @mutable [u64]
 ) -> |cc_carg|::ChildComponentBindingsSummary {
@@ -131,18 +131,18 @@ public machine cc_establish_lent_inputs_slices(
 }
 
 public machine cc_component_contents_leaves_capturable(
-    requires_erased_establishment: bool,
-    has_opaque_leaf: bool,
-    has_byte_field_leaf: bool,
-    has_elements_contents: bool
-) -> bool {
+    requires_erased_establishment: bool8,
+    has_opaque_leaf: bool8,
+    has_byte_field_leaf: bool8,
+    has_elements_contents: bool8
+) -> bool8 {
     |cc_ccs|::component_contents_leaves_capturable(requires_erased_establishment, has_opaque_leaf, has_byte_field_leaf, has_elements_contents)
 }
 
 public machine cc_shared_empty_argument_prepare(
-    is_empty_record: bool,
-    owns_allocated_owner: bool,
-    has_borrowed_address: bool
+    is_empty_record: bool8,
+    owns_allocated_owner: bool8,
+    has_borrowed_address: bool8
 ) -> u64 {
     |cc_comp|::shared_empty_argument_prepare(is_empty_record, owns_allocated_owner, has_borrowed_address)
 }

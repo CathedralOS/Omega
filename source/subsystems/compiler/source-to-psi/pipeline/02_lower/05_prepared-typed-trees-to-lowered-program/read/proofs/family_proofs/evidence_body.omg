@@ -27,40 +27,40 @@ public data SameIndicesResult [copy] {
 public data EvidenceCallInput [copy] {
     held_count: u64;
     holders_count: u64;
-    callee_is_machine: bool;
-    callee_has_entry: bool;
+    callee_is_machine: bool8;
+    callee_has_entry: bool8;
     formal_count: u64;
     arg_count: u64;
-    callee_takes_evidence: bool;
+    callee_takes_evidence: bool8;
     callee_param_count: u64;
     written_arg_count: u64;
-    any_arg_names_evidence: bool;
-    unexpected_evidence_arg: bool;
-    missing_held_evidence_arg: bool;
+    any_arg_names_evidence: bool8;
+    unexpected_evidence_arg: bool8;
+    missing_held_evidence_arg: bool8;
 }
 
 public data EvidenceCallOutcome [copy] {
     status: u64;
-    found_evidence: bool;
-    skipped_naming_scan: bool;
+    found_evidence: bool8;
+    skipped_naming_scan: bool8;
 }
 
 public data EvidenceStmtInput [copy] {
-    is_local_data: bool;
-    local_type_is_indexed: bool;
-    local_is_erased: bool;
-    local_holds_evidence: bool;
-    init_names_held_evidence: bool;
-    has_stray_family_literal: bool;
+    is_local_data: bool8;
+    local_type_is_indexed: bool8;
+    local_is_erased: bool8;
+    local_holds_evidence: bool8;
+    init_names_held_evidence: bool8;
+    has_stray_family_literal: bool8;
     evidence_literal_count: u64;
-    evidence_call_found: bool;
+    evidence_call_found: bool8;
 }
 
 public data EvidenceStmtOutcome [copy] {
     status: u64;
-    found_evidence: bool;
-    added_held: bool;
-    added_holder: bool;
+    found_evidence: bool8;
+    added_held: bool8;
+    added_holder: bool8;
 }
 
 machine require_same_indices_loop(
@@ -121,8 +121,8 @@ public machine require_same_indices(
 public machine check_evidence_call(
     input: EvidenceCallInput
 ) -> EvidenceCallOutcome {
-    let skip_scan: bool = input.held_count == 0u64 && input.holders_count == 0u64;
-    let names_any: bool = match skip_scan {
+    let skip_scan: bool8 = input.held_count == 0u64 && input.holders_count == 0u64;
+    let names_any: bool8 = match skip_scan {
         true -> false,
         false -> input.any_arg_names_evidence
     };
@@ -225,8 +225,8 @@ public machine classify_evidence_statement(
                         added_holder: false
                     },
                 false -> {
-                    let is_holder: bool = input.is_local_data && input.local_holds_evidence;
-                    let found: bool = input.evidence_literal_count > 0u64 || is_holder || input.evidence_call_found;
+                    let is_holder: bool8 = input.is_local_data && input.local_holds_evidence;
+                    let found: bool8 = input.evidence_literal_count > 0u64 || is_holder || input.evidence_call_found;
                     EvidenceStmtOutcome {
                         status: STATUS_OK,
                         found_evidence: found,

@@ -30,21 +30,21 @@ public const RECOVERY_GIT_PIN: u64 = 3u64;
 
 public data TargetReviewRow [copy] {
     rendered_bytes: u64;
-    disk_present: bool;
+    disk_present: bool8;
     disk_bytes: u64;
     recovery_outcome: u64;
 }
 
 public data DecisionsOutcome [copy] {
     status: u64;
-    blocked: bool;
+    blocked: bool8;
     total_bytes: u64;
     resolutions_count: u64;
     reads_count: u64;
 }
 
 public data SourceDiffPatchRow [copy] {
-    patch_ok: bool;
+    patch_ok: bool8;
     patch_bytes: u64;
     fallback_bytes: u64;
 }
@@ -57,12 +57,12 @@ public data SourceDiffBudgetOutcome [copy] {
 }
 
 public data OldSourceRecoveryInput [copy] {
-    candidate_matches_resolution: bool;
-    candidate_matches_navigation: bool;
+    candidate_matches_resolution: bool8;
+    candidate_matches_navigation: bool8;
     resolution_kind: u64;
-    local_cache_hit: bool;
-    has_git_edge: bool;
-    recovered_matches_expected: bool;
+    local_cache_hit: bool8;
+    has_git_edge: bool8;
+    recovered_matches_expected: bool8;
 }
 
 public data OldSourceRecoveryResult [copy] {
@@ -71,7 +71,7 @@ public data OldSourceRecoveryResult [copy] {
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {
@@ -85,10 +85,10 @@ machine prepare_decisions_slice_loop(
     rows: @[TargetReviewRow],
     count: u64,
     idx: u64,
-    resume: bool,
+    resume: bool8,
     byte_limit: u64,
     total_bytes: u64,
-    blocked: bool,
+    blocked: bool8,
     resolutions: u64,
     reads: u64
 ) -> DecisionsOutcome
@@ -109,7 +109,7 @@ machine prepare_decisions_slice_loop(
         false -> {
             let row: TargetReviewRow = rows[idx];
             let add_bytes: u64 = select_u64(resume, row.disk_bytes, row.rendered_bytes);
-            let exceeds_budget: bool = add_bytes > byte_limit - total_bytes;
+            let exceeds_budget: bool8 = add_bytes > byte_limit - total_bytes;
             transition (!resume && exceeds_budget) {
                 true ->
                     DecisionsOutcome {
@@ -151,8 +151,8 @@ machine prepare_decisions_slice_loop(
                                                 reads_count: reads
                                             },
                                         false -> {
-                                            let is_unresolved: bool = row.recovery_outcome == RECOVER_UNRESOLVED;
-                                            let is_rejected: bool = row.recovery_outcome == RECOVER_SOME_REJECTED;
+                                            let is_unresolved: bool8 = row.recovery_outcome == RECOVER_UNRESOLVED;
+                                            let is_rejected: bool8 = row.recovery_outcome == RECOVER_SOME_REJECTED;
                                             let next_resolutions: u64 = match (is_unresolved) {
                                                 true -> resolutions,
                                                 false -> resolutions + 1u64
@@ -184,7 +184,7 @@ machine prepare_decisions_slice_loop(
 public machine prepare_change_decisions_in_slice(
     rows: @[TargetReviewRow],
     count: u64,
-    resume: bool,
+    resume: bool8,
     byte_limit: u64
 ) -> DecisionsOutcome {
     transition (count > rows.length) {
@@ -202,7 +202,7 @@ public machine prepare_change_decisions_in_slice(
 public machine prepare_change_decisions(
     rows: @[TargetReviewRow; 8],
     count: u64,
-    resume: bool,
+    resume: bool8,
     byte_limit: u64
 ) -> DecisionsOutcome {
     prepare_change_decisions_in_slice(@rows[..], count, resume, byte_limit)
@@ -276,7 +276,7 @@ public machine budget_source_diff_document(
 public machine plan_old_source_recovery(
     input: OldSourceRecoveryInput
 ) -> OldSourceRecoveryResult {
-    let valid_kind: bool = input.resolution_kind == RES_LOCAL || input.resolution_kind == RES_GIT || input.resolution_kind == RES_OTHER;
+    let valid_kind: bool8 = input.resolution_kind == RES_LOCAL || input.resolution_kind == RES_GIT || input.resolution_kind == RES_OTHER;
     transition (!valid_kind) {
         true -> OldSourceRecoveryResult { status: ERR_INVALID_INPUT, source_path: 0u64 },
         false -> {

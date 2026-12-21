@@ -8,7 +8,7 @@ use worker-budget/worker_budget.omg as wb;
 public const NO_MATCH_INDEX: u64 = 18446744073709551615u64;
 
 public data ChunkBounds [copy] {
-    valid: bool;
+    valid: bool8;
     lo: u64;
     hi: u64;
 }
@@ -20,15 +20,15 @@ public data WithChunkPlan [copy] {
 
 public data EarliestMatchTracker [copy] {
     earliest_idx: u64;
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data TryCollectTracker [copy] {
     first_err_idx: u64;
     first_err_code: u32;
-    cancelled: bool;
-    has_error: bool;
+    cancelled: bool8;
+    has_error: bool8;
 }
 
 public machine par_chunk_count(
@@ -96,7 +96,7 @@ public machine earliest_init(
 public machine earliest_should_skip(
     t: @EarliestMatchTracker,
     idx: u64
-) -> bool {
+) -> bool8 {
     idx >= t.earliest_idx
 }
 
@@ -147,32 +147,32 @@ public data ParRangePlan [copy] {
 }
 
 public data RangeItemResult [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
 public data ZipPlan [copy] {
     length: u64;
     chunk_step: u64;
-    equal_lengths: bool;
+    equal_lengths: bool8;
 }
 
 public data TryForEachTracker [copy] {
     earliest_error_index: u64;
     earliest_error_code: u32;
-    cancelled: bool;
-    has_error: bool;
+    cancelled: bool8;
+    has_error: bool8;
 }
 
 public data OptionalSlotU64 [copy] {
-    is_some: bool;
+    is_some: bool8;
     value: u64;
 }
 
 public data ResultSlotU64 [copy] {
     ok_value: u64;
     error_code: u32;
-    is_ok: bool;
+    is_ok: bool8;
 }
 
 public data SegmentSpan [copy] {
@@ -183,18 +183,18 @@ public data SegmentSpan [copy] {
 public data FlattenOutcome [copy] {
     written_count: u64;
     total_count: u64;
-    complete: bool;
+    complete: bool8;
 }
 
 public data ResultCollectOutcome [copy] {
     written_count: u64;
     first_error_index: u64;
     first_error_code: u32;
-    is_ok: bool;
+    is_ok: bool8;
 }
 
 public data OptionCollectOutcome [copy] {
-    is_some: bool;
+    is_some: bool8;
     written_count: u64;
     first_none_index: u64;
 }
@@ -205,7 +205,7 @@ public data KeyedItemU64 [copy] {
 }
 
 public data MinByKeyResult [copy] {
-    found: bool;
+    found: bool8;
     winning_index: u64;
     winning_value: u64;
     winning_key: u64;
@@ -266,13 +266,13 @@ public machine plan_zip(
 
 public machine earliest_match_any_found(
     tracker: @EarliestMatchTracker
-) -> bool {
+) -> bool8 {
     tracker.found
 }
 
 public machine earliest_match_all_passed(
     tracker: @EarliestMatchTracker
-) -> bool {
+) -> bool8 {
     !tracker.found
 }
 
@@ -287,7 +287,7 @@ public machine try_for_each_init(
 
 public machine try_for_each_should_stop(
     tracker: @TryForEachTracker
-) -> bool {
+) -> bool8 {
     tracker.cancelled
 }
 
@@ -375,7 +375,7 @@ machine flatten_segmented_slots_loop(
     output_values: @mutable [u64],
     write_index: u64,
     total_count: u64,
-    all_valid: bool
+    all_valid: bool8
 ) -> FlattenOutcome
     requires segment_index <= segments.length
     requires write_index <= output_values.length
@@ -529,7 +529,7 @@ public machine collect_option_slots_u64(
 machine min_by_key_loop(
     items: @[KeyedItemU64],
     item_index: u64,
-    best_found: bool,
+    best_found: bool8,
     best_index: u64,
     best_value: u64,
     best_key: u64
@@ -545,7 +545,7 @@ machine min_by_key_loop(
             },
         _ -> {
             let candidate: KeyedItemU64 = items[item_index];
-            let takes_lead: bool = !best_found || candidate.key < best_key;
+            let takes_lead: bool8 = !best_found || candidate.key < best_key;
             match takes_lead {
                 true -> min_by_key_loop(items, item_index + 1u64, true, item_index, candidate.value, candidate.key),
                 _ -> min_by_key_loop(items, item_index + 1u64, best_found, best_index, best_value, best_key)

@@ -6,7 +6,7 @@ machine fields_identity_loop(
     supplied_fields: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= public_fields.length
     requires len <= supplied_fields.length
     requires idx <= len
@@ -27,7 +27,7 @@ public machine fields_are_identical(
     pub_len: u64,
     supplied_fields: @[u64],
     sup_len: u64
-) -> bool
+) -> bool8
     requires pub_len <= public_fields.length
     requires sup_len <= supplied_fields.length {
     transition (pub_len != sup_len) {
@@ -93,7 +93,7 @@ public data FieldClause [copy] {
 }
 
 machine clear_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -111,7 +111,7 @@ machine clear_bool_prefix(
 
 machine find_unused_matching_clause_slice_loop(
     actual: @[FieldClause],
-    used: @[bool],
+    used: @[bool8],
     len: u64,
     idx: u64,
     mapped_root: u64,
@@ -127,7 +127,7 @@ machine find_unused_matching_clause_slice_loop(
         true -> len,
         false -> {
             let c: FieldClause = actual[idx];
-            let hit: bool = !used[idx] && c.root == mapped_root && c.field_id == mapped_field && c.rhs_const == rhs;
+            let hit: bool8 = !used[idx] && c.root == mapped_root && c.field_id == mapped_field && c.rhs_const == rhs;
             transition (hit) {
                 true -> idx,
                 false -> find_unused_matching_clause_slice_loop(actual, used, len, idx + 1u64, mapped_root, mapped_field, rhs)
@@ -145,8 +145,8 @@ machine match_clauses_slice_loop(
     pub_flen: u64,
     supplied_fields: @[u64],
     sup_flen: u64,
-    used: @mutable [bool]
-) -> bool
+    used: @mutable [bool8]
+) -> bool8
     requires len <= public_clauses.length
     requires len <= actual_clauses.length
     requires len <= used.length
@@ -187,8 +187,8 @@ public machine requirements_same_with_scratch(
     pub_flen: u64,
     supplied_fields: @[u64],
     sup_flen: u64,
-    used: @mutable [bool]
-) -> bool
+    used: @mutable [bool8]
+) -> bool8
     requires pub_clen <= public_clauses.length
     requires act_clen <= actual_clauses.length
     requires pub_flen <= public_fields.length
@@ -222,13 +222,13 @@ public machine requirements_same(
     pub_flen: u64,
     supplied_fields: @[u64],
     sup_flen: u64
-) -> bool
+) -> bool8
     requires pub_clen <= public_clauses.length
     requires act_clen <= actual_clauses.length
     requires pub_clen <= 16u64
     requires pub_flen <= public_fields.length
     requires sup_flen <= supplied_fields.length {
-    mutable used: [bool; 16];
+    mutable used: [bool8; 16];
     requirements_same_with_scratch(public_clauses, pub_clen, actual_clauses, act_clen, public_fields, pub_flen, supplied_fields, sup_flen, @mutable used[..])
 }
 
@@ -240,7 +240,7 @@ public data OwnedOriginNode [copy] {
 }
 
 public data OwnedOriginResult [copy] {
-    found: bool;
+    found: bool8;
     opening_id: u64;
 }
 
@@ -249,7 +249,7 @@ machine follow_owned_origin_slice_loop(
     len: u64,
     cur_place: u64,
     rem_unseen: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> OwnedOriginResult
     requires len <= nodes.length
     requires len <= seen.length
@@ -281,7 +281,7 @@ public machine follow_owned_origin_with_scratch(
     nodes: @[OwnedOriginNode],
     len: u64,
     start_place: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> OwnedOriginResult
     requires len <= nodes.length {
     transition (seen.length < len) {
@@ -300,7 +300,7 @@ public machine follow_owned_origin(
 ) -> OwnedOriginResult
     requires len <= nodes.length
     requires len <= 16u64 {
-    mutable seen: [bool; 16];
+    mutable seen: [bool8; 16];
     follow_owned_origin_with_scratch(nodes, len, start_place, @mutable seen[..])
 }
 
@@ -319,26 +319,26 @@ public data LenderKey [copy] {
 public data LenderInterner [copy] {
     entries: [LenderKey; 16];
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
     slots: [u64; 32];
 }
 
 public data LenderInternOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     entry_index: u64;
 }
 
 public data LenderInternSliceOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     entry_index: u64;
     next_len: u64;
-    next_using_open_slots: bool;
+    next_using_open_slots: bool8;
 }
 
 machine lender_key_eq(
     left: LenderKey,
     right: LenderKey
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.field_id == right.field_id && left.input_id == right.input_id
 }
 
@@ -435,7 +435,7 @@ machine lender_slots_valid_slice(
     slots: @[u64],
     len: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= slots.length
     terminates by slots.length - slot_index {
     transition slot_index < slots.length {
@@ -453,7 +453,7 @@ machine lender_slots_valid_slice(
 machine lender_has_empty_slot_slice(
     slots: @[u64],
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= slots.length
     terminates by slots.length - slot_index {
     transition slot_index < slots.length {
@@ -511,7 +511,7 @@ machine lender_open_lookup_slice(
 public machine lender_interner_intern_slices(
     entries: @mutable [LenderKey],
     len: u64,
-    using_open_slots: bool,
+    using_open_slots: bool8,
     slots: @mutable [u64],
     key: LenderKey
 ) -> LenderInternSliceOutcome {
@@ -523,7 +523,7 @@ public machine lender_interner_intern_slices(
                 next_using_open_slots: using_open_slots
             },
         true -> {
-            let slots_ok: bool = match using_open_slots {
+            let slots_ok: bool8 = match using_open_slots {
                 true -> slots.length > 0u64 && lender_slots_valid_slice(@slots[..], len, 0u64),
                 false -> true
             };
@@ -559,8 +559,8 @@ public machine lender_interner_intern_slices(
                                     },
                                 true -> {
                                     let next_len: u64 = len + 1u64;
-                                    let needs_promotion: bool = !using_open_slots && next_len > LENDER_INLINE_LIMIT;
-                                    let can_place_open: bool = match using_open_slots {
+                                    let needs_promotion: bool8 = !using_open_slots && next_len > LENDER_INLINE_LIMIT;
+                                    let can_place_open: bool8 = match using_open_slots {
                                         true -> lender_has_empty_slot_slice(@slots[..], 0u64),
                                         false ->
                                             match needs_promotion {
@@ -578,7 +578,7 @@ public machine lender_interner_intern_slices(
                                             },
                                         true -> {
                                             entries[len] = key;
-                                            let next_open: bool = match using_open_slots {
+                                            let next_open: bool8 = match using_open_slots {
                                                 true -> {
                                                     let start_slot: u64 = lender_key_hash(key) % slots.length;
                                                     lender_place_slot_slice(slots, start_slot, 0u64, len);

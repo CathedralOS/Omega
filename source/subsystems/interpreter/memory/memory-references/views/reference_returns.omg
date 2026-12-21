@@ -14,7 +14,7 @@ public data ReferentKey [copy] {
 }
 
 public data ReturnValidationResult [copy] {
-    ok: bool;
+    ok: bool8;
     resident_count: u64;
     error_code: u8;
 }
@@ -37,7 +37,7 @@ public machine empty_referent_key(
 public machine key_starts_with_prefix(
     key: ReferentKey,
     prefix: ReferentKey
-) -> bool {
+) -> bool8 {
     transition (key.path_len > 2u64 || prefix.path_len > 2u64 || key.opaque_identity != prefix.opaque_identity || key.path_len < prefix.path_len) {
         true -> false,
         false -> {
@@ -61,7 +61,7 @@ public machine key_starts_with_prefix(
 machine key_lt(
     a: ReferentKey,
     b: ReferentKey
-) -> bool {
+) -> bool8 {
     transition (a.opaque_identity != b.opaque_identity) {
         true -> {
             a.opaque_identity < b.opaque_identity
@@ -209,7 +209,7 @@ public machine validate_return_counts(
     key_count: u64,
     carrier_prefix: ReferentKey,
     declared_sources_len: u64,
-    result_is_reference_shape: bool,
+    result_is_reference_shape: bool8,
     expected_backings_len: u64,
     active_matched_count: u64
 ) -> ReturnValidationResult
@@ -386,7 +386,7 @@ public machine validate_return_counts_slice(
     key_count: u64,
     carrier_prefix: ReferentKey,
     declared_sources_len: u64,
-    result_is_reference_shape: bool,
+    result_is_reference_shape: bool8,
     expected_backings_len: u64,
     active_matched_count: u64
 ) -> ReturnValidationResult {
@@ -502,12 +502,12 @@ public data BackingRowsState [copy] {
 }
 
 public data BackingRowMutationResult [copy] {
-    ok: bool;
+    ok: bool8;
     state: BackingRowsState;
 }
 
 public data BackingRowLookupResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: BackingRowSpan;
 }
 
@@ -591,7 +591,7 @@ public machine backing_rows_row_contains_backing(
     opaque_identity: u64,
     structural_type: u64,
     required_access: u8
-) -> bool {
+) -> bool8 {
     let lookup: BackingRowLookupResult = backing_rows_get_row(state, spans, row_index);
     transition lookup.ok && state.item_count <= items.length {
         false -> false,
@@ -612,7 +612,7 @@ public machine backing_rows_row_contains_backing(
         identity: u64,
         ty: u64,
         acc: u8
-    ) -> bool
+    ) -> bool8
         requires end <= entries.length
         requires idx <= end
         terminates by end - idx {

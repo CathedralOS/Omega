@@ -7,14 +7,14 @@ use {syntax_trees_text}/storage/relocation.omg;
 // The ordinary expression visitor handles existing type references in place.
 public machine call_needs_static_rewrite(
     arguments: @[|values|::StaticMachineArgument]
-) -> bool {
+) -> bool8 {
     remaining_arguments_need_rewrite(arguments, 0)
 }
 
 machine remaining_arguments_need_rewrite(
     arguments: @[|values|::StaticMachineArgument],
     index: u64
-) -> bool
+) -> bool8
     requires index <= arguments.length
     terminates by arguments.length - index {
     transition {
@@ -26,7 +26,7 @@ machine remaining_arguments_need_rewrite(
 
 machine needs_alias_rewrite(
     argument: |values|::StaticMachineArgument
-) -> bool {
+) -> bool8 {
     match argument {
         |values|::StaticMachineArgument::Name { path, application } ->
             path.count != 0 || |values|::has_application(application) || application.member.arena_index != 0,
@@ -102,10 +102,10 @@ machine applied_pattern(
     path members or static applications.
 */
 public machine predicate_alias_needs_expansion(
-    has_aliases: bool,
+    has_aliases: bool8,
     path_len: u64,
-    is_bound: bool,
-    is_alias_source: bool
-) -> bool {
+    is_bound: bool8,
+    is_alias_source: bool8
+) -> bool8 {
     has_aliases && (path_len > 0u64) && !is_bound && is_alias_source
 }

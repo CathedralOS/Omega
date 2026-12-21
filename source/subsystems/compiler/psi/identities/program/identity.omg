@@ -16,21 +16,21 @@ public data TerminalPsiIdentity [copy] {
 
 public machine vocabulary_marker_is_current(
     raw: u16
-) -> bool {
+) -> bool8 {
     raw == VOCABULARY_MARKER_CURRENT
 }
 
 public machine fingerprint_eq(
     a: SemanticFingerprint,
     b: SemanticFingerprint
-) -> bool {
+) -> bool8 {
     loop_eq(@a.bytes[..], @b.bytes[..], 0u64)
 
     machine loop_eq(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == 32u64, right.length == 32u64, byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -47,7 +47,7 @@ public machine fingerprint_eq(
 public machine terminal_psi_identity_eq(
     a: TerminalPsiIdentity,
     b: TerminalPsiIdentity
-) -> bool {
+) -> bool8 {
     a.vocabulary_marker == b.vocabulary_marker && fingerprint_eq(a.program_fingerprint, b.program_fingerprint)
 }
 

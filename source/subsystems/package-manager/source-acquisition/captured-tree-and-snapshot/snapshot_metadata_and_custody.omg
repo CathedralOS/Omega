@@ -265,7 +265,7 @@ machine copy_id_into_slice_loop(
 machine check_hex64_identity_loop(
     identity: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires identity.length == IDENTITY_HEX_LEN && idx <= IDENTITY_HEX_LEN
     terminates by IDENTITY_HEX_LEN - idx {
     transition (idx < IDENTITY_HEX_LEN) {
@@ -322,14 +322,14 @@ public machine encode_local_snapshot_metadata(
 
 machine is_ascii_hex(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
 }
 
 machine check_hex64_slice_loop(
     buf: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires buf.length >= EXACT_META_BYTES && idx <= 64u64
     terminates by 64u64 - idx {
     transition (idx < 64u64) {
@@ -433,7 +433,7 @@ public machine validate_git_retained_storage_custody(
     custody: RetainedStorageCustody,
     expected_root_id: u64,
     expected_byte_limit: u64
-) -> bool {
+) -> bool8 {
     custody.root_id == expected_root_id && custody.entry_limit == CACHE_CUSTODY_ENTRY_LIMIT && custody.byte_limit == expected_byte_limit && custody.depth_limit == CACHE_CUSTODY_DEPTH_LIMIT
         && custody.entry_count > 0u64 && custody.entry_count <= custody.entry_limit && custody.logical_bytes <= custody.byte_limit && custody.maximum_depth <= custody.depth_limit
 }

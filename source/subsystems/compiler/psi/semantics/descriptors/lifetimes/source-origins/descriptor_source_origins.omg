@@ -45,52 +45,52 @@ public const EXPORT_EMPTY: u8 = 8u8;
 public const EXPORT_LITERAL: u8 = 9u8;
 
 public data ReadStageInputs [copy] {
-    prepared_ok: bool;
-    machine_present: bool;
-    snapshots_ready: bool;
-    state_reachable: bool;
-    value_present: bool;
-    symbolic_ok: bool;
+    prepared_ok: bool8;
+    machine_present: bool8;
+    snapshots_ready: bool8;
+    state_reachable: bool8;
+    value_present: bool8;
+    symbolic_ok: bool8;
 }
 
 public data SelectedInputRefCheck [copy] {
     slot_kind: u8;
-    current_is_ref: bool;
+    current_is_ref: bool8;
     current_access: u8;
-    origin_is_argument: bool;
-    unique_param_found: bool;
+    origin_is_argument: bool8;
+    unique_param_found: bool8;
     param_access: u8;
-    param_is_element_view: bool;
-    path_starts_runtime_index: bool;
-    projection_accessible: bool;
-    query_is_symbolic: bool;
-    selected_type_matches: bool;
-    target_matches_query: bool;
-    entry_storage_unchanged: bool;
+    param_is_element_view: bool8;
+    path_starts_runtime_index: bool8;
+    projection_accessible: bool8;
+    query_is_symbolic: bool8;
+    selected_type_matches: bool8;
+    target_matches_query: bool8;
+    entry_storage_unchanged: bool8;
 }
 
 public data IncomingOriginSpec [copy] {
     origin_kind: u8;
-    param_is_shared_byte_view: bool;
-    entry_storage_unchanged: bool;
+    param_is_shared_byte_view: bool8;
+    entry_storage_unchanged: bool8;
 }
 
 public data ExportOriginSpec [copy] {
     origin_kind: u8;
-    replay_export_ok: bool;
-    param_found: bool;
-    template_known_complete: bool;
+    replay_export_ok: bool8;
+    param_found: bool8;
+    template_known_complete: bool8;
     slot_path_id: u64;
-    tip_present: bool;
+    tip_present: bool8;
 }
 
 public data SubstituteInputsSpec [copy] {
     actual_arg_count: u64;
     actual_content_count: u64;
     callee_param_count: u64;
-    export_ok: bool;
-    prepared_ok: bool;
-    state_reachable: bool;
+    export_ok: bool8;
+    prepared_ok: bool8;
+    state_reachable: bool8;
 }
 
 public machine classify_try_symbolic_read_stage(
@@ -124,14 +124,14 @@ public machine classify_try_symbolic_read_stage(
 
 machine is_borrow_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
 machine all_inline_from_loop(
-    steps: @[bool],
+    steps: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= steps.length
     terminates by steps.length - idx {
     match idx < steps.length {
@@ -145,8 +145,8 @@ machine all_inline_from_loop(
 }
 
 public machine inline_steps_match_selected_element(
-    steps: @[bool]
-) -> bool {
+    steps: @[bool8]
+) -> bool8 {
     match steps.length >= 1u64 {
         false -> false,
         true ->
@@ -159,8 +159,8 @@ public machine inline_steps_match_selected_element(
 
 public machine can_recover_unchanged_selected_input_ref(
     c: SelectedInputRefCheck,
-    inline_steps: @[bool]
-) -> bool {
+    inline_steps: @[bool8]
+) -> bool8 {
     match c.slot_kind == SLOT_BORROWED_STORAGE {
         false -> false,
         true ->
@@ -172,8 +172,8 @@ public machine can_recover_unchanged_selected_input_ref(
 
 machine check_incoming_origin_one(
     o: IncomingOriginSpec
-) -> bool {
-    let shape_ok: bool = match o.origin_kind {
+) -> bool8 {
+    let shape_ok: bool8 = match o.origin_kind {
         5u8 -> true,
         6u8 -> true,
         7u8 -> o.param_is_shared_byte_view,
@@ -185,7 +185,7 @@ machine check_incoming_origin_one(
 machine check_incoming_origins_loop(
     origins: @[IncomingOriginSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= origins.length
     terminates by origins.length - idx {
     match idx < origins.length {
@@ -201,7 +201,7 @@ machine check_incoming_origins_loop(
 public machine check_unchanged_incoming_origins(
     slot_kind: u8,
     origins: @[IncomingOriginSpec]
-) -> bool {
+) -> bool8 {
     match slot_kind == SLOT_BORROWED_STORAGE && origins.length > 0u64 {
         false -> false,
         true -> check_incoming_origins_loop(origins, 0u64)
@@ -212,7 +212,7 @@ machine template_contains_path_loop(
     template_paths: @[u64],
     wanted: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= template_paths.length
     terminates by template_paths.length - idx {
     match idx < template_paths.length {
@@ -266,7 +266,7 @@ public machine export_source_origin_kind(
 
 public machine validate_substitute_input_source(
     s: SubstituteInputsSpec
-) -> bool {
+) -> bool8 {
     match s.actual_arg_count == s.actual_content_count && s.actual_arg_count == s.callee_param_count {
         false -> false,
         true -> s.export_ok && s.prepared_ok && s.state_reachable

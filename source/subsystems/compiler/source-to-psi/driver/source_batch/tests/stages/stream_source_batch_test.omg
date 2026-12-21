@@ -17,7 +17,7 @@ public trait StreamSourceBatchTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {

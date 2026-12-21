@@ -14,7 +14,7 @@ public machine operation_rows_byte_predicate_missing_mask(
 public machine operation_rows_byte_predicates_implied(
     required_mask: u8,
     established_mask: u8
-) -> bool {
+) -> bool8 {
     |byte_predicates|::byte_predicates_implied(required_mask, established_mask)
 }
 

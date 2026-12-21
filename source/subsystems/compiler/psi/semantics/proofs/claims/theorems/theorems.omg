@@ -85,10 +85,10 @@ public data DataSubjectSpec [copy] {
 public data ClauseSpec [copy] {
     kind: u8;
     root_a: u64;
-    path_empty_a: bool;
+    path_empty_a: bool8;
     root_b: u64;
-    path_empty_b: bool;
-    pair_both_structural_inputs: bool;
+    path_empty_b: bool8;
+    pair_both_structural_inputs: bool8;
 }
 
 public data TheoremParamRow [copy] {
@@ -104,10 +104,10 @@ public data BlockSpec [copy] {
     term_kind: u8;
     jump_edge: u64;
     jump_target: u64;
-    jump_args_empty: bool;
-    cleanup_invokes_owned: bool;
-    cleanup_empty: bool;
-    extra_target_present: bool;
+    jump_args_empty: bool8;
+    cleanup_invokes_owned: bool8;
+    cleanup_empty: bool8;
+    extra_target_present: bool8;
     extra_target_edge: u64;
     extra_target_block: u64;
 }
@@ -115,15 +115,15 @@ public data BlockSpec [copy] {
 public data NamedContractFlags [copy] {
     owner_machine: u64;
     named_machine: u64;
-    result_is_unit: bool;
-    has_structural_params: bool;
-    has_erased_scalar_formals: bool;
-    has_erased_proof_formals: bool;
-    has_crash_routes: bool;
-    has_reach_or_suspend_or_block: bool;
-    has_outcome_or_membership_clauses: bool;
-    does_no_work: bool;
-    returns_without_running: bool;
+    result_is_unit: bool8;
+    has_structural_params: bool8;
+    has_erased_scalar_formals: bool8;
+    has_erased_proof_formals: bool8;
+    has_crash_routes: bool8;
+    has_reach_or_suspend_or_block: bool8;
+    has_outcome_or_membership_clauses: bool8;
+    does_no_work: bool8;
+    returns_without_running: bool8;
 }
 
 public data MachinePlaceSpec [copy] {
@@ -150,15 +150,15 @@ public data AppHeaderSpec [copy] {
 }
 
 public data CitationFlags [copy] {
-    returns_after_logical_calls: bool;
+    returns_after_logical_calls: bool8;
     erased_proof_formal_count: u64;
-    all_erased_proof_formals_generic: bool;
+    all_erased_proof_formals_generic: bool8;
     supplied_formal_count: u64;
     expected_proof_param_count: u64;
     instantiated: u64;
-    formals_match_expected: bool;
-    result_is_unit: bool;
-    has_disallowed_contract_extras: bool;
+    formals_match_expected: bool8;
+    result_is_unit: bool8;
+    has_disallowed_contract_extras: bool8;
 }
 
 public data DerivationHeader [copy] {
@@ -214,7 +214,7 @@ machine check_sum_subjects_loop(
 machine is_valid_sum_place(
     place: u64,
     sum_count: u64
-) -> bool {
+) -> bool8 {
     place >= 1u64 && place <= sum_count
 }
 
@@ -345,7 +345,7 @@ public machine find_unique_parameter(
 public machine machine_does_no_work(
     blocks: @[BlockSpec],
     entry: u64
-) -> bool {
+) -> bool8 {
     match blocks.length == 1u64 {
         false -> false,
         true -> {
@@ -358,7 +358,7 @@ public machine machine_does_no_work(
 machine blocks_strictly_sorted_loop(
     blocks: @[BlockSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -440,7 +440,7 @@ machine find_block_position_loop(
 machine find_block_position(
     blocks: @[BlockSpec],
     target_id: u64,
-    blocks_sorted: bool
+    blocks_sorted: bool8
 ) -> LookupResult {
     match blocks_sorted {
         true ->
@@ -463,8 +463,8 @@ machine ops_allowed_loop(
     start: u64,
     len: u64,
     offset: u64,
-    allow_logical_calls: bool
-) -> bool
+    allow_logical_calls: bool8
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     match offset < len {
@@ -490,10 +490,10 @@ machine ops_allowed_loop(
 machine check_blocks_return_loop(
     blocks: @[BlockSpec],
     ops: @[u8],
-    allow_logical_calls: bool,
-    blocks_sorted: bool,
+    allow_logical_calls: bool8,
+    blocks_sorted: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -533,15 +533,15 @@ public machine machine_returns_with_operations(
     blocks: @[BlockSpec],
     ops: @[u8],
     entry: u64,
-    allow_logical_calls: bool
-) -> bool {
+    allow_logical_calls: bool8
+) -> bool8 {
     match blocks.length > 0u64 {
         false -> false,
         true ->
             match blocks[0u64].id == entry {
                 false -> false,
                 true -> {
-                    let blocks_sorted: bool = blocks_strictly_sorted_loop(blocks, 0u64);
+                    let blocks_sorted: bool8 = blocks_strictly_sorted_loop(blocks, 0u64);
                     check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, 0u64)
                 }
             }
@@ -677,7 +677,7 @@ machine check_app_cfg_loop(
     successor: u64,
     idx: u64,
     incoming_count: u64,
-    incoming_edge_matches: bool,
+    incoming_edge_matches: bool8,
     jump_source_count: u64
 ) -> u32
     requires idx <=
@@ -698,13 +698,13 @@ machine check_app_cfg_loop(
             },
         true -> {
             let b: BlockSpec = blocks[idx];
-            let hit1: bool = b.term_kind == TERM_JUMP && b.jump_target == successor;
-            let hit2: bool = b.extra_target_present && b.extra_target_block == successor;
+            let hit1: bool8 = b.term_kind == TERM_JUMP && b.jump_target == successor;
+            let hit2: bool8 = b.extra_target_present && b.extra_target_block == successor;
             let inc1: u64 = match hit1 {
                 true -> incoming_count + 1u64,
                 false -> incoming_count
             };
-            let match1: bool = match hit1 {
+            let match1: bool8 = match hit1 {
                 true -> incoming_edge_matches && (b.jump_edge == edge),
                 false -> incoming_edge_matches
             };
@@ -712,11 +712,11 @@ machine check_app_cfg_loop(
                 true -> inc1 + 1u64,
                 false -> inc1
             };
-            let match2: bool = match hit2 {
+            let match2: bool8 = match hit2 {
                 true -> match1 && (b.extra_target_edge == edge),
                 false -> match1
             };
-            let is_ord_jump: bool = b.term_kind == TERM_JUMP && b.jump_edge == edge && b.jump_target == successor && b.jump_args_empty;
+            let is_ord_jump: bool8 = b.term_kind == TERM_JUMP && b.jump_edge == edge && b.jump_target == successor && b.jump_args_empty;
             let next_jumps: u64 = match is_ord_jump {
                 true -> jump_source_count + 1u64,
                 false -> jump_source_count
@@ -840,7 +840,7 @@ public machine validate_citation_header(
             match f.erased_proof_formal_count == f.supplied_formal_count && f.all_erased_proof_formals_generic {
                 false -> ERR_CITE_PROOF_ROSTER,
                 true -> {
-                    let supply_ok: bool = match f.expected_proof_param_count == 0u64 {
+                    let supply_ok: bool8 = match f.expected_proof_param_count == 0u64 {
                         true -> f.supplied_formal_count == f.instantiated,
                         false -> f.instantiated == 0u64 && f.formals_match_expected
                     };
@@ -888,7 +888,7 @@ machine weaken_indices_loop(
     indices: @mutable [u64],
     ambient: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= indices.length
     terminates by indices.length - idx {
     match idx < indices.length {
@@ -909,7 +909,7 @@ machine weaken_indices_loop(
 public machine weaken_assumption_indices(
     indices: @mutable [u64],
     ambient: u64
-) -> bool {
+) -> bool8 {
     match ambient == 0u64 {
         true -> true,
         false -> weaken_indices_loop(indices, ambient, 0u64)

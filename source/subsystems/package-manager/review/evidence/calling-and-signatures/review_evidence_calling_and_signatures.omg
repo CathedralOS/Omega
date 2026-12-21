@@ -35,7 +35,7 @@ public data CallingSemanticFormalRow [copy] {
 
 public data CallingNativeParameterRow [copy] {
     name_id: u64;
-    name_is_empty: bool;
+    name_is_empty: bool8;
     origin_kind: u32;
     formal_ordinal: u64;
     shape_root: u64;
@@ -51,26 +51,26 @@ public data CallingPlanHeaderCheck [copy] {
     shape_graph_parameter_count: u64;
     native_parameter_count: u64;
     physical_parameter_count: u64;
-    has_semantic_result: bool;
-    has_shape_graph_result: bool;
-    has_physical_result: bool;
+    has_semantic_result: bool8;
+    has_shape_graph_result: bool8;
+    has_physical_result: bool8;
     shape_result_root: u64;
     physical_result_byte_size: u32;
     physical_result_alignment: u32;
     target_pointer_size: u32;
     target_pointer_alignment: u32;
     callback_binder_count: u64;
-    has_dispatch_only_formal: bool;
+    has_dispatch_only_formal: bool8;
     dispatch_only_formal: u64;
 }
 
 public data UniqueKeyScanResult [copy] {
-    unique: bool;
-    strictly_ascending: bool;
+    unique: bool8;
+    strictly_ascending: bool8;
 }
 
 public data LifetimeScopeResult [copy] {
-    ok: bool;
+    ok: bool8;
     application_scope: u32;
     lifetime_count: u32;
 }
@@ -102,7 +102,7 @@ machine slice_contains_u64_prefix(
     limit: u64,
     needle: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires limit <= keys.length && scan_index <= limit
     terminates by limit - scan_index {
     transition scan_index < limit {
@@ -119,7 +119,7 @@ machine slice_contains_u64_prefix(
 machine scan_unique_keys_u64(
     keys: @[u64],
     key_index: u64,
-    strictly_ascending: bool
+    strictly_ascending: bool8
 ) -> UniqueKeyScanResult
     requires key_index <= keys.length
     terminates by keys.length - key_index {
@@ -182,7 +182,7 @@ machine argument_seen_before(
     limit: u64,
     candidate_arg: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires limit <= arguments.length && scan_index <= limit
     terminates by limit - scan_index {
     transition scan_index < limit {
@@ -201,7 +201,7 @@ machine check_lifetime_partition_step(
     partition: @[u32],
     arg_index: u64,
     next_fresh: u64
-) -> bool
+) -> bool8
     requires arguments.length == partition.length && arg_index <= arguments.length && next_fresh <= arg_index
     terminates by arguments.length - arg_index {
     transition arg_index < arguments.length {
@@ -236,7 +236,7 @@ machine check_lifetime_partition_step(
 public machine matches_normalized_lifetime_partition(
     arguments: @[u32],
     partition: @[u32]
-) -> bool {
+) -> bool8 {
     match arguments.length == partition.length {
         false -> false,
         _ -> check_lifetime_partition_step(arguments, partition, 0u64, 0u64)
@@ -248,7 +248,7 @@ machine native_name_seen_before(
     limit: u64,
     name_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires limit <= native_parameters.length && scan_index <= limit
     terminates by limit - scan_index {
     transition scan_index < limit {
@@ -338,7 +338,7 @@ machine validate_native_parameters_step(
                         _ -> {
                             match parameter.origin_kind == ORIGIN_PRIVATE_CALLBACK {
                                 true -> {
-                                    let callback_ok: bool = parameter.callback_binder_index < header.callback_binder_count && parameter.callback_byte_size == header.target_pointer_size
+                                    let callback_ok: bool8 = parameter.callback_binder_index < header.callback_binder_count && parameter.callback_byte_size == header.target_pointer_size
                                         && parameter.callback_alignment == header.target_pointer_alignment;
                                     match callback_ok {
                                         false -> STATUS_PRIVATE_CALLBACK_INVALID,
@@ -411,7 +411,7 @@ public machine validate_calling_telescopes_and_native_parameters_with_scratch(
     match formal_use_counts.length < semantic_parameters.length {
         true -> STATUS_PARAMETER_CAPACITY_EXCEEDED,
         _ -> {
-            let telescopes_ok: bool = header.native_parameter_count == header.physical_parameter_count && header.native_parameter_count == native_parameters.length
+            let telescopes_ok: bool8 = header.native_parameter_count == header.physical_parameter_count && header.native_parameter_count == native_parameters.length
                 && header.semantic_parameter_count == header.shape_graph_parameter_count && header.semantic_parameter_count == semantic_parameters.length
                 && semantic_parameters.length == shape_parameter_roots.length && header.has_semantic_result == header.has_shape_graph_result && header.has_semantic_result == header.has_physical_result;
             match telescopes_ok {

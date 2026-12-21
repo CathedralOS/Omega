@@ -25,7 +25,7 @@ public machine with_lsp_bufs<const Test: LspTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -203,8 +203,8 @@ public machine test_wired_lowered_source_publication_entrypoints(
     let bodies: |lsp|::MathBodiesOutcome = |lsp|::collect_mathematical_bodies(@fns[..], @laws[..], @mutable out_owners[..]);
     require_true(bodies.status == |lsp|::MATH_BODIES_OK && bodies.count == 0u64);
 
-    let has_p: bool = |lsp|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 2u64 });
-    let no_p: bool = |lsp|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 0u64 });
+    let has_p: bool8 = |lsp|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 2u64 });
+    let no_p: bool8 = |lsp|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 0u64 });
     require_true(has_p && !no_p);
 
     let cust_miss: |sq|::CustodyOutcome = |lsp|::declaration_custody(@bufs.custody[..], false, 0u32);

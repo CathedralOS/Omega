@@ -46,9 +46,9 @@ public data EnvelopeSummary [copy] {
     service_reach_count: u64;
     invocations_start: u64;
     invocation_count: u64;
-    suspends: bool;
-    blocks: bool;
-    terminates: bool;
+    suspends: bool8;
+    blocks: bool8;
+    terminates: bool8;
     termination_premise_count: u64;
 }
 
@@ -57,7 +57,7 @@ public data CallableContractRow [copy] {
     end: u64;
     contract_id: u64;
     identity: u32;
-    has_requirement: bool;
+    has_requirement: bool8;
     requirement: u32;
     scalar_parameters_start: u64;
     parameter_order_start: u64;
@@ -88,9 +88,9 @@ public data MachineDescriptorRow [copy] {
     contract_id: u64;
     machine_id: u64;
     origin_application: u32;
-    has_origin_conformance: bool;
+    has_origin_conformance: bool8;
     origin_conformance: u32;
-    has_origin_requirement: bool;
+    has_origin_requirement: bool8;
     origin_requirement: u32;
     refinement_obligations_start: u64;
     refinement_obligation_count: u64;
@@ -100,7 +100,7 @@ public data MachineDescriptorRow [copy] {
 public data OptionalEnvelopeRow [copy] {
     start: u64;
     end: u64;
-    present: bool;
+    present: bool8;
     owner_id: u64;
     envelope: EnvelopeSummary;
 }
@@ -136,7 +136,7 @@ public data MachineContractSummary [copy] {
     start: u64;
     end: u64;
     contract_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     declaration_machine: u32;
     declaration_target: u32;
     declaration_state: u32;
@@ -144,9 +144,9 @@ public data MachineContractSummary [copy] {
     declaration_parameter_count: u64;
     declaration_callable: u32;
     declaration_result_type: u32;
-    declaration_has_specialization: bool;
+    declaration_has_specialization: bool8;
     declaration_crypto_round: u8;
-    has_selected_application: bool;
+    has_selected_application: bool8;
     selected_realization_id: u64;
     scalar_parameter_count: u64;
     parameter_order_count: u64;
@@ -155,31 +155,31 @@ public data MachineContractSummary [copy] {
     result_scalar_id: u64;
     result_structural_place_id: u64;
     result_structural_type_id: u64;
-    has_result_lifetimes: bool;
+    has_result_lifetimes: bool8;
     result_lifetime_count: u64;
     entry_claim_count: u64;
-    has_declared_service_reach: bool;
+    has_declared_service_reach: bool8;
     declared_service_reach_count: u64;
-    has_declared_synchronous_entries: bool;
+    has_declared_synchronous_entries: bool8;
     declared_synchronous_entry_count: u64;
-    has_declared_crash_routes: bool;
+    has_declared_crash_routes: bool8;
     declared_crash_route_count: u64;
-    has_declared_suspension: bool;
-    declared_suspension: bool;
-    has_declared_blocking: bool;
-    declared_blocking: bool;
-    declared_must_suspend: bool;
-    declared_must_block: bool;
-    declared_must_crash: bool;
-    published_may_suspend: bool;
-    published_may_block: bool;
-    has_closed_reach_application: bool;
+    has_declared_suspension: bool8;
+    declared_suspension: bool8;
+    has_declared_blocking: bool8;
+    declared_blocking: bool8;
+    declared_must_suspend: bool8;
+    declared_must_block: bool8;
+    declared_must_crash: bool8;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
+    has_closed_reach_application: bool8;
     // Counted service IDs followed immediately by counted synchronous entries.
     published_service_ceiling_start: u64;
     published_service_ceiling_count: u64;
     published_synchronous_entries_start: u64;
     published_synchronous_entry_count: u64;
-    has_published_writes: bool;
+    has_published_writes: bool8;
     published_write_count: u64;
     termination: u8;
     content_entry_claim_count: u64;
@@ -208,20 +208,20 @@ public data DeclarationContractsResult [copy] {
 
 data OptionalU32Result [copy] {
     status: u8;
-    present: bool;
+    present: bool8;
     value: u32;
 }
 
 data OptionalCountResult [copy] {
     status: u8;
-    present: bool;
+    present: bool8;
     count: u64;
 }
 
 data OptionalBoolResult [copy] {
     status: u8;
-    present: bool;
-    value: bool;
+    present: bool8;
+    value: bool8;
 }
 
 data MachineResultSummary [copy] {
@@ -445,8 +445,8 @@ machine decode_ids_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_ids: u64,
-    require_strictly_increasing: bool,
-    has_previous: bool,
+    require_strictly_increasing: bool8,
+    has_previous: bool8,
     previous_id: u64
 ) -> u8
     terminates by remaining_ids {
@@ -466,7 +466,7 @@ machine decode_ids_loop(
 machine decode_ids_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    require_strictly_increasing: bool
+    require_strictly_increasing: bool8
 ) -> |wire|::ReadU64Result {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
     match count_result.status != |codec|::CODEC_OK {
@@ -484,7 +484,7 @@ machine decode_ids_list(
 machine decode_optional_ids_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    require_strictly_increasing: bool
+    require_strictly_increasing: bool8
 ) -> OptionalCountResult {
     let flag_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
@@ -543,10 +543,10 @@ machine decode_structural_path_segments(
                 false -> {
                     let segment_result: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, bytes, tag_result.value);
                     let segment_tag: u8 = segment_result.value.tag;
-                    let forbidden_for_operand: bool = path_mode == PATH_MODE_OPERAND && (segment_tag == |places|::SEG_REPRESENTATION_VIEW || segment_tag == |places|::SEG_ALL_ELEMENTS);
-                    let allowed_for_lifetime: bool = segment_tag == |places|::SEG_FIELD || segment_tag == |places|::SEG_CASE || segment_tag == |places|::SEG_FIXED_INDEX
+                    let forbidden_for_operand: bool8 = path_mode == PATH_MODE_OPERAND && (segment_tag == |places|::SEG_REPRESENTATION_VIEW || segment_tag == |places|::SEG_ALL_ELEMENTS);
+                    let allowed_for_lifetime: bool8 = segment_tag == |places|::SEG_FIELD || segment_tag == |places|::SEG_CASE || segment_tag == |places|::SEG_FIXED_INDEX
                         || segment_tag == |places|::SEG_REFERENT || segment_tag == |places|::SEG_ALL_ELEMENTS;
-                    let forbidden_for_lifetime: bool = path_mode == PATH_MODE_DECLARED_LIFETIME && !allowed_for_lifetime;
+                    let forbidden_for_lifetime: bool8 = path_mode == PATH_MODE_DECLARED_LIFETIME && !allowed_for_lifetime;
                     transition {
                         segment_result.status != |codec|::CODEC_OK -> segment_result.status,
                         forbidden_for_operand || forbidden_for_lifetime -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -785,7 +785,7 @@ machine decode_proof_payload(
 machine decode_bound_witness(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    affine: bool
+    affine: bool8
 ) -> u8 {
     let root: u8 = |propositions|::decode_scalar_term(reader, bytes);
     let target: u8 = match root == |codec|::CODEC_OK {
@@ -844,7 +844,7 @@ data ProofStack {
     table: |term_table|::TermTableStack;
     scopes: [ProofScope; 256];
     statements: [|propositions|::Statement; 256];
-    check_steps: bool;
+    check_steps: bool8;
 }
 
 machine citation_scope(
@@ -878,7 +878,7 @@ machine premise_scope(
         false -> scope,
         true -> {
             let child: ProofScope = scopes[index];
-            let local: bool = tag == |rules|::RULE_IMPLICATION_INTRODUCTION || (tag == |rules|::RULE_DISJUNCTION_ELIMINATION && index != 0);
+            let local: bool8 = tag == |rules|::RULE_IMPLICATION_INTRODUCTION || (tag == |rules|::RULE_DISJUNCTION_ELIMINATION && index != 0);
             let count: u64 = match local && child.assumptions != 0 {
                 true -> child.assumptions - 1,
                 false -> child.assumptions
@@ -979,7 +979,7 @@ machine decode_proof_node_rows(
 public machine decode_proof_evidence_envelope(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    check_steps: bool
+    check_steps: bool8
 ) -> ProofEnvelope {
     let identity_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match identity_result.status != |codec|::CODEC_OK {
@@ -1177,7 +1177,7 @@ machine ordered_structures(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     minimum: u64,
-    canonical: bool,
+    canonical: bool8,
     expected: u64
 ) -> |wire|::ReadU64Result
     requires minimum >= 1 {
@@ -1238,7 +1238,7 @@ public machine decode_structural_parameter(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     index: u64,
-    canonical: bool
+    canonical: bool8
 ) -> StructuralParameter {
     let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     transition place.status == |codec|::CODEC_OK {
@@ -1268,7 +1268,7 @@ public machine decode_structural_parameter(
     machine tail(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        canonical: bool
+        canonical: bool8
     ) -> u8 {
         let multiplicity: u8 = read_multiplicity_tag(reader, bytes).status;
         let access: u8 = match multiplicity == |codec|::CODEC_OK {
@@ -1295,7 +1295,7 @@ machine decode_structural_parameters_loop(
     bytes: @[u8],
     index: u64,
     count: u64,
-    canonical: bool
+    canonical: bool8
 ) -> u8
     requires index <= count
     terminates by count - index {
@@ -1315,7 +1315,7 @@ public machine decode_structural_parameters_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     min_element_bytes: u64,
-    require_canonical_order: bool
+    require_canonical_order: bool8
 ) -> |wire|::ReadU64Result
     requires min_element_bytes >= 1u64 {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_element_bytes);
@@ -1571,7 +1571,7 @@ machine decode_crash_route_buckets_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_buckets: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_cause: u8
 ) -> u8
     terminates by remaining_buckets {
@@ -1875,7 +1875,7 @@ machine read_ten_booleans(
 machine decode_reach_machine_binding(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    has_upper_bound: bool
+    has_upper_bound: bool8
 ) -> u8 {
     let has_nominal_requirement: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     let nominal_status: u8 = match {
@@ -2388,7 +2388,7 @@ machine decode_entry_claims_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_claims: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_claim_id: u64
 ) -> u8
     terminates by remaining_claims {
@@ -2464,7 +2464,7 @@ machine decode_content_entry_claims_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_claims: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_claim_id: u64
 ) -> u8
     terminates by remaining_claims {
@@ -2670,7 +2670,7 @@ machine decode_contract_clauses_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_clauses: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_obligation_id: u64
 ) -> u8
     terminates by remaining_clauses {
@@ -3186,7 +3186,7 @@ machine decode_declaration_contracts_loop(
     out_contracts: @mutable [MachineContractSummary],
     contract_index: u64,
     contract_count: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_contract_id: u64
 ) -> u8
     requires contract_index <= contract_count && contract_count <= out_contracts.length

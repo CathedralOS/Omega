@@ -79,7 +79,7 @@ machine field_by_identity_step(
     field_index: u64,
     end: u64,
     identity: u32,
-    require_live: bool
+    require_live: bool8
 ) -> u64
     requires field_index <= end
     requires end <= fields.length
@@ -88,7 +88,7 @@ machine field_by_identity_step(
         true -> NOT_FOUND,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            let ok: bool = field_decl.identity == identity && (!require_live || !field_decl.erased);
+            let ok: bool8 = field_decl.identity == identity && (!require_live || !field_decl.erased);
             transition ok {
                 true -> field_index,
                 false -> field_by_identity_step(fields, field_index + 1u64, end, identity, require_live)
@@ -188,7 +188,7 @@ machine contains_u64_step(
     item_index: u64,
     item_count: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count
     requires item_count <= items.length
     terminates by item_count - item_index {
@@ -386,7 +386,7 @@ public data WalkScratch [copy] {
     pending_len: u64;
     visited: [u64; 64];
     visited_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine scratch_push(
@@ -408,7 +408,7 @@ machine scratch_push(
 machine scratch_mark_visited(
     scratch: @mutable WalkScratch,
     id: u64
-) -> bool {
+) -> bool8 {
     let visited_length: u64 = scratch.visited_len;
     transition visited_length <= 64u64 {
         false -> {
@@ -439,7 +439,7 @@ machine scratch_mark_visited(
 machine decl_matches_mode(
     decl: |f|::StructuralTypeDecl,
     mode: u8
-) -> bool {
+) -> bool8 {
     match mode == WALK_MODE_BORROWED_STORAGE {
         true -> |f|::shape_is_borrowed_descriptor(decl) || decl.has_erased_lifetimes,
         false -> decl.shape_kind == |f|::SHAPE_REFERENCE
@@ -460,7 +460,7 @@ machine maybe_push_structural_child(
 
 machine maybe_push_if(
     scratch: @mutable WalkScratch,
-    cond: bool,
+    cond: bool8,
     id: u64
 ) {
     transition cond {
@@ -477,7 +477,7 @@ machine scan_fields_step(
     end: u64,
     mode: u8,
     scratch: @mutable WalkScratch
-) -> bool
+) -> bool8
     requires field_index <= end
     requires end <= fields.length
     terminates by end - field_index {
@@ -485,7 +485,7 @@ machine scan_fields_step(
         true -> scratch.overflowed,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            let field_hits: bool = mode == WALK_MODE_BORROWED_STORAGE && !field_decl.erased && |f|::field_has_borrowed_byte_view(field_decl.field_type);
+            let field_hits: bool8 = mode == WALK_MODE_BORROWED_STORAGE && !field_decl.erased && |f|::field_has_borrowed_byte_view(field_decl.field_type);
             transition field_hits {
                 true -> true,
                 false -> {
@@ -506,7 +506,7 @@ machine scan_fields_range(
     len: u64,
     mode: u8,
     scratch: @mutable WalkScratch
-) -> bool {
+) -> bool8 {
     transition start <= fields.length {
         false -> {
             scratch.overflowed = true;
@@ -531,7 +531,7 @@ machine scan_cases_step(
     end: u64,
     mode: u8,
     scratch: @mutable WalkScratch
-) -> bool
+) -> bool8
     requires case_index <= end
     requires end <= cases.length
     terminates by end - case_index {
@@ -554,7 +554,7 @@ machine scan_cases_range(
     len: u64,
     mode: u8,
     scratch: @mutable WalkScratch
-) -> bool {
+) -> bool8 {
     transition start <= cases.length {
         false -> {
             scratch.overflowed = true;
@@ -578,7 +578,7 @@ machine step_decl_children(
     fields: @[|f|::StructuralFieldDecl],
     mode: u8,
     scratch: @mutable WalkScratch
-) -> bool {
+) -> bool8 {
     let shape_kind: u8 = decl.shape_kind;
     transition shape_kind == |f|::SHAPE_TYPE_PARAMETER || shape_kind == |f|::SHAPE_BORROWING_OPAQUE {
         true -> {
@@ -632,7 +632,7 @@ machine walk_loop(
     scratch: @mutable WalkScratch,
     rem_unvisited: u64,
     sp: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length
     requires rem_unvisited <= 64u64
     requires sp <= 64u64
@@ -646,7 +646,7 @@ machine walk_loop(
                     let top_index: u64 = sp - 1u64;
                     let current: u64 = scratch.pending[top_index];
                     scratch.pending_len = top_index;
-                    let newly_visited: bool = scratch_mark_visited(scratch, current);
+                    let newly_visited: bool8 = scratch_mark_visited(scratch, current);
                     transition scratch.overflowed {
                         true -> true,
                         false -> {
@@ -697,7 +697,7 @@ machine walk_structural_type(
     fields: @[|f|::StructuralFieldDecl],
     root: u64,
     mode: u8
-) -> bool
+) -> bool8
     requires types_len <= types.length {
     let root_index: u64 = find_structural_type(types, types_len, root);
     transition root_index < types_len {
@@ -741,7 +741,7 @@ public machine structural_type_contains_reference(
     cases: @[|f|::StructuralCaseDecl],
     fields: @[|f|::StructuralFieldDecl],
     root: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length {
     walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_REFERENCE)
 }
@@ -752,7 +752,7 @@ public machine structural_type_contains_concrete_reference(
     cases: @[|f|::StructuralCaseDecl],
     fields: @[|f|::StructuralFieldDecl],
     root: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length {
     walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_CONCRETE_REFERENCE)
 }
@@ -763,18 +763,18 @@ public machine structural_type_has_borrowed_storage(
     cases: @[|f|::StructuralCaseDecl],
     fields: @[|f|::StructuralFieldDecl],
     root: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length {
     walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_BORROWED_STORAGE)
 }
 
 data WalkSliceState [copy] {
     pending_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine clear_visited_flags(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     index: u64,
     count: u64
 )
@@ -794,7 +794,7 @@ machine push_unique_type_slice(
     types_len: u64,
     child_id: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     state: @mutable WalkSliceState
 )
     requires types_len <= types.length && types_len <= visited.length {
@@ -830,9 +830,9 @@ machine scan_fields_step_slices(
     end: u64,
     mode: u8,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     state: @mutable WalkSliceState
-) -> bool
+) -> bool8
     requires types_len <= types.length && types_len <= visited.length
     requires field_index <= end && end <= fields.length
     terminates by end - field_index {
@@ -840,7 +840,7 @@ machine scan_fields_step_slices(
         true -> state.overflowed,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            let field_hits: bool = mode == WALK_MODE_BORROWED_STORAGE && !field_decl.erased && |f|::field_has_borrowed_byte_view(field_decl.field_type);
+            let field_hits: bool8 = mode == WALK_MODE_BORROWED_STORAGE && !field_decl.erased && |f|::field_has_borrowed_byte_view(field_decl.field_type);
             transition field_hits {
                 true -> true,
                 false -> {
@@ -868,9 +868,9 @@ machine scan_fields_range_slices(
     len: u64,
     mode: u8,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     state: @mutable WalkSliceState
-) -> bool
+) -> bool8
     requires types_len <= types.length && types_len <= visited.length {
     transition start <= fields.length {
         false -> {
@@ -898,9 +898,9 @@ machine scan_cases_step_slices(
     end: u64,
     mode: u8,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     state: @mutable WalkSliceState
-) -> bool
+) -> bool8
     requires types_len <= types.length && types_len <= visited.length
     requires case_index <= end && end <= cases.length
     terminates by end - case_index {
@@ -925,9 +925,9 @@ machine scan_cases_range_slices(
     len: u64,
     mode: u8,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     state: @mutable WalkSliceState
-) -> bool
+) -> bool8
     requires types_len <= types.length && types_len <= visited.length {
     transition start <= cases.length {
         false -> {
@@ -954,9 +954,9 @@ machine step_decl_children_slices(
     fields: @[|f|::StructuralFieldDecl],
     mode: u8,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     state: @mutable WalkSliceState
-) -> bool
+) -> bool8
     requires types_len <= types.length && types_len <= visited.length {
     let shape_kind: u8 = decl.shape_kind;
     transition shape_kind == |f|::SHAPE_TYPE_PARAMETER || shape_kind == |f|::SHAPE_BORROWING_OPAQUE {
@@ -1035,10 +1035,10 @@ machine walk_slices_loop(
     fields: @[|f|::StructuralFieldDecl],
     mode: u8,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     state: @mutable WalkSliceState,
     steps_left: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length && types_len <= visited.length
     terminates by steps_left {
     transition state.overflowed {
@@ -1090,8 +1090,8 @@ machine walk_structural_type_with_scratch(
     root: u64,
     mode: u8,
     pending: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires types_len <= types.length {
     transition visited.length < types_len {
         true -> true,
@@ -1127,8 +1127,8 @@ public machine structural_type_contains_reference_with_scratch(
     fields: @[|f|::StructuralFieldDecl],
     root: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires types_len <= types.length {
     walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_REFERENCE, pending, visited)
 }
@@ -1140,8 +1140,8 @@ public machine structural_type_contains_concrete_reference_with_scratch(
     fields: @[|f|::StructuralFieldDecl],
     root: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires types_len <= types.length {
     walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_CONCRETE_REFERENCE, pending, visited)
 }
@@ -1153,8 +1153,8 @@ public machine structural_type_has_borrowed_storage_with_scratch(
     fields: @[|f|::StructuralFieldDecl],
     root: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires types_len <= types.length {
     walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_BORROWED_STORAGE, pending, visited)
 }
@@ -1162,12 +1162,12 @@ public machine structural_type_has_borrowed_storage_with_scratch(
 // Initializer member queries (`structural_initializer_path` / `uninitialized_constructor_member`).
 public data RecordFieldInit [copy] {
     field_id: u64;
-    is_uninitialized: bool;
+    is_uninitialized: bool8;
 }
 
 public data InitializerTarget [copy] {
-    valid: bool;
-    has_case: bool;
+    valid: bool8;
+    has_case: bool8;
     case_id: u64;
     field_identity: u32;
 }
@@ -1230,7 +1230,7 @@ machine field_target_in_range(
     start: u64,
     end: u64,
     ordinal: u64,
-    has_case: bool,
+    has_case: bool8,
     case_id: u64,
     expected_field_id: u64
 ) -> InitializerTarget
@@ -1267,7 +1267,7 @@ public machine structural_initializer_target(
     decl: |f|::StructuralTypeDecl,
     cases: @[|f|::StructuralCaseDecl],
     fields: @[|f|::StructuralFieldDecl],
-    has_selected_case: bool,
+    has_selected_case: bool8,
     selected_case: u64,
     ordinal: u64,
     expected_field_id: u64
@@ -1278,9 +1278,9 @@ public machine structural_initializer_target(
         case_id: 0u64,
         field_identity: 0u32
     };
-    let is_record: bool = decl.shape_kind == |f|::SHAPE_RECORD;
-    let is_sum_like: bool = decl.shape_kind == |f|::SHAPE_SUM || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
-    let has_direct: bool = is_record || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
+    let is_record: bool8 = decl.shape_kind == |f|::SHAPE_RECORD;
+    let is_sum_like: bool8 = decl.shape_kind == |f|::SHAPE_SUM || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
+    let has_direct: bool8 = is_record || decl.shape_kind == |f|::SHAPE_MIXED || decl.shape_kind == |f|::SHAPE_TARGET_SUM;
     let d_start: u64 = match has_direct {
         true -> decl.fields_start,
         false -> 0u64

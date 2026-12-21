@@ -7,8 +7,8 @@ use domain_aliases.omg as da;
 use domain_constraints_and_qualifications.omg as dcq;
 
 public machine domain_constraints_plan_domain_alias_expansion(
-    resolved_is_alias: bool,
-    typed_alias_expanded_ready: bool
+    resolved_is_alias: bool8,
+    typed_alias_expanded_ready: bool8
 ) -> u32 {
     |cq|::plan_domain_alias_expansion(resolved_is_alias, typed_alias_expanded_ready)
 }
@@ -16,7 +16,7 @@ public machine domain_constraints_plan_domain_alias_expansion(
 public machine domain_constraints_deduplicate_expanded_members_ordered(
     members: @mutable [|da|::ExpandedMemberKey],
     member_count: u64,
-    keep: @mutable [bool],
+    keep: @mutable [bool8],
     indexed_keys: @mutable [|da|::IndexedMemberKey]
 ) -> u64
     requires member_count <= members.length
@@ -28,6 +28,6 @@ public machine domain_constraints_deduplicate_expanded_members_ordered(
 
 public machine domain_constraints_span_has_domain_constraint(
     entries: @[|dcq|::ConstraintEntry]
-) -> bool {
+) -> bool8 {
     |dcq|::span_has_domain_constraint(entries)
 }

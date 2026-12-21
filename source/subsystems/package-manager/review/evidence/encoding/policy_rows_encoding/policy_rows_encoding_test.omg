@@ -6,7 +6,7 @@ public trait PolicyRowsEncodingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -149,7 +149,7 @@ machine push_reverse_rows(
 machine check_sorted_40_rows(
     rows: @[|pre|::ProjectedRow],
     idx: u64
-) -> bool
+) -> bool8
     requires rows.length == 40u64 && idx <= 40u64
     terminates by 40u64 - idx {
     transition idx < 40u64 {
@@ -239,7 +239,7 @@ machine push_256_reverse_rows_loop(
 machine verify_256_sorted_rows_loop(
     rows: @[|pre|::ProjectedRow],
     idx: u64
-) -> bool
+) -> bool8
     requires rows.length == 256u64 && idx >= 1u64 && idx <= 256u64
     terminates by 256u64 - idx {
     transition idx < 256u64 {

@@ -27,7 +27,7 @@ public machine prepare(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
     root: |rel|::PageHandle,
-    explicit_cast: bool,
+    explicit_cast: bool8,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
 ) {
     mutable walk: Walk;
@@ -74,7 +74,7 @@ machine evaluate(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
     generation: u32,
-    explicit_cast: bool,
+    explicit_cast: bool8,
     walk: @mutable Walk,
     fuel: u64
 ) -> u8
@@ -148,7 +148,7 @@ machine enter(
 }
 
 machine resume(
-    explicit_cast: bool,
+    explicit_cast: bool8,
     walk: @mutable Walk
 ) -> u8 {
     let depth: u64 = walk.depth;

@@ -33,7 +33,7 @@ public data RecursorInfo [copy] {
 }
 
 public data UnwindResult [copy] {
-    ok: bool;
+    ok: bool8;
     head: u32;
     arg_count: u64;
 }
@@ -45,7 +45,7 @@ public data HeadCheckResult [copy] {
 }
 
 public data MatchCtorResult [copy] {
-    matched: bool;
+    matched: bool8;
     constructor_index: u32;
     field_count: u64;
 }
@@ -58,7 +58,7 @@ public machine recursor_total_args(
 }
 
 machine zero_seen_prefix(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     limit: u64,
     slot_index: u64
 )
@@ -105,9 +105,9 @@ public machine contains_any_inductive_into(
     root: u32,
     base: u32,
     num_mutual: u32,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
@@ -128,11 +128,11 @@ public machine contains_any_inductive_into(
         eff_len: u64,
         base_u64: u64,
         end_u64: u64,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         pending: @mutable [u32],
         sp: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires eff_len <= arena.length && eff_len <= seen.length && sp <= pending.length
         terminates by remaining_steps {
         transition remaining_steps == 0u64 {
@@ -234,8 +234,8 @@ public machine contains_any_inductive(
     root: u32,
     base: u32,
     num_mutual: u32
-) -> bool {
-    mutable seen: [bool; 64];
+) -> bool8 {
+    mutable seen: [bool8; 64];
     mutable pending: [u32; 64];
     contains_any_inductive_into(arena, arena_len, root, base, num_mutual, @mutable seen[..], @mutable pending[..])
 }
@@ -303,14 +303,14 @@ public machine check_inductive_head_shape_into(
     term: u32,
     base: u32,
     num_mutual: u32,
-    has_expected_target: bool,
+    has_expected_target: bool8,
     expected_target: u32,
     index_counts: @[u32],
     num_params: u32,
     depth_after_params: u32,
     out_indices: @mutable [u32],
     scratch_args: @mutable [u32],
-    scratch_seen: @mutable [bool],
+    scratch_seen: @mutable [bool8],
     scratch_pending: @mutable [u32]
 ) -> HeadCheckResult {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
@@ -352,7 +352,7 @@ public machine check_inductive_head_shape_into(
                                         index_count: 0u64
                                     },
                                 _ -> {
-                                    let p_ok: bool = check_params(arena, eff_len, scratch_args, np, depth_after_params as u64, 0u64);
+                                    let p_ok: bool8 = check_params(arena, eff_len, scratch_args, np, depth_after_params as u64, 0u64);
                                     match !p_ok {
                                         true -> HeadCheckResult {
                                                 status: IND_ERR_PARAM_MISMATCH,
@@ -360,7 +360,7 @@ public machine check_inductive_head_shape_into(
                                                 index_count: 0u64
                                             },
                                         _ -> {
-                                            let idx_ok: bool = check_and_copy_indices(
+                                            let idx_ok: bool8 = check_and_copy_indices(
                                                 arena,
                                                 arena_len,
                                                 scratch_args,
@@ -403,7 +403,7 @@ public machine check_inductive_head_shape_into(
         np: u64,
         depth_after: u64,
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires eff_len <= arena.length
         requires np <= args.length && param_index <= np && np <= 4294967295u64 && depth_after <= 4294967295u64
         terminates by np - param_index {
@@ -435,10 +435,10 @@ public machine check_inductive_head_shape_into(
         base: u32,
         num_mutual: u32,
         out_indices: @mutable [u32],
-        scratch_seen: @mutable [bool],
+        scratch_seen: @mutable [bool8],
         scratch_pending: @mutable [u32],
         index_pos: u64
-    ) -> bool
+    ) -> bool8
         requires np <= args.length && ni <= args.length - np && ni <= out_indices.length
         requires index_pos <= ni
         terminates by ni - index_pos {
@@ -466,7 +466,7 @@ public machine check_inductive_head_shape(
     term: u32,
     base: u32,
     num_mutual: u32,
-    has_expected_target: bool,
+    has_expected_target: bool8,
     expected_target: u32,
     index_counts: @[u32],
     num_params: u32,
@@ -474,7 +474,7 @@ public machine check_inductive_head_shape(
     out_indices: @mutable [u32]
 ) -> HeadCheckResult {
     mutable args: [u32; 32];
-    mutable seen: [bool; 64];
+    mutable seen: [bool8; 64];
     mutable pending: [u32; 64];
     check_inductive_head_shape_into(
         arena,

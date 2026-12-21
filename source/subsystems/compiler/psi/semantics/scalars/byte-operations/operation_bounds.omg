@@ -25,13 +25,13 @@ public data SafetyGoalResult [copy] {
 // Returns 0 when invalid/unsupported, or 1/4/8 for plain unsigned u8/u32/u64.
 public machine byte_sequence_access_width(
     op_kind: u8,
-    result_has_qualifications: bool,
-    is_integer: bool,
-    is_unsigned: bool,
-    is_address: bool,
+    result_has_qualifications: bool8,
+    is_integer: bool8,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u16
 ) -> u64 {
-    let op_ok: bool = (op_kind == OP_BYTE_READ && !result_has_qualifications) || op_kind == OP_BYTE_WRITE;
+    let op_ok: bool8 = (op_kind == OP_BYTE_READ && !result_has_qualifications) || op_kind == OP_BYTE_WRITE;
     transition op_ok && is_integer && is_unsigned && !is_address {
         false -> 0u64,
         true -> {
@@ -49,7 +49,7 @@ public machine byte_sequence_access_width(
 public machine classify_operation_safety_goal(
     op_kind: u8,
     access_width: u64,
-    operands_are_u64: bool
+    operands_are_u64: bool8
 ) -> SafetyGoalResult {
     transition op_kind {
         0u8 -> {

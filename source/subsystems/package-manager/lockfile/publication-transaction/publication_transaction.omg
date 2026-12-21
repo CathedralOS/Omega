@@ -67,7 +67,7 @@ public data PackageChangeErrorKind [copy] {
 }
 
 public machine evaluate_file_replace(
-    actual_present: bool,
+    actual_present: bool8,
     content_match: FileContentMatch
 ) -> ReplaceAction {
     match content_match {
@@ -83,7 +83,7 @@ public machine evaluate_file_replace(
 
 public machine evaluate_expect_either(
     content_match: FileContentMatch
-) -> bool {
+) -> bool8 {
     match content_match {
         FileContentMatch::MatchesBefore -> true,
         FileContentMatch::MatchesAfter -> true,
@@ -92,7 +92,7 @@ public machine evaluate_expect_either(
 }
 
 public machine evaluate_apply_preconditions(
-    proposal_present: bool,
+    proposal_present: bool8,
     build_match: FileContentMatch,
     lock_match: FileContentMatch
 ) -> ApplyPreconditionStatus {
@@ -119,9 +119,9 @@ public machine evaluate_apply_preconditions(
 }
 
 public machine evaluate_read_files_state(
-    has_pending_journal: bool,
-    has_lock: bool,
-    has_build: bool
+    has_pending_journal: bool8,
+    has_lock: bool8,
+    has_build: bool8
 ) -> ReadFilesStatus {
     match has_pending_journal {
         true -> ReadFilesStatus::RecoveryRequired,
@@ -134,11 +134,11 @@ public machine evaluate_read_files_state(
 }
 
 public machine evaluate_publish_preconditions(
-    has_pending_journal: bool,
-    build_matches_before: bool,
-    lock_matches_before: bool,
-    proposal_present: bool,
-    proposal_digest_matches: bool
+    has_pending_journal: bool8,
+    build_matches_before: bool8,
+    lock_matches_before: bool8,
+    proposal_present: bool8,
+    proposal_digest_matches: bool8
 ) -> PublishPreconditionStatus {
     match has_pending_journal {
         true -> PublishPreconditionStatus::RecoveryRequired,
@@ -159,8 +159,8 @@ public machine evaluate_publish_preconditions(
 }
 
 public machine wraps_journal_write_as_pending(
-    is_published_but_unconfirmed: bool
-) -> bool {
+    is_published_but_unconfirmed: bool8
+) -> bool8 {
     is_published_but_unconfirmed
 }
 
@@ -175,7 +175,7 @@ public machine next_publication_step(
 }
 
 public machine select_inspection_mode(
-    state_dir_exists: bool
+    state_dir_exists: bool8
 ) -> ProjectInspectionMode {
     match state_dir_exists {
         true -> ProjectInspectionMode::Locked,
@@ -184,8 +184,8 @@ public machine select_inspection_mode(
 }
 
 public machine evaluate_read_only_verify(
-    same_directory: bool,
-    state_dir_appeared: bool
+    same_directory: bool8,
+    state_dir_appeared: bool8
 ) -> ReadOnlyVerifyStatus {
     match same_directory {
         false -> ReadOnlyVerifyStatus::DirectoryChanged,
@@ -199,7 +199,7 @@ public machine evaluate_read_only_verify(
 
 public machine package_change_error_has_source(
     kind: PackageChangeErrorKind
-) -> bool {
+) -> bool8 {
     match kind {
         PackageChangeErrorKind::CompilerIdentity -> false,
         PackageChangeErrorKind::RejectedChanges -> false,

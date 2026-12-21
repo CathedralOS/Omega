@@ -23,14 +23,14 @@ public machine empty_interval(
 
 public machine has_parent(
     iv: DominanceInterval
-) -> bool {
+) -> bool8 {
     iv.parent != NO_PARENT
 }
 
 public machine dominates(
     def_iv: DominanceInterval,
     use_iv: DominanceInterval
-) -> bool {
+) -> bool8 {
     def_iv.traversal_start <= use_iv.traversal_start && use_iv.traversal_start < def_iv.traversal_end
 }
 
@@ -48,10 +48,10 @@ public machine dominance_forest(
     offsets: @[u32],
     predecessors: @[u32],
     ordered: @[u32],
-    roots: @[bool],
+    roots: @[bool8],
     nodes: @mutable [DominanceNode],
     intervals: @mutable [DominanceInterval]
-) -> bool {
+) -> bool8 {
     let count: u64 = ordered.length;
     transition {
         count >= 4294967294u64 || roots.length != count || nodes.length <= count || intervals.length < count -> false,
@@ -93,7 +93,7 @@ machine valid_predecessors(
     preds: @[u32],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= preds.length
     terminates by preds.length - i {
     transition i < preds.length {
@@ -110,10 +110,10 @@ machine rank_and_validate(
     offsets: @[u32],
     preds: @[u32],
     ordered: @[u32],
-    roots: @[bool],
+    roots: @[bool8],
     nodes: @mutable [DominanceNode],
     i: u64
-) -> bool
+) -> bool8
     requires ordered.length < 4294967294u64 && ordered.length + 1u64 <= offsets.length
     requires ordered.length == roots.length && ordered.length < nodes.length
     requires i <= ordered.length
@@ -217,10 +217,10 @@ machine sweep(
     offsets: @[u32],
     preds: @[u32],
     ordered: @[u32],
-    roots: @[bool],
+    roots: @[bool8],
     nodes: @mutable [DominanceNode],
     i: u64,
-    changed: bool
+    changed: bool8
 ) -> Pass
     requires ordered.length < offsets.length && ordered.length == roots.length
     requires ordered.length < nodes.length && i <= ordered.length
@@ -250,7 +250,7 @@ machine sweep(
                                 (common as u64) > ordered.length -> Pass::Invalid,
                                 nodes[common as u64].rank >= nodes[block].rank -> Pass::Invalid,
                                 _ -> {
-                                    let update: bool = nodes[block].parent != common;
+                                    let update: bool8 = nodes[block].parent != common;
                                     nodes[block].parent = common;
                                     sweep(offsets, preds, ordered, roots, nodes, i + 1u64, changed || update)
                                 }
@@ -267,10 +267,10 @@ machine solve(
     offsets: @[u32],
     preds: @[u32],
     ordered: @[u32],
-    roots: @[bool],
+    roots: @[bool8],
     nodes: @mutable [DominanceNode],
     remaining: u64
-) -> bool
+) -> bool8
     requires ordered.length < offsets.length && ordered.length == roots.length
     requires ordered.length < nodes.length
     terminates by remaining {
@@ -289,7 +289,7 @@ machine link_tree(
     ordered: @[u32],
     nodes: @mutable [DominanceNode],
     i: u64
-) -> bool
+) -> bool8
     requires ordered.length < nodes.length && i <= ordered.length
     terminates by ordered.length - i {
     transition i < ordered.length {
@@ -325,7 +325,7 @@ machine tour(
     clock: u64,
     depth: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires count < 4294967294u64 && count < nodes.length && count <= intervals.length
     requires current <= count && clock <= count && depth <= count
     terminates by remaining {

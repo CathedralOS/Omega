@@ -53,7 +53,7 @@ public data ScalarTermSpec [copy] {
     kind: u32;
     scalar_type_id: u32;
     val_or_decl: u64;
-    bool_val: bool;
+    bool_val: bool8;
     order_key: u64;
 }
 
@@ -102,18 +102,18 @@ public data ProjStep [copy] {
 }
 
 public data FormalStorageSpec [copy] {
-    present: bool;
+    present: bool8;
     root_place: u64;
     prefix_start: u64;
     prefix_len: u64;
-    same_location_view: bool;
+    same_location_view: bool8;
 }
 
 public data RestatePathResult [copy] {
     status: u32;
     root_place: u64;
     path_len: u64;
-    lowered_to_structural_read: bool;
+    lowered_to_structural_read: bool8;
 }
 
 // 1:1 with `contract_forms::equal`: folds closed Booleans, routes DeclarationApplication
@@ -251,7 +251,7 @@ public machine canonicalize_clauses(
             arr: @[ClauseSpec],
             count: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires count <= arr.length && idx >= 1u64 && idx <= count
             terminates by count - idx {
             transition idx < count {
@@ -341,7 +341,7 @@ public machine canonicalize_clauses(
         buf: @[ClauseSpec],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length
         requires idx <= len
         requires idx >= 1u64
@@ -523,7 +523,7 @@ public machine normalize_disjunction(
 machine route_alt_lt(
     a: RouteAltSpec,
     b: RouteAltSpec
-) -> bool {
+) -> bool8 {
     match a.cause_id != b.cause_id {
         true -> a.cause_id < b.cause_id,
         false ->
@@ -537,7 +537,7 @@ machine route_alt_lt(
 machine route_alt_eq(
     a: RouteAltSpec,
     b: RouteAltSpec
-) -> bool {
+) -> bool8 {
     a.cause_id == b.cause_id && a.guard_kind == b.guard_kind && a.pred_key == b.pred_key
 }
 
@@ -613,7 +613,7 @@ public machine canonicalize_routes(
             arr: @[RouteAltSpec],
             count: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires count <= arr.length && idx >= 1u64 && idx <= count
             terminates by count - idx {
             transition idx < count {
@@ -805,7 +805,7 @@ public machine canonicalize_routes(
 public machine formal_same_location_view(
     access: u32,
     path_len: u64
-) -> bool {
+) -> bool8 {
     path_len == 0u64 && (access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW)
 }
 
@@ -814,9 +814,9 @@ public machine formal_same_location_view(
 public machine restate_formal_read(
     version: u32,
     formal_place_id: u64,
-    is_field_read: bool,
-    is_byte_predicate: bool,
-    keeps_byte_predicates: bool,
+    is_field_read: bool8,
+    is_byte_predicate: bool8,
+    keeps_byte_predicates: bool8,
     path: @[ProjStep],
     formals: @[FormalStorageSpec],
     prefix_pool: @[ProjStep],
@@ -855,7 +855,7 @@ public machine restate_formal_read(
                                         lowered_to_structural_read: false
                                     },
                                 false -> {
-                                    let ends_with_align: bool = path.length > 0u64 && path[path.length - 1u64].kind == PROJ_ALIGNMENT;
+                                    let ends_with_align: bool8 = path.length > 0u64 && path[path.length - 1u64].kind == PROJ_ALIGNMENT;
                                     match !is_field_read && !is_byte_predicate && ends_with_align && !storage.same_location_view {
                                         true ->
                                             RestatePathResult {
@@ -875,7 +875,7 @@ public machine restate_formal_read(
                                                     },
                                                 true -> {
                                                     let p_end: u64 = storage.prefix_start + storage.prefix_len;
-                                                    let all_static: bool = prefix_all_static(prefix_pool, storage.prefix_start, p_end);
+                                                    let all_static: bool8 = prefix_all_static(prefix_pool, storage.prefix_start, p_end);
                                                     match is_byte_predicate && !all_static {
                                                         true ->
                                                             RestatePathResult {
@@ -919,7 +919,7 @@ public machine restate_formal_read(
         pool: @[ProjStep],
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end
         requires end <= pool.length
         terminates by end - idx {

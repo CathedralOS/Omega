@@ -92,14 +92,14 @@ public data ContractTypeRow [copy] {
     callable_contract: u64;
     elem_or_ref_type: u64;
     array_len: u64;
-    has_literal_len: bool;
+    has_literal_len: bool8;
     items_start: u64;
     items_len: u64;
 }
 
 public data ContractFieldRow [copy] {
     id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     kind: u8;
     payload_id: u64;
 }
@@ -111,12 +111,12 @@ public data ContractCaseRow [copy] {
 }
 
 public data ContractLookup [copy] {
-    found: bool;
+    found: bool8;
     contract: u64;
 }
 
 public data LookupPos [copy] {
-    found: bool;
+    found: bool8;
     pos: u64;
 }
 
@@ -135,7 +135,7 @@ data EvalResult [copy] {
 
 data PassResult [copy] {
     status: u8;
-    changed: bool;
+    changed: bool8;
     queries_len: u64;
     requested_mask: u64;
 }
@@ -170,7 +170,7 @@ machine ceiling_possibilities(
 
 machine possibilities_is_bottom(
     p: Possibilities
-) -> bool {
+) -> bool8 {
     p.descriptors_mask == 0u64 && p.inputs_mask == 0u64 && p.ceilings_mask == 0u64
 }
 
@@ -188,7 +188,7 @@ machine possibilities_join(
 machine possibilities_eq(
     a: Possibilities,
     b: Possibilities
-) -> bool {
+) -> bool8 {
     a.descriptors_mask == b.descriptors_mask && a.inputs_mask == b.inputs_mask && a.ceilings_mask == b.ceilings_mask
 }
 
@@ -198,7 +198,7 @@ machine path_starts_with_loop(
     prefix_start: u64,
     prefix_len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= prefix_len
     terminates by prefix_len - off {
     match off < prefix_len {
@@ -225,7 +225,7 @@ machine has_strict_storage_prefix_loop(
     queries_len: u64,
     target: QueryKey,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= queries_len
     terminates by queries_len - idx {
     match idx < queries_len && idx < slots.length {
@@ -236,7 +236,7 @@ machine has_strict_storage_prefix_loop(
                 false -> has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target, idx + 1u64),
                 true -> {
                     let prev: QueryKey = defs[d_idx].key;
-                    let is_strict_prefix: bool = prev.kind == QUERY_STORAGE && prev.
+                    let is_strict_prefix: bool8 = prev.kind == QUERY_STORAGE && prev.
 
                     machine == target.machine && prev.node_id == target.node_id && prev.contract == target.contract && prev.root == target.root && prev.path_len < target.path_len && path_starts_with_loop(
                         segs,
@@ -370,7 +370,7 @@ machine read_query(
                     },
                 false -> {
                     let target_key: QueryKey = defs[target_def_idx].key;
-                    let widen: bool = target_key.kind == QUERY_STORAGE && has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target_key, 0u64);
+                    let widen: bool8 = target_key.kind == QUERY_STORAGE && has_strict_storage_prefix_loop(defs, segs, slots, queries_len, target_key, 0u64);
                     match widen {
                         true -> ReadResult {
                                 status: SOLVE_OK,
@@ -405,7 +405,7 @@ machine eval_sources_loop(
     defs: @[QueryDef],
     sources: @[SourceRow],
     segs: @[PathSeg],
-    use_reached_inputs: bool,
+    use_reached_inputs: bool8,
     reached_inputs: @[Possibilities],
     query_contract: u64,
     src_start: u64,
@@ -618,14 +618,14 @@ machine eval_pass_loop(
     defs: @[QueryDef],
     sources: @[SourceRow],
     segs: @[PathSeg],
-    use_reached_inputs: bool,
+    use_reached_inputs: bool8,
     reached_inputs: @[Possibilities],
     slots: @mutable [QuerySlot],
     lookup: @mutable [u64],
     count: u64,
     idx: u64,
     queries_len: u64,
-    changed: bool,
+    changed: bool8,
     requested_mask: u64
 ) -> PassResult
     requires idx <= count
@@ -675,7 +675,7 @@ machine eval_pass_loop(
                             let old_val: Possibilities = slots[idx].value;
                             let joined: Possibilities = possibilities_join(old_val, ev.value);
                             slots[idx] = QuerySlot { def_idx: def_idx, value: joined };
-                            let step_changed: bool = changed || !possibilities_eq(old_val, joined);
+                            let step_changed: bool8 = changed || !possibilities_eq(old_val, joined);
                             eval_pass_loop(
                                 defs,
                                 sources,
@@ -703,8 +703,8 @@ machine escalate_bottoms_loop(
     slots: @mutable [QuerySlot],
     queries_len: u64,
     idx: u64,
-    any_bottom: bool
-) -> bool
+    any_bottom: bool8
+) -> bool8
     requires idx <= queries_len
     terminates by queries_len - idx {
     match idx < queries_len && idx < slots.length {
@@ -783,7 +783,7 @@ machine solve_fixed_point(
     defs: @[QueryDef],
     sources: @[SourceRow],
     segs: @[PathSeg],
-    use_reached_inputs: bool,
+    use_reached_inputs: bool8,
     reached_inputs: @[Possibilities],
     slots: @mutable [QuerySlot],
     lookup: @mutable [u64],
@@ -864,7 +864,7 @@ machine solve_fixed_point(
                                     }
                             },
                         false -> {
-                            let bottoms: bool = escalate_bottoms_loop(defs, slots, pass.queries_len, 0u64, false);
+                            let bottoms: bool8 = escalate_bottoms_loop(defs, slots, pass.queries_len, 0u64, false);
                             match bottoms {
                                 true ->
                                     match pass.queries_len <= slots.length && pass.queries_len <= 256u64 {
@@ -980,7 +980,7 @@ machine find_contract_type_unique(
     types: @[ContractTypeRow],
     target: u64,
     idx: u64,
-    found_any: bool,
+    found_any: bool8,
     found_idx: u64
 ) -> LookupPos
     requires idx <= types.length
@@ -1005,7 +1005,7 @@ machine find_field_unique(
     len: u64,
     target_id: u64,
     off: u64,
-    found_any: bool,
+    found_any: bool8,
     found_idx: u64
 ) -> LookupPos
     requires off <= len
@@ -1036,7 +1036,7 @@ machine find_case_unique(
     len: u64,
     target_id: u64,
     off: u64,
-    found_any: bool,
+    found_any: bool8,
     found_idx: u64
 ) -> LookupPos
     requires off <= len
@@ -1069,13 +1069,13 @@ machine walk_storage_contract_loop(
     path_start: u64,
     path_len: u64,
     off: u64,
-    has_current: bool,
+    has_current: bool8,
     current_type: u64,
-    has_case: bool,
+    has_case: bool8,
     case_start: u64,
     case_len: u64,
-    has_leaf: bool,
-    leaf_is_callable: bool,
+    has_leaf: bool8,
+    leaf_is_callable: bool8,
     leaf_contract: u64
 ) -> ContractLookup
     requires off <= path_len
@@ -1117,7 +1117,7 @@ machine walk_storage_contract_loop(
                             let owner: ContractTypeRow = types[t_hit.pos];
                             match seg.kind == SEG_FIELD {
                                 true -> {
-                                    let ok_fields: bool = has_case || owner.shape_kind == SHAPE_RECORD;
+                                    let ok_fields: bool8 = has_case || owner.shape_kind == SHAPE_RECORD;
                                     let f_start: u64 = match has_case {
                                         true -> case_start,
                                         false -> owner.items_start
@@ -1326,7 +1326,7 @@ machine seed_query_dependents_worklist_step(
     query_index: u64,
     query_count: u64,
     values: @[Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -1359,7 +1359,7 @@ machine propagate_query_dependents_step(
     source_value: Possibilities,
     dep_callers: @[u32],
     values: @mutable [Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -1448,7 +1448,7 @@ machine drain_query_dependents_worklist_loop(
     dep_offsets: @[u32],
     dep_callers: @[u32],
     values: @mutable [Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires query_count <= 4294967295u64
@@ -1510,7 +1510,7 @@ machine escalate_bottom_queries_worklist_step(
     query_count: u64,
     query_contracts: @[u64],
     values: @mutable [Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -1561,12 +1561,12 @@ machine escalate_bottom_queries_worklist_step(
 // a flat reverse-dependent CSR graph (callee_query -> caller_queries).
 public machine solve_query_dependents_worklist(
     query_count: u64,
-    escalate_bottoms: bool,
+    escalate_bottoms: bool8,
     query_contracts: @[u64],
     dep_offsets: @[u32],
     dep_callers: @[u32],
     values: @mutable [Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires query_count <= 4294967295u64
@@ -1610,7 +1610,7 @@ public data DependentNode [copy] {
 public data DependentRecordResult [copy] {
     status: u8;
     node_count: u64;
-    inserted: bool;
+    inserted: bool8;
 }
 
 public data IntrusiveWorklistResult [copy] {
@@ -1738,7 +1738,7 @@ machine propagate_intrusive_dependents_step(
     dep_nodes: @[DependentNode],
     node_count: u64,
     values: @mutable [Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> IntrusiveWorklistResult
@@ -1850,7 +1850,7 @@ machine drain_intrusive_dependents_worklist_loop(
     dep_nodes: @[DependentNode],
     node_count: u64,
     values: @mutable [Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> IntrusiveWorklistResult
     requires query_count <= 4294967295u64
@@ -1922,13 +1922,13 @@ machine drain_intrusive_dependents_worklist_loop(
 // escalation over the flat intrusive dependent arena (`dep_heads` + `dep_nodes`).
 public machine solve_query_dependents_intrusive(
     query_count: u64,
-    escalate_bottoms: bool,
+    escalate_bottoms: bool8,
     query_contracts: @[u64],
     dep_heads: @[u32],
     dep_nodes: @[DependentNode],
     node_count: u64,
     values: @mutable [Possibilities],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> IntrusiveWorklistResult
     requires query_count <= 4294967295u64

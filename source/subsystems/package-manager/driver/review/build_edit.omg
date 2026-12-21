@@ -40,7 +40,7 @@ public data LayoutDiscovery [copy] {
 
 public data DependencyRequest [copy] {
     source_kind: u8;
-    has_alias: bool;
+    has_alias: bool8;
     alias: |views|::FieldSpan;
     primary: |views|::FieldSpan;
     revision: |views|::FieldSpan;
@@ -58,7 +58,7 @@ public data EditPlanOutcome [copy] {
 }
 
 public data GitManualPatchResult [copy] {
-    ok: bool;
+    ok: bool8;
     current_length: u64;
     proposal_length: u64;
 }
@@ -131,7 +131,7 @@ machine bytes_equal_loop(
     left_bytes: @[u8],
     right_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left_bytes.length == right_bytes.length
     requires byte_index <= left_bytes.length
     terminates by left_bytes.length - byte_index {
@@ -148,7 +148,7 @@ machine bytes_equal_loop(
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition left_bytes.length == right_bytes.length {
         false -> false,
         true -> bytes_equal_loop(left_bytes, right_bytes, 0u64)
@@ -159,7 +159,7 @@ machine text_span_equals_bytes(
     pool: @[u8],
     span: |projection|::TextSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = span.start;
     let length: u64 = span.len;
     transition start <= pool.length && length <= pool.length - start {
@@ -173,7 +173,7 @@ machine text_spans_equal(
     left_span: |projection|::TextSpan,
     right_pool: @[u8],
     right_span: |projection|::TextSpan
-) -> bool {
+) -> bool8 {
     let left_start: u64 = left_span.start;
     let left_length: u64 = left_span.len;
     let right_start: u64 = right_span.start;
@@ -189,7 +189,7 @@ machine field_span_equals_text_span(
     text_span: |projection|::TextSpan,
     request_bytes: @[u8],
     field_span: |views|::FieldSpan
-) -> bool {
+) -> bool8 {
     let text_start: u64 = text_span.start;
     let text_length: u64 = text_span.len;
     let field_offset: u64 = field_span.offset;
@@ -225,12 +225,12 @@ public machine projected_row_matches_request(
     row: @|projection|::ProjectedRow,
     request_bytes: @[u8],
     request: @DependencyRequest
-) -> bool {
+) -> bool8 {
     let expected_kind: u8 = request_kind_to_projection(request.source_kind);
     transition row.source_kind != expected_kind || row.has_alias != request.has_alias {
         true -> false,
         false -> {
-            let alias_matches: bool = match request.has_alias {
+            let alias_matches: bool8 = match request.has_alias {
                 false -> true,
                 true -> field_span_equals_text_span(pool, row.alias_span, request_bytes, request.alias)
             };
@@ -268,11 +268,11 @@ machine projected_row_matches_git_candidate(
     request_bytes: @[u8],
     accepted: @DependencyRequest,
     next_revision: @[u8]
-) -> bool {
+) -> bool8 {
     transition accepted.source_kind != |rendering|::SRC_GIT || row.source_kind != |projection|::SOURCE_KIND_GIT || row.has_alias != accepted.has_alias {
         true -> false,
         false -> {
-            let alias_matches: bool = match accepted.has_alias {
+            let alias_matches: bool8 = match accepted.has_alias {
                 false -> true,
                 true -> field_span_equals_text_span(pool, row.alias_span, request_bytes, accepted.alias)
             };
@@ -299,11 +299,11 @@ public machine projected_rows_equal(
     left_row: @|projection|::ProjectedRow,
     right_pool: @[u8],
     right_row: @|projection|::ProjectedRow
-) -> bool {
+) -> bool8 {
     transition left_row.source_kind != right_row.source_kind || left_row.has_alias != right_row.has_alias {
         true -> false,
         false -> {
-            let alias_matches: bool = match left_row.has_alias {
+            let alias_matches: bool8 = match left_row.has_alias {
                 false -> true,
                 true -> text_spans_equal(left_pool, left_row.alias_span, right_pool, right_row.alias_span)
             };
@@ -341,7 +341,7 @@ machine rows_contain_request_loop(
     row_index: u64,
     request_bytes: @[u8],
     request: @DependencyRequest
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index <= row_count
     terminates by row_count - row_index {
@@ -363,7 +363,7 @@ machine rows_contain_git_candidate_loop(
     request_bytes: @[u8],
     accepted: @DependencyRequest,
     next_revision: @[u8]
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index <= row_count
     terminates by row_count - row_index {
@@ -419,14 +419,14 @@ machine count_matching_rows_loop(
 // 1:1 port of `editable_build/dependency_import.rs::DependencyImport::manual_proposal`.
 public machine format_manual_proposal_with_import(
     import_alias: @[u8],
-    insert_import: bool,
+    insert_import: bool8,
     statement: @[u8],
     output: @mutable [u8]
 ) -> |rendering|::WriteResult {
     transition !insert_import {
         true -> |rendering|::append_bytes(output, 0u64, statement),
         false -> {
-            let is_default: bool = bytes_equal(import_alias, "dependency");
+            let is_default: bool8 = bytes_equal(import_alias, "dependency");
             let step1: |rendering|::WriteResult = |rendering|::append_bytes(output, 0u64, "Add at file scope\nuse {omega}/build/dependency.omg");
             let step2: |rendering|::WriteResult = match step1.ok && step1.len <= output.length {
                 false -> |rendering|::WriteResult { ok: false, len: 0u64 },
@@ -456,9 +456,9 @@ public machine format_manual_proposal_with_import(
 
 // 1:1 port of `planning.rs:88-111` manual patch formatting for Git revision updates.
 public machine format_git_revision_manual_patch(
-    purpose_is_product: bool,
+    purpose_is_product: bool8,
     repository: @[u8],
-    has_alias: bool,
+    has_alias: bool8,
     alias: @[u8],
     current_revision: @[u8],
     next_revision: @[u8],
@@ -561,10 +561,10 @@ public machine format_manual_patch_diagnostic(
 machine request_spans_valid(
     request_bytes: @[u8],
     request: @DependencyRequest
-) -> bool {
-    let primary_ok: bool = |views|::field_span_within(request.primary, request_bytes.length);
-    let alias_ok: bool = !request.has_alias || |views|::field_span_within(request.alias, request_bytes.length);
-    let git_ok: bool = match request.source_kind == |rendering|::SRC_GIT {
+) -> bool8 {
+    let primary_ok: bool8 = |views|::field_span_within(request.primary, request_bytes.length);
+    let alias_ok: bool8 = !request.has_alias || |views|::field_span_within(request.alias, request_bytes.length);
+    let git_ok: bool8 = match request.source_kind == |rendering|::SRC_GIT {
         false -> true,
         true ->
             |views|::field_span_within(request.revision, request_bytes.length) && (request.selection_kind != |rendering|::SEL_NAMED || |views|::field_span_within(
@@ -749,7 +749,7 @@ machine verify_prefix_rows_loop(
     after_rows: @[|projection|::ProjectedRow],
     count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires count <= before_rows.length
     requires count <= after_rows.length
     requires row_index <= count
@@ -773,7 +773,7 @@ public machine verify_dependency_addition_roundtrip(
     after_pool: @[u8],
     after_rows: @[|projection|::ProjectedRow],
     after_count: u64
-) -> bool {
+) -> bool8 {
     transition before_count <= before_rows.length && after_count <= after_rows.length && after_count > 0u64 && before_count == after_count - 1u64
             && request_spans_valid(request_bytes, added_request) {
         false -> false,
@@ -796,11 +796,11 @@ public machine plan_git_revision_from_projected(
     projection_pool: @[u8],
     projected_rows: @[|projection|::ProjectedRow],
     projected_row_count: u64,
-    purpose_is_product: bool,
+    purpose_is_product: bool8,
     request_bytes: @[u8],
     accepted: @DependencyRequest,
     next_revision: @[u8],
-    has_revision_span: bool,
+    has_revision_span: bool8,
     revision_value_span: |views|::FieldSpan,
     replacement_output: @mutable [u8],
     manual_current_output: @mutable [u8],
@@ -946,7 +946,7 @@ machine verify_git_revision_rows_loop(
     accepted: @DependencyRequest,
     next_revision: @[u8],
     row_index: u64
-) -> bool
+) -> bool8
     requires count <= before_rows.length
     requires count <= after_rows.length
     requires row_index <= count
@@ -954,7 +954,7 @@ machine verify_git_revision_rows_loop(
     transition row_index < count {
         false -> true,
         true -> {
-            let row_ok: bool = match row_index == matched_index {
+            let row_ok: bool8 = match row_index == matched_index {
                 true -> projected_row_matches_git_candidate(after_pool, @after_rows[row_index], request_bytes, accepted, next_revision),
                 false -> projected_rows_equal(before_pool, @before_rows[row_index], after_pool, @after_rows[row_index])
             };
@@ -989,7 +989,7 @@ public machine verify_git_revision_roundtrip(
     after_pool: @[u8],
     after_rows: @[|projection|::ProjectedRow],
     after_count: u64
-) -> bool {
+) -> bool8 {
     transition before_count <= before_rows.length && after_count <= after_rows.length && after_count == before_count && matched_index < before_count
             && request_spans_valid(request_bytes, accepted) {
         false -> false,

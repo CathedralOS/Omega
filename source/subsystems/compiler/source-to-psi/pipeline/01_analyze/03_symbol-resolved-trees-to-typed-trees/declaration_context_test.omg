@@ -237,7 +237,7 @@ public machine test_type_zero_identity_definition_twins()
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

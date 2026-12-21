@@ -37,18 +37,18 @@ public data BoundedEncoder [copy] {
     maximum: u64;
     budget_used: u64;
     budget_max: u64;
-    counting: bool;
-    failed: bool;
+    counting: bool8;
+    failed: bool8;
     lineage_validations: u64;
 }
 
 public data EncSourceLineage [copy] {
     tag: u8;
     transport: u8;
-    has_user: bool;
-    has_port: bool;
+    has_user: bool8;
+    has_port: bool8;
     port: u16;
-    utf8_valid: bool;
+    utf8_valid: bool8;
     digest_byte: u8;
     seg0_len: u64;
     seg0_fill: u8;
@@ -495,7 +495,7 @@ public machine encoder_check(
 machine ensure_capacity(
     enc: @mutable BoundedEncoder,
     required: u64
-) -> bool {
+) -> bool8 {
     let max_b: u64 = enc.maximum;
     let res: u64 = enc.reserved;
     transition (required <= max_b && required <= 256u64) {
@@ -594,7 +594,7 @@ public machine encoder_fixed_fill(
                             }
                         },
                         false -> {
-                            let ok: bool = ensure_capacity(enc, req);
+                            let ok: bool8 = ensure_capacity(enc, req);
                             transition (ok) {
                                 true -> {
                                     _ = write_fill_loop(enc, cur_len, 0u64, count, fill);
@@ -861,7 +861,7 @@ machine validate_lineage_once(
 }
 
 machine validate_opt_user(
-    has_user: bool,
+    has_user: bool8,
     len: u64,
     max_id: u64
 ) -> u64 {
@@ -939,7 +939,7 @@ machine encode_source_lineage_validated(
 
 machine encode_git_user(
     enc: @mutable BoundedEncoder,
-    has_user: bool,
+    has_user: bool8,
     len: u64,
     fill: u8,
     max_id: u64
@@ -957,7 +957,7 @@ machine encode_git_user(
 
 machine encode_git_port(
     enc: @mutable BoundedEncoder,
-    has_port: bool,
+    has_port: bool8,
     port: u16
 ) -> u64 {
     transition (has_port) {
@@ -1129,7 +1129,7 @@ public machine encode_resolution(
 machine lineage_matches_resolution(
     lineage_tag: u8,
     resolution_tag: u8
-) -> bool {
+) -> bool8 {
     match {
         lineage_tag == TAG_LIN_GITHUB || lineage_tag == TAG_LIN_GITLAB || lineage_tag == TAG_LIN_GIT -> resolution_tag == TAG_RES_GIT,
         lineage_tag == TAG_LIN_WORKSPACE -> resolution_tag == TAG_RES_WORKSPACE,

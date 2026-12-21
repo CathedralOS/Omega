@@ -24,7 +24,7 @@ public machine parse_row_kind_name(
 public machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |aw|::digests_equal(left, right)
 }
 
@@ -65,7 +65,7 @@ public machine match_occurrences_to_packages_in_slice(
 
 public machine writer_new(
     maximum: u64,
-    section_terminator: bool
+    section_terminator: bool8
 ) -> |tf|::FramedWriter {
     |tf|::writer_new(maximum, section_terminator)
 }
@@ -79,7 +79,7 @@ public machine writer_append_byte(
 
 public machine slice_writer_new(
     maximum: u64,
-    section_terminator: bool
+    section_terminator: bool8
 ) -> |tf|::FramedSliceWriter {
     |tf|::slice_writer_new(maximum, section_terminator)
 }

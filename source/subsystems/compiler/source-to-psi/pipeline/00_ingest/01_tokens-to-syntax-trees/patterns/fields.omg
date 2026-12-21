@@ -19,13 +19,13 @@ public machine has_duplicate_binding(
     source: @[u8],
     earlier: @[|values|::TableMatchField],
     name: |tokens|::TokenSpan
-) -> bool
+) -> bool8
     terminates by earlier.length {
     transition earlier.length == 0 {
         true -> false,
         false -> {
             let action: |values|::MatchFieldAction = earlier[0].action;
-            let duplicate: bool = match action {
+            let duplicate: bool8 = match action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let span: |spans|::SyntaxSpan = binding.source_span.span;
                     span.start < span.end && span.end <= 4294967295 && |tokens|::same_spelling(

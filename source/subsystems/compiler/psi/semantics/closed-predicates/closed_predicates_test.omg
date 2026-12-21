@@ -29,7 +29,7 @@ public machine with_closed_test_bufs<const Test: ClosedTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -719,7 +719,7 @@ public machine test_closed_integer_evaluator(
         wide_pool: @[|bn|::BigInt],
         val_stack: @mutable [|bn|::BigInt],
         iteration_index: u64
-    ) -> bool
+    ) -> bool8
         requires iteration_index <= 4096u64
         terminates by 4096u64 - iteration_index {
         transition iteration_index < 4096u64 {

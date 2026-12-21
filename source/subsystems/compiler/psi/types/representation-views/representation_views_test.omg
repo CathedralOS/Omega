@@ -23,7 +23,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -46,7 +46,7 @@ machine mk_bool(
 }
 
 machine mk_int(
-    is_signed: bool,
+    is_signed: bool8,
     bits: u16
 ) -> |sc|::ScalarTypeDesc {
     |sc|::ScalarTypeDesc {

@@ -40,9 +40,9 @@ public data OverlayFieldDescriptor [copy] {
 public data OverlayBitBacking [copy] {
     backing_id: u64;
     bit_extent: u8;
-    bits: [bool; 64];
-    initialized: [bool; 64];
-    active: bool;
+    bits: [bool8; 64];
+    initialized: [bool8; 64];
+    active: bool8;
 }
 
 public data OverlayCell [copy] {
@@ -53,8 +53,8 @@ public data OverlayCell [copy] {
     backing_id: u64;
     scalar_type: u8;
     initial_value: u64;
-    has_initial_value: bool;
-    active: bool;
+    has_initial_value: bool8;
+    active: bool8;
 }
 
 public data OverlayGroupDefinition [copy] {
@@ -113,8 +113,8 @@ data OverlayGroupKeyTable [copy] {
 }
 
 data BitAccumulationState [copy] {
-    bits: [bool; 64];
-    assigned: [bool; 64];
+    bits: [bool8; 64];
+    assigned: [bool8; 64];
 }
 
 public machine overlay_scalar_bit_width(
@@ -138,7 +138,7 @@ public machine overlay_scalar_value_in_range(
     scalar_type: u8,
     raw_bits: u64,
     bit_count: u8
-) -> bool {
+) -> bool8 {
     let type_width: u8 = overlay_scalar_bit_width(scalar_type);
     match type_width == 0u8 || bit_count == 0u8 || bit_count > 64u8 || bit_count > type_width {
         true -> false,
@@ -183,7 +183,7 @@ public machine overlay_store_add_cell(
     backing_id: u64,
     scalar_type: u8,
     initial_value: u64,
-    has_initial_value: bool
+    has_initial_value: bool8
 ) -> u8 {
     match store.cell_count >= MAX_OVERLAY_CELLS {
         true -> OVERLAY_CAPACITY_EXCEEDED,
@@ -258,7 +258,7 @@ machine validate_field_bit_positions_loop(
     field: @OverlayFieldDescriptor,
     bit_index: u64,
     seen_mask: u64
-) -> bool
+) -> bool8
     requires bit_index <= MAX_OVERLAY_BITS
     terminates by MAX_OVERLAY_BITS - bit_index {
     let total_bits: u64 = field.bit_count as u64;
@@ -296,7 +296,7 @@ machine overlay_scalar_write_loop(
             match position >= (backing.bit_extent as u64) || position >= MAX_OVERLAY_BITS {
                 true -> OVERLAY_BIT_OUT_OF_RANGE,
                 false -> {
-                    let bit_is_set: bool = ((raw_value >> bit_index) & 1u64) != 0u64;
+                    let bit_is_set: bool8 = ((raw_value >> bit_index) & 1u64) != 0u64;
                     backing.bits[position] = bit_is_set;
                     backing.initialized[position] = true;
                     overlay_scalar_write_loop(backing, field, raw_value, bit_index + 1u64)
@@ -429,7 +429,7 @@ machine validate_group_scalar_widths_slice_loop(
     group_fields: @[OverlayFieldDescriptor],
     group_field_count: u64,
     field_index: u64
-) -> bool
+) -> bool8
     requires group_field_count <= group_fields.length
     requires field_index <= group_field_count
     terminates by group_field_count - field_index {
@@ -475,7 +475,7 @@ machine group_extent_slice_loop(
 
 data ResidentCheckOutcome [copy] {
     status: u8;
-    has_inherited_backing: bool;
+    has_inherited_backing: bool8;
     inherited_backing_id: u64;
 }
 
@@ -487,7 +487,7 @@ machine inspect_resident_cells_slice_loop(
     group_fields: @[OverlayFieldDescriptor],
     group_field_count: u64,
     cell_index: u64,
-    has_inherited: bool,
+    has_inherited: bool8,
     inherited_id: u64
 ) -> ResidentCheckOutcome
     requires cell_count <= cells.length
@@ -597,7 +597,7 @@ machine apply_initial_field_bits_loop(
             match position >= MAX_OVERLAY_BITS {
                 true -> OVERLAY_BIT_OUT_OF_RANGE,
                 false -> {
-                    let bit_value: bool = ((initial_value >> bit_index) & 1u64) != 0u64;
+                    let bit_value: bool8 = ((initial_value >> bit_index) & 1u64) != 0u64;
                     match state.assigned[position] && state.bits[position] != bit_value {
                         true -> OVERLAY_STRUCTURAL_CONTENTS_INVALID,
                         false -> {
@@ -681,7 +681,7 @@ machine verify_inherited_bits_loop(
     state: @BitAccumulationState,
     expected_extent: u8,
     bit_position: u64
-) -> bool
+) -> bool8
     requires bit_position <= MAX_OVERLAY_BITS
     terminates by MAX_OVERLAY_BITS - bit_position {
     match backing.bit_extent != expected_extent {
@@ -983,14 +983,14 @@ public machine bind_overlay_group(
 machine group_key_less(
     left_key: OverlayGroupKey,
     right_key: OverlayGroupKey
-) -> bool {
+) -> bool8 {
     left_key.parent_type_id < right_key.parent_type_id || (left_key.parent_type_id == right_key.parent_type_id && left_key.first_field_id < right_key.first_field_id)
 }
 
 machine group_key_equal(
     left_key: OverlayGroupKey,
     right_key: OverlayGroupKey
-) -> bool {
+) -> bool8 {
     left_key.parent_type_id == right_key.parent_type_id && left_key.first_field_id == right_key.first_field_id
 }
 
@@ -1276,7 +1276,7 @@ machine group_fields_share_field_loop(
     right_fields: @[OverlayFieldDescriptor],
     right_count: u64,
     left_index: u64
-) -> bool
+) -> bool8
     requires left_count <= left_fields.length
     requires right_count <= right_fields.length
     requires left_index <= left_count
@@ -1302,11 +1302,11 @@ machine group_conflicts_with_earlier_keys_loop(
     keys: @[OverlayGroupKey],
     current_group: @OverlayGroupDefinition,
     current_field_count: u64,
-    has_inherited: bool,
+    has_inherited: bool8,
     inherited_backing_id: u64,
     scan_index: u64,
     limit_index: u64
-) -> bool
+) -> bool8
     requires cell_count <= cells.length
     requires group_def_count <= group_defs.length
     requires limit_index <= keys.length
@@ -1340,7 +1340,7 @@ machine group_conflicts_with_earlier_keys_loop(
                         true -> earlier_def.field_count,
                         false -> MAX_OVERLAY_GROUP_FIELDS
                     };
-                    let shares_field: bool = earlier_def.parent_type_id == current_group.parent_type_id && group_fields_share_field_loop(
+                    let shares_field: bool8 = earlier_def.parent_type_id == current_group.parent_type_id && group_fields_share_field_loop(
                         @earlier_def.fields[..],
                         earlier_field_count,
                         @current_group.fields[..],
@@ -1350,7 +1350,7 @@ machine group_conflicts_with_earlier_keys_loop(
                     match shares_field {
                         true -> true,
                         false -> {
-                            let shares_backing: bool = match has_inherited {
+                            let shares_backing: bool8 = match has_inherited {
                                 false -> false,
                                 true -> {
                                     let earlier_resident: ResidentCheckOutcome = inspect_resident_cells_slice_loop(
@@ -1564,7 +1564,7 @@ machine validate_group_def_field_counts_slice_loop(
     group_defs: @[OverlayGroupDefinition],
     group_def_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires group_def_count <= group_defs.length
     requires scan_index <= group_def_count
     terminates by group_def_count - scan_index {

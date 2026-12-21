@@ -280,7 +280,7 @@ public machine test_boundary_and_provider()
     let sig_params: [|df|::ProviderSigParam; 1] = [|df|::ProviderSigParam { structural_type: 10u64, qual_start: 0u64, qual_count: 1u64, }];
     let sig_quals: [u64; 1] = [100u64];
     let realized_ceil: [u64; 1] = [1u64];
-    let recv_regions: [bool; 1] = [true];
+    let recv_regions: [bool8; 1] = [true];
 
     let candidate: |df|::ProviderCandidate = |df|::ProviderCandidate {
         receiving_application: 12u64,

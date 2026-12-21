@@ -32,12 +32,12 @@ public machine rp_err_missing_member(
 }
 
 public data ScopeParentNode [copy] {
-    valid: bool;
+    valid: bool8;
     parent: u64;
 }
 
 public data TraitReqEntry [copy] {
-    has_value_fields: bool;
+    has_value_fields: bool8;
     declaring_trait: u64;
     requirement_symbol: u64;
     application_id: u64;
@@ -57,7 +57,7 @@ public data ReqInstanceRow [copy] {
 }
 
 public data ReqLookupInput [copy] {
-    has_binding: bool;
+    has_binding: bool8;
     owner_symbol: u64;
     target_signature: u64;
     target_arguments_hash: u64;
@@ -66,14 +66,14 @@ public data ReqLookupInput [copy] {
     instance_count: u64;
     instances: [ReqInstanceRow; 4];
     enclosing_param_count: u64;
-    receiver_type_ref_valid: bool;
+    receiver_type_ref_valid: bool8;
     next_machine_id: u64;
 }
 
 public data ReqLookupResult [copy] {
     status: u64;
-    reused_by_scope: bool;
-    reused_by_header: bool;
+    reused_by_scope: bool8;
+    reused_by_header: bool8;
     machine_id: u64;
     binding_lookups: u64;
     receiver_ref_lookups: u64;
@@ -131,7 +131,7 @@ machine step_merge_trait_req(
     app_ids: @mutable [u64],
     merged_count: @mutable u64,
     status: @mutable u64
-) -> bool {
+) -> bool8 {
     match cur < incoming.length {
         false -> false,
         true -> {
@@ -181,7 +181,7 @@ machine merge_trait_reqs_loop(
     merged_count: @mutable u64,
     status: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= incoming.length
     terminates by incoming.length - idx {
     match idx < count && idx < incoming.length {
@@ -197,7 +197,7 @@ machine merge_trait_reqs_loop(
 public machine merge_trait_requirement_members(
     incoming: @[TraitReqEntry],
     count: u64,
-    has_property_bounds: bool
+    has_property_bounds: bool8
 ) -> SchemaMergeResult {
     match has_property_bounds {
         true -> SchemaMergeResult { status: rp_err_property_bound(), merged_count: 0u64 },

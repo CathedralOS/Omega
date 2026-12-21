@@ -15,7 +15,7 @@ public trait LocalSourceTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -70,7 +70,7 @@ machine request(
     generation: u32,
     ordinal: u64,
     work: @mutable |authored|::EntryImports
-) -> bool {
+) -> bool8 {
     let path: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(generation, |rel|::SyntaxSourceSpan { source_id: source, span: |rel|::SyntaxSpan { start: 0, end: name.length } })];
     |authored|::request(name, source, generation, |ids|::ident_missing(), @path[..], ordinal, work)
 }
@@ -289,7 +289,7 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
         check(id > 0 && page.source_id.index == id && page.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
         check(page.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && page.resolution_stratum == |custody|::STRATUM_BASE && !page.has_package_identity);
         check(page.source.len > 0 && page.source.start <= pool.length && page.source.len <= pool.length - page.source.start);
-        check(|custody|::text_span_eq(page.path, pool, |custody|::TextSpan { start: 0, len: path.length }, path));
+        check(|custody|::text_span_eq(page.path, pool, |custody|::TextSpan { start: 0, len: path.length }, path) == true);
     }
 }
 
@@ -472,7 +472,7 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
         packages: @[|graph|::PackageKeyDigest],
         edges: @[|graph|::PackageDependencyEdge],
         imports: @mutable |authored|::EntryImports
-    ) -> bool {
+    ) -> bool8 {
         let root: |ids|::Identifier = |ids|::ident_source_backed(
             generation,
             |rel|::SyntaxSourceSpan { source_id: id, span: |rel|::SyntaxSpan { start: 0, end: 3 } }

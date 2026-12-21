@@ -33,9 +33,9 @@ const U64_MAXIMUM: u64 = 18446744073709551615u64;
 public data ByteArrayShapeSummary [copy] {
     shape_kind: u8;
     declared_length: u64;
-    element_is_primitive_integer: bool;
-    element_is_address: bool;
-    element_is_unsigned: bool;
+    element_is_primitive_integer: bool8;
+    element_is_address: bool8;
+    element_is_unsigned: bool8;
     element_bits: u16;
 }
 
@@ -45,14 +45,14 @@ public data ByteArrayLengthResult [copy] {
 }
 
 public data ByteArrayBindSpec [copy] {
-    path_only_field_or_fixed_index: bool;
+    path_only_field_or_fixed_index: bool8;
     parameter_access: u8;
     parameter_multiplicity: u8;
-    parameter_qualifications_empty: bool;
-    parameter_projected_qualifications_empty: bool;
-    place_is_claimed: bool;
-    root_qualifications_empty: bool;
-    root_type_matches_parameter: bool;
+    parameter_qualifications_empty: bool8;
+    parameter_projected_qualifications_empty: bool8;
+    place_is_claimed: bool8;
+    root_qualifications_empty: bool8;
+    root_type_matches_parameter: bool8;
     declared_length: u64;
     supplied_length: u64;
 }
@@ -90,9 +90,9 @@ public machine validate_byte_array_binding(
     spec: ByteArrayBindSpec
 ) -> u8
     reaches none {
-    let access_admitted: bool = spec.parameter_access == BYTE_ACCESS_OWNED || spec.parameter_access == BYTE_ACCESS_SHARED_BORROW || spec.parameter_access == BYTE_ACCESS_MUTABLE_BORROW;
-    let nonlinear_multiplicity: bool = spec.parameter_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.parameter_multiplicity == BYTE_MULTIPLICITY_AFFINE;
-    let header_ok: bool = spec.path_only_field_or_fixed_index && access_admitted && nonlinear_multiplicity && spec.parameter_qualifications_empty
+    let access_admitted: bool8 = spec.parameter_access == BYTE_ACCESS_OWNED || spec.parameter_access == BYTE_ACCESS_SHARED_BORROW || spec.parameter_access == BYTE_ACCESS_MUTABLE_BORROW;
+    let nonlinear_multiplicity: bool8 = spec.parameter_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.parameter_multiplicity == BYTE_MULTIPLICITY_AFFINE;
+    let header_ok: bool8 = spec.path_only_field_or_fixed_index && access_admitted && nonlinear_multiplicity && spec.parameter_qualifications_empty
         && spec.parameter_projected_qualifications_empty && !spec.place_is_claimed && spec.root_qualifications_empty && spec.root_type_matches_parameter;
     match !header_ok {
         true -> BYTE_ARRAY_ERR_INVALID_BINDING,
@@ -107,14 +107,14 @@ public machine validate_byte_array_binding(
 // Mirrors `byte_arrays.rs::check_byte_view_handback`: requires empty projected
 // qualifications, original implies required, and mutual implication for MutableBorrow.
 public machine validate_byte_view_handback(
-    projected_qualifications_empty: bool,
-    original_implies_required: bool,
-    required_implies_original: bool,
+    projected_qualifications_empty: bool8,
+    original_implies_required: bool8,
+    required_implies_original: bool8,
     argument_access: u8
 ) -> u8
     reaches none {
-    let access_valid: bool = argument_access <= BYTE_ACCESS_WRITE_ONLY_BORROW;
-    let mutable_bidirectional_ok: bool = match argument_access == BYTE_ACCESS_MUTABLE_BORROW {
+    let access_valid: bool8 = argument_access <= BYTE_ACCESS_WRITE_ONLY_BORROW;
+    let mutable_bidirectional_ok: bool8 = match argument_access == BYTE_ACCESS_MUTABLE_BORROW {
         true -> required_implies_original,
         false -> true
     };
@@ -126,9 +126,9 @@ public machine validate_byte_view_handback(
 
 // Mirrors `storage.rs::StructuralByteArrayStorage::prepare_replacement` decision.
 public machine classify_byte_array_replacement(
-    has_resident_cells: bool,
-    structural_type_matches: bool,
-    lengths_match: bool
+    has_resident_cells: bool8,
+    structural_type_matches: bool8,
+    lengths_match: bool8
 ) -> u8
     reaches none {
     match !has_resident_cells {
@@ -212,24 +212,24 @@ public machine compute_frame_byte_array_window(
 
 public data RuntimeByteArrayReadWindowResult [copy] {
     status: u8;
-    is_zeroed_view: bool;
+    is_zeroed_view: bool8;
     window_length: u64;
 }
 
 public data RuntimeByteArrayWritePlan [copy] {
     status: u8;
-    needs_lazy_materialization: bool;
+    needs_lazy_materialization: bool8;
     materialize_byte_length: u64;
 }
 
 // Mirrors `storage.rs::runtime_byte_array_length` and `stored_byte_array_length`:
 // returns materialized length, else unmaterialized zeroed `[u8; N]` length, else 0 for initialized empty arrays.
 public machine resolve_runtime_byte_array_length(
-    has_materialized_storage: bool,
+    has_materialized_storage: bool8,
     materialized_length: u64,
-    has_zeroed_byte_array: bool,
+    has_zeroed_byte_array: bool8,
     zeroed_length: u64,
-    is_initialized_empty: bool
+    is_initialized_empty: bool8
 ) -> ByteArrayLengthResult
     reaches none {
     match has_materialized_storage {
@@ -249,11 +249,11 @@ public machine resolve_runtime_byte_array_length(
 // Mirrors `storage.rs::stored_byte_array_read_view` for `ArrayStorageHome::Runtime`:
 // returns an O(1) zeroed read view when backed by `RepeatedZeroedElement` without materializing.
 public machine resolve_runtime_byte_array_read_window(
-    has_materialized_storage: bool,
+    has_materialized_storage: bool8,
     materialized_length: u64,
-    has_zeroed_byte_array: bool,
+    has_zeroed_byte_array: bool8,
     zeroed_length: u64,
-    is_initialized_empty: bool,
+    is_initialized_empty: bool8,
     start_offset: u64,
     end_offset: u64
 ) -> RuntimeByteArrayReadWindowResult
@@ -309,9 +309,9 @@ public machine resolve_runtime_byte_array_read_window(
 
 // Mirrors `storage.rs::runtime_byte_array_mut` lazy materialization on write/borrow/promotion.
 public machine classify_runtime_byte_array_write_materialization(
-    has_materialized_storage: bool,
+    has_materialized_storage: bool8,
     materialized_length: u64,
-    has_zeroed_byte_array: bool,
+    has_zeroed_byte_array: bool8,
     zeroed_length: u64,
     write_index: u64
 ) -> RuntimeByteArrayWritePlan
@@ -403,13 +403,13 @@ public const FIXED_ARRAY_ARG_SHARED_SNAPSHOT: u8 = 10u8;
 public const FIXED_ARRAY_ARG_MUTABLE_ARRAY: u8 = 11u8;
 
 public data LoanedByteArrayFrameSpec [copy] {
-    has_element_view_loan: bool;
-    has_complete_scalar_array_frame: bool;
-    has_frame_array: bool;
+    has_element_view_loan: bool8;
+    has_complete_scalar_array_frame: bool8;
+    has_frame_array: bool8;
     frame_structural_type: u64;
     loan_structural_type: u64;
-    loan_matches_descriptor_home: bool;
-    leaf_shape_valid: bool;
+    loan_matches_descriptor_home: bool8;
+    leaf_shape_valid: bool8;
     leaf_shape_count: u64;
     frame_array_len: u64;
 }
@@ -421,64 +421,64 @@ public data EstablishByteArrayBindingSpec [copy] {
     extent_fixed_capacity: u64;
     // Borrowed-storage inputs.
     descriptor_length: u64;
-    value_qualifications_empty: bool;
+    value_qualifications_empty: bool8;
     reborrowed_binding_kind: u8;
-    reborrowed_has_descriptor_home: bool;
+    reborrowed_has_descriptor_home: bool8;
     // Aggregate-view inputs.
-    has_aggregate_view_tip: bool;
-    aggregate_view_is_byte_array: bool;
+    has_aggregate_view_tip: bool8;
+    aggregate_view_is_byte_array: bool8;
     aggregate_view_array_length: u64;
     aggregate_view_byte_length: u64;
-    has_backing_collection: bool;
+    has_backing_collection: bool8;
     // Backing-storage inputs.
-    backing_is_byte_array: bool;
+    backing_is_byte_array: bool8;
     backing_array_length: u64;
     stored_byte_length: u64;
-    referent_qualifications_empty: bool;
+    referent_qualifications_empty: bool8;
 }
 
 public data ArrayViewArgumentSpec [copy] {
     parameter_access: u8;
-    parameter_is_borrowed_byte_carrier: bool;
+    parameter_is_borrowed_byte_carrier: bool8;
     argument_access: u8;
-    place_is_claimed: bool;
-    fixed_array_handled: bool;
-    is_view_descriptor_parameter: bool;
-    argument_path_is_empty: bool;
-    has_byte_sequence_binding: bool;
-    binding_is_immutable: bool;
-    mutable_array_has_descriptor_home: bool;
+    place_is_claimed: bool8;
+    fixed_array_handled: bool8;
+    is_view_descriptor_parameter: bool8;
+    argument_path_is_empty: bool8;
+    has_byte_sequence_binding: bool8;
+    binding_is_immutable: bool8;
+    mutable_array_has_descriptor_home: bool8;
     // Handback checks (`check_byte_view_handback`).
-    value_projected_qualifications_empty: bool;
-    original_implies_required: bool;
-    required_implies_original: bool;
+    value_projected_qualifications_empty: bool8;
+    original_implies_required: bool8;
+    required_implies_original: bool8;
     // Type identity & re-presentation fields.
     value_structural_type: u64;
     parameter_structural_type: u64;
-    source_found: bool;
+    source_found: bool8;
     source_structural_type: u64;
     source_access: u8;
     binding_access: u8;
     source_carrier_kind: u8;
     parameter_carrier_kind: u8;
-    window_valid: bool;
-    window_backing_path_empty: bool;
+    window_valid: bool8;
+    window_backing_path_empty: bool8;
     window_offset: u64;
     window_length: u64;
-    reborrowed_is_immutable: bool;
+    reborrowed_is_immutable: bool8;
     reborrowed_byte_length: u64;
 }
 
 public data FixedArrayArgumentSpec [copy] {
-    is_byte_array: bool;
+    is_byte_array: bool8;
     array_length: u64;
-    has_producing_operation: bool;
-    producing_result_is_structural: bool;
+    has_producing_operation: bool8;
+    producing_result_is_structural: bool8;
     producing_result_multiplicity: u8;
-    producing_result_claims_empty: bool;
-    source_found: bool;
-    source_type_matches_root: bool;
-    loan_window_valid: bool;
+    producing_result_claims_empty: bool8;
+    source_found: bool8;
+    source_type_matches_root: bool8;
+    loan_window_valid: bool8;
     stored_byte_length: u64;
     parameter_access: u8;
     window_offset: u64;
@@ -493,7 +493,7 @@ public data FixedArrayArgumentResult [copy] {
 
 machine is_reading_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == BYTE_ACCESS_SHARED_BORROW || access == BYTE_ACCESS_MUTABLE_BORROW
 }
@@ -503,7 +503,7 @@ machine is_reading_borrow(
 // and leaf count all match the live frame array.
 public machine validate_loaned_byte_array_frame(
     spec: LoanedByteArrayFrameSpec
-) -> bool
+) -> bool8
     reaches none {
     spec.has_element_view_loan && spec.has_complete_scalar_array_frame && spec.has_frame_array && spec.frame_structural_type == spec.loan_structural_type
         && spec.loan_matches_descriptor_home && spec.leaf_shape_valid && spec.leaf_shape_count == spec.frame_array_len
@@ -542,11 +542,11 @@ public machine classify_byte_array_establishment(
         s: EstablishByteArrayBindingSpec
     ) -> u8
         reaches none {
-        let extent_ok: bool = match s.extent_kind == COLLECTION_EXTENT_FIXED {
+        let extent_ok: bool8 = match s.extent_kind == COLLECTION_EXTENT_FIXED {
             true -> s.descriptor_length == s.extent_fixed_capacity,
             false -> s.extent_kind == COLLECTION_EXTENT_STORED_LENGTH
         };
-        let mutable_qual_blocked: bool = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.value_qualifications_empty;
+        let mutable_qual_blocked: bool8 = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.value_qualifications_empty;
         match mutable_qual_blocked || !extent_ok {
             true -> ESTABLISH_ERR_INVALID_QUAL_OR_EXTENT,
             false ->
@@ -577,7 +577,7 @@ public machine classify_byte_array_establishment(
         s: EstablishByteArrayBindingSpec
     ) -> u8
         reaches none {
-        let valid: bool = s.aggregate_view_is_byte_array && s.source_access == BYTE_ACCESS_SHARED_BORROW && s.extent_kind == COLLECTION_EXTENT_FIXED
+        let valid: bool8 = s.aggregate_view_is_byte_array && s.source_access == BYTE_ACCESS_SHARED_BORROW && s.extent_kind == COLLECTION_EXTENT_FIXED
             && s.extent_fixed_capacity == s.aggregate_view_array_length && s.aggregate_view_byte_length == s.aggregate_view_array_length && s.has_backing_collection;
         match valid {
             true -> ESTABLISH_SHARED_AGGREGATE_ARRAY,
@@ -589,9 +589,9 @@ public machine classify_byte_array_establishment(
         s: EstablishByteArrayBindingSpec
     ) -> u8
         reaches none {
-        let mutable_qual_blocked: bool = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.referent_qualifications_empty;
-        let extent_ok: bool = s.extent_kind == COLLECTION_EXTENT_FIXED && s.extent_fixed_capacity == s.backing_array_length;
-        let length_ok: bool = s.stored_byte_length == s.backing_array_length;
+        let mutable_qual_blocked: bool8 = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.referent_qualifications_empty;
+        let extent_ok: bool8 = s.extent_kind == COLLECTION_EXTENT_FIXED && s.extent_fixed_capacity == s.backing_array_length;
+        let length_ok: bool8 = s.stored_byte_length == s.backing_array_length;
         match !s.backing_is_byte_array || mutable_qual_blocked || !extent_ok || !length_ok {
             true -> ESTABLISH_ERR_INVALID_BACKING,
             false ->
@@ -669,13 +669,13 @@ public machine classify_array_view_argument(
         s: ArrayViewArgumentSpec
     ) -> u8
         reaches none {
-        let source_matches: bool = s.source_found && s.source_structural_type == s.value_structural_type && s.source_access == s.binding_access;
-        let carrier_ok: bool = match s.binding_is_immutable {
+        let source_matches: bool8 = s.source_found && s.source_structural_type == s.value_structural_type && s.source_access == s.binding_access;
+        let carrier_ok: bool8 = match s.binding_is_immutable {
             true -> s.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && s.parameter_carrier_kind == BYTE_CARRIER_BORROWED_VIEW,
             false ->
                 s.parameter_access == BYTE_ACCESS_SHARED_BORROW && s.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && s.parameter_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW
         };
-        let window_ok: bool = s.window_valid && s.window_backing_path_empty && s.window_offset == 0u64 && s.reborrowed_is_immutable && s.reborrowed_byte_length == s.window_length
+        let window_ok: bool8 = s.window_valid && s.window_backing_path_empty && s.window_offset == 0u64 && s.reborrowed_is_immutable && s.reborrowed_byte_length == s.window_length
             && (s.binding_is_immutable || s.value_projected_qualifications_empty);
         match source_matches && carrier_ok && window_ok {
             true -> ARRAY_VIEW_REBOUND_IMMUTABLE,
@@ -699,8 +699,8 @@ public machine classify_fixed_array_argument(
                 end_offset: 0u64
             },
         false -> {
-            let producing_nonlinear: bool = spec.producing_result_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.producing_result_multiplicity == BYTE_MULTIPLICITY_AFFINE;
-            let producing_blocked: bool = spec.has_producing_operation && spec.producing_result_is_structural && (!producing_nonlinear || !spec.producing_result_claims_empty);
+            let producing_nonlinear: bool8 = spec.producing_result_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.producing_result_multiplicity == BYTE_MULTIPLICITY_AFFINE;
+            let producing_blocked: bool8 = spec.has_producing_operation && spec.producing_result_is_structural && (!producing_nonlinear || !spec.producing_result_claims_empty);
             match producing_blocked || !spec.source_found || !spec.source_type_matches_root || !spec.loan_window_valid {
                 true -> FixedArrayArgumentResult {
                         status: FIXED_ARRAY_ARG_ERR_INVALID,

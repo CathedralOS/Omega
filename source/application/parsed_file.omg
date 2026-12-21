@@ -23,7 +23,7 @@ public data Query [copy] {
 public machine inspect(
     query: Query,
     path: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -41,7 +41,7 @@ public machine inspect(
         },
         |input|::Result::Loaded { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-            let success: bool = match length <= storage.length {
+            let success: bool8 = match length <= storage.length {
                 true -> {
                     parse_bytes(query, path, @storage[0..length])
                 },
@@ -79,7 +79,7 @@ machine parse_in_workspace(
     path: @[u8],
     bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText
-) -> bool
+) -> bool8
     reaches |process|::StandardError
     crashes? Trap {
     mutable reason: [u8; 1024];
@@ -107,7 +107,7 @@ machine inspect_in_slots(
     path: @[u8],
     bytes: @[u8],
     slots: @mutable [|syntax|::ParsedText]
-) -> bool
+) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError
     crashes? Trap {
     transition {
@@ -123,7 +123,7 @@ machine inspect_in_slots(
 }
 
 machine allocation_failed(
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
     false
@@ -135,7 +135,7 @@ machine parse_valid_source(
     query: Query,
     path: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -148,7 +148,7 @@ machine parse_valid_source(
                 |vm|::VirtualMemoryResult::Failed { code } -> allocation_failed(),
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
-                    let success: bool = inspect_in_slots(
+                    let success: bool8 = inspect_in_slots(
                         query,
                         path,
                         bytes,
@@ -167,7 +167,7 @@ machine parse_bytes(
     query: Query,
     path: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -181,7 +181,7 @@ machine valid_encoding(
     query: Query,
     path: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     mutable message: [u8; 1152];
     transition |src|::validate_source_encoding(bytes) {
@@ -212,7 +212,7 @@ machine report(
     start: u64,
     end: u64,
     reason: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     mutable message: [u8; 1152];
     match query {

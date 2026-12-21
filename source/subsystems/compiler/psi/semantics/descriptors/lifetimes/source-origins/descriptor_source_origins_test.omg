@@ -6,7 +6,7 @@ public trait DescriptorSourceOriginsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -53,8 +53,8 @@ public machine test_read_stages_and_selected_input_ref()
         symbolic_ok: false
     }) == |dso|::READ_STAGE_UNREPRESENTABLE);
 
-    let good_steps: [bool; 3] = [false, true, true];
-    let bad_steps: [bool; 2] = [true, true];
+    let good_steps: [bool8; 3] = [false, true, true];
+    let bad_steps: [bool8; 2] = [true, true];
     let check_ok: |dso|::SelectedInputRefCheck = |dso|::SelectedInputRefCheck {
         slot_kind: |dso|::SLOT_BORROWED_STORAGE,
         current_is_ref: true,

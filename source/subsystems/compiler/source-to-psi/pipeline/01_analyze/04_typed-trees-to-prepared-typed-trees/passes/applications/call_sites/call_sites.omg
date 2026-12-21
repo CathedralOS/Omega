@@ -33,21 +33,21 @@ public const BINDING_KIND_STATIC: u8 = 0u8;
 public const BINDING_KIND_RUNTIME_VALUE: u8 = 1u8;
 
 public data SymbolEntry [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     kind: u8;
     parent_symbol: u64;
 }
 
 public data EnteredMachineResult [copy] {
-    found: bool;
+    found: bool8;
     machine_symbol: u64;
-    entered_via_state: bool;
+    entered_via_state: bool8;
 }
 
 public data TypeReferenceEntry [copy] {
     kind: u8;
     base_type_index: u64;
-    is_finite_callable_family: bool;
+    is_finite_callable_family: bool8;
 }
 
 public data SiteDescriptor [copy] {
@@ -56,17 +56,17 @@ public data SiteDescriptor [copy] {
 }
 
 public data AppliedSiteInfo [copy] {
-    valid: bool;
+    valid: bool8;
     target_symbol: u64;
     application_handle: u64;
-    selected_otherwise: bool;
+    selected_otherwise: bool8;
 }
 
 public data CallNodeRow [copy] {
     site_kind: u8;
     target_symbol: u64;
     application_handle: u64;
-    has_dispatch: bool;
+    has_dispatch: bool8;
     dispatch_realization_state: u64;
     static_argument_count: u64;
     argument_offset: u64;
@@ -77,9 +77,9 @@ public data ExpressionScanRow [copy] {
     handle: u64;
     kind: u8;
     target_symbol: u64;
-    has_application_arguments: bool;
+    has_application_arguments: bool8;
     carrier_type_index: u64;
-    carrier_valid: bool;
+    carrier_valid: bool8;
 }
 
 public data MachineParameterRange [copy] {
@@ -92,12 +92,12 @@ public data ApplicationBindingRow [copy] {
     kind: u8;
     subject_symbol: u64;
     expression_handle: u64;
-    expression_valid: bool;
+    expression_valid: bool8;
 }
 
 public data EnterRuntimeOutcome [copy] {
-    rewritten: bool;
-    insufficient_capacity: bool;
+    rewritten: bool8;
+    insufficient_capacity: bool8;
     new_argument_count: u64;
     synthesized_name_count: u64;
 }
@@ -107,7 +107,7 @@ public data EnterRuntimeOutcome [copy] {
 public machine entered_machine(
     symbols: @[SymbolEntry],
     target_symbol: u64,
-    target_valid: bool
+    target_valid: bool8
 ) -> EnteredMachineResult {
     match target_valid && target_symbol < symbols.length {
         false -> EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
@@ -144,7 +144,7 @@ public machine classify_applied_site(
                 selected_otherwise: false
             },
         false -> {
-            let elsewhere: bool = node.has_dispatch && node.dispatch_realization_state != node.target_symbol;
+            let elsewhere: bool8 = node.has_dispatch && node.dispatch_realization_state != node.target_symbol;
             AppliedSiteInfo {
                 valid: true,
                 target_symbol: node.target_symbol,
@@ -162,7 +162,7 @@ machine unwrap_constrained_family_loop(
     carrier: u64,
     checkpoint: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires depth <= nodes.length
     terminates by nodes.length - depth {
     transition depth < nodes.length && carrier < nodes.length {
@@ -188,8 +188,8 @@ machine unwrap_constrained_family_loop(
 public machine is_finite_family_machine_value(
     type_nodes: @[TypeReferenceEntry],
     carrier_index: u64,
-    carrier_valid: bool
-) -> bool {
+    carrier_valid: bool8
+) -> bool8 {
     carrier_valid && unwrap_constrained_family_loop(type_nodes, carrier_index, carrier_index, 0u64)
 }
 
@@ -233,7 +233,7 @@ machine append_body_expression_sites_loop(
                     |output|::include_row(site_count, sites_out.length)
                 },
                 row.kind == EXPR_KIND_MACHINE_VALUE -> {
-                    let include_value: bool = row.has_application_arguments || is_finite_family_machine_value(
+                    let include_value: bool8 = row.has_application_arguments || is_finite_family_machine_value(
                         type_nodes,
                         row.carrier_type_index,
                         row.carrier_valid
@@ -282,7 +282,7 @@ machine all_clause_params_computational_loop(
     parameter_offset: u64,
     parameter_count: u64,
     parameter_index: u64
-) -> bool
+) -> bool8
     requires parameter_offset <= parameter_kinds.length
     requires parameter_count <= parameter_kinds.length - parameter_offset
     requires parameter_index <= parameter_count
@@ -346,7 +346,7 @@ machine append_clause_sites_loop(
                                 false -> site_count,
                                 true -> {
                                     let range: MachineParameterRange = machines[machine_slot];
-                                    let eligible: bool = range.parameter_count > 0u64 && range.parameter_offset <= parameter_kinds.length && range.parameter_count <= parameter_kinds.length - range.parameter_offset
+                                    let eligible: bool8 = range.parameter_count > 0u64 && range.parameter_offset <= parameter_kinds.length && range.parameter_count <= parameter_kinds.length - range.parameter_offset
                                         && all_clause_params_computational_loop(parameter_kinds, range.parameter_offset, range.parameter_count, 0u64);
                                     match eligible {
                                         true -> {
@@ -511,14 +511,14 @@ public machine build_runtime_entered_arguments(
 }
 
 public data RuntimeCallableContractSummary [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     type_parameter_count: u64;
 }
 
 machine has_generic_runtime_callable_contract_loop(
     contracts: @[RuntimeCallableContractSummary],
     contract_index: u64
-) -> bool
+) -> bool8
     requires contract_index <= contracts.length
     terminates by contracts.length - contract_index {
     transition contract_index < contracts.length {
@@ -538,7 +538,7 @@ machine has_generic_runtime_callable_contract_loop(
 // ordinary runtime contracts when no contract carries generic type parameters.
 public machine has_generic_runtime_callable_contract(
     contracts: @[RuntimeCallableContractSummary]
-) -> bool {
+) -> bool8 {
     has_generic_runtime_callable_contract_loop(contracts, 0u64)
 }
 
@@ -546,6 +546,6 @@ public machine has_generic_runtime_callable_contract(
 // in `sites::is_finite_family_machine_value` and `finite_families::specialize_machine_value`.
 public machine can_contract_be_finite_family(
     contract: RuntimeCallableContractSummary
-) -> bool {
+) -> bool8 {
     contract.is_valid && contract.type_parameter_count > 0u64
 }

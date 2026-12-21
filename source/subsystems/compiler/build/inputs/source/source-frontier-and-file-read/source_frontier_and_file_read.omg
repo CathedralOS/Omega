@@ -11,7 +11,7 @@ use source_frontier.omg;
 public machine metadata_is_unchanged(
     expected: |file_read_drift|::CanonicalFileMetadata,
     observed: |file_read_drift|::CanonicalFileMetadata
-) -> bool {
+) -> bool8 {
     |file_read_drift|::metadata_is_unchanged(expected, observed)
 }
 
@@ -19,9 +19,8 @@ public machine registered_root_contains_build_file(
     build_files_sorted: @[u64],
     len: u64,
     file_id: u64
-) -> bool
-    requires len <= build_files_sorted.length
-{
+) -> bool8
+    requires len <= build_files_sorted.length {
     |source_frontier|::registered_root_contains_build_file(build_files_sorted, len, file_id)
 }
 
@@ -29,9 +28,8 @@ public machine registered_root_contains_build_file_presorted(
     build_files_sorted: @[u64],
     len: u64,
     file_id: u64
-) -> bool
-    requires len <= build_files_sorted.length
-{
+) -> bool8
+    requires len <= build_files_sorted.length {
     |source_frontier|::registered_root_contains_build_file_presorted(build_files_sorted, len, file_id)
 }
 
@@ -40,8 +38,7 @@ public machine insert_sorted_unique_u64_presorted(
     len: u64,
     file_id: u64
 ) -> |source_frontier|::SortedInsertResult
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     |source_frontier|::insert_sorted_unique_u64_presorted(buf, len, file_id)
 }
 
@@ -50,7 +47,6 @@ public machine insert_visited_operand_presorted(
     len: u64,
     key: |source_frontier|::OperandVisitKey
 ) -> |source_frontier|::SortedInsertResult
-    requires len <= visited.length
-{
+    requires len <= visited.length {
     |source_frontier|::insert_visited_operand_presorted(visited, len, key)
 }

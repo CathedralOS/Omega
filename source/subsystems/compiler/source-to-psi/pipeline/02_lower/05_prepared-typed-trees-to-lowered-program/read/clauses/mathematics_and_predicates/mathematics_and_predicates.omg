@@ -19,15 +19,15 @@ public machine elide_leading_levels(
 public machine record_depends_on_type_field(
     entries: @[|math|::MathFieldEntry],
     record_id: u64
-) -> bool {
+) -> bool8 {
     |math|::record_depends_on_type_field(entries, record_id)
 }
 
 public machine formal_subject_matches(
     slots: @[|preds|::FormalSlot],
-    is_scalar_value: bool,
+    is_scalar_value: bool8,
     target_id: u64
-) -> bool {
+) -> bool8 {
     |preds|::formal_subject_matches(slots, is_scalar_value, target_id)
 }
 
@@ -45,10 +45,10 @@ public machine collect_domain_one(
     defs: @[|preds|::DomainDef],
     facts: @[|preds|::DomainFact],
     dom: u64,
-    nested: bool,
+    nested: bool8,
     frames: @mutable [|preds|::CollectFrame],
     expanded_dom: @mutable [u64],
-    expanded_nested: @mutable [bool],
+    expanded_nested: @mutable [bool8],
     exp_len: u64,
     out_facts: @mutable [u64],
     out_len: u64
@@ -73,7 +73,7 @@ public machine plan_of_value_reads(
 public machine sort_level_into(
     exprs: @[|math|::LevelExpr],
     binders: @[u64],
-    is_named_arg: bool,
+    is_named_arg: bool8,
     arg_symbol_or_expr: u64,
     work_idx: @mutable [u64],
     work_phase: @mutable [u64],
@@ -89,7 +89,7 @@ public machine type_reference_sort_with_levels_into(
     exprs: @[|math|::LevelExpr],
     level_binders: @[u64],
     sort_kind: u64,
-    is_named_arg: bool,
+    is_named_arg: bool8,
     arg_symbol_or_expr: u64,
     work_idx: @mutable [u64],
     work_phase: @mutable [u64],
@@ -105,7 +105,7 @@ public machine is_mathematical_term_into(
     nodes: @[|math|::MathTermNode],
     root: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     |math|::is_mathematical_term_into(nodes, root, stack, visited)
 }

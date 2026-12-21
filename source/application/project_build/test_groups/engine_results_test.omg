@@ -13,7 +13,7 @@ public trait EngineResultTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -43,7 +43,7 @@ machine observed(
 
 machine outcome(
     plan: |engine_plan|::Plan,
-    compare: bool,
+    compare: bool8,
     psi: |results|::Psi,
     native: |results|::Native
 ) -> |diagnostic|::Failure {

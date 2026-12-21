@@ -7,7 +7,7 @@ use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -42,7 +42,7 @@ machine refers(
     page: @|resolve_batch|::ResolvedPage,
     declaration: u32,
     end: u64
-) -> bool
+) -> bool8
     terminates by end {
     transition {
         declaration == 0 || end == 0 || end > page.type_syms.length -> false,

@@ -19,8 +19,8 @@ public machine mark_address(
     layout: @|scalar|::FieldLayout,
     records: @mutable |inputs|::Table,
     place: u64,
-    entry: bool
-) -> bool {
+    entry: bool8
+) -> bool8 {
     transition {
         // An owned array is presented from immutable backing. A distinct
         // observable address would require a private copy in this frame.
@@ -55,18 +55,18 @@ public machine establish_reference(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
     layout: @|scalar|::FieldLayout,
-    entry: bool,
+    entry: bool8,
     records: @mutable |inputs|::Table
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     mutable source: |operands|::StructuralArgument;
     let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
     pos.offset = reader.offset;
     let place: u64 = source.place;
     let result: u64 = produced.prefix.slot_id;
-    let record: bool = result != 0 && result <= locals.slots.length && locals.slots[result - 1].record_loan;
-    let scalar: bool = !record && source.path.len == 0;
-    let local: bool = scalar && place >(layout.parameters.span.count as u64) && place <= locals.slots.length && locals.slots[place - 1].primitive
+    let record: bool8 = result != 0 && result <= locals.slots.length && locals.slots[result - 1].record_loan;
+    let scalar: bool8 = !record && source.path.len == 0;
+    let local: bool8 = scalar && place >(layout.parameters.span.count as u64) && place <= locals.slots.length && locals.slots[place - 1].primitive
         && locals.slots[place - 1].producer != 0 && |local_records|::stable_record(locals, place) && source.access == |tags|::ACCESS_MUTABLE_BORROW;
     mutable input: |inputs|::Input = |inputs|::Input { place: place, access: source.access, .. };
     transition {
@@ -115,7 +115,7 @@ public machine subslice(
     op: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     mutable source: |operands|::StructuralArgument;
     let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
@@ -125,7 +125,7 @@ public machine subslice(
     let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
     let result: u64 = produced.prefix.slot_id;
     let place: u64 = source.place;
-    let byte_only: bool = op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
+    let byte_only: bool8 = op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
     pos.offset = reader.offset;
     transition {
         status != |err|::CODEC_OK || source.path.len != 0 -> false,
@@ -139,20 +139,20 @@ public machine subslice(
         _ -> {
             let source_home: |local_records|::Place = locals.slots[place - 1];
             let target_home: |local_records|::Place = locals.slots[result - 1];
-            let writable: bool = target_home.view_mutable;
-            let source_allowed: bool = locals.open_reference == 0 && (|local_records|::is_open_view(locals, place) || |local_records|::is_shared(locals, place)
+            let writable: bool8 = target_home.view_mutable;
+            let source_allowed: bool8 = locals.open_reference == 0 && (|local_records|::is_open_view(locals, place) || |local_records|::is_shared(locals, place)
                 || (source_home.byte_literal && (!locals.closed || |sets|::contains (locals.copies, place))) || (source_home.view_mutable && !|local_records|::is_write_only(
                 locals,
                 place
             ))) && !|local_records|::open_view_conflicts_borrow(locals, place, writable);
-            let access_ok: bool = match {
+            let access_ok: bool8 = match {
                 byte_only -> !writable && source.access == |tags|::ACCESS_SHARED_BORROW,
                 writable -> source.access == |tags|::ACCESS_MUTABLE_BORROW && source_home.view_mutable,
                 _ -> source.access == |tags|::ACCESS_SHARED_BORROW || (source.access == |tags|::ACCESS_MUTABLE_BORROW && source_home.view_mutable)
             };
             let source_element: |scalar|::ScalarType = |element_views|::view_scalar_type(source_home);
             let target_element: |scalar|::ScalarType = |element_views|::view_scalar_type(target_home);
-            let record_view: bool = target_home.view_field_count > 0;
+            let record_view: bool8 = target_home.view_field_count > 0;
             let stride: u64 = match record_view {
                 true -> target_home.view_stride,
                 false -> |element_views|::view_stride(target_element)
@@ -195,10 +195,10 @@ public machine establish_byte_view(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
     layout: @|scalar|::FieldLayout,
-    entry: bool,
+    entry: bool8,
     records: @mutable |inputs|::Table
-) -> bool {
-    let writable: bool = op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
+) -> bool8 {
+    let writable: bool8 = op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
     let expected_access: u8 = match writable {
         true -> |tags|::ACCESS_MUTABLE_BORROW,
         false -> |tags|::ACCESS_SHARED_BORROW
@@ -333,7 +333,7 @@ public machine view_copy_fields_match(
     source_home: |local_records|::Place,
     target_place: u64,
     field_index: u64
-) -> bool
+) -> bool8
     requires field_index <= source_home.view_field_count
     terminates by source_home.view_field_count - field_index {
     transition field_index == source_home.view_field_count {
@@ -380,7 +380,7 @@ public machine read_byte_sequence_literal(
     locals: @mutable |local_records|::Locals,
     literals: @mutable [u8],
     literal_count: @mutable u64
-) -> bool {
+) -> bool8 {
     locals.retire = |sets|::PlaceSet { .. };
     transition {
         op.kind != |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || op.result.id != 0 || !|scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()) ->

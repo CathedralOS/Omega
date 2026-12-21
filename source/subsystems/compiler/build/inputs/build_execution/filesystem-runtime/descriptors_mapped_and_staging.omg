@@ -52,18 +52,18 @@ public data DescriptorRow [copy] {
 public data ReaderSlotOutcome [copy] {
     slot: u64;
     fd: i32;
-    valid: bool;
+    valid: bool8;
 }
 
 public data ErrnoMapping [copy] {
-    is_fatal: bool;
+    is_fatal: bool8;
     errno: i32;
     io_kind: u8;
 }
 
 public data MappedCheckOutcome [copy] {
-    allowed: bool;
-    refuse_access: bool;
+    allowed: bool8;
+    refuse_access: bool8;
     errno: i32;
     io_kind: u8;
 }
@@ -74,8 +74,7 @@ public machine resolve_reader_slot(
     descriptors: @[DescriptorRow],
     desc_count: u64
 ) -> ReaderSlotOutcome
-    requires desc_count <= descriptors.length
-{
+    requires desc_count <= descriptors.length {
     transition handle < 3u64 || handle > 2147483647u64 {
         true -> ReaderSlotOutcome { valid: false, slot: 0u64, fd: -1i32 },
         false -> {
@@ -96,7 +95,7 @@ public machine resolve_reader_slot(
 // Mirrors `descriptors::open` flag check (`flags == 0` -> read ok; write flags -> EACCES; other -> ENOTSUP 45).
 public machine classify_open_flags(
     flags: i32,
-    wants_write: bool
+    wants_write: bool8
 ) -> u8 {
     transition wants_write || (flags & 3i32) != 0i32 {
         true -> OPEN_FLAGS_REFUSE_WRITE,
@@ -179,7 +178,7 @@ public machine map_last_errno_to_io_kind(
 // Mirrors `mapped::mapped_error` ErrorKind -> errno mapping.
 public machine map_mapped_io_kind_to_errno(
     io_kind: u8,
-    has_raw_os_error: bool,
+    has_raw_os_error: bool8,
     raw_os_error: i32
 ) -> i32 {
     transition io_kind == IO_ERR_NOT_FOUND {
@@ -215,11 +214,11 @@ public machine map_mapped_io_kind_to_errno(
 
 // Mirrors `mapped::mapped_file` permission and fallback error classification.
 public machine check_mapped_access(
-    mapping_found: bool,
-    mapping_is_read_write: bool,
-    access_is_read: bool,
+    mapping_found: bool8,
+    mapping_is_read_write: bool8,
+    access_is_read: bool8,
     lookup_error_kind: u8,
-    has_raw_os_error: bool,
+    has_raw_os_error: bool8,
     raw_os_error: i32
 ) -> MappedCheckOutcome {
     transition mapping_found && (access_is_read || mapping_is_read_write) {
@@ -255,11 +254,10 @@ machine has_active_output_writer(
     desc_count: u64,
     idx: u64,
     target: |obl|::TextSpan
-) -> bool
+) -> bool8
     requires desc_count <= descriptors.length
     requires idx <= desc_count
-    terminates by desc_count - idx
-{
+    terminates by desc_count - idx {
     transition idx == desc_count {
         true -> false,
         false -> {
@@ -278,11 +276,10 @@ machine is_sealed_path(
     sealed_count: u64,
     idx: u64,
     target: |obl|::TextSpan
-) -> bool
+) -> bool8
     requires sealed_count <= sealed.length
     requires idx <= sealed_count
-    terminates by sealed_count - idx
-{
+    terminates by sealed_count - idx {
     transition idx == sealed_count {
         true -> false,
         false -> {
@@ -297,10 +294,10 @@ machine is_sealed_path(
 // Mirrors `readers::open_file` routing across delegated, mapped, sealed output, active writer, and source root.
 public machine route_open_file_read(
     pool: @[u8],
-    has_delegated: bool,
-    starts_with_slash: bool,
-    is_canonical_relative: bool,
-    absent_from_source_snapshot: bool,
+    has_delegated: bool8,
+    starts_with_slash: bool8,
+    is_canonical_relative: bool8,
+    absent_from_source_snapshot: bool8,
     sealed: @[|obl|::SealedOutputRow],
     sealed_count: u64,
     descriptors: @[DescriptorRow],
@@ -308,8 +305,7 @@ public machine route_open_file_read(
     target: |obl|::TextSpan
 ) -> u8
     requires sealed_count <= sealed.length
-    requires desc_count <= descriptors.length
-{
+    requires desc_count <= descriptors.length {
     transition has_delegated {
         true -> OPEN_ROUTE_DELEGATED,
         false -> {
@@ -338,7 +334,7 @@ public machine route_open_file_read(
 
 // Mirrors `staging::private_destination`.
 public machine check_private_destination(
-    is_canonical_relative: bool,
+    is_canonical_relative: bool8,
     source_snapshot_lookup: u8
 ) -> u8 {
     transition !is_canonical_relative {

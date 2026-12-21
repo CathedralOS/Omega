@@ -137,11 +137,10 @@ machine slices_equal_loop(
     a: @[u8],
     b: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires byte_index <= a.length
-    terminates by a.length - byte_index
-{
+    terminates by a.length - byte_index {
     match byte_index < a.length {
         true ->
             match a[byte_index] == b[byte_index] {
@@ -156,7 +155,7 @@ machine spans_equal(
     pool: @[u8],
     a: PathSpan,
     b: PathSpan
-) -> bool {
+) -> bool8 {
     match a.len == b.len {
         true -> {
             let a_off: u64 = a.offset;
@@ -191,9 +190,8 @@ machine span_in_chain_prefix_loop(
     scan_idx: u64,
     stop_idx: u64,
     needle: PathSpan
-) -> bool
-    terminates by scan_idx
-{
+) -> bool8
+    terminates by scan_idx {
     match scan_idx <= stop_idx || scan_idx >= member_count || scan_idx >= members.length {
         true -> false,
         false -> {
@@ -221,8 +219,7 @@ machine validate_catalog_chain_loop(
     out_capacity: u64
 ) -> CatalogResolveResult
     requires seen_count <= out_capacity
-    terminates by cur_idx
-{
+    terminates by cur_idx {
     match cur_idx < member_count && cur_idx < members.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {
@@ -260,8 +257,7 @@ machine reverse_spans_loop(
     right: u64
 )
     requires right < spans.length
-    terminates by right
-{
+    terminates by right {
     match left < right {
         true -> {
             let tmp: PathSpan = spans[left];
@@ -281,8 +277,7 @@ machine write_catalog_chain_loop(
     out_count: u64
 ) -> CatalogResolveResult
     requires out_count <= out_spans.length
-    terminates by cur_idx
-{
+    terminates by cur_idx {
     match cur_idx < member_count && cur_idx < members.length && out_count < out_spans.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {

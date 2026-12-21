@@ -46,7 +46,7 @@ public data CanonicalBindingRecord [copy] {
     declaration_offset: u64;
     declaration_length: u64;
     schema: [u8; 32];
-    has_plan: bool;
+    has_plan: bool8;
     plan: [u8; 32];
     perm_offset: u64;
     perm_count: u64;
@@ -66,33 +66,33 @@ public data CompilationRecoveryResult [copy] {
 }
 
 data WriteCursor [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
 data LineSplit [copy] {
-    found: bool;
+    found: bool8;
     line_end: u64;
     next_offset: u64;
 }
 
 data SpaceSplit [copy] {
-    found: bool;
+    found: bool8;
     space_pos: u64;
 }
 
 data HexDigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
 data U64ParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data SectionReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     payload_offset: u64;
     payload_length: u64;
     next_offset: u64;
@@ -118,20 +118,20 @@ data BindingLoopResult [copy] {
 
 public machine is_valid_role_tag(
     role_tag: u64
-) -> bool {
+) -> bool8 {
     role_tag == ROLE_PROCESS_EXIT_I32 || role_tag == ROLE_FILESYSTEM_HOST_SERVICE || role_tag == ROLE_TIME_HOST_SERVICE || role_tag == ROLE_CONSOLE_IO
 }
 
 public machine digest_is_nonzero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     digest_nonzero_loop(digest, 0u64)
 }
 
 machine digest_nonzero_loop(
     digest: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
@@ -147,7 +147,7 @@ machine digest_nonzero_loop(
 public machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     digests_equal_loop(left, right, 0u64)
 }
 
@@ -155,7 +155,7 @@ machine digests_equal_loop(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
@@ -184,7 +184,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -201,7 +201,7 @@ machine bytes_equal_loop(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> bytes_equal_loop(left, right, 0u64)
@@ -212,7 +212,7 @@ machine bytes_lt_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= left.length
     requires byte_index <= right.length
     terminates by left.length - byte_index {
@@ -230,7 +230,7 @@ machine bytes_lt_loop(
 machine bytes_strictly_lt(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     bytes_lt_loop(left, right, 0u64)
 }
 
@@ -477,7 +477,7 @@ machine encode_permissions_loop(
                 false -> WriteCursor { ok: false, pos: cursor.pos },
                 true -> {
                     let req_bytes: @[u8] = slice_span(text_pool, req_off, req_len);
-                    let order_ok: bool = match rel_index == 0u64 {
+                    let order_ok: bool8 = match rel_index == 0u64 {
                         true -> true,
                         false -> {
                             let prev: CanonicalPermissionRecord = perms[p_idx - 1u64];
@@ -525,7 +525,7 @@ machine encode_bindings_loop(
         false -> cursor,
         true -> {
             let b: CanonicalBindingRecord = bindings[binding_index];
-            let valid_b: bool = is_valid_role_tag(b.role_tag) && digest_is_nonzero(@b.owner) && b.declaration_length > 0u64 && b.declaration_offset <= text_pool.length
+            let valid_b: bool8 = is_valid_role_tag(b.role_tag) && digest_is_nonzero(@b.owner) && b.declaration_length > 0u64 && b.declaration_offset <= text_pool.length
                 && b.declaration_length <= text_pool.length - b.declaration_offset && b.perm_offset <= perms.length && b.perm_count <= perms.length - b.perm_offset;
             transition !valid_b {
                 true -> WriteCursor { ok: false, pos: cursor.pos },
@@ -549,7 +549,7 @@ machine encode_bindings_loop(
 }
 
 data CompEncodeBudget [copy] {
-    fits: bool;
+    fits: bool8;
     remaining: u64;
 }
 
@@ -612,7 +612,7 @@ machine measure_encode_permissions_loop(
                 false -> CompEncodeBudget { fits: false, remaining: 0u64 },
                 true -> {
                     let req_bytes: @[u8] = slice_span(text_pool, req_off, req_len);
-                    let order_ok: bool = match rel_index == 0u64 {
+                    let order_ok: bool8 = match rel_index == 0u64 {
                         true -> true,
                         false -> {
                             let prev: CanonicalPermissionRecord = perms[p_idx - 1u64];
@@ -668,7 +668,7 @@ machine measure_encode_bindings_loop(
         false -> CompEncodeBudget { fits: true, remaining: remaining },
         true -> {
             let b: CanonicalBindingRecord = bindings[binding_index];
-            let valid_b: bool = is_valid_role_tag(b.role_tag) && digest_is_nonzero(@b.owner) && b.declaration_length > 0u64 && b.declaration_offset <= text_pool.length
+            let valid_b: bool8 = is_valid_role_tag(b.role_tag) && digest_is_nonzero(@b.owner) && b.declaration_length > 0u64 && b.declaration_offset <= text_pool.length
                 && b.declaration_length <= text_pool.length - b.declaration_offset && b.perm_offset <= perms.length && b.perm_count <= perms.length - b.perm_offset;
             transition !valid_b {
                 true -> CompEncodeBudget { fits: false, remaining: 0u64 },
@@ -722,7 +722,7 @@ machine measure_compilation_section_fits(
     text_pool: @[u8],
     native_len: u64,
     effective_limit: u64
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length {
     // compiler (74) + package (73) + purpose (9+len) + target (8+len) + execution (11+len) + bindings (10+digits) = 185 + lens + digits
     let bcount_digits: u64 = count_decimal_digits_loop(binding_count, 1u64);
@@ -902,7 +902,7 @@ machine decode_nibble(
 machine is_lower_hex_loop(
     bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= bytes.length
     terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
@@ -919,7 +919,7 @@ machine decode_hex_digest_loop(
     hex: @[u8],
     byte_index: u64,
     out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
@@ -946,7 +946,7 @@ machine parse_hex_digest(
     transition hex.length == HEX_DIGEST_BYTES {
         false -> HexDigestResult { ok: false, digest: digest },
         true -> {
-            let ok: bool = decode_hex_digest_loop(hex, 0u64, @mutable digest);
+            let ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
             HexDigestResult { ok: ok, digest: digest }
         }
     }
@@ -957,7 +957,7 @@ machine decode_hex_slice_loop(
     out: @mutable [u8],
     byte_index: u64,
     byte_count: u64
-) -> bool
+) -> bool8
     requires byte_count <= out.length
     requires byte_index <= byte_count
     terminates by byte_count - byte_index {
@@ -1132,7 +1132,7 @@ machine read_classes_loop(
     offset: u64,
     class_index: u64,
     class_count: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_tag: u64,
     acc_mask: u16
 ) -> ClassMaskReadResult
@@ -1235,7 +1235,7 @@ machine read_permissions_loop(
                                             },
                                         false -> {
                                             let req_bytes: @[u8] = slice_span(text, req_sec.payload_offset, req_sec.payload_length);
-                                            let order_ok: bool = match rel_index == 0u64 {
+                                            let order_ok: bool8 = match rel_index == 0u64 {
                                                 true -> true,
                                                 false ->
                                                     match perm_used > 0u64 {
@@ -1462,7 +1462,7 @@ machine read_bindings_loop(
                                                                             },
                                                                         true -> {
                                                                             let plan_val: @[u8] = field_value_slice(text, plan_start, plan_line.line_end, 4u64);
-                                                                            let plan_is_none: bool = bytes_equal(plan_val, "none");
+                                                                            let plan_is_none: bool8 = bytes_equal(plan_val, "none");
                                                                             let plan_res: HexDigestResult = match plan_is_none {
                                                                                 true -> HexDigestResult { ok: true, digest: zero_value::<[u8; 32]>() },
                                                                                 false -> parse_hex_digest(plan_val)
@@ -1669,7 +1669,7 @@ machine verify_permissions_loop(
     perm_count: u64,
     perm_used: u64,
     perms_capacity: u64,
-    has_prev_req: bool,
+    has_prev_req: bool8,
     prev_req_off: u64,
     prev_req_len: u64,
     budget: @mutable |ct|::CompBudget
@@ -1725,7 +1725,7 @@ machine verify_permissions_loop(
                                             },
                                         false -> {
                                             let req_bytes: @[u8] = slice_span(text, req_sec.payload_offset, req_sec.payload_length);
-                                            let order_ok: bool = match has_prev_req {
+                                            let order_ok: bool8 = match has_prev_req {
                                                 false -> true,
                                                 true -> bytes_strictly_lt(slice_span(text, prev_req_off, prev_req_len), req_bytes)
                                             };
@@ -1926,7 +1926,7 @@ machine verify_bindings_loop(
                                                                             },
                                                                         true -> {
                                                                             let plan_val: @[u8] = field_value_slice(text, plan_start, plan_line.line_end, 4u64);
-                                                                            let plan_is_none: bool = bytes_equal(plan_val, "none");
+                                                                            let plan_is_none: bool8 = bytes_equal(plan_val, "none");
                                                                             let plan_res: HexDigestResult = match plan_is_none {
                                                                                 true -> HexDigestResult { ok: true, digest: zero_value::<[u8; 32]>() },
                                                                                 false -> parse_hex_digest(plan_val)
@@ -2149,7 +2149,7 @@ public machine recover_compilation_section(
                                                             transition exec_line.found && 9u64 < exec_line.line_end - exec_start {
                                                                 false -> recovery_err(|ct|::ERR_INVALID_FRAMING),
                                                                 true -> {
-                                                                    let coords_match: bool = digests_equal(@pkg_res.digest, expected_package)
+                                                                    let coords_match: bool8 = digests_equal(@pkg_res.digest, expected_package)
                                                                         && bytes_equal(
                                                                         field_value_slice(text, purp_start, purp_line.line_end, 7u64),
                                                                         expected_purpose
@@ -2288,7 +2288,7 @@ public machine recover_compilation_section(
                                                                                                                                                                 false ->
                                                                                                                                                                     recovery_err(|ct|::ERR_INVALID_FRAMING),
                                                                                                                                                                 true -> {
-                                                                                                                                                                    let hex_valid: bool = is_lower_hex_loop(
+                                                                                                                                                                    let hex_valid: bool8 = is_lower_hex_loop(
                                                                                                                                                                         hex_slice,
                                                                                                                                                                         0u64
                                                                                                                                                                     );
@@ -2334,7 +2334,7 @@ public machine recover_compilation_section(
                                                                                                                                                                                                         true ->
                                                                                                                                                                                                             recovery_err(bloop.status),
                                                                                                                                                                                                         false -> {
-                                                                                                                                                                                                            let decoded_ok: bool = decode_hex_slice_loop(
+                                                                                                                                                                                                            let decoded_ok: bool8 = decode_hex_slice_loop(
                                                                                                                                                                                                                 hex_slice,
                                                                                                                                                                                                                 native_out,
                                                                                                                                                                                                                 0u64,

@@ -23,28 +23,28 @@ public data CrashRouteEntry [copy] {
     guard_kind: u8;
     first_formal_position: u64;
     second_formal_position: u64;
-    formal_positions_valid: bool;
+    formal_positions_valid: bool8;
 }
 
 public data BoundaryTraitCandidate [copy] {
     name_tag: u8;
-    has_owner: bool;
-    is_referenced_service: bool;
+    has_owner: bool8;
+    is_referenced_service: bool8;
     service_identity: u64;
-    in_product_scope: bool;
+    in_product_scope: bool8;
     declaration_identity: u64;
 }
 
 public data HostServiceSelectionResult [copy] {
     status: u8;
-    has_filesystem_host: bool;
+    has_filesystem_host: bool8;
     filesystem_declaration: u64;
-    has_time_host: bool;
+    has_time_host: bool8;
     time_declaration: u64;
 }
 
 public data PlanAdapterRowSummary [copy] {
-    is_checked_adapter: bool;
+    is_checked_adapter: bool8;
     plan_name_hash: u64;
     requirement_hash: u64;
 }
@@ -59,11 +59,10 @@ machine required_has_unconditional_cause(
     required_count: u64,
     cause: u8,
     route_index: u64
-) -> bool
+) -> bool8
     requires required_count <= required_routes.length
     requires route_index <= required_count
-    terminates by required_count - route_index
-{
+    terminates by required_count - route_index {
     match route_index < required_count {
         true -> {
             let entry: CrashRouteEntry = required_routes[route_index];
@@ -81,15 +80,14 @@ machine required_allows_predicate_entry(
     required_count: u64,
     supplied_entry: CrashRouteEntry,
     route_index: u64
-) -> bool
+) -> bool8
     requires required_count <= required_routes.length
     requires route_index <= required_count
-    terminates by required_count - route_index
-{
+    terminates by required_count - route_index {
     match route_index < required_count {
         true -> {
             let entry: CrashRouteEntry = required_routes[route_index];
-            let matched: bool = entry.cause == supplied_entry.cause && (entry.guard_kind == CRASH_GUARD_TRUTH || (entry.guard_kind == CRASH_GUARD_PREDICATE
+            let matched: bool8 = entry.cause == supplied_entry.cause && (entry.guard_kind == CRASH_GUARD_TRUTH || (entry.guard_kind == CRASH_GUARD_PREDICATE
                 && entry.formal_positions_valid && entry.first_formal_position == supplied_entry.first_formal_position && entry.second_formal_position == supplied_entry.second_formal_position));
             match matched {
                 true -> true,
@@ -106,16 +104,15 @@ machine check_supplied_routes_step(
     required_routes: @[CrashRouteEntry],
     required_count: u64,
     route_index: u64
-) -> bool
+) -> bool8
     requires supplied_count <= supplied_routes.length
     requires route_index <= supplied_count
     requires required_count <= required_routes.length
-    terminates by supplied_count - route_index
-{
+    terminates by supplied_count - route_index {
     match route_index < supplied_count {
         true -> {
             let supplied_entry: CrashRouteEntry = supplied_routes[route_index];
-            let allowed: bool = match supplied_entry.guard_kind == CRASH_GUARD_TRUTH {
+            let allowed: bool8 = match supplied_entry.guard_kind == CRASH_GUARD_TRUTH {
                 true -> required_has_unconditional_cause(required_routes, required_count, supplied_entry.cause, 0u64),
                 false ->
                     match supplied_entry.guard_kind == CRASH_GUARD_PREDICATE && supplied_entry.formal_positions_valid {
@@ -133,15 +130,14 @@ machine check_supplied_routes_step(
 }
 
 public machine crash_routes_within(
-    signatures_match_and_formals_distinct: bool,
+    signatures_match_and_formals_distinct: bool8,
     supplied_routes: @[CrashRouteEntry],
     supplied_count: u64,
     required_routes: @[CrashRouteEntry],
     required_count: u64
-) -> bool
+) -> bool8
     requires supplied_count <= supplied_routes.length
-    requires required_count <= required_routes.length
-{
+    requires required_count <= required_routes.length {
     match signatures_match_and_formals_distinct {
         false -> false,
         true -> check_supplied_routes_step(supplied_routes, supplied_count, required_routes, required_count, 0u64)
@@ -152,19 +148,18 @@ machine scan_host_service_traits_step(
     candidates: @[BoundaryTraitCandidate],
     candidate_count: u64,
     candidate_index: u64,
-    has_fs_ref: bool,
+    has_fs_ref: bool8,
     fs_service_id: u64,
-    has_fs_product: bool,
+    has_fs_product: bool8,
     fs_decl_id: u64,
-    has_time_ref: bool,
+    has_time_ref: bool8,
     time_service_id: u64,
-    has_time_product: bool,
+    has_time_product: bool8,
     time_decl_id: u64
 ) -> HostServiceSelectionResult
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     match candidate_index < candidate_count {
         true -> {
             let item: BoundaryTraitCandidate = candidates[candidate_index];
@@ -206,7 +201,7 @@ machine scan_host_service_traits_step(
                                                 time_declaration: 0u64
                                             },
                                         false -> {
-                                            let next_has_fs_product: bool = has_fs_product || item.in_product_scope;
+                                            let next_has_fs_product: bool8 = has_fs_product || item.in_product_scope;
                                             let next_fs_decl: u64 = match item.in_product_scope {
                                                 true -> item.declaration_identity,
                                                 false -> fs_decl_id
@@ -258,7 +253,7 @@ machine scan_host_service_traits_step(
                                                         time_declaration: 0u64
                                                     },
                                                 false -> {
-                                                    let next_has_time_product: bool = has_time_product || item.in_product_scope;
+                                                    let next_has_time_product: bool8 = has_time_product || item.in_product_scope;
                                                     let next_time_decl: u64 = match item.in_product_scope {
                                                         true -> item.declaration_identity,
                                                         false -> time_decl_id
@@ -306,12 +301,11 @@ machine scan_host_service_traits_step(
 }
 
 public machine select_host_service_roles_single_pass(
-    has_any_referenced_service: bool,
+    has_any_referenced_service: bool8,
     candidates: @[BoundaryTraitCandidate],
     candidate_count: u64
 ) -> HostServiceSelectionResult
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     match has_any_referenced_service {
         false ->
             HostServiceSelectionResult {
@@ -337,8 +331,7 @@ machine join_provider_rows_step(
     requires plan_row_index <= plan_row_count
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_index <= reviewed_row_count
-    terminates by plan_row_count - plan_row_index
-{
+    terminates by plan_row_count - plan_row_index {
     match plan_row_index < plan_row_count {
         true -> {
             let plan_row: PlanAdapterRowSummary = plan_rows[plan_row_index];
@@ -380,7 +373,6 @@ public machine join_provider_candidate_rows(
     reviewed_row_count: u64
 ) -> u8
     requires plan_row_count <= plan_rows.length
-    requires reviewed_row_count <= reviewed_rows.length
-{
+    requires reviewed_row_count <= reviewed_rows.length {
     join_provider_rows_step(plan_rows, plan_row_count, 0u64, reviewed_rows, reviewed_row_count, 0u64)
 }

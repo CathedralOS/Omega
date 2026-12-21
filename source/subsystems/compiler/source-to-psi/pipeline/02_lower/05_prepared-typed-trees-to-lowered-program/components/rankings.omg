@@ -14,7 +14,7 @@ public data RankType [copy] {
 public machine same_shape(
     left: RankType,
     right: RankType
-) -> bool {
+) -> bool8 {
     match left.kind == RECORD && right.kind == RECORD {
         true -> left.carrier_id == right.carrier_id && left.qualification == right.qualification,
         false -> exact_type(left, right)
@@ -24,7 +24,7 @@ public machine same_shape(
 public machine exact_type(
     left: RankType,
     right: RankType
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.carrier_id == right.carrier_id && left.qualification == right.qualification && left.regions == right.regions
         && left.integer_bits == right.integer_bits
 }
@@ -32,16 +32,16 @@ public machine exact_type(
 // Flat CSR parameter descriptor for arbitrary parameter counts.
 public data RankParam [copy] {
     value_type: RankType;
-    is_borrowed: bool;
-    is_borrowed_slice: bool;
+    is_borrowed: bool8;
+    is_borrowed_slice: bool8;
 }
 
 public data RankSignature [copy] {
     params_start: u64;
     param_count: u64;
-    has_ranking: bool;
+    has_ranking: bool8;
     measure_root: u64;
-    has_fixed_bound: bool;
+    has_fixed_bound: bool8;
     fixed_bound_root: u64;
 }
 
@@ -62,7 +62,7 @@ public machine empty_signature(
 machine valid_signature(
     params: @[RankParam],
     sig: @RankSignature
-) -> bool {
+) -> bool8 {
     sig.params_start <= params.length && sig.param_count <= params.length - sig.params_start
 }
 
@@ -81,7 +81,7 @@ public machine sig_is_borrowed_param(
     params: @[RankParam],
     sig: @RankSignature,
     slot: u64
-) -> bool {
+) -> bool8 {
     match slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
         true -> params[sig.params_start + slot].is_borrowed,
         false -> false
@@ -92,7 +92,7 @@ public machine sig_is_borrowed_slice(
     params: @[RankParam],
     sig: @RankSignature,
     slot: u64
-) -> bool {
+) -> bool8 {
     match slot < sig.param_count && sig.params_start <= params.length && slot < params.length - sig.params_start {
         true -> params[sig.params_start + slot].is_borrowed_slice,
         false -> false
@@ -105,7 +105,7 @@ public machine same_rank_input(
     slot: u64,
     to: @RankSignature,
     position: u64
-) -> bool {
+) -> bool8 {
     let left: RankType = sig_param(params, from, slot);
     let right: RankType = sig_param(params, to, position);
     match left.kind != 0u64 && same_shape(left, right) {
@@ -158,12 +158,12 @@ public machine arena_get(
 
 public data ForwardedEntry [copy] {
     source_slot: u64;
-    has_expr: bool;
+    has_expr: bool8;
     expr_id: u64;
 }
 
 public data ForwardedInputsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -190,7 +190,7 @@ machine insert_forwarded_loop(
     source_slot: u64,
     expr_id: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires $count <= entries.length
     requires pos <= $count
     terminates by $count - pos {
@@ -289,7 +289,7 @@ machine forwarded_inputs_loop(
     out_entries: @mutable [ForwardedEntry],
     out_count: @mutable u64,
     position: u64
-) -> bool
+) -> bool8
     requires arg_count <= args.length
     requires position <= arg_count
     requires $out_count <= out_entries.length
@@ -299,7 +299,7 @@ machine forwarded_inputs_loop(
         false -> {
             let arg_id: u64 = args[position];
             let arg: RankExpr = arena_get(@arena_nodes[..], $arena_count, arg_id);
-            mutable has_slot: bool = false;
+            mutable has_slot: bool8 = false;
             mutable slot: u64 = 0u64;
             match arg.kind {
                 1u64 -> {
@@ -318,7 +318,7 @@ machine forwarded_inputs_loop(
                 },
                 _ -> {}
             };
-            let step_ok: bool = match has_slot && (slot < source.param_count) && (position < target.param_count) {
+            let step_ok: bool8 = match has_slot && (slot < source.param_count) && (position < target.param_count) {
                 false -> true,
                 true -> {
                     let param: RankType = sig_param(params, source, slot);
@@ -360,7 +360,7 @@ public machine forwarded_inputs(
                 true -> ForwardedInputsResult { ok: true, count: 0u64 },
                 false -> {
                     mutable out_count: u64 = 0u64;
-                    let ok: bool = forwarded_inputs_loop(
+                    let ok: bool8 = forwarded_inputs_loop(
                         params,
                         source,
                         target,
@@ -385,7 +385,7 @@ machine formal_place_loop(
     params: @[RankParam],
     caller: @RankSignature,
     remaining_depth: u64
-) -> bool
+) -> bool8
     terminates by remaining_depth {
     match remaining_depth == 0u64 {
         true -> false,
@@ -407,7 +407,7 @@ public machine formal_place(
     params: @[RankParam],
     caller: @RankSignature,
     max_depth: u64
-) -> bool {
+) -> bool8 {
     formal_place_loop(arena_nodes, arena_count, expr_id, params, caller, max_depth)
 }
 
@@ -417,7 +417,7 @@ machine integer_push_binary(
     pop_idx: u64,
     left: u64,
     right: u64
-) -> bool {
+) -> bool8 {
     match (stack.length > 1u64) && (pop_idx < stack.length - 1u64) {
         false -> false,
         true -> {
@@ -440,7 +440,7 @@ machine integer_input_step(
     pop_idx: u64,
     node: RankExpr,
     max_place_depth: u64
-) -> bool {
+) -> bool8 {
     match node.kind {
         1u64 -> {
             let param: RankType = sig_param(params, caller, node.a);
@@ -489,7 +489,7 @@ machine integer_input_loop(
     top: @mutable u64,
     remaining_steps: u64,
     max_place_depth: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     match $top == 0u64 {
         true -> true,
@@ -520,7 +520,7 @@ public machine integer_input(
     caller: @RankSignature,
     stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     match stack.length == 0u64 {
         true -> false,
         false -> {
@@ -532,7 +532,7 @@ public machine integer_input(
 }
 
 machine lookup_actual(
-    use_table: bool,
+    use_table: bool8,
     table_entries: @[ForwardedEntry],
     table_count: u64,
     direct_args: @[u64],
@@ -622,7 +622,7 @@ public machine substitute_place(
     params: @[RankParam],
     owner: @RankSignature,
     caller: @RankSignature,
-    use_table: bool,
+    use_table: bool8,
     table_entries: @[ForwardedEntry],
     table_count: u64,
     direct_args: @[u64],
@@ -649,7 +649,7 @@ public machine substitute_place(
                 false -> raw_id
             };
             let actual: RankExpr = arena_get(@arena_nodes[..], $arena_count, actual_id);
-            let ok: bool = (actual.kind == 1u64) && same_shape(sig_param(params, owner, slot), root_node.result) && same_rank_input(
+            let ok: bool8 = (actual.kind == 1u64) && same_shape(sig_param(params, owner, slot), root_node.result) && same_rank_input(
                 params,
                 owner,
                 slot,
@@ -671,7 +671,7 @@ machine substitute_push_binary(
     idx: u64,
     left: u64,
     right: u64
-) -> bool {
+) -> bool8 {
     match (work_node.length > 1u64) && ($work_top < work_node.length - 1u64) && (work_phase.length > 1u64) && ($work_top < work_phase.length - 1u64)
             && (idx < work_phase.length) {
         false -> false,
@@ -695,7 +695,7 @@ machine substitute_push_unary(
     work_top: @mutable u64,
     idx: u64,
     inner: u64
-) -> bool {
+) -> bool8 {
     match ($work_top < work_node.length) && ($work_top < work_phase.length) && (idx < work_phase.length) {
         false -> false,
         true -> {
@@ -715,7 +715,7 @@ machine substitute_place_wrap(
     params: @[RankParam],
     owner: @RankSignature,
     caller: @RankSignature,
-    use_table: bool,
+    use_table: bool8,
     table_entries: @[ForwardedEntry],
     table_count: u64,
     direct_args: @[u64],
@@ -727,7 +727,7 @@ machine substitute_place_wrap(
     work_top: @mutable u64,
     idx: u64,
     node: RankExpr
-) -> bool {
+) -> bool8 {
     let base_out: u64 = substitute_place(
         arena_nodes,
         arena_count,
@@ -767,7 +767,7 @@ machine substitute_phase_down(
     params: @[RankParam],
     owner: @RankSignature,
     caller: @RankSignature,
-    use_table: bool,
+    use_table: bool8,
     table_entries: @[ForwardedEntry],
     table_count: u64,
     direct_args: @[u64],
@@ -783,7 +783,7 @@ machine substitute_phase_down(
     max_int_steps: u64,
     idx: u64,
     node: RankExpr
-) -> bool {
+) -> bool8 {
     match node.kind {
         1u64 -> {
             let actual_id: u64 = lookup_actual(use_table, table_entries, table_count, direct_args, direct_count, node.a);
@@ -877,7 +877,7 @@ machine substitute_phase_up(
     work_top: @mutable u64,
     idx: u64,
     node: RankExpr
-) -> bool {
+) -> bool8 {
     match (node.kind == 3u64) || (node.kind == 4u64) || (node.kind == 5u64) {
         true ->
             match ($val_top >= 2u64) && ($val_top <= val_stack.length) {
@@ -931,7 +931,7 @@ machine substitute_loop(
     params: @[RankParam],
     owner: @RankSignature,
     caller: @RankSignature,
-    use_table: bool,
+    use_table: bool8,
     table_entries: @[ForwardedEntry],
     table_count: u64,
     direct_args: @[u64],
@@ -960,7 +960,7 @@ machine substitute_loop(
                 true -> {
                     let idx: u64 = $work_top - 1u64;
                     let node: RankExpr = arena_get(@arena_nodes[..], $arena_count, work_node[idx]);
-                    let ok: bool = match work_phase[idx] == 0u64 {
+                    let ok: bool8 = match work_phase[idx] == 0u64 {
                         true ->
                             substitute_phase_down(
                                 arena_nodes,
@@ -1025,7 +1025,7 @@ public machine substitute(
     params: @[RankParam],
     owner: @RankSignature,
     caller: @RankSignature,
-    use_table: bool,
+    use_table: bool8,
     table_entries: @[ForwardedEntry],
     table_count: u64,
     direct_args: @[u64],
@@ -1074,26 +1074,26 @@ public machine substitute(
 public data RankCallSite [copy] {
     caller: u64;
     callee: u64;
-    terminal: bool;
-    has_required_contract: bool;
+    terminal: bool8;
+    has_required_contract: bool8;
     args_start: u64;
     arg_count: u64;
 }
 
 public data CarryRankingsResult [copy] {
-    ok: bool;
+    ok: bool8;
     carried_count: u64;
 }
 
 machine seed_pending_loop(
     machine_count: u64,
-    in_cycle: @[bool],
+    in_cycle: @[bool8],
     params: @[RankParam],
     signatures: @[RankSignature],
     pending: @mutable [u64],
     pending_len: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires machine_count <= in_cycle.length
     requires machine_count <= signatures.length
     requires idx <= machine_count
@@ -1139,10 +1139,10 @@ machine try_carry(
     int_stack: @mutable [u64],
     max_sub_steps: u64,
     ranked: u64,
-    forward: bool,
+    forward: bool8,
     site: RankCallSite,
     carried_count: @mutable u64
-) -> bool
+) -> bool8
     requires machine_count <= component_ids.length
     requires machine_count <= signatures.length {
     // Invert a forward edge to name the callee's formals. In reverse the
@@ -1273,10 +1273,10 @@ machine carry_sites(
     int_stack: @mutable [u64],
     max_sub_steps: u64,
     ranked: u64,
-    forward: bool,
+    forward: bool8,
     site_idx: u64,
     carried_count: @mutable u64
-) -> bool
+) -> bool8
     requires machine_count <= component_ids.length
     requires machine_count <= signatures.length
     requires site_count <= sites.length
@@ -1363,13 +1363,13 @@ machine carry_outer_loop(
     reverse: u64,
     carried_count: @mutable u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires machine_count <= component_ids.length
     requires machine_count <= signatures.length
     requires site_count <= sites.length
     terminates by remaining_steps {
     // Drain forward bindings before reconstructing a measure in reverse.
-    let invert: bool = forward < $pending_len;
+    let invert: bool8 = forward < $pending_len;
     let index: u64 = match invert {
         true -> forward,
         false -> reverse
@@ -1448,7 +1448,7 @@ machine carry_outer_loop(
 public machine carry_rankings(
     machine_count: u64,
     component_ids: @[u64],
-    in_cycle: @[bool],
+    in_cycle: @[bool8],
     sites: @[RankCallSite],
     site_count: u64,
     site_args: @[u64],
@@ -1479,7 +1479,7 @@ public machine carry_rankings(
                         true -> CarryRankingsResult { ok: true, carried_count: 0u64 },
                         false -> {
                             mutable carried_count: u64 = 0u64;
-                            let ok: bool = carry_outer_loop(
+                            let ok: bool8 = carry_outer_loop(
                                 machine_count,
                                 component_ids,
                                 sites,

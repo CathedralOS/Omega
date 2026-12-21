@@ -38,35 +38,35 @@ public data StructuralParam [copy] {
 
 public data StructuralViewArg [copy] {
     slot_id: u64;
-    path_empty: bool;
+    path_empty: bool8;
     access: u8;
 }
 
 public data CleanupAction [copy] {
-    has_callee: bool;
+    has_callee: bool8;
     callee_machine_id: u64;
 }
 
 public data PathOperation [copy] {
     block_op: |inputs_and_estimate|::BlockOp;
     work_units: u64;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     call_kind: u8;
     callee_machine_id: u64;
     call_args_start: u64;
     call_args_count: u64;
     call_views_start: u64;
     call_views_count: u64;
-    sets_length: bool;
+    sets_length: bool8;
     length_slot_id: u64;
-    length_has_value: bool;
+    length_has_value: bool8;
     length_value: u64;
 }
 
 public data PathEdge [copy] {
     edge_id: u64;
     target_block_id: u64;
-    is_true_branch: bool;
+    is_true_branch: bool8;
     scalar_args_start: u64;
     scalar_args_count: u64;
     view_args_start: u64;
@@ -134,7 +134,7 @@ const PHASE_AFTER_SUCCESSOR_WALK: u8 = 10u8;
 const PHASE_FINISH_BLOCK: u8 = 11u8;
 
 public data SuffixSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     channels: |work_algebra|::WorkChannels;
 }
 
@@ -146,7 +146,7 @@ public data LoopEntry [copy] {
 public data CallFrameState [copy] {
     machine_index: u64;
     machine_id: u64;
-    has_header: bool;
+    has_header: bool8;
     header_block_id: u64;
     traversal: |inputs_and_estimate|::TraversalSpec;
     header_length_count: u64;
@@ -166,10 +166,10 @@ public data WalkFrame [copy] {
     block_index: u64;
     block_id: u64;
     depth: u64;
-    repeat: bool;
-    starts_cycle: bool;
+    repeat: bool8;
+    starts_cycle: bool8;
     initial_serial: u64;
-    is_invocation_root: bool;
+    is_invocation_root: bool8;
     facts: [|inputs_and_estimate|::NumberFact; 32];
     lengths: [|lengths_and_summaries|::SlotLengthEntry; 8];
     length_count: u64;
@@ -181,13 +181,13 @@ public data WalkFrame [copy] {
     cleanup_cursor: u64;
     cleanup_start: u64;
     cleanup_count: u64;
-    edge_continuing: bool;
-    edge_pushed_loop: bool;
-    pending_cleanup_note: bool;
+    edge_continuing: bool8;
+    edge_pushed_loop: bool8;
+    pending_cleanup_note: bool8;
 }
 
 data FindOutcome [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -243,7 +243,7 @@ machine slice_contains_block(
     cursor: u64,
     end_index: u64,
     target_block_id: u64
-) -> bool
+) -> bool8
     requires end_index <= cycle_blocks.length
     requires cursor <= end_index
     terminates by end_index - cursor {
@@ -263,7 +263,7 @@ machine stack_contains_machine(
     cursor: u64,
     active_count: u64,
     target_machine_id: u64
-) -> bool
+) -> bool8
     requires active_count <= call_frames.length
     requires cursor <= active_count
     terminates by active_count - cursor {
@@ -280,7 +280,7 @@ machine stack_contains_machine(
 
 public machine operation_is_simple_header_op(
     operation: PathOperation
-) -> bool {
+) -> bool8 {
     let op_kind: u8 = operation.block_op.kind;
     operation.call_kind == CALL_NONE && (op_kind == |inputs_and_estimate|::OP_INT_CONST || op_kind == |inputs_and_estimate|::OP_EXACT_SUB || op_kind == |inputs_and_estimate|::OP_INT_EQ
         || op_kind == |inputs_and_estimate|::OP_INT_LT || op_kind == |inputs_and_estimate|::OP_SEQ_LEN)
@@ -290,7 +290,7 @@ machine block_is_simple_header(
     operations: @[PathOperation],
     cursor: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires end_index <= operations.length
     requires cursor <= end_index
     terminates by end_index - cursor {
@@ -569,7 +569,7 @@ machine bind_invocation_view_lengths(
             },
         false -> {
             let slot_id: u64 = structural_params[params_start + cursor].slot_id;
-            let has_len: bool = cursor < length_arg_count && summary_lengths[cursor].present;
+            let has_len: bool8 = cursor < length_arg_count && summary_lengths[cursor].present;
             let len_val: u64 = match has_len {
                 true -> summary_lengths[cursor].length,
                 _ -> 0u64
@@ -614,7 +614,7 @@ machine bind_successor_scalar_params(
     args_start: u64,
     args_count: u64,
     source_facts: @[|inputs_and_estimate|::NumberFact],
-    refine_step_one: bool,
+    refine_step_one: bool8,
     traversal: |inputs_and_estimate|::TraversalSpec,
     next_facts: @mutable [|inputs_and_estimate|::NumberFact; 32],
     fuel: |work_algebra|::FuelState
@@ -886,7 +886,7 @@ machine fail_walk(
 
 data PushInvokeOutcome [copy] {
     status: u8;
-    cache_hit: bool;
+    cache_hit: bool8;
     cached_channels: |work_algebra|::WorkChannels;
     walk_depth: u64;
     call_depth: u64;
@@ -963,7 +963,7 @@ machine prepare_invocation(
             transition stack_contains_machine(@call_frames[..], 0u64, call_depth, target_machine_id) {
                 true -> fail_invoke(|work_algebra|::STATUS_UNSUPPORTED, call_depth, walk_depth, fuel, serial),
                 false -> {
-                    let has_enclosing: bool = active_loop_count > 0u64;
+                    let has_enclosing: bool8 = active_loop_count > 0u64;
                     let enclosing_serial: u64 = enclosing_loop_serial(active_loops, active_loop_count);
                     let context: |lengths_and_summaries|::SummaryContext = |lengths_and_summaries|::SummaryContext {
                         machine_id: target_machine_id,
@@ -1291,12 +1291,12 @@ data WalkerState [copy] {
     fuel: |work_algebra|::FuelState;
     serial: u64;
     cleanup_call_notes: u64;
-    has_child_result: bool;
+    has_child_result: bool8;
     child_channels: |work_algebra|::WorkChannels;
 }
 
 data StepOutcome [copy] {
-    failed: bool;
+    failed: bool8;
     status: u8;
     state: WalkerState;
 }
@@ -1362,7 +1362,7 @@ machine pop_walk_frame(
     serial: u64,
     cleanup_call_notes: u64,
     result_channels: |work_algebra|::WorkChannels,
-    remember_summary: bool
+    remember_summary: bool8
 ) -> StepOutcome
     requires call_frame.summary_arg_count <= 8u64
     requires call_frame.summary_length_count <= 8u64 {
@@ -1371,7 +1371,7 @@ machine pop_walk_frame(
         true -> {
             match remember_summary {
                 true -> {
-                    let traversed: bool = serial != call_frame.initial_serial;
+                    let traversed: bool8 = serial != call_frame.initial_serial;
                     _ = |lengths_and_summaries|::summary_remember(
                         summary_table,
                         call_frame.summary_context,
@@ -1560,7 +1560,7 @@ machine step_enter_start_block(
                                                                             ),
                                                                         true -> {
                                                                             let cycle_end: u64 = current_machine.cycle_start + current_machine.cycle_count;
-                                                                            let starts_cycle: bool = !call_frame.has_header && slice_contains_block(
+                                                                            let starts_cycle: bool8 = !call_frame.has_header && slice_contains_block(
                                                                                 cycle_blocks,
                                                                                 current_machine.cycle_start,
                                                                                 cycle_end,
@@ -2566,7 +2566,7 @@ machine step_return_cleanup(
     requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
-    let is_after_call: bool = frame.phase == PHASE_AFTER_RETURN_CLEANUP_CALL;
+    let is_after_call: bool8 = frame.phase == PHASE_AFTER_RETURN_CLEANUP_CALL;
     let next_notes: u64 = match is_after_call && frame.pending_cleanup_note {
         true -> state.cleanup_call_notes +% 1u64,
         _ -> state.cleanup_call_notes
@@ -2719,13 +2719,13 @@ machine step_successor_loop(
                                 true -> step_fail(paid_edge.status, state, state.fuel, state.serial, state.cleanup_call_notes),
                                 false -> {
                                     let edge: PathEdge = edges[current_block.edges_start + frame.edge_cursor];
-                                    let is_header: bool = call_frame.has_header && call_frame.header_block_id == frame.block_id;
-                                    let is_header_cond: bool = is_header && call_frame.traversal.found && current_block.terminator_kind == TERM_CONDITIONAL;
-                                    let continuing: bool = match is_header_cond {
+                                    let is_header: bool8 = call_frame.has_header && call_frame.header_block_id == frame.block_id;
+                                    let is_header_cond: bool8 = is_header && call_frame.traversal.found && current_block.terminator_kind == TERM_CONDITIONAL;
+                                    let continuing: bool8 = match is_header_cond {
                                         true -> edge.is_true_branch == call_frame.traversal.repeat_on_true,
                                         _ -> frame.repeat
                                     };
-                                    let skip_zero_trip: bool = is_header_cond && continuing && call_frame.traversal.count.has_maximum && call_frame.traversal.count.maximum == 0u64;
+                                    let skip_zero_trip: bool8 = is_header_cond && continuing && call_frame.traversal.count.has_maximum && call_frame.traversal.count.maximum == 0u64;
                                     transition skip_zero_trip {
                                         true -> {
                                             frame.edge_cursor = frame.edge_cursor +% 1u64;
@@ -2733,7 +2733,7 @@ machine step_successor_loop(
                                             step_continue_with(state, paid_edge.fuel, state.serial, state.cleanup_call_notes)
                                         },
                                         false -> {
-                                            let should_push_loop: bool = is_header_cond && continuing;
+                                            let should_push_loop: bool8 = is_header_cond && continuing;
                                             transition should_push_loop {
                                                 true -> {
                                                     transition state.active_loop_count < active_loops.length {
@@ -2951,9 +2951,9 @@ machine step_push_successor_walk(
                                                                                                                                         true -> {
                                                                                                                                             mutable next_facts: [|inputs_and_estimate|::NumberFact; 32] = frame.facts;
                                                                                                                                             mutable next_lengths: [|lengths_and_summaries|::SlotLengthEntry; 8] = frame.lengths;
-                                                                                                                                            let is_header: bool = call_frame.has_header
+                                                                                                                                            let is_header: bool8 = call_frame.has_header
                                                                                                                                                 && call_frame.header_block_id == frame.block_id;
-                                                                                                                                            let refine_step_one: bool = is_header
+                                                                                                                                            let refine_step_one: bool8 = is_header
                                                                                                                                                 && frame.edge_continuing
                                                                                                                                                 && call_frame.traversal.found
                                                                                                                                                 && call_frame.traversal.step == 1i8;
@@ -3137,7 +3137,7 @@ machine step_successor_cleanup(
     requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length {
     mutable frame: WalkFrame = frame_in;
-    let is_after_call: bool = frame.phase == PHASE_AFTER_SUCCESSOR_CLEANUP_CALL;
+    let is_after_call: bool8 = frame.phase == PHASE_AFTER_SUCCESSOR_CLEANUP_CALL;
     let next_notes: u64 = match is_after_call && frame.pending_cleanup_note {
         true -> state.cleanup_call_notes +% 1u64,
         _ -> state.cleanup_call_notes

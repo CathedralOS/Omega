@@ -6,7 +6,7 @@ public trait StaticReachTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -506,7 +506,7 @@ public machine test_static_reach_unbounded_slices()
 
     mutable rstack: [|sr|::ReachSubFrame; 80] = zero_value::<[|sr|::ReachSubFrame; 80]>();
     mutable ostack: [|sr|::OpSubFrame; 80] = zero_value::<[|sr|::OpSubFrame; 80]>();
-    mutable used_80: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable used_80: [bool8; 80] = zero_value::<[bool8; 80]>();
 
     let sub_r: |sr|::ReachTerm = |sr|::substitute_reach_into(
         @pub_reach[..],
@@ -531,7 +531,7 @@ public machine test_static_reach_unbounded_slices()
     require_true(sub_op.concrete && sub_op.params == 0u64);
 
     // Undersized used_args (32 < 70) fails closed to ceiling:
-    mutable tiny_used: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable tiny_used: [bool8; 32] = zero_value::<[bool8; 32]>();
     let sub_ovf: |sr|::ReachTerm = |sr|::substitute_reach_into(
         @pub_reach[..],
         pub_reach[0u64],
@@ -567,7 +567,7 @@ public machine test_static_reach_unbounded_slices()
     mutable out_a: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
     mutable out_d: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
 
-    let ok: bool = |sr|::derive_static_reach_into(
+    let ok: bool8 = |sr|::derive_static_reach_into(
         @machines_48[..],
         @contribs_48[..],
         @args_70[0u64..0u64],

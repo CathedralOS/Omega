@@ -21,7 +21,7 @@ public const CONJ_PART_ATOM: u8 = 2u8;
 
 public data AltValueRow [copy] {
     value_id: u64;
-    type_ok: bool;
+    type_ok: bool8;
 }
 
 public data SelectAltResult [copy] {
@@ -72,7 +72,7 @@ machine count_distinct_u64_step(
 machine u64_non_decreasing_step(
     rows: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition rows.length <= 1u64 {
@@ -127,7 +127,7 @@ machine scan_sorted_alts_step(
 
 // Mirrors `GoalAlternatives::select` with cache-hit fast-path before allocating/pinning.
 public machine select_goal_alternative(
-    has_saved: bool,
+    has_saved: bool8,
     saved_key: u64,
     key: u64,
     sorted_values: @[AltValueRow],

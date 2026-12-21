@@ -41,8 +41,8 @@ public data AccessTypeRow [copy] {
 public data SchemaFieldRow [copy] {
     field_id: u64;
     identity: u32;
-    erased: bool;
-    is_structural: bool;
+    erased: bool8;
+    is_structural: bool8;
     structural_child: u64;
     byte_offset: u64;
     byte_length: u64;
@@ -52,13 +52,13 @@ public data SchemaFieldRow [copy] {
 public data PlanFieldRow [copy] {
     access_slot: u32;
     schema_field_identity: u32;
-    inaccessible: bool;
-    has_region: bool;
+    inaccessible: bool8;
+    has_region: bool8;
     region_byte_offset: u64;
     region_byte_length: u64;
     region_observation: u8;
     region_transfer_width_bits: u16;
-    has_descriptor: bool;
+    has_descriptor: bool8;
     desc_fragment_count: u8;
     desc_container_byte_offset: u64;
     desc_transfer_width_bits: u16;
@@ -85,9 +85,9 @@ public data PlanCorrResult [copy] {
 public machine access_admits_borrow(
     result_access: u8,
     source_access: u8
-) -> bool {
-    let result_ok: bool = result_access == AR_ACCESS_SHARED || result_access == AR_ACCESS_MUTABLE;
-    let source_ok: bool = source_access == AR_ACCESS_SHARED || source_access == AR_ACCESS_MUTABLE;
+) -> bool8 {
+    let result_ok: bool8 = result_access == AR_ACCESS_SHARED || result_access == AR_ACCESS_MUTABLE;
+    let source_ok: bool8 = source_access == AR_ACCESS_SHARED || source_access == AR_ACCESS_MUTABLE;
     result_ok && source_ok && (result_access == AR_ACCESS_SHARED || source_access == AR_ACCESS_MUTABLE)
 }
 
@@ -112,7 +112,7 @@ public machine check_scalar_descriptor_encoding(
     field: PlanFieldRow,
     source_byte_offset: u64,
     source_width_bits: u16
-) -> bool {
+) -> bool8 {
     transition !field.has_descriptor {
         true -> true,
         false -> {
@@ -138,7 +138,7 @@ public machine check_scalar_descriptor_encoding(
 machine dense_types(
     types: @[AccessTypeRow],
     position: u64
-) -> bool
+) -> bool8
     requires position <= types.length
     terminates by types.length - position {
     transition {
@@ -150,7 +150,7 @@ machine dense_types(
 
 machine type_handle(
     types: @[AccessTypeRow],
-    dense: bool,
+    dense: bool8,
     type_id: u64,
     position: u64
 ) -> u64
@@ -190,7 +190,7 @@ data RegionResident [copy] {
 // A chain longer than the declaration table would revisit an array.
 machine resolve_region_resident(
     types: @[AccessTypeRow],
-    dense: bool,
+    dense: bool8,
     current: u64,
     observation: u8,
     remaining: u64
@@ -251,7 +251,7 @@ machine scalar_correspondence(
 
 machine field_correspondence(
     types: @[AccessTypeRow],
-    dense: bool,
+    dense: bool8,
     source: SchemaFieldRow,
     field: PlanFieldRow
 ) -> FieldResult {
@@ -284,7 +284,7 @@ machine field_correspondence(
 public machine access_ram_plan_correspondence(
     plan_schema: u64,
     source_schema: u64,
-    source_contains_access_carrier: bool,
+    source_contains_access_carrier: bool8,
     types: @[AccessTypeRow],
     schema_fields: @[SchemaFieldRow],
     plan_fields: @[PlanFieldRow],
@@ -296,7 +296,7 @@ public machine access_ram_plan_correspondence(
 public machine validate_access_ram_plan_correspondence(
     plan_schema: u64,
     source_schema: u64,
-    source_contains_access_carrier: bool,
+    source_contains_access_carrier: bool8,
     types: @[AccessTypeRow],
     schema_fields: @[SchemaFieldRow],
     plan_fields: @[PlanFieldRow]
@@ -318,18 +318,18 @@ public machine validate_access_ram_plan_correspondence(
 machine check_ram_plan(
     plan_schema: u64,
     source_schema: u64,
-    source_contains_access_carrier: bool,
+    source_contains_access_carrier: bool8,
     types: @[AccessTypeRow],
     schema_fields: @[SchemaFieldRow],
     plan_fields: @[PlanFieldRow],
-    write_fields: bool,
+    write_fields: bool8,
     output: @mutable [FieldCorrRow]
 ) -> PlanCorrResult {
     transition {
         plan_schema == NO_TYPE_ID || plan_schema != source_schema || source_contains_access_carrier ->
             PlanCorrResult { status: CORR_SCHEMA_MISMATCH, field_count: 0u64 },
         _ -> {
-            let dense: bool = has_region(plan_fields, 0u64) && dense_types(types, 0u64);
+            let dense: bool8 = has_region(plan_fields, 0u64) && dense_types(types, 0u64);
             check_fields(types, dense, schema_fields, plan_fields, write_fields, output, 0u64, 0u64)
         }
     }
@@ -338,7 +338,7 @@ machine check_ram_plan(
     machine has_region(
         fields: @[PlanFieldRow],
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position <= fields.length
         terminates by fields.length - position {
         transition {
@@ -350,10 +350,10 @@ machine check_ram_plan(
 
     machine check_fields(
         types: @[AccessTypeRow],
-        dense: bool,
+        dense: bool8,
         schema_fields: @[SchemaFieldRow],
         plan_fields: @[PlanFieldRow],
-        write_fields: bool,
+        write_fields: bool8,
         output: @mutable [FieldCorrRow],
         position: u64,
         written: u64

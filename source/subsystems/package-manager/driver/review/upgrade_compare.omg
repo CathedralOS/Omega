@@ -33,7 +33,7 @@ public const PROPOSAL_GATE_CUSTODY_FAILED: u8 = 4u8;
 
 public data LockfileUpgradeComparison [copy] {
     status: u8;
-    equivalent: bool;
+    equivalent: bool8;
     targets_added_mask: u64;
     targets_removed_mask: u64;
     baseline_package_count: u64;
@@ -53,22 +53,22 @@ public data UpgradeReviewDiffSummary [copy] {
     shared_package_count: u64;
     replacement_count: u64;
     changed_row_count: u64;
-    root_changed: bool;
+    root_changed: bool8;
     broken_root_role_contract: u8;
-    requires_decision: bool;
-    audit_recommended: bool;
+    requires_decision: bool8;
+    audit_recommended: bool8;
     comparison_fingerprint: [u8; 32];
     package_change_fingerprint: [u8; 32];
 }
 
 public data SourcePatchAuditSummary [copy] {
-    baseline_is_model_text: bool;
-    candidate_is_model_text: bool;
+    baseline_is_model_text: bool8;
+    candidate_is_model_text: bool8;
     baseline_line_count: u64;
     candidate_line_count: u64;
     changed_entry_count: u64;
     standalone_audit_count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
     candidate_path_depth: u64;
     baseline_commitment: [u8; 32];
     candidate_commitment: [u8; 32];
@@ -82,7 +82,7 @@ machine zero_digest32(
 
 public machine compute_comparison_context_fingerprint(
     policy_row_version: u16,
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline_bytes: @[u8],
     candidate_bytes: @[u8]
 ) -> [u8; 32] {
@@ -92,8 +92,8 @@ public machine compute_comparison_context_fingerprint(
 }
 
 public machine compare_lockfile_summaries(
-    baseline_valid: bool,
-    candidate_valid: bool,
+    baseline_valid: bool8,
+    candidate_valid: bool8,
     baseline_target_mask: u64,
     candidate_target_mask: u64,
     baseline_packages: u64,
@@ -146,8 +146,8 @@ public machine compare_lockfile_summaries(
                         baseline_text,
                         candidate_text
                     );
-                    let texts_identical: bool = |source_audit|::bytes_equal(baseline_text, candidate_text);
-                    let equivalent: bool = texts_identical && targets_added_mask == 0u64 && targets_removed_mask == 0u64 && baseline_packages == candidate_packages
+                    let texts_identical: bool8 = |source_audit|::bytes_equal(baseline_text, candidate_text);
+                    let equivalent: bool8 = texts_identical && targets_added_mask == 0u64 && targets_removed_mask == 0u64 && baseline_packages == candidate_packages
                         && baseline_decisions == candidate_decisions && baseline_acceptance_rows == candidate_acceptance_rows;
                     LockfileUpgradeComparison {
                         status: COMPARISON_STATUS_OK,
@@ -194,8 +194,8 @@ machine tally_aligned_packages_loop(
             },
         false -> {
             let pair: |compare_assembly|::AlignedPackagePair = aligned_pairs[pair_index];
-            let has_old: bool = pair.old_package_index != |compare_assembly|::PACKAGE_INDEX_ABSENT;
-            let has_new: bool = pair.new_package_index != |compare_assembly|::PACKAGE_INDEX_ABSENT;
+            let has_old: bool8 = pair.old_package_index != |compare_assembly|::PACKAGE_INDEX_ABSENT;
+            let has_new: bool8 = pair.new_package_index != |compare_assembly|::PACKAGE_INDEX_ABSENT;
             transition has_old && has_new {
                 true -> tally_aligned_packages_loop(aligned_pairs, pair_count, pair_index + 1u64, added_count, removed_count, shared_count + 1u64),
                 false -> {
@@ -244,7 +244,7 @@ machine failed_upgrade_review_summary(
 // package sets, dependency selections, and acceptance rows using caller-owned
 // scratch slices (lifting the legacy 32-package, 16-replacement, and 32-row caps).
 public machine evaluate_upgrade_review_diff_with_scratch(
-    has_baseline: bool,
+    has_baseline: bool8,
     accepted_target_tag: u8,
     requested_target_tag: u8,
     baseline_root_digest: [u8; 32],
@@ -324,8 +324,8 @@ public machine evaluate_upgrade_review_diff_with_scratch(
                                             match merge_outcome.status != |compare_limits|::CMP_OK || merge_outcome.written > row_changes_scratch.length {
                                                 true -> failed_upgrade_review_summary(map_compare_error_status(merge_outcome.status)),
                                                 false -> {
-                                                    let context_changed: bool = !|compare_merge|::checked_context_eq(@baseline_context, @candidate_context);
-                                                    let source_changed: bool = !|source_audit|::bytes_equal(baseline_source_bytes, candidate_source_bytes);
+                                                    let context_changed: bool8 = !|compare_merge|::checked_context_eq(@baseline_context, @candidate_context);
+                                                    let source_changed: bool8 = !|source_audit|::bytes_equal(baseline_source_bytes, candidate_source_bytes);
                                                     let package_summary: |compare_assembly|::PackageChangeSummary = |compare_assembly|::classify_package_change(
                                                         has_baseline,
                                                         source_changed,
@@ -392,7 +392,7 @@ public machine evaluate_upgrade_review_diff_with_scratch(
 // Fixed-capacity (32 packages / 16 replacements / 32 row changes) compatibility
 // wrapper over `evaluate_upgrade_review_diff_with_scratch`.
 public machine evaluate_upgrade_review_diff(
-    has_baseline: bool,
+    has_baseline: bool8,
     accepted_target_tag: u8,
     requested_target_tag: u8,
     baseline_root_digest: [u8; 32],
@@ -444,8 +444,8 @@ public machine gate_lock_target_proposal(
     current_compiler: [u8; 32],
     resolution_comparison: [u8; 32],
     changes_fingerprint: [u8; 32],
-    all_required_accepted: bool,
-    custody_verified: bool
+    all_required_accepted: bool8,
+    custody_verified: bool8
 ) -> u8 {
     match |package_change_gate|::validate_propose_lock_target(
             expected_compiler,
@@ -477,8 +477,8 @@ public machine audit_source_patch_snapshots(
     baseline_entries: @[|patch_audit|::SnapshotEntrySummary],
     candidate_entries: @[|patch_audit|::SnapshotEntrySummary]
 ) -> SourcePatchAuditSummary {
-    let baseline_is_text: bool = |source_audit|::is_model_text(baseline_text);
-    let candidate_is_text: bool = |source_audit|::is_model_text(candidate_text);
+    let baseline_is_text: bool8 = |source_audit|::is_model_text(baseline_text);
+    let candidate_is_text: bool8 = |source_audit|::is_model_text(candidate_text);
     let baseline_lines: u64 = |source_audit|::source_line_count(baseline_text);
     let candidate_lines: u64 = |source_audit|::source_line_count(candidate_text);
     let merged: |patch_audit|::MergeDiffSummary = |patch_audit|::merge_changed_entries(

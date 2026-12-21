@@ -11,7 +11,7 @@ public trait StorageBackingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -147,7 +147,7 @@ public machine test_region_contains_whole_storage_and_current_subject()
     assert_true(!|br|::region_contains(@pool[..], c_rt, c_rt, 99u64, true));
 
     // Current subject contains strips leading Referent and respects crossed_entries[owner].
-    let crossed: [bool; 2] = [false, true];
+    let crossed: [bool8; 2] = [false, true];
     assert_true(|br|::current_subject_contains(@pool[..], 0u64, 5u64, 3u64, 2u64, 0u64, 5u64, 5u64, 3u64, @crossed[..]));
     assert_true(!|br|::current_subject_contains(@pool[..], 1u64, 5u64, 3u64, 2u64, 1u64, 5u64, 5u64, 3u64, @crossed[..]));
 }
@@ -338,7 +338,7 @@ public machine test_covers_fixed_array_elements_beyond_64()
         origin_id: 0u64,
         index_can_change_on_reentry: false
     };
-    mutable seen: [bool; 80];
+    mutable seen: [bool8; 80];
     assert_true(|br|::covers_fixed_array_elements_with_scratch(@pool[..], @parents[..], child, 80u64, @mutable seen[..]));
 
     // Negative twin 1: duplicate index 0 leaving index 79 uncovered fails closed.

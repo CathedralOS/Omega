@@ -14,28 +14,28 @@ public const COMPLETION_ONLY_PREMISE_MIN: u64 = 32u64;
 public const MAX_FACT_ID: u64 = 63u64;
 
 public data ClauseCallRow [copy] {
-    at_completion: bool;
+    at_completion: bool8;
     premise_start: u64;
     premise_len: u64;
     requirement_id: u64;
 }
 
 public data CheckpointRow [copy] {
-    at_completion: bool;
+    at_completion: bool8;
     premise_start: u64;
     premise_len: u64;
     fact_mask: u64;
 }
 
 public data ClauseCheckOut [copy] {
-    ok: bool;
+    ok: bool8;
     failed_call_index: u64;
     premises_evaluated: u64;
     checkpoints_pushed: u64;
 }
 
 data EvalPremisesOut [copy] {
-    ok: bool;
+    ok: bool8;
     fact_mask: u64;
     evaluated: u64;
 }
@@ -71,9 +71,9 @@ machine fact_bit(
 }
 
 machine premise_allowed_in_phase(
-    at_completion: bool,
+    at_completion: bool8,
     premise_id: u64
-) -> bool {
+) -> bool8 {
     match premise_id > MAX_FACT_ID {
         true -> false,
         false ->
@@ -90,7 +90,7 @@ machine slices_equal_loop(
     b_start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires a_start <= pool.length
     requires len <= pool.length - a_start
     requires b_start <= pool.length
@@ -114,7 +114,7 @@ machine call_matches_checkpoint(
     pool: @[u64],
     call: ClauseCallRow,
     cp: CheckpointRow
-) -> bool {
+) -> bool8 {
     match cp.at_completion == call.at_completion {
         false -> false,
         true ->
@@ -167,7 +167,7 @@ machine eval_remainder_loop(
     start: u64,
     len: u64,
     offset: u64,
-    at_completion: bool,
+    at_completion: bool8,
     fact_mask: u64,
     evaluated: u64
 ) -> EvalPremisesOut
@@ -215,10 +215,10 @@ machine eval_call_remainder(
 }
 
 machine requirement_proved(
-    at_completion: bool,
+    at_completion: bool8,
     req_id: u64,
     fact_mask: u64
-) -> bool {
+) -> bool8 {
     match req_id == 0u64 {
         true -> true,
         false ->
@@ -240,11 +240,11 @@ machine maybe_push_checkpoint(
 ) -> u64
     requires cp_len <= checkpoints.length
     ensures result <= checkpoints.length {
-    let has_more_calls: bool = match call_count == 0u64 {
+    let has_more_calls: bool8 = match call_count == 0u64 {
         true -> false,
         false -> call_index < call_count - 1u64
     };
-    let should_push: bool = has_more_calls && (rem_len > 0u64 || cp_len == 0u64);
+    let should_push: bool8 = has_more_calls && (rem_len > 0u64 || cp_len == 0u64);
     match should_push {
         false -> cp_len,
         true ->
@@ -349,14 +349,14 @@ public machine check_clause_applications(
 }
 
 public data ClauseCheckpointHeader [copy] {
-    at_completion: bool;
+    at_completion: bool8;
     premise_start: u64;
     premise_len: u64;
     word_offset: u64;
 }
 
 data EvalPremisesSlicesOut [copy] {
-    ok: bool;
+    ok: bool8;
     evaluated: u64;
 }
 
@@ -433,7 +433,7 @@ machine call_matches_checkpoint_header(
     pool: @[u64],
     call: ClauseCallRow,
     cp: ClauseCheckpointHeader
-) -> bool {
+) -> bool8 {
     match cp.at_completion == call.at_completion {
         false -> false,
         true ->
@@ -486,7 +486,7 @@ machine eval_remainder_slices_loop(
     start: u64,
     len: u64,
     offset: u64,
-    at_completion: bool,
+    at_completion: bool8,
     completion_only_min: u64,
     words_per_checkpoint: u64,
     active_words: @mutable [u64],
@@ -502,7 +502,7 @@ machine eval_remainder_slices_loop(
         false -> {
             let pid: u64 = pool[start + offset];
             let word_idx: u64 = pid >> 6u64;
-            let phase_ok: bool = match at_completion {
+            let phase_ok: bool8 = match at_completion {
                 true -> true,
                 false -> pid < completion_only_min
             };
@@ -563,18 +563,18 @@ machine eval_call_remainder_slices(
 }
 
 machine requirement_proved_slices(
-    at_completion: bool,
+    at_completion: bool8,
     req_id: u64,
     completion_only_min: u64,
     words_per_checkpoint: u64,
     active_words: @[u64]
-) -> bool
+) -> bool8
     requires words_per_checkpoint <= active_words.length {
     match req_id == 0u64 {
         true -> true,
         false -> {
             let word_idx: u64 = req_id >> 6u64;
-            let phase_ok: bool = match at_completion {
+            let phase_ok: bool8 = match at_completion {
                 true -> true,
                 false -> req_id < completion_only_min
             };
@@ -601,11 +601,11 @@ machine maybe_push_checkpoint_slices(
     requires words_per_checkpoint <= active_words.length
     requires cp_len <= checkpoints.length
     ensures result <= checkpoints.length {
-    let has_more_calls: bool = match call_count == 0u64 {
+    let has_more_calls: bool8 = match call_count == 0u64 {
         true -> false,
         false -> call_index < call_count - 1u64
     };
-    let should_push: bool = has_more_calls && (rem_len > 0u64 || cp_len == 0u64);
+    let should_push: bool8 = has_more_calls && (rem_len > 0u64 || cp_len == 0u64);
     match should_push {
         false -> cp_len,
         true ->
@@ -654,7 +654,7 @@ machine check_calls_slices_loop(
         false -> {
             let call: ClauseCallRow = calls[pos];
             let active_cp: u64 = unwind_checkpoint_headers_loop(pool, call, @checkpoints[..], cp_len);
-            let mut_prefix_and_offset_ok: bool = match active_cp == 0u64 {
+            let mut_prefix_and_offset_ok: bool8 = match active_cp == 0u64 {
                 true -> {
                     zero_words_loop(active_words, words_per_checkpoint, 0u64);
                     true

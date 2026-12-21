@@ -20,12 +20,12 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 machine plain_storage(
     row: @|catalog|::StructuralRow,
     tag: u8,
-    anonymous: bool
-) -> bool {
+    anonymous: bool8
+) -> bool8 {
     let h: |types|::DeclarationHeader = row.header;
     // Naming affects the declaration reference only. Both forms carry
     // the same cleanup guarantees from the scalar and its array.
-    let declaration: bool = match anonymous {
+    let declaration: bool8 = match anonymous {
         true -> h.declaration_identity == 0,
         false -> h.identity != 0 && h.identity == h.declaration_identity
     };
@@ -38,7 +38,7 @@ machine plain_storage(
 machine shared_bytes(
     bytes: @[u8],
     row: @|catalog|::StructuralRow
-) -> bool {
+) -> bool8 {
     let start: u64 = row.header.shape.offset;
     transition {
         !plain_storage(row, |types|::TAG_BYTE_SEQUENCE, row.header.declaration_identity == 0) || start >= row.payload_end || row.payload_end > bytes.length ->
@@ -58,17 +58,17 @@ machine shared_scalar_view(
 ) -> |places|::ScalarTypeWire {
     let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
     let h: |types|::DeclarationHeader = row.header;
-    let anonymous: bool = h.declaration_identity == 0;
-    let declaration: bool = match anonymous {
+    let anonymous: bool8 = h.declaration_identity == 0;
+    let declaration: bool8 = match anonymous {
         true -> h.declaration_identity == 0,
         false -> h.identity != 0 && h.identity == h.declaration_identity
     };
-    let mutable_view: bool = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
-    let multiplicity_ok: bool = match mutable_view {
+    let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
+    let multiplicity_ok: bool8 = match mutable_view {
         true -> h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
         false -> h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
     };
-    let access_ok: bool = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
+    let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
     let element: u64 = storage_index(records, row.target_type, 0);
     transition {
         !declaration || h.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> absent,
@@ -83,17 +83,17 @@ machine shared_record_view(
     limit: u64
 ) -> u64 {
     let h: |types|::DeclarationHeader = row.header;
-    let anonymous: bool = h.declaration_identity == 0;
-    let declaration: bool = match anonymous {
+    let anonymous: bool8 = h.declaration_identity == 0;
+    let declaration: bool8 = match anonymous {
         true -> h.declaration_identity == 0,
         false -> h.identity != 0 && h.identity == h.declaration_identity
     };
-    let mutable_view: bool = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
-    let multiplicity_ok: bool = match mutable_view {
+    let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
+    let multiplicity_ok: bool8 = match mutable_view {
         true -> h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
         false -> h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
     };
-    let access_ok: bool = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
+    let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
     let element: u64 = record_index(records, row.target_type, false);
     transition {
         !declaration || h.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> records.length,
@@ -106,7 +106,7 @@ machine shared_record_view(
 // register widening. Address carriers and restricted storage stay excluded.
 machine local_scalar(
     value: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     let bits: u16 = value.width_bits;
     transition {
         value.tag == |places|::SCALAR_BOOLEAN -> true,
@@ -120,7 +120,7 @@ machine local_scalar(
 machine scalar_type(
     bytes: @[u8],
     row: @|catalog|::StructuralRow,
-    anonymous: bool
+    anonymous: bool8
 ) -> |places|::ScalarTypeWire {
     let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -139,14 +139,14 @@ machine scalar_type(
 // A literal zero still names a valid scalar array. Keep wire errors
 // separate from the number of elements.
 data ArrayExtent [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
 machine array_extent(
     bytes: @[u8],
     row: @|catalog|::StructuralRow,
-    anonymous: bool
+    anonymous: bool8
 ) -> ArrayExtent {
     let invalid: ArrayExtent = ArrayExtent { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -177,8 +177,8 @@ public machine natural_inventory(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     layouts: @[|layout|::NativeLayoutRecordRow],
-    selected: bool
-) -> bool {
+    selected: bool8
+) -> bool8 {
     inventory_rows(bytes, records, layouts, selected, 0, 0)
 }
 
@@ -186,10 +186,10 @@ machine inventory_rows(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     layouts: @[|layout|::NativeLayoutRecordRow],
-    selected: bool,
+    selected: bool8,
     layout_index: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= records.length
     terminates by records.length - index {
     transition {
@@ -240,7 +240,7 @@ machine inventory_rows(
             let row: |catalog|::StructuralRow = records[index];
             let h: |types|::DeclarationHeader = row.header;
             let native: |layout|::NativeLayoutRecordRow = layouts[layout_index];
-            let anonymous: bool = selected && native.data_identity == 0;
+            let anonymous: bool8 = selected && native.data_identity == 0;
             transition {
                 h.shape.shape_tag != |types|::TAG_RECORD_PACKED || h.type_id != native.record_id -> false,
                 !anonymous && (h.identity != native.data_identity || h.identity != h.declaration_identity) -> false,
@@ -265,13 +265,13 @@ machine inventory_rows(
     }
 
     machine matching_fields(
-        anonymous: bool,
+        anonymous: bool8,
         declarations: @[u8],
         offset: u64,
         inventory: @[u8],
         reader: @mutable |wire|::WireReader,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         mutable field: |fields|::FieldDeclaration;
         transition {
@@ -325,10 +325,10 @@ public data Place [copy] {
     storage: u64;
     first: u64;
     count: u64;
-    primitive: bool;
-    byte_view: bool;
-    byte_literal: bool;
-    view_mutable: bool;
+    primitive: bool8;
+    byte_view: bool8;
+    byte_literal: bool8;
+    view_mutable: bool8;
     view_element: |places|::ScalarTypeWire;
     view_field_first: u64;
     view_field_count: u64;
@@ -338,15 +338,15 @@ public data Place [copy] {
     referent: u64;
     // A saved record loan carries an address for later reborrowing.
     // It has no scalar dereference or return representation.
-    record_loan: bool;
+    record_loan: bool8;
     access: u8;
     origin: u64;
     // A returned loan names the original call result until linking
     // substitutes its arguments. Moving the owner cannot change that ID.
-    from_call: bool;
+    from_call: bool8;
     // A block parameter can select different local backing places.
     // Its address moves with the loan, without a single return origin.
-    joined_loan: bool;
+    joined_loan: bool8;
     projection: |inputs|::Projection;
     // Record arrays flatten one field range per element. Scalar arrays
     // use their argument spans without allocating field slots.
@@ -359,9 +359,9 @@ public data Place [copy] {
     extent: u64;
     element_storage: u64;
     element: |places|::ScalarTypeWire;
-    explicit_elements: bool;
+    explicit_elements: bool8;
     argument_start: u64;
-    live: bool;
+    live: bool8;
 }
 
 // A zero root means the incoming path owes no discard. Block IDs
@@ -371,7 +371,7 @@ public data BlockRoot [copy] {
     block: u64;
     root: |sets|::PlaceSet;
     copies: |sets|::PlaceSet;
-    entered: bool;
+    entered: bool8;
     reference: u64;
 }
 
@@ -405,7 +405,7 @@ public data Member [copy] {
     width: u64;
     next: u64;
     child: u64;
-    nested: bool;
+    nested: bool8;
 }
 
 // Flattening a record preserves each nested declaration's own domain.
@@ -441,7 +441,7 @@ public data Locals {
     open_reference: u64;
     open_views: |sets|::PlaceSet;
     return_sources: |sets|::PlaceSet;
-    forwards_result: bool;
+    forwards_result: bool8;
     returned_access: u8;
     slots: [Place; |sets|::CAPACITY];
     // One bit per machine-local place. Copies, moves and cleanups can affect
@@ -465,8 +465,8 @@ public data Locals {
     established: u64;
     vacant: u64;
     discard: u64;
-    ordered: bool;
-    closed: bool;
+    ordered: bool8;
+    closed: bool8;
     total: u64;
 }
 
@@ -501,7 +501,7 @@ public machine declarations(
     records: @[|catalog|::StructuralRow],
     locals: @mutable Locals,
     parameters: @mutable [|inputs|::Input]
-) -> bool {
+) -> bool8 {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     // Peek the first declaration even when there are no parameters.
     // The regular readers validate every row including the first.
@@ -569,7 +569,7 @@ machine byte_storage(
 machine describe_view(
     locals: @mutable Locals,
     home: @mutable Place
-) -> bool {
+) -> bool8 {
     let first: u64 = locals.total;
     let second: u64 = first +| 1;
     transition {
@@ -650,7 +650,7 @@ machine describe_record_view(
     row: @|catalog|::StructuralRow,
     locals: @mutable Locals,
     home: @mutable Place
-) -> bool {
+) -> bool8 {
     let h: |types|::DeclarationHeader = row.header;
     let first: u64 = locals.view_field_count;
     transition {
@@ -922,7 +922,7 @@ public machine find_view_field_path(
         path: @|places|::StructuralPathList,
         path_len: u64,
         seg_index: u64
-    ) -> bool
+    ) -> bool8
         requires seg_index <= path_len && path_len <= VIEW_FIELD_MAX_DEPTH && path_len <= path.segments.length
         terminates by path_len - seg_index {
         transition seg_index < path_len {
@@ -940,7 +940,7 @@ public machine find_view_field_path(
         path: @|places|::StructuralPathList,
         path_len: u64,
         seg_index: u64
-    ) -> bool
+    ) -> bool8
         requires seg_index <= path_len && path_len <= VIEW_FIELD_MAX_DEPTH && path_len <= path.segments.length
         terminates by path_len - seg_index {
         transition seg_index < path_len {
@@ -966,7 +966,7 @@ public machine find_view_field_path(
             remaining == 0 || slot >= locals.view_fields.length || slot >= locals.view_field_count -> locals.view_fields.length,
             _ -> {
                 let vf: ViewField = locals.view_fields[slot];
-                let matched: bool = match vf.depth == 0u8 {
+                let matched: bool8 = match vf.depth == 0u8 {
                     true -> path_len == 1u64 && vf.identity == (path.segments[0].field_index as u64),
                     false -> (vf.depth as u64) == path_len && path_matches(@vf, path, path_len, 0u64)
                 };
@@ -984,7 +984,7 @@ public machine find_view_field_path(
 machine array_access(
     access: u8,
     multiplicity: u8
-) -> bool {
+) -> bool8 {
     (multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || multiplicity == |tags|::MULTIPLICITY_AFFINE) && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW
         || access == |tags|::ACCESS_MUTABLE_BORROW)
 }
@@ -994,7 +994,7 @@ machine array_access(
 machine fixed_array_parameter_access(
     access: u8,
     multiplicity: u8
-) -> bool {
+) -> bool8 {
     multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && (access == |tags|::ACCESS_OWNED || access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW)
 }
 
@@ -1005,7 +1005,7 @@ machine read_parameter_layout(
     parameter: |inputs|::Input,
     locals: @mutable Locals,
     home: @mutable Place
-) -> bool {
+) -> bool8 {
     transition {
         row >= records.length -> false,
         records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
@@ -1022,8 +1022,8 @@ machine read_parameter_layout(
             let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[row], records.length);
             let record_row: u64 = shared_record_view(records, @records[row], records.length);
             let target_access: u8 = records[row].target_access;
-            let allow_shared: bool = parameter.access == |tags|::ACCESS_SHARED_BORROW && (target_access == 0 || target_access == |fields|::TAG_ACCESS_SHARED_BORROW);
-            let allow_mutable: bool = parameter.access == |tags|::ACCESS_MUTABLE_BORROW && (target_access == 0 || target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW);
+            let allow_shared: bool8 = parameter.access == |tags|::ACCESS_SHARED_BORROW && (target_access == 0 || target_access == |fields|::TAG_ACCESS_SHARED_BORROW);
+            let allow_mutable: bool8 = parameter.access == |tags|::ACCESS_MUTABLE_BORROW && (target_access == 0 || target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW);
             home.element_storage = records[row].target_type;
             home.view_element = element;
             home.view_mutable = allow_mutable;
@@ -1054,7 +1054,7 @@ machine read_parameters(
     locals: @mutable Locals,
     parameters: @mutable [|inputs|::Input],
     index: u64
-) -> bool
+) -> bool8
     requires index <= parameters.length
     terminates by parameters.length - index {
     transition {
@@ -1146,7 +1146,7 @@ public machine mark_write(
     locals: @mutable Locals,
     place: u64,
     index: u64
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || place > locals.slots.length -> false,
         !|sets|::contains (locals.writable_parameters, place) -> true,
@@ -1167,14 +1167,14 @@ public machine mark_write(
 public machine is_shared(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     |sets|::contains (locals.readable_parameters, place) && !|sets|::contains (locals.writable_parameters, place)
 }
 
 public machine is_write_only(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     |sets|::contains (locals.writable_parameters, place) && !|sets|::contains (locals.readable_parameters, place)
 }
 
@@ -1182,7 +1182,7 @@ public machine permits_loan(
     locals: @Locals,
     place: u64,
     access: u8
-) -> bool {
+) -> bool8 {
     |inputs|::borrowed(access) && (!|inputs|::writable(access) || |sets|::contains (locals.writable_parameters, place)) && (access == |tags|::ACCESS_WRITE_ONLY_BORROW
         || |sets|::contains (locals.readable_parameters, place))
 }
@@ -1190,7 +1190,7 @@ public machine permits_loan(
 machine borrowed_parameter(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     |sets|::contains (locals.readable_parameters, place) || |sets|::contains (locals.writable_parameters, place)
 }
 
@@ -1200,7 +1200,7 @@ machine borrowed_parameter(
 machine record_layout(
     locals: @Locals,
     storage: u64,
-    block: bool,
+    block: bool8,
     remaining: u64
 ) -> Place
     terminates by remaining {
@@ -1241,7 +1241,7 @@ machine read_places(
     locals: @mutable Locals,
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -1295,7 +1295,7 @@ machine read_places(
         locals: @mutable Locals,
         storage: u64,
         place: @mutable Place
-    ) -> bool {
+    ) -> bool8 {
         place.storage = storage;
         place.first = locals.total;
         place.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
@@ -1329,7 +1329,7 @@ machine storage_index(
 machine record_index(
     records: @[|catalog|::StructuralRow],
     id: u64,
-    allow_affine: bool
+    allow_affine: bool8
 ) -> u64 {
     let index: u64 = storage_index(records, id, 0);
     transition {
@@ -1343,8 +1343,8 @@ machine record_index(
 machine local_reference(
     records: @[|catalog|::StructuralRow],
     index: u64,
-    allow_record: bool
-) -> bool {
+    allow_record: bool8
+) -> bool8 {
     transition index < records.length {
         false -> false,
         true -> {
@@ -1362,7 +1362,7 @@ public machine result_matches(
     storage: u64,
     declared: u32,
     multiplicity: u8
-) -> bool {
+) -> bool8 {
     let row: u64 = storage_index(records, storage, 0);
     row < records.length && (local_reference(records, row, false) || packed_record(@records[row]) || sum_storage(@records[row]) || plain_storage(
         @records[row],
@@ -1377,7 +1377,7 @@ machine read_storage(
     place: @mutable Place,
     locals: @mutable Locals,
     index: u64
-) -> bool
+) -> bool8
     requires index <= records.length
     terminates by records.length - index {
     transition {
@@ -1440,7 +1440,7 @@ machine read_storage(
         },
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let element: u64 = records[index].target_type;
-            let anonymous: bool = records[index].header.declaration_identity == 0;
+            let anonymous: bool8 = records[index].header.declaration_identity == 0;
             let extent: ArrayExtent = array_extent(bytes, @records[index], anonymous);
             place.extent = extent.length;
             let target: u64 = record_index(records, element, false);
@@ -1456,7 +1456,7 @@ machine read_storage(
                     let start_scalars: u64 = locals.total;
                     let start_cases: u64 = locals.case_count;
                     let start_domains: u64 = locals.domains.count;
-                    let ok_elem: bool = !records[target].header.shape.declares_requires && records[target].clause_count == 0 && read_slots(
+                    let ok_elem: bool8 = !records[target].header.shape.declares_requires && records[target].clause_count == 0 && read_slots(
                         bytes,
                         records,
                         @records[target],
@@ -1498,14 +1498,14 @@ machine scalar_rows(
     index: u64,
     product: u64,
     axis: u64
-) -> bool
+) -> bool8
     requires axis <= place.dimensions.length
     terminates by place.dimensions.length - axis {
     transition {
         index >= records.length || axis >= place.dimensions.length -> false,
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
-            let anonymous: bool = row.header.declaration_identity == 0;
+            let anonymous: bool8 = row.header.declaration_identity == 0;
             let size: ArrayExtent = array_extent(bytes, @row, anonymous);
             let total: u64 = product *| size.length;
             let next: u64 = storage_index(records, row.target_type, 0);
@@ -1559,7 +1559,7 @@ public machine row_position(
 
 machine packed_record(
     row: @|catalog|::StructuralRow
-) -> bool {
+) -> bool8 {
     row.header.shape.shape_tag == |types|::TAG_RECORD_PACKED && row.header.shape.declares_requires == (row.clause_count != 0) && passive_cleanup(row)
 }
 
@@ -1577,9 +1577,9 @@ machine read_slots(
     records: @[|catalog|::StructuralRow],
     row: @|catalog|::StructuralRow,
     locals: @mutable Locals,
-    allow_records: bool,
-    allow_arrays: bool
-) -> bool {
+    allow_records: bool8,
+    allow_arrays: bool8
+) -> bool8 {
     let h: |types|::DeclarationHeader = row.header;
     transition {
         h.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
@@ -1624,7 +1624,7 @@ machine repeat_fields(
     locals: @mutable Locals,
     width: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let next: u64 = locals.total;
     transition {
@@ -1642,9 +1642,9 @@ machine repeat_fields(
 // independent of the flattened field count in the type catalog.
 machine sum_storage(
     row: @|catalog|::StructuralRow
-) -> bool {
+) -> bool8 {
     let shape: u8 = row.header.shape.shape_tag;
-    let constrained: bool = shape == |types|::TAG_SUM_WITH_REQUIRES;
+    let constrained: bool8 = shape == |types|::TAG_SUM_WITH_REQUIRES;
     (shape == |types|::TAG_SUM || constrained) && row.case_count > 0 && row.header.shape.declares_requires == constrained && (row.clause_count != 0) == constrained
         && passive_cleanup(row)
 }
@@ -1652,7 +1652,7 @@ machine sum_storage(
 // A nested payload has no independent constructor proof.
 machine plain_sum(
     row: @|catalog|::StructuralRow
-) -> bool {
+) -> bool8 {
     row.clause_count == 0 && sum_storage(row)
 }
 
@@ -1660,13 +1660,13 @@ machine plain_sum(
 // rules. Dropping a root cannot invoke code.
 machine plain_local(
     row: @|catalog|::StructuralRow
-) -> bool {
+) -> bool8 {
     !row.header.shape.declares_requires && row.clause_count == 0 && passive_cleanup(row)
 }
 
 machine passive_cleanup(
     row: @|catalog|::StructuralRow
-) -> bool {
+) -> bool8 {
     let h: |types|::DeclarationHeader = row.header;
     (h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && !h.owns_linear_claim && h.no_code_affine_cleanup
         && h.descriptor_cleanup && !h.has_erased_lifetimes && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
@@ -1677,8 +1677,8 @@ machine passive_cleanup(
 // retain each alternative's exact field types and declaration order.
 machine reserve_discriminant(
     locals: @mutable Locals,
-    root: bool
-) -> bool {
+    root: bool8
+) -> bool8 {
     let index: u64 = locals.total;
     transition {
         index >= locals.scalars.length || index >= locals.first_member.length -> false,
@@ -1724,7 +1724,7 @@ machine read_cases(
     reader: @mutable |wire|::WireReader,
     locals: @mutable Locals,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let index: u64 = locals.case_count;
     transition {
@@ -1755,7 +1755,7 @@ public machine bind_case(
     locals: @mutable Locals,
     place: u64,
     tag: u64
-) -> bool {
+) -> bool8 {
     transition {
         tag == 0 || place == 0 || place > locals.count || place > locals.slots.length -> false,
         _ -> {
@@ -1777,7 +1777,7 @@ public machine bind_case(
 public machine bind_sum(
     locals: @mutable Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || place > locals.count || place > locals.slots.length -> false,
         _ -> {
@@ -1801,7 +1801,7 @@ public machine bind_sum(
 public machine live_sum(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     place != 0 && place <= locals.count && place <= locals.slots.length && locals.slots[place - 1].live && locals.slots[place - 1].case_count != 0
         && (owns_root(locals, place) || |sets|::contains (locals.copies, place) || |sets|::contains (locals.readable_parameters, place))
 }
@@ -1822,7 +1822,7 @@ public machine refine_cases(
     locals: @mutable Locals,
     place: u64,
     tag: u64,
-    present: bool
+    present: bool8
 ) {
     match live_sum(locals, place) && place > 0 && place <= locals.slots.length {
         true -> {
@@ -1898,13 +1898,13 @@ machine reserve_array_field(
     locals: @mutable Locals,
     index: u64,
     key: FieldKey
-) -> bool {
+) -> bool8 {
     let first: u64 = locals.total;
     transition {
         index >= records.length || first >= locals.scalars.length -> false,
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
-            let anonymous: bool = row.header.declaration_identity == 0;
+            let anonymous: bool8 = row.header.declaration_identity == 0;
             let extent: u64 = array_extent(bytes, @row, anonymous).length;
             let scalar: |places|::ScalarTypeWire = scalar_carrier(bytes, records, row.target_type, anonymous);
             transition {
@@ -1923,7 +1923,7 @@ machine reserve_elements(
     key: FieldKey,
     first: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let slot: u64 = locals.total;
     transition {
@@ -1951,7 +1951,7 @@ machine reserve_elements(
 data FieldCursor [copy] {
     clauses: |inputs|::RequirementSpan;
     cases: u64;
-    payload: bool;
+    payload: bool8;
     offset: u64;
     end: u64;
     remaining: u64;
@@ -1966,7 +1966,7 @@ machine record_key(
     depth: u64,
     slot: u64,
     parent: u64
-) -> bool
+) -> bool8
     terminates by depth {
     transition {
         slot >= members.length || depth >= key.ids.length || depth > parents.length -> false,
@@ -1986,7 +1986,7 @@ machine retain_domain(
     first: u64,
     count: u64,
     prefix: u64
-) -> bool {
+) -> bool8 {
     let at: u64 = domains.count;
     transition {
         clauses.end == 0 -> true,
@@ -2006,9 +2006,9 @@ machine read_fields(
     reader: @mutable |wire|::WireReader,
     locals: @mutable Locals,
     remaining: u64,
-    allow_records: bool,
-    allow_arrays: bool
-) -> bool {
+    allow_records: bool8,
+    allow_arrays: bool8
+) -> bool8 {
     mutable parents: [FieldCursor; |places|::PL_MAX_SEGMENTS];
     let root: FieldCursor = FieldCursor {
         offset: reader.offset,
@@ -2025,13 +2025,13 @@ machine read_fields(
         records: @[|catalog|::StructuralRow],
         locals: @mutable Locals,
         reader: @mutable |wire|::WireReader,
-        allow_records: bool,
-        allow_arrays: bool,
+        allow_records: bool8,
+        allow_arrays: bool8,
         parents: @mutable [FieldCursor],
         depth: u64,
         current: FieldCursor,
         budget: u64
-    ) -> bool
+    ) -> bool8
         terminates by budget {
         let first: u64 = locals.total;
         let slot: u64 = locals.member_count;
@@ -2090,8 +2090,8 @@ machine read_fields(
                     true -> storage_index(records, storage, 0),
                     false -> records.length
                 };
-                let sum: bool = target < records.length && plain_sum(@records[target]);
-                let nested: bool = target < records.length && (sum || (allow_records && packed_record(@records[target])));
+                let sum: bool8 = target < records.length && plain_sum(@records[target]);
+                let nested: bool8 = target < records.length && (sum || (allow_records && packed_record(@records[target])));
                 let next: FieldCursor = FieldCursor {
                     clauses: current.clauses,
                     cases: current.cases,
@@ -2164,8 +2164,8 @@ machine read_fields(
                     _ -> {
                         mutable key: FieldKey;
                         key.depth = depth + 1;
-                        let valid: bool = record_key(@mutable key, @locals.members[..], @parents[..], depth, slot, current.parent);
-                        let ok: bool = valid && match field.field_type {
+                        let valid: bool8 = record_key(@mutable key, @locals.members[..], @parents[..], depth, slot, current.parent);
+                        let ok: bool8 = valid && match field.field_type {
                             |fields|::FieldType::Structural { type_id as _ } -> allow_arrays && reserve_array_field(bytes, records, locals, target, key),
                             |fields|::FieldType::Scalar { value } -> {
                                 let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
@@ -2197,7 +2197,7 @@ machine scalar_carrier(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     carrier: u64,
-    anonymous: bool
+    anonymous: bool8
 ) -> |places|::ScalarTypeWire {
     let index: u64 = storage_index(records, carrier, 0);
     transition index < records.length {
@@ -2234,7 +2234,7 @@ public machine establish(
 public machine establish_byte_literal(
     locals: @mutable Locals,
     id: u64
-) -> bool {
+) -> bool8 {
     transition {
         id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> false,
         _ -> {
@@ -2258,7 +2258,7 @@ public machine block_parameter(
     block: u64,
     position: u64,
     parameter: @mutable |inputs|::Input
-) -> bool {
+) -> bool8 {
     let id: u64 = local_id(locals, parameter.place);
     transition {
         block == 0 || id == 0 || id > locals.slots.length || locals.established >= locals.slots.length -> false,
@@ -2306,7 +2306,7 @@ public machine block_parameter(
         locals: @mutable Locals,
         source: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let next: u64 = locals.case_count;
         transition {
@@ -2358,13 +2358,13 @@ machine activate(
 public data FieldPath {
     segments: [|paths|::CanonicalStructuralSegment; |places|::PL_MAX_SEGMENTS];
     len: u64;
-    identities: bool;
+    identities: bool8;
 }
 
 public machine read_field_path(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    identities: bool,
+    identities: bool8,
     path: @mutable FieldPath
 ) -> u8 {
     path.identities = identities;
@@ -2519,7 +2519,7 @@ public machine read_record_elements(
     home: Place,
     sources: @mutable [u16],
     element: u64
-) -> bool
+) -> bool8
     requires element <= home.extent
     terminates by home.extent - element {
     let slot: u64 = home.first +| element;
@@ -2546,7 +2546,7 @@ public machine bind_copy(
     source: u64,
     destination: u64,
     home: Place
-) -> bool {
+) -> bool8 {
     transition {
         !home.live || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || home.count == 0 || home.extent != 0 -> false,
         destination == 0 || destination > locals.count || destination > locals.slots.length -> false,
@@ -2595,7 +2595,7 @@ public machine bind_copy(
 public machine live_array(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     place > 0 && place <= locals.count && place <= locals.slots.length && locals.slots[place - 1].live && locals.slots[place - 1].element.tag != 0
         && (!locals.closed || |sets|::contains (locals.copies, place) || |sets|::contains (locals.readable_parameters, place))
 }
@@ -2604,7 +2604,7 @@ public machine array_index(
     locals: @Locals,
     place: u64,
     index: u64
-) -> bool {
+) -> bool8 {
     transition place > 0 && place <= locals.count && place <= locals.slots.length {
         false -> false,
         true -> live_array(locals, place) && index < locals.slots[place - 1].extent
@@ -2616,7 +2616,7 @@ public machine array_index(
 public machine stable_record(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     transition place > 0 && place <= locals.count && place <= locals.slots.length {
         false -> false,
         true -> {
@@ -2634,7 +2634,7 @@ public machine record_arrival(
     locals: @mutable Locals,
     block: u64,
     root: |sets|::PlaceSet
-) -> bool {
+) -> bool8 {
     transition {
         has_open_views(locals) -> false,
         locals.open_reference != 0 && !keeps_loan(locals, root) -> false,
@@ -2692,7 +2692,7 @@ machine arrival_slot(
 public machine enter_branch(
     locals: @mutable Locals,
     block: u64
-) -> bool {
+) -> bool8 {
     transition {
         !locals.closed || locals.count == 0 -> true,
         _ -> {
@@ -2722,14 +2722,14 @@ public machine enter_branch(
 public machine readable_record(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     stable_record(locals, place) || |sets|::contains (locals.readable_parameters, place) || (locals.ordered && owns_root(locals, place))
 }
 
 machine owns_root(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     |sets|::contains (locals.roots, place)
 }
 
@@ -2738,7 +2738,7 @@ machine owns_root(
 public machine keeps_loan(
     locals: @Locals,
     roots: |sets|::PlaceSet
-) -> bool {
+) -> bool8 {
     let place: u64 = locals.open_reference;
     transition {
         place == 0 || place > locals.slots.length || !|sets|::contains (roots, place) -> false,
@@ -2761,7 +2761,7 @@ public machine move_reference_to_edge(
     locals: @mutable Locals,
     argument: @|operands|::StructuralArgument,
     output: @mutable |inputs|::Input
-) -> bool {
+) -> bool8 {
     let id: u64 = argument.place;
     transition {
         argument.access != |tags|::ACCESS_OWNED || argument.path.len != 0 -> false,
@@ -2795,21 +2795,21 @@ public machine move_reference_to_edge(
 
 public machine has_open_views(
     locals: @Locals
-) -> bool {
+) -> bool8 {
     !|sets|::empty(locals.open_views)
 }
 
 public machine is_open_view(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     |sets|::contains (locals.open_views, place)
 }
 
 public machine add_open_view(
     locals: @mutable Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     transition place == 0 || place > |sets|::CAPACITY || place > locals.slots.length || !locals.slots[place - 1].byte_view {
         true -> false,
         false -> {
@@ -2843,7 +2843,7 @@ public machine view_aliases_place(
     locals: @Locals,
     current: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     walk(locals, current, target, locals.slots.length)
 
     machine walk(
@@ -2851,7 +2851,7 @@ public machine view_aliases_place(
         current: u64,
         target: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -2866,8 +2866,8 @@ public machine view_aliases_place(
 public machine has_child_view(
     locals: @Locals,
     place: u64,
-    mutable_only: bool
-) -> bool {
+    mutable_only: bool8
+) -> bool8 {
     transition !has_open_views(locals) {
         true -> false,
         false -> {
@@ -2882,15 +2882,15 @@ public machine has_child_view(
     machine scan(
         locals: @Locals,
         place: u64,
-        mutable_only: bool,
+        mutable_only: bool8,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= locals.slots.length
         terminates by remaining {
         transition remaining == 0 {
             true -> false,
             false -> {
-                let matches: bool = is_open_view(locals, remaining) && remaining != place && (!mutable_only || locals.slots[remaining - 1].view_mutable)
+                let matches: bool8 = is_open_view(locals, remaining) && remaining != place && (!mutable_only || locals.slots[remaining - 1].view_mutable)
                     && view_aliases_place(locals, remaining, place);
                 transition matches {
                     true -> true,
@@ -2904,8 +2904,8 @@ public machine has_child_view(
 public machine open_view_aliases(
     locals: @Locals,
     place: u64,
-    mutable_only: bool
-) -> bool {
+    mutable_only: bool8
+) -> bool8 {
     transition !has_open_views(locals) {
         true -> false,
         false -> {
@@ -2920,15 +2920,15 @@ public machine open_view_aliases(
     machine scan(
         locals: @Locals,
         place: u64,
-        mutable_only: bool,
+        mutable_only: bool8,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= locals.slots.length
         terminates by remaining {
         transition remaining == 0 {
             true -> false,
             false -> {
-                let matches: bool = is_open_view(locals, remaining) && (!mutable_only || locals.slots[remaining - 1].view_mutable) && view_aliases_place(
+                let matches: bool8 = is_open_view(locals, remaining) && (!mutable_only || locals.slots[remaining - 1].view_mutable) && view_aliases_place(
                     locals,
                     remaining,
                     place
@@ -2945,8 +2945,8 @@ public machine open_view_aliases(
 public machine open_view_conflicts_borrow(
     locals: @Locals,
     source: u64,
-    writable: bool
-) -> bool {
+    writable: bool8
+) -> bool8 {
     transition !has_open_views(locals) {
         true -> false,
         false -> {
@@ -2966,9 +2966,9 @@ public machine open_view_conflicts_borrow(
         locals: @Locals,
         source: u64,
         source_root: u64,
-        writable: bool,
+        writable: bool8,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= locals.slots.length
         terminates by remaining {
         transition remaining == 0 {
@@ -2992,8 +2992,8 @@ public machine open_view_conflicts_borrow(
 public machine finish_reference(
     locals: @mutable Locals,
     place: u64,
-    returning: bool
-) -> bool {
+    returning: bool8
+) -> bool8 {
     transition {
         place == 0 || place > locals.slots.length -> false,
         locals.slots[place - 1].byte_view -> {
@@ -3040,7 +3040,7 @@ public machine pass_array(
     locals: @Locals,
     place: u64,
     access: u8
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || place > locals.count || place > locals.slots.length -> false,
         borrowed_parameter(locals, place) && !permits_loan(locals, place, access) -> false,
@@ -3056,7 +3056,7 @@ public machine pass_array(
 machine copyable_argument(
     locals: @Locals,
     place: u64
-) -> bool {
+) -> bool8 {
     stable_record(locals, place) || pass_array(locals, place, |tags|::ACCESS_OWNED) || (place > 0 && place <= locals.slots.length && live_sum(locals, place)
         && locals.slots[place - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
 }
@@ -3068,8 +3068,8 @@ public machine pass_record(
     locals: @mutable Locals,
     place: u64,
     access: u8
-) -> bool {
-    let loan: bool = |inputs|::borrowed(access);
+) -> bool8 {
+    let loan: bool8 = |inputs|::borrowed(access);
     transition {
         place == 0 || place > locals.count || place > locals.slots.length -> false,
         !loan && (access != |tags|::ACCESS_OWNED || borrowed_parameter(locals, place)) -> false,
@@ -3129,7 +3129,7 @@ machine find_member(
     slot: u64,
     end: u64,
     key: u64,
-    identity: bool
+    identity: bool8
 ) -> Member {
     // Every sibling has at least one leaf within the enclosing range.
     siblings(locals, slot, end, key, identity, locals.scalars.length)
@@ -3139,7 +3139,7 @@ machine find_member(
         slot: u64,
         end: u64,
         key: u64,
-        identity: bool,
+        identity: bool8,
         remaining: u64
     ) -> Member
         terminates by remaining {
@@ -3202,7 +3202,7 @@ public machine field_position(
     place: u64,
     path: @FieldPath,
     field: u64,
-    identity: bool
+    identity: bool8
 ) -> u64 {
     transition {
         place == 0 || place > locals.count || place > locals.slots.length || path.len > path.segments.length -> locals.scalars.length,
@@ -3283,7 +3283,7 @@ machine descend(
     locals: @Locals,
     path: @FieldPath,
     field: u64,
-    identity: bool,
+    identity: bool8,
     base: u64,
     slot: u64,
     end: u64,
@@ -3301,7 +3301,7 @@ machine locate(
     locals: @Locals,
     path: @FieldPath,
     field: u64,
-    identity: bool,
+    identity: bool8,
     base: u64,
     slot: u64,
     end: u64,
@@ -3327,7 +3327,7 @@ machine locate(
 }
 
 public data RemainingRoots [copy] {
-    ok: bool;
+    ok: bool8;
     roots: |sets|::PlaceSet;
 }
 
@@ -3339,7 +3339,7 @@ public machine cleanup(
     pos: @mutable |cursor|::Cursor,
     locals: @mutable Locals,
     count: u64,
-    allow_retire: bool
+    allow_retire: bool8
 ) -> RemainingRoots {
     let roots: |sets|::PlaceSet = locals.roots;
     walk(bytes, pos, locals, count, allow_retire, |sets|::CAPACITY + 1, roots)
@@ -3349,7 +3349,7 @@ public machine cleanup(
         pos: @mutable |cursor|::Cursor,
         locals: @mutable Locals,
         remaining: u64,
-        allow_retire: bool,
+        allow_retire: bool8,
         before: u64,
         roots: |sets|::PlaceSet
     ) -> RemainingRoots
@@ -3400,7 +3400,7 @@ public machine read_store(
     pos: @mutable |cursor|::Cursor,
     locals: @mutable Locals,
     store: @mutable |stores|::StructuralStore
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset -| 1 };
     transition {
         pos.offset == 0 || locals.discard != 0 -> false,
@@ -3433,7 +3433,7 @@ public machine replace_record_element_runtime(
     locals: @mutable Locals,
     dest: u64,
     argument: @|operands|::StructuralArgument
-) -> bool {
+) -> bool8 {
     let source: u64 = argument.place;
     transition {
         dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
@@ -3445,7 +3445,7 @@ public machine replace_record_element_runtime(
             let value: Place = locals.slots[source - 1];
             transition {
                 target.byte_view -> {
-                    let writable_view: bool = !has_open_views(locals) || (is_open_view(locals, dest) && !has_child_view(locals, dest, false))
+                    let writable_view: bool8 = !has_open_views(locals) || (is_open_view(locals, dest) && !has_child_view(locals, dest, false))
                         || !open_view_aliases(locals, dest, false);
                     writable_view && !open_view_aliases(locals, source, true) && target.live && target.view_mutable && target.count == 2 && target.view_field_count > 0
                         && target.view_stride > 0 && target.view_stride <= 512 && target.element_storage != 0 && value.live && !value.primitive
@@ -3473,7 +3473,7 @@ public machine replace_record_element(
     dest: u64,
     element_index: u64,
     argument: @|operands|::StructuralArgument
-) -> bool {
+) -> bool8 {
     let source: u64 = argument.place;
     transition {
         dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
@@ -3498,7 +3498,7 @@ public machine replace_record(
     locals: @mutable Locals,
     dest: u64,
     argument: @|operands|::StructuralArgument
-) -> bool {
+) -> bool8 {
     let source: u64 = argument.place;
     transition {
         dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
@@ -3525,7 +3525,7 @@ public machine replace_record(
         locals: @mutable Locals,
         dest: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -3542,7 +3542,7 @@ public machine transfer(
     locals: @mutable Locals,
     destination: u64,
     argument: @|operands|::StructuralArgument
-) -> bool {
+) -> bool8 {
     let source: u64 = argument.place;
     transition {
         argument.access != |tags|::ACCESS_OWNED || argument.path.len != 0 -> false,

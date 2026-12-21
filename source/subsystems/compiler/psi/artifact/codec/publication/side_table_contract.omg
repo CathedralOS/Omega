@@ -8,8 +8,8 @@ public machine commitment(
     name: @[u8],
     state: @[u8],
     parameters: u64,
-    suspends: bool,
-    blocks: bool
+    suspends: bool8,
+    blocks: bool8
 ) -> [u8; 32] {
     mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_resume(|fnv|::FNV1A_OFFSET_BASIS ^ id);
     |fnv|::fnv1a_bytes(@mutable h, name);

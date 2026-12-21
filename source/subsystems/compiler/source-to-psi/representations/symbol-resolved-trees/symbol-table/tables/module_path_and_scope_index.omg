@@ -26,13 +26,13 @@ public data ModulePathEntry [copy] {
 }
 
 public data ModulePathLookup [copy] {
-    found: bool;
+    found: bool8;
     path_span: PathSpan;
 }
 
 public data ModulePathInsertOutcome [copy] {
-    inserted: bool;
-    replaced_existing: bool;
+    inserted: bool8;
+    replaced_existing: bool8;
     entry_count: u64;
 }
 
@@ -42,7 +42,7 @@ public data OrderedScopeCandidate [copy] {
 }
 
 public data DomainLeafLookup [copy] {
-    has_qualifier: bool;
+    has_qualifier: bool8;
     leaf_start: u64;
     leaf_length: u64;
 }
@@ -50,7 +50,7 @@ public data DomainLeafLookup [copy] {
 public machine symbol_handles_equal(
     left_symbol: SymbolHandle,
     right_symbol: SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
 }
@@ -277,7 +277,7 @@ public machine module_path_index_insert(
 // Encode root-vs-module walk order for `ModuleScopeIndex`: root children occupy
 // `0..MODULE_ORDER_FLAG` and module symbols occupy `MODULE_ORDER_FLAG | module_position`.
 public machine module_scope_order_key(
-    is_module_symbol: bool,
+    is_module_symbol: bool8,
     position: u32
 ) -> u32
     requires position <= MAX_ORDINAL_POSITION

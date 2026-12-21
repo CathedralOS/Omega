@@ -46,9 +46,9 @@ public data LockOccurrenceRow [copy] {
     package_identity: u64;
     purpose: u8;
     target_profile: u64;
-    has_build_execution_profile: bool;
+    has_build_execution_profile: bool8;
     build_execution_profile: u64;
-    has_semantic_binding: bool;
+    has_semantic_binding: bool8;
     bound_package_identity: u64;
 }
 
@@ -126,7 +126,7 @@ const MAX_CSR_SLOTS: u64 = 4294967295u64;
 const MAX_CSR_OCCURRENCES: u64 = 8589934590u64;
 
 data CsrPropagateStep [copy] {
-    ok: bool;
+    ok: bool8;
     pending_count: u64;
 }
 
@@ -134,7 +134,7 @@ machine u64_strictly_ascending_step(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx >= 1u64
     requires idx <= count
@@ -153,7 +153,7 @@ machine u64_strictly_ascending_step(
 machine u64_strictly_ascending(
     values: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= values.length {
     transition count <= 1u64 {
         true -> true,
@@ -167,7 +167,7 @@ machine validate_requests_step(
     requests: @[DependencyRequestEdge],
     request_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires package_count <= package_key_ids.length
     requires request_count <= requests.length
     requires idx <= request_count
@@ -176,12 +176,12 @@ machine validate_requests_step(
         true -> true,
         false -> {
             let req: DependencyRequestEdge = requests[idx];
-            let purpose_ok: bool = req.purpose == PURPOSE_PRODUCT || req.purpose == PURPOSE_BUILD;
-            let order_ok: bool = match idx == 0u64 {
+            let purpose_ok: bool8 = req.purpose == PURPOSE_PRODUCT || req.purpose == PURPOSE_BUILD;
+            let order_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> requests[idx - 1u64].requester_key_id <= req.requester_key_id
             };
-            let requester_known: bool = binary_search_u64_loop(package_key_ids, req.requester_key_id, 0u64, package_count) < package_count;
+            let requester_known: bool8 = binary_search_u64_loop(package_key_ids, req.requester_key_id, 0u64, package_count) < package_count;
             match purpose_ok && order_ok && requester_known {
                 false -> false,
                 true -> validate_requests_step(package_key_ids, package_count, requests, request_count, idx + 1u64)
@@ -231,7 +231,7 @@ machine csr_build_edge_ranges_step(
     request_cursor: u64,
     edge_starts: @mutable [u32],
     edge_ends: @mutable [u32]
-) -> bool
+) -> bool8
     requires package_count <= package_key_ids.length
     requires package_count <= edge_starts.length && package_count <= edge_ends.length
     requires request_count <= requests.length && request_count < MAX_CSR_SLOTS
@@ -382,7 +382,7 @@ machine csr_drain_pending_step(
     purpose_masks: @mutable [u8],
     pending: @mutable [u32],
     pending_count: u64
-) -> bool
+) -> bool8
     requires package_count <= package_key_ids.length && package_count < MAX_CSR_SLOTS
     requires package_count <= edge_starts.length && package_count <= edge_ends.length
     requires package_count <= purpose_masks.length && package_count <= pending.length
@@ -450,7 +450,7 @@ machine csr_any_zero_mask_step(
     cursor: u64,
     package_count: u64,
     purpose_masks: @[u8]
-) -> bool
+) -> bool8
     requires package_count <= purpose_masks.length && cursor <= package_count
     terminates by package_count - cursor {
     transition cursor == package_count {
@@ -495,7 +495,7 @@ public machine derive_occurrence_purpose_masks_csr(
                         false -> OccurrenceRosterVerdict::UnknownPackage,
                         true -> {
                             purpose_masks[root_index] = PURPOSE_PRODUCT_MASK;
-                            let drained: bool = match request_count == 0u64 {
+                            let drained: bool8 = match request_count == 0u64 {
                                 true -> true,
                                 false ->
                                     match csr_build_edge_ranges_step(
@@ -615,7 +615,7 @@ machine validate_single_occurrence_row_slice(
     expected_package_identity: u64,
     expected_purpose: u8,
     expected_target_profile: u64,
-    expected_has_execution_profile: bool,
+    expected_has_execution_profile: bool8,
     expected_execution_profile: u64,
     sorted_package_identities: @[u64],
     package_count: u64
@@ -624,14 +624,14 @@ machine validate_single_occurrence_row_slice(
     match row.package_identity != expected_package_identity || row.purpose != expected_purpose {
         true -> LockTargetVerdict::OccurrenceCoverage,
         false -> {
-            let binding_missing: bool = match row.has_semantic_binding {
+            let binding_missing: bool8 = match row.has_semantic_binding {
                 true -> binary_search_u64_loop(sorted_package_identities, row.bound_package_identity, 0u64, package_count) == UNRESOLVED_TARGET,
                 false -> false
             };
             match binding_missing {
                 true -> LockTargetVerdict::SourceCoverage,
                 false -> {
-                    let execution_profile_matches: bool = row.has_build_execution_profile == expected_has_execution_profile && (!expected_has_execution_profile
+                    let execution_profile_matches: bool8 = row.has_build_execution_profile == expected_has_execution_profile && (!expected_has_execution_profile
                         || row.build_execution_profile == expected_execution_profile);
                     match !execution_profile_matches {
                         true -> LockTargetVerdict::ExecutionProfileMismatch,
@@ -649,7 +649,7 @@ machine validate_single_occurrence_row_slice(
 
 machine is_valid_lock_verdict(
     verdict: LockTargetVerdict
-) -> bool {
+) -> bool8 {
     match verdict {
         LockTargetVerdict::Valid -> true,
         _ -> false
@@ -666,7 +666,7 @@ machine validate_lock_occurrences_slice_loop(
     occurrence_count: u64,
     occurrence_index: u64,
     expected_target_profile: u64,
-    expected_has_execution_profile: bool,
+    expected_has_execution_profile: bool8,
     expected_execution_profile: u64
 ) -> LockTargetVerdict
     requires package_count <= package_identities.length && package_count <= sorted_package_identities.length && package_count <= purpose_masks.length
@@ -810,8 +810,8 @@ machine validate_lock_occurrences_slice_loop(
 // Unbounded slice-backed port of `PackageLockTarget::validate` lifting the
 // `MAX_LOCK_PACKAGES = 16` and `MAX_LOCK_REQUESTS = 32` fixed caps.
 public machine validate_lock_target_occurrences_csr(
-    has_workspace_root_catalog_input: bool,
-    has_catalog_preparation: bool,
+    has_workspace_root_catalog_input: bool8,
+    has_catalog_preparation: bool8,
     package_key_ids: @[u64],
     package_identities: @[u64],
     sorted_package_identities: @[u64],
@@ -857,7 +857,7 @@ public machine validate_lock_target_occurrences_csr(
                                         pending,
                                         purpose_masks
                                     );
-                                    let roster_ok: bool = match roster_verdict {
+                                    let roster_ok: bool8 = match roster_verdict {
                                         OccurrenceRosterVerdict::Ok -> true,
                                         _ -> false
                                     };
@@ -868,7 +868,7 @@ public machine validate_lock_target_occurrences_csr(
                                             match occurrence_count != expected_count {
                                                 true -> LockTargetVerdict::OccurrenceCoverage,
                                                 false -> {
-                                                    let expected_has_execution_profile: bool = match occurrence_count > 0u64 {
+                                                    let expected_has_execution_profile: bool8 = match occurrence_count > 0u64 {
                                                         true -> occurrences[0u64].has_build_execution_profile,
                                                         false -> false
                                                     };
@@ -910,8 +910,8 @@ public machine validate_lock_target_occurrences_csr(
 
 // Fixed-16 compatibility wrapper over `validate_lock_target_occurrences_csr`.
 public machine validate_lock_target_occurrences(
-    has_workspace_root_catalog_input: bool,
-    has_catalog_preparation: bool,
+    has_workspace_root_catalog_input: bool8,
+    has_catalog_preparation: bool8,
     package_key_ids: @[u64],
     package_identities: @[u64],
     sorted_package_identities: @[u64],

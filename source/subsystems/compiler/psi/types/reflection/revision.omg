@@ -33,7 +33,7 @@ machine hash_opt_text_slice(
 
 machine hash_opt_u64(
     h: @mutable |f|::Fnv1a,
-    present: bool,
+    present: bool8,
     value: u64
 )
     reaches none {

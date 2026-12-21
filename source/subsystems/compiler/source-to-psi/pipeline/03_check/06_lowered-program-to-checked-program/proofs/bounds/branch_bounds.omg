@@ -26,7 +26,7 @@ data AffineTerm [copy] {
 }
 
 data SingletonConst [copy] {
-    known: bool;
+    known: bool8;
     value: i128;
 }
 
@@ -42,14 +42,14 @@ public data Branch [copy] {
     right_value: u32;
     left_collection: u32;
     right_collection: u32;
-    alt_valid: bool;
+    alt_valid: bool8;
     alt_left: Operand;
     alt_right: Operand;
 }
 
 public machine carrier(
     width: u32,
-    signed: bool
+    signed: bool8
 ) -> |checks|::Interval {
     let mask: u64 = |bits|::all_bits_u64(width);
     let positive: i128 = (mask / 2u64) as i128;
@@ -99,7 +99,7 @@ machine affine_term(
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32,
-    follow_local_init: bool,
+    follow_local_init: bool8,
     acc_delta: i128,
     fallback_local: u32,
     fallback_delta: i128,
@@ -218,7 +218,7 @@ machine operand_with_mode(
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32,
-    follow_local_init: bool
+    follow_local_init: bool8
 ) -> Operand {
     let index: u64 = id as u64;
     transition index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && index <= verdict.ranges.length {
@@ -245,7 +245,7 @@ machine operand_with_mode(
             transition {
                 fkind != FLOAT_NONE -> {
                     let storage: u32 = stable_local(program, id);
-                    let valid_known: bool = known.known && known.minimum >= float_full.minimum && known.minimum <= known.maximum && known.maximum <= float_full.maximum;
+                    let valid_known: bool8 = known.known && known.minimum >= float_full.minimum && known.minimum <= known.maximum && known.maximum <= float_full.maximum;
                     Operand {
                         local: storage,
                         delta: 0i128,
@@ -361,7 +361,7 @@ machine canonical_immutable_local(
                     true -> {
                         let rhs_local: u32 = loaded_local(program, inst.arg_b);
                         let rhs_slot: u64 = rhs_local as u64;
-                        let valid_src: bool = rhs_slot > 0u64 && rhs_slot <= program.locals.length && !program.locals[rhs_slot - 1u64].is_mutable
+                        let valid_src: bool8 = rhs_slot > 0u64 && rhs_slot <= program.locals.length && !program.locals[rhs_slot - 1u64].is_mutable
                             && program.locals[rhs_slot - 1u64].type_id == target_type;
                         let next_found: u32 = match valid_src {
                             true -> rhs_local,
@@ -462,7 +462,7 @@ public machine read(
 // wrappers. For proofs, follow their SSA operands without changing the CFG.
 data BooleanOperand [copy] {
     value: u64;
-    inverted: bool;
+    inverted: bool8;
 }
 
 machine against_literal(
@@ -470,7 +470,7 @@ machine against_literal(
     facts: @|types|::LoweredTypes,
     candidate: u32,
     other: u32,
-    unequal: bool
+    unequal: bool8
 ) -> BooleanOperand {
     let id: u64 = candidate as u64;
     let peer: u64 = other as u64;
@@ -576,7 +576,7 @@ machine comparison(
 }
 
 data AltOperands [copy] {
-    valid: bool;
+    valid: bool8;
     left: Operand;
     right: Operand;
 }
@@ -628,7 +628,7 @@ machine build_diff_alt(
     verdict: @|checks|::CheckedProgramVerdict,
     sub_id: u32,
     const_val: i128,
-    sub_on_left: bool
+    sub_on_left: bool8
 ) -> AltOperands {
     let sub_index: u64 = unwrap_exact_sub(program, facts, verdict, sub_id, 4u64);
     transition sub_index == 0u64 || sub_index > program.insts.length || const_val < -DELTA_LIMIT || const_val > DELTA_LIMIT {
@@ -686,19 +686,19 @@ machine difference_alt(
 
 // The three possible outcomes of comparing the requested operands.
 public data Order [copy] {
-    less: bool;
-    equal: bool;
-    greater: bool;
+    less: bool8;
+    equal: bool8;
+    greater: bool8;
 }
 
 machine order(
     op: u8,
-    positive: bool,
-    forward: bool
+    positive: bool8,
+    forward: bool8
 ) -> Order {
-    let less: bool = (op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_NE) == positive;
-    let greater: bool = (op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_NE) == positive;
-    let equal: bool = (op == |ir|::OP_EQ || op == |ir|::OP_LE || op == |ir|::OP_GE) == positive;
+    let less: bool8 = (op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_NE) == positive;
+    let greater: bool8 = (op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_NE) == positive;
+    let equal: bool8 = (op == |ir|::OP_EQ || op == |ir|::OP_LE || op == |ir|::OP_GE) == positive;
     match forward {
         true -> Order { less: less, equal: equal, greater: greater },
         false -> Order { less: greater, equal: equal, greater: less }
@@ -712,7 +712,7 @@ public machine zero(
 
 machine singleton(
     value: Operand
-) -> bool {
+) -> bool8 {
     value.range.known && value.range.minimum == value.range.maximum
 }
 
@@ -721,7 +721,7 @@ machine singleton(
 machine same(
     left: Operand,
     right: Operand
-) -> bool {
+) -> bool8 {
     (left.local != 0 && left.local == right.local && left.delta == right.delta) || (singleton(left) && singleton(right) && left.range.minimum == right.range.minimum)
 }
 
@@ -758,7 +758,7 @@ public machine include(
 public machine has_block(
     set: @BlockSet,
     slot: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = slot >> 6u64;
     word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
 }
@@ -770,10 +770,10 @@ machine stable_subject(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     subject: u64,
-    unmodified: bool,
-    projected: bool,
-    scalar_copy: bool
-) -> bool
+    unmodified: bool8,
+    projected: bool8,
+    scalar_copy: bool8
+) -> bool8
     terminates by subject {
     transition {
         subject == 0 || subject > program.insts.length -> false,
@@ -806,7 +806,7 @@ public machine payload_case(
     positive: @BlockSet,
     negative: @BlockSet,
     read: |ir|::LoweredInst,
-    unmodified: bool
+    unmodified: bool8
 ) -> u32 {
     let subject: u64 = read.arg_a as u64;
     transition {
@@ -853,7 +853,7 @@ public machine payload_case(
         subject: u32,
         variant: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || remaining > branches.length -> false,
@@ -877,8 +877,8 @@ public machine payload_case(
         read: |ir|::LoweredInst,
         start: u64,
         end: u64,
-        found: bool
-    ) -> bool
+        found: bool8
+    ) -> bool8
         terminates by end {
         transition {
             end <= start -> found,
@@ -960,15 +960,15 @@ machine shift_difference(
 
 machine match_branch_edge(
     branch_op: u8,
-    yes: bool,
-    forward: bool,
+    yes: bool8,
+    forward: bool8,
     b_left: Operand,
     b_right: Operand,
     q_left: Operand,
     q_right: Operand
 ) -> Order {
     let any: Order = Order { less: true, equal: true, greater: true };
-    let exact_same: bool = same(b_left, q_left) && same(b_right, q_right);
+    let exact_same: bool8 = same(b_left, q_left) && same(b_right, q_right);
     transition {
         exact_same -> order(branch_op, yes, forward),
         b_left.float_kind != FLOAT_NONE || b_right.float_kind != FLOAT_NONE || q_left.float_kind != FLOAT_NONE || q_right.float_kind != FLOAT_NONE -> any,
@@ -1017,8 +1017,8 @@ public machine relative(
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> prior,
             true -> {
-                let yes: bool = has_block(positive, slot);
-                let no: bool = has_block(negative, slot);
+                let yes: bool8 = has_block(positive, slot);
+                let no: bool8 = has_block(negative, slot);
                 let branch: Branch = branches[slot];
                 let common: Order = match yes != no {
                     false -> prior,
@@ -1047,16 +1047,16 @@ public machine relative(
 }
 
 public data DifferenceBound [copy] {
-    proved: bool;
-    strict: bool;
+    proved: bool8;
+    strict: bool8;
     upper_local: u32;
-    upper_is_length: bool;
+    upper_is_length: bool8;
     upper_range: |checks|::Interval;
 }
 
 data AddendMatch [copy] {
-    matched: bool;
-    strict: bool;
+    matched: bool8;
+    strict: bool8;
 }
 
 public machine branch_difference_bound(
@@ -1069,12 +1069,12 @@ public machine branch_difference_bound(
     negative: @BlockSet,
     a_val: u32,
     b_val: u32,
-    want_strict: bool,
+    want_strict: bool8,
     want_upper_local: u32,
-    want_upper_length: bool
+    want_upper_length: bool8
 ) -> DifferenceBound {
     let carrier_ty: u32 = unwrap_integer_carrier(facts, carrier);
-    let unsigned_carrier: bool = carrier_ty != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, carrier_ty) == 0u32;
+    let unsigned_carrier: bool8 = carrier_ty != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, carrier_ty) == 0u32;
     let a_op: Operand = affine_operand(program, facts, verdict, a_val);
     let b_op: Operand = affine_operand(program, facts, verdict, b_val);
     let limit: u64 = match positive.limit > negative.limit {
@@ -1091,7 +1091,7 @@ public machine branch_difference_bound(
     machine is_length_expr(
         program: @|ir|::LoweredProgram,
         id: u32
-    ) -> bool {
+    ) -> bool8 {
         let init: u32 = unique_immutable_init(program, id);
         let idx: u64 = init as u64;
         idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length && program.insts[idx - 1u64].op == |ir|::OP_COLLECTION_LENGTH
@@ -1100,7 +1100,7 @@ public machine branch_difference_bound(
     machine match_addend(
         y_op: Operand,
         z_op: Operand,
-        edge_strict: bool
+        edge_strict: bool8
     ) -> AddendMatch {
         transition {
             same(y_op, z_op) -> AddendMatch { matched: true, strict: edge_strict },
@@ -1120,12 +1120,12 @@ public machine branch_difference_bound(
         carrier_ty: u32,
         sub_id: u32,
         cmp_id: u32,
-        edge_strict: bool,
+        edge_strict: bool8,
         a_op: Operand,
         b_op: Operand,
-        want_strict: bool,
+        want_strict: bool8,
         want_upper_local: u32,
-        want_upper_length: bool
+        want_upper_length: bool8
     ) -> DifferenceBound {
         let sub_idx: u64 = unwrap_exact_sub(program, facts, verdict, sub_id, 4u64);
         transition sub_idx == 0u64 || sub_idx > program.insts.length {
@@ -1138,7 +1138,7 @@ public machine branch_difference_bound(
                         let u_op: Operand = affine_operand(program, facts, verdict, sub.arg_a);
                         let x_op: Operand = affine_operand(program, facts, verdict, sub.arg_b);
                         let y_op: Operand = affine_operand(program, facts, verdict, cmp_id);
-                        let u_is_len: bool = is_length_expr(program, sub.arg_a);
+                        let u_is_len: bool8 = is_length_expr(program, sub.arg_a);
                         transition {
                             u_op.float_kind != FLOAT_NONE || x_op.float_kind != FLOAT_NONE || y_op.float_kind != FLOAT_NONE -> DifferenceBound { .. },
                             u_op.delta != 0i128 || x_op.delta != 0i128 || y_op.delta != 0i128 -> DifferenceBound { .. },
@@ -1153,8 +1153,8 @@ public machine branch_difference_bound(
                                     true -> match_addend(y_op, a_op, edge_strict),
                                     false -> AddendMatch { .. }
                                 };
-                                let matched: bool = m1.matched || m2.matched;
-                                let strict: bool = (m1.matched && m1.strict) || (m2.matched && m2.strict);
+                                let matched: bool8 = m1.matched || m2.matched;
+                                let strict: bool8 = (m1.matched && m1.strict) || (m2.matched && m2.strict);
                                 match matched && (!want_strict || strict) {
                                     true ->
                                         DifferenceBound {
@@ -1184,9 +1184,9 @@ public machine branch_difference_bound(
         negative: @BlockSet,
         a_op: Operand,
         b_op: Operand,
-        want_strict: bool,
+        want_strict: bool8,
         want_upper_local: u32,
-        want_upper_length: bool,
+        want_upper_length: bool8,
         remaining: u64
     ) -> DifferenceBound
         terminates by remaining {
@@ -1194,8 +1194,8 @@ public machine branch_difference_bound(
             true -> DifferenceBound { .. },
             false -> {
                 let slot: u64 = remaining - 1u64;
-                let yes: bool = slot < branches.length && has_block(positive, slot);
-                let no: bool = slot < branches.length && has_block(negative, slot);
+                let yes: bool8 = slot < branches.length && has_block(positive, slot);
+                let no: bool8 = slot < branches.length && has_block(negative, slot);
                 transition slot < branches.length && yes != no {
                     false ->
                         scan_diff(
@@ -1216,11 +1216,11 @@ public machine branch_difference_bound(
                     true -> {
                         let edge: Branch = branches[slot];
                         let op: u8 = edge.op;
-                        let eq_edge: bool = (yes && op == |ir|::OP_EQ) || (!yes && op == |ir|::OP_NE);
-                        let left_le_right: bool = (yes && op == |ir|::OP_LE) || (!yes && op == |ir|::OP_GT);
-                        let left_lt_right: bool = (yes && op == |ir|::OP_LT) || (!yes && op == |ir|::OP_GE);
-                        let right_le_left: bool = (yes && op == |ir|::OP_GE) || (!yes && op == |ir|::OP_LT);
-                        let right_lt_left: bool = (yes && op == |ir|::OP_GT) || (!yes && op == |ir|::OP_LE);
+                        let eq_edge: bool8 = (yes && op == |ir|::OP_EQ) || (!yes && op == |ir|::OP_NE);
+                        let left_le_right: bool8 = (yes && op == |ir|::OP_LE) || (!yes && op == |ir|::OP_GT);
+                        let left_lt_right: bool8 = (yes && op == |ir|::OP_LT) || (!yes && op == |ir|::OP_GE);
+                        let right_le_left: bool8 = (yes && op == |ir|::OP_GE) || (!yes && op == |ir|::OP_LT);
+                        let right_lt_left: bool8 = (yes && op == |ir|::OP_GT) || (!yes && op == |ir|::OP_LE);
                         let first_bound: DifferenceBound = match {
                             left_le_right || eq_edge ->
                                 match_sub_edge(
@@ -1337,9 +1337,9 @@ public machine narrow(
     local: u64,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let left: bool = (branch.left.local as u64) == local && branch.left.delta == 0i128;
-    let right: bool = (branch.right.local as u64) == local && branch.right.delta == 0i128;
-    let positive: bool = destination == branch.positive;
+    let left: bool8 = (branch.left.local as u64) == local && branch.left.delta == 0i128;
+    let right: bool8 = (branch.right.local as u64) == local && branch.right.delta == 0i128;
+    let positive: bool8 = destination == branch.positive;
     match positive || destination == branch.negative {
         true -> {
             let direct: |checks|::Interval = narrow_operand(branch, positive, left, right, prior);
@@ -1351,12 +1351,12 @@ public machine narrow(
 
 machine narrow_alt(
     branch: Branch,
-    positive: bool,
+    positive: bool8,
     local: u64,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let alt_left: bool = branch.alt_valid && (branch.alt_left.local as u64) == local;
-    let alt_right: bool = branch.alt_valid && (branch.alt_right.local as u64) == local;
+    let alt_left: bool8 = branch.alt_valid && (branch.alt_left.local as u64) == local;
+    let alt_right: bool8 = branch.alt_valid && (branch.alt_right.local as u64) == local;
     let bound_limit: i128 = 2000000000000000000000000i128;
     let self_op: Operand = match alt_left {
         true -> branch.alt_left,
@@ -1401,12 +1401,12 @@ machine float_carrier(
 
 public machine narrow_operand(
     branch: Branch,
-    positive: bool,
-    left: bool,
-    right: bool,
+    positive: bool8,
+    left: bool8,
+    right: bool8,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let any_float: bool = branch.left.float_kind != FLOAT_NONE || branch.right.float_kind != FLOAT_NONE;
+    let any_float: bool8 = branch.left.float_kind != FLOAT_NONE || branch.right.float_kind != FLOAT_NONE;
     transition {
         left == right -> prior,
         any_float -> narrow_float_operand(branch, positive, left, prior),
@@ -1434,8 +1434,8 @@ public machine narrow_operand(
 // narrowing is sound only when the operand is already proven non-NaN.
 machine narrow_float_operand(
     branch: Branch,
-    positive: bool,
-    left: bool,
+    positive: bool8,
+    left: bool8,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
     let self_op: Operand = match left {
@@ -1446,9 +1446,9 @@ machine narrow_float_operand(
         true -> branch.right,
         false -> branch.left
     };
-    let ordered_positive: bool = positive && (branch.op == |ir|::OP_LT || branch.op == |ir|::OP_LE || branch.op == |ir|::OP_GT || branch.op == |ir|::OP_GE
+    let ordered_positive: bool8 = positive && (branch.op == |ir|::OP_LT || branch.op == |ir|::OP_LE || branch.op == |ir|::OP_GT || branch.op == |ir|::OP_GE
         || branch.op == |ir|::OP_EQ);
-    let self_non_nan: bool = prior.known || self_op.range.known;
+    let self_non_nan: bool8 = prior.known || self_op.range.known;
     let fc: |checks|::Interval = float_carrier(self_op.float_kind);
     transition {
         branch.left.float_kind == FLOAT_NONE || branch.left.float_kind != branch.right.float_kind || !other_op.range.known || !fc.known -> prior,
@@ -1465,8 +1465,8 @@ machine narrow_float_operand(
 
 machine narrow_ordered_intervals(
     op: u8,
-    positive: bool,
-    left: bool,
+    positive: bool8,
+    left: bool8,
     value: |checks|::Interval,
     other: |checks|::Interval,
     prior: |checks|::Interval
@@ -1480,7 +1480,7 @@ machine narrow_ordered_intervals(
         true -> prior.maximum,
         false -> value.maximum
     };
-    let point: bool = other.minimum == other.maximum;
+    let point: bool8 = other.minimum == other.maximum;
     let floor: i128 = match !edge.less && low < other.minimum {
         true -> other.minimum,
         false -> low
@@ -1489,8 +1489,8 @@ machine narrow_ordered_intervals(
         true -> other.maximum,
         false -> high
     };
-    let exclude_floor: bool = !edge.equal && (!edge.less || point) && floor == other.minimum;
-    let exclude_ceiling: bool = !edge.equal && (!edge.greater || point) && ceiling == other.maximum;
+    let exclude_floor: bool8 = !edge.equal && (!edge.less || point) && floor == other.minimum;
+    let exclude_ceiling: bool8 = !edge.equal && (!edge.greater || point) && ceiling == other.maximum;
     transition {
         floor > ceiling || (floor == ceiling && (exclude_floor || exclude_ceiling)) -> prior,
         _ -> {

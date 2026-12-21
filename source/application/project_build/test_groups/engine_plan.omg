@@ -7,13 +7,13 @@ use {build_evaluation_host_test_groups}/test_groups.omg as settings;
 use {build_registered_tests_observations}/plan_and_wasm.omg as planner;
 
 public data Plan [copy] {
-    psi: bool;
-    psi_required: bool;
-    native: bool;
+    psi: bool8;
+    psi_required: bool8;
+    native: bool8;
     // Only the Build can require an engine explicitly. Comparison has
     // its own coverage rule even when the Build permits either engine.
-    native_required: bool;
-    native_disabled: bool;
+    native_required: bool8;
+    native_disabled: bool8;
 }
 
 public machine for_psi(
@@ -33,10 +33,10 @@ public machine for_build(
     registration: @|returned|::Registration,
     target: u8,
     host: u8,
-    compare: bool
+    compare: bool8
 ) -> Plan {
     let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
-    let supported: bool = |targets|::profile_supports_host_cpu_observations(host);
+    let supported: bool8 = |targets|::profile_supports_host_cpu_observations(host);
     let schedule: |planner|::PlannedEnginesResult = |planner|::plan_test_engines(
         target,
         supported,
@@ -88,9 +88,9 @@ public machine psi_status(
 
 public machine native_status(
     plan: Plan,
-    compare: bool
+    compare: bool8
 ) -> @[u8] {
-    let required: bool = compare || plan.native_required;
+    let required: bool8 = compare || plan.native_required;
     match {
         plan.native_disabled -> "explicitly disabled",
         plan.native && required -> "scheduled (required)",

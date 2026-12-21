@@ -35,7 +35,7 @@ public data ChainVerdict [copy] {
 machine formats_equal(
     a: IeeeFormat,
     b: IeeeFormat
-) -> bool {
+) -> bool8 {
     match a {
         IeeeFormat::Binary32 ->
             match b {
@@ -52,7 +52,7 @@ machine formats_equal(
 
 machine is_order_kind(
     kind: IeeeOrderKind
-) -> bool {
+) -> bool8 {
     match kind {
         IeeeOrderKind::NotOrder -> false,
         _ -> true
@@ -61,7 +61,7 @@ machine is_order_kind(
 
 machine is_strict(
     kind: IeeeOrderKind
-) -> bool {
+) -> bool8 {
     match kind {
         IeeeOrderKind::LessThan -> true,
         _ -> false
@@ -70,7 +70,7 @@ machine is_strict(
 
 machine is_symmetric(
     kind: IeeeOrderKind
-) -> bool {
+) -> bool8 {
     match kind {
         IeeeOrderKind::Equal -> true,
         _ -> false
@@ -78,7 +78,7 @@ machine is_symmetric(
 }
 
 data StepEndpoint [copy] {
-    valid: bool;
+    valid: bool8;
     next: u64;
 }
 
@@ -102,20 +102,20 @@ machine step_from(
 
 machine check_chain_step(
     goal: IeeeOrderEdge,
-    goal_sym: bool,
-    goal_strict: bool,
+    goal_sym: bool8,
+    goal_strict: bool8,
     premises: @[IeeeOrderEdge],
     bound: u64,
     index: u64,
     fwd: StepEndpoint,
     rev: StepEndpoint,
-    saw_strict: bool
+    saw_strict: bool8
 ) -> ChainVerdict
     requires index <= bound
     terminates by bound - index {
     match index >= bound || index >= premises.length {
         true -> {
-            let reached: bool = (fwd.valid && fwd.next == goal.right) || (rev.valid && rev.next == goal.left);
+            let reached: bool8 = (fwd.valid && fwd.next == goal.right) || (rev.valid && rev.next == goal.left);
             match !reached {
                 true -> ChainVerdict::SubjectBreak,
                 false ->
@@ -176,8 +176,8 @@ public machine check_ieee_order_chain(
             match bound == 0u64 {
                 true -> ChainVerdict::EmptyChain,
                 false -> {
-                    let goal_sym: bool = is_symmetric(goal.kind);
-                    let goal_strict: bool = is_strict(goal.kind);
+                    let goal_sym: bool8 = is_symmetric(goal.kind);
+                    let goal_strict: bool8 = is_strict(goal.kind);
                     let init_fwd: StepEndpoint = StepEndpoint { valid: true, next: goal.left };
                     let init_rev: StepEndpoint = StepEndpoint { valid: goal_sym, next: goal.right };
                     check_chain_step(goal, goal_sym, goal_strict, premises, bound, 0u64, init_fwd, init_rev, false)

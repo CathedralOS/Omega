@@ -34,7 +34,7 @@ public machine callable_scalar_payload(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     |dispatch|::scalar_payload(bytes, start, end)
 }
 
@@ -42,19 +42,19 @@ public machine verify_trusted_manifest(
     artifact: @[u8],
     summary: @|mi|::ModuleSummary,
     hex: @[u8]
-) -> bool
+) -> bool8
     requires hex.length == 64u64 {
     |eng|::verify_trusted_manifest(artifact, summary, hex)
 }
 
 public machine validate_interpreter_envelope(
-    enabled: bool
+    enabled: bool8
 ) -> |env|::InterpreterEnvelopeResult {
     |env|::validate_interpreter_envelope(enabled)
 }
 
 public machine record_request_is_unsigned_word(
     ty: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     |req|::is_unsigned_word(ty)
 }

@@ -153,7 +153,7 @@ machine canonicalize_conservation(
     c: ContentConservationPair
 ) -> ContentConservationPair
     reaches none {
-    let swap: bool = c.left_proj > c.right_proj || (c.left_proj == c.right_proj && c.left_root > c.right_root);
+    let swap: bool8 = c.left_proj > c.right_proj || (c.left_proj == c.right_proj && c.left_root > c.right_root);
     match swap {
         true ->
             ContentConservationPair {
@@ -407,7 +407,7 @@ machine heapsort_addrs(
 machine projs_is_sorted(
     projs: @[ContentClaimProjection],
     i: u64
-) -> bool
+) -> bool8
     requires i <= projs.length
     reaches none
     terminates by projs.length - i {
@@ -424,7 +424,7 @@ machine projs_is_sorted(
 machine addrs_is_sorted(
     addrs: @[ContentBackingAddressTransport],
     i: u64
-) -> bool
+) -> bool8
     requires i <= addrs.length
     reaches none
     terminates by addrs.length - i {
@@ -518,7 +518,7 @@ public data OperationCrashContractHeader [copy] {
 public machine crash_contract_covers_routes(
     c: OperationCrashContractHeader,
     required_mask: u32
-) -> bool
+) -> bool8
     reaches none {
     let covered: u32 = c.published_routes_mask | c.crash_continuations_mask;
     (required_mask & covered) == required_mask
@@ -572,7 +572,7 @@ public machine recursive_call_site_cmp(
 public machine recursive_edge_is_strictly_decreasing(
     ranking_relation: u8,
     edge: ProofRecursiveEdgeHeader
-) -> bool
+) -> bool8
     reaches none {
     match ranking_relation {
         0u8 -> edge.strict_member_depth > 0u32,
@@ -628,7 +628,7 @@ public data TheoremApplicationHeader [copy] {
 public machine theorem_application_arity_matches(
     contract: TheoremContractHeader,
     app: TheoremApplicationHeader
-) -> bool
+) -> bool8
     reaches none {
     app.arg_count == contract.parameter_count && app.data_arg_count == contract.data_subject_count && app.requirement_count == contract.requires_count
         && app.instantiation_count == contract.proof_parameter_count

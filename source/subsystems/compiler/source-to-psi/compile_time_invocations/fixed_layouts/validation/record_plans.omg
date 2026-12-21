@@ -29,7 +29,7 @@ public machine validate_and_retain(
     application: |layouts|::Application,
     target: |layouts|::Target,
     header: |validation|::ReturnedRecordHeader,
-    size_is_dynamic: bool,
+    size_is_dynamic: bool8,
     entries: @[|validation|::ReturnedRecordEntry],
     schema: @[|checked_schema|::CheckedSchemaField],
     positions: @[u32],
@@ -47,7 +47,7 @@ public machine validate_and_retain(
         !describe(schema, positions, declarations, facts, @mutable fields[..], 0) -> Outcome { status: INVALID, .. },
         _ -> {
             mutable index: [|validation|::KeyIndex; 64];
-            mutable grouped: [bool; 64];
+            mutable grouped: [bool8; 64];
             mutable groups: [u64; 64];
             mutable placements: [|validation|::FieldEntryRow; 64];
             mutable offsets: [u64; 64];
@@ -91,7 +91,7 @@ machine describe(
     target: |reflection|::LayoutTargetFacts,
     fields: @mutable [|validation|::RecordSchemaField],
     index: u64
-) -> bool
+) -> bool8
     requires index <= schema.length
     terminates by schema.length - index {
     transition {
@@ -117,7 +117,7 @@ machine matches_field(
     field: |checked_schema|::CheckedSchemaField,
     target: |reflection|::LayoutTargetFacts,
     bits: u64
-) -> bool {
+) -> bool8 {
     transition {
         // Composite geometry is already part of the checked schema. Neither
         // an array nor a nested record is itself a numeric carrier.
@@ -162,7 +162,7 @@ machine retain(
         removed > plans.retired.length || retired.length > plans.retired.length - removed -> FULL,
         !compatible(@plans.entries[..slot], application, target.name, 0) -> INVALID,
         _ -> {
-            let fields: bool = retain_fields(
+            let fields: bool8 = retain_fields(
                 schema,
                 positions,
                 @scratch[..count],
@@ -205,7 +205,7 @@ machine compatible(
     application: |layouts|::Application,
     target: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     transition index == entries.length {
@@ -225,7 +225,7 @@ machine copy_retired(
     source: @[u64],
     output: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= source.length
     terminates by source.length - index {
     transition {
@@ -248,7 +248,7 @@ machine retain_fields(
     base: u64,
     index: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires index <= schema.length
     terminates by schema.length - index {
     transition {
@@ -294,7 +294,7 @@ machine complete_order(
     positions: @[u32],
     order: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= order.length
     terminates by order.length - index {
     transition {
@@ -379,11 +379,11 @@ machine target_facts(
 public machine append_scalar(
     target: |layouts|::Target,
     row: |reflection|::ReflectedTypeRow,
-    numbered: bool,
+    numbered: bool8,
     identity: u64,
     members: @mutable ScalarMembers,
     output: @mutable ScalarRecordSchema
-) -> bool {
+) -> bool8 {
     let live: u64 = members.count;
     let geometry: |reflection|::FieldGeometryOutcome = |reflection|::leaf_type_geometry(row, target_facts(target));
     transition {
@@ -411,7 +411,7 @@ public machine finish_schema(
     members: @mutable [|reflection|::ReflectedMember],
     retired: @[u64],
     output: @mutable ScalarRecordSchema
-) -> bool {
+) -> bool8 {
     begin_schema(output);
     let removed: |reflection|::RetirementsOutcome = |reflection|::normalize_retirements(retired, @mutable output.retired[..]);
     transition {
@@ -510,7 +510,7 @@ machine supply_fields(
     fields: @mutable [|layout|::SchemaField],
     order: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length
     terminates by fields.length - index {
     transition {

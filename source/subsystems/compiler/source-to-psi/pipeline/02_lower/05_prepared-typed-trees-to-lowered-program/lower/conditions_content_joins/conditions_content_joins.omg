@@ -14,12 +14,12 @@ use join_reads.omg as jr;
 public machine complements(
     first: u8,
     second: u8
-) -> bool {
+) -> bool8 {
     |cond|::complements(first, second)
 }
 
 public machine decision_arms(
-    required: bool,
+    required: bool8,
     selected: u32,
     remaining: u32
 ) -> |cond|::DecisionArms {
@@ -27,7 +27,7 @@ public machine decision_arms(
 }
 
 public machine left_edges(
-    conjunction: bool,
+    conjunction: bool8,
     right: u32,
     selected: u32,
     remaining: u32
@@ -50,7 +50,7 @@ public machine is_machine_covered_sorted(
     covered: @[u64],
     count: u64,
     machine_id: u64
-) -> bool
+) -> bool8
     requires count <= covered.length {
     |eq|::is_machine_covered_sorted(covered, count, machine_id)
 }
@@ -70,7 +70,7 @@ public machine join_reads_new(
 public machine incoming_read(
     join: @mutable |jr|::JoinReadsState,
     current_block: u64,
-    is_integer_carrier: bool,
+    is_integer_carrier: bool8,
     root_place: u64,
     leaf_place: u64,
     steps: @[|jr|::ReadStep],

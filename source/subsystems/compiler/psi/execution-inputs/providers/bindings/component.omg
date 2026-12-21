@@ -26,7 +26,7 @@ public data MembershipMapEntry [copy] {
 }
 
 public data OptDomainId [copy] {
-    found: bool;
+    found: bool8;
     domain: u32;
 }
 
@@ -37,7 +37,7 @@ public data AdmittedComponentProvider [copy] {
     provider_boundary: u32;
     candidate: u32;
     selection: |prov|::AdmittedProviderSelections;
-    progress_is_open_interface: bool;
+    progress_is_open_interface: bool8;
     input_memberships: [MembershipMapEntry; 64];
     input_membership_count: u64;
     result_memberships: [MembershipMapEntry; 64];
@@ -173,7 +173,7 @@ public machine admit_component_provider_slice(
                         _ -> {
                             let receiving: |prov|::BoundaryMachineDecl = receiver_boundaries[r_idx];
                             let supplying: |prov|::BoundaryMachineDecl = provider_boundaries[s_idx];
-                            let same_req: bool = |prov|::identity_tables_same_nonempty_slice(
+                            let same_req: bool8 = |prov|::identity_tables_same_nonempty_slice(
                                 receiver_ident_bytes,
                                 receiver_ident_spans,
                                 receiver_ident_count,
@@ -183,7 +183,7 @@ public machine admit_component_provider_slice(
                                 provider_ident_count,
                                 supplying.identity
                             );
-                            let same_owner: bool = |prov|::identity_tables_same_nonempty_slice(
+                            let same_owner: bool8 = |prov|::identity_tables_same_nonempty_slice(
                                 receiver_ident_bytes,
                                 receiver_ident_spans,
                                 receiver_ident_count,
@@ -199,7 +199,7 @@ public machine admit_component_provider_slice(
                                     match receiving.has_declaration && supplying.has_declaration {
                                         false -> COMP_ERR_MISSING_CONTRACT,
                                         _ -> {
-                                            let contract_same: bool = receiving.completion == supplying.completion && receiving.unconditional_termination == supplying.unconditional_termination
+                                            let contract_same: bool8 = receiving.completion == supplying.completion && receiving.unconditional_termination == supplying.unconditional_termination
                                                 && receiving.contract_hash == supplying.contract_hash;
                                             match contract_same {
                                                 false -> COMP_ERR_CONTRACT_MISMATCH,

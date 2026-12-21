@@ -62,14 +62,14 @@ public const SNAPSHOT_ERR_NOT_CONCRETE_DIR: u8 = 2u8;
 public const SNAPSHOT_ERR_IDENTITY_DRIFT: u8 = 3u8;
 
 public data SourceResolverCustodyState [copy] {
-    root_identity_ok: bool;
-    git_lane_ok: bool;
-    git_lane_parent_ok: bool;
-    workspace_lane_ok: bool;
-    workspace_lane_parent_ok: bool;
-    external_local_lane_ok: bool;
-    external_local_lane_parent_ok: bool;
-    has_primary_git: bool;
+    root_identity_ok: bool8;
+    git_lane_ok: bool8;
+    git_lane_parent_ok: bool8;
+    workspace_lane_ok: bool8;
+    workspace_lane_parent_ok: bool8;
+    external_local_lane_ok: bool8;
+    external_local_lane_parent_ok: bool8;
+    has_primary_git: bool8;
 }
 
 public data FramedSliceDecodeResult [copy] {
@@ -117,7 +117,7 @@ public data VerifiedSourceEntryHeader [copy] {
     relative_path_start: u64;
     relative_path_length: u64;
     payload_length: u64;
-    is_executable: bool;
+    is_executable: bool8;
 }
 
 // --- `source_acquisition.rs` ---
@@ -152,7 +152,7 @@ public machine resolver_require_primary_git(
 
 public machine resolver_verify_path_identity(
     state: SourceResolverCustodyState,
-    enforce_sibling_parent: bool
+    enforce_sibling_parent: bool8
 ) -> u8
     reaches none {
     match !state.root_identity_ok {
@@ -255,7 +255,7 @@ public machine project_bounded_process_error(
 }
 
 public machine check_git_exit_status(
-    exit_success: bool,
+    exit_success: bool8,
     budget_status: u8
 ) -> u8
     reaches none {
@@ -268,10 +268,10 @@ public machine check_git_exit_status(
 // --- `git/cache/snapshots.rs` ---
 
 public machine check_retained_snapshot_publication(
-    directory_identity_ok: bool,
-    entry_exists: bool,
-    entry_is_symlink: bool,
-    entry_is_directory: bool
+    directory_identity_ok: bool8,
+    entry_exists: bool8,
+    entry_is_symlink: bool8,
+    entry_is_directory: bool8
 ) -> u8
     reaches none {
     match !directory_identity_ok {
@@ -310,7 +310,7 @@ public machine validate_requested_git_oid(
             true -> ACQ_OK,
             false -> {
                 let current_byte: u8 = bytes[byte_index];
-                let is_canonical_lower_hex: bool = (current_byte >= 48u8 && current_byte <= 57u8) || (current_byte >= 97u8 && current_byte <= 102u8);
+                let is_canonical_lower_hex: bool8 = (current_byte >= 48u8 && current_byte <= 57u8) || (current_byte >= 97u8 && current_byte <= 102u8);
                 match is_canonical_lower_hex {
                     false -> ACQ_ERR_OBJECT_INVALID,
                     true -> scan_hex(bytes, byte_index + 1u64)
@@ -323,7 +323,7 @@ public machine validate_requested_git_oid(
 machine slice_matches(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left_bytes.length != right_bytes.length {
         true -> false,
@@ -334,7 +334,7 @@ machine slice_matches(
         left_slice: @[u8],
         right_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
         terminates by left_slice.length - byte_index
         reaches none {
@@ -378,7 +378,7 @@ machine find_byte(
 }
 
 public data DecimalParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -427,7 +427,7 @@ machine parse_decimal_u64(
 //   `<oid> <commit|tree|blob|tag> <decimal-size>\n` -> Present { kind, size }
 public machine parse_batch_check_response(
     expected_oid: @[u8],
-    exit_success: bool,
+    exit_success: bool8,
     stdout_bytes: @[u8]
 ) -> ExactObjectAvailabilityResult
     reaches none {
@@ -465,7 +465,7 @@ public machine parse_batch_check_response(
                                         object_size: 0u64
                                     },
                                 false -> {
-                                    let oid_matches: bool = slice_matches(@stdout_bytes[0u64..expected_oid.length], expected_oid);
+                                    let oid_matches: bool8 = slice_matches(@stdout_bytes[0u64..expected_oid.length], expected_oid);
                                     match !oid_matches || stdout_bytes[expected_oid.length] != 32u8 {
                                         true ->
                                             ExactObjectAvailabilityResult {
@@ -573,7 +573,7 @@ public machine parse_batch_check_response(
 
 public machine exact_revision_allows_network_fetch(
     acquisition_mode: u8
-) -> bool
+) -> bool8
     reaches none {
     acquisition_mode == EXACT_REV_ALLOW_FETCH
 }

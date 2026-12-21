@@ -27,28 +27,28 @@ public const DISP_CHECKED_SEMANTIC_COPY: u32 = 1u32;
 public data OpaqueRelationSpec [copy] {
     opaque_id: u64;
     carrier_id: u64;
-    has_opaque: bool;
-    has_carrier: bool;
-    opaque_identity_matches: bool;
-    carrier_identity_matches: bool;
-    identities_nonempty: bool;
+    has_opaque: bool8;
+    has_carrier: bool8;
+    opaque_identity_matches: bool8;
+    carrier_identity_matches: bool8;
+    identities_nonempty: bool8;
     copy_disposition: u32;
     opaque_multiplicity: u32;
-    same_scalar_restriction: bool;
-    same_shape: bool;
-    opaque_has_native_layout: bool;
-    carrier_has_native_layout: bool;
-    native_layout_matches: bool;
+    same_scalar_restriction: bool8;
+    same_shape: bool8;
+    opaque_has_native_layout: bool8;
+    carrier_has_native_layout: bool8;
+    native_layout_matches: bool8;
 }
 
 public data CarrierLifecycleSpec [copy] {
     type_id: u64;
-    owns_linear_claim: bool;
+    owns_linear_claim: bool8;
     multiplicity: u32;
-    has_nominal_cleanup: bool;
-    no_code_affine_cleanup: bool;
-    is_dynamic_fixed_array: bool;
-    is_forbidden_shape: bool;
+    has_nominal_cleanup: bool8;
+    no_code_affine_cleanup: bool8;
+    is_dynamic_fixed_array: bool8;
+    is_forbidden_shape: bool8;
 }
 
 public data FieldCoordSpec [copy] {
@@ -83,7 +83,7 @@ public machine validate_opaque_relations(
     machine is_strictly_increasing(
         relations: @[OpaqueRelationSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= relations.length
         terminates by relations.length - idx {
@@ -116,8 +116,8 @@ public machine validate_opaque_relations(
                                 match r.opaque_id == r.carrier_id || !r.opaque_identity_matches || !r.carrier_identity_matches || !r.identities_nonempty {
                                     true -> ERR_IDENTITY_SUBSTITUTED,
                                     false -> {
-                                        let valid_tags: bool = r.copy_disposition <= DISP_CHECKED_SEMANTIC_COPY && r.opaque_multiplicity <= MULT_LINEAR;
-                                        let checked_copy: bool = r.copy_disposition == DISP_CHECKED_SEMANTIC_COPY;
+                                        let valid_tags: bool8 = r.copy_disposition <= DISP_CHECKED_SEMANTIC_COPY && r.opaque_multiplicity <= MULT_LINEAR;
+                                        let checked_copy: bool8 = r.copy_disposition == DISP_CHECKED_SEMANTIC_COPY;
                                         match !valid_tags || checked_copy != (r.opaque_multiplicity == MULT_UNRESTRICTED) {
                                             true -> ERR_COPY_DISPOSITION,
                                             false ->
@@ -147,8 +147,8 @@ public machine is_inert_carrier(
     spec: CarrierLifecycleSpec,
     disposition: u32,
     sorted_opaque_ids: @[u64]
-) -> bool {
-    let basic_ok: bool = !spec.owns_linear_claim && spec.multiplicity <= MULT_AFFINE && disposition <= DISP_CHECKED_SEMANTIC_COPY && !spec.has_nominal_cleanup
+) -> bool8 {
+    let basic_ok: bool8 = !spec.owns_linear_claim && spec.multiplicity <= MULT_AFFINE && disposition <= DISP_CHECKED_SEMANTIC_COPY && !spec.has_nominal_cleanup
         && spec.no_code_affine_cleanup && (disposition != DISP_CHECKED_SEMANTIC_COPY || spec.multiplicity == MULT_UNRESTRICTED) && !spec.is_dynamic_fixed_array
         && !spec.is_forbidden_shape;
     match !basic_ok {
@@ -159,7 +159,7 @@ public machine is_inert_carrier(
     machine contains_sorted_u64(
         sorted: @[u64],
         needle: u64
-    ) -> bool {
+    ) -> bool8 {
         match sorted.length == 0u64 {
             true -> false,
             false -> {
@@ -196,7 +196,7 @@ public machine is_inert_carrier(
         needle: u64,
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= hi
         terminates by hi - lo {
         match lo >= hi {
@@ -225,7 +225,7 @@ public machine is_inert_carrier(
 public machine same_fields(
     left: @[FieldCoordSpec],
     right: @[FieldCoordSpec]
-) -> bool {
+) -> bool8 {
     match left.length != right.length {
         true -> false,
         false -> walk(left, right, 0u64)
@@ -235,7 +235,7 @@ public machine same_fields(
         left: @[FieldCoordSpec],
         right: @[FieldCoordSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length
         requires idx <= left.length
         terminates by left.length - idx {
@@ -261,7 +261,7 @@ public machine same_repositioned_placements(
     right_fields: @[FieldCoordSpec],
     left_placements: @[FieldStoragePlacement],
     right_placements: @[FieldStoragePlacement]
-) -> bool {
+) -> bool8 {
     match left_placements.length != right_placements.length {
         true -> false,
         false -> walk(left_fields, right_fields, left_placements, right_placements, 0u64)
@@ -291,7 +291,7 @@ public machine same_repositioned_placements(
         left_placements: @[FieldStoragePlacement],
         right_placements: @[FieldStoragePlacement],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires left_placements.length == right_placements.length
         requires idx <= left_placements.length
         terminates by left_placements.length - idx {

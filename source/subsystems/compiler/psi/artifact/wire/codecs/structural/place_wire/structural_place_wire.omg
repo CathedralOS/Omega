@@ -133,7 +133,7 @@ public machine decode_claim_transfer(
 
 machine valid_cleanup_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     // Borrowed cleanup tags 3 and 5 are retired.
     tag == TAG_CLEANUP_DISCARD_ROOT || tag == TAG_CLEANUP_DISCARD_RESIDUAL || tag == TAG_CLEANUP_RETIRE_HOME || tag == TAG_CLEANUP_INVOKE_OWNED
 }

@@ -16,7 +16,7 @@ public trait AlphaEntryTests {
 
 machine response_for(
     request: @[u8],
-    truncated: bool,
+    truncated: bool8,
     workspace: @mutable |entry|::AlphaCompileWorkspace,
     response: @mutable [u8]
 ) -> |entry|::StandaloneDispatchOutcome
@@ -59,7 +59,7 @@ machine authored_subject(
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -254,7 +254,7 @@ machine put_ocreq_header_and_invocation(
 
 machine build_single_file_ocreq(
     buffer: @mutable [u8],
-    include_source_file: bool,
+    include_source_file: bool8,
     source_bytes: @[u8],
     target_name: @[u8]
 ) -> u64
@@ -351,12 +351,12 @@ machine build_two_package_ocreq(
     dep_build_kind: u32,
     dep_mod_exec: u32,
     dep_mod_source: @[u8],
-    include_invalid_unused_dep_file: bool,
+    include_invalid_unused_dep_file: bool8,
     root_helper_source: @[u8],
     root_main_source: @[u8],
     edge_scope: u32,
     edge_alias: @[u8],
-    include_extra_build_edge: bool
+    include_extra_build_edge: bool8
 ) -> u64
     requires buffer.length >= 2048u64
     ensures result <= buffer.length
@@ -464,7 +464,7 @@ machine contains_byte(
     bytes: @[u8],
     needle: u8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= bytes.length
     reaches none
     terminates by bytes.length - index {

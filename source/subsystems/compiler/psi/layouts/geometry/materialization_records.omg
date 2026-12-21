@@ -31,7 +31,7 @@ public const MR_PLACE_BITS: u8 = 1u8;
 public const MR_MAX_FIELDS: u64 = 32u64;
 
 public data FieldIdentityKey [copy] {
-    is_numbered: bool;
+    is_numbered: bool8;
     number: u64;
     name_id: u32;
 }
@@ -39,14 +39,14 @@ public data FieldIdentityKey [copy] {
 public data SuppliedFieldEntry [copy] {
     key: FieldIdentityKey;
     name_id: u32;
-    has_identity: bool;
+    has_identity: bool8;
     member_identity: u64;
     payload_index: u32;
 }
 
 public data LayoutMemberSpec [copy] {
     name_id: u32;
-    has_identity: bool;
+    has_identity: bool8;
     member_identity: u64;
 }
 
@@ -55,7 +55,7 @@ public data SuppliedFieldsTable [copy] {
     len: u64;
     by_name_id: [u32; 32];
     by_name_payload: [u32; 32];
-    covered: [bool; 32];
+    covered: [bool8; 32];
 }
 
 public data MemberIdentityScratch [copy] {
@@ -94,7 +94,7 @@ public data MemberIdentityCounts [copy] {
 
 public machine mr_field_key(
     name_id: u32,
-    has_identity: bool,
+    has_identity: bool8,
     member_identity: u64
 ) -> FieldIdentityKey
     reaches none {
@@ -107,7 +107,7 @@ public machine mr_field_key(
 public machine mr_key_eq(
     left: FieldIdentityKey,
     right: FieldIdentityKey
-) -> bool
+) -> bool8
     reaches none {
     left.is_numbered == right.is_numbered && left.number == right.number && left.name_id == right.name_id
 }
@@ -116,7 +116,7 @@ public machine mr_key_eq(
 machine field_key_less_than(
     left: FieldIdentityKey,
     right: FieldIdentityKey
-) -> bool
+) -> bool8
     reaches none {
     transition left.is_numbered != right.is_numbered {
         true -> left.is_numbered,
@@ -247,7 +247,7 @@ machine index_supplied_fields_slice_at(
             transition current_count < by_key.length && current_count < by_name_id.length && current_count < by_name_payload.length && spec_index < 4294967295u64 {
                 true -> {
                     let name_insert_index: u64 = u32_lower_bound(@by_name_id[..], 0u64, current_count, member_spec.name_id);
-                    let duplicate_name: bool = match name_insert_index < current_count {
+                    let duplicate_name: bool8 = match name_insert_index < current_count {
                         true -> by_name_id[name_insert_index] == member_spec.name_id,
                         _ -> false
                     };
@@ -256,7 +256,7 @@ machine index_supplied_fields_slice_at(
                         _ -> {
                             let key: FieldIdentityKey = mr_field_key(member_spec.name_id, member_spec.has_identity, member_spec.member_identity);
                             let key_insert_index: u64 = supplied_by_key_lower_bound_slice(@by_key[..], 0u64, current_count, key);
-                            let duplicate_key: bool = match key_insert_index < current_count {
+                            let duplicate_key: bool8 = match key_insert_index < current_count {
                                 true -> mr_key_eq(by_key[key_insert_index].key, key),
                                 _ -> false
                             };
@@ -313,7 +313,7 @@ public machine mr_index_supplied_fields(
 }
 
 machine clear_coverage_flags_slice(
-    covered: @mutable [bool],
+    covered: @mutable [bool8],
     field_index: u64,
     field_count: u64
 )
@@ -332,7 +332,7 @@ machine clear_coverage_flags_slice(
 machine mark_layout_entry_coverage_slice(
     layout_entries: @[LayoutMemberSpec],
     by_key: @[SuppliedFieldEntry],
-    covered: @mutable [bool],
+    covered: @mutable [bool8],
     entry_index: u64
 ) -> u8
     requires entry_index <= layout_entries.length && by_key.length <= covered.length
@@ -361,7 +361,7 @@ machine mark_layout_entry_coverage_slice(
 }
 
 machine verify_all_supplied_covered_slice(
-    covered: @[bool],
+    covered: @[bool8],
     field_index: u64,
     field_count: u64
 ) -> u8
@@ -383,7 +383,7 @@ machine verify_all_supplied_covered_slice(
 public machine mr_validate_supplied_coverage_slice(
     layout_entries: @[LayoutMemberSpec],
     by_key: @[SuppliedFieldEntry],
-    covered: @mutable [bool]
+    covered: @mutable [bool8]
 ) -> u8
     reaches none {
     let field_count: u64 = by_key.length;
@@ -500,7 +500,7 @@ machine validate_member_identities_slice_at(
             let member_entry: LayoutMemberSpec = entries[entry_index];
             let key: FieldIdentityKey = mr_field_key(member_entry.name_id, member_entry.has_identity, member_entry.member_identity);
             let key_insert_index: u64 = member_identity_key_lower_bound_slice(@keys[..], 0u64, keys_len, key);
-            let key_exists: bool = match key_insert_index < keys_len {
+            let key_exists: bool8 = match key_insert_index < keys_len {
                 true -> mr_key_eq(keys[key_insert_index], key),
                 _ -> false
             };
@@ -540,7 +540,7 @@ machine validate_member_identities_slice_at(
                 _ -> {
                     let next_keys_len: u64 = key_step.keys_len;
                     let name_insert_index: u64 = u32_lower_bound(@names[..], 0u64, names_len, member_entry.name_id);
-                    let name_exists: bool = match name_insert_index < names_len {
+                    let name_exists: bool8 = match name_insert_index < names_len {
                         true -> names[name_insert_index] == member_entry.name_id,
                         _ -> false
                     };
@@ -726,7 +726,7 @@ public data PlannedEntriesTable [copy] {
 }
 
 public data PlannedEntryRange [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     end: u64;
 }
@@ -734,7 +734,7 @@ public data PlannedEntryRange [copy] {
 machine planned_row_less_than(
     left: PlannedEntryRow,
     right: PlannedEntryRow
-) -> bool
+) -> bool8
     reaches none {
     match field_key_less_than(left.key, right.key) {
         true -> true,
@@ -750,7 +750,7 @@ machine planned_is_non_decreasing_slice(
     rows: @[PlannedEntryRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= rows.length
     requires len >= 2u64
@@ -923,7 +923,7 @@ machine planned_bound_slice(
     lo: u64,
     span: u64,
     target: FieldIdentityKey,
-    upper: bool
+    upper: bool8
 ) -> u64
     reaches none
     requires lo <= rows.length
@@ -937,7 +937,7 @@ machine planned_bound_slice(
             match half <= span_m1 && half < rows.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let go_right: bool = match upper {
+                    let go_right: bool8 = match upper {
                         true -> !field_key_less_than(target, rows[mid].key),
                         false -> field_key_less_than(rows[mid].key, target)
                     };

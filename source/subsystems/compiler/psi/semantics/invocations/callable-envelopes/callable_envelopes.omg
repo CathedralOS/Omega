@@ -56,7 +56,7 @@ public const REFINE_ERR_PREMISE: u32 = 17u32;
 public data StructuralFieldDecl [copy] {
     id: u64;
     identity: u32;
-    erased: bool;
+    erased: bool8;
     field_kind: u32;
     structural_target: u64;
     scalar_kind: u32;
@@ -90,7 +90,7 @@ public data PathStep [copy] {
 }
 
 public data NamedPathHeader [copy] {
-    found: bool;
+    found: bool8;
     len: u64;
 }
 
@@ -132,20 +132,20 @@ public data StructuralDomainDecl [copy] {
 }
 
 public data EnvelopeFlags [copy] {
-    suspends: bool;
-    blocks: bool;
-    terminates: bool;
+    suspends: bool8;
+    blocks: bool8;
+    terminates: bool8;
 }
 
 public machine types_are_dense(
     types: @[StructuralTypeDecl]
-) -> bool {
+) -> bool8 {
     check_loop(types, 0u64)
 
     machine check_loop(
         types: @[StructuralTypeDecl],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= types.length
         terminates by types.length - idx {
         transition idx < types.length {
@@ -163,7 +163,7 @@ public machine types_are_dense(
 /// otherwise returns `types.length`.
 public machine lookup_structural_type(
     types: @[StructuralTypeDecl],
-    dense: bool,
+    dense: bool8,
     target: u64
 ) -> u64
     ensures result <= types.length {
@@ -208,13 +208,13 @@ public machine lookup_structural_type(
 
 machine has_direct_fields(
     shape: u32
-) -> bool {
+) -> bool8 {
     shape == SHAPE_RECORD || shape == SHAPE_MIXED || shape == SHAPE_TARGET_SUM
 }
 
 machine has_cases(
     shape: u32
-) -> bool {
+) -> bool8 {
     shape == SHAPE_SUM || shape == SHAPE_MIXED || shape == SHAPE_TARGET_SUM
 }
 
@@ -225,8 +225,8 @@ machine unique_field_handle(
     start: u64,
     length: u64,
     selector: u64,
-    by_identity: bool,
-    qualification: bool
+    by_identity: bool8,
+    qualification: bool8
 ) -> u64 {
     transition {
         selector == 0u64 || start > fields.length -> 0u64,
@@ -239,8 +239,8 @@ machine unique_field_handle(
         index: u64,
         end: u64,
         selector: u64,
-        by_identity: bool,
-        qualification: bool,
+        by_identity: bool8,
+        qualification: bool8,
         selected: u64
     ) -> u64
         requires index <= end && end <= fields.length
@@ -267,7 +267,7 @@ machine unique_case_handle(
     cases: @[StructuralCaseDecl],
     owner: StructuralTypeDecl,
     selector: u64,
-    by_identity: bool
+    by_identity: bool8
 ) -> u64 {
     transition {
         !has_cases(owner.shape) || selector == 0u64 -> 0u64,
@@ -281,7 +281,7 @@ machine unique_case_handle(
         index: u64,
         end: u64,
         selector: u64,
-        by_identity: bool,
+        by_identity: bool8,
         selected: u64
     ) -> u64
         requires index <= end && end <= cases.length
@@ -307,7 +307,7 @@ machine unique_case_handle(
 // callable contract ID. A zero ID means the projection failed.
 public machine projected_callable(
     types: @[StructuralTypeDecl],
-    dense: bool,
+    dense: bool8,
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
     root: u64,
@@ -326,7 +326,7 @@ public machine projected_callable(
 // needs storage for the path.
 machine projected_callable_contract(
     types: @[StructuralTypeDecl],
-    dense: bool,
+    dense: bool8,
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
     root: u64,
@@ -356,7 +356,7 @@ machine projected_callable_contract(
 
     machine walk(
         types: @[StructuralTypeDecl],
-        dense: bool,
+        dense: bool8,
         fields: @[StructuralFieldDecl],
         cases: @[StructuralCaseDecl],
         current: u64,
@@ -420,8 +420,8 @@ machine projected_callable_contract(
                                 }
                             },
                             _ -> {
-                                let array: bool = owner.shape == SHAPE_FIXED_ARRAY;
-                                let allowed: bool = match {
+                                let array: bool8 = owner.shape == SHAPE_FIXED_ARRAY;
+                                let allowed: bool8 = match {
                                     step.kind == STEP_REFERENT -> owner.shape == SHAPE_REFERENCE,
                                     step.kind == STEP_FIXED_INDEX -> array && step.index < owner.array_length,
                                     step.kind == STEP_ELEMENT -> array || owner.shape == SHAPE_ELEMENT_VIEW,
@@ -450,7 +450,7 @@ machine projected_callable_contract(
 /// 1:1 port of `callable_envelopes::named_invocation_path`.
 public machine named_invocation_path(
     types: @[StructuralTypeDecl],
-    dense: bool,
+    dense: bool8,
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
     root: u64,
@@ -465,7 +465,7 @@ public machine named_invocation_path(
 
     machine step_loop(
         types: @[StructuralTypeDecl],
-        dense: bool,
+        dense: bool8,
         fields: @[StructuralFieldDecl],
         cases: @[StructuralCaseDecl],
         path: @[PathStep],
@@ -473,7 +473,7 @@ public machine named_invocation_path(
         out_steps: @mutable [PathStep],
         step_idx: u64,
         current: u64,
-        in_case: bool,
+        in_case: bool8,
         payload_start: u64,
         payload_length: u64
     ) -> NamedPathHeader
@@ -502,7 +502,7 @@ public machine named_invocation_path(
                                     true -> payload_length,
                                     _ -> owner.fields_len
                                 };
-                                let has_fields: bool = match in_case {
+                                let has_fields: bool8 = match in_case {
                                     true -> true,
                                     _ -> has_direct_fields(owner.shape)
                                 };
@@ -679,7 +679,7 @@ machine qualification_field_carrier(
 // consumes its payload field before the walk resumes on the child type.
 public machine qualification_path_carrier(
     types: @[StructuralTypeDecl],
-    dense: bool,
+    dense: bool8,
     fields: @[StructuralFieldDecl],
     cases: @[StructuralCaseDecl],
     root: u64,
@@ -695,7 +695,7 @@ public machine qualification_path_carrier(
 
     machine walk(
         types: @[StructuralTypeDecl],
-        dense: bool,
+        dense: bool8,
         fields: @[StructuralFieldDecl],
         cases: @[StructuralCaseDecl],
         current: u64,
@@ -711,8 +711,8 @@ public machine qualification_path_carrier(
             _ -> {
                 let owner: StructuralTypeDecl = types[declaration];
                 let step: PathStep = path[index];
-                let array: bool = owner.shape == SHAPE_FIXED_ARRAY;
-                let view: bool = owner.shape == SHAPE_ELEMENT_VIEW;
+                let array: bool8 = owner.shape == SHAPE_FIXED_ARRAY;
+                let view: bool8 = owner.shape == SHAPE_ELEMENT_VIEW;
                 transition {
                     step.kind == STEP_CASE -> {
                         let selected: u64 = unique_case_handle(cases, owner, step.id_or_name, false);
@@ -748,7 +748,7 @@ machine contains_service(
     services: @[u64],
     target: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= services.length
     terminates by services.length - position {
     transition {
@@ -763,7 +763,7 @@ machine contains_service(
 machine service_declared(
     services: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     transition target == 0u64 {
         true -> false,
         false -> {
@@ -782,7 +782,7 @@ machine search_service(
     target: u64,
     start: u64,
     span: u64
-) -> bool
+) -> bool8
     requires start <= services.length && span <= services.length - start
     terminates by span {
     transition span == 0u64 {
@@ -809,7 +809,7 @@ machine service_reach_valid(
     reach: @[u64],
     services: @[u64],
     position: u64
-) -> bool
+) -> bool8
     requires position <= reach.length
     terminates by reach.length - position {
     transition {
@@ -832,7 +832,7 @@ machine step_cmp(
     left: PathStep,
     right: PathStep
 ) -> PathOrder {
-    let named: bool = left.kind == STEP_FIELD || left.kind == STEP_CASE;
+    let named: bool8 = left.kind == STEP_FIELD || left.kind == STEP_CASE;
     match {
         left.kind > STEP_ELEMENT || right.kind > STEP_ELEMENT -> PathOrder::Invalid,
         left.kind < right.kind -> PathOrder::Less,
@@ -927,7 +927,7 @@ machine invocation_cmp(
 
 machine is_projected(
     invocation: TerminalCallableInvocation
-) -> bool {
+) -> bool8 {
     match invocation {
         TerminalCallableInvocation::ProjectedParameter { parameter as _parameter, path_start as _start, path_len as _length } -> true,
         _ -> false
@@ -939,7 +939,7 @@ machine is_projected(
 public machine published_services_match(
     invocations: @[TerminalCallableInvocation],
     published: @[u64]
-) -> bool {
+) -> bool8 {
     let start: u64 = first_non_parameter(invocations, 0u64, invocations.length);
     compare_entries(invocations, published, start, 0u64)
 
@@ -972,7 +972,7 @@ public machine published_services_match(
 
     machine is_parameter(
         invocation: TerminalCallableInvocation
-    ) -> bool {
+    ) -> bool8 {
         match invocation {
             TerminalCallableInvocation::Parameter { position as _position } -> true,
             _ -> false
@@ -984,7 +984,7 @@ public machine published_services_match(
         published: @[u64],
         index: u64,
         entry: u64
-    ) -> bool
+    ) -> bool8
         requires index <= invocations.length && entry <= published.length
         terminates by invocations.length - index {
         transition {
@@ -999,7 +999,7 @@ public machine published_services_match(
     machine matches_service(
         invocation: TerminalCallableInvocation,
         expected: u64
-    ) -> bool {
+    ) -> bool8 {
         match invocation {
             TerminalCallableInvocation::Service { service } -> service != 0u64 && service == expected,
             _ -> false
@@ -1010,7 +1010,7 @@ public machine published_services_match(
 machine invocations_strictly_sorted(
     invocations: @[TerminalCallableInvocation],
     pool: @[PathStep]
-) -> bool {
+) -> bool8 {
     match invocations.length <= 1u64 {
         true -> true,
         _ -> scan(invocations, pool, 0u64)
@@ -1020,7 +1020,7 @@ machine invocations_strictly_sorted(
         invocations: @[TerminalCallableInvocation],
         pool: @[PathStep],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires invocations.length >= 1u64 && idx <= invocations.length - 1u64
         terminates by invocations.length - idx {
         transition idx + 1u64 < invocations.length {
@@ -1041,7 +1041,7 @@ machine complete_formal_namespace(
     scalar_count: u64,
     structural_count: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= order.length
     terminates by order.length - position {
     transition {
@@ -1127,7 +1127,7 @@ machine contains_premise(
     target: TerminalCallableTerminationPremise,
     target_paths: @[PathStep],
     index: u64
-) -> bool
+) -> bool8
     requires index <= premises.length
     terminates by premises.length - index {
     transition {
@@ -1141,7 +1141,7 @@ machine contains_premise(
         paths: @[PathStep],
         target: TerminalCallableTerminationPremise,
         target_paths: @[PathStep]
-    ) -> bool {
+    ) -> bool8 {
         match {
             target.domain == 0u64 || candidate.parameter != target.parameter || candidate.domain != target.domain -> false,
             candidate.path_len != target.path_len -> false,
@@ -1250,7 +1250,7 @@ public machine contract_progress_premises(
     machine progress_path(
         path: @[PathStep],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= path.length
         terminates by path.length - index {
         transition {
@@ -1284,9 +1284,9 @@ public machine validate_envelope(
         _ -> {
             // Projected parameters sort last. Plain formals and services
             // need no structural type lookup.
-            let has_projections: bool = invocations.length > 0u64 && is_projected(invocations[invocations.length - 1u64]);
-            let has_premises: bool = flags.terminates && premises.length > 0u64;
-            let dense: bool = (has_projections || has_premises) && types_are_dense(types);
+            let has_projections: bool8 = invocations.length > 0u64 && is_projected(invocations[invocations.length - 1u64]);
+            let has_premises: bool8 = flags.terminates && premises.length > 0u64;
+            let dense: bool8 = (has_projections || has_premises) && types_are_dense(types);
             let invocation_status: u32 = check_invocations(
                 types,
                 dense,
@@ -1311,7 +1311,7 @@ public machine validate_envelope(
 
     machine check_invocations(
         types: @[StructuralTypeDecl],
-        dense: bool,
+        dense: bool8,
         fields: @[StructuralFieldDecl],
         cases: @[StructuralCaseDecl],
         services: @[u64],
@@ -1392,7 +1392,7 @@ public machine validate_envelope(
 
     machine check_premises(
         types: @[StructuralTypeDecl],
-        dense: bool,
+        dense: bool8,
         fields: @[StructuralFieldDecl],
         cases: @[StructuralCaseDecl],
         domains: @[StructuralDomainDecl],
@@ -1479,7 +1479,7 @@ public machine callable_envelope_refines(
     machine check_service_order(
         values: @[u64],
         entry_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires entry_cursor >= 1u64 && entry_cursor <= values.length
         terminates by values.length - entry_cursor {
         match entry_cursor == values.length {
@@ -1494,7 +1494,7 @@ public machine callable_envelope_refines(
 
     machine services_are_sorted(
         values: @[u64]
-    ) -> bool {
+    ) -> bool8 {
         match values.length <= 1u64 {
             true -> true,
             false -> check_service_order(values, 1u64)
@@ -1524,7 +1524,7 @@ public machine callable_envelope_refines(
         required_cursor: u64,
         selected_services: @[u64],
         selected_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires required_cursor <= required_services.length && selected_cursor <= selected_services.length
         terminates by selected_services.length - selected_cursor {
         match selected_cursor == selected_services.length {
@@ -1547,7 +1547,7 @@ public machine callable_envelope_refines(
     machine services_subset(
         required: @[u64],
         selected: @[u64]
-    ) -> bool {
+    ) -> bool8 {
         transition {
             selected.length == 0u64 -> true,
             required.length == 0u64 -> false,
@@ -1562,15 +1562,15 @@ public machine callable_envelope_refines(
         required: @[u64],
         selected: @[u64],
         index: u64,
-        binary_search: bool
-    ) -> bool
+        binary_search: bool8
+    ) -> bool8
         requires index <= selected.length
         terminates by selected.length - index {
         transition {
             index == selected.length -> true,
             selected[index] == 0u64 -> false,
             _ -> {
-                let present: bool = match binary_search {
+                let present: bool8 = match binary_search {
                     true -> search_service(required, selected[index], 0u64, required.length),
                     false -> contains_service(required, selected[index], 0u64)
                 };
@@ -1586,7 +1586,7 @@ public machine callable_envelope_refines(
         items: @[TerminalCallableInvocation],
         item_pool: @[PathStep],
         entry_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires entry_cursor >= 1u64 && entry_cursor <= items.length
         terminates by items.length - entry_cursor {
         match entry_cursor == items.length {
@@ -1603,7 +1603,7 @@ public machine callable_envelope_refines(
     machine invocations_are_sorted(
         items: @[TerminalCallableInvocation],
         item_pool: @[PathStep]
-    ) -> bool {
+    ) -> bool8 {
         match items.length <= 1u64 {
             true -> true,
             false -> check_invocation_order(items, item_pool, 1u64)
@@ -1633,7 +1633,7 @@ public machine callable_envelope_refines(
 
     machine valid_invocation_target(
         invocation: TerminalCallableInvocation
-    ) -> bool {
+    ) -> bool8 {
         match invocation {
             TerminalCallableInvocation::Service { service } -> service != 0u64,
             _ -> true
@@ -1647,7 +1647,7 @@ public machine callable_envelope_refines(
         selected_items: @[TerminalCallableInvocation],
         selected_pool: @[PathStep],
         selected_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires required_cursor <= required_items.length && selected_cursor <= selected_items.length
         terminates by selected_items.length - selected_cursor {
         match selected_cursor == selected_items.length {
@@ -1669,7 +1669,7 @@ public machine callable_envelope_refines(
         target: TerminalCallableInvocation,
         selected_paths: @[PathStep],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= required.length
         terminates by required.length - index {
         transition index < required.length {
@@ -1688,7 +1688,7 @@ public machine callable_envelope_refines(
         selected: @[TerminalCallableInvocation],
         selected_paths: @[PathStep],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= selected.length
         terminates by selected.length - index {
         transition {
@@ -1704,7 +1704,7 @@ public machine callable_envelope_refines(
         required_paths: @[PathStep],
         selected: @[TerminalCallableInvocation],
         selected_paths: @[PathStep]
-    ) -> bool {
+    ) -> bool8 {
         transition {
             selected.length == 0u64 -> true,
             required.length == 0u64 -> false,
@@ -1720,7 +1720,7 @@ public machine callable_envelope_refines(
         selected: @[TerminalCallableTerminationPremise],
         selected_paths: @[PathStep],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= selected.length
         terminates by selected.length - index {
         transition {

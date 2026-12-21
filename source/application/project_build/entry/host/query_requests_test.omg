@@ -22,7 +22,7 @@ public trait QueryRequestTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -191,7 +191,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     check(
         fixture.result.fields[3].id == 93 && match fixture.result.fields[3].value {
             |results|::Value::Bytes { offset, length } ->
-                |views|::view_bytes_equal(@payload[..], |views|::FieldSpan { offset: offset, length: length }, "formal"),
+                |views|::view_bytes_equal(@payload[..], |views|::FieldSpan { offset: offset, length: length }, "formal") == true,
             _ -> false
         }
     );

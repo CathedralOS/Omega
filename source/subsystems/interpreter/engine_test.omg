@@ -66,7 +66,7 @@ public trait EngineTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -291,7 +291,7 @@ machine write_bool_const_op(
     buffer: @mutable [u8],
     op_id: u64,
     value_id: u64,
-    flag: bool
+    flag: bool8
 ) {
     write_op_header_scalar(writer, buffer, op_id, value_id, scalar_bool_type());
     _ = |wire|::write_u8(writer, buffer, 2u8);
@@ -885,7 +885,7 @@ machine write_empty_successor(
 
 machine check_conditional_work(
     bufs: @mutable EngineTestBufs,
-    condition: bool,
+    condition: bool8,
     expected_edge: u64
 )
     terminates?
@@ -931,7 +931,7 @@ public machine test_work_charges_selected_edge(
 
 machine is_complete_unit(
     event: |eng|::RunEvent
-) -> bool {
+) -> bool8 {
     match event {
         |eng|::RunEvent::CompleteUnit -> true,
         _ -> false
@@ -940,7 +940,7 @@ machine is_complete_unit(
 
 machine is_trap_crash(
     event: |eng|::RunEvent
-) -> bool {
+) -> bool8 {
     match event {
         |eng|::RunEvent::Crashed { cause } -> cause == 1u8,
         _ -> false
@@ -949,7 +949,7 @@ machine is_trap_crash(
 
 machine is_malformed(
     event: |eng|::RunEvent
-) -> bool {
+) -> bool8 {
     match event {
         |eng|::RunEvent::Malformed { code as _ } -> true,
         _ -> false
@@ -1289,7 +1289,7 @@ machine check_feature_result(
     bufs: @mutable EngineTestBufs,
     architecture_tag: u8,
     feature_tag: u8,
-    expected: bool
+    expected: bool8
 )
     terminates?
     crashes? Trap {
@@ -1417,7 +1417,7 @@ machine write_byte_field_target(
 machine write_byte_field_types(
     writer: @mutable |wire|::WireWriter,
     bufs: @mutable EngineTestBufs,
-    shared: bool
+    shared: bool8
 ) {
     write_byte_view_type(writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
     bufs.tables.structural_types[1].header.type_id = 22;
@@ -2196,7 +2196,7 @@ public machine test_atomics_element_views_and_f16_simd(
 machine write_pair_and_view_prefix(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    writing: bool
+    writing: bool8
 ) {
     write_op_header_struct(writer, buffer, 562u64, 1u64, 31u64);
     _ = |wire|::write_u8(writer, buffer, 64u8);
@@ -2222,7 +2222,7 @@ machine write_pair_and_view_prefix(
 machine write_pair_and_view(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    writing: bool
+    writing: bool8
 ) {
     write_pair_and_view_prefix(writer, buffer, writing);
     _ = |wire|::write_u8(writer, buffer, 0u8);
@@ -2232,7 +2232,7 @@ machine write_pair_and_view(
 machine write_representation_pair(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    writing: bool,
+    writing: bool8,
     start: u64,
     end: u64
 ) {
@@ -2249,7 +2249,7 @@ machine write_representation_pair(
 
 machine run_representation_bytes(
     bufs: @mutable EngineTestBufs,
-    writing: bool,
+    writing: bool8,
     start: u64,
     end: u64
 ) -> |eng|::RunEvent
@@ -2270,7 +2270,7 @@ machine run_representation_bytes(
 
 machine check_representation_window(
     bufs: @mutable EngineTestBufs,
-    writing: bool
+    writing: bool8
 )
     terminates?
     crashes? Trap {
@@ -2628,7 +2628,7 @@ machine write_word_pair(
     destination: u64,
     first: u64,
     second: u64,
-    as_record: bool
+    as_record: bool8
 ) {
     write_op_header_struct(writer, buffer, op_id, destination, 31u64);
     _ = |wire|::write_u8(
@@ -2678,7 +2678,7 @@ data WordSource [copy] {
     case ArrayField;
     case RecordField;
     case CyclicField;
-    case Projected(array: bool, member: u32, copy_element: bool);
+    case Projected(array: bool8, member: u32, copy_element: bool8);
 }
 
 // Reinterpret a word pair, its second word or two pairs. Install the
@@ -2693,31 +2693,31 @@ machine run_scalar_representation(
     terminates?
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let wrapped: bool = match source {
+    let wrapped: bool8 = match source {
         WordSource::ArrayField -> true,
         WordSource::CyclicField -> true,
         WordSource::RecordField -> true,
         _ -> false
     };
-    let records: bool = match source {
+    let records: bool8 = match source {
         WordSource::RecordField -> true,
         WordSource::Records -> true,
         _ -> false
     };
-    let copy_element: bool = match source {
+    let copy_element: bool8 = match source {
         WordSource::Projected { array as _, member as _, copy_element as requested } -> requested,
         _ -> false
     };
-    let projected: bool = match source {
+    let projected: bool8 = match source {
         WordSource::Projected { array as _, member as _, copy_element as _ } -> true,
         _ -> false
     };
-    let nested: bool = wrapped || projected || match source {
+    let nested: bool8 = wrapped || projected || match source {
         WordSource::Records -> true,
         WordSource::Nested -> true,
         _ -> false
     };
-    let suffix: bool = match source {
+    let suffix: bool8 = match source {
         WordSource::Suffix -> true,
         _ -> false
     };
@@ -3184,7 +3184,7 @@ public machine test_fixed_array_length_requires_u64(
 // independent so their types can vary without changing the backing or bounds.
 machine run_element_access(
     bufs: @mutable EngineTestBufs,
-    writing: bool,
+    writing: bool8,
     index: u64,
     index_type: |places|::ScalarTypeWire,
     length_type: |places|::ScalarTypeWire
@@ -3260,8 +3260,8 @@ public machine test_element_write_requires_u64_counts(
 machine no_normal_fixture(
     bufs: @mutable EngineTestBufs,
     callee: u64,
-    returns: bool,
-    transfer: bool
+    returns: bool8,
+    transfer: bool8
 ) -> u64 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -3319,8 +3319,8 @@ machine no_normal_fixture(
 machine check_no_normal_call(
     bufs: @mutable EngineTestBufs,
     callee: u64,
-    returns: bool,
-    transfer: bool
+    returns: bool8,
+    transfer: bool8
 )
     terminates?
     crashes? Trap {
@@ -3370,8 +3370,8 @@ public machine test_invoke_no_normal_checks_target_and_suspends_caller(
 machine run_unaligned_words(
     bufs: @mutable EngineTestBufs,
     end: u64,
-    exclusive: bool,
-    writing: bool
+    exclusive: bool8,
+    writing: bool8
 ) -> |eng|::RunEvent
     terminates?
     crashes? Trap {
@@ -3596,7 +3596,7 @@ machine check_view_parameter(
     element: u64,
     target_access: u8,
     mode: u8,
-    accepted: bool
+    accepted: bool8
 )
     terminates?
     crashes? Trap {
@@ -3613,7 +3613,7 @@ machine check_byte_view_parameter(
     bufs: @mutable EngineTestBufs,
     element: |places|::ScalarTypeWire,
     access: u8,
-    accepted: bool
+    accepted: bool8
 )
     terminates?
     crashes? Trap {
@@ -3631,7 +3631,7 @@ machine check_view_call(
     scalar: |places|::ScalarTypeWire,
     formal: u64,
     mode: u8,
-    accepted: bool
+    accepted: bool8
 )
     terminates?
     crashes? Trap {
@@ -3715,7 +3715,7 @@ machine check_record_call(
     parameter_type: u64,
     position: u32,
     mode: u8,
-    accepted: bool
+    accepted: bool8
 )
     terminates?
     crashes? Trap {
@@ -3827,7 +3827,7 @@ machine check_record_call(
                                 false -> 42
                             };
                             require_ok(observed.found && observed.val.lo == expected);
-                            let retained: bool = |st|::cell_get(@bufs.vm, received.binding.root_id, field).found;
+                            let retained: bool8 = |st|::cell_get(@bufs.vm, received.binding.root_id, field).found;
                             require_ok(retained == (mode != |tags|::ACCESS_OWNED));
                             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
                             require_ok(done.kind == 2 && is_complete_unit(done.event));
@@ -3915,7 +3915,7 @@ public machine test_owned_argument_keeps_all_schema_cases(
         root: u64,
         parent: |st|::PathKey,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -4336,7 +4336,7 @@ machine write_byte_slot(
     id: u64,
     identity: u32,
     carrier: u64,
-    shared: bool
+    shared: bool8
 ) {
     let field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
         header: |sfield|::StructuralFieldHeader {
@@ -4546,7 +4546,7 @@ machine write_cli_entry(
     bufs: @mutable EngineTestBufs,
     formal: u64,
     access: u8,
-    nested: bool
+    nested: bool8
 ) -> u64 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
@@ -4778,7 +4778,7 @@ public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
 machine write_input_view(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    indexed: bool,
+    indexed: bool8,
     access: u8
 ) {
     _ = |wire|::write_id(writer, buffer, 8);
@@ -4789,7 +4789,7 @@ machine write_input_view(
 machine write_input_path(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    indexed: bool
+    indexed: bool8
 ) {
     _ = |wire|::write_u32(
         writer,
@@ -4815,7 +4815,7 @@ machine write_input_entry(
     bufs: @mutable EngineTestBufs,
     access: u8,
     copied_type: u64,
-    capture_list: bool
+    capture_list: bool8
 ) -> u64 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
@@ -4979,9 +4979,9 @@ machine check_copy(
     bufs: @mutable EngineTestBufs,
     spans: @[|views|::FieldSpan],
     backing: @[u8],
-    capture_list: bool,
+    capture_list: bool8,
     copied_type: u64,
-    valid: bool
+    valid: bool8
 )
     terminates?
     crashes? Trap {
@@ -5050,7 +5050,7 @@ machine product_assignment(
     bufs: @mutable EngineTestBufs,
     tag: u8,
     result: u8,
-    projected: bool
+    projected: bool8
 ) -> u64
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
@@ -5133,7 +5133,7 @@ public machine test_structural_store_requires_a_unit_result_and_whole_value(
         workspace: @mutable EngineTestBufs,
         tag: u8,
         result: u8,
-        projected: bool
+        projected: bool8
     )
         terminates?
         crashes? Trap {
@@ -5300,8 +5300,8 @@ public machine test_literal_call_uses_the_current_machine_declaration(
         destination: u64,
         declared: u64,
         parameter: u64,
-        duplicate: bool,
-        accepted: bool
+        duplicate: bool8,
+        accepted: bool8
     )
         terminates?
         crashes? Trap {
@@ -5383,7 +5383,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
 machine write_value_return(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
-    structural: bool
+    structural: bool8
 ) {
     let tag: u8 = match structural {
         true -> 18,

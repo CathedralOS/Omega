@@ -6,10 +6,10 @@ use demand_closure_and_partition.omg as demand;
 
 public machine deferred_bodies_machine_matches_scope(
     scope: u8,
-    is_toolchain: bool,
-    is_build_dep: bool,
-    is_selected_file: bool
-) -> bool {
+    is_toolchain: bool8,
+    is_build_dep: bool8,
+    is_selected_file: bool8
+) -> bool8 {
     |deferred|::machine_matches_deferred_scope(scope, is_toolchain, is_build_dep, is_selected_file)
 }
 

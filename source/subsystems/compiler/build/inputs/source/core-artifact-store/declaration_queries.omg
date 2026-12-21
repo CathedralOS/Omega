@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_imports/{product_queries/declaration.rs,package_selection/source_targets.rs}` 1:1.
 
 public data AliasSpanResult [copy] {
-    has_alias: bool;
+    has_alias: bool8;
     start: u64;
     len: u64;
 }
@@ -12,7 +12,7 @@ public data DeclarationLookupRow [copy] {
     author_source_id: u64;
     span_start: u64;
     span_end: u64;
-    has_alias: bool;
+    has_alias: bool8;
     alias_start: u64;
     alias_len: u64;
 }
@@ -34,8 +34,7 @@ public machine extract_qualified_alias(
         state: u8
     ) -> AliasSpanResult
         requires idx <= bytes.length
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx < bytes.length {
             true -> {
                 let b: u8 = bytes[idx];
@@ -79,7 +78,7 @@ public machine extract_qualified_alias(
 machine slice_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length != b.length {
         true -> false,
         _ -> walk(a, b, 0u64)
@@ -89,10 +88,9 @@ machine slice_eq(
         x: @[u8],
         y: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx
-    {
+        terminates by x.length - idx {
         transition idx < x.length {
             true ->
                 match x[idx] == y[idx] {
@@ -110,7 +108,7 @@ public machine declaration_lookup_eq(
     left: DeclarationLookupRow,
     right: DeclarationLookupRow,
     pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.author_source_id != right.author_source_id || left.has_alias != right.has_alias {
         true -> false,
         _ -> {
@@ -137,14 +135,14 @@ public machine declaration_lookup_eq(
 }
 
 public data CountResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine declaration_alias_span_valid(
     row: DeclarationLookupRow,
     pool: @[u8]
-) -> bool {
+) -> bool8 {
     !row.has_alias || (row.alias_start <= pool.length && row.alias_len <= pool.length - row.alias_start)
 }
 
@@ -157,12 +155,11 @@ public machine insert_unique_declaration_lookup(
     count: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition !declaration_alias_span_valid(row, pool) {
         true -> count,
         _ -> {
-            let dup: bool = contains_row(@out[0u64..count], row, pool, 0u64);
+            let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
             transition dup || count >= out.length {
                 true -> count,
                 _ -> {
@@ -178,10 +175,9 @@ public machine insert_unique_declaration_lookup(
         target: DeclarationLookupRow,
         pool: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true ->
                 match declaration_lookup_eq(rows[idx], target, pool) {
@@ -200,12 +196,11 @@ public machine try_insert_unique_declaration_lookup(
     out: @mutable [DeclarationLookupRow],
     count: u64
 ) -> CountResult
-    requires count <= out.length
-{
+    requires count <= out.length {
     transition !declaration_alias_span_valid(row, pool) || !all_spans_valid(@out[0u64..count], pool, 0u64) {
         true -> CountResult { ok: false, count: count },
         _ -> {
-            let dup: bool = contains_row(@out[0u64..count], row, pool, 0u64);
+            let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
             transition dup {
                 true -> CountResult { ok: true, count: count },
                 _ -> {
@@ -225,10 +220,9 @@ public machine try_insert_unique_declaration_lookup(
         rows: @[DeclarationLookupRow],
         pool: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> true,
             true ->
@@ -244,10 +238,9 @@ public machine try_insert_unique_declaration_lookup(
         target: DeclarationLookupRow,
         pool: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true ->
                 match declaration_lookup_eq(rows[idx], target, pool) {
@@ -264,18 +257,16 @@ public machine dedup_source_target_profiles(
     profiles: @[u8],
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     walk(profiles, out, 0u64, 0u64)
 
     machine contains_u8(
         xs: @[u8],
         target: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             true ->
                 match xs[idx] == target {
@@ -294,12 +285,11 @@ public machine dedup_source_target_profiles(
     ) -> u64
         requires idx <= src.length && count <= dst.length
         ensures result <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 let p: u8 = src[idx];
-                let seen: bool = contains_u8(@dst[0u64..count], p, 0u64);
+                let seen: bool8 = contains_u8(@dst[0u64..count], p, 0u64);
                 transition seen || count >= dst.length {
                     true -> walk(src, dst, idx + 1u64, count),
                     _ -> {
@@ -331,10 +321,9 @@ public machine try_dedup_source_target_profiles(
         limit: u64,
         target: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= limit && limit <= src.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> false,
             true ->
@@ -350,10 +339,9 @@ public machine try_dedup_source_target_profiles(
         cap: u64,
         idx: u64,
         acc: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= src.length && acc <= cap
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             false -> true,
             true ->

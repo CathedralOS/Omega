@@ -10,7 +10,7 @@ public trait PsiTypesPortablePropositionsTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -613,7 +613,7 @@ public machine integer_contract_propositions()
         actual: @[u8],
         expected: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= actual.length
         terminates by actual.length - i {
         transition {

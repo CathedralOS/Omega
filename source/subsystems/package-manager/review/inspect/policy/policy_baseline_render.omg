@@ -37,29 +37,29 @@ public data MathematicalDefinitionRow [copy] {
 
 public data TraitRequirementRow [copy] {
     identity: |par|::NominalIdentityRef;
-    has_default_realization: bool;
-    has_declared_reach: bool;
+    has_default_realization: bool8;
+    has_declared_reach: bool8;
     declared_reach_offset: u64;
     declared_reach_count: u64;
     declared_invocations_offset: u64;
     declared_invocations_count: u64;
-    installation_bound: bool;
-    suspends: bool;
-    blocks: bool;
+    installation_bound: bool8;
+    suspends: bool8;
+    blocks: bool8;
     contract_offset: u64;
     contract_count: u64;
 }
 
 public data PublicTraitRow [copy] {
     identity: |par|::NominalIdentityRef;
-    is_boundary: bool;
+    is_boundary: bool8;
     requirement_offset: u64;
     requirement_count: u64;
 }
 
 public data PublicOperatorRow [copy] {
     identity: |par|::NominalIdentityRef;
-    is_boundary: bool;
+    is_boundary: bool8;
     contract_offset: u64;
     contract_count: u64;
 }
@@ -106,7 +106,7 @@ public data BoundaryRealizationRow [copy] {
 }
 
 public data DomainRestrictedDigestRef [copy] {
-    has_issuance_digest: bool;
+    has_issuance_digest: bool8;
     issuance_digest: [u8; 32];
 }
 
@@ -116,8 +116,8 @@ public data PolicyBaselineHeader [copy] {
     public_conformance_count: u64;
     public_proposition_count: u64;
     semantic_dependency_count: u64;
-    verbose: bool;
-    has_canonical_policy_text: bool;
+    verbose: bool8;
+    has_canonical_policy_text: bool8;
     canonical_policy_text: |ren|::TextSpan;
 }
 
@@ -158,7 +158,7 @@ machine push_span(
 machine push_bool(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
-    value: bool
+    value: bool8
 )
     reaches none {
     match value {
@@ -253,7 +253,7 @@ machine cmp_digest32(
 public machine contains_sorted_digest32(
     digests: @[[u8; 32]],
     target: @[u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     match digests.length == 0u64 {
         true -> false,
@@ -291,7 +291,7 @@ public machine contains_sorted_digest32(
         needle: @[u8; 32],
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= sorted.length && span <= sorted.length - lo
         reaches none
         terminates by span {

@@ -61,12 +61,12 @@ public data ReservationBudget [copy] {
 public data PackageCommandTransactionState [copy] {
     command_kind: u8;
     status: u8;
-    has_review_pending: bool;
+    has_review_pending: bool8;
 }
 
 public data DependencySourceRequestRecord [copy] {
     request_kind: u8;
-    has_explicit_alias: bool;
+    has_explicit_alias: bool8;
     explicit_alias_id: u64;
     package_or_location_id: u64;
     revision_id: u64;
@@ -80,9 +80,9 @@ public data DependencyUseRecord [copy] {
 }
 
 public data ExecutedBuildRequestRecord [copy] {
-    is_dependency_request: bool;
+    is_dependency_request: bool8;
     purpose: u8;
-    alias_is_valid: bool;
+    alias_is_valid: bool8;
     dependency_use: DependencyUseRecord;
 }
 
@@ -351,7 +351,7 @@ public machine validate_scope_alias_uniqueness(
             true -> PROJ_ERR_NONE,
             false -> {
                 let first_alias: u64 = resolved_alias_id(inner_uses[first_index].source_request, inner_names[first_index]);
-                let collision: bool = inner_loop(inner_uses, inner_names, first_alias, first_index + 1u64);
+                let collision: bool8 = inner_loop(inner_uses, inner_names, first_alias, first_index + 1u64);
                 match collision {
                     true -> PROJ_ERR_DUPLICATE_ALIAS,
                     false -> outer_loop(inner_uses, inner_names, first_index + 1u64)
@@ -365,7 +365,7 @@ public machine validate_scope_alias_uniqueness(
         inner_names: @[u64],
         target_alias: u64,
         second_index: u64
-    ) -> bool
+    ) -> bool8
         requires inner_uses.length == inner_names.length && second_index <= inner_uses.length
         terminates by inner_uses.length - second_index
         reaches none {

@@ -35,7 +35,7 @@ public data SubjectRow [copy] {
     tag: u8;
     argument_position: u32;
     parameter_position: u32;
-    has_steps: bool;
+    has_steps: bool8;
     step_count: u32;
 }
 
@@ -50,7 +50,7 @@ public data EvidenceLaneRow [copy] {
     kind: u8;
     position: u32;
     term_id: u32;
-    has_output_field: bool;
+    has_output_field: bool8;
     subject_count: u32;
 }
 
@@ -369,7 +369,7 @@ public machine decode_evidence_lane_head(
                                                         row: empty_lane()
                                                     },
                                                 false -> {
-                                                    let has_of: bool = r_of.value == 1u8;
+                                                    let has_of: bool8 = r_of.value == 1u8;
                                                     let r_len: |sig|::ReadU32 = match has_of {
                                                         false -> |sig|::ReadU32 { code: |sig|::OK, offset: r_of.offset, value: 0u32 },
                                                         true -> |sig|::read_bounded_count(buf, r_of.offset, 1u64)

@@ -27,7 +27,7 @@ public machine with_service_surface_bufs<const Test: ServiceSurfaceTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -47,14 +47,14 @@ machine require_true(
 machine digest_eq(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool {
+) -> bool8 {
     loop_eq(left, right, 0u64)
 
     machine loop_eq(
         left: [u8; 32],
         right: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {

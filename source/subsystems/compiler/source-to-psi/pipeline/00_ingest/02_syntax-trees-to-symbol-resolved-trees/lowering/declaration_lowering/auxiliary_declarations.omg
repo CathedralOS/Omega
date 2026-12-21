@@ -32,27 +32,27 @@ public const EXPOSURE_PRIVATE: u8 = 2u8;
 public data WireEligibilityInput [copy] {
     type_param_count: u32;
     lifetime_param_count: u32;
-    has_default_properties: bool;
+    has_default_properties: bool8;
     requires_fact_count: u32;
-    supply_mode_is_checked_shape: bool;
+    supply_mode_is_checked_shape: bool8;
     retired_identity_count: u32;
 }
 
 public data WireCandidateMember [copy] {
     kind: u8;
-    has_identity: bool;
+    has_identity: bool8;
 }
 
 public data WireSchemaPlan [copy] {
-    eligible: bool;
+    eligible: bool8;
     field_count: u32;
     total_wire_members: u32;
 }
 
 public data MathBodyPlan [copy] {
     exposure: u8;
-    lowers_arrow_binders: bool;
-    lowers_body_expression: bool;
+    lowers_arrow_binders: bool8;
+    lowers_body_expression: bool8;
 }
 
 public data AsmBlockEntry [copy] {
@@ -60,7 +60,7 @@ public data AsmBlockEntry [copy] {
 }
 
 public data AsmJumpResolution [copy] {
-    found: bool;
+    found: bool8;
     target_block: u32;
 }
 
@@ -86,10 +86,10 @@ public machine validate_proposition_binder_kind(
 // A non-lexicographic (computed) measure requires both a subject parameter
 // and a return type.
 public machine validate_measure_definition(
-    is_lexicographic: bool,
-    has_parameter: bool,
-    has_return_type: bool
-) -> bool {
+    is_lexicographic: bool8,
+    has_parameter: bool8,
+    has_return_type: bool8
+) -> bool8 {
     is_lexicographic || (has_parameter && has_return_type)
 }
 
@@ -147,7 +147,7 @@ public machine plan_wire_schema_derivation(
 // Classify authored expression exposure and binder lowering for a mathematical
 // definition body (Definition, DependentArrow, or Assumption).
 public machine classify_mathematical_body(
-    is_public: bool,
+    is_public: bool8,
     body_kind: u8
 ) -> MathBodyPlan {
     let exposure: u8 = match is_public {

@@ -92,7 +92,7 @@ public machine dormant(
     invocation: u64,
     root: u64,
     receiver: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = companion.count;
     transition {
         count > companion.calls.length || companion.refused || bindings.count != 0 || host.active || host.returned -> false,
@@ -111,7 +111,7 @@ public machine dormant(
     machine has_native(
         calls: @[|source|::Call],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= calls.length
         terminates by calls.length - index {
         transition {
@@ -126,7 +126,7 @@ public machine install(
     bindings: @mutable Bindings,
     host: @mutable |tickets|::Activation,
     companion: @|source|::Companions
-) -> bool {
+) -> bool8 {
     let prior: u64 = host.count;
     transition {
         !host.active || host.native_sites != 0 || host.issued != 0 || companion.refused || companion.count > companion.calls.length -> false,
@@ -156,7 +156,7 @@ public machine install(
         companion: @|source|::Companions,
         index: u64,
         prepared: u64
-    ) -> bool
+    ) -> bool8
         requires index <= companion.count
         terminates by companion.count - index {
         transition {

@@ -11,7 +11,7 @@ public data MachineOrdinalPair [copy] {
 
 public data StructuralTypeNode [copy] {
     type_id: u64;
-    has_nominal_cleanup: bool;
+    has_nominal_cleanup: bool8;
     cleanup_machine_id: u64;
     child_start: u64;
     child_count: u64;
@@ -19,7 +19,7 @@ public data StructuralTypeNode [copy] {
 
 public data MachineClaimDirectInput [copy] {
     machine_id: u64;
-    has_dynamic_call: bool;
+    has_dynamic_call: bool8;
     callee_start: u64;
     callee_count: u64;
     place_type_start: u64;
@@ -27,7 +27,7 @@ public data MachineClaimDirectInput [copy] {
 }
 
 public data ClosureRowHeader [copy] {
-    complete: bool;
+    complete: bool8;
     start: u64;
     count: u64;
 }
@@ -35,7 +35,7 @@ public data ClosureRowHeader [copy] {
 machine has_dense_machine_ids(
     machines: @[MachineClaimDirectInput],
     index: u64
-) -> bool
+) -> bool8
     requires index <= machines.length
     terminates by machines.length - index {
     transition {
@@ -49,7 +49,7 @@ machine fill_machine_ordinals(
     machines: @[MachineClaimDirectInput],
     pairs: @mutable [MachineOrdinalPair],
     machine_index: u64
-) -> bool
+) -> bool8
     requires machines.length <= pairs.length && machine_index <= machines.length
     terminates by machines.length - machine_index {
     transition {
@@ -143,7 +143,7 @@ machine ordinals_have_distinct_ids(
     pairs: @[MachineOrdinalPair],
     pair_count: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires pair_count <= pairs.length && pair_index <= pair_count
     terminates by pair_count - pair_index {
     match pair_count <= 1u64 {
@@ -164,7 +164,7 @@ machine build_sparse_ordinals(
     machines: @[MachineClaimDirectInput],
     pairs: @mutable [MachineOrdinalPair],
     index: u64
-) -> bool
+) -> bool8
     requires machines.length <= pairs.length && index <= machines.length {
     match fill_machine_ordinals(machines, pairs, index) {
         false -> false,
@@ -225,7 +225,7 @@ machine lookup_machine_ordinal(
             },
         count > pairs.length -> count,
         _ -> {
-            let direct: bool = match target_id <= count {
+            let direct: bool8 = match target_id <= count {
                 true -> pairs[target_id - 1u64].machine_id == target_id,
                 false -> false
             };
@@ -264,12 +264,12 @@ public data CleanupSlot [copy] {
 }
 
 data PendingCleanup [copy] {
-    ok: bool;
+    ok: bool8;
     head: u64;
 }
 
 public data ClaimProgress [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -867,7 +867,7 @@ public machine compute_static_claim_read_sets(
             0u64
         },
         true -> {
-            let valid: bool = match pair_count == 0u64 {
+            let valid: bool8 = match pair_count == 0u64 {
                 true -> true,
                 false -> build_sparse_ordinals(active, ordinals, 0u64)
             };
@@ -920,7 +920,7 @@ public data ClaimTypeEdge [copy] {
 public machine propagate_claim_bearing_types_bfs(
     type_count: u64,
     edges: @[ClaimTypeEdge],
-    needs_claim_walk: @mutable [bool]
+    needs_claim_walk: @mutable [bool8]
 )
     requires type_count <= 64u64 && type_count <= needs_claim_walk.length {
     transition type_count == 0u64 || edges.length == 0u64 {
@@ -968,7 +968,7 @@ public machine propagate_claim_bearing_types_bfs(
 
     machine seed_claim_types(
         count: u64,
-        flags: @[bool],
+        flags: @[bool8],
         slot_index: u64,
         worklist: @mutable [u64],
         seed_count: u64
@@ -995,7 +995,7 @@ public machine propagate_claim_bearing_types_bfs(
         count: u64,
         parents_mask: u64,
         parent_slot: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         worklist: @mutable [u64],
         tail_index: u64
     ) -> u64
@@ -1021,7 +1021,7 @@ public machine propagate_claim_bearing_types_bfs(
     machine bfs_claim_parents(
         count: u64,
         parent_masks: @[u64],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64,
@@ -1056,12 +1056,12 @@ public machine propagate_claim_bearing_types_bfs(
 public machine propagate_claim_bearing_types_bfs_csr(
     type_count: u64,
     edges: @[ClaimTypeEdge],
-    needs_claim_walk: @mutable [bool],
+    needs_claim_walk: @mutable [bool8],
     offsets: @mutable [u64],
     cursors: @mutable [u64],
     parent_targets: @mutable [u64],
     worklist: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match type_count <= needs_claim_walk.length && type_count < offsets.length && type_count <= cursors.length && edges.length <= parent_targets.length
             && type_count <= worklist.length {
         false -> false,
@@ -1136,7 +1136,7 @@ public machine propagate_claim_bearing_types_bfs_csr(
         cursors: @mutable [u64],
         idx: u64,
         running: u64
-    ) -> bool
+    ) -> bool8
         requires type_count < offsets.length && type_count <= cursors.length && idx <= type_count && running <= edge_limit
         terminates by type_count - idx {
         transition idx == type_count {
@@ -1191,7 +1191,7 @@ public machine propagate_claim_bearing_types_bfs_csr(
 
     machine seed_worklist(
         type_count: u64,
-        flags: @[bool],
+        flags: @[bool8],
         worklist: @mutable [u64],
         idx: u64,
         tail: u64
@@ -1219,7 +1219,7 @@ public machine propagate_claim_bearing_types_bfs_csr(
         parent_targets: @[u64],
         cur: u64,
         end: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         worklist: @mutable [u64],
         tail: u64
     ) -> u64
@@ -1247,7 +1247,7 @@ public machine propagate_claim_bearing_types_bfs_csr(
         type_count: u64,
         offsets: @[u64],
         parent_targets: @[u64],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         worklist: @mutable [u64],
         head: u64,
         tail: u64,

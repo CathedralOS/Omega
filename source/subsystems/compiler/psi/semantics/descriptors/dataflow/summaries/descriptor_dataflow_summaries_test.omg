@@ -8,7 +8,7 @@ public trait DescriptorDataflowSummariesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -284,8 +284,8 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
     // - Machine 70 (published) -> 71 (UNPUBLISHED!) -> 69 (mutated): 70 MUST survive because 71 is unpublished!
     // - Clean published island 72 -> 73 -> ... -> 79: all 8 survive!
     // Total surviving published summaries = 1 (machine 70) + 8 (machines 72..79) = 9.
-    mutable published: [bool; 80];
-    mutable mutated: [bool; 80];
+    mutable published: [bool8; 80];
+    mutable mutated: [bool8; 80];
     mutable callee_offsets: [u64; 81];
     mutable callee_edges: [u64; 78];
     init_csr_graph_80(@mutable published[..], @mutable mutated[..], @mutable callee_offsets[..], @mutable callee_edges[..]);
@@ -294,8 +294,8 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
     mutable rev_cursor: [u64; 80];
     mutable rev_callers: [u64; 78];
     mutable worklist: [u64; 80];
-    mutable invalidated: [bool; 80];
-    mutable surviving_out: [bool; 80];
+    mutable invalidated: [bool8; 80];
+    mutable surviving_out: [bool8; 80];
 
     let csr_ok: |ms|::SurvivingSummariesResult = |ep|::surviving_summaries_after_mutation_csr(
         @published[..],
@@ -364,8 +364,8 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
     }
 
     machine init_csr_graph_80(
-        published: @mutable [bool],
-        mutated: @mutable [bool],
+        published: @mutable [bool8],
+        mutated: @mutable [bool8],
         offsets: @mutable [u64],
         edges: @mutable [u64]
     )
@@ -391,8 +391,8 @@ public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
         offsets[80u64] = 78u64;
 
         machine init_nodes(
-            pub_buf: @mutable [bool],
-            mut_buf: @mutable [bool],
+            pub_buf: @mutable [bool8],
+            mut_buf: @mutable [bool8],
             idx: u64
         )
             requires pub_buf.length == 80u64 && mut_buf.length == 80u64 && idx <= 80u64

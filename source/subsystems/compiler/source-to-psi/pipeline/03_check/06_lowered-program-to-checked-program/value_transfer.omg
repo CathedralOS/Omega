@@ -65,14 +65,14 @@ machine inherit_reference_loans(
         target: u32,
         access: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let value: u64 = target as u64;
         transition {
             value == 0 || value > workspace.val_origin_local.length || remaining == 0 || remaining > |check_workspace|::MAX_ACTIVE_LOANS -> false,
             _ -> {
                 let region: |s6_loans|::LoanRegionSpec = workspace.loan_region[remaining - 1];
-                let field: bool = workspace.val_origin_has_field[value - 1];
+                let field: bool8 = workspace.val_origin_has_field[value - 1];
                 transition {
                     region.root_place == workspace.val_origin_local[value - 1] as u64 && workspace.loan_access[remaining - 1] == |instruction_shapes|::reference_access(access) && ((!field && region.path_len == 0) || (field && region.path_len == 1 && region.path_start < |check_workspace|::MAX_ACTIVE_LOANS && workspace.loan_segments[region.path_start].index_or_field == workspace.val_origin_field_offset[value - 1])) ->
                         true,
@@ -98,7 +98,7 @@ machine check_arg_list(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
-    let uses_arg_b: bool = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_AUTHORED_ASSEMBLY
+    let uses_arg_b: bool8 = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_AUTHORED_ASSEMBLY
         || inst.op == |lpir|::OP_ATOMIC_OP;
     let first: u64 = match uses_arg_b {
         true -> inst.arg_b as u64,
@@ -110,7 +110,7 @@ machine check_arg_list(
     };
     // An array takes each element by value. Use the exact position in
     // the argument table, just as for an owned call operand.
-    let consumes: bool = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ARRAY_INIT;
+    let consumes: bool8 = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ARRAY_INIT;
     transition first <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - first && first + count <= (program.arg_count as u64) {
         true -> check(program, facts, inst, first, 0u64, count, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, first as u32)
@@ -121,7 +121,7 @@ machine check_arg_list(
         facts: @|lowered_types|::LoweredTypes,
         inst: |lpir|::LoweredInst,
         offset: u64
-    ) -> bool {
+    ) -> bool8 {
         let formal_ty: u32 = match {
             inst.op == |lpir|::OP_CALL -> {
                 let callee_id: u32 = |lpir|::find_machine_by_spec(program, inst.arg_a);
@@ -173,7 +173,7 @@ machine check_arg_list(
         at: u64,
         offset: u64,
         remaining: u64,
-        consumes: bool,
+        consumes: bool8,
         inst_id: u32,
         block: u64,
         machine_idx: u32,
@@ -239,7 +239,7 @@ machine transfer_value(
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id) as u64;
     let op: u8 = source.op;
-    let field: bool = op == |lpir|::OP_FIELD_READ && workspace.val_origin_has_field[slot];
+    let field: bool8 = op == |lpir|::OP_FIELD_READ && workspace.val_origin_has_field[slot];
     let root: u32 = match field {
         true -> workspace.val_origin_local[slot],
         false -> source.arg_a
@@ -304,7 +304,7 @@ machine transfer_value(
         ty: u32,
         resident: u64,
         block_id: u32
-    ) -> bool {
+    ) -> bool8 {
         let at: u64 = (inst_id as u64) -| 1;
         let block: u64 = block_id as u64;
         transition block != 0 && block <= program.blocks.length && source >= (program.blocks[block - 1].inst_start as u64) && at < program.insts.length
@@ -328,7 +328,7 @@ machine transfer_value(
         root: u32,
         slot: u64,
         block_id: u32
-    ) -> bool {
+    ) -> bool8 {
         let local: u64 = (root as u64) -| 1;
         let parent: u64 = (field.arg_a as u64) -| 1;
         let block: u64 = (block_id as u64) -| 1;

@@ -6,7 +6,7 @@ public trait PlainAffineLivenessTransferredTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -27,7 +27,7 @@ public machine test_transferred_input_second_move()
     satisfies PlainAffineLivenessTransferredTests::run
     crashes? Trap {
     // 3 blocks: 0 dominates 1 and 2; 1 and 2 are disjoint siblings.
-    let dom3: [bool; 9] = [true, true, true, false, true, false, false, false, true];
+    let dom3: [bool8; 9] = [true, true, true, false, true, false, false, false, true];
     let def_param: |palt|::PlaceDefInfo = |palt|::PlaceDefInfo {
         kind: |palt|::DEF_OWNED_PARAM,
         producer_op: 0u64,
@@ -248,7 +248,7 @@ public machine test_worklist_live_entries_and_binary_last_use()
     let incoming_offsets: [u64; 5] = [0u64, 0u64, 2u64, 3u64, 4u64];
     let incoming_slots: [u64; 4] = [0u64, 2u64, 1u64, 1u64];
     mutable live_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable queued: [bool; 4] = [false, false, false, false];
+    mutable queued: [bool8; 4] = [false, false, false, false];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     require_true(|palt|::live_entries_worklist(
@@ -382,7 +382,7 @@ data LargeLivenessScratch {
     transfers: [|palt|::BlockTransferRow; 300];
     succs: [u64; 300];
     live_out: [u64; 300];
-    dom_matrix: [bool; 90000];
+    dom_matrix: [bool8; 90000];
 }
 
 public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
@@ -423,7 +423,7 @@ public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
         transition idx < 300u64 {
             false -> {},
             true -> {
-                let has_next: bool = idx + 1u64 < 300u64;
+                let has_next: bool8 = idx + 1u64 < 300u64;
                 let slen: u64 = match has_next {
                     true -> 1u64,
                     false -> 0u64

@@ -17,7 +17,7 @@ public machine validate_references(
     names: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     counts.callable_contract_count <= tables.callable_contracts.length && counts.machine_envelope_count <= tables.machine_envelopes.length && counts.machine_count <= tables.machines.length
         && counts.service_count <= tables.services.length && counts.boundary_machine_count <= tables.boundary_machines.length && boundaries(
         bytes,
@@ -40,7 +40,7 @@ machine boundaries(
     known: @[|services|::ServiceDeclarationRow],
     rows: @[|access|::BoundaryMachineRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition index == rows.length {
@@ -62,7 +62,7 @@ machine boundaries(
         known: @[|services|::ServiceDeclarationRow],
         start: u64,
         count: u64
-    ) -> bool {
+    ) -> bool8 {
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start +| 4 };
         mutable unused: |wire|::WireReader;
         count <= known.length && reach_ids(bytes, known, @mutable reader, @mutable unused, false, count)
@@ -75,7 +75,7 @@ machine contracts(
     tables: @|catalog|::ModuleCatalogTables,
     known: @[|services|::ServiceDeclarationRow],
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -109,7 +109,7 @@ machine envelopes(
     known: @[|services|::ServiceDeclarationRow],
     machines: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -139,7 +139,7 @@ data Signature [copy] {
     scalars: u64;
     order: u64;
     count: u64;
-    named: bool;
+    named: bool8;
     reach: u64;
     synchronous: u64;
 }
@@ -149,7 +149,7 @@ machine machine_authority(
     known: @[|services|::ServiceDeclarationRow],
     contract: @|callable|::MachineContractSummary,
     envelope: @|callable|::EnvelopeSummary
-) -> bool {
+) -> bool8 {
     let signature: Signature = Signature {
         scalars: contract.parameters_start +| 4,
         order: contract.parameter_order_start +| 4,
@@ -174,7 +174,7 @@ machine authority(
     known: @[|services|::ServiceDeclarationRow],
     signature: Signature,
     envelope: @|callable|::EnvelopeSummary
-) -> bool {
+) -> bool8 {
     mutable reach: |wire|::WireReader = |wire|::WireReader { offset: envelope.service_reach_start +| 4 };
     mutable invocations: |wire|::WireReader = |wire|::WireReader { offset: envelope.invocations_start };
     mutable cursor: InvocationCursor;
@@ -196,9 +196,9 @@ machine reach_ids(
     known: @[|services|::ServiceDeclarationRow],
     reach: @mutable |wire|::WireReader,
     published: @mutable |wire|::WireReader,
-    named: bool,
+    named: bool8,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> true,
@@ -217,7 +217,7 @@ machine same_service(
     bytes: @[u8],
     published: @mutable |wire|::WireReader,
     expected: u64
-) -> bool {
+) -> bool8 {
     let id: |wire|::ReadU64Result = |wire|::read_id(published, bytes);
     id.status == |codec|::CODEC_OK && id.value == expected
 }
@@ -229,7 +229,7 @@ machine entries(
     reader: @mutable |wire|::WireReader,
     cursor: @mutable InvocationCursor,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> !signature.named || cursor.services == signature.synchronous,
@@ -263,7 +263,7 @@ machine parameter(
     bytes: @[u8],
     cursor: @mutable InvocationCursor,
     skip: u64
-) -> bool
+) -> bool8
     terminates by skip {
     let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor.order, bytes);
     cursor.position = cursor.position +| 1;
@@ -286,7 +286,7 @@ machine parameter(
 machine structural(
     bytes: @[u8],
     offset: u64
-) -> bool {
+) -> bool8 {
     offset < bytes.length && bytes[offset] == |callable|::PARAMETER_KIND_STRUCTURAL
 }
 
@@ -297,7 +297,7 @@ machine descriptors(
     bytes: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     let count: u64 = counts.callable_descriptor_count;
     transition {
         count == 0 -> true,
@@ -340,7 +340,7 @@ machine matches_contract(
     row: |callable|::MachineDescriptorRow,
     required: |callable|::CallableContractRow,
     selected: @|callable|::MachineContractSummary
-) -> bool {
+) -> bool8 {
     let n: u64 = row.refinement_obligation_count;
     // Input and normal output, then guarded results and selected crashes.
     row.refinement_evidence_count == n && n >= 2 && required.outcome_specific_ensures_count <= n - 2 && selected.crash_route_count == n - 2 - required.outcome_specific_ensures_count
@@ -363,7 +363,7 @@ machine unique_obligations(
     rows: @[|callable|::MachineDescriptorRow],
     total: u64,
     skip: u64
-) -> bool
+) -> bool8
     requires skip <= total
     terminates by total - skip {
     mutable ids: RetainedIds;
@@ -382,7 +382,7 @@ machine retain_rows(
     index: u64,
     skip: u64,
     ids: @mutable RetainedIds
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition {
@@ -412,7 +412,7 @@ machine retain_ids(
     remaining: u64,
     skip: u64,
     ids: @mutable RetainedIds
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -432,7 +432,7 @@ machine retain_ids(
 machine insert(
     ids: @mutable RetainedIds,
     id: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = ids.count;
     transition {
         count >= ids.entries.length -> |identities|::bsearch_u64(@ids.entries[..], id, 0, ids.entries.length) == ids.entries.length,

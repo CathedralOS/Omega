@@ -3,9 +3,9 @@
 
 public data OpSpec [copy] {
     operation_id: u64;
-    is_callable_invocation: bool;
-    direct_may_suspend: bool;
-    callable_may_suspend: bool;
+    is_callable_invocation: bool8;
+    direct_may_suspend: bool8;
+    callable_may_suspend: bool8;
     assigned_crossing: u64;
 }
 
@@ -24,9 +24,9 @@ public data CrossingCoord [copy] {
 
 public data PublishCrossingsResult [copy] {
     crossing_count: u64;
-    callable_values_computed: bool;
+    callable_values_computed: bool8;
     frontier_builds: u64;
-    sorted_plans: bool;
+    sorted_plans: bool8;
     plan_ops: [u64; 8];
     plan_crossings: [u64; 8];
 }
@@ -35,17 +35,17 @@ machine scan_machine_ops(
     machine_row: @mutable MachineOps,
     machine_idx: u64,
     op_idx: u64,
-    callable_values_computed: @mutable bool,
+    callable_values_computed: @mutable bool8,
     coords: @mutable [CrossingCoord],
     coord_count: @mutable u64
-) -> bool
+) -> bool8
     requires op_idx <= 4u64
     terminates by 4u64 - op_idx {
     match (op_idx < machine_row.op_count) && (op_idx < 4u64) {
         false -> true,
         true -> {
             let op: OpSpec = machine_row.ops[op_idx];
-            mutable suspends: bool = false;
+            mutable suspends: bool8 = false;
             match op.is_callable_invocation {
                 true -> {
                     // Lazy computation: only build callable_values once upon encountering a callable call.
@@ -86,10 +86,10 @@ machine scan_all_machines(
     machines: @mutable [MachineOps],
     machine_count: u64,
     m_idx: u64,
-    callable_values_computed: @mutable bool,
+    callable_values_computed: @mutable bool8,
     coords: @mutable [CrossingCoord],
     coord_count: @mutable u64
-) -> bool
+) -> bool8
     requires m_idx <= machines.length
     terminates by machines.length - m_idx {
     match (m_idx < machine_count) && (m_idx < machines.length) {
@@ -109,7 +109,7 @@ machine count_machine_chunks(
     count: u64,
     idx: u64,
     prev_machine: u64,
-    has_prev: bool,
+    has_prev: bool8,
     chunks: u64
 ) -> u64
     requires idx <= coords.length
@@ -130,7 +130,7 @@ machine count_machine_chunks(
 machine coord_le(
     a: CrossingCoord,
     b: CrossingCoord
-) -> bool {
+) -> bool8 {
     match a.operation_id < b.operation_id {
         true -> true,
         false ->
@@ -144,7 +144,7 @@ machine coord_le(
 machine coord_lt(
     a: CrossingCoord,
     b: CrossingCoord
-) -> bool {
+) -> bool8 {
     a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.crossing_id < b.crossing_id)
 }
 
@@ -152,7 +152,7 @@ machine coords_is_sorted_loop(
     coords: @[CrossingCoord],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= coords.length && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -241,7 +241,7 @@ machine sort_coords_insertion(
     coords: @mutable [CrossingCoord],
     len: u64,
     _i: u64
-) -> bool
+) -> bool8
     requires coords.length > 0u64 && _i <= coords.length {
     let count: u64 = match len <= coords.length {
         true -> len,
@@ -263,7 +263,7 @@ machine copy_plan_outputs(
     idx: u64,
     plan_ops: @mutable [u64],
     plan_crossings: @mutable [u64]
-) -> bool
+) -> bool8
     requires idx <= coords.length && plan_ops.length >= coords.length && plan_crossings.length >= coords.length
     terminates by coords.length - idx {
     match (idx < count) && (idx < coords.length) {
@@ -280,7 +280,7 @@ machine coords_are_sorted(
     coords: @[CrossingCoord],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= coords.length
     terminates by coords.length - i {
     match (i < len) && (i < coords.length) {
@@ -301,7 +301,7 @@ public machine publish_crossings(
     machines: @mutable [MachineOps],
     machine_count: u64
 ) -> PublishCrossingsResult {
-    mutable callable_values_computed: bool = false;
+    mutable callable_values_computed: bool8 = false;
     mutable coords: [CrossingCoord; 8];
     mutable coord_count: u64 = 0u64;
     _ = scan_all_machines(machines, machine_count, 0u64, @mutable callable_values_computed, @mutable coords[..], @mutable coord_count);
@@ -319,7 +319,7 @@ public machine publish_crossings(
             },
         false -> {
             let frontier_builds: u64 = count_machine_chunks(@coords[..], coord_count, 0u64, 0u64, false, 0u64);
-            mutable sorted_plans: bool = false;
+            mutable sorted_plans: bool8 = false;
             match (coord_count > 1u64) && !coords_are_sorted(@coords[..], coord_count, 1u64) {
                 true -> {
                     _ = sort_coords_insertion(@mutable coords[..], coord_count, 1u64);

@@ -32,7 +32,7 @@ public data GraphRow [copy] {
     prefix_id: u64;
     kind: u64;
     path_len: u64;
-    has_gitmodules: bool;
+    has_gitmodules: bool8;
     projected_depth: u64;
 }
 
@@ -49,7 +49,7 @@ public data PayloadSelectPlan [copy] {
 
 machine is_valid_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind <= KIND_SYMLINK
 }
 
@@ -58,7 +58,7 @@ const MAX_SLICE_MERGE_LEN: u64 = 4611686018427387903u64;
 machine is_strictly_ascending_slice_loop(
     arr: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= arr.length
     terminates by arr.length - idx {
     transition (idx == arr.length) {
@@ -74,7 +74,7 @@ machine is_strictly_ascending_slice_loop(
 
 machine is_strictly_ascending_slice(
     arr: @[u64]
-) -> bool {
+) -> bool8 {
     transition (arr.length <= 1u64) {
         true -> true,
         false -> is_strictly_ascending_slice_loop(arr, 1u64)
@@ -84,7 +84,7 @@ machine is_strictly_ascending_slice(
 machine all_member_kinds_valid_slice_loop(
     kinds: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= kinds.length
     terminates by kinds.length - idx {
     transition (idx == kinds.length) {
@@ -100,14 +100,14 @@ machine all_member_kinds_valid_slice_loop(
 
 public machine carries_blob(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == KIND_FILE || kind == KIND_SYMLINK
 }
 
 public machine validate_source_entry_policy(
     kind: u64,
     path_len: u64,
-    has_gitmodules_component: bool
+    has_gitmodules_component: bool8
 ) -> u64 {
     transition (!is_valid_kind(kind)) {
         true -> ENTRY_ERR_INVALID_KIND,
@@ -199,7 +199,7 @@ machine project_member_slice_loop(
             },
         false -> {
             let row: GraphRow = entries[idx];
-            let matches_prefix: bool = member_prefix_id == 0u64 || row.prefix_id == member_prefix_id;
+            let matches_prefix: bool8 = member_prefix_id == 0u64 || row.prefix_id == member_prefix_id;
             transition (!matches_prefix) {
                 true -> {
                     let next_state: u64 = match prefix_state == 1u64 {
@@ -280,8 +280,8 @@ machine project_member_slice_loop(
 public machine plan_member_projection_slice(
     entries: @[GraphRow],
     member_prefix_id: u64,
-    member_root_exists: bool,
-    member_root_is_tree: bool,
+    member_root_exists: bool8,
+    member_root_is_tree: bool8,
     max_depth: u64,
     max_entries: u64
 ) -> MemberProjectPlan {
@@ -308,8 +308,8 @@ public machine plan_member_projection(
     entries: @[GraphRow; 8],
     raw_count: u64,
     member_prefix_id: u64,
-    member_root_exists: bool,
-    member_root_is_tree: bool,
+    member_root_exists: bool8,
+    member_root_is_tree: bool8,
     max_depth: u64,
     max_entries: u64
 ) -> MemberProjectPlan {
@@ -335,8 +335,8 @@ machine merge_sorted_union_slice_loop(
     requires member_index <= member_blob_ids.length
     requires unique_count <= declaration_index + member_index
     terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index) {
-    let has_decl: bool = declaration_index < declaration_ids.length;
-    let has_member: bool = member_index < member_blob_ids.length;
+    let has_decl: bool8 = declaration_index < declaration_ids.length;
+    let has_member: bool8 = member_index < member_blob_ids.length;
     transition (!has_decl && !has_member) {
         true -> unique_count,
         false -> {

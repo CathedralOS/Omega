@@ -20,7 +20,7 @@ public data WidthParameter [copy] {
 }
 
 public data IntegerWidth [copy] {
-    is_param: bool;
+    is_param: bool8;
     bits: u16;
     param: WidthParameter;
 }
@@ -32,18 +32,18 @@ public data IntegerType [copy] {
 }
 
 public data OptIntegerType [copy] {
-    some: bool;
+    some: bool8;
     value: IntegerType;
 }
 
 public data IntegerVal [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     unsigned_val: u64;
     signed_val: i64;
 }
 
 public data OptIntegerVal [copy] {
-    some: bool;
+    some: bool8;
     value: IntegerVal;
 }
 
@@ -211,25 +211,25 @@ public machine int_type_unbounded(
 
 public machine int_type_is_address(
     t: IntegerType
-) -> bool {
+) -> bool8 {
     t.carrier == |sc|::INT_CARRIER_ADDRESS
 }
 
 public machine int_type_is_unbounded(
     t: IntegerType
-) -> bool {
+) -> bool8 {
     t.carrier == |sc|::INT_CARRIER_UNBOUNDED
 }
 
 public machine int_type_is_computational(
     t: IntegerType
-) -> bool {
+) -> bool8 {
     t.carrier == |sc|::INT_CARRIER_FIXED || t.carrier == |sc|::INT_CARRIER_UNBOUNDED
 }
 
 public machine int_type_has_closed_bits(
     t: IntegerType
-) -> bool {
+) -> bool8 {
     match t.carrier {
         1u8 -> !t.width.is_param,
         2u8 -> true,
@@ -240,7 +240,7 @@ public machine int_type_has_closed_bits(
 public machine int_type_eq(
     a: IntegerType,
     b: IntegerType
-) -> bool {
+) -> bool8 {
     match a.carrier == b.carrier && a.sign == b.sign {
         false -> false,
         true ->
@@ -292,7 +292,7 @@ public machine int_type_admits_exact_add_operands(
     result_type: IntegerType,
     left: IntegerType,
     right: IntegerType
-) -> bool {
+) -> bool8 {
     let count: IntegerType = int_type_width_binder();
     match int_type_is_address(result_type) {
         true -> (int_type_eq(left, result_type) && int_type_eq(right, count)) || (int_type_eq(left, count) && int_type_eq(right, result_type)),
@@ -304,7 +304,7 @@ public machine int_type_admits_exact_subtract_operands(
     result_type: IntegerType,
     left: IntegerType,
     right: IntegerType
-) -> bool {
+) -> bool8 {
     let count: IntegerType = int_type_width_binder();
     match int_type_is_address(left) {
         true -> (int_type_eq(result_type, left) && int_type_eq(right, count)) || (int_type_eq(result_type, count) && int_type_eq(right, left)),
@@ -315,7 +315,7 @@ public machine int_type_admits_exact_subtract_operands(
 public machine int_type_can_exact_cast_to(
     src: IntegerType,
     dst: IntegerType
-) -> bool {
+) -> bool8 {
     match src.carrier {
         1u8 -> dst.carrier == 1u8 || dst.carrier == 2u8 || dst.carrier == 3u8,
         2u8 -> dst.carrier == 1u8,
@@ -327,7 +327,7 @@ public machine int_type_can_exact_cast_to(
 public machine int_type_can_widen_to(
     src: IntegerType,
     dst: IntegerType
-) -> bool {
+) -> bool8 {
     match int_type_eq(src, dst) || int_type_is_address(src) || int_type_is_address(dst) {
         true -> false,
         _ ->
@@ -352,7 +352,7 @@ public machine int_type_can_widen_to(
 public machine int_type_admits_val(
     t: IntegerType,
     v: IntegerVal
-) -> bool {
+) -> bool8 {
     match t.carrier == |sc|::INT_CARRIER_UNBOUNDED {
         true ->
             match t.sign == |ic|::SIGN_SIGNED {
@@ -370,7 +370,7 @@ public machine int_type_admits_val(
         sign: u8,
         bits: u64,
         v: IntegerVal
-    ) -> bool {
+    ) -> bool8 {
         match bits == 0u64 {
             true -> false,
             _ ->
@@ -457,9 +457,9 @@ public machine int_type_widen_val(
 // Little-endian magnitudes have no redundant high zero. Compact operands
 // use one limb (including zero) only when compared with a wide literal.
 public machine compare_signed_magnitudes(
-    left_negative: bool,
+    left_negative: bool8,
     left: @[u64],
-    right_negative: bool,
+    right_negative: bool8,
     right: @[u64]
 ) -> u8 {
     transition {
@@ -470,7 +470,7 @@ public machine compare_signed_magnitudes(
     }
 
     machine order(
-        smaller: bool
+        smaller: bool8
     ) -> u8 {
         match smaller {
             true -> INT_CMP_LT,
@@ -481,7 +481,7 @@ public machine compare_signed_magnitudes(
     machine compare_limbs(
         left: @[u64],
         right: @[u64],
-        negative: bool,
+        negative: bool8,
         remaining: u64
     ) -> u8
         requires remaining <= left.length && remaining <= right.length
@@ -502,18 +502,18 @@ public machine compare_signed_magnitudes(
 // A zero length means the inputs were unavailable or the result did
 // not fit the supplied storage. Mathematical zero has one zero limb.
 public data MagnitudeResult [copy] {
-    negative: bool;
+    negative: bool8;
     length: u64;
 }
 
 public machine add_signed_magnitudes(
-    left_negative: bool,
+    left_negative: bool8,
     left: @[u64],
-    right_negative: bool,
+    right_negative: bool8,
     right: @[u64],
     destination: @mutable [u64]
 ) -> MagnitudeResult {
-    let subtract: bool = left_negative != right_negative;
+    let subtract: bool8 = left_negative != right_negative;
     let order: u8 = compare_signed_magnitudes(false, left, false, right);
     transition {
         order == INT_CMP_INVALID || left.length > destination.length || right.length > destination.length -> MagnitudeResult { negative: false, length: 0u64 },
@@ -526,11 +526,11 @@ public machine add_signed_magnitudes(
     machine combine(
         first: @[u64],
         second: @[u64],
-        negative: bool,
-        subtract: bool,
+        negative: bool8,
+        subtract: bool8,
         destination: @mutable [u64],
         position: u64,
-        carry: bool,
+        carry: bool8,
         significant: u64
     ) -> MagnitudeResult
         requires position <= first.length && first.length <= destination.length
@@ -550,7 +550,7 @@ public machine add_signed_magnitudes(
                     true -> (upper -% lower) -% incoming,
                     false -> (upper +% lower) +% incoming
                 };
-                let outgoing: bool = match subtract {
+                let outgoing: bool8 = match subtract {
                     true -> upper < lower || (carry && upper == lower),
                     false -> limb < upper || (carry && limb == upper)
                 };
@@ -576,9 +576,9 @@ public machine add_signed_magnitudes(
 // A nonzero product has either left.length + right.length limbs or
 // one fewer. Reject a missing operand before applying the zero rule.
 public machine multiply_signed_magnitudes(
-    left_negative: bool,
+    left_negative: bool8,
     left: @[u64],
-    right_negative: bool,
+    right_negative: bool8,
     right: @[u64],
     destination: @mutable [u64]
 ) -> MagnitudeResult {
@@ -600,7 +600,7 @@ public machine multiply_signed_magnitudes(
     machine multiply_rows(
         left: @[u64],
         right: @[u64],
-        negative: bool,
+        negative: bool8,
         destination: @mutable [u64],
         row: u64
     ) -> MagnitudeResult
@@ -634,7 +634,7 @@ public machine multiply_signed_magnitudes(
         factor: u64,
         right: @[u64],
         destination: @mutable [u64],
-        has_previous: bool,
+        has_previous: bool8,
         column: u64,
         carry: u64
     ) -> u64
@@ -665,16 +665,16 @@ public machine multiply_signed_magnitudes(
 
 machine fits_carrier(
     carrier: IntegerType,
-    negative: bool,
+    negative: bool8,
     limbs: @[u64]
-) -> bool {
+) -> bool8 {
     compact_from_magnitude(carrier, negative, limbs).some || int_type_admits_wide(carrier, negative, limbs)
 }
 
 machine trimmed(
     words: @[u64],
     count: u64,
-    negative: bool
+    negative: bool8
 ) -> MagnitudeResult
     requires count <= words.length
     terminates by count {
@@ -697,8 +697,8 @@ machine magnitude_word(
 
 machine word_bits(
     word: u64,
-    negative: bool,
-    carry: bool
+    negative: bool8,
+    carry: bool8
 ) -> u64 {
     transition {
         !negative -> word,
@@ -711,13 +711,13 @@ machine word_bits(
 machine decode_word_bits(
     words: @mutable [u64],
     width: u64,
-    signed: bool
+    signed: bool8
 ) -> MagnitudeResult
     requires words.length > 0u64 && width > 0u64 {
     let count: u64 = words.length;
     let top: u64 = words.length - 1u64;
     let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
-    let negative: bool = signed && (words[top] & sign_bit) != 0u64;
+    let negative: bool8 = signed && (words[top] & sign_bit) != 0u64;
     match negative {
         true -> negate_words(words, 0u64, true),
         false -> {}
@@ -729,7 +729,7 @@ machine decode_word_bits(
 machine negate_words(
     words: @mutable [u64],
     position: u64,
-    carry: bool
+    carry: bool8
 )
     requires position <= words.length
     terminates by words.length - position {
@@ -766,7 +766,7 @@ public machine apply_magnitude_policy(
     machine reduce(
         words: @mutable [u64],
         width: u64,
-        signed: bool,
+        signed: bool8,
         result: MagnitudeResult,
         policy: u8
     ) -> MagnitudeResult
@@ -830,15 +830,15 @@ public machine apply_magnitude_policy(
 public machine divide_signed_magnitudes(
     carrier: IntegerType,
     policy: u8,
-    dividend_negative: bool,
+    dividend_negative: bool8,
     dividend: @[u64],
-    divisor_negative: bool,
+    divisor_negative: bool8,
     divisor: @[u64],
-    want_remainder: bool,
+    want_remainder: bool8,
     destination: @mutable [u64],
     scratch: @mutable [u64]
 ) -> MagnitudeResult {
-    let quotient_negative: bool = dividend_negative != divisor_negative;
+    let quotient_negative: bool8 = dividend_negative != divisor_negative;
     transition {
         dividend.length == 0u64 || divisor.length == 0u64 || divisor[divisor.length - 1u64] == 0u64 -> unavailable(),
         policy != |arithmetic|::ARITH_EXACT && (!int_type_has_closed_bits(carrier) || (policy != |arithmetic|::ARITH_WRAPPING && policy != |arithmetic|::ARITH_SATURATING)) ->
@@ -855,13 +855,13 @@ public machine divide_signed_magnitudes(
     machine divide(
         carrier: IntegerType,
         policy: u8,
-        quotient_negative: bool,
-        dividend_negative: bool,
+        quotient_negative: bool8,
+        dividend_negative: bool8,
         dividend: @[u64],
         divisor: @[u64],
         quotient: @mutable [u64],
         residual: @mutable [u64],
-        want_remainder: bool
+        want_remainder: bool8
     ) -> MagnitudeResult
         requires dividend.length > 0u64 && divisor.length > 0u64 {
         // The top divisor.length - 1 words already form a prefix smaller
@@ -952,11 +952,11 @@ public machine divide_signed_magnitudes(
             _ -> {
                 let position: u64 = remaining - 1u64;
                 let incoming: u64 = (word >> position) & 1u64;
-                let carry: bool = shift_in(residual, 0u64, incoming);
+                let carry: bool8 = shift_in(residual, 0u64, incoming);
                 // Before the shift the residual is less than the divisor.
                 // One subtraction suffices, including when the shift carries
                 // out of the fixed-width residual. Both views have equal width.
-                let subtract: bool = carry || compare_signed_magnitudes(false, residual, false, divisor) != INT_CMP_LT;
+                let subtract: bool8 = carry || compare_signed_magnitudes(false, residual, false, divisor) != INT_CMP_LT;
                 let next: u64 = match subtract {
                     false -> quotient,
                     true -> {
@@ -973,7 +973,7 @@ public machine divide_signed_magnitudes(
         words: @mutable [u64],
         position: u64,
         bit: u64
-    ) -> bool
+    ) -> bool8
         requires position <= words.length
         terminates by words.length - position {
         transition {
@@ -990,7 +990,7 @@ public machine divide_signed_magnitudes(
         residual: @mutable [u64],
         divisor: @[u64],
         position: u64,
-        borrow: bool
+        borrow: bool8
     )
         requires position <= divisor.length && residual.length == divisor.length
         terminates by divisor.length - position {
@@ -1012,7 +1012,7 @@ public machine divide_signed_magnitudes(
 
 public machine compact_from_magnitude(
     carrier: IntegerType,
-    negative: bool,
+    negative: bool8,
     limbs: @[u64]
 ) -> OptIntegerVal {
     transition {
@@ -1038,7 +1038,7 @@ public machine compact_from_magnitude(
 machine lower_limbs_zero(
     limbs: @[u64],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= limbs.length
     terminates by remaining {
     transition {
@@ -1052,10 +1052,10 @@ machine lower_limbs_zero(
 // negative endpoint of a signed range is inclusive.
 public machine int_type_admits_wide(
     carrier: IntegerType,
-    negative: bool,
+    negative: bool8,
     limbs: @[u64]
-) -> bool {
-    let signed: bool = carrier.sign == |ic|::SIGN_SIGNED;
+) -> bool8 {
+    let signed: bool8 = carrier.sign == |ic|::SIGN_SIGNED;
     let width: u64 = carrier.width.bits as u64;
     let compact_limit: u64 = match negative {
         true -> 0x8000000000000000u64,
@@ -1076,9 +1076,9 @@ public machine int_type_admits_wide(
 
     machine fits(
         limbs: @[u64],
-        inclusive: bool,
+        inclusive: bool8,
         bits: u64
-    ) -> bool {
+    ) -> bool8 {
         let boundary: u64 = bits / 64u64;
         transition {
             limbs.length <= boundary -> true,
@@ -1097,7 +1097,7 @@ public machine int_type_compare_with(
     rt: IntegerType,
     rv: IntegerVal
 ) -> u8 {
-    let ok: bool = int_type_admits_val(lt, lv) && int_type_admits_val(rt, rv) && (int_type_eq(lt, rt) || (!int_type_is_address(lt) && !int_type_is_address(rt)));
+    let ok: bool8 = int_type_admits_val(lt, lv) && int_type_admits_val(rt, rv) && (int_type_eq(lt, rt) || (!int_type_is_address(lt) && !int_type_is_address(rt)));
     match ok {
         false -> INT_CMP_INVALID,
         true -> cmp_vals(lv, rv)
@@ -1203,7 +1203,7 @@ public machine int_type_exact_mul(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    let negative: bool = (left.is_signed && left.signed_val < 0i64) != (right.is_signed && right.signed_val < 0i64);
+    let negative: bool8 = (left.is_signed && left.signed_val < 0i64) != (right.is_signed && right.signed_val < 0i64);
     let factor: u64 = absolute_value(left);
     transition {
         !int_type_admits_val(integer_type, left) || !int_type_admits_val(integer_type, right) -> none_val(),
@@ -1247,7 +1247,7 @@ public machine int_type_exact_div_rem(
     integer_type: IntegerType,
     left: IntegerVal,
     right: IntegerVal,
-    remainder: bool
+    remainder: bool8
 ) -> OptIntegerVal {
     let divisor: u64 = absolute_value(right);
     transition {
@@ -1261,7 +1261,7 @@ public machine int_type_exact_div_rem(
                         true -> dividend % divisor,
                         _ -> dividend / divisor
                     };
-                    let negative: bool = (left.is_signed && left.signed_val < 0i64) != (!remainder && right.is_signed && right.signed_val < 0i64);
+                    let negative: bool8 = (left.is_signed && left.signed_val < 0i64) != (!remainder && right.is_signed && right.signed_val < 0i64);
                     let bits: u64 = match negative {
                         true -> 0u64 -% absolute,
                         _ -> absolute
@@ -1284,7 +1284,7 @@ public machine int_type_exact_div_rem(
                         true -> dividend % divisor,
                         _ -> dividend / divisor
                     };
-                    let negative: bool = (left.is_signed && left.signed_val < 0i64) != (!remainder && right.is_signed && right.signed_val < 0i64);
+                    let negative: bool8 = (left.is_signed && left.signed_val < 0i64) != (!remainder && right.is_signed && right.signed_val < 0i64);
                     let bits: u64 = match negative {
                         true -> 0u64 -% absolute,
                         _ -> absolute
@@ -1353,7 +1353,7 @@ public machine int_type_wrapping_add(
     a: IntegerVal,
     b: IntegerVal
 ) -> OptIntegerVal {
-    let ok: bool = int_type_admits_val(t, a) && int_type_admits_val(t, b) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
+    let ok: bool8 = int_type_admits_val(t, a) && int_type_admits_val(t, b) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
     match ok {
         false -> none_val(),
         true -> do_wrap(t.sign, t.width.bits as u64, a, b)
@@ -1382,7 +1382,7 @@ public machine int_type_wrapping_sub(
     a: IntegerVal,
     b: IntegerVal
 ) -> OptIntegerVal {
-    let ok: bool = int_type_admits_val(t, a) && int_type_admits_val(t, b) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
+    let ok: bool8 = int_type_admits_val(t, a) && int_type_admits_val(t, b) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
     match ok {
         false -> none_val(),
         true -> do_wrap(t.sign, t.width.bits as u64, a, b)
@@ -1410,7 +1410,7 @@ public machine int_type_bitwise_not(
     t: IntegerType,
     v: IntegerVal
 ) -> OptIntegerVal {
-    let ok: bool = int_type_admits_val(t, v) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
+    let ok: bool8 = int_type_admits_val(t, v) && int_type_has_closed_bits(t) && t.width.bits >= 1u16 && t.width.bits <= 64u16;
     match ok {
         false -> none_val(),
         true -> do_not(t.sign, t.width.bits as u64, v)
@@ -1516,9 +1516,9 @@ machine combine_u64(
 public machine bitwise_signed_magnitudes(
     carrier: IntegerType,
     operation: u8,
-    left_negative: bool,
+    left_negative: bool8,
     left: @[u64],
-    right_negative: bool,
+    right_negative: bool8,
     right: @[u64],
     destination: @mutable [u64]
 ) -> MagnitudeResult {
@@ -1538,14 +1538,14 @@ public machine bitwise_signed_magnitudes(
 
     machine combine(
         operation: u8,
-        left_negative: bool,
+        left_negative: bool8,
         left: @[u64],
-        right_negative: bool,
+        right_negative: bool8,
         right: @[u64],
         words: @mutable [u64],
         position: u64,
-        left_carry: bool,
-        right_carry: bool
+        left_carry: bool8,
+        right_carry: bool8
     )
         requires position <= words.length
         terminates by words.length - position {
@@ -1577,7 +1577,7 @@ machine bitwise_binary(
     right: IntegerVal,
     operation: u8
 ) -> OptIntegerVal {
-    let valid: bool = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
+    let valid: bool8 = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
         && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16;
     match valid {
         false -> none_val(),
@@ -1686,7 +1686,7 @@ public machine int_type_saturating_add(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    let valid: bool = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
+    let valid: bool8 = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
         && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16;
     match valid {
         false -> none_val(),
@@ -1738,7 +1738,7 @@ public machine int_type_saturating_sub(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    let valid: bool = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
+    let valid: bool8 = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
         && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16;
     match valid {
         false -> none_val(),
@@ -1798,11 +1798,11 @@ public machine int_type_saturating_sub(
 // narrowing, even if the value itself fits in a single machine word.
 public machine shift_signed_magnitude(
     carrier: IntegerType,
-    shift_left: bool,
-    wrapping: bool,
-    negative: bool,
+    shift_left: bool8,
+    wrapping: bool8,
+    negative: bool8,
     value: @[u64],
-    count_negative: bool,
+    count_negative: bool8,
     count: @[u64],
     destination: @mutable [u64]
 ) -> MagnitudeResult {
@@ -1845,7 +1845,7 @@ public machine shift_signed_magnitude(
     // Appending half a word at a time leaves room for it in u64.
     machine reduced_count(
         width: u64,
-        negative: bool,
+        negative: bool8,
         count: @[u64],
         remaining: u64,
         remainder: u64
@@ -1893,7 +1893,7 @@ public machine shift_signed_magnitude(
     }
 
     machine right_shift(
-        negative: bool,
+        negative: bool8,
         value: @[u64],
         whole: u64,
         bits: u64,
@@ -1912,7 +1912,7 @@ public machine shift_signed_magnitude(
             false -> {
                 // Sign extension rounds negative values toward minus infinity.
                 // Keep space for a carry through an entire retained word.
-                let discarded: bool = !lower_limbs_zero(value, whole) || (value[whole] & |br|::bit_width_mask_u64(bits)) != 0u64;
+                let discarded: bool8 = !lower_limbs_zero(value, whole) || (value[whole] & |br|::bit_width_mask_u64(bits)) != 0u64;
                 right_words(@value[whole..length], bits, @mutable destination[0u64..length], 0u64, negative && discarded);
                 trimmed(destination, length, negative)
             }
@@ -1924,7 +1924,7 @@ public machine shift_signed_magnitude(
         bits: u64,
         words: @mutable [u64],
         position: u64,
-        carry: bool
+        carry: bool8
     )
         requires bits < 64u64 && position <= words.length
         terminates by words.length - position {
@@ -1983,7 +1983,7 @@ public machine int_type_wrapping_shift_left(
     count_type: IntegerType,
     count: IntegerVal
 ) -> OptIntegerVal {
-    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+    let valid: bool8 = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
         && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
     match valid {
         false -> none_val(),
@@ -2026,7 +2026,7 @@ public machine int_type_wrapping_shift_right(
     count_type: IntegerType,
     count: IntegerVal
 ) -> OptIntegerVal {
-    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+    let valid: bool8 = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
         && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
     match valid {
         false -> none_val(),
@@ -2063,7 +2063,7 @@ public machine int_type_exact_shift_right(
     count_type: IntegerType,
     count: IntegerVal
 ) -> OptIntegerVal {
-    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+    let valid: bool8 = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
         && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
     match valid {
         false -> none_val(),
@@ -2077,7 +2077,7 @@ public machine int_type_exact_shift_right(
         count: IntegerVal
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64 {
-        let valid_count: bool = match count.is_signed {
+        let valid_count: bool8 = match count.is_signed {
             false -> count.unsigned_val < width,
             true -> count.signed_val >= 0i64 && (count.signed_val as u64) < width
         };
@@ -2104,7 +2104,7 @@ public machine int_type_exact_shift_left(
     count_type: IntegerType,
     count: IntegerVal
 ) -> OptIntegerVal {
-    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+    let valid: bool8 = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
         && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
     match valid {
         false -> none_val(),
@@ -2118,7 +2118,7 @@ public machine int_type_exact_shift_left(
         count: IntegerVal
     ) -> OptIntegerVal
         requires width >= 1u64 && width <= 64u64 {
-        let valid_count: bool = match count.is_signed {
+        let valid_count: bool8 = match count.is_signed {
             false -> count.unsigned_val < width,
             true -> count.signed_val >= 0i64 && (count.signed_val as u64) < width
         };

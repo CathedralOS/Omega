@@ -13,7 +13,7 @@ public trait ServiceSchemaWireTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -181,7 +181,7 @@ machine same_bytes(
     a: @[u8],
     b: @[u8],
     i: u64
-) -> bool
+) -> bool8
     requires i <= a.length
     terminates by a.length - i {
     transition {

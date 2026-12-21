@@ -8,7 +8,7 @@ public trait DescriptorDataflowStatesSummariesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -63,7 +63,7 @@ public machine test_pending_ranks_bitset_with_high_water()
         words: @mutable [|pre|::RankWord],
         active: u64,
         rank: u64,
-        normal_exit: bool
+        normal_exit: bool8
     ) -> u64
         requires words.length == 5u64 && active <= words.length && rank < 320u64
         ensures result <= words.length
@@ -389,11 +389,11 @@ public machine test_wired_all_states_summaries_entrypoints()
     mutable bwords: [|ss|::BooleanWord; 1];
     |ep|::record_boolean_input(@mutable bwords[..], 0u64, true);
     let formals: [u64; 1] = [10u64];
-    let hit_true: bool = match |ep|::call_boolean_input(1u64, 1u64, @formals[..], @bwords[..], 10u64) {
+    let hit_true: bool8 = match |ep|::call_boolean_input(1u64, 1u64, @formals[..], @bwords[..], 10u64) {
         |ss|::BooleanInput::KnownTrue -> true,
         _ -> false
     };
-    let miss_unk: bool = match |ep|::call_boolean_input(1u64, 1u64, @formals[..], @bwords[..], 99u64) {
+    let miss_unk: bool8 = match |ep|::call_boolean_input(1u64, 1u64, @formals[..], @bwords[..], 99u64) {
         |ss|::BooleanInput::Unknown -> true,
         _ -> false
     };

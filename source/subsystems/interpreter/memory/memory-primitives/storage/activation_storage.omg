@@ -25,7 +25,7 @@ public const MAX_REFERENCE_LOANS: u64 = 16u64;
 public data ActivationClaimRecord [copy] {
     claim_id: u64;
     storage_units: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data ActivationLedgerHeader [copy] {
@@ -37,14 +37,14 @@ public data ActivationLedgerHeader [copy] {
     established_case_id: u64;
     rejected_case_id: u64;
     claim_count: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data ActivationLedgerClaimEntry [copy] {
     ledger_index: u64;
     claim_id: u64;
     storage_units: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data ActivationLedger [copy] {
@@ -57,25 +57,25 @@ public data ActivationLedger [copy] {
     rejected_case_id: u64;
     claims: [ActivationClaimRecord; 16];
     claim_count: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data ReserveClaimOutcome [copy] {
-    established: bool;
+    established: bool8;
     published_case_id: u64;
     claim_id: u64;
     status: u8;
 }
 
 public data SplitClaimOutcome [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     lower_claim_id: u64;
     upper_claim_id: u64;
     status: u8;
 }
 
 public data MergeClaimOutcome [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     parent_claim_id: u64;
     merged_units: u64;
     status: u8;
@@ -90,7 +90,7 @@ public data ActivationGrantRecord [copy] {
     owner_place: u64;
     descriptor_id: u64;
     storage_units: u64;
-    live: bool;
+    live: bool8;
 }
 
 public data ClaimDescriptorRecord [copy] {
@@ -98,29 +98,29 @@ public data ClaimDescriptorRecord [copy] {
     home_id: u64;
     case_id: u64;
     claim_id: u64;
-    mutable_owner: bool;
-    live: bool;
+    mutable_owner: bool8;
+    live: bool8;
 }
 
 public data SplitChildLink [copy] {
     parent_home_id: u64;
     lower_home_id: u64;
     upper_home_id: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data RetainedByteLoan [copy] {
     frame_depth: u64;
     holder_place: u64;
     source_home_id: u64;
-    structural_field: bool;
-    active: bool;
+    structural_field: bool8;
+    active: bool8;
 }
 
 public data LiveReferenceLoan [copy] {
     source_home_id: u64;
     frame_depth: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data RuntimeActivationStorageHeader [copy] {
@@ -154,7 +154,7 @@ public data RuntimeActivationStorage [copy] {
 
 public data EstablishActivationOutcome [copy] {
     status: u8;
-    established: bool;
+    established: bool8;
     published_case_id: u64;
     home_id: u64;
     claim_id: u64;
@@ -163,7 +163,7 @@ public data EstablishActivationOutcome [copy] {
 
 public data SplitActivationOutcome [copy] {
     status: u8;
-    covered: bool;
+    covered: bool8;
     published_case_id: u64;
     lower_home_id: u64;
     upper_home_id: u64;
@@ -175,7 +175,7 @@ public data SplitActivationOutcome [copy] {
 
 public data MergeActivationOutcome [copy] {
     status: u8;
-    covered: bool;
+    covered: bool8;
     published_case_id: u64;
     merged_home_id: u64;
     merged_claim_id: u64;
@@ -183,7 +183,7 @@ public data MergeActivationOutcome [copy] {
 }
 
 data CheckedAddOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     sum: u64;
 }
 
@@ -224,7 +224,7 @@ machine binary_search_sorted_place(
     low_index: u64,
     remaining_span: u64,
     target_place: u64
-) -> bool
+) -> bool8
     requires low_index <= places.length
     requires remaining_span <= places.length - low_index
     terminates by remaining_span {
@@ -264,7 +264,7 @@ public machine contains_sorted_place(
     places: @[u64],
     place_count: u64,
     target_place: u64
-) -> bool {
+) -> bool8 {
     match place_count == 0u64 || place_count > places.length {
         true -> false,
         false -> {
@@ -339,7 +339,7 @@ machine slice_has_active_claim_loop(
     claims: @[ActivationClaimRecord],
     claim_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= claims.length
     terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
@@ -355,7 +355,7 @@ machine slice_has_active_claim_loop(
 public machine activation_ledger_is_empty_slice(
     header: @ActivationLedgerHeader,
     claims: @[ActivationClaimRecord]
-) -> bool {
+) -> bool8 {
     header.committed_units == 0u64 && !slice_has_active_claim_loop(claims, header.claim_count, 0u64)
 }
 
@@ -464,7 +464,7 @@ public machine activation_ledger_retire_claim_slice(
     header: @mutable ActivationLedgerHeader,
     claims: @mutable [ActivationClaimRecord],
     claim_id: u64
-) -> bool {
+) -> bool8 {
     let slot_index: u64 = find_active_claim_slot_slice(claims, header.claim_count, claim_id, 0u64);
     match slot_index >= claims.length {
         true -> false,
@@ -674,7 +674,7 @@ public machine activation_ledger_init(
 
 public machine activation_ledger_is_empty(
     ledger: @ActivationLedger
-) -> bool {
+) -> bool8 {
     let header: ActivationLedgerHeader = ledger_extract_header(ledger);
     activation_ledger_is_empty_slice(@header, @ledger.claims[..])
 }
@@ -692,9 +692,9 @@ public machine activation_ledger_reserve_claim(
 public machine activation_ledger_retire_claim(
     ledger: @mutable ActivationLedger,
     claim_id: u64
-) -> bool {
+) -> bool8 {
     mutable header: ActivationLedgerHeader = ledger_extract_header(ledger);
-    let retired: bool = activation_ledger_retire_claim_slice(@mutable header, @mutable ledger.claims[..], claim_id);
+    let retired: bool8 = activation_ledger_retire_claim_slice(@mutable header, @mutable ledger.claims[..], claim_id);
     ledger_write_header(ledger, @header);
     retired
 }
@@ -731,7 +731,7 @@ machine has_live_site_grant_slice_loop(
     frame_depth: u64,
     site_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= grants.length
     terminates by grants.length - scan_index {
     match scan_index >= grant_count || scan_index >= grants.length {
@@ -815,7 +815,7 @@ machine count_reusable_descriptor_slots_for_homes_loop(
         true -> running_count,
         false -> {
             let descriptor: ClaimDescriptorRecord = descriptors[scan_index];
-            let reusable: bool = !descriptor.live || descriptor.home_id == first_home_id || descriptor.home_id == second_home_id;
+            let reusable: bool8 = !descriptor.live || descriptor.home_id == first_home_id || descriptor.home_id == second_home_id;
             let next_count: u64 = match reusable {
                 true -> running_count + 1u64,
                 false -> running_count
@@ -867,7 +867,7 @@ machine allocate_claim_descriptor_slice(
     home_id: u64,
     case_id: u64,
     claim_id: u64,
-    mutable_owner: bool
+    mutable_owner: bool8
 ) -> DescriptorAllocOutcome {
     let slot_index: u64 = find_free_descriptor_slot_slice_loop(descriptors, descriptor_count, 0u64);
     match slot_index >= descriptors.length || next_descriptor_id == 0u64 || next_descriptor_id >= 18446744073709551615u64 {
@@ -951,7 +951,7 @@ machine is_live_descriptor_slice_loop(
     descriptor_count: u64,
     descriptor_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= descriptors.length
     terminates by descriptors.length - scan_index {
     match scan_index >= descriptor_count || scan_index >= descriptors.length {
@@ -970,7 +970,7 @@ public machine is_live_activation_descriptor_slice(
     descriptors: @[ClaimDescriptorRecord],
     descriptor_count: u64,
     descriptor_id: u64
-) -> bool {
+) -> bool8 {
     descriptor_id != 0u64 && is_live_descriptor_slice_loop(descriptors, descriptor_count, descriptor_id, 0u64)
 }
 
@@ -1003,7 +1003,7 @@ public machine record_byte_loan_slice(
     frame_depth: u64,
     holder_place: u64,
     source_home_id: u64,
-    structural_field: bool
+    structural_field: bool8
 ) -> LoanRecordOutcome {
     match byte_loan_count >= byte_loans.length {
         true -> LoanRecordOutcome {
@@ -1029,7 +1029,7 @@ machine has_live_reference_loan_slice_loop(
     reference_loan_count: u64,
     target_home_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= reference_loans.length
     terminates by reference_loans.length - scan_index {
     match scan_index >= reference_loan_count || scan_index >= reference_loans.length {
@@ -1048,7 +1048,7 @@ public machine has_live_reference_loan_for_home_slice(
     reference_loans: @[LiveReferenceLoan],
     reference_loan_count: u64,
     target_home_id: u64
-) -> bool {
+) -> bool8 {
     has_live_reference_loan_slice_loop(reference_loans, reference_loan_count, target_home_id, 0u64)
 }
 
@@ -1060,7 +1060,7 @@ machine has_retained_byte_loan_slice_loop(
     retired_places: @[u64],
     retired_place_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= byte_loans.length
     terminates by byte_loans.length - scan_index {
     match scan_index >= byte_loan_count || scan_index >= byte_loans.length {
@@ -1079,7 +1079,7 @@ machine has_retained_byte_loan_slice_loop(
                         scan_index + 1u64
                     ),
                 true -> {
-                    let retired_in_current_frame: bool = !loan.structural_field && loan.frame_depth == current_frame_depth && contains_sorted_place(
+                    let retired_in_current_frame: bool8 = !loan.structural_field && loan.frame_depth == current_frame_depth && contains_sorted_place(
                         retired_places,
                         retired_place_count,
                         loan.holder_place
@@ -1110,7 +1110,7 @@ public machine has_retained_byte_loan_for_home_slice(
     current_frame_depth: u64,
     retired_places: @[u64],
     retired_place_count: u64
-) -> bool {
+) -> bool8 {
     has_retained_byte_loan_slice_loop(byte_loans, byte_loan_count, target_home_id, current_frame_depth, retired_places, retired_place_count, 0u64)
 }
 
@@ -1216,7 +1216,7 @@ machine pooled_ledger_has_active_claim_loop(
     claim_count: u64,
     ledger_index: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= claims.length
     terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
@@ -1350,7 +1350,7 @@ machine pooled_retire_claim_slice(
     ledger_index: u64,
     claims: @mutable [ActivationLedgerClaimEntry],
     claim_id: u64
-) -> bool {
+) -> bool8 {
     let slot_index: u64 = find_pooled_active_claim_slot_loop(claims, header.claim_count, ledger_index, claim_id, 0u64);
     match slot_index >= claims.length {
         true -> false,
@@ -1721,7 +1721,7 @@ public machine execute_release_activation_claim_slices(
                                         true -> ACTIVATION_CLAIM_UNKNOWN,
                                         false -> {
                                             mutable ledger_copy: ActivationLedgerHeader = ledgers[ledger_slot];
-                                            let retired: bool = pooled_retire_claim_slice(header, @mutable ledger_copy, ledger_slot, claims, grant.claim_id);
+                                            let retired: bool8 = pooled_retire_claim_slice(header, @mutable ledger_copy, ledger_slot, claims, grant.claim_id);
                                             ledgers[ledger_slot] = ledger_copy;
                                             match !retired {
                                                 true -> ACTIVATION_CLAIM_UNKNOWN,
@@ -1753,7 +1753,7 @@ public machine complete_activation_storage_slices(
         true -> ACTIVATION_OK,
         false -> {
             let ledger_snapshot: ActivationLedgerHeader = ledgers[ledger_slot];
-            let is_empty: bool = ledger_snapshot.committed_units == 0u64 && !pooled_ledger_has_active_claim_loop(claims, header.claim_count, ledger_slot, 0u64);
+            let is_empty: bool8 = ledger_snapshot.committed_units == 0u64 && !pooled_ledger_has_active_claim_loop(claims, header.claim_count, ledger_slot, 0u64);
             match is_empty {
                 false -> ACTIVATION_UNRELEASED_ON_EXIT,
                 true -> {
@@ -2408,7 +2408,7 @@ machine ensure_ledger_slot(
 public machine is_live_activation_descriptor(
     storage: @RuntimeActivationStorage,
     descriptor_id: u64
-) -> bool {
+) -> bool8 {
     is_live_activation_descriptor_slice(@storage.descriptors[..], storage.descriptor_count, descriptor_id)
 }
 
@@ -2432,7 +2432,7 @@ public machine record_byte_loan(
     frame_depth: u64,
     holder_place: u64,
     source_home_id: u64,
-    structural_field: bool
+    structural_field: bool8
 ) -> u8 {
     let outcome: LoanRecordOutcome = record_byte_loan_slice(
         @mutable storage.byte_loans[..],
@@ -2449,7 +2449,7 @@ public machine record_byte_loan(
 public machine has_live_reference_loan_for_home(
     storage: @RuntimeActivationStorage,
     target_home_id: u64
-) -> bool {
+) -> bool8 {
     has_live_reference_loan_for_home_slice(@storage.reference_loans[..], storage.reference_loan_count, target_home_id)
 }
 
@@ -2459,7 +2459,7 @@ public machine has_retained_byte_loan_for_home(
     current_frame_depth: u64,
     retired_places: @[u64],
     retired_place_count: u64
-) -> bool {
+) -> bool8 {
     has_retained_byte_loan_for_home_slice(
         @storage.byte_loans[..],
         storage.byte_loan_count,
@@ -2634,7 +2634,7 @@ public machine execute_release_activation_claim(
                                         true -> ACTIVATION_CLAIM_UNKNOWN,
                                         false -> {
                                             mutable ledger_copy: ActivationLedger = storage.ledgers[ledger_slot];
-                                            let retired: bool = activation_ledger_retire_claim(@mutable ledger_copy, grant.claim_id);
+                                            let retired: bool8 = activation_ledger_retire_claim(@mutable ledger_copy, grant.claim_id);
                                             storage.ledgers[ledger_slot] = ledger_copy;
                                             match !retired {
                                                 true -> ACTIVATION_CLAIM_UNKNOWN,

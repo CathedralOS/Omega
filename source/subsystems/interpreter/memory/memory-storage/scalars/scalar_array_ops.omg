@@ -42,12 +42,12 @@ public const SAO_UN_ABS_I16X8: u32 = 9u32;
 
 public data CowWriteOutcome [copy] {
     status: u32;
-    copied_backing: bool;
+    copied_backing: bool8;
     cells_reserved: u64;
 }
 
 public data LeafCoords3D [copy] {
-    ok: bool;
+    ok: bool8;
     i0: u64;
     i1: u64;
     i2: u64;
@@ -89,8 +89,8 @@ public data LanesI32x4 [copy] {
 public machine admit_packed_set_element(
     index: u64,
     array_len: u64,
-    elem_type_matches: bool,
-    scalar_belongs_to_type: bool,
+    elem_type_matches: bool8,
+    scalar_belongs_to_type: bool8,
     shared_refcount: u64,
     remaining_cell_budget: u64
 ) -> CowWriteOutcome {
@@ -119,15 +119,15 @@ public machine admit_packed_set_element(
 public machine admit_prepare_resident_install(
     index: u64,
     array_len: u64,
-    incoming_is_resident: bool,
-    type_matches: bool,
-    value_matches: bool,
-    previous_is_resident: bool,
-    previous_eq_incoming: bool,
+    incoming_is_resident: bool8,
+    type_matches: bool8,
+    value_matches: bool8,
+    previous_is_resident: bool8,
+    previous_eq_incoming: bool8,
     shared_refcount: u64,
     remaining_cell_budget: u64
 ) -> u32 {
-    let valid_resident: bool = index < array_len && incoming_is_resident && type_matches && value_matches && (!previous_is_resident || previous_eq_incoming)
+    let valid_resident: bool8 = index < array_len && incoming_is_resident && type_matches && value_matches && (!previous_is_resident || previous_eq_incoming)
         && shared_refcount > 0u64;
     transition {
         !valid_resident -> SAO_ERR_MALFORMED,
@@ -141,12 +141,12 @@ public machine admit_prepare_scalar_array_arg(
     param_access: u32,
     arg_access: u32,
     param_multiplicity: u32,
-    has_entry_claim: bool,
-    has_content_entry_claim: bool,
-    snapshot_ok: bool,
-    qualifications_valid: bool
+    has_entry_claim: bool8,
+    has_content_entry_claim: bool8,
+    snapshot_ok: bool8,
+    qualifications_valid: bool8
 ) -> u32 {
-    let ok: bool = param_access == |bsb|::BSB_ACCESS_OWNED && arg_access == |bsb|::BSB_ACCESS_OWNED && param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED
+    let ok: bool8 = param_access == |bsb|::BSB_ACCESS_OWNED && arg_access == |bsb|::BSB_ACCESS_OWNED && param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED
         && !has_entry_claim && !has_content_entry_claim && snapshot_ok && qualifications_valid;
     match ok {
         true -> SAO_OK,
@@ -155,16 +155,16 @@ public machine admit_prepare_scalar_array_arg(
 }
 
 public machine admit_scalar_array_snapshot(
-    has_leaf_shape: bool,
-    type_matches: bool,
-    len_matches_count: bool,
-    all_cell_types_match: bool,
-    slot_is_claimed: bool,
-    in_structural_values: bool,
+    has_leaf_shape: bool8,
+    type_matches: bool8,
+    len_matches_count: bool8,
+    all_cell_types_match: bool8,
+    slot_is_claimed: bool8,
+    in_structural_values: bool8,
     count: u64,
     remaining_cell_budget: u64
 ) -> u32 {
-    let valid: bool = has_leaf_shape && type_matches && len_matches_count && all_cell_types_match && !slot_is_claimed && !in_structural_values;
+    let valid: bool8 = has_leaf_shape && type_matches && len_matches_count && all_cell_types_match && !slot_is_claimed && !in_structural_values;
     transition {
         !valid -> SAO_ERR_MALFORMED,
         count > remaining_cell_budget -> SAO_ERR_STORAGE_LIMIT,
@@ -220,7 +220,7 @@ machine clmul64_step(
     match bit == 64u64 {
         true -> Clmul128 { lo: lo, hi: hi },
         false -> {
-            let set: bool = ((b >> bit) & 1u64) != 0u64;
+            let set: bool8 = ((b >> bit) & 1u64) != 0u64;
             match !set {
                 true -> clmul64_step(a, b, bit + 1u64, lo, hi),
                 false ->
@@ -473,7 +473,7 @@ public machine packed_unary_i16x8(
     input: [i16; 8]
 ) -> LanesI16x8Outcome {
     mutable out: [i16; 8];
-    let is_shift: bool = op == SAO_UN_SRA_I16X8 || op == SAO_UN_SHL_I16X8 || op == SAO_UN_SRL_I16X8;
+    let is_shift: bool8 = op == SAO_UN_SRA_I16X8 || op == SAO_UN_SHL_I16X8 || op == SAO_UN_SRL_I16X8;
     transition {
         op > SAO_UN_ABS_I16X8 || (is_shift && count > 15u8) -> LanesI16x8Outcome { status: SAO_ERR_MALFORMED, lanes: out },
         op == SAO_UN_LOAD_I16X4_ZEXT || op == SAO_UN_WIDEN_U8X4_TO_I16X8 ->

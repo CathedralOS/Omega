@@ -83,7 +83,7 @@ public machine index_catalog(
         name: @[u8],
         directory: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= entries.length
         terminates by entries.length - index {
         transition {

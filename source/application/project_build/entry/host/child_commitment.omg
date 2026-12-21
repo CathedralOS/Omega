@@ -96,7 +96,7 @@ machine project(
                 _ -> {
                     let name: @[u8] = @pool[path.start..path_end];
                     let source_bytes: @[u8] = @pool[body.start..body_end];
-                    let chosen: bool = match |member|::entry_in(payload, inventory, directory) {
+                    let chosen: bool8 = match |member|::entry_in(payload, inventory, directory) {
                         |member|::EntryPath::Build { .. } -> |bytes|::bytes_equal(name, "build.omg"),
                         |member|::EntryPath::Main { .. } -> |bytes|::bytes_equal(name, "main.omg"),
                         _ -> false
@@ -140,7 +140,7 @@ machine restore(
     payload: @[u8],
     out: @mutable [|custody|::SourceFile],
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
     terminates by files.length - index {
     transition {
@@ -163,7 +163,7 @@ machine restore(
                 _ -> {
                     let path: @[u8] = @pool[p.start..path_end];
                     let body: @[u8] = @pool[b.start..body_end];
-                    let ok: bool = match page.origin {
+                    let ok: bool8 = match page.origin {
                         |custody|::SOURCE_ORIGIN_USER ->
                             match |member|::file_in(payload, inventory, directory, path) {
                                 |member|::FileLookup::Found { file } ->
@@ -197,7 +197,7 @@ machine installed(
     path: @[u8],
     body: @[u8],
     out: @mutable |custody|::SourceFile
-) -> bool {
+) -> bool8 {
     transition {
         !catalog_match(path, body, 0) -> false,
         |custody|::is_build_prelude_path(path) -> {
@@ -227,7 +227,7 @@ machine installed(
         path: @[u8],
         body: @[u8],
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= |imports|::FILE_COUNT
         terminates by |imports|::FILE_COUNT - slot {
         transition {

@@ -9,10 +9,9 @@ public trait BuildPackageEntriesAndBindingsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_build_entries_from_selected_dedup_conflict_and_contains()
     satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Name pool: "z.omg" [0..5], "a.omg" [5..10]
     let name_bytes: [u8; 10] = "z.omga.omg";
     let path_a: [u8; 5] = "a.omg";
@@ -154,8 +152,7 @@ public machine test_build_entries_from_selected_dedup_conflict_and_contains()
 
 public machine test_build_entries_capture_mismatch_and_record_decode()
     satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name_bytes: [u8; 20] = "z.omga.omgm.omgb.omg";
     let bad_captured_files: [|entries|::CapturedBuildFileRow; 1] = [|entries|::CapturedBuildFileRow { name_start: 5u32, name_length: 5u32, is_canonical_path: true, content_digest: |dde|::content_identity("333-444"), span_text_is_build: false }];
     let one_entry: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: 5u32, name_length: 5u32, content_digest: |dde|::content_identity("333-444"), span_start: 0u32, span_end: 5u32 }];
@@ -247,8 +244,7 @@ public machine test_build_entries_capture_mismatch_and_record_decode()
 
 public machine test_package_source_binding_reuse_and_metadata_fallback()
     satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |bindings|::PackageSourceBindingRow = |bindings|::PackageSourceBindingRow {
         package_identity_hash: 1001u64,
         canonical_name_hash: 2002u64,
@@ -289,8 +285,7 @@ public machine test_package_source_binding_reuse_and_metadata_fallback()
 
 public machine test_independent_component_suppliers_normalize_and_decode()
     satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable suppliers: [u64; 5] = [40u64, 10u64, 25u64, 10u64, 40u64];
     let unique_count: u64 = |bindings|::normalize_independent_suppliers(@mutable suppliers[..], 5u64);
     assert_true(unique_count == 3u64);
@@ -321,8 +316,7 @@ public machine test_independent_component_suppliers_normalize_and_decode()
 
 public machine test_stream_sorted_package_entries()
     satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let names: @[u8] = "a.omgz.omg";
     mutable rows: [|entries|::PackageBuildEntryRow; 3];
     rows[0] = |entries|::PackageBuildEntryRow {
@@ -400,10 +394,9 @@ public machine test_stream_sorted_package_entries()
         expected: @[u8; 32],
         actual: @[u8; 32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 32
-        terminates by 32 - index
-    {
+        terminates by 32 - index {
         transition {
             index >= 32 -> true,
             expected[index] != actual[index] -> false,
@@ -414,8 +407,7 @@ public machine test_stream_sorted_package_entries()
 
 public machine test_wired_package_entries_and_bindings_entrypoints()
     satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row_ok: |bindings|::PackageSourceBindingRow;
     row_ok.has_captured_source = true;
     mutable row_no_cap: |bindings|::PackageSourceBindingRow;
@@ -438,8 +430,7 @@ machine fill_reverse_suppliers_with_duplicates(
     requires count <= 128u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {},
         false -> {
@@ -458,8 +449,7 @@ machine fill_reverse_unique_suppliers(
     requires count <= 128u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {},
         false -> {
@@ -480,8 +470,7 @@ machine verify_ascending_suppliers(
     requires count <= buffer.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index == count {
         true -> {},
         false -> {
@@ -506,8 +495,7 @@ machine fill_indexed_build_entry_fixtures(
     requires count <= declarations.length
     requires count <= incoming_rows.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {},
         false -> {
@@ -564,8 +552,7 @@ machine verify_sorted_entry_offsets(
     requires count <= sorted_rows.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index == count {
         true -> {},
         false -> {
@@ -579,8 +566,7 @@ machine verify_sorted_entry_offsets(
 
 public machine test_large_reverse_suppliers_and_entries_heapsort()
     satisfies BuildPackageEntriesAndBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 64 reverse-ordered suppliers with duplicates -> 32 sorted unique suppliers.
     mutable suppliers_with_dups: [u64; 64];
     fill_reverse_suppliers_with_duplicates(@mutable suppliers_with_dups[..], 64u64, 0u64);

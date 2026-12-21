@@ -74,7 +74,7 @@ public data NetworkPeerResult [copy] {
 }
 
 public data OptNetworkPeer [copy] {
-    some: bool;
+    some: bool8;
     peer: BuildNetworkPeer;
 }
 
@@ -97,8 +97,8 @@ public data RestrictedBuildGrantRoot [copy] {
 
 public data RestrictedBuildGrant [copy] {
     root: RestrictedBuildGrantRoot;
-    narrowed: bool;
-    has_captured: bool;
+    narrowed: bool8;
+    has_captured: bool8;
     captured: BuildCapturedSourceInventory;
 }
 
@@ -109,12 +109,12 @@ public data FilesystemSponsorLimits [copy] {
 }
 
 public data RestrictedBuildBounds [copy] {
-    has_filesystem_sponsor_limits: bool;
+    has_filesystem_sponsor_limits: bool8;
     filesystem_sponsor_limits: FilesystemSponsorLimits;
-    has_evaluation_sponsor_limits: bool;
+    has_evaluation_sponsor_limits: bool8;
     evaluation_sponsor_limits: |bmc|::BuildEvaluationSponsorLimits;
     required_outputs: TextRange;
-    artifact_only: bool;
+    artifact_only: bool8;
 }
 
 public data RestrictedProgramLaunch [copy] {
@@ -132,15 +132,15 @@ public data RestrictedBuildOperation [copy] {
 }
 
 public data RestrictedBuildRequest [copy] {
-    has_call_path: bool;
+    has_call_path: bool8;
     call_path: TextRange;
     operation: RestrictedBuildOperation;
     read_grants: TextRange;
     write_grants: TextRange;
     bounds: RestrictedBuildBounds;
-    has_build_execution_profile: bool;
+    has_build_execution_profile: bool8;
     build_execution_profile: u8;
-    has_selected_target_profile: bool;
+    has_selected_target_profile: bool8;
     selected_target_profile: u8;
 }
 
@@ -176,38 +176,38 @@ machine zero_peer(
 
 machine v4_is_unspecified(
     o: @[u8; 4]
-) -> bool {
+) -> bool8 {
     o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8
 }
 
 machine v4_is_loopback(
     o: @[u8; 4]
-) -> bool {
+) -> bool8 {
     o[0] == 127u8
 }
 
 machine v6_is_ipv4_mapped(
     o: @[u8; 16]
-) -> bool {
+) -> bool8 {
     o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8 && o[8] == 0u8 && o[9] == 0u8
         && o[10] == 0xffu8 && o[11] == 0xffu8
 }
 
 machine v6_is_unspecified_canonical(
     o: @[u8; 16]
-) -> bool {
-    let all_zero: bool = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8
+) -> bool8 {
+    let all_zero: bool8 = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8
         && o[8] == 0u8 && o[9] == 0u8 && o[10] == 0u8 && o[11] == 0u8 && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 0u8;
-    let mapped_zero: bool = v6_is_ipv4_mapped(o) && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 0u8;
+    let mapped_zero: bool8 = v6_is_ipv4_mapped(o) && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 0u8;
     all_zero || mapped_zero
 }
 
 machine v6_is_loopback_canonical(
     o: @[u8; 16]
-) -> bool {
-    let v6_lo: bool = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8 && o[8] == 0u8
+) -> bool8 {
+    let v6_lo: bool8 = o[0] == 0u8 && o[1] == 0u8 && o[2] == 0u8 && o[3] == 0u8 && o[4] == 0u8 && o[5] == 0u8 && o[6] == 0u8 && o[7] == 0u8 && o[8] == 0u8
         && o[9] == 0u8 && o[10] == 0u8 && o[11] == 0u8 && o[12] == 0u8 && o[13] == 0u8 && o[14] == 0u8 && o[15] == 1u8;
-    let mapped_lo: bool = v6_is_ipv4_mapped(o) && o[12] == 127u8;
+    let mapped_lo: bool8 = v6_is_ipv4_mapped(o) && o[12] == 127u8;
     v6_lo || mapped_lo
 }
 
@@ -290,7 +290,7 @@ public machine peer_new_v6(
 
 public machine peer_is_loopback(
     peer: @BuildNetworkPeer
-) -> bool {
+) -> bool8 {
     match peer.family {
         0u8 -> v4_is_loopback(@peer.v4_octets),
         1u8 -> v6_is_loopback_canonical(@peer.v6_octets),
@@ -313,7 +313,7 @@ public machine peer_physical_authority_mask(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> scan(a, b, 0u64),
         _ -> false
@@ -323,11 +323,10 @@ public machine bytes_eq(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length
         requires byte_index <= left.length
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -342,7 +341,7 @@ public machine bytes_eq(
 public machine peer_eq(
     a: @BuildNetworkPeer,
     b: @BuildNetworkPeer
-) -> bool {
+) -> bool8 {
     match a.family == b.family && a.port == b.port && a.flowinfo == b.flowinfo && a.scope_id == b.scope_id && a.max_datagram_bytes == b.max_datagram_bytes {
         true ->
             match a.family {
@@ -573,8 +572,7 @@ machine copy_v6_octets(
     src: @[u8],
     out: @mutable [u8; 16]
 )
-    requires src.length == 16u64
-{
+    requires src.length == 16u64 {
     walk(src, out, 0u64)
 
     machine walk(
@@ -583,8 +581,7 @@ machine copy_v6_octets(
         byte_index: u64
     )
         requires src.length == 16u64 && byte_index <= 16u64
-        terminates by 16u64 - byte_index
-    {
+        terminates by 16u64 - byte_index {
         transition byte_index < 16u64 {
             true -> {
                 out[byte_index] = src[byte_index];
@@ -858,7 +855,7 @@ public machine request_for_udp(
     peer: BuildNetworkPeer,
     call_path: TextRange,
     bounds: RestrictedBuildBounds,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u8
 ) -> RestrictedBuildRequest {
     let op_kind: u8 = match access {
@@ -883,7 +880,7 @@ public machine request_for_udp(
 
 public machine request_for_target(
     req: RestrictedBuildRequest,
-    has_target: bool,
+    has_target: bool8,
     target_profile: u8
 ) -> RestrictedBuildRequest {
     mutable next: RestrictedBuildRequest = req;

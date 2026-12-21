@@ -12,17 +12,17 @@ use {wire}/hashes/digest_encoder.omg as digest;
 public data Selection [copy] {
     identity: u32;
     contract: [u8; 32];
-    terminates: bool;
+    terminates: bool8;
     crashes: u8;
     writes: u64;
 }
 
 data Parameter [copy] {
     kind: u8;
-    invoked: bool;
+    invoked: bool8;
     callee: u64;
     selected: Selection;
-    used: bool;
+    used: bool8;
 }
 
 const LIMIT: u64 = 32;
@@ -39,7 +39,7 @@ data Application {
 public machine matches(
     selected: @Selection,
     callee: @|scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     selected.identity != 0 && !|decl|::is_zero_digest(@selected.contract) && selected.identity == callee.semantic_declaration && equal(
         @selected.contract,
         @callee.contract,
@@ -50,7 +50,7 @@ public machine matches(
 public machine published(
     writes: u64,
     body: @|scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     transition writes == 0 {
         true -> body.has_empty_write_frame,
         false -> body.frame.precise && body.frame.writable && !body.frame.has_paths && body.frame.roots == writes
@@ -61,7 +61,7 @@ machine equal(
     left: @[u8; 32],
     right: @[u8; 32],
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> true,
@@ -74,7 +74,7 @@ machine commitment(
     input: @[u8],
     pos: @mutable |cursor|::Cursor,
     out: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(input, pos, 32);
     span.ok && span.start <= span.end && span.end <= input.length && |bytes|::write_bytes(@mutable out[..], 0, @input[span.start..span.end]).ok
         && !|decl|::is_zero_digest(out)
@@ -84,7 +84,7 @@ machine byte(
     input: @[u8],
     pos: @mutable |cursor|::Cursor,
     expected: u8
-) -> bool {
+) -> bool8 {
     let v: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
     v.ok && v.value == expected
 }
@@ -93,7 +93,7 @@ machine count(
     input: @[u8],
     pos: @mutable |cursor|::Cursor,
     expected: u64
-) -> bool {
+) -> bool8 {
     let v: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
     v.ok && (v.value as u64) == expected
 }
@@ -108,7 +108,7 @@ public machine read(
     body: @|scalar|::ScalarBodyResult,
     records: @|inputs|::Table,
     expected: @mutable Effects
-) -> bool {
+) -> bool8 {
     transition {
         body.operation_count > ops.length -> false,
         !header.has_specialization -> byte(input, pos, 0) && complete(@ops[..body.operation_count], 0, false),
@@ -146,15 +146,15 @@ public machine read(
 machine complete(
     ops: @[|scalar|::ScalarOperation],
     index: u64,
-    specialized: bool
-) -> bool
+    specialized: bool8
+) -> bool8
     requires index <= ops.length
     terminates by ops.length - index {
     transition {
         index == ops.length -> true,
         _ -> {
             let op: |scalar|::ScalarOperation = ops[index];
-            let expected: bool = specialized && |scalar|::direct_call(op.kind);
+            let expected: bool8 = specialized && |scalar|::direct_call(op.kind);
             transition {
                 op.has_binding != expected || (op.selection.identity != 0) != expected -> false,
                 _ -> complete(ops, index + 1, specialized)
@@ -171,7 +171,7 @@ machine dependencies(
     pos: @mutable |cursor|::Cursor,
     app: @mutable Application,
     body: @|scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     let concrete: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
     app.invoked_count = n.value as u64;
@@ -198,7 +198,7 @@ machine dependencies(
         out: @mutable [u32],
         i: u64,
         minimum: u64
-    ) -> bool
+    ) -> bool8
         requires i <= out.length
         terminates by out.length - i {
         transition i == out.length {
@@ -219,7 +219,7 @@ machine dependencies(
         pos: @mutable |cursor|::Cursor,
         app: @Application,
         axes: u64
-    ) -> bool
+    ) -> bool8
         terminates by axes {
         transition {
             axes == 0 -> true,
@@ -233,7 +233,7 @@ machine parameters(
     input: @[u8],
     pos: @mutable |cursor|::Cursor,
     app: @mutable Application
-) -> bool {
+) -> bool8 {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
     app.count = n.value as u64;
     mutable encoder: |digest|::DomainDigestEncoder;
@@ -253,7 +253,7 @@ machine parameters(
         app: @mutable Application,
         i: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires i <= LIMIT
         terminates by LIMIT - i {
         transition {
@@ -261,7 +261,7 @@ machine parameters(
             i >= LIMIT || i >= app.parameters.length -> false,
             _ -> {
                 let k: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
-                let invoked: bool = j < app.invoked_count && j < app.ordinals.length && (app.ordinals[j] as u64) == i;
+                let invoked: bool8 = j < app.invoked_count && j < app.ordinals.length && (app.ordinals[j] as u64) == i;
                 app.parameters[i].kind = k.value;
                 app.parameters[i].invoked = invoked;
                 transition {
@@ -281,14 +281,14 @@ machine bindings(
     encoder: @mutable |digest|::DomainDigestEncoder,
     rows: @mutable [Parameter],
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition index == rows.length {
         true -> true,
         false -> {
             let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
-            let bounded: bool = kind.value == 3;
+            let bounded: bool8 = kind.value == 3;
             transition {
                 !kind.ok -> false,
                 rows[index].kind != 3 -> {
@@ -317,9 +317,9 @@ machine selection(
     input: @[u8],
     pos: @mutable |cursor|::Cursor,
     encoder: @mutable |digest|::DomainDigestEncoder,
-    bounded: bool,
+    bounded: bool8,
     parameter: @mutable Parameter
-) -> bool {
+) -> bool8 {
     let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(input, pos, 10);
     transition {
         !span.ok || span.start > span.end || span.end > input.length -> false,
@@ -360,7 +360,7 @@ machine selection(
 
     machine flags(
         input: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates by input.length {
         transition {
             input.length == 0 -> true,
@@ -376,7 +376,7 @@ machine selection(
 machine committed(
     encoder: @mutable |digest|::DomainDigestEncoder,
     app: @Application
-) -> bool {
+) -> bool8 {
     let base: [u8; 32] = |digest|::dde_finish(encoder);
     |digest|::dde_init(encoder, "omega.machine-template.v7\0");
     |digest|::dde_raw(encoder, @base[..]);
@@ -393,7 +393,7 @@ machine committed(
         encoder: @mutable |digest|::DomainDigestEncoder,
         app: @Application,
         axes: u64
-    ) -> bool
+    ) -> bool8
         terminates by axes {
         transition axes == 0 {
             true -> {
@@ -417,8 +417,8 @@ machine committed(
         encoder: @mutable |digest|::DomainDigestEncoder,
         i: u64,
         app: @Application,
-        writes: bool
-    ) -> bool
+        writes: bool8
+    ) -> bool8
         requires i <= LIMIT
         terminates by LIMIT - i {
         transition {
@@ -443,8 +443,8 @@ machine ordinals(
     pos: @mutable |cursor|::Cursor,
     app: @Application,
     i: u64,
-    writes: bool
-) -> bool
+    writes: bool8
+) -> bool8
     requires i <= LIMIT
     terminates by LIMIT - i {
     transition {
@@ -464,12 +464,12 @@ machine bind(
     parameters: |inputs|::Span,
     previous: u64,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition n == 0 {
         true -> true,
         false -> {
-            let operation_site: bool = byte(input, pos, 0);
+            let operation_site: bool8 = byte(input, pos, 0);
             let site: |cursor|::ReadU64Result = |cursor|::cursor_u64(input, pos);
             let binder: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
             let index: u64 = binder.value as u64;
@@ -505,7 +505,7 @@ machine bind(
 }
 
 public data Effects [copy] {
-    terminates: bool;
+    terminates: bool8;
     crashes: u8;
     writes: u64;
 }
@@ -516,7 +516,7 @@ public data Effects [copy] {
 machine validate(
     app: @Application,
     out: @mutable Effects
-) -> bool {
+) -> bool8 {
     let effects: u8 = fold(app, 0, 0);
     out.crashes = effects & 3;
     out.terminates = (effects & 4) == 0;
@@ -560,7 +560,7 @@ machine checked_elsewhere(
     app: @Application,
     row: @Parameter,
     i: u64
-) -> bool
+) -> bool8
     requires i <= LIMIT
     terminates by LIMIT - i {
     transition {

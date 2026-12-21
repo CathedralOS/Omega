@@ -23,13 +23,12 @@ public machine find_query_input_frontier(
 ) -> |product_queries|::QueryInputFrontierLookup
     requires binding_count <= bindings.length
     requires binding_index <= binding_count
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     |product_queries|::find_query_input_frontier(bindings, binding_count, target_inputs_digest, binding_index)
 }
 
 public machine handoff_uses_pre_seed_sources(
     compilation_purpose: u8
-) -> bool {
+) -> bool8 {
     |source_and_successors|::handoff_uses_pre_seed_sources(compilation_purpose)
 }

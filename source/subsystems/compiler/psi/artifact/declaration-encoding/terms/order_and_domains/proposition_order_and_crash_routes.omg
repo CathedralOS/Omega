@@ -37,7 +37,7 @@ public machine validate_canonical_proposition_tree(
     machine walk(
         nodes: @[PropNode],
         child_pool: @[u64],
-        has_cur: bool,
+        has_cur: bool8,
         cur_idx: u64,
         stack: @mutable [u64],
         sp: u64,
@@ -173,7 +173,7 @@ public machine validate_canonical_proposition_tree(
             end: u64,
             forbidden_kind: u8,
             nested_err: u8,
-            has_prev: bool,
+            has_prev: bool8,
             prev_key: u64
         ) -> u8
             requires cur <= end && end <= child_pool.length
@@ -270,7 +270,7 @@ public data CrashBucketEntry [copy] {
 
 // Guard representation: is_truth = true sorts strictly before any predicate guard.
 public data CrashGuardEntry [copy] {
-    is_truth: bool;
+    is_truth: bool8;
     predicate_key: u64;
 }
 
@@ -280,16 +280,16 @@ public data CrashGuardEntry [copy] {
 public machine crash_routes_are_canonical(
     buckets: @[CrashBucketEntry],
     guards: @[CrashGuardEntry]
-) -> bool {
+) -> bool8 {
     walk_buckets(buckets, guards, false, 0u8, 0u64)
 
     machine walk_buckets(
         buckets: @[CrashBucketEntry],
         guards: @[CrashGuardEntry],
-        has_prev_cause: bool,
+        has_prev_cause: bool8,
         prev_cause: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= buckets.length
         terminates by buckets.length - idx {
         transition idx < buckets.length {
@@ -316,7 +316,7 @@ public machine crash_routes_are_canonical(
         guards: @[CrashGuardEntry],
         start: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires start < guards.length
         requires count > 0u64
         requires count <= guards.length - start {
@@ -335,7 +335,7 @@ public machine crash_routes_are_canonical(
             cur: u64,
             end: u64,
             prev_key: u64
-        ) -> bool
+        ) -> bool8
             requires cur <= end && end <= guards.length
             terminates by end - cur {
             transition cur < end {

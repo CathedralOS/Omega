@@ -60,7 +60,7 @@ public machine with_provider_selections_bufs<const Test: ProviderSelectionsTestF
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -88,8 +88,8 @@ machine make_exec_id(
 
 machine setup_fixture(
     m: @mutable |prov|::ProviderModule,
-    boundary_terminates: bool,
-    candidate_terminates: bool
+    boundary_terminates: bool8,
+    candidate_terminates: bool8
 ) -> |prov|::ProviderInstallationSelection {
     m.identities.byte_len = 0u64;
     m.identities.count = 0u64;
@@ -562,9 +562,9 @@ machine setup_domain_fixture(
     view: @mutable |mem|::DomainModuleView,
     domain_id: u32,
     carrier_id: u32,
-    pad_identity: bool,
-    deny_issuance: bool,
-    with_parent: bool
+    pad_identity: bool8,
+    deny_issuance: bool8,
+    with_parent: bool8
 )
     requires domain_id < 1000u32 {
     view.identities.byte_len = 0u64;
@@ -1253,7 +1253,7 @@ machine fill_unbounded_dep_gate_fixture(
     transition i < 70u64 {
         true -> {
             let node: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: i as u32 };
-            let is_last: bool = i == 69u64;
+            let is_last: bool8 = i == 69u64;
             owners[i] = |dr|::CallablePackageOwner {
                 node: node,
                 has_package: true,
@@ -1456,7 +1456,7 @@ machine fill_unbounded_domains(
     carrier_id: u32,
     dom_ident: u32,
     carrier_ident: u32,
-    reverse_order: bool,
+    reverse_order: bool8,
     i: u64
 )
     requires i <= 20u64 && domains.length >= 20u64 && base_id < 1000u32

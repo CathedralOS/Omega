@@ -5,7 +5,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 
 public data Count [copy] {
-    available: bool;
+    available: bool8;
     lines: u64;
 }
 

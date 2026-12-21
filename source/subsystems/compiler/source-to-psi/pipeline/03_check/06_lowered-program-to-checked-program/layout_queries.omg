@@ -6,7 +6,7 @@ use {checked_program}/checked_program_verdict.omg as cverdict;
 machine valid_layout_query_type(
     facts: @|lowered_types|::LoweredTypes,
     queried_ty: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, queried_ty);
     queried_ty != |lowered_types|::TYPE_NONE && (queried_ty as u64) <= (facts.pool.count as u64) && kind != 0u8 && kind != |lowered_types|::TY_KIND_UNTYPED_INT
         && kind != |lowered_types|::TY_KIND_UNTYPED_FLOAT && kind != |lowered_types|::TY_KIND_GENERIC_PARAM && kind != |lowered_types|::TY_KIND_MATHEMATICAL_SORT
@@ -42,15 +42,15 @@ const LAYOUT_FRAME_SUM_END: u8 = 4u8;
 
 data SymbolicLength [copy] {
     value: u32;
-    is_length: bool;
+    is_length: bool8;
 }
 
 machine resolve_window_length(
     program: @|lpir|::LoweredProgram,
     verdict: @|cverdict|::CheckedProgramVerdict,
     value: u32,
-    is_length: bool,
-    allow_scalar: bool
+    is_length: bool8,
+    allow_scalar: bool8
 ) -> SymbolicLength {
     let unchanged: SymbolicLength = SymbolicLength { value: value, is_length: is_length };
     transition !is_length || value == |lpir|::VALUE_NONE {
@@ -63,7 +63,7 @@ machine resolve_window_length(
                     let win: |lpir|::LoweredInst = program.insts[win_id - 1u64];
                     let start: u32 = win.arg_b;
                     let end: u64 = win.imm_u64;
-                    let start_zero: bool = start == 0u32 || ((start as u64) <= verdict.ranges.length && verdict.ranges[(start as u64) - 1u64].known
+                    let start_zero: bool8 = start == 0u32 || ((start as u64) <= verdict.ranges.length && verdict.ranges[(start as u64) - 1u64].known
                         && verdict.ranges[(start as u64) - 1u64].minimum == 0i128 && verdict.ranges[(start as u64) - 1u64].maximum == 0i128);
                     transition {
                         // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
@@ -88,8 +88,8 @@ machine resolve_window_length(
                                     let lhs: u32 = program.insts[end_init - 1u64].arg_a;
                                     let rhs: u32 = program.insts[end_init - 1u64].arg_b;
                                     let start_local: u32 = |branch_bounds|::stable_local(program, start);
-                                    let lhs_matches: bool = lhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, lhs) == start_local);
-                                    let rhs_matches: bool = rhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, rhs) == start_local);
+                                    let lhs_matches: bool8 = lhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, lhs) == start_local);
+                                    let rhs_matches: bool8 = rhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, rhs) == start_local);
                                     match {
                                         lhs_matches && rhs != |lpir|::VALUE_NONE && (rhs as u64) <= program.insts.length && program.insts[(rhs as u64) - 1u64].type_id == |lowered_types|::TYPE_U64 ->
                                             SymbolicLength { value: rhs, is_length: false },
@@ -117,7 +117,7 @@ data LayoutFrame [copy] {
     case_start: u64;
     case_count: u64;
     case_pos: u64;
-    in_case: bool;
+    in_case: bool8;
     tag_size: u64;
     payload_offset: u64;
     max_end: u64;
@@ -458,7 +458,7 @@ machine layout_query_interval(
     op: u8,
     queried_ty: u32
 ) -> |cverdict|::Interval {
-    let alignment: bool = op == |lpir|::OP_ALIGN_OF;
+    let alignment: bool8 = op == |lpir|::OP_ALIGN_OF;
     match composite_geometry(program, pool, queried_ty) {
         |lowered_types|::PrimitiveGeometry::Known { size, align } -> {
             let bytes: u64 = match alignment {

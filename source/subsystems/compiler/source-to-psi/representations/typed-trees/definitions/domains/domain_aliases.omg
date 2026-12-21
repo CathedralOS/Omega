@@ -29,9 +29,9 @@ public const DA_MAX_LEAVES: u64 = 64u64;
 public data DomainDefRow [copy] {
     symbol: u32;
     semantic_id: u32;
-    has_type_params: bool;
-    has_complete_application: bool;
-    is_alias: bool;
+    has_type_params: bool8;
+    has_complete_application: bool8;
+    is_alias: bool8;
     inherited_start: u32;
     inherited_len: u32;
     constituents_start: u32;
@@ -121,7 +121,7 @@ machine da_has_leaf_slice(
     semantic_id: u32,
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires n <= leaves.length && i <= n
     reaches none
     terminates by n - i {
@@ -144,7 +144,7 @@ machine da_push_members_rev_slice(
     edges_len: @mutable u64,
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= members.length
     reaches none
     terminates by end - start {
@@ -240,7 +240,7 @@ machine da_dfs_loop_slice(
                                                                     let c_end: u64 = c_start + (def.constituents_len as u64);
                                                                     transition i_start <= i_end && i_end <= mlen && c_start <= c_end && c_end <= mlen {
                                                                         true -> {
-                                                                            let ok1: bool = da_push_members_rev_slice(
+                                                                            let ok1: bool8 = da_push_members_rev_slice(
                                                                                 members,
                                                                                 edges,
                                                                                 @mutable cur_e,
@@ -250,7 +250,7 @@ machine da_dfs_loop_slice(
                                                                             transition !ok1 {
                                                                                 true -> DA_ERR_OVERFLOW,
                                                                                 _ -> {
-                                                                                    let ok2: bool = da_push_members_rev_slice(
+                                                                                    let ok2: bool8 = da_push_members_rev_slice(
                                                                                         members,
                                                                                         edges,
                                                                                         @mutable cur_e,

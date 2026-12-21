@@ -11,14 +11,14 @@ public machine payload_entry_empty_work_item(
 
 public machine payload_entry_has_eligible_open_domain(
     domains: @[|entry|::EntryDomainRow]
-) -> bool {
+) -> bool8 {
     |entry|::has_eligible_open_domain(domains)
 }
 
 public machine payload_entry_can_apply_discreteness(
     premise_kind: u8,
     goal_kind: u8
-) -> bool {
+) -> bool8 {
     |order|::can_apply_discreteness(premise_kind, goal_kind)
 }
 

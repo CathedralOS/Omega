@@ -6,7 +6,7 @@ use codecs/proofs/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/declarations/places.omg;
 
 public data ScalarInterval [copy] {
-    valid: bool;
+    valid: bool8;
     lo: i128;
     hi: i128;
     ty: |scalar|::ScalarType;
@@ -140,7 +140,7 @@ public machine hull(
 public machine constrain(
     current: ScalarInterval,
     relation: u8,
-    upper: bool,
+    upper: bool8,
     literal: i128
 ) -> ScalarInterval {
     transition {
@@ -155,11 +155,10 @@ public machine constrain(
             },
         relation != |proposition|::LESS && relation != |proposition|::LESS_OR_EQUAL -> current,
         _ -> {
-            let delta: i128 = match relation == |
-            proposition|::LESS {
-                true -> 1i128, false -> 0i128
-            }
-            ;
+            let delta: i128 = match relation == |proposition|::LESS {
+                true -> 1i128,
+                false -> 0i128
+            };
             match upper {
                 true -> ScalarInterval {
                         valid: true,
@@ -183,9 +182,9 @@ public machine constrain(
 public machine satisfy(
     left: ScalarInterval,
     right: ScalarInterval,
-    same_value: bool,
+    same_value: bool8,
     relation_tag: u8
-) -> bool {
+) -> bool8 {
     transition {
         !left.valid || !right.valid || left.lo > left.hi || right.lo > right.hi || !|scalar|::same_type(left.ty, right.ty) -> false,
         |scalar|::is_boolean(left.ty) && relation_tag != |proposition|::EQUAL -> false,
@@ -301,7 +300,7 @@ machine known_bits(
 machine in_carrier(
     value: ScalarInterval,
     full: ScalarInterval
-) -> bool {
+) -> bool8 {
     value.valid && |scalar|::same_type(value.ty, full.ty) && value.lo >= full.lo && value.lo <= value.hi && value.hi <= full.hi
 }
 
@@ -366,7 +365,7 @@ public data StructuralRule [copy] {
     case Add;
     case Subtract;
     case Multiply;
-    case Shift(leftward: bool);
+    case Shift(leftward: bool8);
     case Divide;
     case Remainder;
     case Trapping;
@@ -447,9 +446,9 @@ machine decode_int_constant_interval(
             }
         },
         _ -> {
-            let pos_ok: bool = op.constant_high == 0u64 && (op.constant as i128) <= range.hi;
+            let pos_ok: bool8 = op.constant_high == 0u64 && (op.constant as i128) <= range.hi;
             let neg_val: i128 = (op.constant as i128) - 18446744073709551616i128;
-            let neg_ok: bool = op.constant_high == 18446744073709551615u64 && neg_val >= range.lo && neg_val < 0i128;
+            let neg_ok: bool8 = op.constant_high == 18446744073709551615u64 && neg_val >= range.lo && neg_val < 0i128;
             transition {
                 pos_ok -> ScalarInterval {
                         valid: true,
@@ -471,7 +470,7 @@ machine decode_int_constant_interval(
 machine additive(
     left: ScalarInterval,
     right: ScalarInterval,
-    subtract: bool
+    subtract: bool8
 ) -> ScalarInterval {
     transition {
         !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> ScalarInterval { .. },
@@ -498,7 +497,7 @@ public machine exact_additive(
     left: ScalarInterval,
     right: ScalarInterval,
     ty: |scalar|::ScalarType,
-    subtract: bool
+    subtract: bool8
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     let image: ScalarInterval = additive(left, right, subtract);
@@ -514,8 +513,8 @@ public machine operand_bound(
     current: ScalarInterval,
     result: ScalarInterval,
     other: ScalarInterval,
-    subtract: bool,
-    right: bool
+    subtract: bool8,
+    right: bool8
 ) -> ScalarInterval {
     let candidate: ScalarInterval = match subtract && right {
         true -> additive(other, result, true),
@@ -535,8 +534,8 @@ machine eval_additive(
     left: ScalarInterval,
     right: ScalarInterval,
     ty: |scalar|::ScalarType,
-    subtract: bool,
-    saturating: bool
+    subtract: bool8,
+    saturating: bool8
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     let image: ScalarInterval = additive(left, right, subtract);
@@ -559,7 +558,7 @@ machine eval_mul_interval(
     left: ScalarInterval,
     right: ScalarInterval,
     ty: |scalar|::ScalarType,
-    saturating: bool
+    saturating: bool8
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     transition {
@@ -602,7 +601,7 @@ machine shift(
     left: ScalarInterval,
     right: ScalarInterval,
     ty: |scalar|::ScalarType,
-    leftward: bool
+    leftward: bool8
 ) -> ScalarInterval {
     let range: ScalarInterval = full_range(ty);
     transition {

@@ -7,14 +7,14 @@ use sorted_keys.omg as sk;
 
 public machine engine_descriptor_read_depth_can_enter(
     current_depth: u64
-) -> bool {
+) -> bool8 {
     |edisp|::descriptor_read_depth_can_enter(current_depth)
 }
 
 public machine engine_origin_set_contains(
     origins: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     |oset|::origin_set_contains(origins, target)
 }
 

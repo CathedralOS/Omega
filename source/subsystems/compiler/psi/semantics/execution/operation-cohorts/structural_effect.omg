@@ -70,7 +70,7 @@ public data StructuralEffectRow [copy] {
 }
 
 public data StructuralEffectRowLookup [copy] {
-    found: bool;
+    found: bool8;
     row: StructuralEffectRow;
 }
 
@@ -253,7 +253,7 @@ public machine structural_effect_row_for_tag(
 
 public machine is_pure_structural_effect_tag(
     tag: u16
-) -> bool {
+) -> bool8 {
     let lookup: StructuralEffectRowLookup = structural_effect_row_for_tag(tag);
     lookup.found && lookup.row.external_effect == SE_EXT_NONE
 }
@@ -372,7 +372,7 @@ public data DescriptorCoordinate [copy] {
 machine segs_equal(
     left: StructuralPathSeg,
     right: StructuralPathSeg
-) -> bool {
+) -> bool8 {
     transition left.kind != right.kind {
         true -> false,
         false -> {
@@ -388,7 +388,7 @@ machine compare_coord_paths_step(
     right_start: u64,
     offset: u64,
     len: u64
-) -> bool
+) -> bool8
     requires offset <= len
     requires left_start <= segs.length
     requires len <= segs.length - left_start
@@ -412,7 +412,7 @@ public machine same_descriptor_coordinate(
     segs: @[StructuralPathSeg],
     left: DescriptorCoordinate,
     right: DescriptorCoordinate
-) -> bool {
+) -> bool8 {
     transition left.place != right.place || left.access != right.access || left.path_len != right.path_len {
         true -> false,
         false -> {

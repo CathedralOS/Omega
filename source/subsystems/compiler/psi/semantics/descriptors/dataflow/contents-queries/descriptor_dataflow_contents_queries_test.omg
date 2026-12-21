@@ -9,7 +9,7 @@ public trait DescriptorDataflowContentsQueriesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -23,7 +23,7 @@ machine assert_true(
 machine collapsed(
     result: |ra|::CollapsedPath,
     expected: u64
-) -> bool {
+) -> bool8 {
     match result {
         |ra|::CollapsedPath::Ready { count as count } -> count == expected,
         _ -> false
@@ -32,7 +32,7 @@ machine collapsed(
 
 machine invalid_path(
     result: |ra|::CollapsedPath
-) -> bool {
+) -> bool8 {
     match result {
         |ra|::CollapsedPath::Invalid -> true,
         _ -> false
@@ -55,7 +55,7 @@ machine fixed_index(
 machine is_field(
     segment: |ra|::PathSegment,
     expected: u64
-) -> bool {
+) -> bool8 {
     match segment {
         |ra|::PathSegment::Field { identity as identity } -> identity == expected,
         _ -> false
@@ -66,7 +66,7 @@ machine is_runtime_index(
     segment: |ra|::PathSegment,
     selector: u64,
     obligation: u64
-) -> bool {
+) -> bool8 {
     match segment {
         |ra|::PathSegment::RuntimeIndex { selector as actual, obligation as evidence } -> actual == selector && evidence == obligation,
         _ -> false
@@ -76,7 +76,7 @@ machine is_runtime_index(
 machine is_fixed_index(
     segment: |ra|::PathSegment,
     expected: u64
-) -> bool {
+) -> bool8 {
     match segment {
         |ra|::PathSegment::FixedIndex { offset as offset } -> offset == expected,
         _ -> false
@@ -87,9 +87,9 @@ machine projection_matches(
     result: |ra|::ProjectionPath,
     length: u64,
     descriptor: |ra|::DescriptorPrefix,
-    exact: bool,
+    exact: bool8,
     capture: u64
-) -> bool {
+) -> bool8 {
     match result {
         |ra|::ProjectionPath::Invalid -> false,
         |ra|::ProjectionPath::Ready { count, bound } ->
@@ -244,7 +244,7 @@ public machine test_window_reference_backing()
     let direct: |ra|::WindowCarrier = |ra|::WindowCarrier::DirectView { access: absent };
     let readonly: |ra|::WindowCarrier = |ra|::WindowCarrier::DirectView { access: shared };
     let array: |ra|::WindowCarrier = |ra|::WindowCarrier::InlineArray;
-    let positions: [bool; 1] = [true];
+    let positions: [bool8; 1] = [true];
     let window: |ra|::ViewAddressStep = |ra|::ViewAddressStep::Window { position: 1u64 };
     let first: |ra|::ViewAddressStep = |ra|::ViewAddressStep::Path { end: 1u64, position: 0u64 };
     let presentation: |ra|::PathSegment = |ra|::PathSegment::RepresentationView { presentation: 2u64 };
@@ -274,7 +274,7 @@ public machine test_complete_address_after_a_window()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap {
     let path: [|ra|::PathSegment; 1] = [|ra|::PathSegment::RuntimeIndex { selector: 3u64, obligation: 1u64 }];
-    let positions: [bool; 3] = [true, true, true];
+    let positions: [bool8; 3] = [true, true, true];
     mutable steps: [|ra|::ViewAddressStep; 3] = [
         |ra|::ViewAddressStep::Window { position: 1u64 },
         |ra|::ViewAddressStep::Path { end: 1u64, position: 2u64 },
@@ -301,7 +301,7 @@ public machine test_captured_view_backing()
         |ra|::PathSegment::RuntimeIndex { selector: 3u64, obligation: 1u64 },
         fixed_range(0u64, 8u64)
     ];
-    let positions: [bool; 3] = [true, true, false];
+    let positions: [bool8; 3] = [true, true, false];
     mutable steps: [|ra|::ViewAddressStep; 4] = [
         |ra|::ViewAddressStep::Path { end: 1u64, position: 0u64 },
         |ra|::ViewAddressStep::Path { end: 3u64, position: 1u64 },
@@ -530,7 +530,7 @@ public machine test_selected_origin_spans()
 
     machine is_invalid(
         selection: |trp|::SelectedOrigins
-    ) -> bool {
+    ) -> bool8 {
         match selection {
             |trp|::SelectedOrigins::Invalid -> true,
             _ -> false
@@ -540,7 +540,7 @@ public machine test_selected_origin_spans()
     machine is_single(
         selection: |trp|::SelectedOrigins,
         expected: |trp|::OriginSpan
-    ) -> bool {
+    ) -> bool8 {
         match selection {
             |trp|::SelectedOrigins::Single { span as actual } -> actual.first_handle == expected.first_handle && actual.count == expected.count,
             _ -> false
@@ -610,7 +610,7 @@ public machine test_roster_element_selection()
 machine wrote_targets(
     result: |fptr|::TargetSetWrite,
     expected: u64
-) -> bool {
+) -> bool8 {
     match result {
         |fptr|::TargetSetWrite::Written { count as actual } -> actual == expected,
         _ -> false
@@ -619,7 +619,7 @@ machine wrote_targets(
 
 machine short_buffer(
     result: |fptr|::TargetSetWrite
-) -> bool {
+) -> bool8 {
     match result {
         |fptr|::TargetSetWrite::InsufficientSpace -> true,
         _ -> false
@@ -721,7 +721,7 @@ machine merge_known(
 machine wrote_replacements(
     result: |fptr|::ReplacementWrite,
     expected: u64
-) -> bool {
+) -> bool8 {
     match result {
         |fptr|::ReplacementWrite::Written { count as actual } -> (actual == expected),
         _ -> false
@@ -730,7 +730,7 @@ machine wrote_replacements(
 
 machine unchanged(
     result: |fptr|::ReplacementWrite
-) -> bool {
+) -> bool8 {
     match result {
         |fptr|::ReplacementWrite::Unchanged -> true,
         _ -> false
@@ -740,7 +740,7 @@ machine unchanged(
 machine has_origins(
     result: |fptr|::ReplacementLookup,
     expected: u64
-) -> bool {
+) -> bool8 {
     match result {
         |fptr|::ReplacementLookup::Found { value as value } ->
             match value {
@@ -883,8 +883,8 @@ machine prepared(
     result: |fptr|::ContentsInstallation,
     expected_storage: u64,
     expected_total: u64,
-    expected_invalidation: bool
-) -> bool {
+    expected_invalidation: bool8
+) -> bool8 {
     match result {
         |fptr|::ContentsInstallation::Ready { storage_end as storage, incoming_end as total, contents_invalidated as invalidated } ->
             (storage == expected_storage && total == expected_total && invalidated == expected_invalidation),
@@ -894,7 +894,7 @@ machine prepared(
 
 machine invalid_target(
     result: |fptr|::ContentsInstallation
-) -> bool {
+) -> bool8 {
     match result {
         |fptr|::ContentsInstallation::InvalidTarget -> true,
         _ -> false
@@ -964,7 +964,7 @@ public machine test_wired_contents_queries_entrypoints()
     assert_true(orig == |ra|::DescriptorPrefix::Unknown);
     let empty_t: [|fptr|::PayloadTargetKey; 0] = [];
     let dec: |trp|::ReplacementDecision = |cqe|::cq_evaluate_replacement_targets(@empty_t[..], false);
-    let dec_invalid: bool = match dec {
+    let dec_invalid: bool8 = match dec {
         |trp|::ReplacementDecision::Invalid -> true,
         _ -> false
     };

@@ -7,7 +7,7 @@ use domain_preservation.omg as preservation;
 public machine content_domain_is_nonempty_strictly_sorted(
     vals: @[u64],
     len: u64
-) -> bool
+) -> bool8
     requires len <= vals.length {
     |correspondence|::is_nonempty_strictly_sorted(vals, len)
 }
@@ -24,7 +24,7 @@ public machine content_domain_find_substitution_source(
 public machine content_domain_write_has_indirection(
     steps: @[|preservation|::WriteStep],
     len: u64
-) -> bool
+) -> bool8
     requires len <= steps.length {
     |preservation|::write_has_indirection(steps, len)
 }
@@ -32,7 +32,7 @@ public machine content_domain_write_has_indirection(
 public machine content_domain_natural_literal_valid(
     bytes: @[u64],
     len: u64
-) -> bool
+) -> bool8
     requires len <= bytes.length {
     |preservation|::natural_literal_valid(bytes, len)
 }

@@ -22,7 +22,7 @@ public const COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION: u32 = 210u32;
 public const COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER: u32 = 217u32;
 
 public data PackageSearchResult [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
 }
 
@@ -33,8 +33,8 @@ public data ImportedPackageEntry [copy] {
 
 public data SideTableProviderSelectionRow [copy] {
     target_profile_id: u64;
-    is_independent_composition: bool;
-    has_provider_package: bool;
+    is_independent_composition: bool8;
+    has_provider_package: bool8;
     provider_package: |consent|::Digest32;
 }
 
@@ -47,7 +47,7 @@ machine orchestration_error(
 
 // 1:1 port of `authorize_current_compilation`.
 public machine authorize_current_compilation(
-    producer_trusted: bool
+    producer_trusted: bool8
 ) -> |outcome|::DiagnosticRecord
     reaches none {
     match producer_trusted {
@@ -61,7 +61,7 @@ public machine authorize_current_compilation(
 public machine verify_runtime_consent(
     accepted: @|consent|::TerminalPermissionAcceptance,
     accepted_text_pool: @[u8],
-    has_subject: bool,
+    has_subject: bool8,
     subject: |consent|::Digest32,
     target_profile_id: u64,
     component_inputs: @[|consent|::ComponentAssumptionInput],
@@ -115,8 +115,8 @@ public machine verify_runtime_consent(
 // - Without consent and zero assumptions: succeeds.
 // - Without consent and non-empty assumptions: refuses with CompilerOrchestrationFailed.
 public machine evaluate_source_consent_policy(
-    has_runtime_consent: bool,
-    consent_check_ok: bool,
+    has_runtime_consent: bool8,
+    consent_check_ok: bool8,
     consent_error: |outcome|::DiagnosticRecord,
     unaccepted_assumption_count: u64
 ) -> |outcome|::DiagnosticRecord
@@ -143,7 +143,7 @@ public const COMPILER_ERROR_CALLING_POLICY_REFUSED: u32 = 232u32;
 public const COMPILER_ERROR_PACKAGE_POLICY_REVIEW_FAILED: u32 = 233u32;
 
 public data FacadeBuildPlanResult [copy] {
-    ok: bool;
+    ok: bool8;
     outcome: |outcome|::CompilerRequestOutcome;
     halt_value: u8;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -151,11 +151,11 @@ public data FacadeBuildPlanResult [copy] {
     selected_target_profile: u8;
     product_kind: u8;
     dependency_count: u64;
-    can_retain_psi: bool;
+    can_retain_psi: bool8;
 }
 
 public data FacadeGraphPlanResult [copy] {
-    ok: bool;
+    ok: bool8;
     outcome: |outcome|::CompilerRequestOutcome;
     halt_value: u8;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -163,7 +163,7 @@ public data FacadeGraphPlanResult [copy] {
 }
 
 public data TargetAdmissionResult [copy] {
-    ok: bool;
+    ok: bool8;
     outcome: |outcome|::CompilerRequestOutcome;
     halt_value: u8;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -173,7 +173,7 @@ public data TargetAdmissionResult [copy] {
 }
 
 public data RuntimeConsentDecision [copy] {
-    has_runtime_consent: bool;
+    has_runtime_consent: bool8;
     consent_result: |consent|::ConsentComparisonResult;
     unaccepted_assumption_count: u64;
 }
@@ -342,7 +342,7 @@ public machine validate_package_graph_request(
 
 machine profile_supports_hosted_native_executable(
     selected_profile: u8
-) -> bool {
+) -> bool8 {
     selected_profile == |backend_target_profile|::PROFILE_LINUX_X64 || selected_profile == |backend_target_profile|::PROFILE_LINUX_ARM64 || selected_profile == |backend_target_profile|::PROFILE_MACOS_ARM64
         || selected_profile == |backend_target_profile|::PROFILE_MACOS_X64 || selected_profile == |backend_target_profile|::PROFILE_WINDOWS_X64
         || selected_profile == |backend_target_profile|::PROFILE_WINDOWS_ARM64
@@ -351,10 +351,10 @@ machine profile_supports_hosted_native_executable(
 // Validate a target profile tag through `{backend_target}`.
 public machine admit_target_profile_id(
     selected_target_profile: u8,
-    require_native_executable: bool
+    require_native_executable: bool8
 ) -> TargetAdmissionResult {
-    let valid_profile: bool = |backend_target_profile|::profile_is_valid(selected_target_profile) && |backend_target_profile|::profile_has_native_realization(selected_target_profile);
-    let executable_ok: bool = match require_native_executable {
+    let valid_profile: bool8 = |backend_target_profile|::profile_is_valid(selected_target_profile) && |backend_target_profile|::profile_has_native_realization(selected_target_profile);
+    let executable_ok: bool8 = match require_native_executable {
         true -> profile_supports_hosted_native_executable(selected_target_profile),
         false -> true
     };
@@ -397,14 +397,14 @@ public machine admit_target_profile_id(
 // Resolve and validate a target profile name through `{backend_target}`.
 public machine admit_target_profile_name(
     requested_target_name: @[u8],
-    require_native_executable: bool
+    require_native_executable: bool8
 ) -> TargetAdmissionResult {
     let resolved_profile: u8 = |backend_target_profile|::profile_from_target_name(requested_target_name);
     admit_target_profile_id(resolved_profile, require_native_executable)
 }
 
 public data FacadeSyncAdmissionResult [copy] {
-    ok: bool;
+    ok: bool8;
     outcome: |outcome|::CompilerRequestOutcome;
     halt_value: u8;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -412,7 +412,7 @@ public data FacadeSyncAdmissionResult [copy] {
 }
 
 public data FacadePolicyReviewResult [copy] {
-    ok: bool;
+    ok: bool8;
     outcome: |outcome|::CompilerRequestOutcome;
     halt_value: u8;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -458,7 +458,7 @@ public machine admit_facade_psi_publication(
 // Declared calling-policy admission before provider selection (`#19349`) via
 // `{psi_artifact_codec}/publication/synchronization.omg`.
 public machine admit_facade_published_calling_policy(
-    requires_host_trust: bool,
+    requires_host_trust: bool8,
     summary: @|psi_sync|::SyncModuleSummary,
     boundaries: @[|psi_sync|::BoundaryDeclRow],
     machines: @[|psi_sync|::SyncMachineRow],
@@ -466,10 +466,10 @@ public machine admit_facade_published_calling_policy(
     operations: @[|psi_sync|::SyncOperationRow],
     declared_policies: @[|psi_sync|::DeclaredPolicyRow],
     entry_machine_id: u64,
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> FacadeSyncAdmissionResult {
-    let admitted: bool = match machines.length <= seen_scratch.length {
+    let admitted: bool8 = match machines.length <= seen_scratch.length {
         false -> false,
         true ->
             |psi_sync|::admits_published_policy(
@@ -528,7 +528,7 @@ public machine review_facade_package_policies(
     operations: @[|psi_sync|::SyncOperationRow],
     declared_policies: @[|psi_sync|::DeclaredPolicyRow],
     roots_out: @mutable [u64],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> FacadePolicyReviewResult {
     let policy_review: |psi_sync|::PolicyReviewResult = match machines.length <= seen_scratch.length {
@@ -587,8 +587,8 @@ public machine select_target_stage(
 // Target and producer admission gate for saved Psi native compilation.
 public machine admit_saved_psi_target(
     target_profile: u8,
-    producer_trusted: bool
-) -> bool {
+    producer_trusted: bool8
+) -> bool8 {
     let target_admission: TargetAdmissionResult = admit_target_profile_id(target_profile, false);
     let producer_check: |outcome|::DiagnosticRecord = authorize_current_compilation(producer_trusted);
     target_admission.ok && !|outcome|::diagnostic_is_error(producer_check)
@@ -597,7 +597,7 @@ public machine admit_saved_psi_target(
 // Live CLI publication target and producer authorization gate.
 public machine admit_checked_publication_target(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     let target_admission: TargetAdmissionResult = admit_target_profile_id(target_profile, false);
     let producer_check: |outcome|::DiagnosticRecord = authorize_current_compilation(true);
     target_admission.ok && !|outcome|::diagnostic_is_error(producer_check)
@@ -609,7 +609,7 @@ public data ExportedComponentDescription [copy] {
     expected_subject: |consent|::Digest32;
     actual_subject: |consent|::Digest32;
     schema_version: u32;
-    verification_valid: bool;
+    verification_valid: bool8;
     independent_supplier_start: u64;
     independent_supplier_count: u64;
     assumption_offset: u64;
@@ -617,19 +617,19 @@ public data ExportedComponentDescription [copy] {
 }
 
 public data CheckedPackageSource [copy] {
-    has_subject: bool;
+    has_subject: bool8;
     subject: |consent|::Digest32;
-    artifact_producer_trusted: bool;
-    independent_packages_valid: bool;
-    emits_component_description: bool;
+    artifact_producer_trusted: bool8;
+    independent_packages_valid: bool8;
+    emits_component_description: bool8;
 }
 
 public data ReviewedPackageProviders [copy] {
-    ok: bool;
+    ok: bool8;
     provider_selection_id: u64;
     direct_imported_count: u64;
     component_assumption_count: u64;
-    has_component_description: bool;
+    has_component_description: bool8;
     component_root: |consent|::Digest32;
     component_subject: |consent|::Digest32;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -681,8 +681,8 @@ public machine search_imported_package(
 machine digest_heap_less(
     left: |consent|::Digest32,
     right: |consent|::Digest32,
-    descending: bool
-) -> bool
+    descending: bool8
+) -> bool8
     reaches none {
     let ord: u8 = |consent|::compare_digest32(left, right);
     match descending {
@@ -695,7 +695,7 @@ machine sift_down_digests(
     values: @mutable [|consent|::Digest32],
     root_index: u64,
     heap_size: u64,
-    descending: bool
+    descending: bool8
 )
     requires root_index < heap_size && heap_size <= values.length
     reaches none
@@ -733,8 +733,8 @@ machine digests_ordered_slice(
     values: @[|consent|::Digest32],
     idx: u64,
     count: u64,
-    descending: bool
-) -> bool
+    descending: bool8
+) -> bool8
     requires idx >= 1u64 && idx <= count && count <= values.length
     reaches none
     terminates by count - idx {
@@ -751,7 +751,7 @@ machine digests_ordered_slice(
 machine sort_digests_heapsort(
     values: @mutable [|consent|::Digest32],
     count: u64,
-    descending: bool
+    descending: bool8
 )
     requires count <= values.length
     reaches none {
@@ -771,7 +771,7 @@ machine sort_digests_heapsort(
         values: @mutable [|consent|::Digest32],
         value_count: u64,
         remaining_roots: u64,
-        descending: bool
+        descending: bool8
     )
         requires value_count <= values.length && remaining_roots <= value_count
         reaches none
@@ -788,7 +788,7 @@ machine sort_digests_heapsort(
     machine drain_heap(
         values: @mutable [|consent|::Digest32],
         heap_size: u64,
-        descending: bool
+        descending: bool8
     )
         requires heap_size <= values.length
         reaches none
@@ -890,7 +890,7 @@ public machine review_package_providers(
                         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
                         true -> {
                             mutable pending_count: u64 = 0u64;
-                            mutable pending_strictly_desc: bool = true;
+                            mutable pending_strictly_desc: bool8 = true;
                             seed_reverse_pending_slice(
                                 direct_suppliers,
                                 direct_suppliers.length,
@@ -898,7 +898,7 @@ public machine review_package_providers(
                                 @mutable pending_count,
                                 @mutable pending_strictly_desc
                             );
-                            let catalog_sorted: bool = catalog_is_strictly_ascending_csr(descriptions);
+                            let catalog_sorted: bool8 = catalog_is_strictly_ascending_csr(descriptions);
                             mutable imported_count: u64 = 0u64;
                             let closure_status: u32 = expand_closure_csr(
                                 descriptions,
@@ -915,7 +915,7 @@ public machine review_package_providers(
                                 false -> failed_reviewed_providers_summary(orchestration_error(closure_status)),
                                 true -> {
                                     mutable gathered_count: u64 = 0u64;
-                                    let gather_ok: bool = match imported_count <= imported_scratch.length {
+                                    let gather_ok: bool8 = match imported_count <= imported_scratch.length {
                                         false -> false,
                                         true ->
                                             gather_from_imported_csr(
@@ -945,7 +945,7 @@ public machine review_package_providers(
                                                         true -> failed_reviewed_providers_summary(auth_diag),
                                                         false -> {
                                                             mutable direct_imported_count: u64 = 0u64;
-                                                            let retain_ok: bool = match imported_count <= imported_scratch.length {
+                                                            let retain_ok: bool8 = match imported_count <= imported_scratch.length {
                                                                 true ->
                                                                     retain_direct_suppliers_csr(
                                                                         @imported_scratch[..imported_count],
@@ -989,7 +989,7 @@ public machine review_package_providers(
         remaining: u64,
         stack: @mutable [|consent|::Digest32],
         stack_count: @mutable u64,
-        stack_strictly_desc: @mutable bool
+        stack_strictly_desc: @mutable bool8
     )
         requires remaining <= suppliers.length && suppliers.length <= stack.length
         reaches none
@@ -1025,7 +1025,7 @@ public machine review_package_providers(
 
     machine catalog_is_strictly_ascending_csr(
         catalog: @[ExportedComponentDescription]
-    ) -> bool
+    ) -> bool8
         reaches none {
         match catalog.length <= 1u64 {
             true -> true,
@@ -1035,7 +1035,7 @@ public machine review_package_providers(
         machine scan_sorted(
             entries: @[ExportedComponentDescription],
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx >= 1u64 && idx <= entries.length
             reaches none
             terminates by entries.length - idx {
@@ -1125,7 +1125,7 @@ public machine review_package_providers(
         table_count: @mutable u64,
         insert_slot: u64,
         entry: ImportedPackageEntry
-    ) -> bool
+    ) -> bool8
         reaches none {
         let cur: u64 = $table_count;
         match cur < table.length && insert_slot <= cur {
@@ -1165,9 +1165,9 @@ public machine review_package_providers(
         imported_len: u64,
         stack: @mutable [|consent|::Digest32],
         stack_count: @mutable u64,
-        stack_strictly_desc: @mutable bool,
+        stack_strictly_desc: @mutable bool8,
         sup_idx: u64,
-        added_any: bool
+        added_any: bool8
     ) -> u32
         requires sup_start <= sup_pool.length && sup_count <= sup_pool.length - sup_start
         requires sup_idx <= sup_count && imported_len <= imported_table.length
@@ -1251,10 +1251,10 @@ public machine review_package_providers(
     // Record the import before following its edges, including self-edges.
     machine expand_closure_csr(
         catalog: @[ExportedComponentDescription],
-        catalog_sorted: bool,
+        catalog_sorted: bool8,
         supplier_pool: @[|consent|::Digest32],
         pending: @mutable [|consent|::Digest32],
-        sorted: @mutable bool,
+        sorted: @mutable bool8,
         imported: @mutable [ImportedPackageEntry],
         imported_count: @mutable u64,
         remaining_imports: u64,
@@ -1344,7 +1344,7 @@ public machine review_package_providers(
         entry_count: u64,
         gathered: @mutable [|consent|::ComponentAssumptionInput],
         gathered_count: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires entry_idx <= entry_count && entry_count <= imported_table.length
         reaches none
         terminates by entry_count - entry_idx {
@@ -1356,7 +1356,7 @@ public machine review_package_providers(
                     false -> false,
                     true -> {
                         let description: ExportedComponentDescription = catalog[entry.description_index];
-                        let copied: bool = copy_component_slice_csr(
+                        let copied: bool8 = copy_component_slice_csr(
                             pool,
                             description.assumption_offset,
                             description.assumption_count,
@@ -1381,7 +1381,7 @@ public machine review_package_providers(
         row_offset: u64,
         gathered: @mutable [|consent|::ComponentAssumptionInput],
         gathered_count: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires row_offset <= slice_count
         reaches none
         terminates by slice_count - row_offset {
@@ -1413,7 +1413,7 @@ public machine review_package_providers(
         index: u64,
         output: @mutable [ImportedPackageEntry],
         written: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires index <= roots.length
         reaches none
         terminates by roots.length - index {
@@ -1545,7 +1545,7 @@ public machine verify_runtime_consent_slices(
     accepted_permissions: @[|consent|::RuntimeServicePermission],
     accepted_assumptions: @[|consent|::PackagePolicyComponentAssumption],
     accepted_text_pool: @[u8],
-    has_subject: bool,
+    has_subject: bool8,
     subject: |consent|::Digest32,
     target_profile_id: u64,
     component_inputs: @[|consent|::ComponentAssumptionInput],

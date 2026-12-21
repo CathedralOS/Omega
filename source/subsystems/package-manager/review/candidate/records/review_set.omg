@@ -25,7 +25,7 @@ public const MAX_CUSTODY_ENTRIES: u64 = 32u64;
 public data PackageCheckedContext [copy] {
     purpose: u8;
     target_id: u32;
-    has_build_execution_profile: bool;
+    has_build_execution_profile: bool8;
     build_execution_profile_id: u32;
 }
 
@@ -38,7 +38,7 @@ public data SemanticBindingEntry [copy] {
 
 public data SemanticBindingReviewCandidate [copy] {
     binding: SemanticBindingEntry;
-    has_settled_permissions: bool;
+    has_settled_permissions: bool8;
     settled_permission_count: u32;
     settled_permission_hash: u64;
 }
@@ -57,15 +57,15 @@ public data CompilerIssuedPackageReviewSet [copy] {
 }
 
 public data OptReviewIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data SourceCustodyEntry [copy] {
     package_id: u32;
-    has_captured_source: bool;
-    snapshot_valid: bool;
-    selection_evidence_valid: bool;
+    has_captured_source: bool8;
+    snapshot_valid: bool8;
+    selection_evidence_valid: bool8;
 }
 
 public data SourceCustodyClosure [copy] {
@@ -83,7 +83,7 @@ public data CustodyVerifyResult [copy] {
 public machine checked_context_eq(
     a: PackageCheckedContext,
     b: PackageCheckedContext
-) -> bool {
+) -> bool8 {
     a.purpose == b.purpose && a.target_id == b.target_id && a.has_build_execution_profile == b.has_build_execution_profile && (!a.has_build_execution_profile
         || a.build_execution_profile_id == b.build_execution_profile_id)
 }

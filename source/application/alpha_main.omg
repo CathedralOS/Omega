@@ -23,7 +23,7 @@ machine entry_start()
 // authored Product each need their own addressable frame.
 machine compile_request(
     request: @[u8],
-    truncated: bool,
+    truncated: bool8,
     response: @mutable [u8]
 ) -> |alpha_entry|::StandaloneDispatchOutcome
     requires response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY

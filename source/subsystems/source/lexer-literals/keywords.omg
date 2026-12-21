@@ -36,7 +36,7 @@ public machine is_identifier(
     src: @[u8],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     is_word(src, start, len) && classify_keyword(src, start, len) == IDENT
 }
 
@@ -44,7 +44,7 @@ public machine is_word(
     src: @[u8],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     transition len > 0 && start < 1000000000 && len < 1000000000 && start <= src.length && len <= src.length - start {
         true -> check_first(src, start, start + len),
         _ -> false
@@ -54,10 +54,10 @@ public machine is_word(
         src: @[u8],
         s: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires s < end, end < 2000000000, end <= src.length {
         let b: u8 = src[s];
-        let ok0: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+        let ok0: bool8 = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
         transition ok0 {
             true -> walk(src, s + 1, end),
             _ -> false
@@ -68,13 +68,13 @@ public machine is_word(
         src: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires i <= end, end < 2000000000, end <= src.length
         terminates by end - i {
         transition i < end {
             true -> {
                 let b: u8 = src[i];
-                let ok: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95;
+                let ok: bool8 = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95;
                 transition ok {
                     true -> walk(src, i + 1, end),
                     _ -> false
@@ -90,7 +90,7 @@ public machine span_eq_bytes(
     start: u64,
     len: u64,
     lit: @[u8]
-) -> bool {
+) -> bool8 {
     transition start <= src.length && len <= src.length - start {
         true ->
             |st|::source_bytes_eq(src, |st|::SourceByteRange { start: start, end: start + len }, lit, |st|::SourceByteRange { start: 0u64, end: lit.length }),

@@ -25,8 +25,8 @@ machine plain_integer_operand(
     parameters: @[|machines|::StateParameterNode],
     operand: |rel|::PageHandle,
     typed: @|tside|::TypedSyntaxSideTable,
-    address_operation: bool
-) -> bool {
+    address_operation: bool8
+) -> bool8 {
     let index: u64 = operand.arena_index as u64;
     transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
         false -> false,
@@ -56,8 +56,8 @@ machine plain_integer_operand(
         parameters: @[|machines|::StateParameterNode],
         sym: u32,
         typed: @|tside|::TypedSyntaxSideTable,
-        address_operation: bool
-    ) -> bool {
+        address_operation: bool8
+    ) -> bool8 {
         transition sym > 0 && sym <= resolved.symbol_count {
             false -> false,
             true -> {
@@ -100,7 +100,7 @@ machine plain_integer_operand(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         read: |rel|::PageHandle,
         typed: @|tside|::TypedSyntaxSideTable
-    ) -> bool {
+    ) -> bool8 {
         let id: u64 = read.arena_index as u64;
         transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
             false -> false,
@@ -114,7 +114,7 @@ machine plain_integer_operand(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         field: u32
-    ) -> bool {
+    ) -> bool8 {
         transition field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
             false -> false,
             true -> {
@@ -137,7 +137,7 @@ machine plain_integer_operand(
     machine local_record(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner: u32
-    ) -> bool {
+    ) -> bool8 {
         transition owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
             false -> false,
             true -> {
@@ -151,7 +151,7 @@ machine plain_integer_operand(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         reference: |rel|::PageHandle
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = reference.arena_index as u64;
         index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length
             && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Named && |type_declarations|::lookup_symbol_kind(
@@ -168,7 +168,7 @@ public machine address(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     expression: |exprs|::TableBinaryExpression,
-    scoped: bool,
+    scoped: bool8,
     left: u32,
     right: u32,
     start: u64,
@@ -201,7 +201,7 @@ public machine address(
     machine primitive_tag(
         op: u8,
         ty: u32,
-        right: bool
+        right: bool8
     ) -> u8 {
         match {
             ty == |tside|::TYPE_ADDRESS -> |primitive|::PRIM_ADDR,
@@ -218,7 +218,7 @@ public machine address(
         operand: |rel|::PageHandle,
         ty: u32,
         typed: @|tside|::TypedSyntaxSideTable
-    ) -> bool {
+    ) -> bool8 {
         let id: u64 = operand.arena_index as u64;
         transition {
             ty != |tside|::TYPE_UNTYPED_INT -> plain_integer_operand(tables, resolved, parameters, operand, typed, true),
@@ -254,7 +254,7 @@ machine is_type_operand(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     operand: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let index: u64 = operand.arena_index as u64;
     transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
         false -> false,
@@ -277,14 +277,14 @@ public machine integer_operand(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     |tside|::is_int_type(@typed.pool, ty) || |type_declarations|::policy_integer_parameter(resolved, typed, ty)
 }
 
 public machine integer_literal(
     tables: @|trees|::SyntaxTreeTables,
     handle: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let id: u64 = handle.arena_index as u64;
     id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && (tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Integer)
 }
@@ -296,18 +296,18 @@ public machine comparison(
     left: u32,
     right: u32,
     expression: |exprs|::TableBinaryExpression,
-    has_scoped_operator: bool,
-    mathematical: bool,
+    has_scoped_operator: bool8,
+    mathematical: bool8,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let lhs: u8 = |tside|::type_kind(@typed.pool, left);
     let rhs: u8 = |tside|::type_kind(@typed.pool, right);
-    let compatible: bool = |tside|::types_compatible(@typed.pool, left, right);
-    let equality: bool = expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual;
-    let contextual: bool = equality && !has_scoped_operator && left != right;
-    let accepted: bool = match {
+    let compatible: bool8 = |tside|::types_compatible(@typed.pool, left, right);
+    let equality: bool8 = expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual;
+    let contextual: bool8 = equality && !has_scoped_operator && left != right;
+    let accepted: bool8 = match {
         // Ordinary equality must not turn a shared proof type into a runtime carrier.
         lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> mathematical,
         left == right && |type_declarations|::policy_integer_parameter(resolved, typed, left) -> true,
@@ -339,9 +339,9 @@ public machine comparison(
         contextual && right == |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, left) ->
             |destinations|::case_destination_type(tables, resolved, expression.right, left, typed) == left,
         equality -> {
-            let lhs_is_type: bool = is_type_operand(tables, resolved, expression.left);
-            let rhs_is_type: bool = is_type_operand(tables, resolved, expression.right);
-            let type_equation: bool = left != |tside|::TYPE_NONE && right != |tside|::TYPE_NONE && (lhs_is_type || rhs_is_type);
+            let lhs_is_type: bool8 = is_type_operand(tables, resolved, expression.left);
+            let rhs_is_type: bool8 = is_type_operand(tables, resolved, expression.right);
+            let type_equation: bool8 = left != |tside|::TYPE_NONE && right != |tside|::TYPE_NONE && (lhs_is_type || rhs_is_type);
             let pair: |sel_eq|::EqualityOperandPairOutcome = |call_item|::classify_equality_pair_canonical(
                 left,
                 right,

@@ -21,7 +21,7 @@ public machine derive_build_declaration_commitment(
 public machine commitments_equal(
     left_digest: [u8; 32],
     right_digest: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     |grw|::commitments_equal(left_digest, right_digest)
 }

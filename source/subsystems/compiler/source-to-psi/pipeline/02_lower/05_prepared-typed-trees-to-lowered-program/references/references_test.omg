@@ -10,7 +10,7 @@ public trait Stage05ReferencesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -854,8 +854,8 @@ machine init_long_referent_segments_step(
 }
 
 machine fill_bools_step(
-    dst: @mutable [bool],
-    val: bool,
+    dst: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= dst.length
@@ -917,7 +917,7 @@ public machine test_default_obligations_unbounded_path_and_places_slices()
 
     // Positive twin: pre-dirty contents scratch verifies lazy zeroing and >64 place lookup + >16 path buffer.
     mutable read_path_24: [|re|::PathSegment; 24];
-    mutable contents_80: [bool; 80];
+    mutable contents_80: [bool8; 80];
     fill_bools_step(@mutable contents_80[..], true, 0u64);
     let ok_res: |defo|::InstallDefaultsResult = |entry|::install_machine_default_obligations_into(
         @blocks[..],
@@ -961,7 +961,7 @@ public machine test_default_obligations_unbounded_path_and_places_slices()
     require_true(!short_path_res.ok);
 
     // Negative twin 2: undersized 64-entry contents slice fails closed for 72 places.
-    mutable contents_64: [bool; 64];
+    mutable contents_64: [bool8; 64];
     let short_places_res: |defo|::InstallDefaultsResult = |entry|::install_machine_default_obligations_into(
         @blocks[..],
         @ops[..],

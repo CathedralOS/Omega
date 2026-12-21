@@ -24,7 +24,7 @@ public machine with_ve_bufs<const Test: VeTestFn>()
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

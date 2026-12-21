@@ -9,22 +9,22 @@ public const COHORT_SITE_ERR_CONFLICTING_OPERANDS: u8 = 3u8;
 public const COHORT_SITE_ERR_CONFLICTING_SYNTHESIS: u8 = 4u8;
 
 public data OwnerSiteObservation [copy] {
-    has_left: bool;
+    has_left: bool8;
     left_identity: u64;
-    left_is_plain_builtin: bool;
-    has_right: bool;
+    left_is_plain_builtin: bool8;
+    has_right: bool8;
     right_identity: u64;
-    right_is_plain_builtin: bool;
-    has_own_synthesis: bool;
+    right_is_plain_builtin: bool8;
+    has_own_synthesis: bool8;
     own_synthesis_identity: u64;
 }
 
 public data CohortSiteCheck [copy] {
     status: u8;
-    has_both_operands: bool;
+    has_both_operands: bool8;
     left_identity: u64;
     right_identity: u64;
-    has_own_synthesis: bool;
+    has_own_synthesis: bool8;
     own_synthesis_identity: u64;
 }
 
@@ -37,18 +37,18 @@ public data StructuralFoldSummary [copy] {
     live_variants: u32;
     and_nodes: u32;
     or_nodes: u32;
-    empty_fallback_bool: bool;
-    emitted_any: bool;
+    empty_fallback_bool: bool8;
+    emitted_any: bool8;
 }
 
 machine check_rest_owners(
     observations: @[OwnerSiteObservation],
     cursor: u64,
-    prev_has_left: bool,
+    prev_has_left: bool8,
     prev_left_id: u64,
-    prev_has_right: bool,
+    prev_has_right: bool8,
     prev_right_id: u64,
-    prev_has_own: bool,
+    prev_has_own: bool8,
     prev_own_id: u64
 ) -> CohortSiteCheck
     requires cursor <= observations.length
@@ -65,7 +65,7 @@ machine check_rest_owners(
             },
         false -> {
             let obs: OwnerSiteObservation = observations[cursor];
-            let invalid_id: bool = (obs.has_left && obs.left_identity == 0u64) || (obs.has_right && obs.right_identity == 0u64);
+            let invalid_id: bool8 = (obs.has_left && obs.left_identity == 0u64) || (obs.has_right && obs.right_identity == 0u64);
             transition invalid_id {
                 true ->
                     CohortSiteCheck {
@@ -77,7 +77,7 @@ machine check_rest_owners(
                         own_synthesis_identity: 0u64
                     },
                 false -> {
-                    let operand_conflict: bool = obs.has_left != prev_has_left || obs.has_right != prev_has_right || (obs.has_left && obs.left_identity != prev_left_id)
+                    let operand_conflict: bool8 = obs.has_left != prev_has_left || obs.has_right != prev_has_right || (obs.has_left && obs.left_identity != prev_left_id)
                         || (obs.has_right && obs.right_identity != prev_right_id);
                     transition operand_conflict {
                         true ->
@@ -90,7 +90,7 @@ machine check_rest_owners(
                                 own_synthesis_identity: 0u64
                             },
                         false -> {
-                            let synth_conflict: bool = obs.has_own_synthesis != prev_has_own || (obs.has_own_synthesis && obs.own_synthesis_identity != prev_own_id);
+                            let synth_conflict: bool8 = obs.has_own_synthesis != prev_has_own || (obs.has_own_synthesis && obs.own_synthesis_identity != prev_own_id);
                             transition synth_conflict {
                                 true ->
                                     CohortSiteCheck {
@@ -138,7 +138,7 @@ public machine evaluate_cohort_equality_owners(
             },
         false -> {
             let first: OwnerSiteObservation = observations[0u64];
-            let single_plain_builtin: bool = observations.length == 1u64 && !first.has_own_synthesis && (!first.has_left || first.left_is_plain_builtin)
+            let single_plain_builtin: bool8 = observations.length == 1u64 && !first.has_own_synthesis && (!first.has_left || first.left_is_plain_builtin)
                 && (!first.has_right || first.right_is_plain_builtin);
             transition single_plain_builtin {
                 true ->
@@ -151,7 +151,7 @@ public machine evaluate_cohort_equality_owners(
                         own_synthesis_identity: 0u64
                     },
                 false -> {
-                    let invalid_first: bool = (first.has_left && first.left_identity == 0u64) || (first.has_right && first.right_identity == 0u64);
+                    let invalid_first: bool8 = (first.has_left && first.left_identity == 0u64) || (first.has_right && first.right_identity == 0u64);
                     transition invalid_first {
                         true ->
                             CohortSiteCheck {
@@ -205,8 +205,8 @@ machine fold_variants_loop(
             },
         false -> {
             let v: VariantCompareRow = variants[cursor];
-            let skip_left: bool = left_literal_case != 0u32 && left_literal_case != v.variant_symbol;
-            let skip_right: bool = right_literal_case != 0u32 && right_literal_case != v.variant_symbol;
+            let skip_left: bool8 = left_literal_case != 0u32 && left_literal_case != v.variant_symbol;
+            let skip_right: bool8 = right_literal_case != 0u32 && right_literal_case != v.variant_symbol;
             transition skip_left || skip_right {
                 true -> fold_variants_loop(variants, left_literal_case, right_literal_case, cursor + 1u64, live_variants, and_nodes, or_nodes),
                 false -> {

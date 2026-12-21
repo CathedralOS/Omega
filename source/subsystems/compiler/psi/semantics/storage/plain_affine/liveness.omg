@@ -14,7 +14,7 @@ public machine bit_u64(
 /// 1:1 port of `BorrowedAddressLiveness::is_live`.
 public machine borrowed_address_is_live(
     block_end: u32,
-    has_last_use: bool,
+    has_last_use: bool8,
     last_use_pos: u32,
     query_pos: u32
 ) -> u32 {
@@ -41,7 +41,7 @@ public machine compute_live_entries_csr(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     live_out: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match block_count > uses_masks.length || block_count > def_masks.length || block_count > live_out.length || block_count >= succ_offsets.length {
         true -> false,
         false ->
@@ -59,7 +59,7 @@ public machine compute_live_entries_csr(
         succ_targets: @[u64],
         cursor: u64,
         end_pos: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= end_pos && end_pos <= succ_targets.length
         terminates by end_pos - cursor {
         transition cursor < end_pos {
@@ -77,7 +77,7 @@ public machine compute_live_entries_csr(
         succ_offsets: @[u64],
         succ_targets: @[u64],
         b: u64
-    ) -> bool
+    ) -> bool8
         requires block_count < succ_offsets.length && b <= block_count
         terminates by block_count - b {
         transition b < block_count {
@@ -144,8 +144,8 @@ public machine compute_live_entries_csr(
         succ_targets: @[u64],
         live_out: @mutable [u64],
         remaining: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires block_count <= uses_masks.length
             && block_count <= def_masks.length
             && block_count < succ_offsets.length
@@ -163,7 +163,7 @@ public machine compute_live_entries_csr(
                     false -> 0u64
                 };
                 let before: u64 = (out_union & ~def_masks[b]) | uses_masks[b];
-                let did_change: bool = live_out[b] != before;
+                let did_change: bool8 = live_out[b] != before;
                 live_out[b] = before;
                 sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, b, changed || did_change)
             }
@@ -178,13 +178,13 @@ public machine compute_live_entries_csr(
         succ_targets: @[u64],
         live_out: @mutable [u64],
         remaining_rounds: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= uses_masks.length && block_count <= def_masks.length && block_count < succ_offsets.length && block_count <= live_out.length
         terminates by remaining_rounds {
         transition remaining_rounds == 0u64 {
             true -> false,
             false -> {
-                let changed: bool = sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, block_count, false);
+                let changed: bool8 = sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, block_count, false);
                 match changed {
                     false -> true,
                     true -> rounds_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, remaining_rounds - 1u64)

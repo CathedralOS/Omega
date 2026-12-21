@@ -18,10 +18,10 @@ public machine constants_uses_retain_scalar_numeric_landing(
 }
 
 public machine constants_uses_module_type_scoped_carrier_accessible(
-    carrier_exists: bool,
-    carrier_is_public: bool,
-    same_source_package: bool
-) -> bool {
+    carrier_exists: bool8,
+    carrier_is_public: bool8,
+    same_source_package: bool8
+) -> bool8 {
     |carriers|::module_type_scoped_carrier_accessible(carrier_exists, carrier_is_public, same_source_package)
 }
 

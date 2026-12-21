@@ -16,7 +16,7 @@ public data BoundsOrderHeader [copy] {
 machine order_pair_eq(
     left: TermOrderPair,
     right: TermOrderPair
-) -> bool {
+) -> bool8 {
     left.lower == right.lower && left.upper == right.upper
 }
 
@@ -32,7 +32,7 @@ machine bounds_order_scan_inline(
     entry_count: u64,
     pair: TermOrderPair,
     position: u64
-) -> bool
+) -> bool8
     requires position <= entry_count && entry_count <= entries.length
     terminates by entry_count - position {
     transition position == entry_count {
@@ -110,7 +110,7 @@ machine index_order(
     slots: @mutable [u32],
     count: u64,
     pair: TermOrderPair
-) -> bool
+) -> bool8
     requires count <= entries.length && count < MAX_U32_SLOT_ENTRIES && slots.length > 0 {
     let first: u64 = hash_order_pair(pair) % slots.length;
     let slot: u64 = probe(entries, count, @slots[..], pair, first, slots.length);
@@ -128,7 +128,7 @@ machine promote(
     entry_count: u64,
     slots: @mutable [u32],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_count <= MAX_U32_SLOT_ENTRIES
     requires slots.length > 0u64
@@ -152,7 +152,7 @@ public machine contains_order(
     entries: @[TermOrderPair],
     slots: @[u32],
     pair: TermOrderPair
-) -> bool {
+) -> bool8 {
     let count: u64 = header.entry_count;
     transition {
         count > entries.length -> false,
@@ -174,7 +174,7 @@ public machine record(
     mutual_orders: @mutable [TermOrderPair],
     lower: u64,
     upper: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = header.entry_count;
     let mutual: u64 = header.mutual_count;
     let pair: TermOrderPair = TermOrderPair { lower: lower, upper: upper };
@@ -184,7 +184,7 @@ public machine record(
         lower == upper || count >= entries.length || count >= MAX_U32_SLOT_ENTRIES || mutual > mutual_orders.length -> false,
         count >= BOUNDS_ORDER_INLINE_LIMIT && count >= slots.length -> false,
         _ -> {
-            let paired: bool = contains_order(prior, @entries[..], @slots[..], reverse);
+            let paired: bool8 = contains_order(prior, @entries[..], @slots[..], reverse);
             transition {
                 paired && mutual >= mutual_orders.length -> false,
                 !insert(entries, slots, count, pair) -> false,
@@ -209,7 +209,7 @@ machine insert(
     slots: @mutable [u32],
     count: u64,
     pair: TermOrderPair
-) -> bool
+) -> bool8
     requires count < entries.length && count < MAX_U32_SLOT_ENTRIES {
     transition {
         count <= BOUNDS_ORDER_INLINE_LIMIT -> {

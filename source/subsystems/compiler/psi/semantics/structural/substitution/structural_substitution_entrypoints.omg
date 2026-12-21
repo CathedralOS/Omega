@@ -6,7 +6,7 @@ use substitution.omg;
 
 public machine structural_substitution_validate_strictly_increasing_ids(
     ids: @[u32]
-) -> bool {
+) -> bool8 {
     |claims|::validate_strictly_increasing_ids(ids)
 }
 
@@ -14,7 +14,7 @@ public machine structural_substitution_path_equals(
     segments: @[|claims|::ClaimPathSeg],
     left: |claims|::PathSlice,
     right: |claims|::PathSlice
-) -> bool {
+) -> bool8 {
     |claims|::path_equals(segments, left, right)
 }
 
@@ -27,9 +27,9 @@ public machine structural_substitution_lookup_sorted_value(
 
 public machine structural_substitution_can_embed_math_replacement(
     source_type: u32,
-    replacement_is_int: bool,
+    replacement_is_int: bool8,
     replacement_type: u32
-) -> bool {
+) -> bool8 {
     |substitution|::can_embed_math_replacement(source_type, replacement_is_int, replacement_type)
 }
 
@@ -38,7 +38,7 @@ public machine structural_substitution_matches_claim_paths(
     segments: @[|claims|::ClaimPathSeg],
     returns: @[|claims|::ReturnSlice],
     bindings: @[|claims|::ReturnClaimBinding]
-) -> bool {
+) -> bool8 {
     |claims|::matches_claim_paths(catalogue, segments, returns, bindings)
 }
 
@@ -48,7 +48,7 @@ public machine structural_substitution_matches_claim_paths_with_scratch(
     returns: @[|claims|::ReturnSlice],
     bindings: @[|claims|::ReturnClaimBinding],
     claim_marks: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |claims|::matches_claim_paths_with_scratch(catalogue, segments, returns, bindings, claim_marks)
 }
 
@@ -58,7 +58,7 @@ public machine structural_substitution_check_bound_scalar_limits(
     args: @[|substitution|::SortedArgBinding],
     max_depth: u64,
     max_nodes: u64
-) -> bool {
+) -> bool8 {
     |substitution|::check_bound_scalar_limits(nodes, root_idx, args, max_depth, max_nodes)
 }
 
@@ -69,6 +69,6 @@ public machine structural_substitution_check_bound_scalar_limits_with_scratch(
     max_depth: u64,
     max_nodes: u64,
     stack: @mutable [|substitution|::BoundFrame]
-) -> bool {
+) -> bool8 {
     |substitution|::check_bound_scalar_limits_with_scratch(nodes, root_idx, args, max_depth, max_nodes, stack)
 }

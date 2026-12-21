@@ -45,7 +45,7 @@ machine same(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= left.length && left.length == right.length
     terminates by left.length - index {
     transition {
@@ -99,7 +99,7 @@ public machine intern(
     pool: @mutable StringPool,
     start: u32,
     text: @[u8]
-) -> bool {
+) -> bool8 {
     let slot: u64 = pool.count;
     let bucket: u64 = hash(text, 0, 14695981039346656037u64) % BUCKETS;
     let base: u64 = pool.used;

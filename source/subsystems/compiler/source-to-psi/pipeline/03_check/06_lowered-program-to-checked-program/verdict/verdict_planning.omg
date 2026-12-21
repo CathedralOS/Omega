@@ -31,12 +31,12 @@ public data AffineOutcome [copy] {
     machine_id: u32;
     kind: u8;
     refusal_code: u32;
-    has_borrow_ends: bool;
-    has_unavailable: bool;
+    has_borrow_ends: bool8;
+    has_unavailable: bool8;
 }
 
 public data AffineSummary [copy] {
-    decided: bool;
+    decided: bool8;
     decided_kind: u8;
     decided_machine: u32;
     decided_code: u32;
@@ -81,7 +81,7 @@ machine unsupported_contains(
     count: u64,
     machine_id: u32,
     i: u64
-) -> bool
+) -> bool8
     requires i <= count, count <= notes.length
     terminates by count - i {
     transition i < count {
@@ -126,7 +126,7 @@ machine reduce_affine_loop(
     notes: @mutable [UnsupportedNote],
     i: u64,
     unsup_count: u64,
-    has_unsup: bool,
+    has_unsup: bool8,
     first_unsup_machine: u32,
     first_unsup_code: u32,
     unsup_total: u64,
@@ -257,7 +257,7 @@ public machine reduce_affine_outcomes(
 machine witness_task_precedes(
     left: WitnessTask,
     right: WitnessTask
-) -> bool {
+) -> bool8 {
     left.blocks > right.blocks || (left.blocks == right.blocks && left.input_index < right.input_index)
 }
 
@@ -411,7 +411,7 @@ machine template_lt(
     a_gen: u32,
     b_idx: u32,
     b_gen: u32
-) -> bool {
+) -> bool8 {
     a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
 }
 
@@ -500,7 +500,7 @@ public machine partition_template_forms(
 
 public data AuthoredBranchRow [copy] {
     block_id: u32;
-    has_span: bool;
+    has_span: bool8;
     span_key: u64;
 }
 
@@ -515,7 +515,7 @@ machine bsearch_sorted_u32(
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires upper_bound <= values.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
@@ -556,7 +556,7 @@ machine bsearch_sorted_u64(
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires upper_bound <= values.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
@@ -686,7 +686,7 @@ machine sort_u64_heapsort(
 machine spanned_cand_precedes(
     left: SpannedCandidateRow,
     right: SpannedCandidateRow
-) -> bool {
+) -> bool8 {
     left.span_key < right.span_key || (left.span_key == right.span_key && left.branch_index < right.branch_index)
 }
 
@@ -785,7 +785,7 @@ machine sort_spanned_cands_heapsort(
 machine clear_keep_flags(
     slot_index: u64,
     count: u64,
-    flags: @mutable [bool]
+    flags: @mutable [bool8]
 )
     requires slot_index <= count && count <= flags.length
     terminates by count - slot_index {
@@ -812,7 +812,7 @@ machine classify_authored_branches(
     reachable_count: u64,
     impossible_count: u64,
     reachable_spans: @mutable [u64],
-    is_impossible: @mutable [bool]
+    is_impossible: @mutable [bool8]
 ) -> ClassifyCounts
     requires branch_index <= branch_count && branch_count <= branches.length
     requires branch_count <= is_impossible.length
@@ -828,7 +828,7 @@ machine classify_authored_branches(
             },
         false -> {
             let row: AuthoredBranchRow = branches[branch_index];
-            let refuted: bool = bsearch_sorted_u32(sorted_impossible_blocks, row.block_id, 0u64, impossible_block_count, impossible_block_count);
+            let refuted: bool8 = bsearch_sorted_u32(sorted_impossible_blocks, row.block_id, 0u64, impossible_block_count, impossible_block_count);
             is_impossible[branch_index] = refuted;
             match refuted {
                 true ->
@@ -872,12 +872,12 @@ machine collect_spanned_impossible(
     branch_index: u64,
     branch_count: u64,
     branches: @[AuthoredBranchRow],
-    is_impossible: @[bool],
+    is_impossible: @[bool8],
     reachable_spans: @[u64],
     reachable_count: u64,
     spanned_count: u64,
     spanned_cands: @mutable [SpannedCandidateRow],
-    keep_flags: @mutable [bool]
+    keep_flags: @mutable [bool8]
 ) -> u64
     requires branch_index <= branch_count && branch_count <= branches.length
     requires branch_count <= is_impossible.length && branch_count <= keep_flags.length
@@ -898,7 +898,7 @@ machine collect_spanned_impossible(
                             spanned_count
                         },
                         false -> {
-                            let is_reachable: bool = bsearch_sorted_u64(reachable_spans, row.span_key, 0u64, reachable_count, reachable_count);
+                            let is_reachable: bool8 = bsearch_sorted_u64(reachable_spans, row.span_key, 0u64, reachable_count, reachable_count);
                             match !is_reachable && spanned_count < spanned_cands.length {
                                 true -> {
                                     spanned_cands[spanned_count] = SpannedCandidateRow { span_key: row.span_key, branch_index: branch_index };
@@ -930,7 +930,7 @@ machine mark_earliest_spanned_keepers(
     spanned_count: u64,
     spanned_cands: @[SpannedCandidateRow],
     branch_count: u64,
-    keep_flags: @mutable [bool]
+    keep_flags: @mutable [bool8]
 )
     requires slot_index <= spanned_count && spanned_count <= spanned_cands.length
     requires branch_count <= keep_flags.length
@@ -939,7 +939,7 @@ machine mark_earliest_spanned_keepers(
         true -> {},
         false -> {
             let cur: SpannedCandidateRow = spanned_cands[slot_index];
-            let is_first_for_span: bool = match slot_index == 0u64 {
+            let is_first_for_span: bool8 = match slot_index == 0u64 {
                 true -> true,
                 false -> spanned_cands[slot_index - 1u64].span_key != cur.span_key
             };
@@ -957,7 +957,7 @@ machine mark_earliest_spanned_keepers(
 machine emit_kept_branch_indices(
     branch_index: u64,
     branch_count: u64,
-    keep_flags: @[bool],
+    keep_flags: @[bool8],
     out_count: u64,
     out_branch_indices: @mutable [u64]
 ) -> u64
@@ -986,8 +986,8 @@ public machine select_impossible_authored_arms(
     sorted_impossible_blocks: @[u32],
     impossible_block_count: u64,
     reachable_spans: @mutable [u64],
-    is_impossible: @mutable [bool],
-    keep_flags: @mutable [bool],
+    is_impossible: @mutable [bool8],
+    keep_flags: @mutable [bool8],
     spanned_cands: @mutable [SpannedCandidateRow],
     out_branch_indices: @mutable [u64]
 ) -> u64

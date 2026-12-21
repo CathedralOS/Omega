@@ -48,6 +48,6 @@ public machine push_positional(
 
 public machine valid_target_name(
     token: @[u8]
-) -> bool {
+) -> bool8 {
     token.length > 0u64 && token[0u64] != 45u8
 }

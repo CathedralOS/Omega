@@ -38,7 +38,7 @@ public data PsiOptimizationSelections [copy] {
 }
 
 public data PsiOptBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     duplicate_tag: u8;
     selections: PsiOptimizationSelections;
 }
@@ -57,7 +57,7 @@ public data PsiOptEncodeResult [copy] {
 
 public machine psi_opt_is_valid_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= 9u8
 }
 
@@ -81,7 +81,7 @@ public machine psi_opt_sel_empty(
 
 public machine psi_opt_sel_is_empty(
     sel: PsiOptimizationSelections
-) -> bool {
+) -> bool8 {
     sel.mask == 0u16
 }
 
@@ -94,14 +94,14 @@ public machine psi_opt_sel_len(
 public machine psi_opt_sel_contains(
     sel: PsiOptimizationSelections,
     tag: u8
-) -> bool {
+) -> bool8 {
     (sel.mask & psi_opt_bit(tag)) != 0u16
 }
 
 public machine psi_opt_sel_eq(
     a: PsiOptimizationSelections,
     b: PsiOptimizationSelections
-) -> bool {
+) -> bool8 {
     a.mask == b.mask
 }
 
@@ -303,7 +303,7 @@ public machine psi_opt_sel_decode(
                 selections: psi_opt_sel_empty()
             },
         _ -> {
-            let magic_ok: bool = encoded[0] == 80u8 && encoded[1] == 83u8 && encoded[2] == 73u8 && encoded[3] == 79u8 && encoded[4] == 80u8 && encoded[5] == 84u8
+            let magic_ok: bool8 = encoded[0] == 80u8 && encoded[1] == 83u8 && encoded[2] == 73u8 && encoded[3] == 79u8 && encoded[4] == 80u8 && encoded[5] == 84u8
                 && encoded[6] == 0u8 && encoded[7] == 0u8;
             match !magic_ok {
                 true -> PsiOptDecodeResult {

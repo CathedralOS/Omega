@@ -12,7 +12,7 @@ public const OBS_ENTRY_RESULT: u8 = 2u8;
 public const OBS_MISSING: u8 = 3u8;
 
 public data CallableDeclBinding [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     callable_id: u32;
     proof_decl_id: u32;
 }
@@ -33,14 +33,14 @@ public data ConditionObsRow [copy] {
 }
 
 public data RangeCondRow [copy] {
-    present: bool;
-    is_address_model: bool;
+    present: bool8;
+    is_address_model: bool8;
     obs_start: u64;
     obs_len: u64;
 }
 
 public data CompletionCondRow [copy] {
-    present: bool;
+    present: bool8;
     app_id: u32;
 }
 
@@ -54,7 +54,7 @@ machine find_callable_decl_step(
     bindings: @[CallableDeclBinding],
     idx: u64,
     len: u64,
-    is_boundary: bool,
+    is_boundary: bool8,
     callable_id: u32
 ) -> u64
     requires idx <= len

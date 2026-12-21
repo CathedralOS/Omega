@@ -13,8 +13,8 @@ use {source_parser_expressions}/operators/membership.omg;
 // one stack frame per open argument list.
 public data NamedPostCheck [copy] {
     authored: |input|::ParserCursor;
-    application_only: bool;
-    domain_target: bool;
+    application_only: bool8;
+    domain_target: bool8;
     checkpoint: |trees|::OperandCheckpoint;
 }
 
@@ -29,7 +29,7 @@ public data Target [copy] {
 public data Application [copy] {
     name: |types|::StaticName;
     target: Target;
-    allows_some: bool;
+    allows_some: bool8;
     start: u64;
 }
 
@@ -59,7 +59,7 @@ public machine span(
 public machine push_argument(
     pending: @mutable HandleList,
     value: |spans|::PageHandle
-) -> bool {
+) -> bool8 {
     let slot: u64 = pending.argument_count;
     transition slot < pending.arguments.length {
         false -> false,
@@ -137,7 +137,7 @@ machine append_arguments(
 public machine push_constraint(
     table: @mutable |types|::TypeReferenceTable,
     domain: |types|::DomainConstraint
-) -> bool {
+) -> bool8 {
     let pending: u64 = table.pending_constraint_count;
     transition {
         pending >= table.constraints.length || table.constraint_count >= table.constraints.length - pending -> false,

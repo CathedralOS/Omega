@@ -30,10 +30,10 @@ public const SOURCE_JOIN_UNBOUND_REQUIRES_SETTLEMENT: u8 = 16u8;
 public const SOURCE_JOIN_SUPPLIED_LIBRARIES_REQUIRE_JOIN: u8 = 17u8;
 
 public data DependencyRequestSummary [copy] {
-    is_dependency_request: bool;
+    is_dependency_request: bool8;
     purpose: u8;
     alias_hash: u64;
-    has_explicit_alias: bool;
+    has_explicit_alias: bool8;
     max_reach_mask: u64;
     request_digest: u64;
 }
@@ -71,7 +71,7 @@ public data SourceJoinGraphSummary [copy] {
 }
 
 data PackageNameLookup [copy] {
-    found: bool;
+    found: bool8;
     name_hash: u64;
 }
 
@@ -83,8 +83,7 @@ machine find_package_name_hash(
 ) -> PackageNameLookup
     requires package_count <= packages.length
     requires package_index <= package_count
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     match package_index < package_count {
         true -> {
             let entry: PackageEntry = packages[package_index];
@@ -106,8 +105,7 @@ machine find_direct_edge_index(
 ) -> u64
     requires edge_count <= direct_edges.length
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     match edge_index < edge_count {
         true -> {
             let edge: DirectDependencyEdge = direct_edges[edge_index];
@@ -129,8 +127,7 @@ machine find_next_selection_for_purpose(
     requires selection_count <= selections.length
     requires selection_index <= selection_count
     ensures result <= selection_count
-    terminates by selection_count - selection_index
-{
+    terminates by selection_count - selection_index {
     match selection_index < selection_count {
         true -> {
             let selection: BuildDependencySelection = selections[selection_index];
@@ -152,8 +149,7 @@ machine find_next_acquisition_for_purpose(
     requires acquisition_count <= acquisitions.length
     requires acquisition_index <= acquisition_count
     ensures result <= acquisition_count
-    terminates by acquisition_count - acquisition_index
-{
+    terminates by acquisition_count - acquisition_index {
     match acquisition_index < acquisition_count {
         true -> {
             let acquisition: AcquiredDependencyRecord = acquisitions[acquisition_index];
@@ -179,12 +175,11 @@ machine verify_demanded_sources(
     requires demanded_index <= demanded_count
     requires product_count <= product_packages.length
     requires build_count <= build_packages.length
-    terminates by demanded_count - demanded_index
-{
+    terminates by demanded_count - demanded_index {
     match demanded_index < demanded_count {
         true -> {
             let demanded: BuildDependencySelection = demanded_sources[demanded_index];
-            let matched: bool = match demanded.purpose == DEPENDENCY_PURPOSE_PRODUCT {
+            let matched: bool8 = match demanded.purpose == DEPENDENCY_PURPOSE_PRODUCT {
                 true ->
                     match demanded.request_ordinal < product_count {
                         true -> {
@@ -263,8 +258,7 @@ machine validate_requests_step(
     requires request_count <= build_packages.length
     requires product_count <= request_index
     requires build_count <= request_index
-    terminates by request_count - request_index
-{
+    terminates by request_count - request_index {
     match request_index < request_count {
         true -> {
             let request: DependencyRequestSummary = requests[request_index];
@@ -298,7 +292,7 @@ machine validate_requests_step(
                     match request.purpose != DEPENDENCY_PURPOSE_PRODUCT && request.purpose != DEPENDENCY_PURPOSE_BUILD {
                         true -> SOURCE_JOIN_ALIAS_OR_PURPOSE_MISMATCH,
                         false -> {
-                            let is_product: bool = request.purpose == DEPENDENCY_PURPOSE_PRODUCT;
+                            let is_product: bool8 = request.purpose == DEPENDENCY_PURPOSE_PRODUCT;
                             let ordinal: u64 = match is_product {
                                 true -> product_count,
                                 false -> build_count
@@ -364,7 +358,7 @@ machine validate_requests_step(
                                                                                 false -> SOURCE_JOIN_MISSING_ACQUISITION,
                                                                                 true -> {
                                                                                     let acquired: AcquiredDependencyRecord = acquisitions[found_acquisition_index];
-                                                                                    let acquisition_matches: bool = acquired.request_ordinal == ordinal
+                                                                                    let acquisition_matches: bool8 = acquired.request_ordinal == ordinal
                                                                                         && acquired.request_digest == request.request_digest && acquired.package_identity == selected.package_identity;
                                                                                     match acquisition_matches {
                                                                                         false -> SOURCE_JOIN_ACQUISITION_MISMATCH,
@@ -444,7 +438,7 @@ machine validate_requests_step(
             }
         },
         false -> {
-            let counts_match: bool = selection_count >= product_count && selection_count - product_count == build_count && acquisition_count >= product_count
+            let counts_match: bool8 = selection_count >= product_count && selection_count - product_count == build_count && acquisition_count >= product_count
                 && acquisition_count - product_count == build_count && graph.direct_product_dependency_count == product_count && graph.direct_build_dependency_count == build_count;
             match counts_match {
                 false -> SOURCE_JOIN_EXTRA_SELECTIONS_OR_DEPENDENCIES,
@@ -480,8 +474,7 @@ public machine validate_dependency_sources(
     requires selection_count <= selections.length
     requires acquisition_count <= acquisitions.length
     requires request_count <= product_packages.length
-    requires request_count <= build_packages.length
-{
+    requires request_count <= build_packages.length {
     match declaration_kind > BUILD_DECLARATION_WORKSPACE {
         true -> SOURCE_JOIN_ROOT_MISMATCH,
         false ->
@@ -526,20 +519,20 @@ public machine validate_dependency_sources(
 
 public machine validate_source_join_completion(
     declaration_kind: u8,
-    has_dependency_requests: bool,
+    has_dependency_requests: bool8,
     supplied_library_count: u64,
-    has_source_join: bool,
+    has_source_join: bool8,
     joined_source_inputs_digest: u64,
-    has_completion_inputs: bool,
+    has_completion_inputs: bool8,
     completion_source_inputs_digest: u64,
     completion_package_count: u64,
-    completion_has_direct_dependencies: bool,
-    initially_unbound: bool
+    completion_has_direct_dependencies: bool8,
+    initially_unbound: bool8
 ) -> u8 {
     match declaration_kind > BUILD_DECLARATION_WORKSPACE {
         true -> SOURCE_JOIN_ROOT_MISMATCH,
         false -> {
-            let workspace_roster: bool = declaration_kind == BUILD_DECLARATION_WORKSPACE && !has_completion_inputs && !has_dependency_requests;
+            let workspace_roster: bool8 = declaration_kind == BUILD_DECLARATION_WORKSPACE && !has_completion_inputs && !has_dependency_requests;
             match !workspace_roster && supplied_library_count > 0u64 && !has_source_join {
                 true -> SOURCE_JOIN_SUPPLIED_LIBRARIES_REQUIRE_JOIN,
                 false ->

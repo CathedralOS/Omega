@@ -28,7 +28,7 @@ public machine require_acyclic_relevant_csr(
 
 public machine is_identity_operation(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     |vi|::is_identity_operation(op_kind)
 }
 
@@ -47,9 +47,9 @@ public machine check_csr_acyclic_into(
 public machine require_acyclic_relevant_csr_into(
     node_count: u64,
     entry: u64,
-    relevant_nodes: @[bool],
+    relevant_nodes: @[bool8],
     edges: @[|vi|::CutEdge],
-    relevant_edges: @[bool],
+    relevant_edges: @[bool8],
     indegree: @mutable [u64],
     outdegree: @mutable [u64],
     edge_offsets: @mutable [u64],
@@ -75,9 +75,9 @@ public machine require_acyclic_relevant_csr_into(
 public machine require_acyclic_relevant_into(
     node_count: u64,
     entry: u64,
-    relevant_nodes: @[bool],
+    relevant_nodes: @[bool8],
     edges: @[|vi|::CutEdge],
-    relevant_edges: @[bool],
+    relevant_edges: @[bool8],
     indegree: @mutable [u64],
     worklist: @mutable [u64]
 ) -> u8 {
@@ -94,13 +94,13 @@ public machine check_value_identity_into(
     observed_loc: u64,
     loc_types: @[u32],
     steps: @[|vi|::PositionStep],
-    relevant_nodes: @[bool],
+    relevant_nodes: @[bool8],
     edges: @[|vi|::CutEdge],
-    relevant_edges: @[bool],
+    relevant_edges: @[bool8],
     indegree: @mutable [u64],
     worklist: @mutable [u64],
     before_masks: @mutable [u64],
-    initialized: @mutable [bool]
+    initialized: @mutable [bool8]
 ) -> u8 {
     |vi|::check_value_identity_into(
         site_kind,

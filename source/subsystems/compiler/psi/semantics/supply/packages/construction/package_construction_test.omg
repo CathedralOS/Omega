@@ -11,7 +11,7 @@ public trait PsiSemanticsPackageConstructionTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -26,7 +26,7 @@ public machine package_construction_and_repacking_test()
     satisfies PsiSemanticsPackageConstructionTests::run
     crashes? Trap {
     let witnesses: [u64; 2] = [10u64, 20u64];
-    let resolved: [bool; 2] = [true, true];
+    let resolved: [bool8; 2] = [true, true];
     let abstract_types: [u64; 1] = [20u64];
     let openings_ok: [|cons|::OpeningWitnessRow; 1] = [|cons|::OpeningWitnessRow { machine_id: 1u64, witness_type: 20u64 }];
     let wr: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings_ok[..], 1u64);
@@ -286,7 +286,7 @@ public machine test_wired_all_package_construction_entrypoints()
     crashes? Trap {
     // construction: witness tuple & construction fields (positive + fail-closed)
     let witnesses: [u64; 1] = [10u64];
-    let resolved: [bool; 1] = [true];
+    let resolved: [bool8; 1] = [true];
     let abstract_types: [u64; 1] = [0u64];
     let openings: [|cons|::OpeningWitnessRow; 1] = [|cons|::OpeningWitnessRow { machine_id: 1u64, witness_type: 99u64 }];
     let wt_ok: |cons|::WitnessCheckResult = |ep|::validate_witness_tuple(1u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings[..], 1u64);

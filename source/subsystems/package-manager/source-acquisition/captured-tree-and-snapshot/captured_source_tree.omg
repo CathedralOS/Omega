@@ -121,7 +121,7 @@ machine validate_entry_slice_loop(
     idx: u64,
     seg_len: u64,
     seg_dots: u64
-) -> bool
+) -> bool8
     requires idx <= src.length
     requires seg_len <= idx
     requires seg_dots <= seg_len
@@ -285,7 +285,7 @@ machine bsearch_slot_loop(
 
 machine is_valid_node_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == NODE_DIRECTORY || kind == NODE_FILE || kind == NODE_SYMLINK
 }
 
@@ -293,7 +293,7 @@ machine tree_entries_valid_loop(
     entries: @[TreeEntry; 16],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= 16u64
     requires idx <= len
     terminates by len - idx {
@@ -322,7 +322,7 @@ machine tree_entries_valid_loop(
 machine tree_entries_strictly_sorted_and_valid(
     entries: @[TreeEntry; 16],
     len: u64
-) -> bool {
+) -> bool8 {
     transition (len <= 16u64) {
         false -> false,
         true -> tree_entries_valid_loop(entries, len, 0u64)
@@ -534,7 +534,7 @@ machine parent_path32(
 machine verify_parents_with_reuse_loop(
     tree: @CapturedTree,
     entry_index: u64,
-    has_last_parent: bool,
+    has_last_parent: bool8,
     last_verified_parent: Path32,
     binary_searches: u64
 ) -> ParentVerifyOutcome
@@ -595,7 +595,7 @@ machine path32_prefix_bytes_equal_loop(
     target_bytes: @[u8; 32],
     prefix_length: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires prefix_length <= 32u64
     requires byte_index <= prefix_length
     terminates by prefix_length - byte_index {
@@ -613,7 +613,7 @@ machine path32_prefix_bytes_equal_loop(
 machine path32_is_strict_dir_ancestor(
     candidate_ancestor: Path32,
     target_path: Path32
-) -> bool {
+) -> bool8 {
     transition candidate_ancestor.len < target_path.len && candidate_ancestor.len < 32u64 && target_path.len <= 32u64 {
         false -> false,
         true -> {
@@ -626,7 +626,7 @@ machine path32_is_strict_dir_ancestor(
 }
 
 public data DirectoryStackUnwindResult [copy] {
-    matched: bool;
+    matched: bool8;
     stack_length: u64;
 }
 
@@ -872,7 +872,7 @@ public data CachedUtf8ReadOutcome [copy] {
     entry_index: u64;
     payload_start: u64;
     payload_len: u64;
-    reused_cached_view: bool;
+    reused_cached_view: bool8;
 }
 
 public machine utf8_view_cache_new(
@@ -903,7 +903,7 @@ public machine utf8_view_cache_new(
 
 machine is_utf8_cont(
     b: u8
-) -> bool
+) -> bool8
     reaches none {
     b >= 128u8 && b <= 191u8
 }
@@ -912,14 +912,14 @@ machine is_utf8_cont(
 // surrogates U+D800..U+DFFF, and code points above U+10FFFF).
 public machine bytes_are_valid_utf8(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan(bytes, 0u64)
 
     machine scan(
         buf: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires index <= buf.length
         terminates by buf.length - index {
@@ -945,7 +945,7 @@ public machine bytes_are_valid_utf8(
                                             true -> {
                                                 let b1: u8 = tail[1u64];
                                                 let b2: u8 = tail[2u64];
-                                                let b1_ok: bool = match b0 == 224u8 {
+                                                let b1_ok: bool8 = match b0 == 224u8 {
                                                     true -> b1 >= 160u8 && b1 <= 191u8,
                                                     false ->
                                                         match b0 == 237u8 {
@@ -968,7 +968,7 @@ public machine bytes_are_valid_utf8(
                                                         let b1: u8 = tail[1u64];
                                                         let b2: u8 = tail[2u64];
                                                         let b3: u8 = tail[3u64];
-                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                        let b1_ok: bool8 = match b0 == 240u8 {
                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                             false ->
                                                                 match b0 == 244u8 {
@@ -1020,7 +1020,7 @@ public machine tree_resolve_direct_index(
 machine failed_utf8_read(
     err: u64,
     entry_index: u64,
-    reused: bool
+    reused: bool8
 ) -> CachedUtf8ReadOutcome
     reaches none {
     CachedUtf8ReadOutcome {
@@ -1222,7 +1222,7 @@ machine span_entries_valid_loop(
     entries: @[TreeSpanEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= entries.length
     requires idx <= len
     terminates by len - idx {
@@ -1482,7 +1482,7 @@ machine slice_prefix_bytes_equal_loop(
     prefix: @[u8],
     target: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires prefix.length <= target.length && byte_index <= prefix.length
     terminates by prefix.length - byte_index {
     transition byte_index < prefix.length {
@@ -1499,7 +1499,7 @@ machine slice_prefix_bytes_equal_loop(
 machine slice_is_strict_dir_ancestor(
     candidate_ancestor: @[u8],
     target_path: @[u8]
-) -> bool {
+) -> bool8 {
     transition candidate_ancestor.length < target_path.length {
         false -> false,
         true -> {
@@ -1976,7 +1976,7 @@ public machine tree_build_sorted_slice(
         arr: @[TreeSpanEntry],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length && idx <= n
         terminates by n - idx {
         transition (idx < n) {
@@ -1996,7 +1996,7 @@ public machine tree_build_sorted_slice(
         arr: @[TreeSpanEntry],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length && idx >= 1u64 && idx <= n
         terminates by n - idx {
         transition (idx < n) {

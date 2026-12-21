@@ -18,7 +18,7 @@ public trait TypeSourceBatchTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -289,7 +289,7 @@ public machine test_implicit_records_use_their_declared_destinations()
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {
@@ -391,7 +391,7 @@ public machine test_record_additions_match_the_receiving_field()
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {
@@ -485,7 +485,7 @@ public machine test_record_domain_additions_match_machine_and_transition_results
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {
@@ -548,7 +548,7 @@ public machine test_embedded_carriers_and_math_operands_are_distinct()
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {
@@ -654,7 +654,7 @@ public machine test_exact_address_arithmetic_selects_address_and_count_carriers(
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {
@@ -720,7 +720,7 @@ public machine test_runtime_callable_uses_keep_the_alias_ceiling()
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {
@@ -1443,7 +1443,7 @@ public machine test_shared_call_parameters_preserve_the_written_reference()
 
     machine accept(
         source: @[u8],
-        expected: bool
+        expected: bool8
     )
         crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
@@ -1504,7 +1504,7 @@ public machine test_quoted_views_check_field_and_borrow_destinations()
 
     machine check_destination(
         source: @[u8],
-        accept: bool
+        accept: bool8
     )
         crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
@@ -1540,7 +1540,7 @@ public machine test_domain_cast_uses_the_destination_of_a_byte_literal()
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {
@@ -1746,7 +1746,7 @@ public machine test_integer_array_literals_check_each_receiving_element()
     machine expect(
         source: @[u8],
         width: u32,
-        signed: bool
+        signed: bool8
     )
         crashes? Trap {
         mutable parsed: |syntax|::ParsedText;
@@ -1869,7 +1869,7 @@ public machine test_shared_byte_view_selects_its_own_slice_domain()
         symbols: @[u32],
         domain: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || remaining > symbols.length -> false,
@@ -2177,7 +2177,7 @@ public machine test_integer_width_and_inline_case_contracts()
 
     machine expect(
         source: @[u8],
-        valid: bool,
+        valid: bool8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
         crashes? Trap {

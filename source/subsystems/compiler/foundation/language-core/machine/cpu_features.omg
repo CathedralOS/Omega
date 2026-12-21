@@ -56,7 +56,7 @@ public const AARCH64_FEATURE_SVE: u8 = 4u8;
 // --- Records ----------------------------------------------------------------
 
 public data CpuFeatureCodeResult [copy] {
-    found: bool;
+    found: bool8;
     feature: u8;
 }
 
@@ -79,7 +79,7 @@ public data CpuFeatureTags [copy] {
 }
 
 public data CpuFeatureResult [copy] {
-    found: bool;
+    found: bool8;
     value: CpuFeature;
 }
 
@@ -89,12 +89,12 @@ public data CpuFeatureSet [copy] {
 }
 
 public data CpuFeatureSupportResult [copy] {
-    resolved: bool;
-    supported: bool;
+    resolved: bool8;
+    supported: bool8;
 }
 
 public data CpuFeaturePolicyResult [copy] {
-    found: bool;
+    found: bool8;
     policy: u8;
 }
 
@@ -114,7 +114,7 @@ public data SimdTargetFeatureRequirement [copy] {
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
@@ -125,7 +125,7 @@ machine bytes_equal(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
         reaches none
         terminates by left_bytes.length - byte_index {
@@ -296,7 +296,7 @@ public machine x86_feature_from_name(
 
 machine lookup_x86_feature(
     spelling: @[u8],
-    source_case: bool,
+    source_case: bool8,
     ordinal: u64
 ) -> CpuFeatureCodeResult
     requires ordinal <= X86_FEATURE_COUNT
@@ -362,7 +362,7 @@ public machine x86_feature_set_from_slice(
 
 public machine x86_feature_set_is_empty(
     feature_set: X86FeatureSet
-) -> bool
+) -> bool8
     reaches none {
     feature_set.bits == 0u32
 }
@@ -394,7 +394,7 @@ public machine x86_feature_set_union(
 public machine x86_feature_set_contains(
     feature_set: X86FeatureSet,
     feature: u8
-) -> bool
+) -> bool8
     reaches none {
     (feature_set.bits & x86_feature_bit(feature)) != 0u32
 }
@@ -455,7 +455,7 @@ public machine x86_feature_set_with_implied(
 public machine x86_feature_set_satisfies(
     available_features: X86FeatureSet,
     required_features: X86FeatureSet
-) -> bool
+) -> bool8
     reaches none {
     let available_bits: u32 = x86_feature_set_with_implied(available_features).bits;
     let required_bits: u32 = x86_feature_set_with_implied(required_features).bits;
@@ -621,7 +621,7 @@ public machine aarch64_feature_set_from_slice(
 
 public machine aarch64_feature_set_is_empty(
     feature_set: Aarch64FeatureSet
-) -> bool
+) -> bool8
     reaches none {
     feature_set.bits == 0u32
 }
@@ -653,7 +653,7 @@ public machine aarch64_feature_set_union(
 public machine aarch64_feature_set_contains(
     feature_set: Aarch64FeatureSet,
     feature: u8
-) -> bool
+) -> bool8
     reaches none {
     (feature_set.bits & aarch64_feature_bit(feature)) != 0u32
 }
@@ -680,7 +680,7 @@ public machine aarch64_feature_set_with_implied(
 public machine aarch64_feature_set_satisfies(
     available_features: Aarch64FeatureSet,
     required_features: Aarch64FeatureSet
-) -> bool
+) -> bool8
     reaches none {
     let available_bits: u32 = aarch64_feature_set_with_implied(available_features).bits;
     let required_bits: u32 = aarch64_feature_set_with_implied(required_features).bits;
@@ -923,8 +923,8 @@ public machine target_cpu_policies_policy(
         policies.architecture == CPU_ARCH_X86_64 && cpu_feature.architecture == CPU_ARCH_X86_64 -> {
             let guaranteed_set: X86FeatureSet = X86FeatureSet { bits: policies.guaranteed_bits };
             let implied_bits: u32 = x86_feature_set_with_implied(x86_feature_set_from_feature(cpu_feature.feature)).bits;
-            let is_guaranteed: bool = x86_feature_set_contains(guaranteed_set, cpu_feature.feature);
-            let is_disabled: bool = (implied_bits & policies.disabled_bits) != 0u32;
+            let is_guaranteed: bool8 = x86_feature_set_contains(guaranteed_set, cpu_feature.feature);
+            let is_disabled: bool8 = (implied_bits & policies.disabled_bits) != 0u32;
             transition {
                 is_guaranteed -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_GUARANTEED },
                 is_disabled -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_DISABLED },
@@ -934,8 +934,8 @@ public machine target_cpu_policies_policy(
         policies.architecture == CPU_ARCH_AARCH64 && cpu_feature.architecture == CPU_ARCH_AARCH64 -> {
             let guaranteed_set: Aarch64FeatureSet = Aarch64FeatureSet { bits: policies.guaranteed_bits };
             let implied_bits: u32 = aarch64_feature_set_with_implied(aarch64_feature_set_from_feature(cpu_feature.feature)).bits;
-            let is_guaranteed: bool = aarch64_feature_set_contains(guaranteed_set, cpu_feature.feature);
-            let is_disabled: bool = (implied_bits & policies.disabled_bits) != 0u32;
+            let is_guaranteed: bool8 = aarch64_feature_set_contains(guaranteed_set, cpu_feature.feature);
+            let is_disabled: bool8 = (implied_bits & policies.disabled_bits) != 0u32;
             transition {
                 is_guaranteed -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_GUARANTEED },
                 is_disabled -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_DISABLED },
@@ -949,7 +949,7 @@ public machine target_cpu_policies_policy(
 public machine target_cpu_policies_supports(
     policies: TargetCpuFeaturePolicies,
     cpu_feature: CpuFeature,
-    has_runtime: bool,
+    has_runtime: bool8,
     runtime_features: CpuFeatureSet
 ) -> CpuFeatureSupportResult
     reaches none {

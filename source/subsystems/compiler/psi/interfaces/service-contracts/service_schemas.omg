@@ -6,24 +6,24 @@ public data ServiceSchemaRow [copy] {
     declaration: u32;
     application: u32;
     surface_digest: u64;
-    is_existing: bool;
+    is_existing: bool8;
 }
 
 public data JoinSchemasResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
     rows: [ServiceSchemaRow; 32];
 }
 
 public data JoinSchemasSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 machine row_key_lt(
     a: ServiceSchemaRow,
     b: ServiceSchemaRow
-) -> bool
+) -> bool8
     reaches none {
     a.declaration < b.declaration || (a.declaration == b.declaration && a.application < b.application)
 }
@@ -31,7 +31,7 @@ machine row_key_lt(
 machine row_key_eq(
     a: ServiceSchemaRow,
     b: ServiceSchemaRow
-) -> bool
+) -> bool8
     reaches none {
     a.declaration == b.declaration && a.application == b.application
 }
@@ -42,7 +42,7 @@ machine copy_rows_step(
     length: u64,
     destination: @mutable [ServiceSchemaRow],
     destination_offset: u64,
-    mark_existing: bool
+    mark_existing: bool8
 )
     requires row_index <= length
     requires length <= source.length
@@ -66,7 +66,7 @@ machine rows_sorted_step(
     rows: @[ServiceSchemaRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx >= 1u64 && idx <= len
     reaches none
     terminates by len - idx {
@@ -198,7 +198,7 @@ machine validate_group_step(
     row_index: u64,
     end: u64,
     existing_count: u64
-) -> bool
+) -> bool8
     requires start < end
     requires row_index <= end
     requires end <= rows.length

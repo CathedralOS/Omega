@@ -18,13 +18,13 @@ public machine make_region_fixed(
 public machine region_key_eq(
     a: |rl|::RegionKey,
     b: |rl|::RegionKey
-) -> bool {
+) -> bool8 {
     |rl|::region_key_eq(a, b)
 }
 
 public machine should_validate_selected_results(
     selection_count: u64
-) -> bool {
+) -> bool8 {
     |rl|::should_validate_selected_results(selection_count)
 }
 
@@ -40,8 +40,8 @@ public machine walk_frontier_slice(
     root_type: u64,
     root_regions: @[|rl|::RegionKey],
     root_region_count: u64,
-    allow_borrowing_opaque: bool,
-    allow_rigid_non_reference: bool,
+    allow_borrowing_opaque: bool8,
+    allow_rigid_non_reference: bool8,
     stack: @mutable [|rl|::WorkFrame],
     members: @mutable [|rl|::MemberEntry]
 ) -> |rl|::FrontierWalkSliceResult {

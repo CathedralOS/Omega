@@ -7,10 +7,10 @@
 // DomainPredicatePresence: 0 = Absent, 1 = Present
 public data DomainHeaderRow [copy] {
     classification: u8;
-    has_alias: bool;
+    has_alias: bool8;
     predicate_presence: u8;
     fact_count: u32;
-    has_access_policy: bool;
+    has_access_policy: bool8;
 }
 
 // Progress profile validation status:
@@ -50,7 +50,7 @@ public data CleanupLifetimeBinding [copy] {
 public data CleanupBindOutcome [copy] {
     status: u8;
     bound_count: u32;
-    looked_up_machine: bool;
+    looked_up_machine: bool8;
 }
 
 public const CLEANUP_BOUND: u8 = 0;
@@ -165,7 +165,7 @@ machine find_lifetime_ordinal(
 // before overwriting caller storage. Both passes read the same immutable
 // inputs, so a rejected argument leaves the previous mapping intact.
 public machine validate_conformance_target_and_bind_lifetimes(
-    target_is_transparent_refinement: bool,
+    target_is_transparent_refinement: bool8,
     lifetime_parameters: @[u32],
     trait_lifetime_arguments: @[u32],
     ordinals: @mutable [u32]
@@ -190,7 +190,7 @@ machine bind_trait_lifetimes(
     arguments: @[u32],
     ordinals: @mutable [u32],
     slot: u64,
-    publish: bool
+    publish: bool8
 ) -> ConformanceBindOutcome
     requires arguments.length <= ordinals.length
     requires arguments.length <= 4294967295

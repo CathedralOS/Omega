@@ -39,7 +39,7 @@ public machine with_measurements_bufs<const Test: MeasurementsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -60,7 +60,7 @@ machine bytes_eq(
     a: @[u8],
     len: u64,
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match len <= a.length && len == b.length {
         true -> loop_cmp(a, b, len, 0u64),
         _ -> false
@@ -71,7 +71,7 @@ machine bytes_eq(
         b: @[u8],
         len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= a.length && len <= b.length && byte_index <= len
         terminates by len - byte_index {
         match byte_index < len {

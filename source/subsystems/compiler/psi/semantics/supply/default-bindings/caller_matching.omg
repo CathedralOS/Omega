@@ -16,7 +16,7 @@ public const ARG_KIND_MACHINE_OR_PROOF: u8 = 2u8;
 
 public data CallerNominalRow [copy] {
     owner_form: u8;
-    has_digest: bool;
+    has_digest: bool8;
     digest: u64;
     path_id: u32;
 }
@@ -32,7 +32,7 @@ public machine caller_nominal_matches(
     actual: CallerNominalRow,
     declared: CallerNominalRow,
     expected_revision: u64
-) -> bool {
+) -> bool8 {
     transition actual.path_id != declared.path_id {
         true -> false,
         false -> {
@@ -93,10 +93,10 @@ public machine machine_caller_application_matches(
     actual_entry: CallerNominalRow,
     described_entry: CallerNominalRow,
     expected_revision: u64,
-    is_specialized: bool,
-    has_capture: bool,
-    commitment_matches: bool,
-    template_matches: bool,
+    is_specialized: bool8,
+    has_capture: bool8,
+    commitment_matches: bool8,
+    template_matches: bool8,
     described_arg_count: u64,
     telescope: @[TelescopeArgRow],
     telescope_len: u64

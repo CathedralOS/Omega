@@ -8,7 +8,7 @@ public data Totals [copy] {
     last_failed_group: u64;
     last_failed_symbol: u32;
     skipped: u64;
-    unmatched: [bool; 512];
+    unmatched: [bool8; 512];
 }
 
 public machine skip(
@@ -30,7 +30,7 @@ public data Group [copy] {
 public machine record(
     previous: Group,
     symbol: u32,
-    passed: bool
+    passed: bool8
 ) -> Group {
     mutable next: Group = previous;
     next.executed = previous.executed +| 1;

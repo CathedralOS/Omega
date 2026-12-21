@@ -44,14 +44,14 @@ public machine terminal_target_context(
 public machine identity_eq(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool {
+) -> bool8 {
     compare_bytes(left, right, 0u64)
 
     machine compare_bytes(
         left: [u8; 32],
         right: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -68,7 +68,7 @@ public machine identity_eq(
 machine contains_machine_id(
     machine_ids: @[u32],
     target: u32
-) -> bool {
+) -> bool8 {
     match target > 0u32 {
         true -> {
             let probe: u64 = (target -1u32) as u64;
@@ -88,7 +88,7 @@ machine contains_machine_id(
         machine_ids: @[u32],
         target: u32,
         machine_index: u64
-    ) -> bool
+    ) -> bool8
         requires machine_index <= machine_ids.length
         terminates by machine_ids.length - machine_index {
         transition machine_index < machine_ids.length {
@@ -103,7 +103,7 @@ machine contains_machine_id(
 }
 
 public machine resolve_entry(
-    has_selected: bool,
+    has_selected: bool8,
     selected: @TerminalTargetContext,
     identity: [u8; 32],
     machine_ids: @[u32],

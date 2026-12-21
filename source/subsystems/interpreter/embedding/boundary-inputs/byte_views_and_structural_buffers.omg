@@ -19,13 +19,13 @@ public const BUFFER_STATUS_ERR_DUPLICATE_REFERENCE_SLOT: u8 = 6u8;
 public const BUFFER_STATUS_ERR_TABLE_FULL: u8 = 7u8;
 
 public data ByteViewCaptureSpec [copy] {
-    parameter_type_matches_referent: bool;
+    parameter_type_matches_referent: bool8;
     declared_access: u8;
     source_access: u8;
-    parameter_projected_qualifications_empty: bool;
-    parameter_qualifications_empty: bool;
-    referent_qualifications_empty: bool;
-    referent_projected_qualifications_empty: bool;
+    parameter_projected_qualifications_empty: bool8;
+    parameter_qualifications_empty: bool8;
+    referent_qualifications_empty: bool8;
+    referent_projected_qualifications_empty: bool8;
 }
 
 public data ByteViewBufferState [copy] {
@@ -33,8 +33,8 @@ public data ByteViewBufferState [copy] {
     argument_index: u64;
     access: u8;
     byte_length: u64;
-    has_original_storage: bool;
-    acknowledged: bool;
+    has_original_storage: bool8;
+    acknowledged: bool8;
 }
 
 public data ByteViewAckResult [copy] {
@@ -52,12 +52,12 @@ public machine validate_byte_view_capture_eligibility(
     spec: ByteViewCaptureSpec
 ) -> u8
     reaches none {
-    let readable_borrow: bool = spec.declared_access == BUFFER_ACCESS_SHARED_BORROW || spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW;
-    let mutable_quals_ok: bool = match spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW {
+    let readable_borrow: bool8 = spec.declared_access == BUFFER_ACCESS_SHARED_BORROW || spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW;
+    let mutable_quals_ok: bool8 = match spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW {
         false -> true,
         true -> spec.parameter_qualifications_empty && spec.referent_qualifications_empty && spec.referent_projected_qualifications_empty
     };
-    let eligible: bool = spec.parameter_type_matches_referent && readable_borrow && spec.declared_access == spec.source_access && spec.parameter_projected_qualifications_empty
+    let eligible: bool8 = spec.parameter_type_matches_referent && readable_borrow && spec.declared_access == spec.source_access && spec.parameter_projected_qualifications_empty
         && mutable_quals_ok;
     match eligible {
         true -> BUFFER_STATUS_OK,
@@ -96,8 +96,8 @@ public machine validate_byte_view_completion_metadata(
     current_descriptor_length: u64
 ) -> u8
     reaches none {
-    let readable_borrow: bool = expected_access == BUFFER_ACCESS_SHARED_BORROW || expected_access == BUFFER_ACCESS_MUTABLE_BORROW;
-    let mismatch: bool = !readable_borrow || buffer.identity_token != expected_identity_token || buffer.argument_index != expected_argument_index
+    let readable_borrow: bool8 = expected_access == BUFFER_ACCESS_SHARED_BORROW || expected_access == BUFFER_ACCESS_MUTABLE_BORROW;
+    let mismatch: bool8 = !readable_borrow || buffer.identity_token != expected_identity_token || buffer.argument_index != expected_argument_index
         || buffer.access != expected_access || !buffer.has_original_storage || buffer.byte_length != current_descriptor_length || (buffer.access == BUFFER_ACCESS_MUTABLE_BORROW
         && !buffer.acknowledged);
     match mismatch {
@@ -186,7 +186,7 @@ public machine stage_structural_reference_replacement(
         limit_count: u64,
         target_hash: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit_count <= hashes.length && scan_index <= limit_count
         terminates by limit_count - scan_index {
         transition scan_index < limit_count {

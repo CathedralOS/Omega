@@ -19,7 +19,7 @@ public machine joins_dom_dominates(
     outer_exit: u64,
     inner_enter: u64,
     inner_exit: u64
-) -> bool {
+) -> bool8 {
     let outer: |j_scope|::DomInterval = |j_scope|::DomInterval { enter: outer_enter, exit: outer_exit };
     let inner: |j_scope|::DomInterval = |j_scope|::DomInterval { enter: inner_enter, exit: inner_exit };
     |j_scope|::dom_dominates(outer, inner)
@@ -27,9 +27,9 @@ public machine joins_dom_dominates(
 
 public machine joins_propagate_formal_view_root_exact(
     formal_place: u64,
-    source_exact: bool,
-    edge_exact: bool
-) -> bool {
+    source_exact: bool8,
+    edge_exact: bool8
+) -> bool8 {
     let root: |j_inf|::ViewRootState = |j_inf|::ViewRootState {
         kind: |j_inf|::VIEW_ROOT_FORMAL,
         formal_place: formal_place,

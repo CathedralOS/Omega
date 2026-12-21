@@ -15,29 +15,29 @@ public data TermNode [copy] {
 }
 
 public data RewriteHit [copy] {
-    found: bool;
+    found: bool8;
     from_node: u64;
     to_node: u64;
     steps_used: u64;
 }
 
 public data CtxBoolEq [copy] {
-    is_two_carrier: bool;
-    lhs_is_lit: bool;
-    rhs_is_lit: bool;
+    is_two_carrier: bool8;
+    lhs_is_lit: bool8;
+    rhs_is_lit: bool8;
     lhs_atom: u64;
     rhs_atom: u64;
 }
 
 public data SplitAtomResult [copy] {
-    found: bool;
+    found: bool8;
     atom: u64;
 }
 
 machine mark_visited_bit(
     visited: @mutable [u64],
     node_id: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = node_id >> 6u8;
     let bit: u8 = (node_id & 63u64) as u8;
     let mask: u64 = 1u64 << bit;
@@ -225,14 +225,14 @@ machine ctx_has_lit(
     ctx: @[CtxBoolEq],
     atom: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= ctx.length
     terminates by ctx.length - index {
     match index == ctx.length {
         true -> false,
         false -> {
             let e: CtxBoolEq = ctx[index];
-            let fixes: bool = e.is_two_carrier && ((e.lhs_atom == atom && e.rhs_is_lit) || (e.rhs_atom == atom && e.lhs_is_lit));
+            let fixes: bool8 = e.is_two_carrier && ((e.lhs_atom == atom && e.rhs_is_lit) || (e.rhs_atom == atom && e.lhs_is_lit));
             match fixes {
                 true -> true,
                 false -> ctx_has_lit(ctx, atom, index + 1u64)
@@ -286,7 +286,7 @@ machine scan_split_atom(
 public machine pick_two_split_atom(
     ctx: @[CtxBoolEq],
     goal_atom: u64,
-    has_goal_atom: bool
+    has_goal_atom: bool8
 ) -> SplitAtomResult {
     let from_ctx: SplitAtomResult = scan_split_atom(ctx, 0u64);
     match from_ctx.found {

@@ -9,7 +9,7 @@ machine word_matches(
     left: @[u8],
     right: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires embed(offset) + 8 <= embed(left.length), left.length == right.length
     reaches none {
     |words|::load_u64_le(left, offset) == |words|::load_u64_le(right, offset)
@@ -19,7 +19,7 @@ machine block_matches(
     left: @[u8],
     right: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= MAX_BLOCK_START, offset + 64 <= left.length, left.length == right.length
     reaches none {
     transition {
@@ -37,7 +37,7 @@ machine block_matches(
 machine equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         true -> compare_from(left, right, 0),
@@ -48,7 +48,7 @@ machine equal(
         left: @[u8],
         right: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length, offset <= left.length
         reaches none
         terminates by left.length - offset {

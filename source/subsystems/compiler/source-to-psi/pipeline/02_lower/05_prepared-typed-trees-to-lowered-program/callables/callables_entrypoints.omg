@@ -7,10 +7,10 @@ use callable_namespace.omg as ns;
 use formations_and_static.omg as fs;
 
 public machine callables_require_closed_callable(
-    axes_closed: bool,
-    has_authored_reach_ceiling: bool,
+    axes_closed: bool8,
+    has_authored_reach_ceiling: bool8,
     crash_axis: u64,
-    has_crash_routes: bool
+    has_crash_routes: bool8
 ) -> u64 {
     |cabi|::require_closed_callable(axes_closed, has_authored_reach_ceiling, crash_axis, has_crash_routes)
 }
@@ -52,6 +52,6 @@ public machine callables_checked_add_u64(
 public machine callables_symbol_keys_equal(
     lhs: |fs|::SymbolKey,
     rhs: |fs|::SymbolKey
-) -> bool {
+) -> bool8 {
     |fs|::symbol_keys_equal(lhs, rhs)
 }

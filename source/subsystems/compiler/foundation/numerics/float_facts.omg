@@ -77,50 +77,50 @@ public machine float_facts_from_f64_bits(
 
 public machine is_known_finite(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     (facts.bits & FLT_KNOWN_FINITE) != 0u8
 }
 
 public machine is_known_nonzero(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     (facts.bits & FLT_KNOWN_NONZERO) != 0u8
 }
 
 public machine is_known_nan(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     (facts.bits & FLT_KNOWN_NAN) != 0u8
 }
 
 public machine is_known_inf(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     (facts.bits & FLT_KNOWN_INF) != 0u8
 }
 
 public machine is_known_zero(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     (facts.bits & FLT_KNOWN_ZERO) != 0u8
 }
 
 public machine is_known_const(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     (facts.bits & FLT_KNOWN_CONST) != 0u8
 }
 
 public machine float_facts_is_empty(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     (facts.bits & FLT_FACT_VALID_MASK) == 0u8
 }
 
 public machine float_facts_contains(
     facts: FloatFactFlags,
     mask: u8
-) -> bool {
+) -> bool8 {
     let valid_mask: u8 = mask & FLT_FACT_VALID_MASK;
     (facts.bits & valid_mask) == valid_mask
 }
@@ -128,26 +128,26 @@ public machine float_facts_contains(
 // Detect mutually exclusive float classifications (bottom / unreachable state).
 public machine is_contradictory(
     facts: FloatFactFlags
-) -> bool {
-    let finite: bool = is_known_finite(facts);
-    let nonzero: bool = is_known_nonzero(facts);
-    let nan: bool = is_known_nan(facts);
-    let inf: bool = is_known_inf(facts);
-    let zero: bool = is_known_zero(facts);
+) -> bool8 {
+    let finite: bool8 = is_known_finite(facts);
+    let nonzero: bool8 = is_known_nonzero(facts);
+    let nan: bool8 = is_known_nan(facts);
+    let inf: bool8 = is_known_inf(facts);
+    let zero: bool8 = is_known_zero(facts);
     (finite && (nan || inf)) || (zero && (nonzero || nan || inf)) || (nan && inf)
 }
 
 // Mirrors `FloatFactFlags::is_safe_finite_divisor`: proven finite and nonzero, non-contradictory.
 public machine is_safe_finite_divisor(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     float_facts_contains(facts, FLT_KNOWN_FINITE | FLT_KNOWN_NONZERO) && !is_contradictory(facts)
 }
 
 // Unqualified `float -> int` requires a proven Finite, non-contradictory input.
 public machine allows_unqualified_int_conversion(
     facts: FloatFactFlags
-) -> bool {
+) -> bool8 {
     is_known_finite(facts) && !is_contradictory(facts)
 }
 
@@ -188,7 +188,7 @@ public machine transfer_neg(
 
 // Integer-to-float conversion is total and always produces a finite float.
 public machine transfer_int_to_float(
-    is_const: bool
+    is_const: bool8
 ) -> FloatFactFlags {
     match is_const {
         true -> FloatFactFlags { bits: FLT_KNOWN_FINITE | FLT_KNOWN_CONST },
@@ -199,9 +199,9 @@ public machine transfer_int_to_float(
 // Mirrors `FloatFactFlags::transfer_from_finite_int`: propagates zero/nonzero/const facts
 // when the integer type's full range is representable as finite in the target float format.
 public machine transfer_from_finite_int(
-    known_zero: bool,
-    known_nonzero: bool,
-    known_const: bool
+    known_zero: bool8,
+    known_nonzero: bool8,
+    known_const: bool8
 ) -> FloatFactFlags {
     let b0: u8 = FLT_KNOWN_FINITE;
     let b1: u8 = match known_zero {
@@ -245,9 +245,9 @@ public machine transfer_add_sub(
         true -> FLT_KNOWN_CONST,
         false -> FLT_FACT_NONE
     };
-    let any_nan: bool = is_known_nan(left) || is_known_nan(right);
-    let both_zero: bool = is_known_zero(left) && is_known_zero(right);
-    let both_finite: bool = is_known_finite(left) && is_known_finite(right);
+    let any_nan: bool8 = is_known_nan(left) || is_known_nan(right);
+    let both_zero: bool8 = is_known_zero(left) && is_known_zero(right);
+    let both_finite: bool8 = is_known_finite(left) && is_known_finite(right);
     transition {
         policy == FLT_POLICY_TRAPPING -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
         any_nan -> FloatFactFlags { bits: FLT_KNOWN_NAN | const_bit },
@@ -267,10 +267,10 @@ public machine transfer_mul(
         true -> FLT_KNOWN_CONST,
         false -> FLT_FACT_NONE
     };
-    let any_nan: bool = is_known_nan(left) || is_known_nan(right);
-    let zero_times_inf: bool = (is_known_zero(left) && is_known_inf(right)) || (is_known_inf(left) && is_known_zero(right));
-    let zero_times_finite: bool = (is_known_zero(left) && is_known_finite(right)) || (is_known_zero(right) && is_known_finite(left));
-    let both_finite: bool = is_known_finite(left) && is_known_finite(right);
+    let any_nan: bool8 = is_known_nan(left) || is_known_nan(right);
+    let zero_times_inf: bool8 = (is_known_zero(left) && is_known_inf(right)) || (is_known_inf(left) && is_known_zero(right));
+    let zero_times_finite: bool8 = (is_known_zero(left) && is_known_finite(right)) || (is_known_zero(right) && is_known_finite(left));
+    let both_finite: bool8 = is_known_finite(left) && is_known_finite(right);
     transition {
         policy == FLT_POLICY_TRAPPING -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
         any_nan || zero_times_inf -> FloatFactFlags { bits: FLT_KNOWN_NAN | const_bit },
@@ -292,10 +292,10 @@ public machine transfer_div(
         true -> FLT_KNOWN_CONST,
         false -> FLT_FACT_NONE
     };
-    let any_nan: bool = is_known_nan(left) || is_known_nan(right);
-    let indeterminate: bool = (is_known_zero(left) && is_known_zero(right)) || (is_known_inf(left) && is_known_inf(right));
-    let zero_result: bool = (is_known_zero(left) && is_safe_finite_divisor(right)) || (is_known_finite(left) && is_known_inf(right));
-    let safe_div: bool = is_known_finite(left) && is_safe_finite_divisor(right);
+    let any_nan: bool8 = is_known_nan(left) || is_known_nan(right);
+    let indeterminate: bool8 = (is_known_zero(left) && is_known_zero(right)) || (is_known_inf(left) && is_known_inf(right));
+    let zero_result: bool8 = (is_known_zero(left) && is_safe_finite_divisor(right)) || (is_known_finite(left) && is_known_inf(right));
+    let safe_div: bool8 = is_known_finite(left) && is_safe_finite_divisor(right);
     transition {
         policy == FLT_POLICY_TRAPPING -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
         any_nan || indeterminate -> FloatFactFlags { bits: FLT_KNOWN_NAN | const_bit },
@@ -308,7 +308,7 @@ public machine transfer_div(
 // Branch refinement for `is_finite(operand)`.
 public machine transfer_branch_is_finite(
     operand: FloatFactFlags,
-    branch_taken: bool
+    branch_taken: bool8
 ) -> FloatFactFlags {
     match branch_taken {
         true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_FINITE }),
@@ -319,7 +319,7 @@ public machine transfer_branch_is_finite(
 // Branch refinement for `operand != 0.0` (`FloatFactFlags::refine_nonzero`).
 public machine transfer_branch_is_nonzero(
     operand: FloatFactFlags,
-    branch_taken: bool
+    branch_taken: bool8
 ) -> FloatFactFlags {
     match branch_taken {
         true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_NONZERO }),
@@ -330,7 +330,7 @@ public machine transfer_branch_is_nonzero(
 // Branch refinement for `is_nan(operand)`.
 public machine transfer_branch_is_nan(
     operand: FloatFactFlags,
-    branch_taken: bool
+    branch_taken: bool8
 ) -> FloatFactFlags {
     match branch_taken {
         true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_NAN }),

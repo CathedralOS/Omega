@@ -12,7 +12,7 @@ public machine check(
     ids: @mutable [|prefix|::IdentitySlot],
     options: |compile|::PsiInput,
     workspace: @mutable |executable|::Workspace
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, workspace) {
         |executable|::SavedInspection::Malformed { reason } -> {

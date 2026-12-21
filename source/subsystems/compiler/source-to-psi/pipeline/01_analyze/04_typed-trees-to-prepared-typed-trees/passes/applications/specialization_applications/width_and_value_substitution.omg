@@ -20,16 +20,16 @@ public const BINDER_KIND_OTHER: u32 = 4u32;
 public data IntegerWidthOperand [copy] {
     parameter_symbol: u32;
     const_type_reference: u32;
-    has_const_type_reference: bool;
-    has_valid_positive_width: bool;
+    has_const_type_reference: bool8;
+    has_valid_positive_width: bool8;
     bit_width: u64;
 }
 
 public data IntegerFamilyTypeRow [copy] {
     type_reference_handle: u32;
-    is_integer_family_generic: bool;
+    is_integer_family_generic: bool8;
     family_symbol: u32;
-    is_signed_family: bool;
+    is_signed_family: bool8;
     argument_type_reference: u32;
     argument_named_symbol: u32;
 }
@@ -37,7 +37,7 @@ public data IntegerFamilyTypeRow [copy] {
 public data WidthSubstitutionMatch [copy] {
     type_reference_handle: u32;
     family_symbol: u32;
-    is_signed_family: bool;
+    is_signed_family: bool8;
     bit_width: u64;
 }
 
@@ -69,8 +69,8 @@ public machine collect_width_substitutions_single_pass(
             false -> width_operands.length,
             true -> {
                 let operand: IntegerWidthOperand = width_operands[operand_index];
-                let copied: bool = operand.has_const_type_reference && operand.const_type_reference != 0 && operand.const_type_reference == row.argument_type_reference;
-                let named: bool = row.argument_named_symbol != 0 && row.argument_named_symbol != SUBSTITUTION_ABSENT && row.argument_named_symbol == operand.parameter_symbol;
+                let copied: bool8 = operand.has_const_type_reference && operand.const_type_reference != 0 && operand.const_type_reference == row.argument_type_reference;
+                let named: bool8 = row.argument_named_symbol != 0 && row.argument_named_symbol != SUBSTITUTION_ABSENT && row.argument_named_symbol == operand.parameter_symbol;
                 match copied || named {
                     true -> operand_index,
                     false -> find_matching_operand(width_operands, row, operand_index + 1)
@@ -141,7 +141,7 @@ public machine classify_requirement_binder_eligibility(
     machine all_const_or_value(
         binder_kinds: @[u32],
         binder_index: u64
-    ) -> bool
+    ) -> bool8
         requires binder_index <= binder_kinds.length
         terminates by binder_kinds.length - binder_index {
         transition binder_index >= binder_kinds.length {

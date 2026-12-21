@@ -34,7 +34,7 @@ public machine with_scratch<const Test: TestFunction>()
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -61,7 +61,7 @@ machine capture(
     pending: u64,
     name: @[u8],
     start: u64,
-    selected_entry: bool,
+    selected_entry: bool8,
     files: @[|custody|::SourceFile],
     pool: @[u8]
 ) -> |child|::Result {
@@ -85,7 +85,7 @@ machine capture(
     mutable selection: |selected|::SourceSelection;
     selection.kind = |selected|::SEL_EXPLICIT;
     selection.flag_len = files.length;
-    selection.flags[0] = selected_entry;
+    selection.flags[0] = selected_entry == true;
     selection.flags[1] = true;
     |child|::capture(
         result,

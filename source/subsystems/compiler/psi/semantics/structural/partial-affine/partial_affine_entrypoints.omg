@@ -7,8 +7,8 @@ use sum_and_vacancy.omg as sv;
 public machine partial_affine_is_path_syntax(
     segments: @[|pa|::PathSeg],
     path: |pa|::PathSlice,
-    allow_empty: bool
-) -> bool
+    allow_empty: bool8
+) -> bool8
     reaches none {
     |pa|::is_partial_affine_path_syntax(segments, path, allow_empty)
 }
@@ -17,7 +17,7 @@ public machine partial_affine_path_starts_with(
     segments: @[|pa|::PathSeg],
     path: |pa|::PathSlice,
     prefix: |pa|::PathSlice
-) -> bool
+) -> bool8
     reaches none {
     |pa|::path_starts_with(segments, path, prefix)
 }
@@ -26,7 +26,7 @@ public machine partial_affine_static_paths_overlap(
     segments: @[|pa|::PathSeg],
     left: |pa|::PathSlice,
     right: |pa|::PathSlice
-) -> bool
+) -> bool8
     reaches none {
     |sv|::static_paths_overlap(segments, left, right)
 }
@@ -44,7 +44,7 @@ public machine partial_affine_next_cleanup_field_slices(
     fields: @[|pa|::RecordFieldDesc],
     field_count: u64,
     moved_words: @[u64],
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64]
 ) -> u64
     requires field_count <= fields.length
@@ -56,7 +56,7 @@ public machine partial_affine_record_field_residuals_slices(
     fields: @[|pa|::RecordFieldDesc],
     field_count: u64,
     moved_words: @[u64],
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64],
     max_residuals: u64,
     output: @mutable [|pa|::ResidualItem]
@@ -70,7 +70,7 @@ public machine partial_affine_fixed_array_residuals_slices(
     array_length: u64,
     element_type: u64,
     moved_words: @[u64],
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64],
     max_residuals: u64,
     output: @mutable [|pa|::ResidualItem]
@@ -84,7 +84,7 @@ public machine partial_affine_select_active_sum_case_slices(
     segments: @[|pa|::PathSeg],
     moved_paths: @[|pa|::PathSlice],
     cases: @[|sv|::SumCaseDescriptor],
-    has_direct_fields: bool,
+    has_direct_fields: bool8,
     admitted_case_words: @[u64]
 ) -> |sv|::CaseSelectionResult
     reaches none {
@@ -97,12 +97,12 @@ public machine partial_affine_sum_and_mixed_residuals_slices(
     cases: @[|sv|::SumCaseDescriptor],
     payload_fields: @[|pa|::RecordFieldDesc],
     common_fields: @[|pa|::RecordFieldDesc],
-    has_direct_fields: bool,
+    has_direct_fields: bool8,
     admitted_case_words: @[u64],
     payload_moved_words: @[u64],
     common_moved_words: @[u64],
-    has_regions: bool,
-    requests_payload_region: bool,
+    has_regions: bool8,
+    requests_payload_region: bool8,
     payload_region_words: @[u64],
     common_region_words: @[u64],
     max_residuals: u64,

@@ -11,7 +11,7 @@ public const MERGE_STATUS_COMMITMENT_MISMATCH: u32 = 2u32;
 
 public data SpecializationWaveEntry [copy] {
     owner_machine: u32;
-    has_polymorphic_template_parameter: bool;
+    has_polymorphic_template_parameter: bool8;
 }
 
 public data WavePartitionCounts [copy] {
@@ -21,23 +21,23 @@ public data WavePartitionCounts [copy] {
 
 public data PolymorphicInstanceEffects [copy] {
     template_commitment_hash: u64;
-    may_suspend: bool;
-    may_block: bool;
-    may_crash_trap: bool;
-    may_crash_typed: bool;
-    terminates: bool;
-    writes_are_empty: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    may_crash_trap: bool8;
+    may_crash_typed: bool8;
+    terminates: bool8;
+    writes_are_empty: bool8;
 }
 
 public data MergedPolymorphicEffects [copy] {
     status: u32;
     template_commitment_hash: u64;
-    may_suspend: bool;
-    may_block: bool;
-    may_crash_trap: bool;
-    may_crash_typed: bool;
-    terminates: bool;
-    all_writes_empty: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    may_crash_trap: bool8;
+    may_crash_typed: bool8;
+    terminates: bool8;
+    all_writes_empty: bool8;
 }
 
 // Gate boundary publication: refuse competing publications first, then skip
@@ -213,7 +213,7 @@ machine template_key_less(
     left_gen: u32,
     right_arena: u32,
     right_gen: u32
-) -> bool {
+) -> bool8 {
     match left_arena < right_arena {
         true -> true,
         false -> (left_arena == right_arena) && (left_gen < right_gen)
@@ -225,7 +225,7 @@ machine template_key_equal(
     left_gen: u32,
     right_arena: u32,
     right_gen: u32
-) -> bool {
+) -> bool8 {
     (left_arena == right_arena) && (left_gen == right_gen)
 }
 
@@ -410,6 +410,6 @@ public machine insert_template_commitment(
 // propagation completely when zero staged applications survived template checks.
 public machine should_run_specialization_fixpoint(
     staged_count: u64
-) -> bool {
+) -> bool8 {
     staged_count > 0u64
 }

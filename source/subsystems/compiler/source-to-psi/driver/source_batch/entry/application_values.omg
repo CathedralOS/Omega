@@ -11,14 +11,14 @@ use {checked_program_to_psi}/production/storage_types.omg as field_storage;
 machine boolean(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     |tside|::is_boolean_type(@typed.pool, ty) && |field_storage|::scalar_field(typed, ty)
 }
 
 machine local_scalar(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     boolean(typed, ty) || local_integer(typed, ty) || float_scalar(typed, ty)
 }
 
@@ -27,33 +27,33 @@ machine local_scalar(
 machine local_integer(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
-) -> bool {
+) -> bool8 {
     integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) >= 1
         && |tside|::type_data_b(@typed.pool, type_id) <= 128 && |tside|::type_data_a(@typed.pool, type_id) <= 1)
 }
 
 machine signed_scalar(
     type_id: u32
-) -> bool {
+) -> bool8 {
     type_id == |tside|::TYPE_I8 || type_id == |tside|::TYPE_I16 || type_id == |tside|::TYPE_I32 || type_id == |tside|::TYPE_I64
 }
 
 machine integer_scalar(
     type_id: u32
-) -> bool {
+) -> bool8 {
     signed_scalar(type_id) || unsigned_scalar(type_id)
 }
 
 machine unsigned_scalar(
     type_id: u32
-) -> bool {
+) -> bool8 {
     type_id == |tside|::TYPE_U8 || type_id == |tside|::TYPE_U16 || type_id == |tside|::TYPE_U32 || type_id == |tside|::TYPE_U64
 }
 
 machine float_scalar(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
-) -> bool {
+) -> bool8 {
     type_id == |tside|::TYPE_F32 || type_id == |tside|::TYPE_F64 || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_FLOAT && (|tside|::type_data_a(
         @typed.pool,
         type_id
@@ -65,21 +65,21 @@ machine float_scalar(
 machine fixed_scalar_array(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, |tside|::type_data_a(@typed.pool, ty))) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
 }
 
 machine fixed_nested_scalar_array(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     fixed_scalar_array(typed, ty) || (fixed_scalar_array(typed, |tside|::type_data_a(@typed.pool, ty)) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal)
 }
 
 machine direct_value(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
-) -> bool {
+) -> bool8 {
     |field_storage|::scalar_field(typed, |tside|::runtime_carrier(typed, type_id)) || type_id == |tside|::TYPE_ADDRESS || local_integer(typed, type_id)
         || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
 }
@@ -87,19 +87,19 @@ machine direct_value(
 machine expression_result(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || fixed_nested_scalar_array(typed, ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE
 }
 
 machine supported_boolean_operation(
     typed: @|tside|::TypedSyntaxSideTable,
     expression: |values|::TableBinaryExpression
-) -> bool {
+) -> bool8 {
     let left: u64 = expression.left.arena_index as u64;
     let right: u64 = expression.right.arena_index as u64;
-    let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
-    let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
-    let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
+    let equality: bool8 = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let logical: bool8 = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
+    let order: bool8 = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
         || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
     transition {
         (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,

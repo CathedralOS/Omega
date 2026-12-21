@@ -71,7 +71,7 @@ public data ServiceSchemaRow [copy] {
     application: u32;
     trait_name: u32;
     identity_count: u64;
-    has_trait_package: bool;
+    has_trait_package: bool8;
     receiver_count: u64;
     root_application: |schema_wire|::ByteSpan;
     first_requirement: |schema_wire|::ByteSpan;
@@ -100,11 +100,11 @@ public data ProviderSelectionRow [copy] {
     schema_application: u32;
     provider_declaration: u32;
     provider_identity: u32;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application: u32;
     // Offsets point to the first digest byte within the semantic slice.
     // A provider and its custodian can name different packages.
-    has_provider_package: bool;
+    has_provider_package: bool8;
     provider_package_offset: u64;
     provider_custody_tag: u8;
     custody_package_offset: u64;
@@ -150,18 +150,18 @@ public data ExternalProviderRow [copy] {
     end: u64;
     requirement: u32;
     requirement_identity: u32;
-    has_requirement_package: bool;
+    has_requirement_package: bool8;
     requirement_package_offset: u64;
-    has_requirement_schema: bool;
-    has_numeric_intrinsic: bool;
-    has_sealed_intrinsic: bool;
-    has_target: bool;
+    has_requirement_schema: bool8;
+    has_numeric_intrinsic: bool8;
+    has_sealed_intrinsic: bool8;
+    has_target: bool8;
     target_start: u64;
     target_length: u64;
     realization_machine: u32;
     realization_parameter_count: u64;
-    has_realization_package: bool;
-    has_provider_owner: bool;
+    has_realization_package: bool8;
+    has_provider_owner: bool8;
     binding_tag: u8;
 }
 
@@ -179,7 +179,7 @@ public data ProviderCandidateRow [copy] {
     provider_declaration: u32;
     candidate_identity: u32;
     source_candidate_identity: u32;
-    has_source_candidate_package: bool;
+    has_source_candidate_package: bool8;
     source_candidate_package_offset: u64;
     candidate: u64;
     signature_parameter_start: u64;
@@ -194,9 +194,9 @@ public data ProviderInstanceRequirementsRow [copy] {
     start: u64;
     end: u64;
     template: u32;
-    has_package: bool;
+    has_package: bool8;
     package_offset: u64;
-    has_selecting_declaration: bool;
+    has_selecting_declaration: bool8;
     selecting_declaration: u32;
     source_candidate_identity: u32;
     required_instance_count: u64;
@@ -222,7 +222,7 @@ public data ProviderAndSchemaCatalogResult [copy] {
 
 data OptionalPackageResult [copy] {
     status: u8;
-    present: bool;
+    present: bool8;
     digest_offset: u64;
 }
 
@@ -239,7 +239,7 @@ data ReadCountResult [copy] {
 
 data ReadDigestResult [copy] {
     status: u8;
-    nonzero: bool;
+    nonzero: bool8;
 }
 
 data ReadMachineDeclarationResult [copy] {
@@ -320,7 +320,7 @@ machine fail_span(
 machine all_zero_bytes(
     slice: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= slice.length
     terminates by slice.length - byte_index {
     transition byte_index < slice.length {
@@ -337,7 +337,7 @@ machine same_bytes_equal_length(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -427,7 +427,7 @@ machine read_digest_32_nonzero(
             let start_offset: u64 = wire_reader.offset;
             let end_offset: u64 = start_offset + DIGEST_BYTES;
             wire_reader.offset = end_offset;
-            let is_nonzero: bool = !all_zero_bytes(@bytes[start_offset..end_offset], 0u64);
+            let is_nonzero: bool8 = !all_zero_bytes(@bytes[start_offset..end_offset], 0u64);
             ReadDigestResult { status: |codec|::CODEC_OK, nonzero: is_nonzero }
         }
     }
@@ -488,9 +488,9 @@ machine read_optional_package(
 
 machine compare_optional_package(
     bytes: @[u8],
-    left_present: bool,
+    left_present: bool8,
     left_offset: u64,
-    right_present: bool,
+    right_present: bool8,
     right_offset: u64
 ) -> u8 {
     transition {
@@ -965,7 +965,7 @@ public machine decode_provider_export_catalog(
 machine provider_export_order_increases(
     previous_row: ProviderExportRow,
     current_row: ProviderExportRow
-) -> bool {
+) -> bool8 {
     previous_row.schema_declaration < current_row.schema_declaration || (previous_row.schema_declaration == current_row.schema_declaration && previous_row.schema_application < current_row.schema_application)
 }
 
@@ -1050,7 +1050,7 @@ machine decode_export_members(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_members: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_boundary: u64
 ) -> u8
     terminates by remaining_members {
@@ -1459,7 +1459,7 @@ machine external_provider_order_valid(
     bytes: @[u8],
     previous_row: ExternalProviderRow,
     current_row: ExternalProviderRow
-) -> bool {
+) -> bool8 {
     let requirement_order: u8 = compare_u32_values(previous_row.requirement, current_row.requirement);
     let identity_order: u8 = match requirement_order == ORDER_EQUAL {
         true -> compare_u32_values(previous_row.requirement_identity, current_row.requirement_identity),
@@ -1499,10 +1499,10 @@ machine external_provider_order_valid(
 
 machine compare_optional_text_span(
     bytes: @[u8],
-    left_present: bool,
+    left_present: bool8,
     left_start: u64,
     left_length: u64,
-    right_present: bool,
+    right_present: bool8,
     right_start: u64,
     right_length: u64
 ) -> u8 {
@@ -1697,7 +1697,7 @@ machine decode_external_binding(
 // Mirrors `numerics::intrinsics::NumericType::from_canonical_encoding`.
 machine valid_numeric_type_encoding(
     encoded: @[u8]
-) -> bool
+) -> bool8
     requires encoded.length == NUMERIC_TYPE_BYTES {
     transition {
         encoded[0] == 0u8 -> (encoded[1] == 0u8 || encoded[1] == 1u8) && !all_zero_bytes(@encoded[2..10], 0u64),
@@ -1709,7 +1709,7 @@ machine valid_numeric_type_encoding(
 // Mirrors `numerics::intrinsics::NumericIntrinsic::from_canonical_encoding`.
 machine valid_numeric_intrinsic_encoding(
     encoded: @[u8]
-) -> bool
+) -> bool8
     requires encoded.length == NUMERIC_INTRINSIC_BYTES {
     let kind: u8 = encoded[0];
     let first_tag: u8 = encoded[1];
@@ -1724,11 +1724,11 @@ machine valid_numeric_intrinsic_encoding(
                 && encoded[4] == 0u8),
         kind == 3u8 -> (second_tag == 0u8 && all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= MAX_FLOAT_FORMAT_TAG),
         kind == 4u8 -> {
-            let domain_valid: bool = first_tag == 0u8 || first_tag == 2u8 || first_tag == 3u8;
-            let types_valid: bool = valid_numeric_type_encoding(@encoded[4..14]) && valid_numeric_type_encoding(@encoded[14..24]);
-            let distinct_types: bool = !same_bytes_equal_length(@encoded[4..14], @encoded[14..24], 0u64);
-            let touches_float: bool = encoded[4] != 0u8 || encoded[14] != 0u8;
-            let target_float_exact: bool = encoded[14] == 0u8 || first_tag == 0u8;
+            let domain_valid: bool8 = first_tag == 0u8 || first_tag == 2u8 || first_tag == 3u8;
+            let types_valid: bool8 = valid_numeric_type_encoding(@encoded[4..14]) && valid_numeric_type_encoding(@encoded[14..24]);
+            let distinct_types: bool8 = !same_bytes_equal_length(@encoded[4..14], @encoded[14..24], 0u64);
+            let touches_float: bool8 = encoded[4] != 0u8 || encoded[14] != 0u8;
+            let target_float_exact: bool8 = encoded[14] == 0u8 || first_tag == 0u8;
             second_tag == 0u8 && domain_valid && types_valid && distinct_types && touches_float && target_float_exact
         },
         _ -> false
@@ -1895,7 +1895,7 @@ machine decode_machine_specialization(
     transition {
         has_capture.status != |codec|::CODEC_OK -> ReadDigestResult { status: has_capture.status, nonzero: false },
         !has_capture.value -> {
-            let valid: bool = commitment.nonzero && template_entry.value != 0u32 && template_callable.value != 0u32 && template_semantic.value != 0u32;
+            let valid: bool8 = commitment.nonzero && template_entry.value != 0u32 && template_callable.value != 0u32 && template_semantic.value != 0u32;
             ReadDigestResult { status: |codec|::CODEC_OK, nonzero: valid }
         },
         _ -> {
@@ -1911,7 +1911,7 @@ machine decode_machine_specialization(
             match capture_specialization.status == |codec|::CODEC_OK {
                 false -> capture_specialization,
                 true -> {
-                    let valid: bool = commitment.nonzero && template_entry.value != 0u32 && template_callable.value != 0u32 && template_semantic.value != 0u32
+                    let valid: bool8 = commitment.nonzero && template_entry.value != 0u32 && template_callable.value != 0u32 && template_semantic.value != 0u32
                         && capture_identity.value != 0u32 && capture_template.nonzero && capture_specialization.nonzero;
                     ReadDigestResult { status: |codec|::CODEC_OK, nonzero: valid }
                 }
@@ -1957,7 +1957,7 @@ public machine decode_provider_candidate_catalog(
 machine provider_candidate_order_valid(
     previous_row: ProviderCandidateRow,
     current_row: ProviderCandidateRow
-) -> bool {
+) -> bool8 {
     transition {
         previous_row.boundary > current_row.boundary -> false,
         previous_row.boundary == current_row.boundary && previous_row.provider_identity == current_row.provider_identity && previous_row.provider_declaration == current_row.provider_declaration && previous_row.candidate_identity == current_row.candidate_identity && previous_row.candidate >= current_row.candidate ->
@@ -2372,9 +2372,9 @@ public machine decode_provider_instance_requirements_catalog(
 }
 
 machine compare_optional_u32(
-    left_present: bool,
+    left_present: bool8,
     left_value: u32,
-    right_present: bool,
+    right_present: bool8,
     right_value: u32
 ) -> u8 {
     transition {
@@ -2389,7 +2389,7 @@ machine instance_requirements_row_increases(
     bytes: @[u8],
     previous_row: ProviderInstanceRequirementsRow,
     current_row: ProviderInstanceRequirementsRow
-) -> bool {
+) -> bool8 {
     let template_order: u8 = compare_u32_values(previous_row.template, current_row.template);
     let package_order: u8 = match template_order == ORDER_EQUAL {
         true -> compare_optional_package(bytes, previous_row.has_package, previous_row.package_offset, current_row.has_package, current_row.package_offset),
@@ -2446,7 +2446,7 @@ machine required_instance_increases(
     bytes: @[u8],
     previous_key: RequiredInstanceKey,
     current_key: RequiredInstanceKey
-) -> bool {
+) -> bool8 {
     let requirement_order: u8 = compare_u32_values(previous_key.requirement_identity, current_key.requirement_identity);
     let candidate_order: u8 = match requirement_order == ORDER_EQUAL {
         true -> compare_u32_values(previous_key.candidate_identity, current_key.candidate_identity),
@@ -2564,7 +2564,7 @@ machine decode_required_instances(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_instances: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_key: RequiredInstanceKey
 ) -> u8
     terminates by remaining_instances {

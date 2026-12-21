@@ -18,7 +18,7 @@ public machine plan(
     request: @|options|::Request,
     registrations: @|returned|::Executed,
     catalog: @mutable |group_catalog|::Catalog,
-    selected: @mutable [bool]
+    selected: @mutable [bool8]
 ) -> Outcome
     reaches |process|::StandardError {
     let count: u64 = registrations.count;
@@ -74,7 +74,7 @@ machine invalid(
 
 // Unfiltered requests need no projection of Build names or tags.
 machine include_all(
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     index: u64
 ) -> Outcome
     requires index <= selected.length

@@ -87,7 +87,7 @@ public data CallAcknowledgementRecord [copy] {
     origin: u8;
     suspend_modality: u8;
     block_modality: u8;
-    suspension_position: bool;
+    suspension_position: bool8;
 }
 
 public data DecodeCallAcknowledgement [copy] {
@@ -99,7 +99,7 @@ public data DecodeCallAcknowledgement [copy] {
 public data CallFormationRecord [copy] {
     site: CallSiteRecord;
     acknowledgement: CallAcknowledgementRecord;
-    has_tail_callee: bool;
+    has_tail_callee: bool8;
     tail_callee: u64;
 }
 
@@ -110,7 +110,7 @@ public data DecodeCallFormation [copy] {
 }
 
 public data RankedSccHeader [copy] {
-    is_present: bool;
+    is_present: bool8;
     component_count: u32;
 }
 

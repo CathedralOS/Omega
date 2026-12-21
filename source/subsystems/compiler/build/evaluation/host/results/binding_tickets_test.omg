@@ -11,7 +11,7 @@ public trait BindingTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -287,7 +287,7 @@ public machine test_product_service_tickets_issue_only_the_performed_path()
         actual: @[u8],
         expected: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= expected.length
         terminates by expected.length - index {
         transition {

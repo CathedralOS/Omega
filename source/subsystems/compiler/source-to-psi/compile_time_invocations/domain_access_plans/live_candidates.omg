@@ -5,7 +5,7 @@ use reflection.omg;
 machine candidate_index_entry_less(
     left_entry: |demanded|::CandidateIndexEntry,
     right_entry: |demanded|::CandidateIndexEntry
-) -> bool
+) -> bool8
     reaches none {
     match !|reflection|::symbol_key_equal(left_entry.symbol, right_entry.symbol) {
         true -> |reflection|::symbol_key_less(left_entry.symbol, right_entry.symbol),
@@ -223,7 +223,7 @@ machine admit_live_candidates_loop(
                     ),
                 false -> {
                     let domain: |demanded|::DomainArenaEntry = domain_arena[arena_index];
-                    let needs_eval: bool = domain.has_access_policy && domain.policy_plan_judgment == |demanded|::JUDGMENT_UNEVALUATED && !domain.is_build_prelude
+                    let needs_eval: bool8 = domain.has_access_policy && domain.policy_plan_judgment == |demanded|::JUDGMENT_UNEVALUATED && !domain.is_build_prelude
                         && !domain.has_deferred_refusal;
                     match !needs_eval {
                         true ->
@@ -247,7 +247,7 @@ machine admit_live_candidates_loop(
                                 false -> CandidateAdmission { count: 0u64, status: |demanded|::DEMAND_ERR_CAPACITY },
                                 true -> {
                                     _ = |demanded|::advance_epoch_single(visited_type_epochs, next_epoch);
-                                    let is_scalar: bool = |demanded|::is_scalar_domain(
+                                    let is_scalar: bool8 = |demanded|::is_scalar_domain(
                                         symbol_metas,
                                         type_nodes,
                                         type_aliases,
@@ -298,7 +298,7 @@ machine any_matching_candidate_is_scalar_loop(
     candidate_count: u64,
     target_symbol: |reflection|::SymbolKey,
     scan_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires scan_index <= candidate_count

@@ -54,11 +54,11 @@ public data NominalIdentityProjection [copy] {
 
 public data BodyInstructionContribution [copy] {
     service_id: u32;
-    has_service: bool;
-    is_synchronous_invocation: bool;
-    may_suspend: bool;
-    may_block: bool;
-    has_crash: bool;
+    has_service: bool8;
+    is_synchronous_invocation: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
+    has_crash: bool8;
     crash_cause: u8;
 }
 
@@ -66,21 +66,21 @@ public data BodyEffectSummary [copy] {
     status: u8;
     referenced_service_count: u64;
     synchronous_invocation_count: u64;
-    checked_may_suspend: bool;
-    checked_may_block: bool;
+    checked_may_suspend: bool8;
+    checked_may_block: bool8;
     crash_route_count: u64;
-    has_trap_crash: bool;
-    has_abort_crash: bool;
+    has_trap_crash: bool8;
+    has_abort_crash: bool8;
 }
 
 public data ContractAstNode [copy] {
     node_kind: u8;
     arith_domain_tag: u8;
     ref_access_tag: u8;
-    requires_math_int: bool;
-    has_left_child: bool;
+    requires_math_int: bool8;
+    has_left_child: bool8;
     left_child_index: u64;
-    has_right_child: bool;
+    has_right_child: bool8;
     right_child_index: u64;
 }
 
@@ -93,7 +93,7 @@ public data ContractTreeOutcome [copy] {
     status: u8;
     visited_nodes: u64;
     max_depth: u64;
-    root_is_math_integer: bool;
+    root_is_math_integer: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,15 +106,14 @@ public machine lookup_sorted_toolchain_source(
     package_id: u64,
     file_id: u64
 ) -> u64
-    ensures result <= sorted_sources.length
-{
+    ensures result <= sorted_sources.length {
     binary_search(sorted_sources, package_id, file_id, 0u64, sorted_sources.length)
 
     machine coord_less(
         row: ToolchainSourceCoordinate,
         pkg_id: u64,
         f_id: u64
-    ) -> bool {
+    ) -> bool8 {
         row.package_id < pkg_id || (row.package_id == pkg_id && row.file_id < f_id)
     }
 
@@ -127,8 +126,7 @@ public machine lookup_sorted_toolchain_source(
     ) -> u64
         requires low <= high && high <= rows.length
         ensures result <= rows.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low < high {
             false -> rows.length,
             true -> {
@@ -193,10 +191,9 @@ machine binary_contains_u32(
     target_id: u32,
     low: u64,
     high: u64
-) -> bool
+) -> bool8
     requires low <= high && high <= sorted_ids.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low < high {
         false -> false,
         true -> {
@@ -241,8 +238,7 @@ public machine validate_body_effect_inventory(
         ref_index: u64
     ) -> u8
         requires ref_index <= refs.length
-        terminates by refs.length - ref_index
-    {
+        terminates by refs.length - ref_index {
         match ref_index < refs.length {
             false -> CLOSURE_OK,
             true -> {
@@ -287,18 +283,17 @@ public machine aggregate_callable_body_effects(
         row_index: u64,
         service_count: u64,
         sync_count: u64,
-        may_suspend: bool,
-        may_block: bool,
+        may_suspend: bool8,
+        may_block: bool8,
         crash_count: u64,
-        has_trap: bool,
-        has_abort: bool
+        has_trap: bool8,
+        has_abort: bool8
     ) -> BodyEffectSummary
         requires row_index <= rows.length
         requires service_count <= row_index
         requires sync_count <= row_index
         requires crash_count <= row_index
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         match row_index < rows.length {
             false ->
                 BodyEffectSummary {
@@ -397,9 +392,8 @@ machine node_is_math_integer(
     node_index: u64,
     stack: @mutable [u64],
     step_budget: u64
-) -> bool
-    requires node_index < nodes.length
-{
+) -> bool8
+    requires node_index < nodes.length {
     transition stack.length == 0u64 {
         true -> false,
         false -> {
@@ -413,10 +407,9 @@ machine node_is_math_integer(
         st: @mutable [u64],
         top: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires top <= st.length
-        terminates by budget
-    {
+        terminates by budget {
         transition top == 0u64 || budget == 0u64 {
             true -> false,
             false -> {
@@ -467,13 +460,13 @@ machine node_is_math_integer(
 
 machine arith_domain_tag_is_valid(
     raw_tag: u8
-) -> bool {
+) -> bool8 {
     raw_tag == |cr|::ARITH_EXACT || raw_tag == |cr|::ARITH_WRAPPING || raw_tag == |cr|::ARITH_SATURATING || raw_tag == |cr|::ARITH_TRAPPING
 }
 
 machine ref_access_tag_is_valid(
     raw_tag: u8
-) -> bool {
+) -> bool8 {
     raw_tag == |cr|::REF_ACCESS_SHARED || raw_tag == |cr|::REF_ACCESS_MUTABLE || raw_tag == |cr|::REF_ACCESS_WRITE_ONLY
 }
 
@@ -486,8 +479,7 @@ public machine validate_contract_expression_tree(
     worklist: @mutable [ContractWorkItem],
     step_budget: u64
 ) -> ContractTreeOutcome
-    requires worklist.length > 0u64
-{
+    requires worklist.length > 0u64 {
     mutable math_stack: [u64; 128];
     validate_contract_expression_tree_with_math_scratch(nodes, root_index, worklist, step_budget, @mutable math_stack[..], 256u64)
 }
@@ -504,8 +496,7 @@ public machine validate_contract_expression_tree_with_math_scratch(
     math_stack: @mutable [u64],
     math_step_budget: u64
 ) -> ContractTreeOutcome
-    requires worklist.length > 0u64
-{
+    requires worklist.length > 0u64 {
     match root_index >= nodes.length {
         true -> ContractTreeOutcome {
                 status: CLOSURE_ERR_INVALID_NODE_REF,
@@ -514,7 +505,7 @@ public machine validate_contract_expression_tree_with_math_scratch(
                 root_is_math_integer: false
             },
         false -> {
-            let root_math: bool = node_is_math_integer(nodes, root_index, math_stack, math_step_budget);
+            let root_math: bool8 = node_is_math_integer(nodes, root_index, math_stack, math_step_budget);
             worklist[0u64] = ContractWorkItem { node_index: root_index, depth: 0u64 };
             walk_worklist(nodes, worklist, 1u64, step_budget, math_stack, math_step_budget, 0u64, 0u64, root_math)
         }
@@ -529,12 +520,11 @@ public machine validate_contract_expression_tree_with_math_scratch(
         math_step_budget: u64,
         visited_count: u64,
         peak_depth: u64,
-        root_math: bool
+        root_math: bool8
     ) -> ContractTreeOutcome
         requires stack_len <= stack.length
         requires visited_count <= 1000000u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match stack_len == 0u64 {
             true -> ContractTreeOutcome {
                     status: CLOSURE_OK,
@@ -583,10 +573,10 @@ public machine validate_contract_expression_tree_with_math_scratch(
                                                     root_is_math_integer: root_math
                                                 },
                                             false -> {
-                                                let arith_bad: bool = (node.node_kind == AST_BINARY_ADD_SUB_MUL || node.node_kind == AST_BINARY_OTHER)
+                                                let arith_bad: bool8 = (node.node_kind == AST_BINARY_ADD_SUB_MUL || node.node_kind == AST_BINARY_OTHER)
                                                     && !arith_domain_tag_is_valid(node.arith_domain_tag);
-                                                let ref_bad: bool = node.node_kind == AST_REF_ACCESS && !ref_access_tag_is_valid(node.ref_access_tag);
-                                                let math_bad: bool = node.requires_math_int && !node_is_math_integer(
+                                                let ref_bad: bool8 = node.node_kind == AST_REF_ACCESS && !ref_access_tag_is_valid(node.ref_access_tag);
+                                                let math_bad: bool8 = node.requires_math_int && !node_is_math_integer(
                                                     ast_nodes,
                                                     item.node_index,
                                                     math_stack,

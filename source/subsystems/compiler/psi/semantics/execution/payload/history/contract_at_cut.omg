@@ -15,15 +15,15 @@ public const HISTORY_ERR_BUDGET: u8 = 1u8;
 public const HISTORY_ERR_MISSING: u8 = 2u8;
 
 public data CallEffectQuery [copy] {
-    has_exact_writes: bool;
-    typed_memory: bool;
-    is_direct_machine_call: bool;
-    is_read_only_boundary_call: bool;
-    all_providers_effectless: bool;
+    has_exact_writes: bool8;
+    typed_memory: bool8;
+    is_direct_machine_call: bool8;
+    is_read_only_boundary_call: bool8;
+    all_providers_effectless: bool8;
 }
 
 public data PayloadHistoryStep [copy] {
-    relevant: bool;
+    relevant: bool8;
     redefines_scalar_mask: u64;
     retire_qual_mask: u64;
     content_independent_mask: u64;
@@ -56,10 +56,10 @@ public machine classify_call_write_effect(
 }
 
 public machine should_skip_derivation(
-    has_storage_derivations: bool,
-    is_storage_derivation_hit: bool,
-    is_producer_dest: bool
-) -> bool {
+    has_storage_derivations: bool8,
+    is_storage_derivation_hit: bool8,
+    is_producer_dest: bool8
+) -> bool8 {
     is_producer_dest || (has_storage_derivations && is_storage_derivation_hit)
 }
 
@@ -138,7 +138,7 @@ public data CallRestorationRow [copy] {
 }
 
 public data CallRestorationHit [copy] {
-    found: bool;
+    found: bool8;
     restored_qual_mask: u64;
     row_count: u64;
 }
@@ -146,7 +146,7 @@ public data CallRestorationHit [copy] {
 machine restoration_pos_lt(
     left: CallRestorationPosition,
     right: CallRestorationPosition
-) -> bool {
+) -> bool8 {
     match left.block_id < right.block_id {
         true -> true,
         false -> left.block_id == right.block_id && left.op_index < right.op_index
@@ -156,7 +156,7 @@ machine restoration_pos_lt(
 machine restoration_pos_eq(
     left: CallRestorationPosition,
     right: CallRestorationPosition
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.op_index == right.op_index
 }
 
@@ -234,7 +234,7 @@ public machine call_restorations_record(
     position: CallRestorationPosition,
     restored_qual_mask: u64,
     added_rows: u64
-) -> bool {
+) -> bool8 {
     let cur_count: u64 = $count;
     match cur_count <= rows.length {
         false -> false,

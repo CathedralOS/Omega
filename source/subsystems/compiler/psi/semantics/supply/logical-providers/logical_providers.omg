@@ -19,7 +19,7 @@ public data CandidateRow [copy] {
     source_callable: u32;
     source_package: u32;
     boundary_id: u32;
-    belongs_to_schema: bool;
+    belongs_to_schema: bool8;
 }
 
 public data SliceRange [copy] {
@@ -34,8 +34,8 @@ public data MethodSelectionResult [copy] {
 }
 
 public data ExternalSupplyEntry [copy] {
-    has_sealed_intrinsic: bool;
-    has_owner: bool;
+    has_sealed_intrinsic: bool8;
+    has_owner: bool8;
     owner_declaration: u32;
     owner_identity: u32;
     owner_package: u32;
@@ -46,7 +46,7 @@ machine key_lt(
     o1: u32,
     p2: u32,
     o2: u32
-) -> bool {
+) -> bool8 {
     p1 < p2 || (p1 == p2 && o1 < o2)
 }
 
@@ -129,7 +129,7 @@ machine upper_bound_provider_step(
 
 machine rows_sorted_by_provider_owner(
     rows: @[CandidateRow]
-) -> bool {
+) -> bool8 {
     transition rows.length <= 1u64 {
         true -> true,
         false -> scan(rows, 1u64)
@@ -138,7 +138,7 @@ machine rows_sorted_by_provider_owner(
     machine scan(
         xs: @[CandidateRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -252,7 +252,7 @@ machine rows_sorted_by_requirement(
     rows: @[CandidateRow],
     begin: u64,
     end: u64
-) -> bool
+) -> bool8
     requires begin <= end
     requires end <= rows.length {
     transition end - begin <= 1u64 {
@@ -264,7 +264,7 @@ machine rows_sorted_by_requirement(
         xs: @[CandidateRow],
         idx: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
         terminates by limit - idx {
         transition idx < limit {
@@ -313,7 +313,7 @@ machine slice_contains_u32_step(
     items: @[u32],
     idx: u64,
     target: u32
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition idx == items.length {
@@ -333,7 +333,7 @@ machine chosen_demands_boundary_step(
     end: u64,
     boundary_id: u32,
     schema_methods: @[u32]
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= rows.length
     terminates by end - idx {
@@ -360,7 +360,7 @@ machine schema_demanded_step(
     chosen: SliceRange,
     reached: @[ReachedBoundary],
     idx: u64
-) -> bool
+) -> bool8
     requires chosen.begin <= chosen.end
     requires chosen.end <= rows.length
     requires idx <= reached.length
@@ -389,7 +389,7 @@ public machine schema_is_demanded(
     rows: @[CandidateRow],
     chosen: SliceRange,
     reached: @[ReachedBoundary]
-) -> bool {
+) -> bool8 {
     transition reached.length == 0u64 {
         true -> false,
         false -> {
@@ -412,7 +412,7 @@ machine has_sealed_external_step(
     provider_declaration: u32,
     provider_identity: u32,
     provider_package: u32
-) -> bool
+) -> bool8
     requires idx <= supplies.length
     terminates by supplies.length - idx {
     transition idx == supplies.length {
@@ -434,7 +434,7 @@ public machine has_sealed_external_for_choice(
     provider_declaration: u32,
     provider_identity: u32,
     provider_package: u32
-) -> bool {
+) -> bool8 {
     has_sealed_external_step(supplies, 0u64, provider_declaration, provider_identity, provider_package)
 }
 
@@ -464,7 +464,7 @@ machine has_competing_candidate_step(
     end: u64,
     first_callable: u32,
     first_package: u32
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= rows.length
     terminates by end - idx {
@@ -484,15 +484,15 @@ machine has_competing_candidate_step(
 public machine select_method_realization(
     rows: @[CandidateRow],
     selected: SliceRange,
-    has_external: bool,
+    has_external: bool8,
     external_callable: u32,
     external_package: u32,
-    has_prev_package: bool,
+    has_prev_package: bool8,
     prev_package: u32,
-    is_generic_template: bool,
-    method_reached: bool,
-    has_required_instance: bool,
-    in_lifetime_families: bool
+    is_generic_template: bool8,
+    method_reached: bool8,
+    has_required_instance: bool8,
+    in_lifetime_families: bool8
 ) -> MethodSelectionResult
     requires selected.begin <= selected.end
     requires selected.end <= rows.length {

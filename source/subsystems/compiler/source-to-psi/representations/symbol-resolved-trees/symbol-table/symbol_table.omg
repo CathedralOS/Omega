@@ -58,7 +58,7 @@ public machine symt_select_file_import_target(
 public machine symt_symbol_handles_equal(
     left_symbol: |mpsi|::SymbolHandle,
     right_symbol: |mpsi|::SymbolHandle
-) -> bool {
+) -> bool8 {
     |mpsi|::symbol_handles_equal(left_symbol, right_symbol)
 }
 
@@ -66,7 +66,7 @@ public machine symt_symbol_handles_equal(
 public machine symt_owner_key_eq(
     a: |osr|::OwnerKey,
     b: |osr|::OwnerKey
-) -> bool {
+) -> bool8 {
     |osr|::owner_key_eq(a, b)
 }
 
@@ -90,7 +90,7 @@ public machine symt_osr_positions_owned_by_slice(
 public machine symt_source_selection_includes(
     sel: @|ssel|::SourceSelection,
     source_id: u32
-) -> bool {
+) -> bool8 {
     |ssel|::source_selection_includes(sel, source_id)
 }
 
@@ -102,22 +102,22 @@ public machine symt_source_map_slice_meta_init(
 
 public machine symt_source_selection_includes_slice(
     selection_kind: u8,
-    flags: @[bool],
+    flags: @[bool8],
     flag_len: u64,
     source_id: u32
-) -> bool {
+) -> bool8 {
     |ssel|::source_selection_includes_slice(selection_kind, flags, flag_len, source_id)
 }
 
 public machine symt_source_map_push_file_slices(
     meta: @mutable |ssel|::SourceMapSliceMeta,
     files: @mutable [|ssel|::SourceFileRow],
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     origin: u8,
     digest_tag: u64,
     content_hash: u64,
-    selected: bool
-) -> bool {
+    selected: bool8
+) -> bool8 {
     |ssel|::source_map_push_file_slices(meta, files, flags, origin, digest_tag, content_hash, selected)
 }
 
@@ -126,7 +126,7 @@ public machine symt_source_map_retains_prefix_slices(
     backing_len: u64,
     candidate_files: @[|ssel|::SourceFileRow],
     candidate_len: u64
-) -> bool {
+) -> bool8 {
     |ssel|::source_map_retains_prefix_slices(backing_files, backing_len, candidate_files, candidate_len)
 }
 
@@ -134,7 +134,7 @@ public machine symt_build_selected_toolchain_identities_slices(
     files: @[|ssel|::SourceFileRow],
     file_len: u64,
     selection_kind: u8,
-    flags: @[bool],
+    flags: @[bool8],
     flag_len: u64,
     out_entries: @mutable [|ssel|::SelectedToolchainEntry]
 ) -> |ssel|::ToolchainBuildSliceResult
@@ -199,7 +199,7 @@ public machine symt_srr_slice_resolve_services(
     service_pool: @[u32],
     service_len: u64,
     row_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_services: @mutable [u32]
 ) -> |st|::SrrSliceResolveResult {
     |st|::srr_slice_resolve_services(rows, row_count, service_pool, service_len, row_id, visited, out_services)
@@ -213,7 +213,7 @@ public machine symt_sym_handle_invalid(
 
 public machine symt_sym_handle_is_valid_shape(
     h: |stor|::SymbolHandle
-) -> bool {
+) -> bool8 {
     |stor|::sym_handle_is_valid_shape(h)
 }
 
@@ -227,7 +227,7 @@ public machine symt_sym_rows_is_valid_slice(
     len: u64,
     generation: u32,
     h: |stor|::SymbolHandle
-) -> bool {
+) -> bool8 {
     |stor|::sym_rows_is_valid_slice(rows, len, generation, h)
 }
 
@@ -245,7 +245,7 @@ public machine symt_sym_rows_contains_span_slice(
     len: u64,
     generation: u32,
     span: |stor|::HandleSpan
-) -> bool {
+) -> bool8 {
     |stor|::sym_rows_contains_span_slice(rows, len, generation, span)
 }
 
@@ -255,7 +255,7 @@ public machine symt_sym_rows_get_slice(
     generation: u32,
     h: |stor|::SymbolHandle,
     out: @mutable |stor|::SymbolNode
-) -> bool {
+) -> bool8 {
     |stor|::sym_rows_get_slice(rows, len, generation, h, out)
 }
 
@@ -264,20 +264,20 @@ public machine symt_has_lexical_inheritance_path(
     generation: u32,
     owner: |stor|::SymbolHandle,
     declared_owner: |stor|::SymbolHandle
-) -> bool {
+) -> bool8 {
     |stor|::has_lexical_inheritance_path(symbols, generation, owner, declared_owner)
 }
 
 // 7. resolved_syntax_side_table.omg
 public machine symt_call_route_is_selection(
     route: |side|::CallRoute
-) -> bool {
+) -> bool8 {
     |side|::is_selection(route)
 }
 
 public machine symt_call_route_is_data_layout_query(
     route: |side|::CallRoute
-) -> bool {
+) -> bool8 {
     |side|::is_data_layout_query(route)
 }
 

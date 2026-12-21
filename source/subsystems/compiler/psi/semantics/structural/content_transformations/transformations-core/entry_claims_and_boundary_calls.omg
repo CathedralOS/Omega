@@ -4,7 +4,7 @@
 public data OwnerProjectionSpec [copy] {
     owner_domain: u64;
     semantic_domain: u64;
-    algebra_param_non_empty: bool;
+    algebra_param_non_empty: bool8;
     expr_fingerprint: u64;
     identity_fingerprint: u64;
     expr_kind: u64;
@@ -14,8 +14,8 @@ public data OwnerProjectionSpec [copy] {
 // Mirrors entry_claims::declared_entry_contents owner validation.
 public machine content_projection_owner_valid(
     spec: OwnerProjectionSpec
-) -> bool {
-    let kind_matches: bool = (spec.expr_kind == 1u64 && spec.algebra_kind == 1u64) || (spec.expr_kind == 2u64 && spec.algebra_kind == 2u64);
+) -> bool8 {
+    let kind_matches: bool8 = (spec.expr_kind == 1u64 && spec.algebra_kind == 1u64) || (spec.expr_kind == 2u64 && spec.algebra_kind == 2u64);
     spec.owner_domain == spec.semantic_domain && spec.algebra_param_non_empty && spec.expr_fingerprint == spec.identity_fingerprint && kind_matches
 }
 
@@ -28,7 +28,7 @@ public data EntryClaimKey [copy] {
 machine place_lt(
     a: EntryClaimKey,
     b: EntryClaimKey
-) -> bool {
+) -> bool8 {
     a.input_place < b.input_place || (a.input_place == b.input_place && a.path_hash < b.path_hash)
 }
 
@@ -36,7 +36,7 @@ machine claims_strictly_sorted_by_place_loop(
     rows: @[EntryClaimKey],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length
     requires idx <= len
     terminates by len - idx {
@@ -54,7 +54,7 @@ machine claims_strictly_sorted_by_place_loop(
 public machine claims_strictly_sorted_by_place(
     rows: @[EntryClaimKey],
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     claims_strictly_sorted_by_place_loop(rows, len, 0u64)
 }
@@ -110,14 +110,14 @@ public machine find_entry_claim_by_id(
 public data BoundaryCompositionCheck [copy] {
     role: u64;
     completion: u64;
-    has_structural_result: bool;
-    formal_is_owned: bool;
-    actual_is_owned: bool;
-    carrier_matches: bool;
+    has_structural_result: bool8;
+    formal_is_owned: bool8;
+    actual_is_owned: bool8;
+    carrier_matches: bool8;
     actual_place_kind: u64;
-    has_case_segment: bool;
+    has_case_segment: bool8;
     input_count: u64;
-    has_output: bool;
+    has_output: bool8;
 }
 
 // Status:
@@ -151,7 +151,7 @@ machine has_dup_u64_loop(
     sorted: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= sorted.length
     requires idx <= len
     terminates by len - idx {
@@ -169,7 +169,7 @@ machine has_dup_u64_loop(
 public machine has_duplicate_composition_row(
     sorted_fingerprints: @[u64],
     len: u64
-) -> bool
+) -> bool8
     requires len <= sorted_fingerprints.length {
     has_dup_u64_loop(sorted_fingerprints, len, 0u64)
 }

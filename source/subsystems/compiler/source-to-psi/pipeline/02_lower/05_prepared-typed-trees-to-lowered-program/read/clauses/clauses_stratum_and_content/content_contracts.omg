@@ -28,19 +28,19 @@ public const VERSION_CURRENT: u64 = 0u64;
 public const VERSION_ENTRY: u64 = 1u64;
 
 public data ContentCallMeta [copy] {
-    is_ordinary_positional: bool;
-    has_build_selection: bool;
-    has_exact_coercion: bool;
-    has_req_application: bool;
-    acknowledges_suspend: bool;
-    acknowledges_block: bool;
-    direct_selection_ok: bool;
-    applies_nothing_ok: bool;
+    is_ordinary_positional: bool8;
+    has_build_selection: bool8;
+    has_exact_coercion: bool8;
+    has_req_application: bool8;
+    acknowledges_suspend: bool8;
+    acknowledges_block: bool8;
+    direct_selection_ok: bool8;
+    applies_nothing_ok: bool8;
 }
 
 public data ResidualNode [copy] {
-    is_residual: bool;
-    call_valid: bool;
+    is_residual: bool8;
+    call_valid: bool8;
     arg_count: u64;
     whole_expr: u64;
     kept_expr: u64;
@@ -54,16 +54,16 @@ public data ResidualUnwrapResult [copy] {
 
 public data ContentTermSpec [copy] {
     kind: u64;
-    call_valid: bool;
+    call_valid: bool8;
     arg_count: u64;
-    subject_is_old: bool;
+    subject_is_old: bool8;
     old_arg_count: u64;
-    borrow_handle_valid: bool;
-    is_borrow: bool;
-    borrow_is_shared: bool;
-    borrow_target_valid: bool;
-    projected_is_record: bool;
-    subject_is_result: bool;
+    borrow_handle_valid: bool8;
+    is_borrow: bool8;
+    borrow_is_shared: bool8;
+    borrow_target_valid: bool8;
+    projected_is_record: bool8;
+    subject_is_result: bool8;
 }
 
 public data ContentTermResult [copy] {
@@ -87,7 +87,7 @@ public data PathCarrierRow [copy] {
 public data PathChildRow [copy] {
     selector_id: u64;
     name_id: u64;
-    is_record_value: bool;
+    is_record_value: bool8;
     child_carrier: u64;
 }
 
@@ -98,7 +98,7 @@ public data PathSegmentOut [copy] {
 
 public data ContentPathResult [copy] {
     status: u64;
-    matched: bool;
+    matched: bool8;
     tip_carrier: u64;
     segment_count: u64;
 }
@@ -153,8 +153,8 @@ public machine normalize_content_equation(
     match parts_out.length < 2u64 {
         true -> ResidualUnwrapResult { status: CC_FOREIGN, whole_expr: 0u64, part_count: 0u64 },
         false -> {
-            let left_is_residual: bool = left_expr < nodes.length && nodes[left_expr].is_residual;
-            let right_is_residual: bool = right_expr < nodes.length && nodes[right_expr].is_residual;
+            let left_is_residual: bool8 = left_expr < nodes.length && nodes[left_expr].is_residual;
+            let right_is_residual: bool8 = right_expr < nodes.length && nodes[right_expr].is_residual;
             match left_is_residual && right_is_residual {
                 true -> ResidualUnwrapResult { status: CC_REJECTED, whole_expr: 0u64, part_count: 0u64 },
                 false ->
@@ -269,7 +269,7 @@ public machine resolve_content_path_loop(
     steps: @[PathStepRow],
     idx: u64,
     carrier: u64,
-    has_selected_case: bool,
+    has_selected_case: bool8,
     selected_case_carrier: u64,
     out_segs: @mutable [PathSegmentOut]
 ) -> ContentPathResult

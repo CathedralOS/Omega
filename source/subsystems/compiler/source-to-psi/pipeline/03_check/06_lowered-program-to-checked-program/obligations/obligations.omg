@@ -21,8 +21,8 @@ public machine formation_check_expression_depth(
 }
 
 public machine formation_validate_embedded_scalar(
-    is_address: bool,
-    is_unsigned: bool,
+    is_address: bool8,
+    is_unsigned: bool8,
     bit_width: u64
 ) -> u64 {
     |f_proj|::validate_embedded_scalar(is_address, is_unsigned, bit_width)
@@ -37,10 +37,10 @@ public machine formation_validate_interval_set(
 }
 
 public machine formation_check_single_clause_call(
-    at_completion: bool,
+    at_completion: bool8,
     premise_fact_id: u64,
     requirement_id: u64
-) -> bool {
+) -> bool8 {
     let call_row: |f_clauses|::ClauseCallRow = |f_clauses|::ClauseCallRow {
         at_completion: at_completion,
         premise_start: 0u64,
@@ -67,17 +67,17 @@ public machine obligation_compute_lpt_priority(
 
 public machine obligation_check_alignment_access(
     root_access: u64,
-    has_case_segment: bool
+    has_case_segment: bool8
 ) -> u64 {
     |c_extents|::check_alignment_access(root_access, has_case_segment)
 }
 
 public machine obligation_resolve_observation_version(
-    has_param_position: bool,
-    is_completion: bool,
+    has_param_position: bool8,
+    is_completion: bool8,
     root_access: u64,
-    has_referent_segment: bool,
-    requested_entry: bool
+    has_referent_segment: bool8,
+    requested_entry: bool8
 ) -> u64 {
     |c_extents|::resolve_observation_version(has_param_position, is_completion, root_access, has_referent_segment, requested_entry)
 }

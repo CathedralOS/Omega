@@ -9,7 +9,7 @@ public trait StructuralFieldWireTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

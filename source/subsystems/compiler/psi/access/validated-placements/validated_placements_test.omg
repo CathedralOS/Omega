@@ -20,7 +20,7 @@ public machine run_psi_validated_placements_test<const Test: PsiValidatedPlaceme
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     reaches none {
@@ -69,10 +69,10 @@ machine make_key(
 }
 
 machine make_perms(
-    read: bool,
-    write: bool,
-    take: bool,
-    swap: bool,
+    read: bool8,
+    write: bool8,
+    take: bool8,
+    swap: bool8,
     atomic_mask: u16
 ) -> |af|::AccessPermissionsSpec
     reaches none {
@@ -210,11 +210,11 @@ public machine test_policy_and_unit_overlap_rules()
 
     let fp4: |af|::ByteFootprint = |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
     let fp0: |af|::ByteFootprint = |af|::ByteFootprint { start: 4u64, length_bytes: 0u64 };
-    let full_cov: bool = |pp|::logical_extent_covers_effect(@frags[0..2], fp4);
-    let sorted_full_cov: bool = |pp|::logical_extent_covers_effect(@sorted_frags[0..3], fp4);
-    let empty_zero_cov: bool = |pp|::logical_extent_covers_effect(@frags[0..0], fp0);
-    let empty_nonempty_cov: bool = |pp|::logical_extent_covers_effect(@frags[0..0], fp4);
-    let partial_cov: bool = |pp|::logical_extent_covers_effect(@frags[2..3], fp4);
+    let full_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[0..2], fp4);
+    let sorted_full_cov: bool8 = |pp|::logical_extent_covers_effect(@sorted_frags[0..3], fp4);
+    let empty_zero_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[0..0], fp0);
+    let empty_nonempty_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[0..0], fp4);
+    let partial_cov: bool8 = |pp|::logical_extent_covers_effect(@frags[2..3], fp4);
 
     // Atomic mixed-width overlap (0..4 vs 0..8) rejected; identical atomic container (0..4 vs 0..4) allowed.
     mutable atomic_descs: [|af|::FieldAccessDescriptor; 2];

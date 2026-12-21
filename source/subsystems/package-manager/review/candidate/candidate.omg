@@ -81,7 +81,7 @@ public data AdmitPassResult [copy] {
 }
 
 public data ConsumerBindingsLookup [copy] {
-    found: bool;
+    found: bool8;
     group_index: u64;
 }
 
@@ -99,26 +99,26 @@ public data RequiredDependencyRef [copy] {
 public data OccurrenceCompileObservation [copy] {
     package_id: u32;
     purpose: u8;
-    bundled_eligible: bool;
-    has_bundled_store_key: bool;
+    bundled_eligible: bool8;
+    has_bundled_store_key: bool8;
     bundled_store_key: [u8; 32];
     evaluated_build_product_digest: [u8; 32];
     build_snapshot_digest: [u8; 32];
     inputs_digest: [u8; 32];
     source_inputs_digest: [u8; 32];
     provider_inputs_digest: [u8; 32];
-    same_restricted_requests: bool;
-    same_eval_usage: bool;
-    same_observation_summary: bool;
-    same_preparations: bool;
-    same_build_handoff: bool;
+    same_restricted_requests: bool8;
+    same_eval_usage: bool8;
+    same_observation_summary: bool8;
+    same_preparations: bool8;
+    same_build_handoff: bool8;
     compiled_invariants: |cand_ros|::CompiledOccurrenceCheck;
     consumed_source_commitment: u64;
     review_source_commitment: u64;
-    has_handoff_consumed_units: bool;
+    has_handoff_consumed_units: bool8;
     handoff_consumed_commitment: u64;
     review_handoff_commitment: u64;
-    has_component_description: bool;
+    has_component_description: bool8;
     component_description_package: u64;
     service_audit_digest: u64;
     policy_canonical_bytes: u64;
@@ -147,10 +147,10 @@ public data RetainedOccurrenceState [copy] {
     provider_inputs_digest: [u8; 32];
     source_commitment: u64;
     handoff_commitment: u64;
-    has_component_description: bool;
+    has_component_description: bool8;
     component_description_package: u64;
-    has_retained_source: bool;
-    has_retained_product: bool;
+    has_retained_source: bool8;
+    has_retained_product: bool8;
     policy_canonical_bytes: u64;
     reencoded_policy_bytes: u64;
     service_audit_digest: u64;
@@ -171,7 +171,7 @@ public data TwoPassReviewOutcome [copy] {
     status: u8;
     offending_package_id: u32;
     detail_code: u8;
-    ran_bound_pass: bool;
+    ran_bound_pass: bool8;
     discovered_binding_count: u64;
     occurrence_count: u64;
     retained_policy_canonical_total: u64;
@@ -244,7 +244,7 @@ machine digest32_eq_loop(
     a: @[u8; 32],
     b: @[u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 32u64
     terminates by 32u64 - idx
     reaches none {
@@ -261,7 +261,7 @@ machine digest32_eq_loop(
 machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     digest32_eq_loop(a, b, 0u64)
 }
@@ -389,7 +389,7 @@ machine contains_required_bsearch_loop(
     purpose: u8,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= instances.length, span <= instances.length - lo
     terminates by span
     reaches none {
@@ -429,7 +429,7 @@ public machine contains_required_instance(
     instances: @[RequiredInstanceKey],
     package_id: u32,
     purpose: u8
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = instances.length;
     match count == 0u64 {
@@ -472,7 +472,7 @@ machine append_occurrence_to_slices(
     resolution_id: u64,
     purpose: u8,
     checked_target_id: u32
-) -> bool
+) -> bool8
     reaches none {
     let occurrence_index: u64 = $out_occurrence_count;
     match occurrence_index < out_occurrences.length && occurrence_index < out_roster_entries.length {
@@ -497,16 +497,16 @@ machine expand_package_occurrences_slices(
     package_position: u64,
     mask: u8,
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     out_occurrences: @mutable [AdmittedOccurrencePlan],
     out_roster_entries: @mutable [|sb|::OccurrenceRosterEntry],
     out_occurrence_count: @mutable u64
 ) -> AdmitPassResult
     reaches none {
-    let has_product: bool = (mask & |cand_ros|::PURPOSE_PRODUCT_BIT) != 0u8;
-    let has_build: bool = (mask & |cand_ros|::PURPOSE_BUILD_BIT) != 0u8;
-    let product_ok: bool = match has_product {
+    let has_product: bool8 = (mask & |cand_ros|::PURPOSE_PRODUCT_BIT) != 0u8;
+    let has_build: bool8 = (mask & |cand_ros|::PURPOSE_BUILD_BIT) != 0u8;
+    let product_ok: bool8 = match has_product {
         true ->
             append_occurrence_to_slices(
                 out_occurrences,
@@ -573,7 +573,7 @@ machine admit_order_loop(
     dep_first_order: @[u64],
     masks: @[u8],
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     out_occurrences: @mutable [AdmittedOccurrencePlan],
     out_roster_entries: @mutable [|sb|::OccurrenceRosterEntry],
@@ -648,7 +648,7 @@ public machine admit_review_pass_slices(
     edges: @[|cand_ros|::DependencyEdge],
     dep_first_order: @[u64],
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     masks: @mutable [u8],
     worklist: @mutable [u64],
@@ -721,7 +721,7 @@ public machine admit_review_pass(
     edges: @[|cand_ros|::DependencyEdge],
     dep_first_order: @[u64],
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     masks: @mutable [u8],
     worklist: @mutable [u64],
@@ -756,29 +756,29 @@ public machine admit_review_pass(
 public machine decide_occurrence_resolution_slices(
     occ_plan: AdmittedOccurrencePlan,
     obs: @OccurrenceCompileObservation,
-    has_prior: bool,
+    has_prior: bool8,
     prior: @RetainedOccurrenceState,
     bundled_slots: @[|brs|::RetainedReviewSlot],
     bundled_count: u64
 ) -> u8
     reaches none {
-    let same_position: bool = has_prior && prior.position == occ_plan.package_position;
-    let same_purpose: bool = has_prior && prior.purpose == occ_plan.purpose;
-    let same_snapshot: bool = has_prior && digest32_eq(@prior.build_snapshot_digest, @obs.build_snapshot_digest);
-    let same_evaluated_product: bool = has_prior && digest32_eq(@prior.evaluated_build_product_digest, @obs.evaluated_build_product_digest);
-    let same_inputs: bool = has_prior && digest32_eq(@prior.inputs_digest, @obs.inputs_digest);
-    let same_source_inputs: bool = has_prior && digest32_eq(@prior.source_inputs_digest, @obs.source_inputs_digest);
-    let same_provider_inputs: bool = has_prior && digest32_eq(@prior.provider_inputs_digest, @obs.provider_inputs_digest);
-    let same_resolution: bool = has_prior && prior.resolution_id == occ_plan.resolution_id;
+    let same_position: bool8 = has_prior && prior.position == occ_plan.package_position;
+    let same_purpose: bool8 = has_prior && prior.purpose == occ_plan.purpose;
+    let same_snapshot: bool8 = has_prior && digest32_eq(@prior.build_snapshot_digest, @obs.build_snapshot_digest);
+    let same_evaluated_product: bool8 = has_prior && digest32_eq(@prior.evaluated_build_product_digest, @obs.evaluated_build_product_digest);
+    let same_inputs: bool8 = has_prior && digest32_eq(@prior.inputs_digest, @obs.inputs_digest);
+    let same_source_inputs: bool8 = has_prior && digest32_eq(@prior.source_inputs_digest, @obs.source_inputs_digest);
+    let same_provider_inputs: bool8 = has_prior && digest32_eq(@prior.provider_inputs_digest, @obs.provider_inputs_digest);
+    let same_resolution: bool8 = has_prior && prior.resolution_id == occ_plan.resolution_id;
 
     // Tier 1: bundled-eligible exact fast carry (no product open, no store lookup).
-    let bundled_fast_carry: bool = obs.bundled_eligible && same_position && same_purpose && same_snapshot && same_evaluated_product && same_inputs
+    let bundled_fast_carry: bool8 = obs.bundled_eligible && same_position && same_purpose && same_snapshot && same_evaluated_product && same_inputs
         && same_resolution;
     match bundled_fast_carry {
         true -> RESOLVE_ACTION_CARRY_FORWARD,
         false -> {
             // Tier 2: bundled-eligible warm lookup in caller-owned `RetainedReviewSlot` slice.
-            let store_hit: bool = match obs.bundled_eligible && obs.has_bundled_store_key {
+            let store_hit: bool8 = match obs.bundled_eligible && obs.has_bundled_store_key {
                 true -> {
                     let hit: |brs|::RetainedLookupResult = |brs|::retained_review_lookup_slice(bundled_slots, bundled_count, @obs.bundled_store_key);
                     hit.found && digest32_eq(@hit.policy_commitment, @obs.policy_commitment)
@@ -831,7 +831,7 @@ public machine decide_occurrence_resolution_slices(
 public machine decide_occurrence_resolution(
     occ_plan: AdmittedOccurrencePlan,
     obs: @OccurrenceCompileObservation,
-    has_prior: bool,
+    has_prior: bool8,
     prior: @RetainedOccurrenceState,
     bundled_cache: @|brs|::RetainedReviewTable
 ) -> u8
@@ -937,10 +937,10 @@ machine verify_required_deps_loop(
 
 machine verify_consumption_commitments(
     obs: @OccurrenceCompileObservation
-) -> bool
+) -> bool8
     reaches none {
-    let main_ok: bool = obs.consumed_source_commitment == obs.review_source_commitment;
-    let handoff_ok: bool = match obs.has_handoff_consumed_units {
+    let main_ok: bool8 = obs.consumed_source_commitment == obs.review_source_commitment;
+    let handoff_ok: bool8 = match obs.has_handoff_consumed_units {
         true -> obs.handoff_consumed_commitment == obs.review_handoff_commitment,
         false -> true
     };
@@ -950,7 +950,7 @@ machine verify_consumption_commitments(
 machine build_review_record(
     occ_plan: AdmittedOccurrencePlan,
     obs: @OccurrenceCompileObservation,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32
 ) -> |rs|::CompilerIssuedPackageReview
     reaches none {
@@ -971,7 +971,7 @@ machine build_review_record(
 machine build_retained_state(
     occ_plan: AdmittedOccurrencePlan,
     obs: @OccurrenceCompileObservation,
-    retain_source_reviews: bool,
+    retain_source_reviews: bool8,
     action: u8
 ) -> RetainedOccurrenceState
     reaches none {
@@ -1005,10 +1005,10 @@ machine record_action_accounting(
     obs: @OccurrenceCompileObservation
 ) -> SourceCompletionAccounting
     reaches none {
-    let is_carry: bool = action == RESOLVE_ACTION_CARRY_FORWARD;
-    let is_store: bool = action == RESOLVE_ACTION_BUNDLED_STORE_HIT;
-    let is_reuse: bool = action == RESOLVE_ACTION_REUSE_SOURCE_AND_PROVIDERS || action == RESOLVE_ACTION_REUSE_SOURCE_ONLY;
-    let is_fresh: bool = action == RESOLVE_ACTION_COMPILE_FRESH;
+    let is_carry: bool8 = action == RESOLVE_ACTION_CARRY_FORWARD;
+    let is_store: bool8 = action == RESOLVE_ACTION_BUNDLED_STORE_HIT;
+    let is_reuse: bool8 = action == RESOLVE_ACTION_REUSE_SOURCE_AND_PROVIDERS || action == RESOLVE_ACTION_REUSE_SOURCE_ONLY;
+    let is_fresh: bool8 = action == RESOLVE_ACTION_COMPILE_FRESH;
     let add_receipts: u64 = match is_carry || is_store {
         true -> 0u64,
         false -> obs.completion_receipts
@@ -1098,8 +1098,8 @@ machine verify_one_occurrence(
                             },
                         false -> {
                             // Fresh compiles and source-reused compiles must satisfy compiled invariants and source custody.
-                            let needs_compile_checks: bool = action != RESOLVE_ACTION_CARRY_FORWARD && action != RESOLVE_ACTION_BUNDLED_STORE_HIT;
-                            let invariants_ok: bool = match needs_compile_checks {
+                            let needs_compile_checks: bool8 = action != RESOLVE_ACTION_CARRY_FORWARD && action != RESOLVE_ACTION_BUNDLED_STORE_HIT;
+                            let invariants_ok: bool8 = match needs_compile_checks {
                                 true -> |cand_ros|::verify_compiled_occurrence_invariants(obs.compiled_invariants),
                                 false -> true
                             };
@@ -1179,14 +1179,14 @@ machine run_pass_occurrences_loop(
     occurrences: @[AdmittedOccurrencePlan],
     occurrence_count: u64,
     observations: @[OccurrenceCompileObservation],
-    has_prior: bool,
+    has_prior: bool8,
     prior_states: @[RetainedOccurrenceState],
     prior_count: u64,
     bundled_slots: @[|brs|::RetainedReviewSlot],
     bundled_count: u64,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
-    retain_source_reviews: bool,
+    retain_source_reviews: bool8,
     reviews_out: @mutable [|rs|::CompilerIssuedPackageReview],
     reviews_out_count: @mutable u64,
     states_out: @mutable [RetainedOccurrenceState],
@@ -1225,7 +1225,7 @@ machine run_pass_occurrences_loop(
                     },
                 true -> {
                     let occ_plan: AdmittedOccurrencePlan = occurrences[occurrence_index];
-                    let has_matching_prior: bool = has_prior && occurrence_index < prior_count;
+                    let has_matching_prior: bool8 = has_prior && occurrence_index < prior_count;
                     mutable empty_prior_state: RetainedOccurrenceState;
                     let action: u8 = match has_matching_prior {
                         true ->
@@ -1372,7 +1372,7 @@ machine finish_review_round(
                 true -> review_pos_product[root_idx],
                 false -> CAND_NO_REVIEW_POS
             };
-            let root_valid: bool = root_slot < reviews_out_count && root_slot < reviews_out.length && reviews_out[root_slot].package_id == root_package_id
+            let root_valid: bool8 = root_slot < reviews_out_count && root_slot < reviews_out.length && reviews_out[root_slot].package_id == root_package_id
                 && reviews_out[root_slot].context.purpose == |rs|::PURPOSE_PRODUCT;
             match root_valid {
                 false ->
@@ -1455,14 +1455,14 @@ public machine run_review_pass_slices(
     occurrences: @[AdmittedOccurrencePlan],
     occurrence_count: u64,
     observations: @[OccurrenceCompileObservation],
-    has_prior: bool,
+    has_prior: bool8,
     prior_states: @[RetainedOccurrenceState],
     prior_count: u64,
     bundled_slots: @[|brs|::RetainedReviewSlot],
     bundled_count: u64,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
-    retain_source_reviews: bool,
+    retain_source_reviews: bool8,
     reviews_out: @mutable [|rs|::CompilerIssuedPackageReview],
     reviews_out_count: @mutable u64,
     states_out: @mutable [RetainedOccurrenceState],
@@ -1528,13 +1528,13 @@ public machine run_review_pass(
     custody_closure: @|rs|::SourceCustodyClosure,
     plan: @AdmittedPassPlan,
     observations: @[OccurrenceCompileObservation],
-    has_prior: bool,
+    has_prior: bool8,
     prior_states: @[RetainedOccurrenceState; 32],
     prior_count: u64,
     bundled_cache: @|brs|::RetainedReviewTable,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
-    retain_source_reviews: bool,
+    retain_source_reviews: bool8,
     reviews_out: @mutable |rs|::CompilerIssuedPackageReviewSet,
     states_out: @mutable [RetainedOccurrenceState; 32],
     review_pos_product: @mutable [u64; 32],
@@ -1598,7 +1598,7 @@ machine copy_reviews_slice(
     source_count: u64,
     destination_reviews: @mutable [|rs|::CompilerIssuedPackageReview],
     destination_count: @mutable u64
-) -> bool
+) -> bool8
     reaches none {
     match source_count <= source_reviews.length && source_count <= destination_reviews.length {
         false -> {
@@ -1617,7 +1617,7 @@ machine make_error_outcome(
     status: u8,
     offending_package_id: u32,
     detail_code: u8,
-    ran_bound_pass: bool,
+    ran_bound_pass: bool8,
     discovered_count: u64,
     disc_acc: SourceCompletionAccounting,
     bound_acc: SourceCompletionAccounting
@@ -1640,7 +1640,7 @@ machine make_error_outcome(
 
 // Unbounded caller-slice port of `candidate.rs::review_resolved_packages` + `review_candidate`.
 public machine review_resolved_packages_two_pass_slices(
-    session_open: bool,
+    session_open: bool8,
     packages: @[CandidatePackageDescriptor],
     root_idx: u64,
     edges: @[|cand_ros|::DependencyEdge],
@@ -1648,7 +1648,7 @@ public machine review_resolved_packages_two_pass_slices(
     custody_entries: @[|rs|::SourceCustodyEntry],
     custody_count: u64,
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     discovery_observations: @[OccurrenceCompileObservation],
     bound_observations: @[OccurrenceCompileObservation],
@@ -1938,14 +1938,14 @@ public machine review_resolved_packages_two_pass_slices(
 //    and runs Pass 2 (`bound`) with `prior = Pass 1` and `retain_source_reviews_for_pass(false)`.
 // 6. Preserves accumulated `SourceCompletionAccounting` on both success and failure.
 public machine review_resolved_packages_two_pass(
-    session_open: bool,
+    session_open: bool8,
     packages: @[CandidatePackageDescriptor],
     root_idx: u64,
     edges: @[|cand_ros|::DependencyEdge],
     dep_first_order: @[u64],
     custody_closure: @|rs|::SourceCustodyClosure,
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     discovery_observations: @[OccurrenceCompileObservation],
     bound_observations: @[OccurrenceCompileObservation],
@@ -2006,12 +2006,12 @@ public machine review_resolved_packages_two_pass(
 
 public machine cand_has_non_empty_accounting(
     receipt_count: u64
-) -> bool {
+) -> bool8 {
     |cand_err|::has_non_empty_accounting(receipt_count)
 }
 
 public machine cand_build_activation_admitted_status(
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     masks: @[u8],
     package_count: u64
 ) -> u8
@@ -2048,7 +2048,7 @@ public machine cand_decode_bundled_review_entry(
     h: @mutable |sha|::Sha256,
     expected_key: @[u8; 32],
     expected_policy_commitment: @[u8; 32],
-    verify_policy_commitment: bool,
+    verify_policy_commitment: bool8,
     bytes: @[u8]
 ) -> |brs|::ReviewDecodeResult {
     |brs|::decode_verified_review_entry(h, expected_key, expected_policy_commitment, verify_policy_commitment, bytes)
@@ -2066,7 +2066,7 @@ public machine cand_matches_bundled_review_occurrence(
     input: @|brs|::BundledReviewOccurrenceMatchInput,
     record_package_name: @[u8],
     occurrence_package_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |brs|::matches_bundled_review_occurrence(input, record_package_name, occurrence_package_name)
 }
@@ -2090,12 +2090,12 @@ public machine cand_validate_dependency_build_handoff(
 }
 
 public machine cand_is_eligible_bundled_review_context(
-    restricted_build_requests_empty: bool,
-    preparations_empty: bool,
-    snapshot_is_activation: bool,
-    is_bundled_lineage: bool,
-    is_bundled_resolution: bool
-) -> bool
+    restricted_build_requests_empty: bool8,
+    preparations_empty: bool8,
+    snapshot_is_activation: bool8,
+    is_bundled_lineage: bool8,
+    is_bundled_resolution: bool8
+) -> bool8
     reaches none {
     |occ|::is_eligible_bundled_review_context(
         restricted_build_requests_empty,
@@ -2138,7 +2138,7 @@ public machine cand_semantic_bindings_by_consumer_into(
     custody_entries: @[|rs|::SourceCustodyEntry],
     custody_count: u64,
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     roster: @[|sb|::OccurrenceRosterEntry],
     inputs: @[|sb|::ConsumerScopedSemanticBindingReviewInput],

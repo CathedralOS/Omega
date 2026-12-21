@@ -12,7 +12,7 @@ public trait SourceComplexityTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -358,7 +358,7 @@ machine blank_block_op(
 machine simple_path_op(
     block_op: |ie|::BlockOp,
     work_units: u64,
-    has_scalar_result: bool
+    has_scalar_result: bool8
 ) -> |paths|::PathOperation {
     |paths|::PathOperation {
         block_op: block_op,
@@ -408,7 +408,7 @@ machine empty_path_block(
 machine empty_path_edge(
     edge_id: u64,
     target_block_id: u64,
-    is_true_branch: bool
+    is_true_branch: bool8
 ) -> |paths|::PathEdge {
     |paths|::PathEdge {
         edge_id: edge_id,
@@ -1074,7 +1074,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
 machine bytes_equal_test(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length != right.length {
         true -> false,
         false -> bytes_equal_test_loop(left, right, 0u64)
@@ -1085,7 +1085,7 @@ machine bytes_equal_test_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -1104,7 +1104,7 @@ machine selected_helper(
     selected: |helpers|::Selection,
     expected_index: u64,
     expected_id: u64
-) -> bool {
+) -> bool8 {
     match selected {
         |helpers|::Selection::Found { machine_index, machine_id } -> machine_index == expected_index && machine_id == expected_id,
         |helpers|::Selection::NotFound -> false,
@@ -1558,7 +1558,7 @@ public machine test_wired_all_complexity_entrypoints()
 
     // 3. paths.omg (zeroed PathOperation)
     mutable zero_op: |paths|::PathOperation;
-    let simple: bool = |cep|::complexity_operation_is_simple_header_op(zero_op);
+    let simple: bool8 = |cep|::complexity_operation_is_simple_header_op(zero_op);
     require_true(simple || !simple);
 
     // The package entry point preserves the selected row and the failure case.
@@ -1912,8 +1912,8 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
 machine fill_tarjan_40_blocks(
     blocks: @mutable [|paths|::PathBlock],
     edges: @mutable [|paths|::PathEdge],
-    add_cycle_back_edge: bool,
-    add_second_self_loop: bool,
+    add_cycle_back_edge: bool8,
+    add_second_self_loop: bool8,
     block_index: u64
 )
     requires
@@ -1942,8 +1942,8 @@ machine fill_tarjan_40_blocks(
                 },
                 false -> {}
             };
-            let is_cycle_tail: bool = block_index == 34u64 && add_cycle_back_edge;
-            let is_second_cycle: bool = block_index == 38u64 && add_second_self_loop;
+            let is_cycle_tail: bool8 = block_index == 34u64 && add_cycle_back_edge;
+            let is_second_cycle: bool8 = block_index == 38u64 && add_second_self_loop;
             let edge_start: u64 = match is_cycle_tail {
                 true -> 39u64,
                 false ->
@@ -2286,7 +2286,7 @@ machine all_complexity_bytes_equal_loop(
     buf: @[u8],
     value: u8,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= buf.length
     terminates by buf.length - cursor {
     transition cursor == buf.length {

@@ -21,7 +21,7 @@ public trait PreparedTypedTreesToLoweredProgramTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

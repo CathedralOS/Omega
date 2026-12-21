@@ -8,27 +8,26 @@ public trait LogicalInventoryAndAssemblyTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_logical_inventory_filtering_lookup_and_take()
     satisfies LogicalInventoryAndAssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let w_root: PoolWrite = push_str(@mutable pool[..], 0u64, "root.omg");
     let w_units: PoolWrite = push_str(@mutable pool[..], w_root.next_offset, "units/units.omg");
@@ -164,8 +163,7 @@ public machine test_logical_inventory_filtering_lookup_and_take()
 
 public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
     satisfies LogicalInventoryAndAssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `collect_sorted_source_ids` sorts and deduplicates.
     let raw_ids: [u64; 6] = [40u64, 10u64, 30u64, 10u64, 20u64, 40u64];
     mutable sorted_ids: [u64; 6];
@@ -279,8 +277,7 @@ public machine test_stage_assembly_handoff_scope_and_provider_fixed_point()
 // across distinct sibling filesystems, and generalized `can_defer_retained_parse`.
 public machine test_exclusive_captured_mount_and_shared_logical_inventory()
     satisfies LogicalInventoryAndAssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let w_root: PoolWrite = push_str(@mutable pool[..], 0u64, "/ws");
     let w_dep: PoolWrite = push_str(@mutable pool[..], w_root.next_offset, "/ws/dep");
@@ -402,8 +399,7 @@ public machine test_exclusive_captured_mount_and_shared_logical_inventory()
 // sibling mounts.
 public machine test_exclusive_captured_mount_excluding_nested_submounts()
     satisfies LogicalInventoryAndAssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let w_root: PoolWrite = push_str(@mutable pool[..], 0u64, "/workspace");
     let w_nested: PoolWrite = push_str(@mutable pool[..], w_root.next_offset, "/workspace/nested");
@@ -459,8 +455,7 @@ machine push_str(
     src: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
-    ensures result.next_offset <= pool.length
-{
+    ensures result.next_offset <= pool.length {
     let n: u64 = src.length;
     transition n <= pool.length - offset {
         false -> PoolWrite {
@@ -475,6 +470,7 @@ machine push_str(
             }
         }
     }
+
     machine copy(
         pool: @mutable [u8],
         offset: u64,
@@ -486,8 +482,7 @@ machine push_str(
         requires n <= src.length
         requires n <= pool.length - offset
         requires idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx == n {
             true -> {},
             _ -> {
@@ -500,8 +495,7 @@ machine push_str(
 
 public machine test_wired_logical_inventory_and_assembly_entrypoints()
     satisfies LogicalInventoryAndAssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 4] = [97u8, 98u8, 97u8, 98u8];
     let s1: |inv|::TextSpan = |inv|::TextSpan { offset: 0u64, len: 2u64 };
     let s2: |inv|::TextSpan = |inv|::TextSpan { offset: 2u64, len: 2u64 };

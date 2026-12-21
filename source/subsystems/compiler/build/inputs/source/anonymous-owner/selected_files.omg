@@ -14,7 +14,7 @@ public machine retain_file(
     pool: @[u8],
     file: |tree|::TreeEntryRef,
     capture: @mutable Selection
-) -> bool {
+) -> bool8 {
     let start: u64 = file.path_start;
     let body: u64 = file.payload_start;
     transition {
@@ -30,10 +30,9 @@ machine parents(
     name: @[u8],
     capture: @mutable Selection,
     index: u64
-) -> bool
+) -> bool8
     requires index <= name.length
-    terminates by name.length - index
-{
+    terminates by name.length - index {
     transition {
         index == name.length -> insert(pool, name, file, capture),
         name[index] != 47 -> parents(pool, file, name, capture, index + 1),
@@ -58,7 +57,7 @@ machine insert(
     path: @[u8],
     entry: |tree|::TreeEntryRef,
     capture: @mutable Selection
-) -> bool {
+) -> bool8 {
     let n: u64 = capture.count;
     transition {
         n > capture.rows.length -> false,
@@ -85,8 +84,7 @@ machine insert(
         end: u64
     )
         requires at <= end, end < rows.length
-        terminates by end - at
-    {
+        terminates by end - at {
         transition end > at {
             true -> {
                 rows[end] = rows[end - 1];

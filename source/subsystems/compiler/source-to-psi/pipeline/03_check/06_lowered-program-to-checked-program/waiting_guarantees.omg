@@ -19,8 +19,8 @@ public machine seed(
     slot: u64,
     count: u64,
     waits: @mutable Waiting,
-    needed: bool
-) -> bool
+    needed: bool8
+) -> bool8
     requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
     terminates by count - slot {
     transition slot < count {
@@ -41,8 +41,8 @@ public machine seed(
     }
 
     machine mask(
-        suspension: bool,
-        blocking: bool
+        suspension: bool8,
+        blocking: bool8
     ) -> u8 {
         let first: u8 = match suspension {
             true -> |operational|::MUST_SUSPEND,
@@ -80,7 +80,7 @@ machine converge(
     waits: @mutable Waiting,
     scratch: @mutable Scratch,
     budget: u64
-) -> bool
+) -> bool8
     requires count <= |ir|::MAX_LOWERED_MACHINES
     terminates by budget {
     let blocks: u64 = program.block_count as u64;
@@ -98,8 +98,8 @@ machine converge(
         blocks: u64,
         waits: @mutable Waiting,
         scratch: @mutable Scratch,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
         requires
         blocks <= |ir|::MAX_LOWERED_BLOCKS
@@ -156,9 +156,9 @@ machine verify(
 data Scratch {
     blocks: [|operational|::OpEffectBlock; |ir|::MAX_LOWERED_BLOCKS];
     successors: [u32; |ir|::MAX_LOWERED_BLOCKS * 2u64];
-    reachable: [bool; |ir|::MAX_LOWERED_BLOCKS];
+    reachable: [bool8; |ir|::MAX_LOWERED_BLOCKS];
     incoming: [u8; |ir|::MAX_LOWERED_BLOCKS];
-    queued: [bool; |ir|::MAX_LOWERED_BLOCKS];
+    queued: [bool8; |ir|::MAX_LOWERED_BLOCKS];
     worklist: [u32; |ir|::MAX_LOWERED_BLOCKS];
 }
 
@@ -171,7 +171,7 @@ machine fill(
     index: u64,
     count: u64,
     scratch: @mutable Scratch
-) -> bool
+) -> bool8
     requires index <= count && count <= |ir|::MAX_LOWERED_BLOCKS
     terminates by count - index {
     transition index < count {
@@ -251,7 +251,7 @@ machine put_target(
     edge: u64,
     target: u32,
     count: u64
-) -> bool {
+) -> bool8 {
     transition edge < scratch.successors.length && target > 0 && (target as u64) <= count {
         false -> false,
         true -> {

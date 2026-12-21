@@ -24,8 +24,8 @@ public machine storage_deps_element_view_carrier(
 
 public machine storage_deps_scalar_declaration_accepts_zero(
     shape_kind: u8,
-    has_scalar_restriction: bool,
-    restriction_accepts_zero: bool
-) -> bool {
+    has_scalar_restriction: bool8,
+    restriction_accepts_zero: bool8
+) -> bool8 {
     |sl|::scalar_declaration_accepts_zero(shape_kind, has_scalar_restriction, restriction_accepts_zero)
 }

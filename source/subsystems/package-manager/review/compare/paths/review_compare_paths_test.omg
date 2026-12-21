@@ -6,7 +6,7 @@ public trait ReviewComparePathsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -524,7 +524,7 @@ machine verify_chain_steps(
     pre_steps: @[|bpr|::PathStep],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= steps.length
     requires count <= pre_steps.length
     requires count <= 1000u64
@@ -535,9 +535,9 @@ machine verify_chain_steps(
             let a: |bpr|::PathStep = steps[idx];
             let b: |bpr|::PathStep = pre_steps[idx];
             let expected_alias: u64 = 1000u64 + idx;
-            let ok_cur: bool = a.alias_id == expected_alias && b.alias_id == expected_alias && a.requester_identity == b.requester_identity && a.target_identity == b.target_identity
+            let ok_cur: bool8 = a.alias_id == expected_alias && b.alias_id == expected_alias && a.requester_identity == b.requester_identity && a.target_identity == b.target_identity
                 && a.purpose == b.purpose && a.dep_index == b.dep_index;
-            let ok_chain: bool = match idx > 0u64 {
+            let ok_chain: bool8 = match idx > 0u64 {
                 true -> steps[idx - 1u64].target_identity == a.requester_identity,
                 false -> true
             };

@@ -53,75 +53,75 @@ public data FileSelectionOutcome [copy] {
     kind: u8;
     target_kind: u8;
     owner_package: u64;
-    is_foreign: bool;
+    is_foreign: bool8;
 }
 
 public data StandaloneImportInput [copy] {
-    used_in_scope: bool;
+    used_in_scope: bool8;
     source_scope: u8;
-    has_root_alias: bool;
-    root_is_omega: bool;
-    has_current_root: bool;
-    has_mounted_inputs: bool;
+    has_root_alias: bool8;
+    root_is_omega: bool8;
+    has_current_root: bool8;
+    has_mounted_inputs: bool8;
     mounted_root_package: u64;
-    mounted_has_package_root: bool;
-    captured_file_found: bool;
+    mounted_has_package_root: bool8;
+    captured_file_found: bool8;
 }
 
 public data ReconciledImportInput [copy] {
-    used_in_scope: bool;
+    used_in_scope: bool8;
     source_scope: u8;
     purpose: u8;
-    has_root_alias: bool;
-    root_is_omega: bool;
-    has_requester: bool;
+    has_root_alias: bool8;
+    root_is_omega: bool8;
+    has_requester: bool8;
     requester_package: u64;
-    has_contract_root: bool;
-    source_under_core_root: bool;
-    has_purpose_dependency_target: bool;
+    has_contract_root: bool8;
+    source_under_core_root: bool8;
+    has_purpose_dependency_target: bool8;
     purpose_dependency_target: u64;
-    has_build_dependency_target: bool;
-    owner_has_package_root: bool;
-    captured_file_found: bool;
+    has_build_dependency_target: bool8;
+    owner_has_package_root: bool8;
+    captured_file_found: bool8;
 }
 
 public data CapturedFileCheckInput [copy] {
-    has_captured_namespace: bool;
-    canonicalize_not_found: bool;
-    canonicalize_io_error: bool;
-    resolved_within_root: bool;
-    resolved_has_omg_ext: bool;
-    resolved_is_file: bool;
+    has_captured_namespace: bool8;
+    canonicalize_not_found: bool8;
+    canonicalize_io_error: bool8;
+    resolved_within_root: bool8;
+    resolved_has_omg_ext: bool8;
+    resolved_is_file: bool8;
 }
 
 public data ReconciledExactFileInput [copy] {
     requested_package: u64;
-    dependency_build_forbidden: bool;
-    selected_owner_matches: bool;
-    selected_is_dep_build_file: bool;
+    dependency_build_forbidden: bool8;
+    selected_owner_matches: bool8;
+    selected_is_dep_build_file: bool8;
     capture_status: u8;
-    resolved_differs_from_selected: bool;
-    resolved_owner_matches: bool;
-    resolved_is_dep_build_file: bool;
+    resolved_differs_from_selected: bool8;
+    resolved_owner_matches: bool8;
+    resolved_is_dep_build_file: bool8;
 }
 
 machine has_prefix(
     bytes: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length < prefix.length {
         true -> false,
         _ -> walk(bytes, prefix, 0u64)
     }
+
     machine walk(
         bytes: @[u8],
         prefix: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= prefix.length
         requires prefix.length <= bytes.length
-        terminates by prefix.length - idx
-    {
+        terminates by prefix.length - idx {
         transition idx == prefix.length {
             true -> true,
             _ -> {
@@ -136,9 +136,9 @@ machine has_prefix(
 
 // Mirrors `files.rs::is_build_file`.
 public machine is_build_file(
-    root_is_omega: bool,
+    root_is_omega: bool8,
     relative: @[u8]
-) -> bool {
+) -> bool8 {
     let build_prefix: [u8; 6] = "build/";
     root_is_omega && has_prefix(relative, @build_prefix[..])
 }
@@ -170,7 +170,7 @@ public machine core_relative_strip(
 public machine select_toolchain_import(
     source_scope: u8,
     relative: @[u8],
-    captured_file_found: bool
+    captured_file_found: bool8
 ) -> FileSelectionOutcome {
     let build_prefix: [u8; 6] = "build/";
     transition source_scope == SCOPE_BUILD && has_prefix(relative, @build_prefix[..]) {
@@ -465,10 +465,9 @@ machine segment_is_normal(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
-    requires end <= bytes.length
-{
+    requires end <= bytes.length {
     transition start < end {
         true -> {
             let s1: u64 = start + 1u64;
@@ -493,7 +492,7 @@ machine segment_is_normal(
 
 machine has_omg_extension(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length < 5u64 {
         true -> false,
         _ -> {
@@ -511,7 +510,7 @@ machine has_omg_extension(
 
 public machine is_normal_relative_omg(
     relative: @[u8]
-) -> bool {
+) -> bool8 {
     transition relative.length == 0u64 || !has_omg_extension(relative) {
         true -> false,
         _ -> {
@@ -521,15 +520,15 @@ public machine is_normal_relative_omg(
             }
         }
     }
+
     machine walk(
         relative: @[u8],
         idx: u64,
         seg_start: u64
-    ) -> bool
+    ) -> bool8
         requires seg_start <= idx
         requires idx <= relative.length
-        terminates by relative.length - idx
-    {
+        terminates by relative.length - idx {
         transition idx == relative.length {
             true -> segment_is_normal(relative, seg_start, idx),
             _ -> {
@@ -631,7 +630,7 @@ public machine reconciled_request_check_exact_file(
 
 // Mirrors `package_selection.rs::source_import_scope`.
 public machine source_import_scope(
-    has_requester: bool,
+    has_requester: bool8,
     instance_scope: u8,
     requester_selection_purpose_for_build: u8
 ) -> u8 {

@@ -16,13 +16,13 @@ use publication/structural_identities.omg;
 machine build_identities(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch
-) -> bool {
+) -> bool8 {
     scratch.identity_heads = zero_value::<[u32; |canon|::CANONICAL_MAX_IDENTITIES]>();
     scratch.identity_count = 0u64;
     scratch.checked_boundary_count = 0;
     scratch.identity_text_len = 0u64;
     scratch.structural_record_count = 0u64;
-    let d1_pools_ok: bool = input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
+    let d1_pools_ok: bool8 = input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
         && input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
         && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
         && input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS && input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
@@ -55,7 +55,7 @@ machine build_identities(
 machine build_domain_and_service_identities(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch
-) -> bool
+) -> bool8
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES, input.param_count <= |canon|::CANONICAL_MAX_PARAMS, input.op_count <= |canon|::CANONICAL_MAX_OPS
     requires input.name_len <= |canon|::CANONICAL_MAX_NAMES, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
@@ -77,7 +77,7 @@ machine build_domain_and_service_identities(
 machine build_boundary_and_reach_identities(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch
-) -> bool
+) -> bool8
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES, input.param_count <= |canon|::CANONICAL_MAX_PARAMS, input.op_count <= |canon|::CANONICAL_MAX_OPS
     requires input.name_len <= |canon|::CANONICAL_MAX_NAMES, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
@@ -100,7 +100,7 @@ machine walk_machines(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     machine_index: u64
-) -> bool
+) -> bool8
     requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES, input.param_count <= |canon|::CANONICAL_MAX_PARAMS, input.op_count <= |canon|::CANONICAL_MAX_OPS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
@@ -111,7 +111,7 @@ machine walk_machines(
         true -> true,
         _ -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
-            let att_ok: bool = match spec.has_attachment {
+            let att_ok: bool8 = match spec.has_attachment {
                 false -> spec.attachment_type == 0u64,
                 true -> |machine_graph|::find_structural_type_slot_top(input, spec.attachment_type, 0u64) < input.structural_type_count
             };
@@ -123,7 +123,7 @@ machine walk_machines(
             let sp_cnt: u64 = spec.structural_param_count as u64;
             let be_first: u64 = spec.first_block_ext as u64;
             let be_cnt: u64 = spec.block_ext_count as u64;
-            let d1_slices_ok: bool = po_first <= input.machine_param_order_count && po_cnt <= input.machine_param_order_count - po_first && pl_first <= input.structural_place_count
+            let d1_slices_ok: bool8 = po_first <= input.machine_param_order_count && po_cnt <= input.machine_param_order_count - po_first && pl_first <= input.structural_place_count
                 && pl_cnt <= input.structural_place_count - pl_first && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
                 && be_first <= input.block_ext_count && be_cnt <= input.block_ext_count - be_first && ((sp_cnt == 0u64 && po_cnt == 0u64) || (spec.param_count <= |canon|::CANONICAL_MAX_PARAMS
                 && sp_cnt <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && po_cnt == spec.param_count + sp_cnt && po_cnt <= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS));
@@ -131,7 +131,7 @@ machine walk_machines(
                 true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0u64),
                 false -> input.structural_type_count
             };
-            let res_meta_ok: bool = match {
+            let res_meta_ok: bool8 = match {
                 spec.result_kind == 0u8 -> spec.result_place_id == 0u64 && spec.result_structural_type == 0u64 && spec.result_multiplicity == 0u8,
                 spec.result_kind == |contract|::MACHINE_RESULT_SCALAR ->
                     spec.result.id != 0u64 && spec.result_place_id == 0u64 && spec.result_structural_type == 0u64 && spec.result_multiplicity == 0u8,
@@ -149,7 +149,7 @@ machine walk_machines(
                     false,
                 _ -> {
                     let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
-                    let identified: bool = match |identity_table|::declaration(input, spec) {
+                    let identified: bool8 = match |identity_table|::declaration(input, spec) {
                         |identity_table|::Declaration::Policy { entry } -> |provider_identities|::intern_policy(input, scratch, machine_index, entry),
                         |identity_table|::Declaration::Helper { installed } -> |identity_table|::intern_helper(input, scratch, machine_index, name, installed),
                         |identity_table|::Declaration::Scalar ->

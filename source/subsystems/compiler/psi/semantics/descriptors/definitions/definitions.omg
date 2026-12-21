@@ -18,7 +18,7 @@ public const MULT_AFFINE: u8 = 1u8;
 public const MULT_LINEAR: u8 = 2u8;
 
 public data DenseInfo [copy] {
-    is_dense: bool;
+    is_dense: bool8;
     start: u64;
 }
 
@@ -28,17 +28,17 @@ public data MatchRange [copy] {
 }
 
 public data PlaceNeeds [copy] {
-    needs_blocks: bool;
-    needs_producer: bool;
-    needs_literal: bool;
+    needs_blocks: bool8;
+    needs_producer: bool8;
+    needs_literal: bool8;
 }
 
 public data ResolvedPlaceDef [copy] {
-    ok: bool;
+    ok: bool8;
     def_kind: u8;
-    has_retained: bool;
-    retained: bool;
-    has_type: bool;
+    has_retained: bool8;
+    retained: bool8;
+    has_type: bool8;
     structural_type: u32;
 }
 
@@ -46,7 +46,7 @@ machine check_dense_step(
     ids: @[u64],
     idx: u64,
     start: u64
-) -> bool
+) -> bool8
     requires idx <= ids.length
     terminates by ids.length - idx {
     transition idx == ids.length {
@@ -206,9 +206,9 @@ public machine lookup_row_range(
 machine scan_place_needs_step(
     kinds: @[u8],
     idx: u64,
-    needs_blocks: bool,
-    needs_producer: bool,
-    needs_literal: bool
+    needs_blocks: bool8,
+    needs_producer: bool8,
+    needs_literal: bool8
 ) -> PlaceNeeds
     requires idx <= kinds.length
     terminates by kinds.length - idx {
@@ -242,18 +242,18 @@ public machine scan_place_needs(
 public machine resolve_place_definition(
     place_kind: u8,
     owner_count: u64,
-    owner_matches_unique: bool,
-    owner_ordinal_eq_pos: bool,
-    owner_is_block_param_only: bool,
-    block_is_entry: bool,
-    block_param_matches: bool,
+    owner_matches_unique: bool8,
+    owner_ordinal_eq_pos: bool8,
+    owner_is_block_param_only: bool8,
+    block_is_entry: bool8,
+    block_param_matches: bool8,
     literal_match_count: u64,
     producer_match_count: u64,
-    producer_matches_place_and_type: bool,
+    producer_matches_place_and_type: bool8,
     multiplicity: u8,
-    has_owner_type: bool,
+    has_owner_type: bool8,
     owner_type: u32,
-    has_produced_type: bool,
+    has_produced_type: bool8,
     produced_type: u32
 ) -> ResolvedPlaceDef {
     let fail: ResolvedPlaceDef = ResolvedPlaceDef {
@@ -264,9 +264,9 @@ public machine resolve_place_definition(
         has_type: false,
         structural_type: 0u32
     };
-    let has_ty: bool = has_owner_type || has_produced_type;
+    let has_ty: bool8 = has_owner_type || has_produced_type;
     let ty: u32 = choose_type(has_owner_type, owner_type, produced_type);
-    let non_unrestricted: bool = multiplicity != MULT_UNRESTRICTED;
+    let non_unrestricted: bool8 = multiplicity != MULT_UNRESTRICTED;
     transition multiplicity > MULT_LINEAR {
         true -> fail,
         false -> {
@@ -275,7 +275,7 @@ public machine resolve_place_definition(
                     transition owner_matches_unique {
                         false -> fail,
                         true -> {
-                            let has_ret: bool = owner_count == 1u64 && owner_ordinal_eq_pos;
+                            let has_ret: bool8 = owner_count == 1u64 && owner_ordinal_eq_pos;
                             ResolvedPlaceDef {
                                 ok: true,
                                 def_kind: DEF_PARAMETER,
@@ -291,7 +291,7 @@ public machine resolve_place_definition(
                     transition block_param_matches {
                         false -> fail,
                         true -> {
-                            let has_ret: bool = !block_is_entry && owner_ordinal_eq_pos && owner_is_block_param_only;
+                            let has_ret: bool8 = !block_is_entry && owner_ordinal_eq_pos && owner_is_block_param_only;
                             ResolvedPlaceDef {
                                 ok: true,
                                 def_kind: DEF_ARRIVAL,
@@ -361,7 +361,7 @@ public machine resolve_place_definition(
 }
 
 machine choose_type(
-    has_owner_type: bool,
+    has_owner_type: bool8,
     owner_type: u32,
     produced_type: u32
 ) -> u32 {

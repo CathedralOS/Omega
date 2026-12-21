@@ -13,7 +13,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use host/installed_requests.omg as installed;
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {

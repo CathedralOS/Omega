@@ -43,7 +43,7 @@ public data BuildTimeValueTree [copy] {
 }
 
 public data RetainedCountsResult [copy] {
-    ok: bool;
+    ok: bool8;
     cells: u64;
     text_bytes: u64;
 }
@@ -67,7 +67,7 @@ public data PublishedBehaviorExclusion [copy] {
 }
 
 public data PublishBehaviorExclusionResult [copy] {
-    ok: bool;
+    ok: bool8;
     exclusion: PublishedBehaviorExclusion;
 }
 
@@ -148,8 +148,7 @@ public machine value_retained_counts_slice(
         i: u64
     )
         requires src.length == dst.length && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -169,8 +168,7 @@ public machine value_retained_counts_slice(
         steps: u64
     ) -> RetainedCountsResult
         requires top <= stack.length && steps <= nodes.length
-        terminates by nodes.length - steps
-    {
+        terminates by nodes.length - steps {
         transition top > 0u64 {
             true ->
                 match steps >= nodes.length {
@@ -188,7 +186,7 @@ public machine value_retained_counts_slice(
                                     _ -> {
                                         let new_cells: u64 = cells + own.cells;
                                         let new_bytes: u64 = text_bytes + own.text_bytes;
-                                        let is_container: bool = node.kind == VAL_STRUCT || node.kind == VAL_CASE || node.kind == VAL_ARRAY;
+                                        let is_container: bool8 = node.kind == VAL_STRUCT || node.kind == VAL_CASE || node.kind == VAL_ARRAY;
                                         match is_container {
                                             true -> {
                                                 let cs: u64 = node.child_start as u64;

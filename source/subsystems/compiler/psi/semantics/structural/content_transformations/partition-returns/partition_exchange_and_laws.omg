@@ -3,11 +3,11 @@
 public data DomainDecompInfo [copy] {
     domain_id: u64;
     carrier: u64;
-    has_content_projection: bool;
+    has_content_projection: bool8;
     projection_id: u64;
     algebra: u64;
-    has_byte_predicate: bool;
-    has_operation_rules: bool;
+    has_byte_predicate: bool8;
+    has_operation_rules: bool8;
 }
 
 // Mirrors the `conserved` closure in `require_decomposition_laws`:
@@ -16,30 +16,30 @@ public data DomainDecompInfo [copy] {
 public machine domain_supports_conserved_decomposition(
     d: DomainDecompInfo,
     expected_carrier: u64
-) -> bool {
+) -> bool8 {
     d.has_content_projection && d.carrier == expected_carrier && (!d.has_byte_predicate) && (!d.has_operation_rules)
 }
 
 // Version: 0 = Entry, 1 = Current
 public data TermPart [copy] {
-    is_projection: bool;
+    is_projection: bool8;
     projection: u64;
     root_place: u64;
     version: u64;
-    segments_empty: bool;
+    segments_empty: bool8;
 }
 
 public data ExchangeReadResult [copy] {
-    ok: bool;
-    left_is_entry: bool;
+    ok: bool8;
+    left_is_entry: bool8;
     input_count: u64;
     output_count: u64;
 }
 
 machine side_valid_len(
-    is_separate: bool,
+    is_separate: bool8,
     len: u64
-) -> bool {
+) -> bool8 {
     transition (is_separate) {
         true -> {
             len >= 2u64
@@ -53,16 +53,16 @@ machine side_valid_len(
 machine check_side_terms_loop(
     parts: @[TermPart],
     expected_version: u64,
-    require_empty_segments: bool,
+    require_empty_segments: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= parts.length
     terminates by parts.length - idx {
     transition (idx >= parts.length) {
         true -> true,
         false -> {
             let p: TermPart = parts[idx];
-            let seg_ok: bool = (!require_empty_segments) || p.segments_empty;
+            let seg_ok: bool8 = (!require_empty_segments) || p.segments_empty;
             transition (p.is_projection && p.version == expected_version && seg_ok) {
                 true -> check_side_terms_loop(parts, expected_version, require_empty_segments, idx + 1u64),
                 false -> false
@@ -74,9 +74,9 @@ machine check_side_terms_loop(
 // Mirrors `Exchange::read(law)`: canonical direction determined by left[0].version,
 // every input must be Entry with empty segments, every output must be Current.
 public machine exchange_read(
-    left_is_separate: bool,
+    left_is_separate: bool8,
     left: @[TermPart],
-    right_is_separate: bool,
+    right_is_separate: bool8,
     right: @[TermPart]
 ) -> ExchangeReadResult {
     transition (left.length > 0u64 && side_valid_len(left_is_separate, left.length) && side_valid_len(right_is_separate, right.length)) {
@@ -98,7 +98,7 @@ public machine exchange_read(
                 true -> {
                     transition (first.version == 0u64) {
                         true -> {
-                            let ok: bool = check_side_terms_loop(left, 0u64, true, 0u64) && check_side_terms_loop(right, 1u64, false, 0u64);
+                            let ok: bool8 = check_side_terms_loop(left, 0u64, true, 0u64) && check_side_terms_loop(right, 1u64, false, 0u64);
                             ExchangeReadResult {
                                 ok: ok,
                                 left_is_entry: true,
@@ -115,7 +115,7 @@ public machine exchange_read(
                                         output_count: 0u64
                                     },
                                 true -> {
-                                    let ok: bool = check_side_terms_loop(right, 0u64, true, 0u64) && check_side_terms_loop(left, 1u64, false, 0u64);
+                                    let ok: bool8 = check_side_terms_loop(right, 0u64, true, 0u64) && check_side_terms_loop(left, 1u64, false, 0u64);
                                     ExchangeReadResult {
                                         ok: ok,
                                         left_is_entry: false,
@@ -135,10 +135,10 @@ public machine exchange_read(
 public data LawSummaryRow [copy] {
     algebra: u64;
     projection: u64;
-    is_partition: bool;
+    is_partition: bool8;
     names_input_place: u64;
-    all_outputs_on_result_place: bool;
-    all_outputs_declared_or_promised: bool;
+    all_outputs_on_result_place: bool8;
+    all_outputs_declared_or_promised: bool8;
 }
 
 // Outcome codes:
@@ -149,7 +149,7 @@ public data LawSummaryRow [copy] {
 //   4 = UnconservedOpening (no law for this projection at all)
 //   5 = NeedsPartitionOrDeclaredOutputs (law exists, none covers input+outputs)
 public data DecompCheckOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
 }
 
@@ -158,7 +158,7 @@ machine any_law_for_projection_loop(
     algebra: u64,
     projection: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= laws.length
     terminates by laws.length - idx {
     transition (idx >= laws.length) {
@@ -179,15 +179,15 @@ machine any_covering_law_loop(
     projection: u64,
     formal_place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= laws.length
     terminates by laws.length - idx {
     transition (idx >= laws.length) {
         true -> false,
         false -> {
             let l: LawSummaryRow = laws[idx];
-            let matches_owner: bool = l.algebra == algebra && l.projection == projection && l.names_input_place == formal_place && l.all_outputs_on_result_place;
-            let licensed: bool = l.is_partition || l.all_outputs_declared_or_promised;
+            let matches_owner: bool8 = l.algebra == algebra && l.projection == projection && l.names_input_place == formal_place && l.all_outputs_on_result_place;
+            let licensed: bool8 = l.is_partition || l.all_outputs_declared_or_promised;
             transition (matches_owner && licensed) {
                 true -> true,
                 false -> any_covering_law_loop(laws, algebra, projection, formal_place, idx + 1u64)
@@ -230,10 +230,10 @@ machine check_quals_loop(
 public machine require_decomposition_laws_for_owned_formal(
     formal_place: u64,
     formal_carrier: u64,
-    formal_owned: bool,
-    subject_path_empty: bool,
-    no_extra_quals: bool,
-    has_owned_result: bool,
+    formal_owned: bool8,
+    subject_path_empty: bool8,
+    no_extra_quals: bool8,
+    has_owned_result: bool8,
     formal_domains: @[DomainDecompInfo],
     laws: @[LawSummaryRow]
 ) -> DecompCheckOutcome {
@@ -252,7 +252,7 @@ machine has_dup_u64_inner(
     items: @[u64],
     idx: u64,
     prior: u64
-) -> bool
+) -> bool8
     requires idx < items.length
     requires prior <= idx
     terminates by idx - prior {
@@ -270,7 +270,7 @@ machine has_dup_u64_inner(
 machine has_dup_u64_loop(
     items: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition (idx >= items.length) {
@@ -287,6 +287,6 @@ machine has_dup_u64_loop(
 public machine partition_inputs_distinct(
     input_places: @[u64],
     claims: @[u64]
-) -> bool {
+) -> bool8 {
     (!has_dup_u64_loop(input_places, 0u64)) && (!has_dup_u64_loop(claims, 0u64))
 }

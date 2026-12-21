@@ -43,7 +43,7 @@ public machine build(
 machine clear(
     storage: @mutable [u8],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= 4294967295
     terminates by remaining {
     transition remaining == 0 {
@@ -66,7 +66,7 @@ machine index_blocks(
     block: u64,
     storage: @mutable [u8],
     slots: u64
-) -> bool
+) -> bool8
     requires block <= starts.length, counts.length == starts.length, slots > 0, slots <= 4294967295
     terminates by starts.length - block {
     transition block == starts.length {
@@ -87,7 +87,7 @@ machine index_operations(
     remaining: u64,
     storage: @mutable [u8],
     slots: u64
-) -> bool
+) -> bool8
     requires slots > 0, slots <= 4294967295
     terminates by remaining {
     transition remaining == 0 {
@@ -123,7 +123,7 @@ machine insert(
     slot: u64,
     position: u32,
     remaining: u64
-) -> bool
+) -> bool8
     requires slot < slots, slots <= 4294967295
     terminates by remaining {
     transition {

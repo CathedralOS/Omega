@@ -46,28 +46,28 @@ public const SCALAR_TAG_I64: u32 = 9u32;
 
 public data IndexedNodeSummary [copy] {
     structural_type_id: u64;
-    has_count: bool;
+    has_count: bool8;
     leaf_count: u64;
-    requires_erased_establishment: bool;
-    is_scalar_only: bool;
+    requires_erased_establishment: bool8;
+    is_scalar_only: bool8;
 }
 
 public data RecordFieldDescriptor [copy] {
     field_kind: u8;
     child_structural_type_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
 }
 
 public data AggregateSummaryResult [copy] {
-    is_valid: bool;
-    has_count: bool;
+    is_valid: bool8;
+    has_count: bool8;
     leaf_count: u64;
-    requires_erased_establishment: bool;
-    is_scalar_only: bool;
+    requires_erased_establishment: bool8;
+    is_scalar_only: bool8;
 }
 
 data NodeLookup [copy] {
-    found: bool;
+    found: bool8;
     node_index: u64;
 }
 
@@ -170,9 +170,9 @@ machine lookup_node_summary(
 }
 
 machine checked_add_leaf_count(
-    left_has_count: bool,
+    left_has_count: bool8,
     left_count: u64,
-    right_has_count: bool,
+    right_has_count: bool8,
     right_count: u64
 ) -> AggregateSummaryResult {
     match left_has_count && right_has_count {
@@ -213,10 +213,10 @@ machine summarize_record_fields_single_pass_loop(
     field_index: u64,
     sorted_nodes: @[IndexedNodeSummary],
     node_count: u64,
-    has_count: bool,
+    has_count: bool8,
     leaf_count: u64,
-    requires_erased: bool,
-    is_scalar_only: bool
+    requires_erased: bool8,
+    is_scalar_only: bool8
 ) -> AggregateSummaryResult
     requires field_count <= fields.length
     requires field_index <= field_count
@@ -288,7 +288,7 @@ machine summarize_record_fields_single_pass_loop(
                                     },
                                 false -> {
                                     let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, true, 1u64);
-                                    let field_is_scalar: bool = field.field_kind == AGGREGATE_FIELD_SCALAR;
+                                    let field_is_scalar: bool8 = field.field_kind == AGGREGATE_FIELD_SCALAR;
                                     summarize_record_fields_single_pass_loop(
                                         fields,
                                         field_count,
@@ -320,7 +320,7 @@ public machine summarize_record_aggregate_single_pass(
 }
 
 data CheckedMulResult [copy] {
-    overflowed: bool;
+    overflowed: bool8;
     product: u64;
 }
 
@@ -333,7 +333,7 @@ machine checked_mul_u64_loop(
     match remaining_factor == 0u64 {
         true -> CheckedMulResult { overflowed: false, product: accumulated },
         false -> {
-            let is_odd: bool = (remaining_factor % 2u64) == 1u64;
+            let is_odd: bool8 = (remaining_factor % 2u64) == 1u64;
             let next_factor: u64 = remaining_factor / 2u64;
             let remaining_after_acc: u64 = 18446744073709551615u64 - accumulated;
             match is_odd && base_value > remaining_after_acc {
@@ -420,7 +420,7 @@ machine summarize_sum_cases_loop(
     sorted_nodes: @[IndexedNodeSummary],
     node_count: u64,
     max_case_leaves: u64,
-    requires_erased: bool
+    requires_erased: bool8
 ) -> AggregateSummaryResult
     requires case_count <= cases.length
     requires case_index <= case_count
@@ -529,13 +529,13 @@ public data IdentityNodeEntry [copy] {
 
 public data IdentityNodeTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [IdentityNodeEntry; 64];
     slots: [u16; 128];
 }
 
 public data IdentityNodeLookup [copy] {
-    found: bool;
+    found: bool8;
     node_index: u64;
 }
 
@@ -662,7 +662,7 @@ public machine identity_node_table_insert(
     table: @mutable IdentityNodeTable,
     type_id: u64,
     node_index: u64
-) -> bool {
+) -> bool8 {
     let existing_index: u64 = match table.use_slots {
         false -> identity_node_linear_find(table, type_id, 0u64),
         true -> identity_node_probe_find(table, type_id, identity_node_hash_slot(type_id), 0u64)
@@ -706,12 +706,12 @@ public machine identity_node_table_insert(
 
 public data AggregateFieldDecl [copy] {
     field_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     field_kind: u8;
-    is_shared_readable_bytes: bool;
+    is_shared_readable_bytes: bool8;
     child_structural_type_id: u64;
     scalar_type_tag: u32;
-    has_stored_scalar: bool;
+    has_stored_scalar: bool8;
     stored_scalar_type_tag: u32;
     restriction_kind: u8;
     restriction_min_unsigned: u64;
@@ -728,21 +728,21 @@ public data AggregateCaseDecl [copy] {
 
 public data AggregateTypeDecl [copy] {
     structural_type_id: u64;
-    has_quotient_carrier: bool;
+    has_quotient_carrier: bool8;
     shape_kind: u8;
     scalar_type_tag: u32;
-    has_scalar_restriction: bool;
+    has_scalar_restriction: bool8;
     restriction_scalar_type_tag: u32;
     restriction_kind: u8;
     restriction_min_unsigned: u64;
     restriction_max_unsigned: u64;
     restriction_min_signed: i64;
     restriction_max_signed: i64;
-    is_shared_readable_bytes: bool;
+    is_shared_readable_bytes: bool8;
     element_type_id: u64;
-    element_view_access_allowed: bool;
-    record_storage_is_view_or_accessor: bool;
-    array_extent_is_literal: bool;
+    element_view_access_allowed: bool8;
+    record_storage_is_view_or_accessor: bool8;
+    array_extent_is_literal: bool8;
     array_length: u64;
     field_start: u64;
     field_count: u64;
@@ -753,21 +753,21 @@ public data AggregateTypeDecl [copy] {
 public data AggregatePlanNode [copy] {
     decl_index: u64;
     node_kind: u8;
-    has_count: bool;
+    has_count: bool8;
     leaf_count: u64;
-    requires_erased_establishment: bool;
-    is_scalar_only: bool;
+    requires_erased_establishment: bool8;
+    is_scalar_only: bool8;
     element_node_index: u64;
     array_length: u64;
 }
 
 public data AggregatePlanResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     node_count: u64;
     root_index: u64;
     leaf_count: u64;
-    requires_erased_establishment: bool;
-    is_scalar_only: bool;
+    requires_erased_establishment: bool8;
+    is_scalar_only: bool8;
 }
 
 public data CanonicalPathSegment [copy] {
@@ -790,16 +790,16 @@ public data ExpectedScalarLeaf [copy] {
 public data SuppliedScalarField [copy] {
     path_start: u64;
     path_len: u64;
-    is_scalar_contents: bool;
+    is_scalar_contents: bool8;
     logical_scalar_type_tag: u32;
     stored_scalar_type_tag: u32;
-    is_signed: bool;
+    is_signed: bool8;
     unsigned_value: u64;
     signed_value: i64;
 }
 
 public data ExpandScalarFieldsResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     leaf_count: u64;
     segment_count: u64;
 }
@@ -807,7 +807,7 @@ public data ExpandScalarFieldsResult [copy] {
 public machine result_cases_allowed(
     shape_kind: u8,
     common_field_count: u64
-) -> bool {
+) -> bool8 {
     match shape_kind == AGGREGATE_SHAPE_SUM {
         true -> true,
         false -> shape_kind == AGGREGATE_SHAPE_TARGET_SUM && common_field_count == 0u64
@@ -816,8 +816,8 @@ public machine result_cases_allowed(
 
 public machine aggregate_field_is_plain_leaf(
     field_kind: u8,
-    is_shared_readable_bytes: bool
-) -> bool {
+    is_shared_readable_bytes: bool8
+) -> bool8 {
     match field_kind == AGGREGATE_FIELD_SCALAR {
         true -> true,
         false -> field_kind == AGGREGATE_FIELD_READABLE_BYTES && is_shared_readable_bytes
@@ -830,10 +830,10 @@ public machine scalar_value_satisfies_restriction(
     max_unsigned: u64,
     min_signed: i64,
     max_signed: i64,
-    is_signed: bool,
+    is_signed: bool8,
     unsigned_value: u64,
     signed_value: i64
-) -> bool {
+) -> bool8 {
     match restriction_kind == SCALAR_RESTRICTION_NONE {
         true -> true,
         false ->
@@ -858,10 +858,10 @@ public machine scalar_value_satisfies_restriction(
 
 public machine scalar_value_fits_storage(
     stored_scalar_tag: u32,
-    is_signed: bool,
+    is_signed: bool8,
     unsigned_value: u64,
     signed_value: i64
-) -> bool {
+) -> bool8 {
     match stored_scalar_tag == SCALAR_TAG_BOOL {
         true -> !is_signed && unsigned_value <= 1u64,
         false ->
@@ -901,7 +901,7 @@ public machine scalar_value_fits_storage(
 }
 
 data DeclLookup [copy] {
-    found: bool;
+    found: bool8;
     decl_index: u64;
 }
 
@@ -930,7 +930,7 @@ machine active_stack_contains(
     active_len: u64,
     target_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires active_len <= active_ids.length
     requires index <= active_len
     terminates by active_len - index {
@@ -945,7 +945,7 @@ machine active_stack_contains(
 }
 
 data PendingPushState [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
 }
 
@@ -955,7 +955,7 @@ machine push_child_decl_to_pending(
     child_id: u64,
     identity_table: @IdentityNodeTable,
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     pending_len: u64
 ) -> PendingPushState
     requires decl_count <= declarations.length
@@ -985,10 +985,10 @@ machine push_fields_reverse_to_pending(
     fields: @[AggregateFieldDecl],
     field_start: u64,
     cursor: u64,
-    reject_erased: bool,
+    reject_erased: bool8,
     identity_table: @IdentityNodeTable,
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     pending_len: u64
 ) -> PendingPushState
     requires decl_count <= declarations.length
@@ -1083,7 +1083,7 @@ machine push_sum_cases_to_pending(
     case_offset: u64,
     identity_table: @IdentityNodeTable,
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     pending_len: u64
 ) -> PendingPushState
     requires decl_count <= declarations.length
@@ -1144,10 +1144,10 @@ machine finish_record_fields_loop(
     nodes: @[AggregatePlanNode],
     node_count: u64,
     identity_table: @IdentityNodeTable,
-    has_count: bool,
+    has_count: bool8,
     leaf_count: u64,
-    requires_erased: bool,
-    is_scalar_only: bool
+    requires_erased: bool8,
+    is_scalar_only: bool8
 ) -> AggregateSummaryResult
     requires field_start <= fields.length
     requires field_count <= fields.length - field_start
@@ -1214,7 +1214,7 @@ machine finish_record_fields_loop(
                         },
                         false -> {
                             let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, true, 1u64);
-                            let field_is_scalar: bool = field.field_kind == AGGREGATE_FIELD_SCALAR;
+                            let field_is_scalar: bool8 = field.field_kind == AGGREGATE_FIELD_SCALAR;
                             finish_record_fields_loop(
                                 fields,
                                 field_start,
@@ -1244,7 +1244,7 @@ machine finish_sum_case_fields_loop(
     node_count: u64,
     identity_table: @IdentityNodeTable,
     leaf_count: u64,
-    requires_erased: bool
+    requires_erased: bool8
 ) -> AggregateSummaryResult
     requires field_start <= fields.length
     requires field_count <= fields.length - field_start
@@ -1353,7 +1353,7 @@ machine finish_sum_cases_loop(
     node_count: u64,
     identity_table: @IdentityNodeTable,
     max_leaves: u64,
-    requires_erased: bool
+    requires_erased: bool8
 ) -> AggregateSummaryResult
     requires case_start <= cases.length
     requires case_count <= cases.length - case_start
@@ -1444,11 +1444,11 @@ machine build_aggregate_plan_loop(
     decl_count: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
-    allow_cases: bool,
+    allow_cases: bool8,
     out_nodes: @mutable [AggregatePlanNode],
     out_identity_table: @mutable IdentityNodeTable,
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     pending_len: u64,
     active_ids: @mutable [u64],
     active_len: u64,
@@ -1490,7 +1490,7 @@ machine build_aggregate_plan_loop(
                 false -> {
                     let top_index: u64 = pending_len - 1u64;
                     let decl_index: u64 = pending_decl[top_index];
-                    let is_finish: bool = pending_finish[top_index];
+                    let is_finish: bool8 = pending_finish[top_index];
                     let popped_pending: u64 = top_index;
                     match decl_index < decl_count {
                         false -> invalid_aggregate_plan_result(),
@@ -1650,7 +1650,7 @@ machine build_aggregate_plan_loop(
                                                                 false -> invalid_aggregate_plan_result(),
                                                                 true -> {
                                                                     out_nodes[node_count] = built.node;
-                                                                    let inserted: bool = identity_node_table_insert(
+                                                                    let inserted: bool8 = identity_node_table_insert(
                                                                         out_identity_table,
                                                                         decl.structural_type_id,
                                                                         node_count
@@ -1691,7 +1691,7 @@ machine build_aggregate_plan_loop(
 }
 
 data AggregatePlanNodeResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     node: AggregatePlanNode;
 }
 
@@ -1705,7 +1705,7 @@ machine build_finished_node(
     decl_index: u64,
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
-    allow_cases: bool,
+    allow_cases: bool8,
     nodes: @[AggregatePlanNode],
     node_count: u64,
     identity_table: @IdentityNodeTable
@@ -1880,7 +1880,7 @@ machine aggregate_plan_is_scalar_loop(
     nodes: @[AggregatePlanNode],
     node_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires index <= node_count
     terminates by node_count - index {
@@ -1888,7 +1888,7 @@ machine aggregate_plan_is_scalar_loop(
         false -> true,
         true -> {
             let node: AggregatePlanNode = nodes[index];
-            let ok: bool = match node.node_kind == AGGREGATE_NODE_SCALAR {
+            let ok: bool8 = match node.node_kind == AGGREGATE_NODE_SCALAR {
                 true -> true,
                 false ->
                     match node.node_kind == AGGREGATE_NODE_RECORD {
@@ -1907,7 +1907,7 @@ machine aggregate_plan_is_scalar_loop(
 public machine aggregate_plan_is_scalar(
     nodes: @[AggregatePlanNode],
     node_count: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     aggregate_plan_is_scalar_loop(nodes, node_count, 0u64)
 }
@@ -1941,11 +1941,11 @@ public machine build_aggregate_plan_with_scratch(
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
-    allow_cases: bool,
+    allow_cases: bool8,
     out_nodes: @mutable [AggregatePlanNode],
     out_identity_table: @mutable IdentityNodeTable,
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     step_budget: u64
 ) -> AggregatePlanResult
@@ -2043,7 +2043,7 @@ public machine build_aggregate_plan(
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
-    allow_cases: bool,
+    allow_cases: bool8,
     out_nodes: @mutable [AggregatePlanNode],
     out_identity_table: @mutable IdentityNodeTable
 ) -> AggregatePlanResult
@@ -2052,7 +2052,7 @@ public machine build_aggregate_plan(
     requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
     ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64) {
     mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
-    mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable pending_finish: [bool8; 128] = zero_value::<[bool8; 128]>();
     mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
     build_aggregate_plan_with_scratch(
         declarations,
@@ -2076,7 +2076,7 @@ public machine aggregate_supports_host_result(
     fields: @[AggregateFieldDecl],
     cases: @[AggregateCaseDecl],
     root_decl_index: u64
-) -> bool
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count {
     mutable scratch_nodes: [AggregatePlanNode; 64] = zero_value::<[AggregatePlanNode; 64]>();
@@ -2130,7 +2130,7 @@ machine copy_path_segments(
 }
 
 data VisitPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     visit_len: u64;
 }
 
@@ -2623,7 +2623,7 @@ machine canonical_paths_equal(
     right_start: u64,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires left_start <= left_segments.length
     requires count <= left_segments.length - left_start
     requires right_start <= right_segments.length
@@ -2644,7 +2644,7 @@ machine canonical_paths_equal(
 }
 
 data CaseLookup [copy] {
-    found: bool;
+    found: bool8;
     case_index: u64;
 }
 
@@ -2679,8 +2679,8 @@ machine check_expected_leaves_loop(
     supplied_segments: @[CanonicalPathSegment],
     count: u64,
     index: u64,
-    require_stored_match: bool
-) -> bool
+    require_stored_match: bool8
+) -> bool8
     requires count <= expected_leaves.length
     requires count <= supplied_fields.length
     requires index <= count
@@ -2690,13 +2690,13 @@ machine check_expected_leaves_loop(
         true -> {
             let expected: ExpectedScalarLeaf = expected_leaves[index];
             let supplied: SuppliedScalarField = supplied_fields[index];
-            let path_ok: bool = match supplied.path_len == expected.path_len && expected.path_start <= expected_segments.length && expected.path_len <= expected_segments.length - expected.path_start
+            let path_ok: bool8 = match supplied.path_len == expected.path_len && expected.path_start <= expected_segments.length && expected.path_len <= expected_segments.length - expected.path_start
                     && supplied.path_start <= supplied_segments.length && supplied.path_len <= supplied_segments.length - supplied.path_start {
                 false -> false,
                 true -> canonical_paths_equal(expected_segments, expected.path_start, supplied_segments, supplied.path_start, expected.path_len, 0u64)
             };
-            let stored_ok: bool = !require_stored_match || supplied.stored_scalar_type_tag == expected.stored_scalar_type_tag;
-            let scalar_ok: bool = supplied.is_scalar_contents && path_ok && stored_ok && supplied.logical_scalar_type_tag == expected.logical_scalar_type_tag
+            let stored_ok: bool8 = !require_stored_match || supplied.stored_scalar_type_tag == expected.stored_scalar_type_tag;
+            let scalar_ok: bool8 = supplied.is_scalar_contents && path_ok && stored_ok && supplied.logical_scalar_type_tag == expected.logical_scalar_type_tag
                 && scalar_value_satisfies_restriction(
                 expected.restriction_kind,
                 expected.restriction_min_unsigned,
@@ -2751,12 +2751,12 @@ machine check_and_apply_expected_leaves_loop(
     supplied_segments: @[CanonicalPathSegment],
     count: u64,
     index: u64,
-    mutate_stored_scalar: bool
-) -> bool
+    mutate_stored_scalar: bool8
+) -> bool8
     requires count <= expected_leaves.length
     requires count <= supplied_fields.length
     requires index <= count {
-    let valid: bool = check_expected_leaves_loop(
+    let valid: bool8 = check_expected_leaves_loop(
         expected_leaves,
         expected_segments,
         @supplied_fields[..],
@@ -2786,8 +2786,8 @@ machine check_case_fields_loop(
     supplied_segments: @[CanonicalPathSegment],
     count: u64,
     index: u64,
-    require_stored_match: bool
-) -> bool
+    require_stored_match: bool8
+) -> bool8
     requires field_start <= fields.length
     requires count <= fields.length - field_start
     requires count <= supplied_fields.length
@@ -2805,15 +2805,15 @@ machine check_case_fields_loop(
                         true -> field.stored_scalar_type_tag,
                         false -> field.scalar_type_tag
                     };
-                    let path_ok: bool = match supplied.path_len == 1u64 && supplied.path_start < supplied_segments.length {
+                    let path_ok: bool8 = match supplied.path_len == 1u64 && supplied.path_start < supplied_segments.length {
                         false -> false,
                         true -> {
                             let seg: CanonicalPathSegment = supplied_segments[supplied.path_start];
                             seg.kind == AGGREGATE_PATH_FIELD && seg.value == field.field_id
                         }
                     };
-                    let stored_ok: bool = !require_stored_match || supplied.stored_scalar_type_tag == stored_tag;
-                    let scalar_ok: bool = path_ok && stored_ok && supplied.logical_scalar_type_tag == field.scalar_type_tag && scalar_value_satisfies_restriction(
+                    let stored_ok: bool8 = !require_stored_match || supplied.stored_scalar_type_tag == stored_tag;
+                    let scalar_ok: bool8 = path_ok && stored_ok && supplied.logical_scalar_type_tag == field.scalar_type_tag && scalar_value_satisfies_restriction(
                         field.restriction_kind,
                         field.restriction_min_unsigned,
                         field.restriction_max_unsigned,
@@ -2867,13 +2867,13 @@ machine check_and_apply_case_fields_loop(
     supplied_segments: @[CanonicalPathSegment],
     count: u64,
     index: u64,
-    mutate_stored_scalar: bool
-) -> bool
+    mutate_stored_scalar: bool8
+) -> bool8
     requires field_start <= fields.length
     requires count <= fields.length - field_start
     requires count <= supplied_fields.length
     requires index <= count {
-    let valid: bool = check_case_fields_loop(fields, field_start, @supplied_fields[..], supplied_segments, count, index, !mutate_stored_scalar);
+    let valid: bool8 = check_case_fields_loop(fields, field_start, @supplied_fields[..], supplied_segments, count, index, !mutate_stored_scalar);
     match !valid {
         true -> false,
         false -> {
@@ -2895,14 +2895,14 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
-    has_result_case: bool,
+    has_result_case: bool8,
     selected_case_id: u64,
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment],
-    mutate_stored_scalar: bool,
+    mutate_stored_scalar: bool8,
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     expected_leaves: @mutable [ExpectedScalarLeaf],
     expected_segments: @mutable [CanonicalPathSegment],
@@ -2910,7 +2910,7 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
     path_stack: @mutable [CanonicalPathSegment],
     plan_step_budget: u64,
     expand_step_budget: u64
-) -> bool
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length {
@@ -2920,7 +2920,7 @@ machine check_or_bind_declared_scalar_fields_with_scratch(
         false ->
             match has_result_case {
                 false -> {
-                    let is_scalar_carrier_shape: bool = root_decl.shape_kind == AGGREGATE_SHAPE_RECORD || root_decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY
+                    let is_scalar_carrier_shape: bool8 = root_decl.shape_kind == AGGREGATE_SHAPE_RECORD || root_decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY
                         || root_decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR;
                     match is_scalar_carrier_shape {
                         false -> false,
@@ -3012,18 +3012,18 @@ machine check_or_bind_declared_scalar_fields(
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
-    has_result_case: bool,
+    has_result_case: bool8,
     selected_case_id: u64,
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment],
-    mutate_stored_scalar: bool
-) -> bool
+    mutate_stored_scalar: bool8
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length {
     mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
-    mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable pending_finish: [bool8; 128] = zero_value::<[bool8; 128]>();
     mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
     mutable expected_leaves: [ExpectedScalarLeaf; 64] = zero_value::<[ExpectedScalarLeaf; 64]>();
     mutable expected_segments: [CanonicalPathSegment; 256] = zero_value::<[CanonicalPathSegment; 256]>();
@@ -3061,13 +3061,13 @@ public machine validate_aggregate_scalar_fields_with_scratch(
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
-    has_result_case: bool,
+    has_result_case: bool8,
     selected_case_id: u64,
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment],
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     expected_leaves: @mutable [ExpectedScalarLeaf],
     expected_segments: @mutable [CanonicalPathSegment],
@@ -3075,7 +3075,7 @@ public machine validate_aggregate_scalar_fields_with_scratch(
     path_stack: @mutable [CanonicalPathSegment],
     plan_step_budget: u64,
     expand_step_budget: u64
-) -> bool
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length {
@@ -3111,13 +3111,13 @@ public machine set_aggregate_declared_scalar_storage_with_scratch(
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
-    has_result_case: bool,
+    has_result_case: bool8,
     selected_case_id: u64,
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment],
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     expected_leaves: @mutable [ExpectedScalarLeaf],
     expected_segments: @mutable [CanonicalPathSegment],
@@ -3125,7 +3125,7 @@ public machine set_aggregate_declared_scalar_storage_with_scratch(
     path_stack: @mutable [CanonicalPathSegment],
     plan_step_budget: u64,
     expand_step_budget: u64
-) -> bool
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length {
@@ -3161,12 +3161,12 @@ public machine validate_aggregate_scalar_fields(
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
-    has_result_case: bool,
+    has_result_case: bool8,
     selected_case_id: u64,
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment]
-) -> bool
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length {
@@ -3193,12 +3193,12 @@ public machine set_aggregate_declared_scalar_storage(
     cases: @[AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
-    has_result_case: bool,
+    has_result_case: bool8,
     selected_case_id: u64,
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment]
-) -> bool
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length {

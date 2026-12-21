@@ -37,7 +37,7 @@ public data SymbolRow [copy] {
 public data DeclarationCopyRow [copy] {
     symbol: u32;
     kind: u8;
-    is_current: bool;
+    is_current: bool8;
     header_sig: u64;
     desc_id: u32;
 }
@@ -133,7 +133,7 @@ public machine to_set_contains_slice(
     items: @[u32],
     len: u64,
     target: u32
-) -> bool
+) -> bool8
     reaches none {
     match len <= items.length {
         false -> false,
@@ -244,7 +244,7 @@ machine to_scope_contains_slice(
     scope_len: u64,
     idx: u64,
     symbol: u32
-) -> bool
+) -> bool8
     requires idx <= scope_len && scope_len <= scope_scratch.length
     reaches none
     terminates by scope_len - idx {
@@ -312,7 +312,7 @@ machine to_scan_consistent_copies_slice(
     symbol: u32,
     kind: u8,
     idx: u64,
-    has_first: bool,
+    has_first: bool8,
     first_sig: u64,
     first_desc: u32
 ) -> HeaderLookup
@@ -652,7 +652,7 @@ public machine to_filter_occurrences_for_requested_slices(
 public machine to_set_contains(
     set: @SortedSymbolSet,
     target: u32
-) -> bool
+) -> bool8
     reaches none {
     to_set_contains_slice(@set.items[..], set.len, target)
 }

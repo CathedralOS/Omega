@@ -32,10 +32,10 @@ public data InvocationEdge [copy] {
     primary_callee: u64;
     effects_machine: u64;
     realization: u64;
-    has_activation_step: bool;
+    has_activation_step: bool8;
     target_kind: u8;
-    has_effects_machine: bool;
-    has_realization: bool;
+    has_effects_machine: bool8;
+    has_realization: bool8;
 }
 
 public data RowSlotState [copy] {
@@ -55,7 +55,7 @@ public data ClosureOutcome [copy] {
 }
 
 public data AffectedMachinesOutcome [copy] {
-    exact: bool;
+    exact: bool8;
     count: u64;
 }
 
@@ -106,7 +106,7 @@ machine binary_search_u64_loop(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     terminates by span {
     transition span > 0u64 {
         true -> {
@@ -147,7 +147,7 @@ machine is_non_decreasing_u64_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx >= 1u64 && idx <= count
     terminates by count - idx {
@@ -165,7 +165,7 @@ machine is_non_decreasing_u64_loop(
 machine is_non_decreasing_u64(
     values: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= values.length {
     transition count <= 1u64 {
         true -> true,
@@ -177,7 +177,7 @@ public machine contains_sorted_u64(
     values: @[u64],
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= values.length {
     transition !is_non_decreasing_u64(values, count) {
         true -> false,
@@ -285,7 +285,7 @@ machine is_sorted_u64_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx <= count
     terminates by count - idx {
@@ -366,7 +366,7 @@ machine classify_u64_order_loop(
     values: @[u64],
     count: u64,
     idx: u64,
-    saw_dup: bool
+    saw_dup: bool8
 ) -> u8
     requires count <= values.length
     requires idx <= count
@@ -437,7 +437,7 @@ machine push_u64(
 }
 
 machine push_if(
-    cond: bool,
+    cond: bool8,
     buf: @mutable [u64],
     count: u64,
     val: u64
@@ -515,7 +515,7 @@ public machine reusable_analyses_compatible(
     carried_machines_len: u64,
     module_types_len: u64,
     carried_types_len: u64
-) -> bool {
+) -> bool8 {
     module_machines_len == carried_machines_len && module_types_len == carried_types_len
 }
 
@@ -575,8 +575,8 @@ public machine entry_state_cell_eligible(
     members: @[u64],
     member_count: u64,
     states: @[RowSlotState],
-    same_machine_ptr: bool
-) -> bool
+    same_machine_ptr: bool8
+) -> bool8
     requires member_count <= members.length {
     transition family.slot_kind <= SLOT_ACCESS_ORIGINS && requested_kind <= SLOT_ACCESS_ORIGINS && slot_kind_index(family.slot_kind) == slot_kind_index(requested_kind) {
         true -> {
@@ -605,7 +605,7 @@ public machine entry_state_cell_eligible(
 }
 
 machine clear_bools_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -643,7 +643,7 @@ machine push_slice_loop(
 }
 
 data PushCalleesOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -679,7 +679,7 @@ machine push_ready_callees(
 data ReachCounts [copy] {
     reached_count: u64;
     missing_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine reach_dfs_loop(
@@ -690,7 +690,7 @@ machine reach_dfs_loop(
     callee_offsets: @[u64],
     callee_counts: @[u64],
     callee_pool: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64,
     reached_slots: @mutable [u64],
@@ -847,7 +847,7 @@ machine slot_is_adapted_dynamic(
     row_states: @[RowSlotState],
     dynamic_slots: @[u64],
     dynamic_count: u64
-) -> bool
+) -> bool8
     requires dynamic_count <= dynamic_slots.length {
     transition slot < row_states.length {
         true -> {
@@ -867,14 +867,14 @@ machine any_adapted_dynamic_loop(
     row_states: @[RowSlotState],
     dynamic_slots: @[u64],
     dynamic_count: u64
-) -> bool
+) -> bool8
     requires reached_count <= reached_slots.length
     requires index <= reached_count
     requires dynamic_count <= dynamic_slots.length
     terminates by reached_count - index {
     transition index < reached_count {
         true -> {
-            let is_dynamic: bool = slot_is_adapted_dynamic(reached_slots[index], row_states, dynamic_slots, dynamic_count);
+            let is_dynamic: bool8 = slot_is_adapted_dynamic(reached_slots[index], row_states, dynamic_slots, dynamic_count);
             transition is_dynamic {
                 true -> true,
                 false -> any_adapted_dynamic_loop(reached_slots, reached_count, index + 1u64, row_states, dynamic_slots, dynamic_count)
@@ -890,7 +890,7 @@ machine closure_has_dynamic(
     row_states: @[RowSlotState],
     dynamic_slots: @[u64],
     dynamic_count: u64
-) -> bool
+) -> bool8
     requires reached_count <= reached_slots.length
     requires dynamic_count <= dynamic_slots.length {
     transition dynamic_count > 0u64 {
@@ -931,7 +931,7 @@ public machine descriptor_closure(
     callee_pool: @[u64],
     dynamic_slots: @[u64],
     dynamic_count: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     reached_slots: @mutable [u64],
     missing_ids: @mutable [u64],
@@ -944,7 +944,7 @@ public machine descriptor_closure(
     requires slot_count <= callee_offsets.length
     requires slot_count <= callee_counts.length
     requires dynamic_count <= dynamic_slots.length {
-    let sparse_sorted_ok: bool = match dense_handles.length == 0u64 {
+    let sparse_sorted_ok: bool8 = match dense_handles.length == 0u64 {
         true -> |slots|::entries_strictly_sorted(by_id, slot_count),
         false -> true
     };
@@ -976,7 +976,7 @@ public machine descriptor_closure(
                     let reached_count: u64 = counts.reached_count;
                     sort_u64_if_needed(reached_slots, reached_count);
                     let missing_count: u64 = sort_dedup_u64(missing_ids, counts.missing_count);
-                    let has_dynamic: bool = closure_has_dynamic(@reached_slots[..], reached_count, row_states, dynamic_slots, dynamic_count);
+                    let has_dynamic: bool8 = closure_has_dynamic(@reached_slots[..], reached_count, row_states, dynamic_slots, dynamic_count);
                     transition has_dynamic {
                         true -> ClosureOutcome { kind: CLOSURE_OWNED_DYNAMIC, value: reached_count },
                         false -> {
@@ -1003,8 +1003,8 @@ public machine descriptor_closure(
 public data CallerSlot [copy] {
     first_caller: u32;
     next_pending: u32;
-    affected: bool;
-    reached: bool;
+    affected: bool8;
+    reached: bool8;
 }
 
 public data CallerLink [copy] {
@@ -1064,13 +1064,13 @@ machine enqueue_caller(
 machine seed_edits(
     machines: @[u64],
     count: u64,
-    propagate: bool,
+    propagate: bool8,
     by_id: @[|slots|::MachineSlotEntry],
     slot_count: u64,
     dense_handles: @[u32],
     slots_by_machine: @mutable [CallerSlot],
     walk: @mutable CallerWalk
-) -> bool
+) -> bool8
     requires count <= machines.length
     requires slot_count <= by_id.length && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64
     terminates by count {
@@ -1107,7 +1107,7 @@ machine index_callees(
     slots_by_machine: @mutable [CallerSlot],
     links: @mutable [CallerLink],
     walk: @mutable CallerWalk
-) -> bool
+) -> bool8
     requires caller_slot < slot_count && slot_count <= by_id.length && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64
     terminates by remaining {
     transition remaining > 0u64 && position < callee_pool.length {
@@ -1139,7 +1139,7 @@ machine index_warm_rows(
     slot: u64,
     slot_count: u64,
     row_states: @[RowSlotState],
-    has_blocks_and_borrowed: @[bool],
+    has_blocks_and_borrowed: @[bool8],
     callee_offsets: @[u64],
     callee_counts: @[u64],
     callee_pool: @[u64],
@@ -1148,7 +1148,7 @@ machine index_warm_rows(
     slots_by_machine: @mutable [CallerSlot],
     links: @mutable [CallerLink],
     walk: @mutable CallerWalk
-) -> bool
+) -> bool8
     requires slot <= slot_count && slot_count <= row_states.length && slot_count <= has_blocks_and_borrowed.length && slot_count <= 4294967295u64
     requires slot_count <= callee_offsets.length && slot_count <= callee_counts.length
     requires slot_count <= by_id.length && slot_count <= slots_by_machine.length
@@ -1156,8 +1156,8 @@ machine index_warm_rows(
     transition slot < slot_count {
         true -> {
             let kind: u8 = row_states[slot].kind;
-            let active: bool = kind == ROW_READY || slots_by_machine[slot].affected;
-            let valid: bool = match kind >= ROW_FAILED {
+            let active: bool8 = kind == ROW_READY || slots_by_machine[slot].affected;
+            let valid: bool8 = match kind >= ROW_FAILED {
                 true -> false,
                 false ->
                     match active {
@@ -1198,7 +1198,7 @@ machine enqueue_callers(
     slots_by_machine: @mutable [CallerSlot],
     walk: @mutable CallerWalk,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let link: u64 = handle as u64;
     transition link == 0u64 {
@@ -1227,7 +1227,7 @@ machine reach_callers(
     links: @[CallerLink],
     walk: @mutable CallerWalk,
     budget: u64
-) -> bool
+) -> bool8
     terminates by budget {
     let pending: u64 = walk.pending as u64;
     transition pending == 0u64 {
@@ -1292,12 +1292,12 @@ public machine reference_end_affected_machines(
     local_count: u64,
     summary_changed: @[u64],
     summary_count: u64,
-    has_dynamic_slots: bool,
+    has_dynamic_slots: bool8,
     by_id: @[|slots|::MachineSlotEntry],
     slot_count: u64,
     dense_handles: @[u32],
     row_states: @[RowSlotState],
-    has_blocks_and_borrowed: @[bool],
+    has_blocks_and_borrowed: @[bool8],
     callee_offsets: @[u64],
     callee_counts: @[u64],
     callee_pool: @[u64],

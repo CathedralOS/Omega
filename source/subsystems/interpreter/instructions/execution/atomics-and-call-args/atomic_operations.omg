@@ -32,8 +32,8 @@ public data AtomicOutcome [copy] {
     status: u64;
     cell_value: u64;
     result_value: u64;
-    wrote_cell: bool;
-    replaced: bool;
+    wrote_cell: bool8;
+    replaced: bool8;
 }
 
 machine eval_rmw(
@@ -90,7 +90,7 @@ machine select_once_payload(
 
 public machine execute_atomic_u64(
     access: u64,
-    ordering_legal: bool,
+    ordering_legal: bool8,
     op: u64,
     cell: u64,
     expected: u64,

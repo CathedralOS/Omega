@@ -68,13 +68,13 @@ public machine member_kind_payload(
 }
 
 public data ErasedDeclInput [copy] {
-    symbol_valid: bool;
-    in_case: bool;
-    mathematical_evidence: bool;
-    indexed_evidence: bool;
-    has_qualification_or_regions: bool;
-    has_declaration_identity: bool;
-    has_type_identity: bool;
+    symbol_valid: bool8;
+    in_case: bool8;
+    mathematical_evidence: bool8;
+    indexed_evidence: bool8;
+    has_qualification_or_regions: bool8;
+    has_declaration_identity: bool8;
+    has_type_identity: bool8;
 }
 
 public data CaseSourceSpec [copy] {
@@ -103,7 +103,7 @@ public data MemberLookupResult [copy] {
 public data FieldTypeResult [copy] {
     status: u64;
     value_type_id: u64;
-    skipped_substitution: bool;
+    skipped_substitution: bool8;
 }
 
 public machine validate_declared_erased(
@@ -152,7 +152,7 @@ machine find_u64_in4_loop(
 // Fast-path erased member lookup: short-circuits on invalid symbol without scanning.
 public machine lookup_erased_member(
     source: @RecordSourceSpec,
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol: u64
 ) -> u64 {
     match symbol_valid {
@@ -168,7 +168,7 @@ machine search_case_payloads_loop(
     out_case: @mutable u64,
     out_field: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= cases.length
     terminates by cases.length - idx {
     match idx < case_count && idx < cases.length {
@@ -192,7 +192,7 @@ machine search_case_payloads_loop(
 // and case payload fields against the same fetched `RecordSourceSpec`.
 public machine resolve_member_of(
     source: @RecordSourceSpec,
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol: u64
 ) -> MemberLookupResult {
     let erased_pos: u64 = lookup_erased_member(source, symbol_valid, symbol);
@@ -245,7 +245,7 @@ machine all_cases_payload_free_loop(
     cases: @[CaseSourceSpec],
     case_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= cases.length
     terminates by cases.length - idx {
     match idx < case_count && idx < cases.length {

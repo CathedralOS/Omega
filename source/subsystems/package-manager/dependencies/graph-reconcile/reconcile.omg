@@ -33,7 +33,7 @@ public const RECONCILE_ERR_CONFLICTING_CUSTODY: u8 = 6u8;
 public const RECONCILE_ERR_CYCLE: u8 = 7u8;
 
 public data AliasInput [copy] {
-    has_explicit: bool;
+    has_explicit: bool8;
     explicit_alias_id: u32;
 }
 
@@ -61,7 +61,7 @@ public data PackageCustodyInput [copy] {
 
 public data DependencyEdgeInput [copy] {
     purpose: u8;
-    has_explicit_alias: bool;
+    has_explicit_alias: bool8;
     explicit_alias_id: u32;
     resolved_custody_idx: u64;
 }
@@ -81,7 +81,7 @@ public data AcceptedNode [copy] {
     depth: u64;
     edges_start: u64;
     edges_len: u64;
-    has_conflict: bool;
+    has_conflict: bool8;
 }
 
 public data ReconcileResult [copy] {
@@ -94,13 +94,13 @@ public data ReconcileResult [copy] {
 }
 
 public data PredecessorEntry [copy] {
-    present: bool;
+    present: bool8;
     requester_pos: u64;
     edge_idx: u64;
 }
 
 public data PathExtractResult [copy] {
-    found: bool;
+    found: bool8;
     step_count: u64;
 }
 
@@ -200,7 +200,7 @@ public machine validate_alias_uniqueness(
 // ---- reconcile.rs: bounded source-closure traversal & reconciliation ----
 
 data PackageOrderSearch [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
     node_index: u64;
 }
@@ -366,7 +366,7 @@ machine resolve_targets_loop(
     edge_index: u64,
     edge_count: u64,
     edge_target_indices: @mutable [u64; MAX_RECONCILED_EDGES]
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_count <= edges.length && edge_count <= MAX_RECONCILED_EDGES && edge_index <= edge_count
     terminates by edge_count - edge_index {
@@ -392,7 +392,7 @@ machine accumulate_node_edge_indegrees_loop(
     edge_length: u64,
     pkg_count: u64,
     indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
-) -> bool
+) -> bool8
     requires pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start && edge_offset <= edge_length
     terminates by edge_length - edge_offset {
@@ -418,7 +418,7 @@ machine accumulate_all_node_indegrees_loop(
     edge_count: u64,
     edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
     indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES && node_index <= pkg_count
     requires edge_count <= MAX_RECONCILED_EDGES
     terminates by pkg_count - node_index {
@@ -444,7 +444,7 @@ machine node_edge_slices_in_bounds_loop(
     node_index: u64,
     pkg_count: u64,
     edge_count: u64
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && node_index <= pkg_count
     terminates by pkg_count - node_index {
     transition node_index >= pkg_count {
@@ -609,7 +609,7 @@ public machine closure_has_cycle(
     pkg_count: u64,
     edges: @[ResolvedEdge],
     edge_count: u64
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_count <= edges.length {
     match edge_count > MAX_RECONCILED_EDGES || !node_edge_slices_in_bounds_loop(nodes, 0u64, pkg_count, edge_count) {
@@ -1282,9 +1282,9 @@ machine clear_preds_loop(
 }
 
 data BfsPathState [copy] {
-    ok: bool;
+    ok: bool8;
     q_tail: u64;
-    stopped: bool;
+    stopped: bool8;
 }
 
 machine expand_node_edges_loop(
@@ -1293,7 +1293,7 @@ machine expand_node_edges_loop(
     edges: @[ResolvedEdge],
     req_pos: u64,
     root_pos: u64,
-    has_stop: bool,
+    has_stop: bool8,
     stop_pos: u64,
     e_start: u64,
     e_idx: u64,
@@ -1373,13 +1373,13 @@ machine build_preds_bfs_loop(
     pkg_count: u64,
     edges: @[ResolvedEdge],
     root_pos: u64,
-    has_stop: bool,
+    has_stop: bool8,
     stop_pos: u64,
     preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES],
     pending: @mutable [u64; MAX_RECONCILED_PACKAGES],
     q_head: u64,
     st: BfsPathState
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires q_head <= MAX_RECONCILED_PACKAGES && st.q_tail <= MAX_RECONCILED_PACKAGES
     terminates by MAX_RECONCILED_PACKAGES - q_head {
@@ -1433,10 +1433,10 @@ public machine build_dependency_request_paths(
     pkg_count: u64,
     edges: @[ResolvedEdge],
     root_key: u32,
-    has_stop: bool,
+    has_stop: bool8,
     stop_key: u32,
     preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES]
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES {
     clear_preds_loop(preds, 0u64);
     let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
@@ -1511,7 +1511,7 @@ machine reverse_path_steps_loop(
     idx: u64,
     count: u64,
     out_steps: @mutable [ResolvedEdge; MAX_RECONCILED_PACKAGES]
-) -> bool
+) -> bool8
     requires count <= MAX_RECONCILED_PACKAGES && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -1610,7 +1610,7 @@ machine resolve_targets_u32_loop(
     edge_index: u64,
     edge_count: u64,
     edge_target_indices: @mutable [u32]
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= 4294967295u64
     requires edge_count <= edges.length && edge_count <= edge_target_indices.length && edge_count <= 4294967295u64
     requires edge_index <= edge_count
@@ -1637,7 +1637,7 @@ machine accumulate_node_edge_indegrees_u32_loop(
     edge_length: u64,
     pkg_count: u64,
     indegrees: @mutable [u32]
-) -> bool
+) -> bool8
     requires pkg_count <= indegrees.length && pkg_count <= 4294967295u64
     requires edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start
     requires edge_offset <= edge_length
@@ -1670,7 +1670,7 @@ machine accumulate_all_node_indegrees_u32_loop(
     edge_count: u64,
     edge_target_indices: @[u32],
     indegrees: @mutable [u32]
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= 4294967295u64
     requires edge_count <= edge_target_indices.length && node_index <= pkg_count
     terminates by pkg_count - node_index {
@@ -1858,7 +1858,7 @@ public machine closure_has_cycle_csr(
     indegrees: @mutable [u32],
     edge_target_indices: @mutable [u32],
     zero_indegree_queue: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition pkg_count <= nodes.length && edge_count <= edges.length && pkg_count <= 4294967295u64 && edge_count <= 4294967295u64 && pkg_count <= indegrees.length
             && pkg_count <= zero_indegree_queue.length && edge_count <= edge_target_indices.length {
         false -> true,
@@ -1911,9 +1911,9 @@ public data CompactPredecessor [copy] {
 }
 
 data CompactBfsState [copy] {
-    ok: bool;
+    ok: bool8;
     q_tail: u64;
-    stopped: bool;
+    stopped: bool8;
 }
 
 machine clear_compact_preds_loop(
@@ -1941,7 +1941,7 @@ machine expand_node_edges_u32_loop(
     edges: @[ResolvedEdge],
     req_pos: u64,
     root_pos: u64,
-    has_stop: bool,
+    has_stop: bool8,
     stop_pos: u64,
     e_start: u64,
     e_idx: u64,
@@ -2023,13 +2023,13 @@ machine build_preds_bfs_u32_loop(
     pkg_count: u64,
     edges: @[ResolvedEdge],
     root_pos: u64,
-    has_stop: bool,
+    has_stop: bool8,
     stop_pos: u64,
     preds: @mutable [CompactPredecessor],
     pending: @mutable [u32],
     q_head: u64,
     st: CompactBfsState
-) -> bool
+) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length
     requires pkg_count < 4294967295u64 && edges.length < 4294967295u64 && root_pos < pkg_count
     requires q_head <= pkg_count && st.q_tail <= pkg_count
@@ -2080,11 +2080,11 @@ public machine build_dependency_request_paths_csr(
     pkg_count: u64,
     edges: @[ResolvedEdge],
     root_key: u32,
-    has_stop: bool,
+    has_stop: bool8,
     stop_key: u32,
     preds: @mutable [CompactPredecessor],
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length && pkg_count < 4294967295u64 && edges.length < 4294967295u64 {
         false -> false,
         true -> {
@@ -2165,7 +2165,7 @@ machine reverse_path_steps_u32_loop(
     idx: u64,
     count: u64,
     out_steps: @mutable [ResolvedEdge]
-) -> bool
+) -> bool8
     requires count <= rev_edge_indices.length && count <= out_steps.length && idx <= count
     terminates by count - idx {
     transition idx >= count {

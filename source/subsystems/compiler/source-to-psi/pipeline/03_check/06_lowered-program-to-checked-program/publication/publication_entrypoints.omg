@@ -8,7 +8,7 @@ use publication.omg as pub;
 
 public machine verdict_classify_goal_form_provision(
     cause: u64,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u64 {
     |vp_pub|::classify_goal_form_provision(cause, has_obligation)
 }
@@ -16,8 +16,8 @@ public machine verdict_classify_goal_form_provision(
 public machine verdict_reclassifies_optimization_defect(
     severity: u64,
     refusal_kind: u64,
-    has_exceeded_provision: bool
-) -> bool {
+    has_exceeded_provision: bool8
+) -> bool8 {
     let summary: |vp_adv|::DiagnosticSummary = |vp_adv|::DiagnosticSummary {
         severity: severity,
         has_span: true,
@@ -32,7 +32,7 @@ public machine verdict_reclassifies_optimization_defect(
 public machine verdict_merge_uniform_arg_state(
     initial_state: u8,
     initial_value: u64,
-    has_arg: bool,
+    has_arg: bool8,
     incoming_value: u64
 ) -> u8 {
     let slot: |vp_pub|::UniformArgSlot = |vp_pub|::UniformArgSlot { state: initial_state, value_id: initial_value };
@@ -43,15 +43,15 @@ public machine verdict_merge_uniform_arg_state(
 // Wires direct module `publication`.
 public machine pub_goal_form_provision_code(
     cause: u8,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u64 {
     |pub|::goal_form_provision_code(cause, has_obligation)
 }
 
 public machine pub_optimization_recheck_becomes_defect(
-    is_error: bool,
-    has_exceeded_provision: bool,
+    is_error: bool8,
+    has_exceeded_provision: bool8,
     kind: u8
-) -> bool {
+) -> bool8 {
     |pub|::optimization_recheck_becomes_defect(is_error, has_exceeded_provision, kind)
 }

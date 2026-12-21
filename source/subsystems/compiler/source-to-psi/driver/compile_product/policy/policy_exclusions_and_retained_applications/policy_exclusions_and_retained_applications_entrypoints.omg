@@ -9,7 +9,7 @@ use retained_application.omg as retained;
 public machine enum_exclusion_occurrence_key_equal(
     left: |exclusions|::EnumExclusionOccurrenceKey,
     right: |exclusions|::EnumExclusionOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     |exclusions|::enum_exclusion_occurrence_key_equal(left, right)
 }
@@ -17,7 +17,7 @@ public machine enum_exclusion_occurrence_key_equal(
 public machine enum_exclusion_occurrence_key_less(
     left: |exclusions|::EnumExclusionOccurrenceKey,
     right: |exclusions|::EnumExclusionOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     |exclusions|::enum_exclusion_occurrence_key_less(left, right)
 }
@@ -25,7 +25,7 @@ public machine enum_exclusion_occurrence_key_less(
 public machine has_enum_exclusion_occurrence(
     sorted_occurrences: @[|exclusions|::EnumExclusionOccurrenceKey],
     target_key: |exclusions|::EnumExclusionOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     |exclusions|::has_enum_exclusion_occurrence(sorted_occurrences, target_key)
 }
@@ -54,7 +54,7 @@ public machine validate_service_exclusion_candidate(
 public machine admitted_exclusion_equal(
     left: |exclusions|::AdmittedBehaviorExclusion,
     right: |exclusions|::AdmittedBehaviorExclusion
-) -> bool
+) -> bool8
     reaches none {
     |exclusions|::admitted_exclusion_equal(left, right)
 }
@@ -77,7 +77,7 @@ public machine admit_service_exclusions(
 }
 
 public machine admit_enum_exclusions(
-    has_valid_build_activation: bool,
+    has_valid_build_activation: bool8,
     sorted_occurrences: @[|exclusions|::EnumExclusionOccurrenceKey],
     executed_enum_events: @[|exclusions|::ExecutedEnumExclusionEvent],
     result_set: @mutable |exclusions|::BehaviorExclusionSet
@@ -106,7 +106,7 @@ public machine admit_service_exclusions_into(
 }
 
 public machine admit_enum_exclusions_into(
-    has_valid_build_activation: bool,
+    has_valid_build_activation: bool8,
     sorted_occurrences: @[|exclusions|::EnumExclusionOccurrenceKey],
     executed_enum_events: @[|exclusions|::ExecutedEnumExclusionEvent],
     out_entries: @mutable [|exclusions|::AdmittedBehaviorExclusion],
@@ -120,7 +120,7 @@ public machine admit_enum_exclusions_into(
 
 public machine origin_is_toolchain(
     origin_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     |retained|::origin_is_toolchain(origin_kind)
 }
@@ -128,7 +128,7 @@ public machine origin_is_toolchain(
 public machine source_file_matches_ignoring_id(
     left: |retained|::SourceFileDescriptor,
     right: |retained|::SourceFileDescriptor
-) -> bool
+) -> bool8
     reaches none {
     |retained|::source_file_matches_ignoring_id(left, right)
 }
@@ -145,7 +145,7 @@ public machine continues_capture_in_scope(
     candidate: |retained|::SourceFileDescriptor,
     original: |retained|::SourceFileDescriptor,
     expected_scope: u8
-) -> bool
+) -> bool8
     reaches none {
     |retained|::continues_capture_in_scope(candidate, original, expected_scope)
 }

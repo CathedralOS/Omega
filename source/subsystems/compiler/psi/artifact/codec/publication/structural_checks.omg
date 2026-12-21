@@ -24,7 +24,7 @@ machine validate_param_order_counts(
     structs: u64,
     expected_scalars: u64,
     expected_structs: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.machine_param_order_count, count <= input.machine_param_order_count - first
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
     terminates by count - offset {
@@ -49,7 +49,7 @@ machine has_dup_struct_param_place(
     limit: u64,
     place_id: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= limit, first <= input.structural_param_count, limit <= input.structural_param_count - first
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
     terminates by limit - offset {
@@ -65,7 +65,7 @@ machine validate_structural_param_slice(
     first: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.structural_param_count, count <= input.structural_param_count - first
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
@@ -82,7 +82,7 @@ machine validate_structural_param_slice(
             let pqf: u64 = sp.first_proj_qual as u64;
             let pqc: u64 = sp.proj_qual_count as u64;
             mutable pqs: [|bwire|::PathQualificationWire; 16];
-            let ok: bool = sp.place_id != 0u64 && offset <= input.structural_param_count - first && !has_dup_struct_param_place(
+            let ok: bool8 = sp.place_id != 0u64 && offset <= input.structural_param_count - first && !has_dup_struct_param_place(
                 input,
                 first,
                 offset,
@@ -106,7 +106,7 @@ machine has_dup_struct_place(
     limit: u64,
     place_id: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= limit, first <= input.structural_place_count, limit <= input.structural_place_count - first
     requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
     terminates by limit - offset {
@@ -124,7 +124,7 @@ machine validate_structural_places_slice(
     count: u64,
     offset: u64,
     literal_ordinal: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.structural_place_count, count <= input.structural_place_count - first
     requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
     requires spec.first_block <= input.
@@ -138,7 +138,7 @@ machine validate_structural_places_slice(
         _ -> {
             let pl: |canon|::PublishedStructuralPlace = input.structural_places[first + offset];
             let k: |places|::StructuralPlaceWire = pl.kind;
-            let kind_ok: bool = match {
+            let kind_ok: bool8 = match {
                 k.tag == |places|::PLACE_PARAMETER -> (k.ordinal_or_pos as u64) < (spec.structural_param_count as u64),
                 k.tag == |places|::PLACE_RESULT -> spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL,
                 k.tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL -> k.id_a != 0u64,
@@ -169,7 +169,7 @@ machine validate_cleanup_actions_slice(
     first: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
     requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
@@ -185,7 +185,7 @@ machine validate_cleanup_actions_slice(
             let obf: u64 = act.first_obligation as u64;
             let obc: u64 = act.obligation_count as u64;
             mutable p: |places|::StructuralPathList;
-            let ok: bool = match {
+            let ok: bool8 = match {
                 act.place_id == 0u64 -> false,
                 act.tag == |spwire|::TAG_CLEANUP_DISCARD_ROOT || act.tag == |spwire|::TAG_CLEANUP_RETIRE_HOME ->
                     act.access == 0u8 && sc == 0u64 && act.structural_type == 0u64 && act.cleanup_machine == 0u64 && obc == 0u64,
@@ -228,7 +228,7 @@ machine validate_case_succs_slice(
     first: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.case_succ_count, count <= input.case_succ_count - first
     requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
     requires input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
@@ -253,8 +253,13 @@ machine validate_case_succs_slice(
             let cf: u64 = cs.first_cleanup as u64;
             let cc: u64 = cs.cleanup_count as u64;
             mutable sargs: [|spwire|::StructuralArgument; 16];
-            let ok: bool = cs.edge_id != 0u64 && |machine_graph|::find_machine_block_by_id_top(input, spec.first_block, spec.block_count, cs.target_block, 0u64) < spec.block_count
-                && |machine_graph|::find_structural_case_slot_top(input, cs.case_id, 0u64) < input.structural_case_count && pff <= input.struct_id_count
+            let ok: bool8 = cs.edge_id != 0u64 && |machine_graph|::find_machine_block_by_id_top(
+                input,
+                spec.first_block,
+                spec.block_count,
+                cs.target_block,
+                0u64
+            ) < spec.block_count && |machine_graph|::find_structural_case_slot_top(input, cs.case_id, 0u64) < input.structural_case_count && pff <= input.struct_id_count
                 && pfc <= input.struct_id_count - pff && |operation_checks|::validate_nonzero_struct_ids(input, pff, pfc, 0u64) && |operand_paths|::materialize_struct_args(
                 input,
                 saf,
@@ -275,7 +280,7 @@ machine has_dup_block_ext_slot(
     limit: u64,
     block_slot: u32,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= limit, first <= input.block_ext_count, limit <= input.block_ext_count - first
     requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
     terminates by limit - offset {
@@ -292,7 +297,7 @@ machine validate_block_exts_slice(
     first: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.block_ext_count, count <= input.block_ext_count - first
     requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
@@ -317,14 +322,14 @@ machine validate_block_exts_slice(
             let bslot: u64 = ext.block_slot as u64;
             let spf: u64 = ext.first_struct_param as u64;
             let spc: u64 = ext.struct_param_count as u64;
-            let slot_owned: bool = bslot >= spec.first_block && bslot - spec.first_block < spec.block_count && bslot < |scalar|::MAX_BLOCKS;
+            let slot_owned: bool8 = bslot >= spec.first_block && bslot - spec.first_block < spec.block_count && bslot < |scalar|::MAX_BLOCKS;
             transition slot_owned && offset <= input.block_ext_count - first && !has_dup_block_ext_slot(input, first, offset, ext.block_slot, 0u64)
                     && spf <= input.structural_param_count && spc <= input.structural_param_count - spf {
                 false -> false,
                 true -> {
                     let row: |scalar|::ScalarBlock = input.blocks.rows[bslot];
-                    let entry_params_ok: bool = row.id != spec.entry_block || spc == 0u64;
-                    let params_ok: bool = entry_params_ok && validate_structural_param_slice(input, spf, spc, 0u64);
+                    let entry_params_ok: bool8 = row.id != spec.entry_block || spc == 0u64;
+                    let params_ok: bool8 = entry_params_ok && validate_structural_param_slice(input, spf, spc, 0u64);
                     let pf: u64 = ext.first_path_seg as u64;
                     let pc: u64 = ext.path_seg_count as u64;
                     let csf: u64 = ext.first_case_succ as u64;
@@ -337,26 +342,31 @@ machine validate_block_exts_slice(
                     let sac_f: u64 = ext.struct_arg_count_false as u64;
                     let cf_f: u64 = ext.first_cleanup_false as u64;
                     let cc_f: u64 = ext.cleanup_count_false as u64;
-                    let false_zero: bool = saf_f == 0u64 && sac_f == 0u64 && cf_f == 0u64 && cc_f == 0u64;
+                    let false_zero: bool8 = saf_f == 0u64 && sac_f == 0u64 && cf_f == 0u64 && cc_f == 0u64;
                     mutable p: |places|::StructuralPathList;
                     mutable sargs: [|spwire|::StructuralArgument; 16];
-                    let not_crash: bool = match row.exit {
+                    let not_crash: bool8 = match row.exit {
                         |scalar|::ScalarExit::Crash { edge as _, cause as _ } -> false,
                         _ -> true
                     };
-                    let term_ok: bool = match {
+                    let term_ok: bool8 = match {
                         ext.term_kind == 0u8 ->
                             match ext.has_cleanup_override {
                                 false ->
                                     ext.term_edge_id == 0u64 && ext.term_source_place == 0u64 && pc == 0u64 && csc == 0u64 && sac == 0u64 && cc == 0u64
                                         && false_zero,
                                 true -> {
-                                    let scalar_ok: bool = match row.exit {
+                                    let scalar_ok: bool8 = match row.exit {
                                         |scalar|::ScalarExit::Jump { successor as _ } ->
                                             false_zero && |operand_paths|::materialize_struct_args(input, saf, sac, @mutable sargs[..]),
                                         |scalar|::ScalarExit::Conditional { condition as _, when_true as _, when_false as _ } -> {
-                                            let t_args_ok: bool = |operand_paths|::materialize_struct_args(input, saf, sac, @mutable sargs[..]);
-                                            let f_args_ok: bool = t_args_ok && |operand_paths|::materialize_struct_args(input, saf_f, sac_f, @mutable sargs[..]);
+                                            let t_args_ok: bool8 = |operand_paths|::materialize_struct_args(input, saf, sac, @mutable sargs[..]);
+                                            let f_args_ok: bool8 = t_args_ok && |operand_paths|::materialize_struct_args(
+                                                input,
+                                                saf_f,
+                                                sac_f,
+                                                @mutable sargs[..]
+                                            );
                                             f_args_ok && cf_f <= input.cleanup_action_count && cc_f <= input.cleanup_action_count - cf_f && validate_cleanup_actions_slice(
                                                 input,
                                                 cf_f,
@@ -398,7 +408,7 @@ machine validate_blocks_structural(
     m_idx: u64,
     spec: |canon|::PublishedMachineSpec,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= spec.block_count, spec.first_block <= input.
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block
@@ -424,8 +434,8 @@ machine validate_blocks_structural(
             let bslot: u64 = spec.first_block + idx;
             let row: |scalar|::ScalarBlock = input.blocks.rows[bslot];
             let ext_idx: u64 = |machine_graph|::find_block_ext_for_slot(input, spec, bslot);
-            let has_term_override: bool = ext_idx < input.block_ext_count && input.block_exts[ext_idx].term_kind != 0u8;
-            let res_return_ok: bool = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && !has_term_override {
+            let has_term_override: bool8 = ext_idx < input.block_ext_count && input.block_exts[ext_idx].term_kind != 0u8;
+            let res_return_ok: bool8 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && !has_term_override {
                 false -> true,
                 true ->
                     match row.exit {
@@ -457,7 +467,7 @@ machine validate_machine_structural_spec(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
     spec: |canon|::PublishedMachineSpec
-) -> bool
+) -> bool8
     requires m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
     requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS, input.op_count <= |canon|::CANONICAL_MAX_OPS
     requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
@@ -493,7 +503,7 @@ machine validate_machine_structural_spec(
             && spf <= input.structural_param_count && spc <= input.structural_param_count - spf && bef <= input.block_ext_count && bec <= input.block_ext_count - bef {
         false -> false,
         true -> {
-            let order_ok: bool = match poc == 0u64 && spc == 0u64 {
+            let order_ok: bool8 = match poc == 0u64 && spc == 0u64 {
                 true -> true,
                 false -> validate_param_order_counts(input, pof, poc, 0u64, 0u64, 0u64, spec.param_count, spc)
             };
@@ -511,7 +521,7 @@ machine prove_unsigned_return_paths(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
     prop: |evidence|::ScalarContractProp
-) -> bool {
+) -> bool8 {
     // The general contract checker already validated the carrier and result
     // operand. This walk also handles jumps forwarding a block parameter.
     transition {
@@ -532,7 +542,7 @@ machine prove_unsigned_return_paths(
         targets: @mutable [u64],
         current: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires current <= count, count <= targets.length
         requires spec.first_block <= input.
         blocks.rows.length, spec.block_count <= input.
@@ -559,7 +569,7 @@ machine prove_unsigned_return_paths(
         targets: @mutable [u64],
         count: u64,
         index: u64,
-        found: bool
+        found: bool8
     ) -> u64
         requires spec.first_block <= input.
         blocks.rows.length, spec.block_count <= input.
@@ -585,7 +595,7 @@ machine prove_unsigned_return_paths(
                         },
                     _ -> 0
                 };
-                let required: bool = match row.exit {
+                let required: bool8 = match row.exit {
                     |scalar|::ScalarExit::Return { .. } -> target == 0,
                     |scalar|::ScalarExit::ReturnUnit { .. } -> true,
                     |scalar|::ScalarExit::Jump { successor } -> successor.target == target,
@@ -621,7 +631,7 @@ machine prove_unsigned_return_paths(
         row: |scalar|::ScalarBlock,
         value: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let slot: u64 = row.first_op +| (remaining -| 1);
         transition {
@@ -656,8 +666,8 @@ machine prove_unsigned_return_paths(
     machine upper_fits(
         candidate: u64,
         limit: u64,
-        strict: bool
-    ) -> bool {
+        strict: bool8
+    ) -> bool8 {
         match candidate == limit {
             true -> !strict,
             false -> candidate < limit
@@ -667,12 +677,12 @@ machine prove_unsigned_return_paths(
     machine const_upper_fits(
         input: @|canon|::CanonicalPublishInput,
         limit: u64,
-        strict: bool,
+        strict: bool8,
         row: |scalar|::ScalarBlock,
         value: u64,
         remaining: u64,
         width: u16
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let slot: u64 = row.first_op +| (remaining -| 1);
         transition {
@@ -695,12 +705,12 @@ machine prove_unsigned_return_paths(
     machine proved_unsigned_upper(
         input: @|canon|::CanonicalPublishInput,
         limit: u64,
-        strict: bool,
+        strict: bool8,
         row: |scalar|::ScalarBlock,
         value: u64,
         remaining: u64,
         expected_width: u16
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let slot: u64 = row.first_op +| (remaining -| 1);
         transition {

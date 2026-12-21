@@ -37,27 +37,27 @@ public const RUNTIME_ERR_HOST_IMPORT_UNBOUND: u8 = 6u8;
 public const RUNTIME_ERR_CONTAINMENT_VIOLATED: u8 = 7u8;
 
 public data TerminalRuntimeRequest [copy] {
-    has_entry: bool;
+    has_entry: bool8;
     entry_machine_id: u64;
-    has_native_provider: bool;
+    has_native_provider: bool8;
     native_services: u8;
     filesystem: u8;
     domain_exit: u8;
     program_launch: u8;
-    has_x86_flags: bool;
-    has_cpu_features: bool;
-    has_memory_ordering: bool;
+    has_x86_flags: bool8;
+    has_cpu_features: bool8;
+    has_memory_ordering: bool8;
     artifact: |interp|::CanonicalTerminalArtifactView;
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
-    has_provisions: bool;
+    has_provisions: bool8;
     work_budget: u64;
-    has_output_limits: bool;
+    has_output_limits: bool8;
     output_limit_bytes: u64;
-    has_standard_input: bool;
-    has_clock: bool;
+    has_standard_input: bool8;
+    has_clock: bool8;
     guest_argument_count: u64;
-    has_containment: bool;
+    has_containment: bool8;
     timeout_ms: u64;
 }
 
@@ -67,7 +67,7 @@ public data HostedTerminalProgram [copy] {
     selected_entry_machine: u64;
     work_budget: u64;
     effective_timeout_ms: u64;
-    has_containment: bool;
+    has_containment: bool8;
     native_services: u8;
     filesystem: u8;
     domain_exit: u8;
@@ -76,10 +76,10 @@ public data HostedTerminalProgram [copy] {
 
 public data AdmittedRuntimeSupplies [copy] {
     error_code: u8;
-    target_context_admitted: bool;
-    host_imports_admitted: bool;
-    containment_enforced: bool;
-    streaming_mode: bool;
+    target_context_admitted: bool8;
+    host_imports_admitted: bool8;
+    containment_enforced: bool8;
+    streaming_mode: bool8;
 }
 
 public data TerminalRuntimeObservation [copy] {
@@ -88,7 +88,7 @@ public data TerminalRuntimeObservation [copy] {
     terminal_psi_identity: u64;
     steps_executed: u64;
     quantum_slices_run: u64;
-    streamed_output: bool;
+    streamed_output: bool8;
 }
 
 // Mirrors `runtime_boundary::bare_request`.
@@ -177,7 +177,7 @@ public machine hosted_terminal_program_prepare(
 
 public machine hosted_program_admit_runtime_supplies(
     hosted: @HostedTerminalProgram,
-    streaming_mode: bool
+    streaming_mode: bool8
 ) -> AdmittedRuntimeSupplies {
     match hosted.error_code != RUNTIME_ERR_OK {
         true ->
@@ -489,10 +489,10 @@ public machine execute_embedded_hosted_request(
 
 public data HostSubsystemsReadinessOutcome [copy] {
     error_code: u8;
-    filesystem_confined: bool;
-    linux_openat_resolved: bool;
+    filesystem_confined: bool8;
+    linux_openat_resolved: bool8;
     division_quotient: i64;
-    clock_matched: bool;
+    clock_matched: bool8;
     entry_schema_status: u8;
 }
 
@@ -505,15 +505,15 @@ public machine verify_host_subsystems_readiness(
     entry_schema: u8
 ) -> HostSubsystemsReadinessOutcome {
     let policy: |hfs_core|::FilesystemContextPolicy = |hfs_ep|::fs_new_context_policy(delegation_kind, true);
-    let confined: bool = |hfs_ep|::fs_is_context_confined(policy);
+    let confined: bool8 = |hfs_ep|::fs_is_context_confined(policy);
     let fs_op: u8 = |hfs_ep|::fs_resolve_linux_syscall(|hfs_core|::TARGET_LINUX_X64, linux_syscall);
-    let openat_ok: bool = fs_op == |hfs_linux|::LINUX_FS_OP_OPENAT;
+    let openat_ok: bool8 = fs_op == |hfs_linux|::LINUX_FS_OP_OPENAT;
     let abs_out: |hnum_cword|::CIntegerWordEvalOutcome = |hnum_ep|::num_evaluate_c_integer_word(|hnum_cword|::C_INT_FUNC_ABS, -5i64);
     let div_out: |hnum_idiv|::IntegerDivisionEvalOutcome = |hnum_ep|::num_evaluate_host_integer_division(numerator, denominator);
     let alloc_status: u8 = |hsa_ep|::sa_validate_allocation_word_envelope(true, 8u64, 8u64, true);
     let clk_sel: |hsa_ca|::ClockSelectionResult = |hsa_ep|::sa_select_clock_syscall(|hsa_ca|::TARGET_LINUX_X64, clock_syscall);
     let entry_status: u8 = |hhi_ep|::hi_admit_hosted_entry_schema(entry_schema, 0u64);
-    let all_ok: bool = confined && openat_ok && abs_out.value == 5i64 && div_out.defined && alloc_status == |hsa_aa|::ALLOC_ADMIT_OK && clk_sel.matched
+    let all_ok: bool8 = confined && openat_ok && abs_out.value == 5i64 && div_out.defined && alloc_status == |hsa_aa|::ALLOC_ADMIT_OK && clk_sel.matched
         && entry_status == |hhi_hee|::ENTRY_STATUS_OK_HOSTED_RAM;
     HostSubsystemsReadinessOutcome {
         error_code: match all_ok {

@@ -113,7 +113,7 @@ public machine term_table_take_n(
     count: u64
 ) -> u8 {
     let cur_len: u64 = st.len;
-    let has_enough: bool = cur_len >= count;
+    let has_enough: bool8 = cur_len >= count;
     let base: u64 = match has_enough {
         true -> cur_len - count,
         false -> 0u64
@@ -135,7 +135,7 @@ public machine term_table_take_n(
         s: @TermTableStack,
         r: @mutable |w|::WireReader,
         buf: @[u8],
-        enough: bool,
+        enough: bool8,
         b: u64,
         pos: u64,
         n: u64

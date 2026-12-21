@@ -20,8 +20,8 @@ use run.omg as run_mod;
 public machine admits_host_observations(
     host: u8,
     target: u8,
-    contained: bool
-) -> bool
+    contained: bool8
+) -> bool8
     reaches none {
     |hcpu|::admits_host_observations(host, target, contained)
 }
@@ -67,7 +67,7 @@ public machine format_case_work_tsv(
     psi_work_budget: u64,
     work_used: u64,
     work_schedule_label: @[u8],
-    has_fingerprint: bool,
+    has_fingerprint: bool8,
     program_fingerprint: @[u8; 32],
     branches: @[|obs|::BranchExecutionRow]
 ) -> |obs|::FormatResult {
@@ -118,9 +118,9 @@ public machine validate_distinct_case_names(
 }
 
 public machine should_retain_case_artifacts(
-    keep_artifacts: bool,
+    keep_artifacts: bool8,
     terminations: @[|pol|::PsiTerminationKind]
-) -> bool {
+) -> bool8 {
     |obs|::should_retain_case_artifacts(keep_artifacts, terminations)
 }
 
@@ -146,30 +146,30 @@ public machine contained_default_limits(
 }
 
 public machine resolve_run_work_budget(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64,
-    is_contained: bool
+    is_contained: bool8
 ) -> u64 {
     |pol|::resolve_run_work_budget(has_explicit_budget, explicit_budget, is_contained)
 }
 
 public machine resolve_cases_work_budget(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> u64 {
     |pol|::resolve_cases_work_budget(has_explicit_budget, explicit_budget)
 }
 
 public machine should_stream_live_output(
-    stream_output: bool,
-    keep_artifacts: bool
-) -> bool {
+    stream_output: bool8,
+    keep_artifacts: bool8
+) -> bool8 {
     |pol|::should_stream_live_output(stream_output, keep_artifacts)
 }
 
 public machine classify_terminal_outcome(
-    succeeded: bool,
-    unavailable_before_guest_effects: bool
+    succeeded: bool8,
+    unavailable_before_guest_effects: bool8
 ) -> |pol|::TerminalOutcomeKind {
     |pol|::classify_terminal_outcome(succeeded, unavailable_before_guest_effects)
 }
@@ -183,33 +183,33 @@ public machine classify_psi_termination(
 
 public machine is_termination_complete(
     kind: |pol|::PsiTerminationKind
-) -> bool {
+) -> bool8 {
     |pol|::is_termination_complete(kind)
 }
 
 public machine observation_record_has_detail_column(
     kind: |pol|::PsiTerminationKind
-) -> bool {
+) -> bool8 {
     |pol|::observation_record_has_detail_column(kind)
 }
 
 public machine is_valid_case_name(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |pol|::is_valid_case_name(bytes)
 }
 
 public machine validate_work_budget(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64
-) -> bool {
+) -> bool8 {
     |pol|::validate_work_budget(has_explicit_budget, explicit_budget)
 }
 
 public machine admit_contained_execution(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64
-) -> bool {
+) -> bool8 {
     |pol|::admit_contained_execution(has_explicit_budget, explicit_budget)
 }
 
@@ -222,67 +222,67 @@ public machine present_terminal_exit_status(
 }
 
 public machine compile_failure_exit_status(
-    is_compilation_error: bool,
-    is_incomplete_refusal: bool
+    is_compilation_error: bool8,
+    is_incomplete_refusal: bool8
 ) -> i32 {
     |run_mod|::compile_failure_exit_status(is_compilation_error, is_incomplete_refusal)
 }
 
 public machine observation_write_exit_status(
-    write_succeeded: bool,
-    completed_execution: bool
+    write_succeeded: bool8,
+    completed_execution: bool8
 ) -> i32 {
     |run_mod|::observation_write_exit_status(write_succeeded, completed_execution)
 }
 
 public machine cases_batch_exit_status(
-    all_cases_complete: bool
+    all_cases_complete: bool8
 ) -> i32 {
     |run_mod|::cases_batch_exit_status(all_cases_complete)
 }
 
 public machine has_stdin_extension(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |run_mod|::has_stdin_extension(bytes)
 }
 
 public machine has_psi_extension(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |run_mod|::has_psi_extension(bytes)
 }
 
 public machine should_run_case_batch(
-    has_outputs_directory: bool,
-    has_inputs_directory: bool,
+    has_outputs_directory: bool8,
+    has_inputs_directory: bool8,
     input_file_count: u64
-) -> bool {
+) -> bool8 {
     |run_mod|::should_run_case_batch(has_outputs_directory, has_inputs_directory, input_file_count)
 }
 
 public machine should_stream_run_output(
-    has_outputs_directory: bool,
-    keep_artifacts: bool
-) -> bool {
+    has_outputs_directory: bool8,
+    keep_artifacts: bool8
+) -> bool8 {
     |run_mod|::should_stream_run_output(has_outputs_directory, keep_artifacts)
 }
 
 public machine classify_host_package_env(
-    has_lock_path: bool,
-    has_lock_blake3: bool
+    has_lock_path: bool8,
+    has_lock_blake3: bool8
 ) -> |run_mod|::HostPackageEnvState {
     |run_mod|::classify_host_package_env(has_lock_path, has_lock_blake3)
 }
 
 public machine select_saved_program_route(
-    has_trusted_artifact: bool
+    has_trusted_artifact: bool8
 ) -> |run_mod|::SavedProgramRoute {
     |run_mod|::select_saved_program_route(has_trusted_artifact)
 }
 
 public machine check_artifact_read_size(
-    has_limit: bool,
+    has_limit: bool8,
     limit_bytes: u64,
     observed_bytes: u64
 ) -> |run_mod|::ArtifactReadStatus {
@@ -290,15 +290,15 @@ public machine check_artifact_read_size(
 }
 
 public machine validate_compilation_mode_inputs(
-    has_saved_artifact: bool,
-    has_build_snapshot: bool,
-    root_is_psi: bool
+    has_saved_artifact: bool8,
+    has_build_snapshot: bool8,
+    root_is_psi: bool8
 ) -> |run_mod|::CompilationInputStatus {
     |run_mod|::validate_compilation_mode_inputs(has_saved_artifact, has_build_snapshot, root_is_psi)
 }
 
 public machine artifact_read_window(
-    has_limit: bool,
+    has_limit: bool8,
     limit_bytes: u64,
     capacity: u64
 ) -> |run_mod|::ArtifactReadWindow

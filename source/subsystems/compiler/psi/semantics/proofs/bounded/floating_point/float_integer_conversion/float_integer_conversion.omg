@@ -25,15 +25,15 @@ public const CMP_GT: u8 = 4u8;
 public const CMP_GE: u8 = 5u8;
 
 public data IntegerCarrier [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     bits: u32;
 }
 
 public data MiniFloatClass [copy] {
     kind: u8;
     quarters: i8;
-    negative: bool;
-    quiet: bool;
+    negative: bool8;
+    quiet: bool8;
     payload: u8;
 }
 
@@ -45,21 +45,21 @@ public data MiniFloatValue [copy] {
 }
 
 public data MiniRelations [copy] {
-    equal: bool;
-    not_equal: bool;
-    less: bool;
-    less_or_equal: bool;
-    greater: bool;
-    greater_or_equal: bool;
+    equal: bool8;
+    not_equal: bool8;
+    less: bool8;
+    less_or_equal: bool8;
+    greater: bool8;
+    greater_or_equal: bool8;
 }
 
 public data ChainCheck [copy] {
-    left_strict: bool;
-    right_strict: bool;
-    conclusion_strict: bool;
-    left_holds: bool;
-    right_holds: bool;
-    conclusion_holds: bool;
+    left_strict: bool8;
+    right_strict: bool8;
+    conclusion_strict: bool8;
+    left_holds: bool8;
+    right_holds: bool8;
+    conclusion_holds: bool8;
 }
 
 public machine bit_length_u64(
@@ -70,7 +70,7 @@ public machine bit_length_u64(
     match v == 0u64 {
         true -> 0u32,
         false -> {
-            let hi32: bool = (v & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (v & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
                 true -> v >> 32u64,
                 false -> v
@@ -79,7 +79,7 @@ public machine bit_length_u64(
                 true -> 32u32,
                 false -> 0u32
             };
-            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let hi16: bool8 = (m1 & 0xffff0000u64) != 0u64;
             let m2: u64 = match hi16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -88,7 +88,7 @@ public machine bit_length_u64(
                 true -> b1 + 16u32,
                 false -> b1
             };
-            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let hi8: bool8 = (m2 & 0xff00u64) != 0u64;
             let m3: u64 = match hi8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -97,7 +97,7 @@ public machine bit_length_u64(
                 true -> b2 + 8u32,
                 false -> b2
             };
-            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let hi4: bool8 = (m3 & 0xf0u64) != 0u64;
             let m4: u64 = match hi4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -106,7 +106,7 @@ public machine bit_length_u64(
                 true -> b3 + 4u32,
                 false -> b3
             };
-            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let hi2: bool8 = (m4 & 0xcu64) != 0u64;
             let m5: u64 = match hi2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -132,7 +132,7 @@ public machine trailing_zeros_u64(
     match v == 0u64 {
         true -> 64u32,
         false -> {
-            let z32: bool = (v & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (v & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
                 true -> v >> 32u64,
                 false -> v
@@ -141,7 +141,7 @@ public machine trailing_zeros_u64(
                 true -> 32u32,
                 false -> 0u32
             };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let m2: u64 = match z16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -150,7 +150,7 @@ public machine trailing_zeros_u64(
                 true -> b1 + 16u32,
                 false -> b1
             };
-            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let z8: bool8 = (m2 & 0xffu64) == 0u64;
             let m3: u64 = match z8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -159,7 +159,7 @@ public machine trailing_zeros_u64(
                 true -> b2 + 8u32,
                 false -> b2
             };
-            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let z4: bool8 = (m3 & 0xfu64) == 0u64;
             let m4: u64 = match z4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -168,7 +168,7 @@ public machine trailing_zeros_u64(
                 true -> b3 + 4u32,
                 false -> b3
             };
-            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let z2: bool8 = (m4 & 0x3u64) == 0u64;
             let m5: u64 = match z2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -190,7 +190,7 @@ public machine integer_magnitude_exact(
     magnitude: u64,
     precision: u32,
     maximum_exponent: u32
-) -> bool
+) -> bool8
     reaches none {
     match magnitude == 0u64 {
         true -> true,
@@ -208,10 +208,10 @@ public machine integer_magnitude_exact(
 // 1:1 with `integer_conversion.rs::check_integer_float_exact`
 public machine check_integer_float_exact(
     carrier: IntegerCarrier,
-    is_literal: bool,
+    is_literal: bool8,
     lit_magnitude: u64,
     target_format: u8
-) -> bool
+) -> bool8
     reaches none {
     match carrier.bits < 1u32 || carrier.bits > 64u32 {
         true -> false,
@@ -233,7 +233,7 @@ public machine check_integer_float_exact(
                         true -> 1u32,
                         _ -> 0u32
                     };
-                    let all_values: bool = (carrier.bits - sign_bit) <= precision && (carrier.bits - 1u32) <= max_exp;
+                    let all_values: bool8 = (carrier.bits - sign_bit) <= precision && (carrier.bits - 1u32) <= max_exp;
                     match all_values {
                         true -> true,
                         _ ->
@@ -251,9 +251,9 @@ public machine check_integer_float_exact(
 // Check whether an exact signed magnitude fits in `carrier`.
 machine carrier_admits_signed_mag(
     carrier: IntegerCarrier,
-    negative: bool,
+    negative: bool8,
     magnitude: u64
-) -> bool
+) -> bool8
     reaches none {
     match carrier.bits < 1u32 || carrier.bits > 64u32 {
         true -> false,
@@ -299,12 +299,12 @@ public machine closed_ieee_float_integer_exact(
     format: u8,
     raw_bits: u64,
     target: IntegerCarrier
-) -> bool
+) -> bool8
     reaches none {
     match format {
         0u8 -> {
             let bits32: u64 = raw_bits & 4294967295u64;
-            let neg: bool = (bits32 >> 31u64) != 0u64;
+            let neg: bool8 = (bits32 >> 31u64) != 0u64;
             let exp: u64 = (bits32 >> 23u64) & 255u64;
             let frac: u64 = bits32 & 8388607u64;
             match exp == 255u64 {
@@ -354,7 +354,7 @@ public machine closed_ieee_float_integer_exact(
             }
         },
         1u8 -> {
-            let neg: bool = (raw_bits >> 63u64) != 0u64;
+            let neg: bool8 = (raw_bits >> 63u64) != 0u64;
             let exp: u64 = (raw_bits >> 52u64) & 2047u64;
             let frac: u64 = raw_bits & 4503599627370495u64;
             match exp == 2047u64 {
@@ -413,7 +413,7 @@ public machine closed_ieee_float_integer_exact(
 public machine ieee_bits_is_finite_nonzero(
     format: u8,
     raw_bits: u64
-) -> bool
+) -> bool8
     reaches none {
     match format {
         0u8 -> {
@@ -437,7 +437,7 @@ public machine ieee_bits_is_finite_nonzero(
 // ============================================================================
 
 machine embed_mini_bits(
-    negative: bool,
+    negative: bool8,
     exponent: u8,
     fraction: u8,
     exponent_bits: u64,
@@ -498,7 +498,7 @@ public machine mini_value_from_encoding(
 ) -> MiniFloatValue
     reaches none
     requires encoding < 32u8 {
-    let negative: bool = (encoding & 16u8) != 0u8;
+    let negative: bool8 = (encoding & 16u8) != 0u8;
     let exponent: u8 = (encoding >> 2u8) & 3u8;
     let fraction: u8 = encoding & 3u8;
     let cls: MiniFloatClass = match exponent == 3u8 {
@@ -520,9 +520,9 @@ public machine mini_value_from_encoding(
                     }
             },
         _ -> {
-            let mag: u8 = match exponent == 0u8 {
-                true -> fraction,
-                _ -> (4u8 + fraction) << (exponent - 1u8)
+            let mag: u8 = match exponent > 0u8 {
+                false -> fraction,
+                true -> (4u8 + fraction) << (exponent - 1u8)
             };
             let q: i8 = match negative {
                 true -> 0i8 - (mag as i8),
@@ -601,9 +601,9 @@ public machine mini_compare(
 ) -> MiniRelations
     reaches none {
     let ord: u8 = compare_class_ord(left, right);
-    let eq: bool = ord == 2u8;
-    let lt: bool = ord == 1u8;
-    let gt: bool = ord == 3u8;
+    let eq: bool8 = ord == 2u8;
+    let lt: bool8 = ord == 1u8;
+    let gt: bool8 = ord == 3u8;
     MiniRelations {
         equal: eq,
         not_equal: !eq,
@@ -618,20 +618,20 @@ public machine check_ordered_chain(
     ab: MiniRelations,
     bc: MiniRelations,
     ac: MiniRelations,
-    left_strict: bool,
-    right_strict: bool
+    left_strict: bool8,
+    right_strict: bool8
 ) -> ChainCheck
     reaches none {
-    let concl_strict: bool = left_strict || right_strict;
-    let l_holds: bool = match left_strict {
+    let concl_strict: bool8 = left_strict || right_strict;
+    let l_holds: bool8 = match left_strict {
         true -> ab.less,
         _ -> ab.less_or_equal
     };
-    let r_holds: bool = match right_strict {
+    let r_holds: bool8 = match right_strict {
         true -> bc.less,
         _ -> bc.less_or_equal
     };
-    let c_holds: bool = match concl_strict {
+    let c_holds: bool8 = match concl_strict {
         true -> ac.less,
         _ -> ac.less_or_equal
     };

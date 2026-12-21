@@ -14,7 +14,7 @@ public trait AssemblyTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

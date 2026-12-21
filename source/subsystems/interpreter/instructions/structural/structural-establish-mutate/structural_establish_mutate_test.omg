@@ -14,7 +14,7 @@ public trait StructuralEstablishMutateTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -115,9 +115,9 @@ public machine test_establishment_and_host_reference_tree()
     assert_true(|est|::validate_host_reference_tree(bad_child_tree, 2u64) == |est|::EST_MALFORMED);
 
     // Direct scalar lookup vs zeroed-array fallback.
-    let stored_p: [bool; 8] = [true, false, false, false, false, false, false, false];
+    let stored_p: [bool8; 8] = [true, false, false, false, false, false, false, false];
     let stored_v: [u64; 8] = [77u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let zero_p: [bool; 8] = [false, true, false, false, false, false, false, false];
+    let zero_p: [bool8; 8] = [false, true, false, false, false, false, false, false];
     let hit: |est|::ScalarCellLookup = |est|::lookup_scalar_field_contents(stored_p, stored_v, zero_p, 0u64);
     let zhit: |est|::ScalarCellLookup = |est|::lookup_scalar_field_contents(stored_p, stored_v, zero_p, 1u64);
     let miss: |est|::ScalarCellLookup = |est|::lookup_scalar_field_contents(stored_p, stored_v, zero_p, 2u64);
@@ -570,7 +570,7 @@ machine populate_enclosing_owners_12(
     transition owner_index < owner_count {
         false -> {},
         true -> {
-            let is_exact: bool = owner_index == 11u64;
+            let is_exact: bool8 = owner_index == 11u64;
             owners[owner_index] = |fm|::EnclosingOwner {
                 present: true,
                 opaque_identity: 42u64,
@@ -617,9 +617,9 @@ public machine test_structural_establish_mutate_unbounded_slices()
     assert_true(|entry|::validate_host_reference_tree_slice(@nodes_12[..], 12u64) == |est|::EST_MALFORMED);
 
     // 3. Scalar field lookup over 16 slots (> legacy 8): stored hit at slot 14, zero fallback at slot 15.
-    mutable present_16: [bool; 16];
+    mutable present_16: [bool8; 16];
     mutable values_16: [u64; 16];
-    mutable zero_16: [bool; 16];
+    mutable zero_16: [bool8; 16];
     present_16[14u64] = true;
     values_16[14u64] = 98765u64;
     zero_16[15u64] = true;
@@ -796,7 +796,7 @@ public machine test_referent_reference_paths_lockstep_and_csr_fallback()
         segs: @mutable [|ec|::ReferentPathSegment],
         spans: @mutable [|ec|::ReferentPathSpan],
         idx: u64,
-        reversed: bool
+        reversed: bool8
     )
         requires segs.length == 24u64 && spans.length == 12u64 && idx <= 12u64
         terminates by 12u64 - idx {

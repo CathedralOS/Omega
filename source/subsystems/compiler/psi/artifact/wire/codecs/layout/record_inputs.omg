@@ -21,7 +21,7 @@ public data Projection [copy] {
 
 public data Input [copy] {
     // An owned reference on a block edge transfers the pointer itself.
-    reference: bool;
+    reference: bool8;
     // Data-domain standing of the parameter's declared storage.
     requirements: RequirementSpan;
     // Proof and frame checks always see the owner in place. A stored
@@ -45,7 +45,7 @@ public data Input [copy] {
     region: u8;
     // A shared input may be forwarded by value only when no reachable
     // consumer observes the identity of the original storage.
-    observes_address: bool;
+    observes_address: bool8;
 }
 
 // The caller owns the operation destination. The callee declares a
@@ -54,7 +54,7 @@ public data Input [copy] {
 public data RecordResult [copy] {
     // Reference results use the ordinary one-register return convention.
     // Their field range describes storage at the returned address.
-    reference: bool;
+    reference: bool8;
     place: u64;
     storage: u64;
     // Range in the enclosing machine's FieldLayout. On a return the
@@ -73,7 +73,7 @@ public data Origins [copy] {
 
 public machine complete(
     origins: @Origins
-) -> bool {
+) -> bool8 {
     |sets|::equal(origins.declared, origins.sources)
 }
 
@@ -107,13 +107,13 @@ public data Table {
 
 public machine writable(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |tags|::ACCESS_MUTABLE_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine borrowed(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |tags|::ACCESS_SHARED_BORROW || writable(access)
 }
 
@@ -123,7 +123,7 @@ public machine may_replace(
     records: @Table,
     span: Span,
     place: u64
-) -> bool {
+) -> bool8 {
     touches(records, span, place, span.count as u64)
 
     machine touches(
@@ -131,7 +131,7 @@ public machine may_replace(
         inputs: Span,
         place: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         let at: u64 = (inputs.first as u64) +| (count -| 1);
         transition {
@@ -158,7 +158,7 @@ public machine record_use(
     uses: @mutable Uses,
     place: u64,
     access: u8
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || place > |sets|::CAPACITY || |sets|::contains (uses.exclusive, place) -> false,
         writable(access) && |sets|::contains (uses.seen, place) -> false,
@@ -185,7 +185,7 @@ public machine append(
     table: @mutable Table,
     span: @mutable Span,
     value: Input
-) -> bool {
+) -> bool8 {
     let slot: u64 = table.count;
     let loans: u16 = span.loans;
     let count: u16 = span.count;
@@ -218,7 +218,7 @@ public machine append(
 
 public machine valid_reference(
     row: Input
-) -> bool {
+) -> bool8 {
     row.reference && row.access == |tags|::ACCESS_OWNED && row.multiplicity == |tags|::MULTIPLICITY_AFFINE && row.storage != 0 && row.projection.position == 0
         && row.array_extent == 0 && row.count == 1
 }
@@ -226,7 +226,7 @@ public machine valid_reference(
 machine same_storage(
     actual: Input,
     formal: Input
-) -> bool {
+) -> bool8 {
     let field: |places|::ScalarTypeWire = actual.primitive;
     let expected: |places|::ScalarTypeWire = formal.primitive;
     transition {
@@ -246,7 +246,7 @@ public machine matches(
     table: @Table,
     actual: Span,
     expected: Span
-) -> bool {
+) -> bool8 {
     actual.count == expected.count && actual.fields == expected.fields && check(table, actual.first as u64, expected.first as u64, actual.count as u64)
 
     machine check(
@@ -254,7 +254,7 @@ public machine matches(
         a: u64,
         b: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -273,7 +273,7 @@ public machine forward_origins(
     result: RecordResult,
     arguments: Span,
     callee: Origins
-) -> bool {
+) -> bool8 {
     transition {
         result.place == 0 || !|sets|::contains (origins.sources, result.place) -> true,
         !result.reference || result.place <= (caller.count as u64) || |sets|::empty(callee.declared) -> false,
@@ -290,7 +290,7 @@ public machine forward_origins(
         start: u64,
         remaining: |sets|::PlaceSet,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             |sets|::empty(remaining) -> true,
@@ -335,7 +335,7 @@ public machine link_loans(
     actual: Span,
     callee: Span,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -370,10 +370,10 @@ public machine resolve_loans(
     links: @LoanLinks,
     table: @mutable Table,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let count: u64 = table.count;
-    mutable changed: bool = false;
+    mutable changed: bool8 = false;
     transition {
         !propagate(links, table, @mutable changed, count) -> false,
         !changed -> true,
@@ -384,9 +384,9 @@ public machine resolve_loans(
     machine propagate(
         links: @LoanLinks,
         table: @mutable Table,
-        changed: @mutable bool,
+        changed: @mutable bool8,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,

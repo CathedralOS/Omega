@@ -13,7 +13,7 @@ public trait StorageTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -90,8 +90,8 @@ public machine test_overlap_single_and_family_partitioning()
     let bit_f_sib: [u64; 2] = [2u64, 1u64];
 
     let r_one: [u64; 1] = [10u64];
-    let n_false: [bool; 1] = [false];
-    let n_true: [bool; 1] = [true];
+    let n_false: [bool8; 1] = [false];
+    let n_true: [bool8; 1] = [true];
     let o_one: [u64; 2] = [0u64, 1u64];
     let seg_ext: [|lin|::Segment; 1] = [|lin|::seg_extent()];
     let seg_fi0: [|lin|::Segment; 1] = [|lin|::seg_fixed_index(0u64)];
@@ -218,7 +218,7 @@ public machine test_overlap_single_and_family_partitioning()
     // Multi-address sorted families sharing common prefix Field(0).
     let fam2: |lin|::AddressFamily = |lin|::AddressFamily { count: 2u64 };
     let l_roots: [u64; 2] = [10u64, 10u64];
-    let l_nats: [bool; 2] = [false, false];
+    let l_nats: [bool8; 2] = [false, false];
     let l_offs: [u64; 3] = [0u64, 2u64, 4u64];
     let l_segs: [|lin|::Segment; 4] = [
         |lin|::seg_field(0u64),
@@ -227,7 +227,7 @@ public machine test_overlap_single_and_family_partitioning()
         |lin|::seg_field(3u64)
     ];
     let r_roots: [u64; 2] = [10u64, 20u64];
-    let r_nats: [bool; 2] = [false, false];
+    let r_nats: [bool8; 2] = [false, false];
     let r_offs: [u64; 3] = [0u64, 2u64, 3u64];
     let r_segs: [|lin|::Segment; 3] = [
         |lin|::seg_field(0u64),
@@ -291,7 +291,7 @@ public machine test_overlap_single_and_family_partitioning()
     // Multi-root and multi-segment galloping skips across disjoint prefixes to a late miss/hit.
     let gallop_left_fam: |lin|::AddressFamily = |lin|::AddressFamily { count: 5u64 };
     let gallop_left_roots: [u64; 5] = [1u64, 2u64, 10u64, 10u64, 10u64];
-    let gallop_left_natives: [bool; 5] = [false, false, false, false, false];
+    let gallop_left_natives: [bool8; 5] = [false, false, false, false, false];
     let gallop_left_offsets: [u64; 6] = [0u64, 1u64, 2u64, 4u64, 6u64, 8u64];
     let gallop_left_segments: [|lin|::Segment; 8] = [
         |lin|::seg_field(1u64),
@@ -305,7 +305,7 @@ public machine test_overlap_single_and_family_partitioning()
     ];
     let gallop_miss_fam: |lin|::AddressFamily = |lin|::AddressFamily { count: 4u64 };
     let gallop_miss_roots: [u64; 4] = [4u64, 7u64, 10u64, 10u64];
-    let gallop_miss_natives: [bool; 4] = [false, false, false, false];
+    let gallop_miss_natives: [bool8; 4] = [false, false, false, false];
     let gallop_miss_offsets: [u64; 5] = [0u64, 1u64, 2u64, 4u64, 6u64];
     let gallop_miss_segments: [|lin|::Segment; 6] = [
         |lin|::seg_field(1u64),
@@ -317,7 +317,7 @@ public machine test_overlap_single_and_family_partitioning()
     ];
     let gallop_hit_fam: |lin|::AddressFamily = |lin|::AddressFamily { count: 3u64 };
     let gallop_hit_roots: [u64; 3] = [5u64, 10u64, 10u64];
-    let gallop_hit_natives: [bool; 3] = [false, false, false];
+    let gallop_hit_natives: [bool8; 3] = [false, false, false];
     let gallop_hit_offsets: [u64; 4] = [0u64, 1u64, 3u64, 5u64];
     let gallop_hit_segments: [|lin|::Segment; 5] = [
         |lin|::seg_field(1u64),
@@ -721,7 +721,7 @@ public machine test_projected_callable_origin_worklist_and_backward_liveness()
     let edge_offsets: [u32; 6] = [0u32, 1u32, 2u32, 4u32, 4u32, 5u32];
     let edge_targets: [u32; 5] = [1u32, 2u32, 1u32, 3u32, 3u32];
     mutable origin_masks: [u64; 5] = [1u64, 0u64, 0u64, 0u64, 2u64];
-    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
     let leftover: u64 = |pc|::propagate_origin_graph_worklist(
@@ -859,7 +859,7 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
     let bad_rev_offsets: [u32; 3] = [1u32, 0u32, 1u32];
     let edges_ok: [u32; 1] = [1u32];
     mutable masks_rev: [u64; 2] = [1u64, 0u64];
-    mutable in_wl_rev: [bool; 2] = [false, false];
+    mutable in_wl_rev: [bool8; 2] = [false, false];
     mutable wl_rev: [u32; 2] = [0u32, 0u32];
     assert_true(|pc|::propagate_origin_graph_worklist(
         2u64,
@@ -873,7 +873,7 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
     // Out-of-bounds edge_end > edge_targets.length must return non-zero.
     let bad_oob_offsets: [u32; 3] = [0u32, 5u32, 5u32];
     mutable masks_oob: [u64; 2] = [1u64, 0u64];
-    mutable in_wl_oob: [bool; 2] = [false, false];
+    mutable in_wl_oob: [bool8; 2] = [false, false];
     mutable wl_oob: [u32; 2] = [0u32, 0u32];
     assert_true(|pc|::propagate_origin_graph_worklist(
         2u64,
@@ -888,7 +888,7 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
     let good_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let bad_target: [u32; 1] = [9u32];
     mutable masks_tgt: [u64; 2] = [1u64, 0u64];
-    mutable in_wl_tgt: [bool; 2] = [false, false];
+    mutable in_wl_tgt: [bool8; 2] = [false, false];
     mutable wl_tgt: [u32; 2] = [0u32, 0u32];
     assert_true(|pc|::propagate_origin_graph_worklist(
         2u64,
@@ -912,7 +912,7 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
     assert_true(|lin|::fields_intersects(bad_fields, @bad_f_off[..], @f_sib[..], 0u64, 1u64));
     let fam2: |lin|::AddressFamily = |lin|::AddressFamily { count: 2u64 };
     let roots2: [u64; 2] = [10u64, 10u64];
-    let nats2: [bool; 2] = [false, false];
+    let nats2: [bool8; 2] = [false, false];
     let offs2: [u64; 3] = [0u64, 1u64, 2u64];
     let l_segs2: [|lin|::Segment; 2] = [|lin|::seg_field(0u64), |lin|::seg_field(1u64)];
     let r_segs2: [|lin|::Segment; 2] = [|lin|::seg_field(2u64), |lin|::seg_field(3u64)];
@@ -1132,7 +1132,7 @@ machine fill_80_node_origin_chain(
     offsets: @mutable [u32],
     targets: @mutable [u32],
     masks: @mutable [u64],
-    in_wl: @mutable [bool],
+    in_wl: @mutable [bool8],
     i: u64
 )
     requires offsets.length == 81u64 && targets.length == 79u64 && masks.length == 80u64 && in_wl.length == 80u64
@@ -1169,7 +1169,7 @@ public machine test_origin_graph_worklist_beyond_64_nodes()
     mutable offsets: [u32; 81];
     mutable targets: [u32; 79];
     mutable masks: [u64; 80];
-    mutable in_wl: [bool; 80];
+    mutable in_wl: [bool8; 80];
     mutable wl: [u32; 80];
     fill_80_node_origin_chain(@mutable offsets[..], @mutable targets[..], @mutable masks[..], @mutable in_wl[..], 0u64);
     let status: u64 = |pc|::propagate_origin_graph_worklist(80u64, @offsets[..], @targets[..], @mutable masks[..], @mutable in_wl[..], @mutable wl[..]);
@@ -1393,7 +1393,7 @@ data LargeProjectedCallablesScratch {
     edge_offsets: [u32; 1201];
     edge_targets: [u32; 1199];
     origin_masks: [u64; 1200];
-    in_worklist: [bool; 1200];
+    in_worklist: [bool8; 1200];
     worklist: [u32; 1200];
 }
 
@@ -1481,7 +1481,7 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
         edge_offsets: @mutable [u32],
         edge_targets: @mutable [u32],
         origin_masks: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         idx: u64
     )
         requires block_term_pos.length == 1200u64 && block_flat_offsets.length == 1200u64

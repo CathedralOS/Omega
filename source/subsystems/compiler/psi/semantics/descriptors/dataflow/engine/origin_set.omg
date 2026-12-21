@@ -4,7 +4,7 @@ use sorted_keys.omg;
 // Only a successful write publishes a prefix. On failure the scratch contents
 // are unspecified and the returned length is zero.
 public data OriginSetResult [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -20,7 +20,7 @@ public machine origin_set_first(
 public machine origin_set_contains(
     origins: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     let position: u64 = |sorted_keys|::lower_bound(origins, target);
     transition position < origins.length {
         false -> false,
@@ -98,7 +98,7 @@ machine subset_scan(
     right: @[u64],
     left_index: u64,
     right_index: u64
-) -> bool
+) -> bool8
     requires left_index <= left.length
     requires right_index <= right.length
     terminates by right.length - right_index {
@@ -126,7 +126,7 @@ machine subset_scan(
 public machine origin_set_is_subset(
     left: @[u64],
     right: @[u64]
-) -> bool {
+) -> bool8 {
     transition left.length == 1u64 {
         true -> origin_set_contains(right, left[0u64]),
         false -> subset_scan(left, right, 0u64, 0u64)

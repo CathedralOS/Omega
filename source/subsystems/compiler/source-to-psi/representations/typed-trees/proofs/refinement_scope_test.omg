@@ -28,7 +28,7 @@ public machine with_refinement_scope_bufs<const Test: RefinementScopeTestFn>()
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

@@ -34,7 +34,7 @@ const NAME_INCREASING_TO: [u8; 12] = "IncreasingTo";
 const DEFERRED_PREFIX: [u8; 25] = "deferred-product-service(";
 
 public data RankingViewCatalogRow [copy] {
-    valid: bool;
+    valid: bool8;
     view_id: u32;
     subject_count: u64;
 }
@@ -47,7 +47,7 @@ public data InvocationStepView [copy] {
 }
 
 public data DeferredSliceRange [copy] {
-    some: bool;
+    some: bool8;
     start: u64;
     end: u64;
 }
@@ -65,7 +65,7 @@ public machine ext_binding_identity_tag(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -75,7 +75,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {
@@ -256,7 +256,7 @@ public machine format_invocation_path(
         names: @[u8],
         out: @mutable [u8],
         pos: u64,
-        is_case: bool
+        is_case: bool8
     ) -> |cb|::WriteResult
         requires pos <= out.length {
         match step.name_start <= names.length && step.name_len <= names.length - step.name_start {
@@ -270,7 +270,7 @@ public machine format_invocation_path(
         names: @[u8],
         out: @mutable [u8],
         pos: u64,
-        is_case: bool
+        is_case: bool8
     ) -> |cb|::WriteResult
         requires pos <= out.length && step.name_start <= names.length && step.name_len <= names.length - step.name_start {
         let p_res: |cb|::WriteResult = match is_case {

@@ -95,7 +95,7 @@ public data TextWriterState [copy] {
 public data EncoderBudget [copy] {
     encoded_bytes: u64;
     maximum_bytes: u64;
-    exceeded: bool;
+    exceeded: bool8;
     remaining_elements: u64;
     depth: u64;
     maximum_depth: u64;
@@ -107,41 +107,41 @@ public data EncoderBudget [copy] {
 
 public machine is_valid_row_kind_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= ROW_PUBLIC_MATHEMATICAL_DEFINITION
 }
 
 public machine row_kind_requires_runtime_consent(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == ROW_TERMINAL_PERMISSION || tag == ROW_COMPONENT_ASSUMPTION
 }
 
 public machine row_kind_retained_in_acceptance(
     tag: u8,
-    initial: bool
-) -> bool {
+    initial: bool8
+) -> bool8 {
     initial || tag == ROW_DOMAIN_ISSUANCE
 }
 
 public machine row_kind_audit_recommended_on_change(
     tag: u8
-) -> bool {
+) -> bool8 {
     (tag >= ROW_REPRESENTATION_DECLARATION && tag <= ROW_DANGEROUS_SLACK) || tag == ROW_RESTRICTED_BUILD_REQUEST || tag == ROW_SERVICE_AUDIT || tag == ROW_NATIVE_BINDING
         || tag == ROW_COMPONENT_ASSUMPTION || tag == ROW_DOMAIN_ISSUANCE
 }
 
 public machine row_kind_change_audit(
     tag: u8,
-    initial: bool,
-    present: bool
-) -> bool {
+    initial: bool8,
+    present: bool8
+) -> bool8 {
     present || row_kind_audit_recommended_on_change(tag) || (tag == ROW_CALLABLE && initial)
 }
 
 public machine is_valid_intrinsic_tag_code(
     code: u8
-) -> bool {
+) -> bool8 {
     code <= 17 && code != 6
 }
 
@@ -184,7 +184,7 @@ machine row_kind_order_rank(
 machine row_coord_less(
     a: RowCoord,
     b: RowCoord
-) -> bool {
+) -> bool8 {
     match is_valid_row_kind_tag(a.kind_tag) && is_valid_row_kind_tag(b.kind_tag) {
         false -> false,
         true -> {
@@ -201,7 +201,7 @@ machine row_coord_less(
 machine rows_strictly_ordered_loop(
     rows: @[RowCoord],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition rows.length > 0 && idx < rows.length - 1 {
@@ -217,7 +217,7 @@ machine rows_strictly_ordered_loop(
 
 public machine rows_already_strictly_ordered(
     rows: @[RowCoord]
-) -> bool {
+) -> bool8 {
     transition rows.length == 0 {
         true -> true,
         false -> {
@@ -235,20 +235,20 @@ public machine rows_already_strictly_ordered(
 
 machine is_ascii_lower(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 97 && b <= 122
 }
 
 machine is_label_char(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_lower(b) || (b >= 48 && b <= 57) || b == 95
 }
 
 machine label_chars_ok(
     s: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= s.length
     terminates by s.length - idx {
     transition idx < s.length {
@@ -264,7 +264,7 @@ machine label_chars_ok(
 
 public machine is_valid_markup_label(
     s: @[u8]
-) -> bool {
+) -> bool8 {
     transition s.length == 0 || s.length > 64 {
         true -> false,
         false -> {
@@ -297,7 +297,7 @@ public machine text_writer_append_len(
 
 public machine text_writer_open_scope(
     state: @mutable TextWriterState,
-    permits_scalar: bool
+    permits_scalar: bool8
 ) {
     text_writer_append_len(state, 3);
     transition state.depth < MAXIMUM_MARKUP_DEPTH {
@@ -338,8 +338,8 @@ public machine text_writer_begin_scalar(
             transition word < 16 && shift < 64 {
                 true -> {
                     let bit: u64 = 1 << shift;
-                    let allowed: bool = (state.permits_scalar[word] & bit) != 0;
-                    let already: bool = (state.has_scalar[word] & bit) != 0;
+                    let allowed: bool8 = (state.permits_scalar[word] & bit) != 0;
+                    let already: bool8 = (state.has_scalar[word] & bit) != 0;
                     match !allowed || already {
                         true -> {
                             match state.error == TEXT_OK {
@@ -464,7 +464,7 @@ public machine encoder_append_bytes(
 
 public machine encoder_enter_nested(
     budget: @mutable EncoderBudget
-) -> bool {
+) -> bool8 {
     transition budget.remaining_elements >= 1 && budget.depth < budget.maximum_depth {
         true -> {
             budget.remaining_elements = budget.remaining_elements - 1;
@@ -478,7 +478,7 @@ public machine encoder_enter_nested(
 public machine encoder_consume_elements(
     budget: @mutable EncoderBudget,
     count: u64
-) -> bool {
+) -> bool8 {
     transition count <= budget.remaining_elements {
         true -> {
             budget.remaining_elements = budget.remaining_elements - count;

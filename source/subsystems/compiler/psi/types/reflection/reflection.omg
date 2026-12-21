@@ -36,7 +36,7 @@ public machine sr_schema_init_slice(
     hdr: @mutable |n|::SchemaGraphHeader,
     nodes: @mutable [|n|::SchemaNode],
     authority_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     |n|::schema_init_slice(hdr, nodes, authority_kind)
 }
@@ -83,7 +83,7 @@ public machine sr_schema_governed_fields_slice(
     hdr: |n|::SchemaGraphHeader,
     nodes: @[|n|::SchemaNode],
     handles: @[u32],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     fields_out: @mutable [u32]
 ) -> |n|::GovernedFieldsSliceResult
     reaches none {

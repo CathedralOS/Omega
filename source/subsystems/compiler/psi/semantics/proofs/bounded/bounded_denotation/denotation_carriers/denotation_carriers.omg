@@ -53,13 +53,13 @@ public data IeeeFloatParts [copy] {
     // Raw identity survives even when two literals have the same meaning.
     raw_bits: u64;
     meaning_tag: u64;
-    is_neg: bool;
+    is_neg: bool8;
     magnitude: u64;
 }
 
 public data CanonicalIeeeCmp [copy] {
     canonical_kind: u64;
-    expected_one: bool;
+    expected_one: bool8;
 }
 
 public data FloatExactParams [copy] {
@@ -69,9 +69,9 @@ public data FloatExactParams [copy] {
 
 machine classify_ieee_fields(
     raw_bits: u64,
-    sign: bool,
-    exp_all_ones: bool,
-    frac_nonzero: bool,
+    sign: bool8,
+    exp_all_ones: bool8,
+    frac_nonzero: bool8,
     mag: u64
 ) -> IeeeFloatParts {
     transition exp_all_ones {
@@ -133,9 +133,9 @@ machine classify_ieee_fields(
 public machine classify_ieee_f32_literal(
     bits: u64
 ) -> IeeeFloatParts {
-    let sign: bool = ((bits >> 31u64) & 1u64) != 0u64;
-    let exp_all_ones: bool = ((bits >> 23u64) & 255u64) == 255u64;
-    let frac_nonzero: bool = (bits & 8388607u64) != 0u64;
+    let sign: bool8 = ((bits >> 31u64) & 1u64) != 0u64;
+    let exp_all_ones: bool8 = ((bits >> 23u64) & 255u64) == 255u64;
+    let frac_nonzero: bool8 = (bits & 8388607u64) != 0u64;
     let mag: u64 = bits & 2147483647u64;
     classify_ieee_fields(bits & 4294967295u64, sign, exp_all_ones, frac_nonzero, mag)
 }
@@ -143,9 +143,9 @@ public machine classify_ieee_f32_literal(
 public machine classify_ieee_f64_literal(
     bits: u64
 ) -> IeeeFloatParts {
-    let sign: bool = ((bits >> 63u64) & 1u64) != 0u64;
-    let exp_all_ones: bool = ((bits >> 52u64) & 2047u64) == 2047u64;
-    let frac_nonzero: bool = (bits & 4503599627370495u64) != 0u64;
+    let sign: bool8 = ((bits >> 63u64) & 1u64) != 0u64;
+    let exp_all_ones: bool8 = ((bits >> 52u64) & 2047u64) == 2047u64;
+    let frac_nonzero: bool8 = (bits & 4503599627370495u64) != 0u64;
     let mag: u64 = bits & 9223372036854775807u64;
     classify_ieee_fields(bits, sign, exp_all_ones, frac_nonzero, mag)
 }
@@ -180,21 +180,21 @@ public machine integer_float_exact_params(
 
 public machine float_int_transport_admissible(
     parts: IeeeFloatParts,
-    goal_matches_subject_or_format: bool
-) -> bool {
+    goal_matches_subject_or_format: bool8
+) -> bool8 {
     parts.meaning_tag == MEANING_FINITE && parts.magnitude != 0u64 && goal_matches_subject_or_format
 }
 
 public machine op_is_opaque_integer(
     op_kind: u64
-) -> bool {
+) -> bool8 {
     op_kind == SCALAR_OP_BIT_AND || op_kind == SCALAR_OP_BIT_OR || op_kind == SCALAR_OP_WRAP_DIV || op_kind == SCALAR_OP_SAT_DIV || op_kind == SCALAR_OP_REM
 }
 
 public machine classify_scalar_lowering(
     op_kind: u64,
-    is_signed: bool,
-    computational_fixed: bool
+    is_signed: bool8,
+    computational_fixed: bool8
 ) -> u64 {
     transition {
         op_kind == SCALAR_OP_IEEE_BITS -> LOWER_FIRST_PROJECTION,

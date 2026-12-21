@@ -22,7 +22,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

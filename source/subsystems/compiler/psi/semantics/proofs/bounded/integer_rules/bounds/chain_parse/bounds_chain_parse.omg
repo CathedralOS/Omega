@@ -23,26 +23,26 @@ public const COMPLETE_NEEDS_FINAL_EXPR: u64 = 2u64;
 
 public data ChainDirectionResult [copy] {
     kind: u64;
-    needs_binary_add_laws: bool;
+    needs_binary_add_laws: bool8;
 }
 
 // Every step contributes one definition and optionally one literal.
 // Consume the remaining evidence directly so the expected size cannot overflow.
 public machine check_chain_defs_layout(
     def_count: u64,
-    has_lit: @[bool],
+    has_lit: @[bool8],
     defs_len: u64
-) -> bool {
+) -> bool8 {
     transition defs_len >= def_count && def_count == has_lit.length {
         false -> false,
         true -> consume_literals(has_lit, 0u64, defs_len - def_count)
     }
 
     machine consume_literals(
-        has_lit: @[bool],
+        has_lit: @[bool8],
         idx: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= has_lit.length
         terminates by has_lit.length - idx {
         transition idx < has_lit.length {
@@ -62,8 +62,8 @@ public machine check_chain_defs_layout(
 
 public machine classify_div_policy(
     div_op: u64,
-    is_unsigned: bool,
-    has_fixed_bits: bool,
+    is_unsigned: bool8,
+    has_fixed_bits: bool8,
     divisor: i64
 ) -> u64 {
     transition divisor == 0i64 || div_op > DIV_OP_SATURATING {
@@ -89,13 +89,13 @@ public machine classify_div_policy(
 
 // 1:1 with `parse_chain_steps` forward vs inverse-add dispatch and lazy `binary_add_laws` gating.
 public machine classify_chain_step_direction(
-    cand_next_is_value: bool,
-    forward_expr_ok: bool,
-    cand_next_is_current: bool,
-    expr_is_exact_add: bool,
-    expr_is_wrapping_add: bool,
-    has_fixed_bits: bool,
-    inverse_operand_ok: bool
+    cand_next_is_value: bool8,
+    forward_expr_ok: bool8,
+    cand_next_is_current: bool8,
+    expr_is_exact_add: bool8,
+    expr_is_wrapping_add: bool8,
+    has_fixed_bits: bool8,
+    inverse_operand_ok: bool8
 ) -> ChainDirectionResult {
     transition cand_next_is_value && forward_expr_ok {
         true -> ChainDirectionResult { kind: STEP_FORWARD, needs_binary_add_laws: false },
@@ -118,19 +118,19 @@ public machine classify_chain_step_direction(
 
 // 1:1 with `ExactIntegerShiftLeft/Right` count validation (`count < bits`).
 public machine validate_shift_count_u64(
-    has_fixed_bits: bool,
+    has_fixed_bits: bool8,
     bits: u64,
-    count_nonneg: bool,
+    count_nonneg: bool8,
     count_val: u64
-) -> bool {
+) -> bool8 {
     has_fixed_bits && count_nonneg && count_val < bits
 }
 
 // 1:1 with `parse_chain_steps` tail completion check (`current == target` vs final expression step).
 public machine check_chain_completion(
     parsed_count: u64,
-    current_eq_target: bool,
-    final_expr_ok: bool
+    current_eq_target: bool8,
+    final_expr_ok: bool8
 ) -> u64 {
     transition !current_eq_target {
         true -> {

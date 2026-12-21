@@ -14,7 +14,7 @@ public trait BuildInputsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -75,7 +75,7 @@ machine make_digest(
 machine bytes32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     bytes32_eq_at(a, b, 0u64)
 }
 
@@ -83,7 +83,7 @@ machine bytes32_eq_at(
     a: @[u8; 32],
     b: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= 32u64
     terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
@@ -150,7 +150,7 @@ public machine test_closure_acceptance_and_refusals()
     mutable offsets: [u64; 8];
     mutable targets: [u64; 8];
     mutable inbound: [u64; 8];
-    mutable visited: [bool; 8];
+    mutable visited: [bool8; 8];
     mutable stack: [u64; 8];
 
     // 1. Valid diamond DAG: p1 -> p2 ("dep_a"), p1 -> p3 ("dep_b"), p2 -> p4 ("leaf"), p3 -> p4 ("leaf")
@@ -1570,7 +1570,7 @@ public machine test_fail_closed_inputs_hardening()
     mutable offsets: [u64; 3] = [0u64, 0u64, 0u64];
     mutable targets: [u64; 1] = [0u64];
     mutable inbound: [u64; 2] = [0u64, 0u64];
-    mutable visited: [bool; 2] = [false, false];
+    mutable visited: [bool8; 2] = [false, false];
     mutable stack: [u64; 2] = [0u64, 0u64];
     require_true(|dg|::validate_canonical_closure(
         @p1,
@@ -2026,7 +2026,7 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
     require_true(!col_ok.overflowed && col_ok.entry_count == 40u64);
 
     // Positive: 40-instance bundle passes with compact 40-bool seen_flags (pre-dirtied to verify clearing).
-    mutable seen_flags: [bool; 40];
+    mutable seen_flags: [bool8; 40];
     seen_flags[0u64] = true;
     seen_flags[39u64] = true;
     let val_ok: |handoffs|::BundleValidationResult = |ie|::inputs_validate_dependency_handoff_bundle_with_scratch(
@@ -2086,7 +2086,7 @@ public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
     require_true(val_dup.status == |handoffs|::BUNDLE_ERR_DUPLICATE_HANDOFF && val_dup.failing_index == 39u64);
 
     // Negative twin 4: undersized seen_flags (16 < 40) fails closed with CAPACITY_EXCEEDED.
-    mutable short_seen: [bool; 16];
+    mutable short_seen: [bool8; 16];
     let val_short_seen: |handoffs|::BundleValidationResult = |ie|::inputs_validate_dependency_handoff_bundle_with_scratch(
         @root_digest,
         @known[..],

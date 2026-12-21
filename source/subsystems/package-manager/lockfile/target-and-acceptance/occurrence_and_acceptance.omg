@@ -116,7 +116,7 @@ public machine row_requires_runtime_consent(
 machine row_lt_full(
     left: AcceptanceRow,
     right: AcceptanceRow
-) -> bool {
+) -> bool8 {
     transition (left.kind < right.kind) {
         true -> true,
         false -> {

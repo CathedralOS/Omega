@@ -3,7 +3,7 @@ public const TRUSTED_ARTIFACT_HEX_LEN: u64 = 64u64;
 public const MAX_NETWORK_DATAGRAM_BYTES: u64 = 65507u64;
 
 public data OptionalU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -105,14 +105,14 @@ machine hex_value(
 public machine decode_trusted_artifact(
     bytes: @[u8],
     digest: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     bytes.length == TRUSTED_ARTIFACT_HEX_LEN && decode(bytes, digest, 0)
 
     machine decode(
         bytes: @[u8],
         digest: @mutable [u8; 32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 32
         terminates by 32 - index {
         transition {
@@ -135,14 +135,14 @@ public machine decode_trusted_artifact(
 
 public machine trusted_artifact_digest_valid(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     mutable digest: [u8; 32];
     decode_trusted_artifact(bytes, @mutable digest)
 }
 
 public machine option_value_admissible(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length == 0u64 {
         true -> false,
         false ->
@@ -155,7 +155,7 @@ public machine option_value_admissible(
 
 public machine take_value_admissible(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length == 0u64 {
         true -> false,
         false -> bytes[0u64] != 45u8
@@ -165,7 +165,7 @@ public machine take_value_admissible(
 machine contains_nul_loop(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     match idx < bytes.length {
@@ -180,7 +180,7 @@ machine contains_nul_loop(
 
 public machine guest_argument_valid(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     !contains_nul_loop(bytes, 0u64)
 }
 
@@ -188,7 +188,7 @@ machine find_last_dir_sep_loop(
     bytes: @[u8],
     idx: u64,
     limit: u64,
-    found: bool,
+    found: bool8,
     last_pos: u64
 ) -> OptionalU64
     requires limit <= bytes.length
@@ -202,7 +202,7 @@ machine find_last_dir_sep_loop(
         true -> {
             let i1: u64 = idx + 1u64;
             let i2: u64 = idx + 2u64;
-            let is_sep: bool = bytes[idx] == 58u8 && bytes[i1] == 58u8 && bytes[i2] == 47u8;
+            let is_sep: bool8 = bytes[idx] == 58u8 && bytes[i1] == 58u8 && bytes[i2] == 47u8;
             match is_sep && idx > 0u64 {
                 true -> find_last_dir_sep_loop(bytes, idx + 1u64, limit, true, idx),
                 false -> find_last_dir_sep_loop(bytes, idx + 1u64, limit, found, last_pos)
@@ -221,15 +221,15 @@ public machine find_directory_mapping_separator(
 }
 
 public machine validate_run_flag_combinations(
-    has_inputs_dir: bool,
-    has_input_files: bool,
-    has_outputs: bool,
-    is_saved_psi: bool,
-    has_build_dirs: bool,
-    has_build_inputs: bool,
-    has_trusted_artifact: bool,
-    has_max_psi_input_bytes: bool,
-    tests: bool
+    has_inputs_dir: bool8,
+    has_input_files: bool8,
+    has_outputs: bool8,
+    is_saved_psi: bool8,
+    has_build_dirs: bool8,
+    has_build_inputs: bool8,
+    has_trusted_artifact: bool8,
+    has_max_psi_input_bytes: bool8,
+    tests: bool8
 ) -> RunFlagValidation {
     transition {
         has_inputs_dir && has_input_files -> RunFlagValidation::ConflictingInputSources,
@@ -244,12 +244,12 @@ public machine validate_run_flag_combinations(
 }
 
 public machine validate_audit_flag_combinations(
-    has_project_args: bool,
-    has_locator_args: bool,
-    has_source_kind: bool,
-    is_local_kind: bool,
-    has_rev: bool,
-    has_nonempty_locator: bool
+    has_project_args: bool8,
+    has_locator_args: bool8,
+    has_source_kind: bool8,
+    is_local_kind: bool8,
+    has_rev: bool8,
+    has_nonempty_locator: bool8
 ) -> AuditFlagValidation {
     match has_locator_args && has_project_args {
         true -> AuditFlagValidation::MixedLocatorAndProject,
@@ -274,11 +274,11 @@ public machine validate_audit_flag_combinations(
 }
 
 public machine validate_program_network_grants(
-    has_program_bindings: bool,
-    allow_program_launch: bool,
-    has_peer: bool,
-    allow_network: bool,
-    has_max_datagram: bool
+    has_program_bindings: bool8,
+    allow_program_launch: bool8,
+    has_peer: bool8,
+    allow_network: bool8,
+    has_max_datagram: bool8
 ) -> GrantValidation {
     match has_max_datagram && !has_peer {
         true -> GrantValidation::MaxDatagramRequiresPeer,
@@ -295,14 +295,14 @@ public machine validate_program_network_grants(
 }
 
 public machine validate_inspect_flag_combinations(
-    has_artifact: bool,
-    has_root_path: bool,
-    has_machine: bool,
-    has_target: bool,
-    has_output: bool,
-    has_profile: bool,
-    has_max_bytes: bool,
-    root_is_psi_ext: bool
+    has_artifact: bool8,
+    has_root_path: bool8,
+    has_machine: bool8,
+    has_target: bool8,
+    has_output: bool8,
+    has_profile: bool8,
+    has_max_bytes: bool8,
+    root_is_psi_ext: bool8
 ) -> InspectFlagValidation {
     match has_artifact {
         true ->

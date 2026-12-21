@@ -84,13 +84,13 @@ public machine accepted_rule_foundation(
 
 public machine accepted_rule_is_provisional(
     rule: u8
-) -> bool {
+) -> bool8 {
     false
 }
 
 public machine accepted_rule_cites_semantic_axioms(
     rule: u8
-) -> bool {
+) -> bool8 {
     rule == RULE_SEMANTIC_AXIOM || (rule >= RULE_INTEGER_AFFINE_BOUND && rule <= RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS)
 }
 
@@ -140,7 +140,7 @@ public data AuthorizedAdmission [copy] {
 }
 
 public data ObligationClass [copy] {
-    is_admission_authorized: bool;
+    is_admission_authorized: bool8;
     authorized: AuthorizedAdmission;
 }
 
@@ -154,7 +154,7 @@ public data AdmissionEvidence [copy] {
 // mirroring `admission/admission.rs::verify_obligation_with_machine_parameters`.
 public machine check_non_derivation_route(
     route_tag: u8,
-    has_primitive_derivation: bool,
+    has_primitive_derivation: bool8,
     class: ObligationClass,
     evidence: AdmissionEvidence
 ) -> u8 {
@@ -194,8 +194,8 @@ public data IntegerCarrierSpec [copy] {
 }
 
 public data SignedEndpoint [copy] {
-    valid: bool;
-    is_negative: bool;
+    valid: bool8;
+    is_negative: bool8;
     magnitude: u64;
 }
 
@@ -258,10 +258,10 @@ public machine fixed_carrier_max(
 // may bound a much wider carrier, for example the unsigned minimum.
 public machine check_integer_carrier_bound(
     spec: IntegerCarrierSpec,
-    is_lower: bool,
-    lit_is_negative: bool,
+    is_lower: bool8,
+    lit_is_negative: bool8,
     lit_magnitude: u64
-) -> bool {
+) -> bool8 {
     let words: [u64; 1] = [lit_magnitude];
     check_integer_carrier_bound_words(spec, is_lower, lit_is_negative, @words[..])
 }
@@ -271,11 +271,11 @@ public machine check_integer_carrier_bound(
 // words of a fixed endpoint are uniformly zero or uniformly all ones.
 public machine check_integer_carrier_bound_words(
     spec: IntegerCarrierSpec,
-    is_lower: bool,
-    lit_is_negative: bool,
+    is_lower: bool8,
+    lit_is_negative: bool8,
     words: @[u64]
-) -> bool {
-    let is_zero: bool = !lit_is_negative && words.length == 1u64 && words[0u64] == 0u64;
+) -> bool8 {
+    let is_zero: bool8 = !lit_is_negative && words.length == 1u64 && words[0u64] == 0u64;
     transition {
         spec.carrier == CARRIER_ADDRESS || spec.carrier == CARRIER_UNBOUNDED -> is_lower && spec.sign == SIGN_UNSIGNED && is_zero,
         spec.carrier != CARRIER_FIXED || spec.bits == 0u16 || spec.bits > MAX_FIXED_CARRIER_BITS -> false,
@@ -307,7 +307,7 @@ public machine check_integer_carrier_bound_words(
         words: @[u64],
         expected: u64,
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position <= words.length
         terminates by words.length - position {
         transition {
@@ -324,7 +324,7 @@ public const EXCERPT_LIMIT: u64 = 192u64;
 
 public data ExcerptResult [copy] {
     len: u64;
-    truncated: bool;
+    truncated: bool8;
 }
 
 // Floors `limit` back to a valid UTF-8 character boundary (skipping continuation

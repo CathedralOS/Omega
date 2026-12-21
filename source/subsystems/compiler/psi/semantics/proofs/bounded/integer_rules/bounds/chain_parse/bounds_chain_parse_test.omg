@@ -6,7 +6,7 @@ public trait BoundedBoundsChainParseTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -20,7 +20,7 @@ machine assert_true(
 public machine test_defs_layout_and_div_policy()
     satisfies BoundedBoundsChainParseTests::run
     crashes? Trap {
-    let lits: [bool; 3] = [true, false, true];
+    let lits: [bool8; 3] = [true, false, true];
     assert_true(!|bcp|::check_chain_defs_layout(3u64, @lits[..], 2u64));
     assert_true(!|bcp|::check_chain_defs_layout(3u64, @lits[..], 18446744073709551615u64));
     // 3 defs + 2 literals = 5 evidence entries.
@@ -74,7 +74,7 @@ public machine test_shift_validation_and_completion()
 }
 
 machine fill_has_lit_32(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires buf.length == 32u64
@@ -93,7 +93,7 @@ public machine test_long_chain_definition_layout()
     satisfies BoundedBoundsChainParseTests::run
     crashes? Trap {
     // 32 defs with 16 alternating literals => 48 evidence entries.
-    mutable lits: [bool; 32];
+    mutable lits: [bool8; 32];
     fill_has_lit_32(@mutable lits[..], 0u64);
     assert_true(|bcp|::check_chain_defs_layout(32u64, @lits[..], 48u64));
     // Negative twins: wrong defs_len and mismatched def_count fail closed.

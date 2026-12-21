@@ -192,7 +192,7 @@ machine advance(
             transition {
                 code == OPEN && |input|::cursor_code(stream, after) != CLOSE -> {
                     let colon: |input|::ParserCursor = |input|::cursor_advance(stream, after);
-                    let named: bool = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) && |input|::cursor_code(stream, colon) == COLON;
+                    let named: bool8 = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) && |input|::cursor_code(stream, colon) == COLON;
                     let binder: |ids|::Identifier = match named {
                         true ->
                             match |input|::take_identifier(stream, after, generation) {

@@ -9,14 +9,14 @@ public const DECL_ERR_MISSING: u8 = 2u8;
 
 public data UniquenessResult [copy] {
     status: u8;
-    fast_path: bool;
+    fast_path: bool8;
 }
 
 machine is_strictly_ascending_u64(
     xs: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= xs.length
     requires len >= 2u64
@@ -126,7 +126,7 @@ machine has_adjacent_dup_u64(
     xs: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= xs.length
     requires len >= 2u64
@@ -198,7 +198,7 @@ public machine check_unique_requirement_ids(
 public machine build_sorted_requirement_table(
     decl_reqs: @[u64],
     sorted_out: @mutable [u64]
-) -> bool
+) -> bool8
     reaches none
     requires decl_reqs.length <= sorted_out.length {
     let n: u64 = decl_reqs.length;
@@ -220,7 +220,7 @@ machine is_non_decreasing_u64(
     xs: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= xs.length
     requires idx >= 1u64 && idx <= len
@@ -239,7 +239,7 @@ machine contains_requirement_id_sorted(
     sorted_reqs: @[u64],
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= sorted_reqs.length {
     match len == 0u64 {
@@ -282,7 +282,7 @@ machine contains_requirement_id_sorted(
         target: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires lo <= xs.length
         requires span <= xs.length - lo
@@ -317,7 +317,7 @@ public machine contains_requirement_id(
     sorted_reqs: @[u64],
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= sorted_reqs.length {
     match len == 0u64 {

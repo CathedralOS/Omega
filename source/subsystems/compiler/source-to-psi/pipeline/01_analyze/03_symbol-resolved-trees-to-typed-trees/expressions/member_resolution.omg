@@ -19,7 +19,7 @@ machine is_collection_length(
     source: @|spelling_pool|::StringPool,
     arena: @|ids|::IdentifierTextArena,
     member: |ids|::Identifier
-) -> bool {
+) -> bool8 {
     let span: |rel|::SyntaxSpan = member.source_span.span;
     let start: u64 = member.owned_start;
     let length: u64 = member.owned_len;
@@ -33,7 +33,7 @@ machine is_collection_length(
 
     machine matches(
         spelling: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let measure: |selection|::CollectionMeasureResult = |selection|::collection_measure_from_spelling(spelling);
         measure.found && measure.measure == |selection|::MEASURE_LENGTH
     }
@@ -42,7 +42,7 @@ machine is_collection_length(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> step(left, right, 0u64)
@@ -52,7 +52,7 @@ machine bytes_equal(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index == left.length {
@@ -218,7 +218,7 @@ machine sole_trait_state_signature(
                 },
             false -> {
                 let index: u64 = (symbol - 1u32) as u64;
-                let is_state: bool = index < limit && resolved.symbol_parent[index] == trait_sym && resolved.symbol_kind[index] == |rside|::KIND_STATE;
+                let is_state: bool8 = index < limit && resolved.symbol_parent[index] == trait_sym && resolved.symbol_kind[index] == |rside|::KIND_STATE;
                 let next_sym: u32 = |rside|::next_sibling_symbol(resolved, symbol);
                 transition {
                     !is_state -> walk_children(resolved, typed, trait_sym, next_sym, remaining - 1u64, limit, found),
@@ -246,7 +246,7 @@ machine sole_trait_state_signature(
                     false -> |tside|::TYPE_NONE
                 },
             true -> {
-                let is_state: bool = resolved.symbol_parent[index] == trait_sym && resolved.symbol_kind[index] == |rside|::KIND_STATE;
+                let is_state: bool8 = resolved.symbol_parent[index] == trait_sym && resolved.symbol_kind[index] == |rside|::KIND_STATE;
                 transition {
                     !is_state -> scan(resolved, typed, trait_sym, index + 1u64, limit, found),
                     found != 0u32 -> |tside|::TYPE_NONE,
@@ -360,8 +360,8 @@ machine resolve_qualified_name_member(
                         |tside|::type_data_a(@typed.pool, param_ty),
                     _ -> |rside|::SYMBOL_NONE
                 };
-                let is_owner: bool = resolved.symbol_name[index] == owner_name && (kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_DATA || kind == |rside|::KIND_CONFORMANCE
-                    || kind == |rside|::KIND_DOMAIN || impl_trait != |rside|::SYMBOL_NONE);
+                let is_owner: bool8 = resolved.symbol_name[index] == owner_name && (kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_DATA
+                    || kind == |rside|::KIND_CONFORMANCE || kind == |rside|::KIND_DOMAIN || impl_trait != |rside|::SYMBOL_NONE);
                 transition is_owner {
                     false -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit),
                     true -> {
@@ -391,7 +391,7 @@ machine compatible_reference_access(
     pool: @|tside|::TypePool,
     expected: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     let parent: u32 = |tside|::type_data_b(pool, actual);
     let lent: u32 = |tside|::type_data_b(pool, expected);
     let limit: u32 = |semantics|::REF_WRITE_ONLY as u32;
@@ -421,7 +421,7 @@ machine lookup_data_symbol_by_name(
         transition symbol_index < limit {
             false -> fallback,
             true -> {
-                let is_match: bool = resolved.symbol_kind[symbol_index] == |rside|::KIND_DATA && |rside|::name_equals(
+                let is_match: bool8 = resolved.symbol_kind[symbol_index] == |rside|::KIND_DATA && |rside|::name_equals(
                     @resolved.names,
                     resolved.symbol_name[symbol_index],
                     target_name
@@ -450,7 +450,7 @@ machine accessor_reference_compatible(
     pool: @|tside|::TypePool,
     expected: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     let expected_kind: u8 = |tside|::type_kind(pool, expected);
     let actual_kind: u8 = |tside|::type_kind(pool, actual);
     transition expected_kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_REFERENCE && compatible_reference_access(pool, expected, actual) {
@@ -479,7 +479,7 @@ machine builtin_function_call_return_type(
             let name_id: u32 = resolved.symbol_name[sym_slot];
             let parent_sym: u32 = resolved.symbol_parent[sym_slot];
             let parent_slot: u64 = (parent_sym -| 1u32) as u64;
-            let parent_is_quotient: bool = match parent_sym != |rside|::SYMBOL_NONE && parent_slot < limit && parent_slot < |rside|::MAX_SYMBOLS {
+            let parent_is_quotient: bool8 = match parent_sym != |rside|::SYMBOL_NONE && parent_slot < limit && parent_slot < |rside|::MAX_SYMBOLS {
                 true ->
                     resolved.symbol_kind[parent_slot] == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(
                         @resolved.names,
@@ -488,7 +488,7 @@ machine builtin_function_call_return_type(
                     ),
                 false -> false
             };
-            let is_quotient_intrinsic: bool = parent_is_quotient && (|rside|::name_equals(@resolved.names, name_id, "lift") || |rside|::name_equals(
+            let is_quotient_intrinsic: bool8 = parent_is_quotient && (|rside|::name_equals(@resolved.names, name_id, "lift") || |rside|::name_equals(
                 @resolved.names,
                 name_id,
                 "define"
@@ -551,7 +551,7 @@ machine builtin_function_call_return_type(
 machine is_reflection_declaration_primitive(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let entry: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, symbol);
     entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION && (entry.vocab.sub == |vocabulary|::REFL_CALLABLE || entry.vocab.sub == |vocabulary|::REFL_FIELD
         || entry.vocab.sub == |vocabulary|::REFL_PARAMETER || entry.vocab.sub == |vocabulary|::REFL_CASE_OF)

@@ -7,7 +7,7 @@ use forwarding_and_declarations.omg as forwarding_decls;
 public machine content_core_has_duplicate_composition_row(
     sorted_fingerprints: @[u64],
     len: u64
-) -> bool
+) -> bool8
     requires len <= sorted_fingerprints.length {
     |entry_claims|::has_duplicate_composition_row(sorted_fingerprints, len)
 }
@@ -15,23 +15,23 @@ public machine content_core_has_duplicate_composition_row(
 public machine content_core_claims_strictly_sorted_by_place(
     rows: @[|entry_claims|::EntryClaimKey],
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     |entry_claims|::claims_strictly_sorted_by_place(rows, len)
 }
 
 public machine content_core_forwarding_terminator_admitted(
     term_kind: u64,
-    has_invoked_cleanup: bool
-) -> bool {
+    has_invoked_cleanup: bool8
+) -> bool8 {
     |forwarding_decls|::forwarding_terminator_admitted(term_kind, has_invoked_cleanup)
 }
 
 public machine content_core_header_form_qualification_satisfied(
     version: u64,
-    declared: bool,
-    normal_promised: bool,
-    boundary_promised: bool
-) -> bool {
+    declared: bool8,
+    normal_promised: bool8,
+    boundary_promised: bool8
+) -> bool8 {
     |forwarding_decls|::header_form_qualification_satisfied(version, declared, normal_promised, boundary_promised)
 }

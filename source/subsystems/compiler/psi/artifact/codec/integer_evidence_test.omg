@@ -12,7 +12,7 @@ public trait IntegerEvidenceTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -28,7 +28,7 @@ machine contract_bytes_eq(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -43,7 +43,7 @@ machine contract_bytes_eq(
 
 machine fill_contract_props_48(
     out: @mutable [|evidence|::ScalarContractProp],
-    reverse: bool,
+    reverse: bool8,
     idx: u64
 )
     requires out.length == 48u64 && idx <= 48u64

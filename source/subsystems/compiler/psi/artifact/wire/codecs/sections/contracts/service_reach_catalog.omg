@@ -17,8 +17,8 @@ public data StructuralReferentRow [copy] {
     end: u64;
     referent_id: u64;
     identity: u32;
-    foreign_descriptor: bool;
-    abstract_opaque: bool;
+    foreign_descriptor: bool8;
+    abstract_opaque: bool8;
 }
 
 public data StructuralReferentCatalogResult [copy] {
@@ -108,8 +108,8 @@ public machine encode_structural_referent(
     buffer: @mutable [u8],
     referent_id: u64,
     identity: u32,
-    foreign_descriptor: bool,
-    abstract_opaque: bool
+    foreign_descriptor: bool8,
+    abstract_opaque: bool8
 ) -> u8 {
     match referent_id == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
@@ -543,7 +543,7 @@ machine read_establishment_range(
 machine qualification_change_key_before(
     previous: StructuralQualificationChangeRow,
     current: StructuralQualificationChangeRow
-) -> bool {
+) -> bool8 {
     previous.machine_id < current.machine_id || (previous.machine_id == current.machine_id && (previous.edge_id < current.edge_id || (previous.edge_id == current.edge_id
         && previous.argument_ordinal < current.argument_ordinal)))
 }

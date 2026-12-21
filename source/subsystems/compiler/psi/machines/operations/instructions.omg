@@ -5,8 +5,8 @@ public const MAX_MACHINES: u64 = 16u64;
 
 public data MachineProcessSummary [copy] {
     id: u32;
-    has_external_completion: bool;
-    has_call_machine: bool;
+    has_external_completion: bool8;
+    has_call_machine: bool8;
     direct_callees: [u32; 4];
     direct_callees_len: u64;
     boundary_calls: [u32; 4];
@@ -22,8 +22,8 @@ public data ProviderCandidateRow [copy] {
 
 public data MachineProcessSliceSummary [copy] {
     id: u32;
-    has_external_completion: bool;
-    has_call_machine: bool;
+    has_external_completion: bool8;
+    has_call_machine: bool8;
     direct_callees_start: u64;
     direct_callees_len: u64;
     boundary_calls_start: u64;
@@ -33,12 +33,12 @@ public data MachineProcessSliceSummary [copy] {
 }
 
 public data ProcessExitReachResult [copy] {
-    ok: bool;
-    can_end: bool;
+    ok: bool8;
+    can_end: bool8;
 }
 
 data PushPendingResult [copy] {
-    overflow: bool;
+    overflow: bool8;
     count: u64;
 }
 
@@ -66,7 +66,7 @@ machine any_external_completion_step(
     machines: @[MachineProcessSummary],
     machine_index: u64,
     machine_count: u64
-) -> bool
+) -> bool8
     requires machine_index <= machine_count
     requires machine_count <= machines.length
     terminates by machine_count - machine_index {
@@ -84,7 +84,7 @@ machine any_external_completion_step(
 public machine psi_can_end_the_process(
     machines: @[MachineProcessSummary],
     machine_count: u64
-) -> bool
+) -> bool8
     requires machine_count <= machines.length {
     any_external_completion_step(machines, 0u64, machine_count)
 }
@@ -93,7 +93,7 @@ machine push_if_unvisited(
     machines: @[MachineProcessSummary],
     machine_count: u64,
     target_machine_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     pending_count: u64
 ) -> PushPendingResult
@@ -128,7 +128,7 @@ machine push_callees_step(
     callees: @[u32],
     callee_index: u64,
     callee_count: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     pending_count: u64
 ) -> PushPendingResult
@@ -158,7 +158,7 @@ machine push_providers_for_boundary_step(
     provider_index: u64,
     provider_count: u64,
     boundary_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     pending_count: u64
 ) -> PushPendingResult
@@ -217,7 +217,7 @@ machine push_boundaries_step(
     boundary_count: u64,
     providers: @[ProviderCandidateRow],
     provider_count: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     pending_count: u64
 ) -> PushPendingResult
@@ -264,7 +264,7 @@ machine push_boundaries_step(
 }
 
 machine clear_visited_step(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -291,7 +291,7 @@ public machine psi_can_end_the_process_from_into(
     providers: @[ProviderCandidateRow],
     provider_count: u64,
     entry_machine_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64]
 ) -> ProcessExitReachResult
     requires machine_count <= machines.length
@@ -325,7 +325,7 @@ public machine psi_can_end_the_process_from_into(
         machine_count: u64,
         providers: @[ProviderCandidateRow],
         provider_count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64,
         remaining_steps: u64
@@ -437,11 +437,11 @@ public machine psi_can_end_the_process_from(
     providers: @[ProviderCandidateRow],
     provider_count: u64,
     entry_machine_id: u32
-) -> bool
+) -> bool8
     requires machine_count <= machines.length
     requires machine_count <= 16u64
     requires provider_count <= providers.length {
-    mutable visited: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable visited: [bool8; 16] = zero_value::<[bool8; 16]>();
     mutable pending: [u64; 16] = zero_value::<[u64; 16]>();
     let res: ProcessExitReachResult = psi_can_end_the_process_from_into(
         machines,
@@ -458,13 +458,13 @@ public machine psi_can_end_the_process_from(
 /// Unbounded flat-CSR version of `psi_can_end_the_process`.
 public machine psi_can_end_the_process_slice(
     machines: @[MachineProcessSliceSummary]
-) -> bool {
+) -> bool8 {
     scan_ext(machines, 0u64)
 
     machine scan_ext(
         machines: @[MachineProcessSliceSummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= machines.length
         terminates by machines.length - idx {
         transition idx < machines.length {
@@ -489,7 +489,7 @@ public machine psi_can_end_the_process_from_csr_into(
     cleanup_callees_pool: @[u32],
     providers: @[ProviderCandidateRow],
     entry_machine_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64]
 ) -> ProcessExitReachResult {
     let n: u64 = machines.length;
@@ -525,7 +525,7 @@ public machine psi_can_end_the_process_from_csr_into(
     machine push_csr_unvisited(
         machines: @[MachineProcessSliceSummary],
         target_id: u32,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64
     ) -> PushPendingResult
@@ -557,7 +557,7 @@ public machine psi_can_end_the_process_from_csr_into(
         start: u64,
         len: u64,
         idx: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64
     ) -> PushPendingResult
@@ -584,7 +584,7 @@ public machine psi_can_end_the_process_from_csr_into(
         providers: @[ProviderCandidateRow],
         boundary_id: u32,
         pi: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64
     ) -> PushPendingResult
@@ -618,7 +618,7 @@ public machine psi_can_end_the_process_from_csr_into(
         len: u64,
         idx: u64,
         providers: @[ProviderCandidateRow],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64
     ) -> PushPendingResult
@@ -646,7 +646,7 @@ public machine psi_can_end_the_process_from_csr_into(
         boundary_calls_pool: @[u32],
         cleanup_callees_pool: @[u32],
         providers: @[ProviderCandidateRow],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64,
         remaining_steps: u64
@@ -749,22 +749,22 @@ public machine psi_can_end_the_process_from_csr_into(
 public data ExternalCompletionSiteSummary [copy] {
     machine_id: u32;
     boundary_id: u32;
-    is_process_exit: bool;
+    is_process_exit: bool8;
     argument_count: u64;
-    has_literal_code: bool;
-    literal_is_signed_int: bool;
+    has_literal_code: bool8;
+    literal_is_signed_int: bool8;
     literal_signed_value: i64;
-    has_boundary_site: bool;
+    has_boundary_site: bool8;
     public_requirement_boundary: u32;
-    forwards_sole_parameter_unchanged: bool;
-    single_empty_block: bool;
+    forwards_sole_parameter_unchanged: bool8;
+    single_empty_block: bool8;
 }
 
 // Uses the low byte so the evidence holds on hosts that truncate exit status to 8 bits.
 public machine literal_excludes_zero_status(
-    is_signed_integer_constant: bool,
+    is_signed_integer_constant: bool8,
     signed_value: i64
-) -> bool {
+) -> bool8 {
     is_signed_integer_constant && (signed_value & 255i64) != 0i64
 }
 
@@ -773,7 +773,7 @@ machine u32_list_contains(
     count: u64,
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= ids.length
     requires idx <= count
     terminates by count - idx {
@@ -792,7 +792,7 @@ machine machine_invoked_directly_or_as_cleanup(
     machine_count: u64,
     target_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires machine_count <= machines.length
     requires idx <= machine_count
     terminates by machine_count - idx {
@@ -824,8 +824,8 @@ machine provider_only_bound_to_public_requirement(
     candidate_id: u32,
     public_boundary: u32,
     idx: u64,
-    matched: bool
-) -> bool
+    matched: bool8
+) -> bool8
     requires provider_count <= providers.length
     requires idx <= provider_count
     terminates by provider_count - idx {
@@ -851,12 +851,12 @@ machine check_exit_sites_loop(
     machine_count: u64,
     providers: @[ProviderCandidateRow],
     provider_count: u64,
-    has_entry_machine: bool,
+    has_entry_machine: bool8,
     entry_machine_id: u32,
-    any_call_machine_op: bool,
+    any_call_machine_op: bool8,
     idx: u64,
-    saw_literal: bool
-) -> bool
+    saw_literal: bool8
+) -> bool8
     requires machine_count <= machines.length
     requires provider_count <= providers.length
     requires idx <= sites.length
@@ -883,7 +883,7 @@ machine check_exit_sites_loop(
                                 true
                             ),
                         false -> {
-                            let sealed_ok: bool = site.has_boundary_site && site.public_requirement_boundary != site.boundary_id && site.forwards_sole_parameter_unchanged
+                            let sealed_ok: bool8 = site.has_boundary_site && site.public_requirement_boundary != site.boundary_id && site.forwards_sole_parameter_unchanged
                                 && site.single_empty_block && has_entry_machine && entry_machine_id != site.machine_id && !any_call_machine_op
                                 && !machine_invoked_directly_or_as_cleanup(machines, machine_count, site.machine_id, 0u64) && provider_only_bound_to_public_requirement(
                                 providers,
@@ -928,10 +928,10 @@ public machine psi_excludes_zero_exit_status(
     machine_count: u64,
     providers: @[ProviderCandidateRow],
     provider_count: u64,
-    has_entry_machine: bool,
+    has_entry_machine: bool8,
     entry_machine_id: u32,
-    any_call_machine_op: bool
-) -> bool
+    any_call_machine_op: bool8
+) -> bool8
     requires machine_count <= machines.length
     requires provider_count <= providers.length {
     check_exit_sites_loop(sites, machines, machine_count, providers, provider_count, has_entry_machine, entry_machine_id, any_call_machine_op, 0u64, false)
@@ -946,10 +946,10 @@ public machine psi_excludes_zero_exit_status_csr(
     direct_callees_pool: @[u32],
     cleanup_callees_pool: @[u32],
     providers: @[ProviderCandidateRow],
-    has_entry_machine: bool,
+    has_entry_machine: bool8,
     entry_machine_id: u32,
-    any_call_machine_op: bool
-) -> bool {
+    any_call_machine_op: bool8
+) -> bool8 {
     check_sites_csr(
         sites,
         machines,
@@ -969,7 +969,7 @@ public machine psi_excludes_zero_exit_status_csr(
         len: u64,
         target: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length && len <= pool.length - start
         requires idx <= len
         terminates by len - idx {
@@ -989,7 +989,7 @@ public machine psi_excludes_zero_exit_status_csr(
         cleanup_pool: @[u32],
         target_id: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= machines.length
         terminates by machines.length - idx {
         transition idx < machines.length {
@@ -1021,12 +1021,12 @@ public machine psi_excludes_zero_exit_status_csr(
         direct_pool: @[u32],
         cleanup_pool: @[u32],
         providers: @[ProviderCandidateRow],
-        has_entry_machine: bool,
+        has_entry_machine: bool8,
         entry_machine_id: u32,
-        any_call_machine_op: bool,
+        any_call_machine_op: bool8,
         idx: u64,
-        saw_literal: bool
-    ) -> bool
+        saw_literal: bool8
+    ) -> bool8
         requires idx <= sites.length
         terminates by sites.length - idx {
         transition idx < sites.length {
@@ -1051,7 +1051,7 @@ public machine psi_excludes_zero_exit_status_csr(
                                     true
                                 ),
                             false -> {
-                                let sealed_ok: bool = site.has_boundary_site && site.public_requirement_boundary != site.boundary_id && site.forwards_sole_parameter_unchanged
+                                let sealed_ok: bool8 = site.has_boundary_site && site.public_requirement_boundary != site.boundary_id && site.forwards_sole_parameter_unchanged
                                     && site.single_empty_block && has_entry_machine && entry_machine_id != site.machine_id && !any_call_machine_op
                                     && !machine_invoked_csr(machines, direct_pool, cleanup_pool, site.machine_id, 0u64) && provider_only_bound_to_public_requirement(
                                     providers,

@@ -35,21 +35,21 @@ public const RESIDENT_COUNT_MISMATCH: u8 = 3u8;
 public const RESIDENT_PATH_MISMATCH: u8 = 4u8;
 
 public data ProjectedQualificationSummary [copy] {
-    starts_with_referent: bool;
-    is_element_membership: bool;
+    starts_with_referent: bool8;
+    is_element_membership: bool8;
 }
 
 public data CaseFieldSpec [copy] {
     field_id: u64;
-    is_erased_type: bool;
-    is_erased_relevance: bool;
+    is_erased_type: bool8;
+    is_erased_relevance: bool8;
 }
 
 machine all_projected_start_with_referent(
     rows: @[ProjectedQualificationSummary],
     row_index: u64,
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index <= row_count
     reaches none
@@ -68,7 +68,7 @@ machine all_projected_are_element_memberships(
     rows: @[ProjectedQualificationSummary],
     row_index: u64,
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index <= row_count
     reaches none
@@ -99,9 +99,9 @@ public machine validate_vacant_structural_local_contract(
             match claim_count != 0u64 || qualification_establishment_count != 0u64 {
                 true -> VACANT_LOCAL_INTRODUCES_CUSTODY,
                 false -> {
-                    let is_byte_view: bool = shape_kind == SHAPE_BORROWED_BYTE_VIEW;
-                    let is_record_like: bool = (shape_kind == SHAPE_RECORD) || (shape_kind == SHAPE_SUM) || (shape_kind == SHAPE_MIXED) || (shape_kind == SHAPE_TARGET_SUM);
-                    let declares_contents: bool = match is_record_like {
+                    let is_byte_view: bool8 = shape_kind == SHAPE_BORROWED_BYTE_VIEW;
+                    let is_record_like: bool8 = (shape_kind == SHAPE_RECORD) || (shape_kind == SHAPE_SUM) || (shape_kind == SHAPE_MIXED) || (shape_kind == SHAPE_TARGET_SUM);
+                    let declares_contents: bool8 = match is_record_like {
                         true -> true,
                         false ->
                             match shape_kind == SHAPE_REFERENCE {
@@ -288,9 +288,9 @@ machine verify_strictly_increasing_loop(
     keys: @[u64],
     key_index: u64,
     key_count: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_key: u64
-) -> bool
+) -> bool8
     requires key_count <= keys.length
     requires key_index <= key_count
     reaches none
@@ -311,7 +311,7 @@ machine verify_strictly_increasing_u64(
     keys: @[u64],
     key_index: u64,
     key_count: u64
-) -> bool
+) -> bool8
     requires key_count <= keys.length
     requires key_index <= key_count
     reaches none {
@@ -324,7 +324,7 @@ machine verify_lockstep_triple_paths(
     value_path_keys: @[u64],
     entry_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= leaf_path_keys.length
     requires entry_count <= scalar_path_keys.length
     requires entry_count <= value_path_keys.length
@@ -347,8 +347,8 @@ machine verify_lockstep_triple_paths(
 public machine validate_resident_host_referent_contract(
     nested_reference_count: u64,
     access: u8,
-    requires_erased_establishment: bool,
-    requires_atomic_storage: bool,
+    requires_erased_establishment: bool8,
+    requires_atomic_storage: bool8,
     leaf_path_keys: @[u64],
     leaf_count: u64,
     scalar_path_keys: @[u64],
@@ -357,7 +357,7 @@ public machine validate_resident_host_referent_contract(
     value_count: u64
 ) -> u8
     reaches none {
-    let access_ok: bool = (access == ACCESS_SHARED_BORROW) || (access == ACCESS_MUTABLE_BORROW);
+    let access_ok: bool8 = (access == ACCESS_SHARED_BORROW) || (access == ACCESS_MUTABLE_BORROW);
     match nested_reference_count != 0u64 || (!access_ok) || requires_erased_establishment || requires_atomic_storage {
         true -> RESIDENT_INVALID_HEADER,
         false ->
@@ -385,7 +385,7 @@ machine verify_lockstep_pair_paths(
     right_keys: @[u64],
     entry_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= left_keys.length
     requires entry_count <= right_keys.length
     requires entry_index <= entry_count
@@ -407,7 +407,7 @@ public machine validate_sorted_reference_path_set(
     declared_count: u64,
     offered_path_keys: @[u64],
     offered_count: u64
-) -> bool
+) -> bool8
     reaches none {
     match declared_count != offered_count || declared_count > declared_path_keys.length || offered_count > offered_path_keys.length {
         true -> false,
@@ -432,8 +432,8 @@ public data ReferentPathSpan [copy] {
 }
 
 public data ReferentPathMatchResult [copy] {
-    matched: bool;
-    used_lockstep_fast_path: bool;
+    matched: bool8;
+    used_lockstep_fast_path: bool8;
 }
 
 const REF_CMP_LESS: i8 = -1i8;
@@ -443,7 +443,7 @@ const REF_CMP_GREATER: i8 = 1i8;
 machine span_in_bounds(
     segs_len: u64,
     span: ReferentPathSpan
-) -> bool
+) -> bool8
     reaches none {
     span.start <= segs_len && span.len <= segs_len - span.start
 }
@@ -453,7 +453,7 @@ machine all_spans_in_bounds(
     spans: @[ReferentPathSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -545,7 +545,7 @@ machine lockstep_ref_spans_equal(
     b_spans: @[ReferentPathSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= a_spans.length && count <= b_spans.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -564,7 +564,7 @@ machine ref_spans_strictly_increasing(
     spans: @[ReferentPathSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && count >= 1u64 && idx <= count - 1u64
     reaches none
     terminates by count - 1u64 - idx {
@@ -582,7 +582,7 @@ machine ref_spans_are_strictly_increasing(
     segs: @[ReferentPathSegment],
     spans: @[ReferentPathSpan],
     count: u64
-) -> bool
+) -> bool8
     requires count <= spans.length
     reaches none {
     match count <= 1u64 {
@@ -596,7 +596,7 @@ machine ref_spans_is_sorted(
     spans: @[ReferentPathSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && count >= 1u64 && idx <= count - 1u64
     reaches none
     terminates by count - 1u64 - idx {
@@ -716,7 +716,7 @@ machine small_contains_ref_span(
     idx: u64,
     needle_segs: @[ReferentPathSegment],
     needle: ReferentPathSpan
-) -> bool
+) -> bool8
     requires count <= hay_spans.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -737,7 +737,7 @@ machine small_all_contained(
     b_spans: @[ReferentPathSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= a_spans.length && count <= b_spans.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -756,7 +756,7 @@ machine small_has_duplicates(
     spans: @[ReferentPathSpan],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && i <= count
     reaches none
     terminates by count - i {
@@ -786,7 +786,7 @@ public machine validate_referent_reference_paths_csr(
     transition declared_count != offered_count || declared_count > declared_spans.length || offered_count > offered_spans.length {
         true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
         false -> {
-            let bounds_ok: bool = all_spans_in_bounds(declared_segments.length, @declared_spans[..], declared_count, 0u64) && all_spans_in_bounds(
+            let bounds_ok: bool8 = all_spans_in_bounds(declared_segments.length, @declared_spans[..], declared_count, 0u64) && all_spans_in_bounds(
                 offered_segments.length,
                 @offered_spans[..],
                 offered_count,
@@ -795,7 +795,7 @@ public machine validate_referent_reference_paths_csr(
             transition !bounds_ok {
                 true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
                 false -> {
-                    let lockstep_equal: bool = lockstep_ref_spans_equal(
+                    let lockstep_equal: bool8 = lockstep_ref_spans_equal(
                         declared_segments,
                         @declared_spans[..],
                         offered_segments,
@@ -810,11 +810,11 @@ public machine validate_referent_reference_paths_csr(
                                 true -> {
                                     transition lockstep_equal {
                                         true -> {
-                                            let unique_ok: bool = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64);
+                                            let unique_ok: bool8 = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64);
                                             ReferentPathMatchResult { matched: unique_ok, used_lockstep_fast_path: unique_ok }
                                         },
                                         false -> {
-                                            let small_ok: bool = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64)
+                                            let small_ok: bool8 = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64)
                                                 && !small_has_duplicates(offered_segments, @offered_spans[..], offered_count, 0u64) && small_all_contained(
                                                 declared_segments,
                                                 @declared_spans[..],
@@ -833,7 +833,7 @@ public machine validate_referent_reference_paths_csr(
                                         false -> {
                                             sort_ref_spans_in_place(declared_segments, declared_spans, declared_count);
                                             sort_ref_spans_in_place(offered_segments, offered_spans, offered_count);
-                                            let sorted_ok: bool = ref_spans_are_strictly_increasing(declared_segments, @declared_spans[..], declared_count)
+                                            let sorted_ok: bool8 = ref_spans_are_strictly_increasing(declared_segments, @declared_spans[..], declared_count)
                                                 && lockstep_ref_spans_equal(
                                                 declared_segments,
                                                 @declared_spans[..],

@@ -12,7 +12,7 @@ public const PATH_NON_CANONICAL_SYMLINK: u8 = 4;
 public const PATH_SYMLINK_ESCAPES_ROOT: u8 = 5;
 
 public data ReservePathResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -30,7 +30,7 @@ machine eq_ignore_ascii_3(
     a: u8,
     b: u8,
     c: u8
-) -> bool {
+) -> bool8 {
     match s.length == 3 {
         true -> ascii_upper(s[0]) == a && ascii_upper(s[1]) == b && ascii_upper(s[2]) == c,
         _ -> false
@@ -45,7 +45,7 @@ machine eq_ignore_ascii_6(
     b3: u8,
     b4: u8,
     b5: u8
-) -> bool {
+) -> bool8 {
     match s.length == 6 {
         true ->
             ascii_upper(s[0]) == b0 && ascii_upper(s[1]) == b1 && ascii_upper(s[2]) == b2 && ascii_upper(s[3]) == b3 && ascii_upper(s[4]) == b4
@@ -63,7 +63,7 @@ machine eq_ignore_ascii_7(
     b4: u8,
     b5: u8,
     b6: u8
-) -> bool {
+) -> bool8 {
     match s.length == 7 {
         true ->
             ascii_upper(s[0]) == b0 && ascii_upper(s[1]) == b1 && ascii_upper(s[2]) == b2 && ascii_upper(s[3]) == b3 && ascii_upper(s[4]) == b4
@@ -91,7 +91,7 @@ machine trim_trailing_ascii_spaces_end(
 
 machine is_reserved_dos_stem(
     stem: @[u8]
-) -> bool {
+) -> bool8 {
     let trimmed_end: u64 = trim_trailing_ascii_spaces_end(stem, stem.length);
     let trimmed: @[u8] = @stem[0..trimmed_end];
     match trimmed.length {
@@ -102,7 +102,7 @@ machine is_reserved_dos_stem(
                 || eq_ignore_ascii_3(trimmed, 78u8, 85u8, 76u8), // NUL
         4 -> {
             let d: u8 = trimmed[3];
-            let is_digit_1_9: bool = d >= 49u8 && d <= 57u8;
+            let is_digit_1_9: bool8 = d >= 49u8 && d <= 57u8;
             match is_digit_1_9 {
                 true ->
                     eq_ignore_ascii_3(@trimmed[0..3], 67u8, 79u8, 77u8) // COM1..9
@@ -118,7 +118,7 @@ machine is_reserved_dos_stem(
 
 machine is_forbidden_component_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     b < 32u8 || b == 92u8 // '\'
         || b == 58u8 // ':'
         || b == 42u8 // '*'
@@ -132,7 +132,7 @@ machine is_forbidden_component_byte(
 
 machine is_dot(
     s: @[u8]
-) -> bool {
+) -> bool8 {
     match s.length == 1 {
         true -> s[0] == 46u8,
         _ -> false
@@ -141,7 +141,7 @@ machine is_dot(
 
 machine is_dotdot(
     s: @[u8]
-) -> bool {
+) -> bool8 {
     match s.length == 2 {
         true -> s[0] == 46u8 && s[1] == 46u8,
         _ -> false
@@ -200,13 +200,13 @@ public machine validate_portable_component(
 
 machine is_valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0)
 
     machine scan(
         s: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= s.length
         terminates by s.length - byte_index {
         transition byte_index < s.length {
@@ -236,7 +236,7 @@ machine is_valid_utf8(
                                                     true -> {
                                                         let b1: u8 = s[index1];
                                                         let b2: u8 = s[index2];
-                                                        let b1_ok: bool = match b0 == 224u8 {
+                                                        let b1_ok: bool8 = match b0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             _ ->
                                                                 match b0 == 237u8 {
@@ -268,7 +268,7 @@ machine is_valid_utf8(
                                                                         let b1: u8 = s[index1];
                                                                         let b2: u8 = s[index2];
                                                                         let b3: u8 = s[index3];
-                                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                                        let b1_ok: bool8 = match b0 == 240u8 {
                                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                                             _ ->
                                                                                 match b0 == 244u8 {
@@ -382,13 +382,13 @@ machine count_slashes(
 
 machine contains_backslash_or_nul(
     s: @[u8]
-) -> bool {
+) -> bool8 {
     scan(s, 0)
 
     machine scan(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {

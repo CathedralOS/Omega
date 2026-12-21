@@ -20,7 +20,7 @@ public data Fixture {
     perm_types: [|affine_permissions|::TypePermDesc; 2];
     perm_children: [u64; 1];
 
-    dom_matrix: [bool; 16];
+    dom_matrix: [bool8; 16];
     op_events: [|transferred_moves|::OpEventRow; 1];
     move_count: u64;
     moves: [|transferred_moves|::MoveRow; 4];

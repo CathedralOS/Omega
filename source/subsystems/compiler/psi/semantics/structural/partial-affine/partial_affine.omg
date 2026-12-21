@@ -27,8 +27,8 @@ public data PathSlice [copy] {
 
 public data RecordFieldDesc [copy] {
     field_id: u64;
-    is_erased: bool;
-    has_structural_child: bool;
+    is_erased: bool8;
+    has_structural_child: bool8;
     child_type: u64;
 }
 
@@ -67,8 +67,8 @@ public machine bitset_words_needed(
 public machine is_partial_affine_path_syntax(
     segments: @[PathSeg],
     path: PathSlice,
-    allow_empty: bool
-) -> bool
+    allow_empty: bool8
+) -> bool8
     reaches none {
     transition {
         path.start > segments.length -> false,
@@ -81,7 +81,7 @@ public machine is_partial_affine_path_syntax(
         segments: @[PathSeg],
         path: PathSlice,
         depth: u64
-    ) -> bool
+    ) -> bool8
         requires path.start <= segments.length && path.len <= segments.length - path.start && depth <= path.len
         reaches none
         terminates by path.len - depth {
@@ -114,7 +114,7 @@ machine segment_rank(
 
 public data PathComparison [copy] {
     order: i8;
-    prefix_overlap: bool;
+    prefix_overlap: bool8;
 }
 
 /// Zero means an invalid span. For valid paths, prefix_overlap records
@@ -171,7 +171,7 @@ public machine path_starts_with(
     segments: @[PathSeg],
     path: PathSlice,
     prefix: PathSlice
-) -> bool
+) -> bool8
     reaches none {
     prefix.len <= path.len && compare_paths(segments, path, prefix).prefix_overlap
 }
@@ -181,7 +181,7 @@ public machine path_starts_with(
 public machine is_prefix_free_sorted(
     segments: @[PathSeg],
     paths: @[PathSlice]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         paths.length == 0u64 -> true,
@@ -196,7 +196,7 @@ public machine is_prefix_free_sorted(
         segments: @[PathSeg],
         paths: @[PathSlice],
         path_index: u64
-    ) -> bool
+    ) -> bool8
         requires path_index >= 1u64 && path_index <= paths.length
         reaches none
         terminates by paths.length - path_index {
@@ -216,7 +216,7 @@ public machine is_prefix_free_sorted(
 // Mask out positions beyond the declared array, field or case range.
 public machine requested_positions(
     count: u64,
-    has_regions: bool,
+    has_regions: bool8,
     region_mask: u64
 ) -> u64
     requires count <= 64u64
@@ -239,7 +239,7 @@ const MAX_WORD_INDEX: u64 = 0x03FF_FFFF_FFFF_FFFFu64;
 public machine requested_word(
     count: u64,
     word_index: u64,
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64]
 ) -> u64
     reaches none {
@@ -272,7 +272,7 @@ public machine requested_word(
 machine mask_bit_set(
     words: @[u64],
     index: u64
-) -> bool
+) -> bool8
     reaches none {
     let word_idx: u64 = index / 64u64;
     let bit_idx: u64 = index % 64u64;
@@ -298,7 +298,7 @@ machine last_position(
 // or zero when no position is requested.
 machine last_requested_position_words(
     count: u64,
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64]
 ) -> u64
     reaches none
@@ -367,7 +367,7 @@ public machine next_cleanup_field_slices(
     fields: @[RecordFieldDesc],
     field_count: u64,
     moved_words: @[u64],
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64]
 ) -> u64
     requires field_count <= fields.length
@@ -393,7 +393,7 @@ public machine next_cleanup_field(
     fields: @[RecordFieldDesc],
     field_count: u64,
     moved_mask: u64,
-    has_regions: bool,
+    has_regions: bool8,
     region_mask: u64
 ) -> u64
     requires field_count <= 64u64 && field_count <= fields.length
@@ -409,7 +409,7 @@ public machine record_field_residuals_slices(
     fields: @[RecordFieldDesc],
     field_count: u64,
     moved_words: @[u64],
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64],
     max_residuals: u64,
     output: @mutable [ResidualItem]
@@ -424,7 +424,7 @@ public machine record_field_residuals_slices(
     machine emit_fields(
         fields: @[RecordFieldDesc],
         moved_words: @[u64],
-        has_regions: bool,
+        has_regions: bool8,
         region_words: @[u64],
         max_residuals: u64,
         output: @mutable [ResidualItem],
@@ -468,7 +468,7 @@ public machine record_field_residuals(
     fields: @[RecordFieldDesc],
     field_count: u64,
     moved_mask: u64,
-    has_regions: bool,
+    has_regions: bool8,
     region_mask: u64,
     max_residuals: u64,
     output: @mutable [ResidualItem]
@@ -486,7 +486,7 @@ public machine fixed_array_residuals_slices(
     array_length: u64,
     element_type: u64,
     moved_words: @[u64],
-    has_regions: bool,
+    has_regions: bool8,
     region_words: @[u64],
     max_residuals: u64,
     output: @mutable [ResidualItem]
@@ -517,7 +517,7 @@ public machine fixed_array_residuals_slices(
         array_length: u64,
         element_type: u64,
         moved_words: @[u64],
-        has_regions: bool,
+        has_regions: bool8,
         region_words: @[u64],
         max_residuals: u64,
         output: @mutable [ResidualItem],
@@ -592,7 +592,7 @@ public machine fixed_array_residuals(
     array_length: u64,
     element_type: u64,
     moved_mask: u64,
-    has_regions: bool,
+    has_regions: bool8,
     region_mask: u64,
     max_residuals: u64,
     output: @mutable [ResidualItem]

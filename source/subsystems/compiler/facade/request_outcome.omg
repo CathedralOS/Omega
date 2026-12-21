@@ -35,7 +35,7 @@ public data ExceededProvision [copy] {
 public data DiagnosticRecord [copy] {
     severity: u8;
     refusal_kind: u8;
-    has_exceeded_provision: bool;
+    has_exceeded_provision: bool8;
     exceeded_provision: ExceededProvision;
     message_code: u32;
 }
@@ -65,7 +65,7 @@ public machine make_exceeded_provision(
 public machine exceeded_provision_equals(
     left: ExceededProvision,
     right: ExceededProvision
-) -> bool
+) -> bool8
     reaches none {
     left.coverage_form == right.coverage_form && left.provision_limit == right.provision_limit
 }
@@ -139,14 +139,14 @@ public machine diagnostic_with_refusal_kind(
 
 public machine diagnostic_is_error(
     diagnostic: DiagnosticRecord
-) -> bool
+) -> bool8
     reaches none {
     diagnostic.severity == DIAGNOSTIC_SEVERITY_ERROR
 }
 
 public machine diagnostic_is_internal_defect(
     diagnostic: DiagnosticRecord
-) -> bool
+) -> bool8
     reaches none {
     diagnostic_is_error(diagnostic) && (diagnostic.refusal_kind == REFUSAL_KIND_CHECKING_CHECKER_DEFECT || diagnostic.refusal_kind == REFUSAL_KIND_CHECKING_OPTIMIZATION_PUBLICATION_FAILED)
 }
@@ -188,7 +188,7 @@ public machine outcome_internal_failure(
 public machine outcome_equals(
     left: CompilerRequestOutcome,
     right: CompilerRequestOutcome
-) -> bool
+) -> bool8
     reaches none {
     match left.kind == right.kind {
         false -> false,
@@ -212,7 +212,7 @@ public machine outcome_of_refusal(
     machine has_internal_defect(
         entries: @[DiagnosticRecord],
         diagnostic_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires diagnostic_index <= entries.length
         terminates by entries.length - diagnostic_index {
@@ -231,7 +231,7 @@ public machine outcome_of_refusal(
     machine classify_bounded_errors(
         entries: @[DiagnosticRecord],
         diagnostic_index: u64,
-        found_first_error: bool,
+        found_first_error: bool8,
         first_provision: ExceededProvision
     ) -> CompilerRequestOutcome
         reaches none

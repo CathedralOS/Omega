@@ -29,7 +29,7 @@ public machine with_audit_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -44,7 +44,7 @@ machine eq_out_lit_loop(
     buf: @[u8],
     lit: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires lit.length <= buf.length, idx <= lit.length
     terminates by lit.length - idx {
     transition idx < lit.length {
@@ -61,7 +61,7 @@ machine eq_out_lit_loop(
 machine eq_out(
     out: @|spa|::BoundedOut,
     lit: @[u8]
-) -> bool {
+) -> bool8 {
     transition out.len == lit.length && lit.length <= |spa|::MAX_OUT_BUF {
         true -> eq_out_lit_loop(@out.buf[..], lit, 0u64),
         false -> false

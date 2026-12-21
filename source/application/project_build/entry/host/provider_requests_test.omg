@@ -21,7 +21,7 @@ public trait ProviderRequestTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -71,7 +71,7 @@ public machine test_provider_option_uses_the_owned_active_case_at_the_published_
     terminates?
     crashes? Trap {
     let row: |providers|::Binding = stage(@mutable buffers.vm);
-    let invalid: bool = |adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid;
+    let invalid: bool8 = |adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid;
     check(invalid);
     check(|storage|::case_set(@mutable buffers.vm, 5, |storage|::empty_path(), 1));
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
@@ -215,8 +215,8 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     check(first.target == 4 && second.target == 1 && second.mode == 0);
     check(first.request.source_span.source_id == 9 && first.request.subject.applied && second.request.provider.written.start == 23);
     buffers.companion.providers.names.bytes[0] = 0;
-    check(|symbols|::name_equals(@buffers.session.providers.names, first.request.subject.name, "|api|::Clock"));
-    check(|symbols|::name_equals(@buffers.session.providers.names, second.request.provider.name, "|os|::Clock"));
+    check(|symbols|::name_equals(@buffers.session.providers.names, first.request.subject.name, "|api|::Clock") == true);
+    check(|symbols|::name_equals(@buffers.session.providers.names, second.request.provider.name, "|os|::Clock") == true);
     buffers.companion.providers.names.bytes[0] = 124;
     host.providers[1].index = 1;
     check(!|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
@@ -249,7 +249,7 @@ machine linux(
     buffers: @|fixtures|::Buffers,
     original: |tickets|::Receiver,
     output: @mutable |returned|::Targeted
-) -> bool {
+) -> bool8 {
     |returned|::for_target(
         @buffers.companion,
         @buffers.session.host,
@@ -357,8 +357,8 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     check(common.site == 2 && common.execution == 0 && common.target == |catalog|::TARGET_NONE && common.mode == |catalog|::COMP_MODE_INDEPENDENT);
     check(selected.site == 0 && selected.execution == 2 && selected.target == |catalog|::TARGET_LINUX_X86_64 && selected.mode == |catalog|::COMP_MODE_FUSED);
     check(selected.request.source_span.source_id == 3 && selected.request.provider.written.start == 48);
-    check(|symbols|::name_equals(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost"));
-    check(|symbols|::name_equals(@output.requests.names, selected.request.provider.name, "|linux_x86_64_time_host|::LinuxX8664TimeHost"));
+    check(|symbols|::name_equals(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost") == true);
+    check(|symbols|::name_equals(@output.requests.names, selected.request.provider.name, "|linux_x86_64_time_host|::LinuxX8664TimeHost") == true);
 
     buffers.session.providers.rows[3].scope = |tickets|::ProviderScope::Product;
     check(!linux(buffers, original, @mutable output));
@@ -396,7 +396,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     check(linux(buffers, original, @mutable output));
     |installed|::clear(@mutable buffers.session);
     buffers.companion.providers.names.bytes[0] = 0;
-    check(|symbols|::name_equals(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost"));
+    check(|symbols|::name_equals(@output.requests.names, selected.request.subject.name, "|time_host|::TimeHost") == true);
     check(!linux(buffers, original, @mutable output));
     check(output.requests.owner.invocation == 0 && output.requests.count == 0);
 }

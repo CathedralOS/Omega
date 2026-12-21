@@ -29,7 +29,7 @@ machine tests_field(
     program: @|ir|::LoweredProgram,
     loan: |ir|::LoweredInst,
     value: u64
-) -> bool {
+) -> bool8 {
     let field: u64 = loan.arg_a as u64;
     let plan: u64 = resolved.build_plan as u64;
     transition {
@@ -125,7 +125,7 @@ public machine retain(
     site: |roots|::Site,
     pending: @mutable |roots|::Pending,
     bindings: @mutable Bindings
-) -> bool
+) -> bool8
     requires slot < program.insts.length {
     let inst: |ir|::LoweredInst = program.insts[slot];
     let id: u64 = inst.selection as u64;
@@ -146,7 +146,7 @@ public machine retain(
                     let author: |syntax|::SyntaxSourceSpan = |queries|::author_of(resolved, program.machines[machine_id - 1].sym_id);
                     let loan: |ir|::LoweredInst = program.insts[producer];
                     let tests: u32 = |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, loan.type_id));
-                    let valid: bool = match row.receiver {
+                    let valid: bool8 = match row.receiver {
                         |types|::SelectionReceiver::Tests { shared } -> loan.type_id == shared,
                         _ -> false
                     };
@@ -180,7 +180,7 @@ machine prepare(
     site: |roots|::Site,
     pending: @mutable |roots|::Pending,
     bindings: @mutable Bindings
-) -> bool {
+) -> bool8 {
     let at: u64 = bindings.count;
     transition {
         at >= bindings.rows.length -> false,

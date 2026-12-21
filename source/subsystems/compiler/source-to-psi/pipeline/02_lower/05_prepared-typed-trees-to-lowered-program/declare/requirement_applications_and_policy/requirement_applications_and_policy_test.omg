@@ -8,7 +8,7 @@ public trait Stage05RequirementApplicationsAndPolicyTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -71,7 +71,7 @@ public machine test_complete_callbacks_binary_search_and_prepare()
     mutable interner: |req|::InternTable = |req|::InternTable { intern_calls: 0u64 };
     mutable entries: [|req|::PreparedActivationEntry; 4];
     mutable entry_count: u64 = 0u64;
-    mutable did_sort: bool = false;
+    mutable did_sort: bool8 = false;
 
     // Fast path: no boundary carries a Machine argument -> does not sort contracts.
     mutable empty_bounds: [|req|::BoundaryCallbackRow; 4];
@@ -204,11 +204,11 @@ public machine test_policy_suffix_total_ops_and_bitwise_not()
 }
 
 machine verify_shift_counts_loop(
-    is_signed: bool,
+    is_signed: bool8,
     bits: u64,
     raw_val: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= bits
     terminates by bits - count {
     match count < bits {
@@ -228,9 +228,9 @@ machine verify_shift_counts_loop(
 }
 
 machine verify_8bit_all_values(
-    is_signed: bool,
+    is_signed: bool8,
     v: u64
-) -> bool
+) -> bool8
     requires v <= 256u64
     terminates by 256u64 - v {
     match v < 256u64 {

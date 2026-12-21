@@ -24,7 +24,7 @@ public machine emit(
         true -> typed.domain_predicates[index - 1],
         false -> |types|::DomainPredicate { .. }
     };
-    let indexed: bool = arity > 0 || predicate.indices.count > 0;
+    let indexed: bool8 = arity > 0 || predicate.indices.count > 0;
     let kind: u8 = |types|::type_kind(@typed.pool, carrier);
     transition {
         indexed && (predicate.facts.count != 0 || predicate.subject == 0 || !|types|::domain_arity_matches(typed, domain, arity)) -> {
@@ -34,7 +34,7 @@ public machine emit(
         kind == |types|::TY_KIND_REFERENCE || (kind == |types|::TY_KIND_ARRAY && predicate.byte_mask != 0 && byte_literal(typed, program, carrier, input)) ->
             |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, input, 0, index),
         _ -> {
-            let policy: bool = domain != 0 && !indexed && |policies|::establishes_entry(resolved, typed, domain, instance);
+            let policy: bool8 = domain != 0 && !indexed && |policies|::establishes_entry(resolved, typed, domain, instance);
             let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && (kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_BOOL
                     || kind == |types|::TY_KIND_ARRAY) {
                 true -> domain,
@@ -53,7 +53,7 @@ machine byte_literal(
     program: @mutable |ir|::LoweredProgram,
     carrier: u32,
     input: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = input as u64;
     transition {
         id == 0 || id > program.insts.length -> false,
@@ -89,7 +89,7 @@ machine byte_literal(
         start: u64,
         count: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= count
         terminates by count - offset {
         let arg: u64 = first +| offset;

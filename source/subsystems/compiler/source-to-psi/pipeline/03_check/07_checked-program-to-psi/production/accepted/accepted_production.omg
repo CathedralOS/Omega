@@ -9,7 +9,7 @@ public data SymbolKey [copy] {
 public data RequirementReviewRow [copy] {
     declaration: SymbolKey;
     metadata_digest: u64;
-    is_error: bool;
+    is_error: bool8;
     error_code: u64;
 }
 
@@ -49,31 +49,31 @@ public data UnsafeServiceIdentityRow [copy] {
 }
 
 public data UnsafeServiceLookup [copy] {
-    found: bool;
+    found: bool8;
     atom_kind: u64;
 }
 
 public data CollectEntryOriginsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data CanonicalizeUnsafeIdentitiesResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine symbol_key_equals(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 public machine symbol_key_less_than(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     match left.arena_index < right.arena_index {
         true -> true,
         false ->
@@ -89,7 +89,7 @@ public machine schema_instance_key_equals(
     left_machine: u64,
     right_symbol: SymbolKey,
     right_machine: u64
-) -> bool {
+) -> bool8 {
     symbol_key_equals(left_symbol, right_symbol) && left_machine == right_machine
 }
 
@@ -98,7 +98,7 @@ public machine schema_instance_key_less_than(
     left_machine: u64,
     right_symbol: SymbolKey,
     right_machine: u64
-) -> bool {
+) -> bool8 {
     match symbol_key_less_than(left_symbol, right_symbol) {
         true -> true,
         false ->
@@ -113,7 +113,7 @@ machine reviews_are_sorted_loop(
     rows: @[RequirementReviewRow],
     row_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires current_index > 0u64
     requires current_index <= row_count
@@ -223,7 +223,7 @@ machine sort_reviews_heapsort(
 public machine sort_requirement_reviews_guarded(
     rows: @mutable [RequirementReviewRow],
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> false,
@@ -278,7 +278,7 @@ machine review_partition_point_loop(
 machine review_metadata_matches(
     first: RequirementReviewRow,
     candidate: RequirementReviewRow
-) -> bool {
+) -> bool8 {
     first.is_error == candidate.is_error && first.metadata_digest == candidate.metadata_digest && first.error_code == candidate.error_code
 }
 
@@ -287,7 +287,7 @@ machine check_review_duplicates_loop(
     row_count: u64,
     scan_index: u64,
     first: RequirementReviewRow
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires scan_index <= row_count
     terminates by row_count - scan_index {
@@ -374,7 +374,7 @@ machine origins_are_sorted_loop(
     origins: @[StaticReachOriginRow],
     origin_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires origin_count <= origins.length
     requires current_index > 0u64
     requires current_index <= origin_count
@@ -614,7 +614,7 @@ public machine find_unique_entry_origin(
                 false -> UniqueOriginLookup { status_code: 1u64, parameter_index: 0u64 },
                 true -> {
                     let next_index: u64 = start_index + 1u64;
-                    let is_duplicate: bool = match next_index < origin_count {
+                    let is_duplicate: bool8 = match next_index < origin_count {
                         false -> false,
                         true -> sorted_origins[next_index].requirement_machine == requirement_machine
                     };
@@ -632,7 +632,7 @@ machine schema_instances_are_sorted_loop(
     instances: @[SchemaInstanceRow],
     instance_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires instance_count <= instances.length
     requires current_index > 0u64
     requires current_index <= instance_count
@@ -755,7 +755,7 @@ machine sort_schema_instances_heapsort(
 public machine sort_schema_instances_guarded(
     instances: @mutable [SchemaInstanceRow],
     instance_count: u64
-) -> bool
+) -> bool8
     requires instance_count <= instances.length {
     match instance_count <= 1u64 {
         true -> false,
@@ -824,7 +824,7 @@ public machine find_unique_schema_instance(
                 false -> UniqueSchemaInstanceLookup { status_code: 1u64, member_id: 0u64, instance_id: 0u64 },
                 true -> {
                     let next_index: u64 = start_index + 1u64;
-                    let is_duplicate: bool = match next_index < instance_count {
+                    let is_duplicate: bool8 = match next_index < instance_count {
                         false -> false,
                         true -> {
                             let next_row: SchemaInstanceRow = sorted_instances[next_index];
@@ -849,7 +849,7 @@ machine u64_is_sorted_loop(
     values: @[u64],
     value_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
@@ -1007,7 +1007,7 @@ machine unsafe_identities_are_sorted_loop(
     identities: @[UnsafeServiceIdentityRow],
     identity_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires identity_count <= identities.length
     requires current_index > 0u64
     requires current_index <= identity_count
@@ -1121,7 +1121,7 @@ machine unsafe_identity_order_less_than(
     copy_scratch: @[UnsafeServiceIdentityRow],
     left_orig: u64,
     right_orig: u64
-) -> bool {
+) -> bool8 {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
@@ -1248,7 +1248,7 @@ machine scatter_unsafe_identities_loop(
     order_scratch: @[u64],
     copy_scratch: @[UnsafeServiceIdentityRow],
     current_index: u64
-) -> bool
+) -> bool8
     requires identity_count <= identities.length
     requires identity_count <= order_scratch.length
     requires identity_count <= copy_scratch.length
@@ -1285,7 +1285,7 @@ public machine canonicalize_unsafe_service_identities_with_scratch(
             match identity_count <= 1u64 {
                 true -> CanonicalizeUnsafeIdentitiesResult { ok: true, count: identity_count },
                 false -> {
-                    let sort_ok: bool = match unsafe_identities_are_sorted_loop(identities, identity_count, 1u64) {
+                    let sort_ok: bool8 = match unsafe_identities_are_sorted_loop(identities, identity_count, 1u64) {
                         true -> true,
                         false -> {
                             init_unsafe_identity_scratch_loop(@identities[..], identity_count, order_scratch, copy_scratch, 0u64);
@@ -1395,7 +1395,7 @@ machine validate_strict_service_ids_loop(
 }
 
 machine clear_sparse_service_slots_loop(
-    slot_has_atom: @mutable [bool],
+    slot_has_atom: @mutable [bool8],
     slot_atom_kind: @mutable [u64],
     slot_count: u64,
     current_index: u64
@@ -1419,7 +1419,7 @@ machine populate_sparse_unsafe_services_loop(
     service_count: u64,
     canonical_identities: @[UnsafeServiceIdentityRow],
     canonical_count: u64,
-    slot_has_atom: @mutable [bool],
+    slot_has_atom: @mutable [bool8],
     slot_atom_kind: @mutable [u64],
     slot_count: u64,
     current_index: u64
@@ -1462,7 +1462,7 @@ public machine map_sparse_unsafe_services(
     service_count: u64,
     canonical_identities: @[UnsafeServiceIdentityRow],
     canonical_count: u64,
-    slot_has_atom: @mutable [bool],
+    slot_has_atom: @mutable [bool8],
     slot_atom_kind: @mutable [u64]
 ) -> SparseUnsafeServicesResult
     requires service_count <= services.length
@@ -1517,8 +1517,8 @@ public data DescriptionOperandPlan [copy] {
 // publish it while preserving `operand_span` (failing closed if publication fails);
 // otherwise publish a plain path operand with no application.
 public machine plan_published_description_operand(
-    has_lowered_operand: bool,
-    lowered_operand_valid: bool,
+    has_lowered_operand: bool8,
+    lowered_operand_valid: bool8,
     lowered_application_id: u64,
     operand_span_start: u64,
     operand_span_end: u64

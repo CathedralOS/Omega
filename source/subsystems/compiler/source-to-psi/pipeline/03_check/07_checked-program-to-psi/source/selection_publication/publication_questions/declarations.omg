@@ -53,19 +53,19 @@ public const REF_CLASS_LOCAL_BINDING: u32 = 1u32;
 public const REF_CLASS_DECLARATION: u32 = 2u32;
 
 public data SymbolNodeRow [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     arena_index: u32;
     generation: u32;
     kind: u32;
     parent_slot: u32;
     generated_from_slot: u32;
-    is_emitted: bool;
-    is_proof_parameter: bool;
+    is_emitted: bool8;
+    is_proof_parameter: bool8;
     purpose: u32;
     unique_entry_machine_slot: u32;
-    has_competing_machine_entries: bool;
+    has_competing_machine_entries: bool8;
     callable_lexical_parent_slot: u32;
-    callable_parent_ambiguous: bool;
+    callable_parent_ambiguous: bool8;
     conformance_owner_slot: u32;
     application_template_slot: u32;
     closed_requirement_template_slot: u32;
@@ -112,23 +112,23 @@ public data CallableDeclarationEntry [copy] {
 
 public data CallableDedupResult [copy] {
     status: u32;
-    is_existing: bool;
+    is_existing: bool8;
     declaration_id: u32;
     insert_position: u64;
 }
 
 data ScopeWalkOutcome [copy] {
     status: u32;
-    found: bool;
+    found: bool8;
     visited_count: u64;
 }
 
 // Mirrors declarations.rs::Declarations::purpose + SelectionPurpose::for_declaring_package.
 public machine resolve_selection_purpose(
-    source_is_build_scope: bool,
-    has_build_entry: bool,
+    source_is_build_scope: bool8,
+    has_build_entry: bool8,
     build_entry_package_identity: u64,
-    has_declaring_package: bool,
+    has_declaring_package: bool8,
     declaring_package_identity: u64
 ) -> u32 {
     let base_purpose: u32 = match source_is_build_scope {
@@ -148,7 +148,7 @@ public machine resolve_selection_purpose(
 machine is_valid_symbol_slot(
     nodes: @[SymbolNodeRow],
     slot: u32
-) -> bool {
+) -> bool8 {
     let slot_index: u64 = slot as u64;
     match slot != ABSENT_SLOT && slot_index < nodes.length {
         false -> false,
@@ -235,7 +235,7 @@ public machine resolve_dictionary_symbol(
                 true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
                 false -> {
                     let node: SymbolNodeRow = nodes[symbol_index];
-                    let is_copied_param: bool = (node.kind == SYMBOL_KIND_PARAMETER || node.kind == SYMBOL_KIND_TYPE_PARAMETER || node.kind == SYMBOL_KIND_MACHINE_PARAMETER)
+                    let is_copied_param: bool8 = (node.kind == SYMBOL_KIND_PARAMETER || node.kind == SYMBOL_KIND_TYPE_PARAMETER || node.kind == SYMBOL_KIND_MACHINE_PARAMETER)
                         && node.is_emitted == false;
                     transition is_copied_param {
                         true -> follow_written_declaration(nodes, symbol_slot, node.kind),
@@ -297,7 +297,7 @@ machine witness_scope_key_is_less(
     left_witness: u32,
     right_owner: u32,
     right_witness: u32
-) -> bool {
+) -> bool8 {
     match left_owner < right_owner {
         true -> true,
         false -> (left_owner == right_owner && left_witness < right_witness)
@@ -310,7 +310,7 @@ machine lookup_package_witness_scope(
     declared_owner_slot: u32,
     witness_symbol_slot: u32,
     opening_state_slot: u32
-) -> bool {
+) -> bool8 {
     let bounded_start: u64 = lower_bound(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, 0u64, sorted_witness_scopes.length);
     scan_matches(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, opening_state_slot, bounded_start)
 
@@ -357,14 +357,14 @@ machine lookup_package_witness_scope(
         target_witness: u32,
         target_state: u32,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= rows.length
         terminates by rows.length - scan_index {
         transition scan_index >= rows.length {
             true -> false,
             false -> {
                 let row: PackageWitnessScopeRow = rows[scan_index];
-                let same_pair: bool = row.declared_owner_slot == target_owner && row.witness_symbol_slot == target_witness;
+                let same_pair: bool8 = row.declared_owner_slot == target_owner && row.witness_symbol_slot == target_witness;
                 transition same_pair == false {
                     true -> false,
                     false -> {
@@ -384,7 +384,7 @@ machine slice_contains_u32_in_range(
     start_index: u64,
     end_index: u64,
     target_value: u32
-) -> bool {
+) -> bool8 {
     let bounded_start: u64 = match start_index <= buffer.length {
         true -> start_index,
         false -> buffer.length
@@ -396,7 +396,7 @@ machine slice_contains_u32_in_range(
         slot_index: u64,
         limit: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires slot_index <= values.length
         terminates by values.length - slot_index {
         transition slot_index >= limit || slot_index >= values.length {
@@ -416,7 +416,7 @@ machine machine_owns_state(
     state_start: u32,
     state_count: u32,
     target_state_slot: u32
-) -> bool {
+) -> bool8 {
     let start_index: u64 = state_start as u64;
     let end_index: u64 = start_index + (state_count as u64);
     slice_contains_u32_in_range(machine_state_slots, start_index, end_index, target_state_slot)
@@ -427,7 +427,7 @@ machine has_package_binding(
     lexical_owner_slot: u32,
     scope_owner_slot: u32,
     witness_symbol_slot: u32
-) -> bool {
+) -> bool8 {
     scan_bindings(package_bindings, lexical_owner_slot, scope_owner_slot, witness_symbol_slot, 0u64)
 
     machine scan_bindings(
@@ -436,14 +436,14 @@ machine has_package_binding(
         scope_owner: u32,
         witness_symbol: u32,
         binding_index: u64
-    ) -> bool
+    ) -> bool8
         requires binding_index <= bindings.length
         terminates by bindings.length - binding_index {
         transition binding_index >= bindings.length {
             true -> false,
             false -> {
                 let pair: PackageBindingPair = bindings[binding_index];
-                let matches_binding: bool = pair.lexical_owner_slot == lexical_owner && pair.scope_owner_slot == scope_owner && pair.witness_symbol_slot == witness_symbol;
+                let matches_binding: bool8 = pair.lexical_owner_slot == lexical_owner && pair.scope_owner_slot == scope_owner && pair.witness_symbol_slot == witness_symbol;
                 transition matches_binding {
                     true -> true,
                     false -> scan_bindings(bindings, lexical_owner, scope_owner, witness_symbol, binding_index + 1u64)
@@ -458,7 +458,7 @@ machine walk_lexical_scopes(
     machine_state_slots: @[u32],
     lexical_owner_slot: u32,
     scope_owner_slot: u32,
-    follow_copied_parents: bool,
+    follow_copied_parents: bool8,
     scope_scratch: @mutable [u32],
     first_index: u64
 ) -> ScopeWalkOutcome {
@@ -469,7 +469,7 @@ machine walk_lexical_scopes(
         state_slots: @[u32],
         current_scope: u32,
         target_owner: u32,
-        follow_copied: bool,
+        follow_copied: bool8,
         scratch: @mutable [u32],
         start_offset: u64,
         visited_count: u64,
@@ -518,7 +518,7 @@ machine walk_lexical_scopes(
                                                         },
                                                     false -> {
                                                         let node: SymbolNodeRow = table[scope_index];
-                                                        let owns_target: bool = current_scope == target_owner || machine_owns_state(
+                                                        let owns_target: bool8 = current_scope == target_owner || machine_owns_state(
                                                             state_slots,
                                                             node.machine_state_start,
                                                             node.machine_state_count,
@@ -647,7 +647,7 @@ public machine verify_local_binding_visibility(
     declared_owner_slot: u32,
     scope_scratch: @mutable [u32]
 ) -> LocalBindingResult {
-    let handles_valid: bool = is_valid_symbol_slot(nodes, symbol_slot) && is_valid_symbol_slot(nodes, lexical_owner_slot) && is_valid_symbol_slot(
+    let handles_valid: bool8 = is_valid_symbol_slot(nodes, symbol_slot) && is_valid_symbol_slot(nodes, lexical_owner_slot) && is_valid_symbol_slot(
         nodes,
         declared_owner_slot
     );
@@ -685,7 +685,7 @@ public machine verify_local_binding_visibility(
                                         resolved_scope_owner_slot: ABSENT_SLOT
                                     },
                                 false -> {
-                                    let is_package_carrier: bool = binding_kind == BINDING_KIND_TYPE && (owner_node.kind == SYMBOL_KIND_PARAMETER
+                                    let is_package_carrier: bool8 = binding_kind == BINDING_KIND_TYPE && (owner_node.kind == SYMBOL_KIND_PARAMETER
                                         || owner_node.kind == SYMBOL_KIND_LOCAL);
                                     let scope_owner_slot: u32 = match is_package_carrier {
                                         false -> declared_owner_slot,
@@ -759,7 +759,7 @@ machine check_fallback_visibility(
     scope_scratch: @mutable [u32],
     first_visited_count: u64
 ) -> LocalBindingResult {
-    let try_copied_parents: bool = binding_kind != BINDING_KIND_VALUE && declared_owner_node.application_template_slot != ABSENT_SLOT;
+    let try_copied_parents: bool8 = binding_kind != BINDING_KIND_VALUE && declared_owner_node.application_template_slot != ABSENT_SLOT;
     transition try_copied_parents {
         true -> {
             let second_walk: ScopeWalkOutcome = walk_lexical_scopes(
@@ -800,7 +800,7 @@ machine check_package_binding_fallback(
     symbol_slot: u32,
     binding_kind: u32
 ) -> LocalBindingResult {
-    let in_package_bindings: bool = binding_kind == BINDING_KIND_TYPE && has_package_binding(
+    let in_package_bindings: bool8 = binding_kind == BINDING_KIND_TYPE && has_package_binding(
         package_bindings,
         lexical_owner_slot,
         scope_owner_slot,
@@ -822,9 +822,9 @@ machine check_package_binding_fallback(
 
 // Mirrors declarations.rs::Declarations::symbol_reference classification routing.
 public machine classify_symbol_reference(
-    is_valid_symbol: bool,
-    is_builtin_intrinsic: bool,
-    has_fixed_core_ordinal: bool,
+    is_valid_symbol: bool8,
+    is_builtin_intrinsic: bool8,
+    has_fixed_core_ordinal: bool8,
     fixed_core_ordinal: u32,
     symbol_node: SymbolNodeRow,
     static_argument_role: u32
@@ -885,7 +885,7 @@ machine callable_key_is_less(
     left_identity_hash: u64,
     right_purpose: u32,
     right_identity_hash: u64
-) -> bool {
+) -> bool8 {
     match left_purpose < right_purpose {
         true -> true,
         false -> (left_purpose == right_purpose && left_identity_hash < right_identity_hash)
@@ -910,7 +910,7 @@ public machine dedup_callable_declaration(
             },
         false -> {
             let existing: CallableDeclarationEntry = sorted_callables[position];
-            let key_matches: bool = existing.purpose == purpose && existing.identity_hash == identity_hash;
+            let key_matches: bool8 = existing.purpose == purpose && existing.identity_hash == identity_hash;
             transition key_matches == false {
                 true -> CallableDedupResult {
                         status: DECL_OK,
@@ -919,7 +919,7 @@ public machine dedup_callable_declaration(
                         insert_position: position
                     },
                 false -> {
-                    let evidence_matches: bool = existing.source_span_hash == source_span_hash && existing.declaration_digest == declaration_digest;
+                    let evidence_matches: bool8 = existing.source_span_hash == source_span_hash && existing.declaration_digest == declaration_digest;
                     transition evidence_matches == false {
                         true ->
                             CallableDedupResult {

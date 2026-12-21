@@ -30,7 +30,7 @@ public data Selection [copy] {
 machine valid(
     text: @[u8],
     span: Text
-) -> bool {
+) -> bool8 {
     match span.start < span.end && span.end <= text.length {
         false -> false,
         true -> |bytes|::valid_utf8(@text[span.start..span.end]) && |bytes|::no_nul(@text[span.start..span.end])
@@ -41,7 +41,7 @@ machine same(
     text: @[u8],
     a: Text,
     b: Text
-) -> bool {
+) -> bool8 {
     match a.start < a.end && a.end <= text.length && b.start < b.end && b.end <= text.length {
         false -> false,
         true -> |views|::view_bytes_equal(text, |views|::FieldSpan { offset: a.start, length: a.end - a.start }, @text[b.start..b.end])
@@ -52,7 +52,7 @@ machine valid_tags(
     text: @[u8],
     tags: @[Text],
     i: u64
-) -> bool
+) -> bool8
     requires i <= tags.length
     terminates by tags.length - i {
     match i < tags.length {
@@ -70,7 +70,7 @@ machine valid_groups(
     groups: @[Group],
     tags: @[Text],
     i: u64
-) -> bool
+) -> bool8
     requires i <= groups.length
     terminates by groups.length - i {
     match i < groups.length {
@@ -94,7 +94,7 @@ machine has_tag(
     tags: @[Text],
     operand: Text,
     i: u64
-) -> bool
+) -> bool8
     requires i <= tags.length
     terminates by tags.length - i {
     match i < tags.length {
@@ -112,7 +112,7 @@ machine matches_group(
     g: Group,
     tags: @[Text],
     filter: Selector
-) -> bool {
+) -> bool8 {
     match g.first_tag <= g.tag_end && g.tag_end <= tags.length {
         false -> false,
         true ->
@@ -130,7 +130,7 @@ machine registered(
     tags: @[Text],
     filter: Selector,
     i: u64
-) -> bool
+) -> bool8
     requires i <= groups.length
     terminates by groups.length - i {
     match i < groups.length {
@@ -150,7 +150,7 @@ public machine select_all(
     groups: @[Group],
     tags: @[Text],
     selectors: @[Selector],
-    selected: @mutable [bool]
+    selected: @mutable [bool8]
 ) -> Selection {
     transition {
         groups.length > selected.length || !valid_groups(text, groups, tags, 0) -> Selection::InvalidRegistration,
@@ -168,9 +168,9 @@ public machine select_all(
         groups: @[Group],
         tags: @[Text],
         selectors: @[Selector],
-        selected: @mutable [bool],
+        selected: @mutable [bool8],
         index: u64,
-        any: bool
+        any: bool8
     ) -> Selection
         requires index <= groups.length && groups.length <= selected.length
         terminates by groups.length - index {
@@ -181,7 +181,7 @@ public machine select_all(
                     false -> Selection::Skipped
                 },
             _ -> {
-                let keep: bool = includes(text, groups[index], tags, selectors);
+                let keep: bool8 = includes(text, groups[index], tags, selectors);
                 selected[index] = keep;
                 select_rows(text, groups, tags, selectors, selected, index + 1, any || keep)
             }
@@ -217,7 +217,7 @@ public machine is_registered(
     groups: @[Group],
     tags: @[Text],
     selector: Selector
-) -> bool {
+) -> bool8 {
     registered(text, groups, tags, selector, 0)
 }
 
@@ -244,7 +244,7 @@ machine includes(
     group: Group,
     tags: @[Text],
     selectors: @[Selector]
-) -> bool {
+) -> bool8 {
     scan(text, group, tags, selectors, 0, false, false, false, false)
 
     machine scan(
@@ -253,11 +253,11 @@ machine includes(
         tags: @[Text],
         selectors: @[Selector],
         i: u64,
-        names: bool,
-        name_match: bool,
-        includes_tags: bool,
-        tag_match: bool
-    ) -> bool
+        names: bool8,
+        name_match: bool8,
+        includes_tags: bool8,
+        tag_match: bool8
+    ) -> bool8
         requires i <=
         selectors.length
         terminates by
@@ -266,7 +266,7 @@ machine includes(
             true -> (!names || name_match) && (!includes_tags || tag_match),
             false -> {
                 let filter: Selector = selectors[i];
-                let hit: bool = matches_group(text, group, tags, filter);
+                let hit: bool8 = matches_group(text, group, tags, filter);
                 transition filter {
                     Selector::GroupName { .. } -> scan(text, group, tags, selectors, i + 1, true, name_match || hit, includes_tags, tag_match),
                     Selector::Tag { .. } -> scan(text, group, tags, selectors, i + 1, names, name_match, true, tag_match || hit),

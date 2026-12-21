@@ -27,7 +27,7 @@ public data BatchJobRow [copy] {
 
 public data JobOutcomeSpec [copy] {
     machine_id: u64;
-    will_refuse: bool;
+    will_refuse: bool8;
     refusal_code: u64;
     search_steps: u64;
 }
@@ -40,7 +40,7 @@ public data BatchVerdictRow [copy] {
 }
 
 public data BatchSummary [copy] {
-    all_ok: bool;
+    all_ok: bool8;
     first_refusal_machine: u64;
     first_refusal_code: u64;
     total_search_steps: u64;
@@ -62,9 +62,9 @@ public data CarriedOfferRow [copy] {
 public data MachineInputRow [copy] {
     branches_off: u64;
     branches_len: u64;
-    has_carried: bool;
+    has_carried: bool8;
     carried_index: u64;
-    requirement: bool;
+    requirement: bool8;
 }
 
 public data PreparedInputsSummary [copy] {
@@ -73,7 +73,7 @@ public data PreparedInputsSummary [copy] {
 }
 
 public data MachineInputLookup [copy] {
-    found: bool;
+    found: bool8;
     refusal_code: u64;
     input: MachineInputRow;
 }
@@ -142,7 +142,7 @@ public machine compute_lpt_priority(
 public machine lpt_comes_before(
     a: BatchJobRow,
     b: BatchJobRow
-) -> bool {
+) -> bool8 {
     match a.priority != b.priority {
         true -> a.priority > b.priority,
         false ->
@@ -277,7 +277,7 @@ machine lpt_jobs_sorted(
     jobs: @[BatchJobRow],
     len: u64,
     job_index: u64
-) -> bool
+) -> bool8
     requires len <= jobs.length && job_index <= len
     terminates by len - job_index {
     match job_index < len {
@@ -329,7 +329,7 @@ machine verdicts_by_id_sorted(
     verdicts: @[BatchVerdictRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= verdicts.length
     requires idx >= 1u64
     requires idx <= count

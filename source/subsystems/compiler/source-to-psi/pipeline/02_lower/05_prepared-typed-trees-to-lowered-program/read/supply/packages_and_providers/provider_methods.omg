@@ -3,18 +3,18 @@ use packages.omg as pkg;
 public data SpecializationReceipt [copy] {
     template: |pkg|::SymbolKey;
     instance: |pkg|::SymbolKey;
-    binding_app_valid: bool;
+    binding_app_valid: bool8;
     binding_declaration: |pkg|::SymbolKey;
     closed_req_symbol: |pkg|::SymbolKey;
-    has_closed_req: bool;
+    has_closed_req: bool8;
     closed_template: |pkg|::SymbolKey;
-    binding_decl_valid: bool;
-    closed_call_app_valid: bool;
-    matches_contract_scope: bool;
-    instance_machine_exists: bool;
+    binding_decl_valid: bool8;
+    closed_call_app_valid: bool8;
+    matches_contract_scope: bool8;
+    instance_machine_exists: bool8;
     binding_count: u64;
     argument_count: u64;
-    all_bindings_match: bool;
+    all_bindings_match: bool8;
 }
 
 public data MethodBodiesResult [copy] {
@@ -22,20 +22,20 @@ public data MethodBodiesResult [copy] {
     count: u64;
     headers: [|pkg|::SymbolKey; 8];
     bodies: [|pkg|::SymbolKey; 8];
-    recorded_generic_template: bool;
+    recorded_generic_template: bool8;
 }
 
 public data MethodBodiesSliceResult [copy] {
     status: u64;
     count: u64;
-    recorded_generic_template: bool;
+    recorded_generic_template: bool8;
 }
 
 public data StaticParam [copy] {
     symbol: |pkg|::SymbolKey;
     kind: u64;
     strength_rank: u64;
-    has_named_ref: bool;
+    has_named_ref: bool8;
     named_ref: u64;
     value_type: u64;
     bound_trait: |pkg|::SymbolKey;
@@ -43,8 +43,8 @@ public data StaticParam [copy] {
     bound_count: u64;
     callback_nominal_kind: u64;
     callback_nominal_id: u64;
-    callback_has_values: bool;
-    callback_install_bound: bool;
+    callback_has_values: bool8;
+    callback_install_bound: bool8;
     callback_sig_shape_id: u64;
     callback_behavior_id: u64;
     callback_envelope_id: u64;
@@ -233,7 +233,7 @@ machine is_sorted_headers(
     headers: @[|pkg|::SymbolKey],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= headers.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -346,7 +346,7 @@ machine has_dup_headers_loop(
     headers: @[|pkg|::SymbolKey],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= headers.length
     terminates by headers.length - idx {
     match headers.length > 1u64 && idx < headers.length - 1u64 && count > 1u64 && idx < count - 1u64 {
@@ -453,10 +453,10 @@ machine collect_method_bodies_loop(
 // receipts when `out_headers`/`out_bodies` overflow, and sorts in O(N log N)
 // with an O(N) already-sorted fast path.
 public machine conformance_method_bodies_into(
-    required_is_generic: bool,
-    has_prepared_header: bool,
+    required_is_generic: bool8,
+    has_prepared_header: bool8,
     prepared_header: |pkg|::SymbolKey,
-    keeps_declared_signatures: bool,
+    keeps_declared_signatures: bool8,
     required_symbol: |pkg|::SymbolKey,
     supplied_symbol: |pkg|::SymbolKey,
     receipts: @[SpecializationReceipt],
@@ -541,10 +541,10 @@ public machine conformance_method_bodies_into(
 }
 
 public machine conformance_method_bodies(
-    required_is_generic: bool,
-    has_prepared_header: bool,
+    required_is_generic: bool8,
+    has_prepared_header: bool8,
     prepared_header: |pkg|::SymbolKey,
-    keeps_declared_signatures: bool,
+    keeps_declared_signatures: bool8,
     required_symbol: |pkg|::SymbolKey,
     supplied_symbol: |pkg|::SymbolKey,
     receipts: @[SpecializationReceipt],
@@ -589,7 +589,7 @@ machine has_relevant_param_loop(
     params: @[StaticParam],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx < count && idx < params.length {
@@ -608,7 +608,7 @@ machine bind_type_and_value_params_loop(
     pub_params: @[StaticParam],
     priv_params: @[StaticParam],
     tmpl_params: @[StaticParam],
-    has_tmpl: bool,
+    has_tmpl: bool8,
     count: u64,
     idx: u64,
     type_bindings: @mutable u64,
@@ -746,7 +746,7 @@ public machine check_method_parameters(
     priv_params: @[StaticParam],
     priv_count: u64,
     tmpl_params: @[StaticParam],
-    has_tmpl: bool,
+    has_tmpl: bool8,
     req_bound_total: u64,
     member_bound_total: u64
 ) -> MethodParamsResult {
@@ -829,7 +829,7 @@ machine select_member_loop(
     member: |pkg|::SymbolKey,
     requirement: |pkg|::SymbolKey,
     target: |pkg|::SymbolKey,
-    found: bool,
+    found: bool8,
     selected: |pkg|::SymbolKey
 ) -> SelectedMemberResult
     requires idx <= receipts.length
@@ -868,8 +868,8 @@ machine select_member_loop(
 }
 
 public machine selected_member_instance(
-    target_has_closed_req: bool,
-    member_is_generic: bool,
+    target_has_closed_req: bool8,
+    member_is_generic: bool8,
     member: |pkg|::SymbolKey,
     requirement: |pkg|::SymbolKey,
     target: |pkg|::SymbolKey,

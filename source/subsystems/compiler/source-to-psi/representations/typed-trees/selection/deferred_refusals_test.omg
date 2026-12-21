@@ -9,7 +9,7 @@ public trait DeferredRefusalTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -138,7 +138,7 @@ machine record_reverse(
     order: @mutable [u64],
     count: @mutable u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= 70u64 && remaining <= symbols.length
     terminates by remaining {
     transition remaining > 0u64 {

@@ -24,7 +24,7 @@ public const ACTION_INVOKE_OWNED: u8 = 3u8;
 
 public data StoreOpSpec [copy] {
     op_id: u64;
-    is_store: bool;
+    is_store: bool8;
     disposition: u8;
 }
 
@@ -52,9 +52,9 @@ public data PlannedCleanupEdge [copy] {
 
 public data InstallPlanResult [copy] {
     outcome: u8;
-    any_changed: bool;
-    rosters_changed: bool;
-    invoke_owned_changed: bool;
+    any_changed: bool8;
+    rosters_changed: bool8;
+    invoke_owned_changed: bool8;
     out_action_count: u64;
 }
 
@@ -64,24 +64,24 @@ public const MULT_LINEAR: u8 = 2u8;
 
 public data StructuralTypeFlags [copy] {
     type_id: u64;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_nominal_cleanup: bool;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_nominal_cleanup: bool8;
 }
 
 public data DisplacedStoreCandidateOp [copy] {
     op_id: u64;
-    is_store: bool;
+    is_store: bool8;
     destination_place: u64;
-    crosses_referent: bool;
-    dest_is_mutable_borrow_param: bool;
-    value_admitted_replace_discardable: bool;
+    crosses_referent: bool8;
+    dest_is_mutable_borrow_param: bool8;
+    value_admitted_replace_discardable: bool8;
     value_type_id: u64;
     value_multiplicity: u8;
 }
 
 public data FilterDisplacedResult [copy] {
-    skipped_all_discardable: bool;
+    skipped_all_discardable: bool8;
     candidate_count: u64;
 }
 
@@ -128,15 +128,15 @@ machine update_stores_step(
     ops: @mutable [StoreOpSpec],
     planned_stores: @[PlannedStoreEntry],
     idx: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     match idx == ops.length {
         true -> changed,
         false -> {
             let op: StoreOpSpec = ops[idx];
-            let next_changed: bool = match op.is_store {
+            let next_changed: bool8 = match op.is_store {
                 true -> {
                     let pos: u64 = binary_search_store_step(planned_stores, op.op_id, 0u64, planned_stores.length);
                     match pos < planned_stores.length && op.disposition != planned_stores[pos].disposition {
@@ -190,8 +190,8 @@ machine binary_search_cleanup_edge_step(
 
 data RetainActionsOut [copy] {
     out_cursor: u64;
-    removed_any: bool;
-    removed_invoke_owned: bool;
+    removed_any: bool8;
+    removed_invoke_owned: bool8;
 }
 
 // Single-pass fused retain: keeps actions whose `place_id` is NOT in
@@ -205,8 +205,8 @@ machine retain_edge_actions_step(
     scheduled_roots_mask: u64,
     out_actions: @mutable [CleanupAction],
     out_cursor: u64,
-    removed_any: bool,
-    removed_invoke_owned: bool
+    removed_any: bool8,
+    removed_invoke_owned: bool8
 ) -> RetainActionsOut
     requires offset <= count
     terminates by count - offset {
@@ -220,7 +220,7 @@ machine retain_edge_actions_step(
             match start <= in_actions.length && offset < in_actions.length - start {
                 true -> {
                     let act: CleanupAction = in_actions[start + offset];
-                    let drop_it: bool = (scheduled_roots_mask & bit_mask(act.place_id)) != 0u64;
+                    let drop_it: bool8 = (scheduled_roots_mask & bit_mask(act.place_id)) != 0u64;
                     match drop_it {
                         true ->
                             retain_edge_actions_step(
@@ -267,7 +267,7 @@ machine retain_edge_actions_step(
 
 data AppendActionsOut [copy] {
     out_cursor: u64;
-    added_invoke_owned: bool;
+    added_invoke_owned: bool8;
 }
 
 machine append_planned_actions_step(
@@ -277,7 +277,7 @@ machine append_planned_actions_step(
     offset: u64,
     out_actions: @mutable [CleanupAction],
     out_cursor: u64,
-    added_invoke_owned: bool
+    added_invoke_owned: bool8
 ) -> AppendActionsOut
     requires offset <= count
     terminates by count - offset {
@@ -317,8 +317,8 @@ machine append_planned_actions_step(
 
 data RosterLoopOut [copy] {
     out_cursor: u64;
-    rosters_changed: bool;
-    invoke_owned_changed: bool;
+    rosters_changed: bool8;
+    invoke_owned_changed: bool8;
 }
 
 machine update_rosters_step(
@@ -331,8 +331,8 @@ machine update_rosters_step(
     out_edges: @mutable [EdgeRosterSpan],
     out_actions: @mutable [CleanupAction],
     out_cursor: u64,
-    rosters_changed: bool,
-    invoke_owned_changed: bool
+    rosters_changed: bool8,
+    invoke_owned_changed: bool8
 ) -> RosterLoopOut
     requires idx <= edges.length
     terminates by edges.length - idx {
@@ -370,9 +370,9 @@ machine update_rosters_step(
                     ),
                 false -> AppendActionsOut { out_cursor: retained.out_cursor, added_invoke_owned: false }
             };
-            let edge_added: bool = pos < planned_cleanup.length && planned_cleanup[pos].action_count > 0u64;
-            let next_rc: bool = rosters_changed || retained.removed_any || edge_added;
-            let next_io: bool = invoke_owned_changed || retained.removed_invoke_owned || appended.added_invoke_owned;
+            let edge_added: bool8 = pos < planned_cleanup.length && planned_cleanup[pos].action_count > 0u64;
+            let next_rc: bool8 = rosters_changed || retained.removed_any || edge_added;
+            let next_io: bool8 = invoke_owned_changed || retained.removed_invoke_owned || appended.added_invoke_owned;
             match idx < out_edges.length && appended.out_cursor >= edge_start {
                 true -> {
                     out_edges[idx] = EdgeRosterSpan {
@@ -411,7 +411,7 @@ public machine install_storage_plan_outcome(
     out_edges: @mutable [EdgeRosterSpan],
     out_actions: @mutable [CleanupAction]
 ) -> InstallPlanResult {
-    let has_scheduled: bool = scheduled_roots_mask != 0u64;
+    let has_scheduled: bool8 = scheduled_roots_mask != 0u64;
     match planned_stores.length == 0u64 && planned_cleanup.length == 0u64 && !has_scheduled {
         true ->
             InstallPlanResult {
@@ -422,7 +422,7 @@ public machine install_storage_plan_outcome(
                 out_action_count: in_actions.length
             },
         false -> {
-            let stores_changed: bool = match planned_stores.length > 0u64 {
+            let stores_changed: bool8 = match planned_stores.length > 0u64 {
                 true -> update_stores_step(ops, planned_stores, 0u64, false),
                 false -> false
             };
@@ -447,7 +447,7 @@ public machine install_storage_plan_outcome(
                         invoke_owned_changed: false
                     }
             };
-            let any_changed: bool = stores_changed || roster_res.rosters_changed;
+            let any_changed: bool8 = stores_changed || roster_res.rosters_changed;
             let outcome: u8 = match roster_res.invoke_owned_changed {
                 true -> OUTCOME_AFFECTS_CALLERS,
                 false ->
@@ -474,7 +474,7 @@ public machine install_storage_plan_outcome(
 machine any_non_discardable_type_step(
     types: @[StructuralTypeFlags],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= types.length
     terminates by types.length - idx {
     match idx == types.length {
@@ -519,7 +519,7 @@ machine filter_displaced_ops_step(
         true -> count,
         false -> {
             let op: DisplacedStoreCandidateOp = ops[idx];
-            let eligible_target: bool = op.is_store && (op.crosses_referent || op.dest_is_mutable_borrow_param) && !op.value_admitted_replace_discardable;
+            let eligible_target: bool8 = op.is_store && (op.crosses_referent || op.dest_is_mutable_borrow_param) && !op.value_admitted_replace_discardable;
             let next_count: u64 = match eligible_target {
                 false -> count,
                 true -> {
@@ -530,7 +530,7 @@ machine filter_displaced_ops_step(
                             let decl: StructuralTypeFlags = types[tidx];
                             // Un-droppable linear values stay unexpanded so
                             // `validate_structural_store_values` still rejects them.
-                            let skip_linear: bool = op.value_multiplicity == MULT_LINEAR && !decl.has_nominal_cleanup;
+                            let skip_linear: bool8 = op.value_multiplicity == MULT_LINEAR && !decl.has_nominal_cleanup;
                             match !skip_linear && count < out_op_ids.length {
                                 true -> {
                                     out_op_ids[count] = op.op_id;

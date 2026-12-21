@@ -79,8 +79,8 @@ public data ScalarNode [copy] {
     left: u16;
     right: u16;
     kind: u8;
-    bool_val: bool;
-    has_index: bool;
+    bool_val: bool8;
+    has_index: bool8;
 }
 
 public data PropNode [copy] {
@@ -123,12 +123,12 @@ public data PropContext {
 }
 
 public data OptBool [copy] {
-    some: bool;
-    value: bool;
+    some: bool8;
+    value: bool8;
 }
 
 public data OptTypedInt [copy] {
-    some: bool;
+    some: bool8;
     int_type: |it|::IntegerType;
     value: |it|::IntegerVal;
 }
@@ -179,7 +179,7 @@ public machine scalar_type_float(
 public machine scalar_type_eq(
     a: |sc|::ScalarTypeDesc,
     b: |sc|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     match a.kind == b.kind {
         false -> false,
         true ->
@@ -535,7 +535,7 @@ public machine scalar_arena_eval_all_into(
     nodes: @[ScalarNode],
     out_ints: @mutable [OptTypedInt],
     out_bools: @mutable [OptBool]
-) -> bool {
+) -> bool8 {
     match out_ints.length < nodes.length || out_bools.length < nodes.length {
         true -> false,
         false -> {
@@ -883,9 +883,9 @@ public machine prop_node_validate_slice(
             true -> {
                 let ta: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[a]);
                 let tb: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[b]);
-                let ok_a: bool = ta.kind == |sc|::SCALAR_TYPE_INTEGER && ta.int_carrier == |sc|::INT_CARRIER_FIXED && ta.int_sign == |ic|::SIGN_UNSIGNED
+                let ok_a: bool8 = ta.kind == |sc|::SCALAR_TYPE_INTEGER && ta.int_carrier == |sc|::INT_CARRIER_FIXED && ta.int_sign == |ic|::SIGN_UNSIGNED
                     && ta.int_bits == a_bits;
-                let ok_b: bool = tb.kind == |sc|::SCALAR_TYPE_INTEGER && tb.int_carrier == |sc|::INT_CARRIER_FIXED && tb.int_sign == |ic|::SIGN_UNSIGNED
+                let ok_b: bool8 = tb.kind == |sc|::SCALAR_TYPE_INTEGER && tb.int_carrier == |sc|::INT_CARRIER_FIXED && tb.int_sign == |ic|::SIGN_UNSIGNED
                     && tb.int_bits == b_bits;
                 match ok_a && ok_b {
                     true -> PROP_OK,
@@ -1076,7 +1076,7 @@ public machine prop_context_check_scalar_slice(
         places: @[CtxPlaceEntry],
         id: u64,
         place_index: u64
-    ) -> bool
+    ) -> bool8
         requires place_index <= places.length
         terminates by places.length - place_index {
         match place_index < places.length {
@@ -1113,7 +1113,7 @@ public machine prop_context_check_scalar_node(
 // Mirrors `is_atomic_proposition` in `propositions/value_operations.rs`.
 public machine prop_is_atomic(
     kind: u8
-) -> bool {
+) -> bool8 {
     match kind {
         0u8 -> true,
         1u8 -> true,
@@ -1189,7 +1189,7 @@ public machine prop_same_structural_into(
     left_stack: @mutable [u16],
     right_stack: @mutable [u16],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     let stack_cap: u64 = min_u64(left_stack.length, right_stack.length);
     match root_a >= prop_nodes.length || root_b >= prop_nodes.length || root_a > 65535u64 || root_b > 65535u64 || stack_cap == 0u64 {
         true -> false,
@@ -1239,7 +1239,7 @@ public machine prop_same_structural_into(
         stack_cap: u64,
         sp: u64,
         rem_steps: u64
-    ) -> bool
+    ) -> bool8
         requires stack_cap <= left_stack.length && stack_cap <= right_stack.length && sp <= stack_cap
         terminates by rem_steps {
         match sp == 0u64 {
@@ -1396,7 +1396,7 @@ public machine prop_same_structural_into(
         b: u64,
         next_sp: u64,
         rem_steps: u64
-    ) -> bool
+    ) -> bool8
         requires a < prop_nodes.length && b < prop_nodes.length && stack_cap <= left_stack.length && stack_cap <= right_stack.length && next_sp <= stack_cap
         terminates by rem_steps {
         match rem_steps == 0u64 {
@@ -1441,7 +1441,7 @@ public machine prop_same_commutative_into(
     left_stack: @mutable [u16],
     right_stack: @mutable [u16],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     enter_pair(prop_nodes, prop_children, a, b, frames, 0u64, left_stack, right_stack, step_budget)
 
     machine next_unmatched_right(
@@ -1476,7 +1476,7 @@ public machine prop_same_commutative_into(
         left_stack: @mutable [u16],
         right_stack: @mutable [u16],
         rem_steps: u64
-    ) -> bool
+    ) -> bool8
         requires frame_len <= frames.length
         terminates by rem_steps {
         match rem_steps == 0u64 {
@@ -1495,7 +1495,7 @@ public machine prop_same_commutative_into(
                                     false ->
                                         match ka {
                                             3u8 -> {
-                                                let eq_ok: bool = (prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right)
+                                                let eq_ok: bool8 = (prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right)
                                                     || (prop_nodes[a].left == prop_nodes[b].right && prop_nodes[a].right == prop_nodes[b].left);
                                                 resume_frame(prop_nodes, prop_children, eq_ok, frames, frame_len, left_stack, right_stack, rem_steps - 1u64)
                                             },
@@ -1504,7 +1504,7 @@ public machine prop_same_commutative_into(
                                             7u8 ->
                                                 enter_list_pair(prop_nodes, prop_children, a, b, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
                                             _ -> {
-                                                let eq_struct: bool = prop_same_structural_into(
+                                                let eq_struct: bool8 = prop_same_structural_into(
                                                     prop_nodes,
                                                     prop_children,
                                                     a,
@@ -1533,7 +1533,7 @@ public machine prop_same_commutative_into(
         left_stack: @mutable [u16],
         right_stack: @mutable [u16],
         rem_steps: u64
-    ) -> bool
+    ) -> bool8
         requires a < prop_nodes.length && b < prop_nodes.length && frame_len <= frames.length
         terminates by rem_steps {
         match rem_steps == 0u64 {
@@ -1604,13 +1604,13 @@ public machine prop_same_commutative_into(
     machine resume_frame(
         prop_nodes: @[PropNode],
         prop_children: @[u16],
-        matched: bool,
+        matched: bool8,
         frames: @mutable [CommFrame],
         frame_len: u64,
         left_stack: @mutable [u16],
         right_stack: @mutable [u16],
         rem_steps: u64
-    ) -> bool
+    ) -> bool8
         requires frame_len <= frames.length
         terminates by rem_steps {
         match frame_len == 0u64 {
@@ -1796,7 +1796,7 @@ public machine prop_same_commutative(
     props: @PropArena,
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     let nlen: u64 = min_u64(props.len, MAX_PROP_NODES);
     let clen: u64 = min_u64(props.child_len, MAX_PROP_CHILDREN);
     mutable frames: [CommFrame; 32] = zero_value::<[CommFrame; 32]>();

@@ -8,7 +8,7 @@ and `bitwise_and_closed_bound_inhabitant`) from
 
 Includes winning zero-allocation designs backported to Rust:
 - Direct bit-index loop (`shared = min(bit_len(a), bit_len(b))`) for closed
-  nonnegative `int_and`/`int_or` proof steps (eliminates two `Vec<bool>` heap
+  nonnegative `int_and`/`int_or` proof steps (eliminates two `Vec<bool8>` heap
   allocations).
 - Single lookup of closed operand values across `Add`/`Sub`/`Mul` identities
   and `(x + c1) + c2 -> x + (c1 + c2)` right-reassociation.
@@ -85,7 +85,7 @@ public data NormalizeResult [copy] {
 }
 
 public data NormalizeSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     term_id: u32;
     rewrite_steps: u32;
     last_rule: u8;
@@ -135,7 +135,7 @@ machine eval_header_to_arena(
 public machine eval_arena_header_init(
     header: @mutable EvalArenaHeader,
     terms: @mutable [EvalTerm]
-) -> bool
+) -> bool8
     reaches none {
     match terms.length < 2u64 {
         true -> {
@@ -160,14 +160,14 @@ public machine eval_arena_init(
 )
     reaches none {
     mutable header: EvalArenaHeader = eval_arena_to_header(arena);
-    let _initialized: bool = eval_arena_header_init(@mutable header, @mutable arena.terms[..]);
+    let _initialized: bool8 = eval_arena_header_init(@mutable header, @mutable arena.terms[..]);
     eval_header_to_arena(arena, header);
 }
 
 machine eval_terms_equal(
     left_term: EvalTerm,
     right_term: EvalTerm
-) -> bool
+) -> bool8
     reaches none {
     left_term.kind == right_term.kind && left_term.a == right_term.a && left_term.b == right_term.b && left_term.c == right_term.c && left_term.val == right_term.val
 }
@@ -249,7 +249,7 @@ public machine bit_length_u64(
     match value == 0u64 {
         true -> 0u32,
         false -> {
-            let has_hi32: bool = (value & 0xffffffff00000000u64) != 0u64;
+            let has_hi32: bool8 = (value & 0xffffffff00000000u64) != 0u64;
             let after_32: u64 = match has_hi32 {
                 true -> value >> 32u64,
                 false -> value
@@ -258,7 +258,7 @@ public machine bit_length_u64(
                 true -> 32u32,
                 false -> 0u32
             };
-            let has_hi16: bool = (after_32 & 0xffff0000u64) != 0u64;
+            let has_hi16: bool8 = (after_32 & 0xffff0000u64) != 0u64;
             let after_16: u64 = match has_hi16 {
                 true -> after_32 >> 16u64,
                 false -> after_32
@@ -267,7 +267,7 @@ public machine bit_length_u64(
                 true -> bits_32 + 16u32,
                 false -> bits_32
             };
-            let has_hi8: bool = (after_16 & 0xff00u64) != 0u64;
+            let has_hi8: bool8 = (after_16 & 0xff00u64) != 0u64;
             let after_8: u64 = match has_hi8 {
                 true -> after_16 >> 8u64,
                 false -> after_16
@@ -276,7 +276,7 @@ public machine bit_length_u64(
                 true -> bits_16 + 8u32,
                 false -> bits_16
             };
-            let has_hi4: bool = (after_8 & 0xf0u64) != 0u64;
+            let has_hi4: bool8 = (after_8 & 0xf0u64) != 0u64;
             let after_4: u64 = match has_hi4 {
                 true -> after_8 >> 4u64,
                 false -> after_8
@@ -285,7 +285,7 @@ public machine bit_length_u64(
                 true -> bits_8 + 4u32,
                 false -> bits_8
             };
-            let has_hi2: bool = (after_4 & 0xcu64) != 0u64;
+            let has_hi2: bool8 = (after_4 & 0xcu64) != 0u64;
             let after_2: u64 = match has_hi2 {
                 true -> after_4 >> 2u64,
                 false -> after_4
@@ -304,7 +304,7 @@ public machine bit_length_u64(
 }
 
 machine bitwise_step_replay(
-    is_and: bool,
+    is_and: bool8,
     left_value: u64,
     right_value: u64,
     bits_remaining: u32,
@@ -317,8 +317,8 @@ machine bitwise_step_replay(
         true -> current_result,
         _ -> {
             let bit_index: u64 = (bits_remaining - 1u32) as u64;
-            let left_bit_set: bool = ((left_value >> bit_index) & 1u64) != 0u64;
-            let right_bit_set: bool = ((right_value >> bit_index) & 1u64) != 0u64;
+            let left_bit_set: bool8 = ((left_value >> bit_index) & 1u64) != 0u64;
+            let right_bit_set: bool8 = ((right_value >> bit_index) & 1u64) != 0u64;
             let result_bit: u64 = match is_and {
                 true ->
                     match left_bit_set && right_bit_set {
@@ -342,7 +342,7 @@ machine bitwise_step_replay(
 
 // Zero-allocation bit-index decomposition mirroring `prove_closed_nonneg_bitwise`.
 public machine summarize_closed_nonneg_bitwise(
-    is_and: bool,
+    is_and: bool8,
     left_value: u64,
     right_value: u64
 ) -> BitwiseStepSummary
@@ -421,7 +421,7 @@ machine clear_u64_prefix(
 machine mark_visited(
     visited: @mutable [u64],
     term_index: u32
-) -> bool
+) -> bool8
     reaches none {
     let word_index: u64 = (term_index >> 6u32) as u64;
     match word_index >= visited.length {
@@ -444,7 +444,7 @@ machine is_int_literal_slice(
     header: @EvalArenaHeader,
     terms: @[EvalTerm],
     term_id: u32
-) -> bool
+) -> bool8
     reaches none {
     term_id < header.count && (term_id as u64) < terms.length && terms[term_id as u64].kind == TK_INT_LIT
 }
@@ -462,7 +462,7 @@ machine int_literal_value_slice(
 }
 
 data OptI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -732,8 +732,8 @@ machine try_rewrite_node_slice(
                         _ -> none
                     },
                 10u8 -> {
-                    let left_is_literal: bool = is_int_literal_slice(header, terms, term_node.a);
-                    let right_is_literal: bool = is_int_literal_slice(header, terms, term_node.b);
+                    let left_is_literal: bool8 = is_int_literal_slice(header, terms, term_node.a);
+                    let right_is_literal: bool8 = is_int_literal_slice(header, terms, term_node.b);
                     let left_value: i64 = int_literal_value_slice(header, terms, term_node.a);
                     let right_value: i64 = int_literal_value_slice(header, terms, term_node.b);
                     match left_is_literal && right_is_literal {
@@ -787,8 +787,8 @@ machine try_rewrite_node_slice(
                     }
                 },
                 11u8 -> {
-                    let left_is_literal: bool = is_int_literal_slice(header, terms, term_node.a);
-                    let right_is_literal: bool = is_int_literal_slice(header, terms, term_node.b);
+                    let left_is_literal: bool8 = is_int_literal_slice(header, terms, term_node.a);
+                    let right_is_literal: bool8 = is_int_literal_slice(header, terms, term_node.b);
                     let left_value: i64 = int_literal_value_slice(header, terms, term_node.a);
                     let right_value: i64 = int_literal_value_slice(header, terms, term_node.b);
                     match left_is_literal && right_is_literal {
@@ -811,8 +811,8 @@ machine try_rewrite_node_slice(
                     }
                 },
                 12u8 -> {
-                    let left_is_literal: bool = is_int_literal_slice(header, terms, term_node.a);
-                    let right_is_literal: bool = is_int_literal_slice(header, terms, term_node.b);
+                    let left_is_literal: bool8 = is_int_literal_slice(header, terms, term_node.a);
+                    let right_is_literal: bool8 = is_int_literal_slice(header, terms, term_node.b);
                     let left_value: i64 = int_literal_value_slice(header, terms, term_node.a);
                     let right_value: i64 = int_literal_value_slice(header, terms, term_node.b);
                     match left_is_literal && right_is_literal {
@@ -1040,13 +1040,13 @@ machine term_arity(
 }
 
 public data FindFrame [copy] {
-    post: bool;
+    post: bool8;
     term_id: u32;
 }
 
 data FindResult [copy] {
     hit: RewriteHit;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine find_rewrite_stack_slice(
@@ -1132,7 +1132,7 @@ machine find_rewrite_stack_slice(
 machine is_visited(
     visited: @[u64],
     term_index: u32
-) -> bool
+) -> bool8
     reaches none {
     let word_index: u64 = (term_index >> 6u32) as u64;
     match word_index >= visited.length {
@@ -1152,7 +1152,7 @@ machine mark_reachable_stack_slice(
     stack: @mutable [u32],
     stack_depth: u64,
     remaining_unvisited: u32
-) -> bool
+) -> bool8
     requires stack_depth <= stack.length && stack_depth <= 1000000000u64 && remaining_unvisited <= 1000000000u32
     reaches none
     terminates by 3u64 * (remaining_unvisited as u64) + stack_depth {
@@ -1212,7 +1212,7 @@ machine rebuild_bottom_up_slice(
     mapped: @mutable [u32],
     term_index: u32,
     orig_count: u32
-) -> bool
+) -> bool8
     requires (orig_count as u64) <= terms.length && (orig_count as u64) <= mapped.length && term_index <= orig_count
     reaches none
     terminates by orig_count - term_index {
@@ -1538,7 +1538,7 @@ public machine normalize_transport_term(
 public machine classify_bitwise_and_closed_bound_slice(
     header: @EvalArenaHeader,
     terms: @[EvalTerm],
-    strict: bool,
+    strict: bool8,
     lhs: u32,
     rhs: u32
 ) -> u8
@@ -1554,7 +1554,7 @@ public machine classify_bitwise_and_closed_bound_slice(
             match is_int_literal_slice(header, terms, term_node.b) && int_literal_value_slice(header, terms, term_node.b) >= 0i64 {
                 true -> {
                     let mask_value: i64 = int_literal_value_slice(header, terms, term_node.b);
-                    let bound_holds: bool = match strict {
+                    let bound_holds: bool8 = match strict {
                         true -> mask_value < right_value,
                         _ -> mask_value <= right_value
                     };
@@ -1567,7 +1567,7 @@ public machine classify_bitwise_and_closed_bound_slice(
                     match is_int_literal_slice(header, terms, term_node.a) && int_literal_value_slice(header, terms, term_node.a) >= 0i64 {
                         true -> {
                             let mask_value: i64 = int_literal_value_slice(header, terms, term_node.a);
-                            let bound_holds: bool = match strict {
+                            let bound_holds: bool8 = match strict {
                                 true -> mask_value < right_value,
                                 _ -> mask_value <= right_value
                             };
@@ -1589,7 +1589,7 @@ public machine classify_bitwise_and_closed_bound_slice(
                 true -> {
                     let term_node: EvalTerm = terms[rhs as u64];
                     let left_value: i64 = int_literal_value_slice(header, terms, lhs);
-                    let lower_holds: bool = match strict {
+                    let lower_holds: bool8 = match strict {
                         true -> left_value < 0i64,
                         _ -> left_value <= 0i64
                     };
@@ -1613,7 +1613,7 @@ public machine classify_bitwise_and_closed_bound_slice(
 
 public machine classify_bitwise_and_closed_bound(
     arena: @EvalArena,
-    strict: bool,
+    strict: bool8,
     lhs: u32,
     rhs: u32
 ) -> u8

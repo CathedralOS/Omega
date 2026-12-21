@@ -38,9 +38,9 @@ public const STAGE07_ERR_SOURCE_SELECTIONS: u64 = 7u64;
 
 public data Stage07PublicationEnvelopeResult [copy] {
     status: u64;
-    custody_matched: bool;
-    native_action_valid: bool;
-    target_matches: bool;
+    custody_matched: bool8;
+    native_action_valid: bool8;
+    target_matches: bool8;
     retained_count: u64;
 }
 
@@ -51,11 +51,11 @@ public data Stage07PublicationSpec [copy] {
     artifact_custody_hi: u64;
     requested_target_id: u32;
     accepted_symbol_index: u64;
-    has_invocation_consent: bool;
+    has_invocation_consent: bool8;
     provider_symbol_index: u32;
     binding_action: u32;
     publication_symbol_index: u32;
-    source_is_build_scope: bool;
+    source_is_build_scope: bool8;
     selection_decl_generation: u64;
     right_call_site: u64;
     consent_question_id: u32;
@@ -89,20 +89,20 @@ public machine default_stage07_publication_spec(
 }
 
 machine check_empty_checked_receiver(
-) -> bool {
+) -> bool8 {
     let recv: |s7_brecv|::CheckedBuildReceiver = |s7_brecv|::empty_checked_receiver();
     recv.invocation_scope_id == 0u64 && recv.machine_id == 0u64 && recv.receiver_position == 0u64
 }
 
 machine check_phase1_production_and_consent(
     spec: Stage07PublicationSpec
-) -> bool {
-    let ok_ap: bool = |s7_ap|::symbol_key_equals(
+) -> bool8 {
+    let ok_ap: bool8 = |s7_ap|::symbol_key_equals(
         |s7_ap|::SymbolKey { arena_index: 1u64, generation: 1u64 },
         |s7_ap|::SymbolKey { arena_index: spec.accepted_symbol_index, generation: 1u64 }
     );
-    let ok_recv: bool = check_empty_checked_receiver();
-    let ok_consent: bool = |s7_bcust|::check_invocation_source_consent(
+    let ok_recv: bool8 = check_empty_checked_receiver();
+    let ok_consent: bool8 = |s7_bcust|::check_invocation_source_consent(
         true,
         |s7_bcust|::TerminalProductionCustody { has_invocation_consent: spec.has_invocation_consent }
     ) == |s7_bcust|::CUSTODY_OK;
@@ -110,13 +110,13 @@ machine check_phase1_production_and_consent(
 }
 
 machine check_empty_review_inventory(
-) -> bool {
+) -> bool8 {
     let inv: |s7_pr|::ReviewInventoryTable = |s7_pr|::review_inventory_empty();
     inv.entry_count == 0u64 && !inv.use_slots
 }
 
 machine check_normalized_review_roots(
-) -> bool {
+) -> bool8 {
     let provider_bodies: [u32; 1] = [20u32];
     mutable roots_out: [u32; 2] = [0u32, 0u32];
     let count: u64 = |s7_ppr|::normalize_review_roots(true, 10u32, @provider_bodies[..], @mutable roots_out[..]);
@@ -125,19 +125,19 @@ machine check_normalized_review_roots(
 
 machine check_phase2_review_and_protocol(
     spec: Stage07PublicationSpec
-) -> bool {
-    let ok_pr: bool = check_empty_review_inventory();
-    let ok_ps: bool = |s7_ps_entry|::symbol_key_equals(
+) -> bool8 {
+    let ok_pr: bool8 = check_empty_review_inventory();
+    let ok_ps: bool8 = |s7_ps_entry|::symbol_key_equals(
         |s7_ps|::SymbolKey { arena_index: 1u32, generation: 1u32 },
         |s7_ps|::SymbolKey { arena_index: spec.provider_symbol_index, generation: 1u32 }
     );
-    let ok_pbc: bool = |s7_pbc_entry|::verify_native_action_agreement(spec.binding_action, |s7_pbc|::BUILD_OP_NATIVE_BINDING) == |s7_pbc|::COMPANION_OK;
-    let ok_ppr: bool = check_normalized_review_roots();
+    let ok_pbc: bool8 = |s7_pbc_entry|::verify_native_action_agreement(spec.binding_action, |s7_pbc|::BUILD_OP_NATIVE_BINDING) == |s7_pbc|::COMPANION_OK;
+    let ok_ppr: bool8 = check_normalized_review_roots();
     ok_pr && ok_ps && ok_pbc && ok_ppr
 }
 
 machine check_written_declaration_invalid_origin(
-) -> bool {
+) -> bool8 {
     let empty_nodes: [|s7_sp|::SymbolOriginNode; 0] = [];
     let res: |s7_sp|::WrittenDeclResult = |s7_sp|::written_declaration(@empty_nodes[..], 0u32, 0u8);
     res.error == |s7_sp|::SP_ERR_INVALID_ORIGIN && res.symbol_index == 0u32
@@ -145,24 +145,24 @@ machine check_written_declaration_invalid_origin(
 
 machine check_phase3_supply_and_questions(
     spec: Stage07PublicationSpec
-) -> bool {
-    let ok_pps: bool = |s7_pps|::symbol_equals(
+) -> bool8 {
+    let ok_pps: bool8 = |s7_pps|::symbol_equals(
         |s7_pps|::SymbolIdentity { arena_index: 1u32, generation: 1u32 },
         |s7_pps|::SymbolIdentity { arena_index: spec.publication_symbol_index, generation: 1u32 }
     );
-    let ok_psq: bool = |s7_psq_entry|::resolve_selection_purpose(spec.source_is_build_scope, false, 0u64, false, 0u64) == |s7_psq|::PURPOSE_BUILD;
-    let ok_sp: bool = check_written_declaration_invalid_origin();
+    let ok_psq: bool8 = |s7_psq_entry|::resolve_selection_purpose(spec.source_is_build_scope, false, 0u64, false, 0u64) == |s7_psq|::PURPOSE_BUILD;
+    let ok_sp: bool8 = check_written_declaration_invalid_origin();
     ok_pps && ok_psq && ok_sp
 }
 
 machine check_phase4_source_selections(
     spec: Stage07PublicationSpec
-) -> bool {
-    let ok_sd: bool = |s7_sd|::symbol_is_valid(|s7_sd|::SymbolHandle { arena_index: 1u64, generation: spec.selection_decl_generation });
-    let ok_sq: bool = |s7_sq|::call_site_less_than(0u64, 1u64, 0u64, spec.right_call_site);
+) -> bool8 {
+    let ok_sd: bool8 = |s7_sd|::symbol_is_valid(|s7_sd|::SymbolHandle { arena_index: 1u64, generation: spec.selection_decl_generation });
+    let ok_sq: bool8 = |s7_sq|::call_site_less_than(0u64, 1u64, 0u64, spec.right_call_site);
     let consent_questions: [u32; 1] = [7u32];
-    let ok_ss: bool = |s7_ss_entry|::allows_selection_question(spec.custody_lo, spec.artifact_custody_lo, @consent_questions[..], spec.consent_question_id);
-    let ok_ssr: bool = |s7_ssr|::symbol_handle_is_valid(|s7_ssr|::SymbolHandleKey { arena_index: 1u32, generation: spec.symbol_row_generation });
+    let ok_ss: bool8 = |s7_ss_entry|::allows_selection_question(spec.custody_lo, spec.artifact_custody_lo, @consent_questions[..], spec.consent_question_id);
+    let ok_ssr: bool8 = |s7_ssr|::symbol_handle_is_valid(|s7_ssr|::SymbolHandleKey { arena_index: 1u32, generation: spec.symbol_row_generation });
     ok_sd && ok_sq && ok_ss && ok_ssr
 }
 
@@ -202,7 +202,7 @@ public machine admit_stage07_publication_closure(
 ) -> Stage07PublicationEnvelopeResult {
     let owner_custody: |s7_bb|::CustodyIdentity = |s7_bb|::CustodyIdentity { lo: spec.custody_lo, hi: spec.custody_hi };
     let artifact_custody: |s7_bb|::CustodyIdentity = |s7_bb|::CustodyIdentity { lo: spec.artifact_custody_lo, hi: spec.artifact_custody_hi };
-    let custody_ok: bool = |s7_bb|::custody_matches(owner_custody, artifact_custody);
+    let custody_ok: bool8 = |s7_bb|::custody_matches(owner_custody, artifact_custody);
     transition !custody_ok {
         true ->
             Stage07PublicationEnvelopeResult {
@@ -236,7 +236,7 @@ public machine admit_stage07_publication_closure(
                         has_captured_entry: false,
                         captured_entry: 0u64
                     };
-                    let src_ok: bool = |s7_src_entry|::custody_matches(sel_meta, spec.artifact_custody_lo, spec.artifact_custody_hi);
+                    let src_ok: bool8 = |s7_src_entry|::custody_matches(sel_meta, spec.artifact_custody_lo, spec.artifact_custody_hi);
                     transition !src_ok {
                         true ->
                             Stage07PublicationEnvelopeResult {
@@ -247,8 +247,8 @@ public machine admit_stage07_publication_closure(
                                 retained_count: 0u64
                             },
                         false -> {
-                            let native_action_ok: bool = |s7_bc|::validate_native_binding_action(0u64, true, false);
-                            let target_ok: bool = |s7_pps|::selection_applies_to_target(spec.requested_target_id, spec.requested_target_id);
+                            let native_action_ok: bool8 = |s7_bc|::validate_native_binding_action(0u64, true, false);
+                            let target_ok: bool8 = |s7_pps|::selection_applies_to_target(spec.requested_target_id, spec.requested_target_id);
                             let retained_count: u64 = retain_empty_callable_bindings_count();
                             transition !check_phase1_production_and_consent(spec) {
                                 true ->
@@ -323,7 +323,7 @@ public machine validate_stage07_publication_envelope(
 }
 
 public machine stage07_checked_program_to_psi_ready(
-) -> bool {
+) -> bool8 {
     let res: Stage07PublicationEnvelopeResult = validate_stage07_publication_envelope(42u64, 99u64, 42u64, 99u64, 1u32);
     res.status == STAGE07_OK && res.custody_matched && res.target_matches
 }
@@ -364,7 +364,7 @@ public machine stage07_choose_publication_provider_supply(
 public machine stage07_retain_publication_once(
     state: |s7_ss|::PublicationRetainState,
     requested_optimization_mask: u64,
-    produce_succeeds: bool,
+    produce_succeeds: bool8,
     produced_artifact_id: u32,
     produced_refusal_code: u32
 ) -> |s7_ss|::PublicationRetainOutcome {
@@ -375,8 +375,8 @@ public machine stage07_retain_publication_once(
 // (`#23894` applied `LoweredBuildOperand` publication on `Description` with
 // preserved `operand_span` and fail-closed error handling) into Stage 07.
 public machine stage07_plan_published_description_operand(
-    has_lowered_operand: bool,
-    lowered_operand_valid: bool,
+    has_lowered_operand: bool8,
+    lowered_operand_valid: bool8,
     lowered_application_id: u64,
     operand_span_start: u64,
     operand_span_end: u64
@@ -388,13 +388,13 @@ public machine stage07_plan_published_description_operand(
 // `#24360` non-generic package-owned native service ownership into Stage 07.
 public machine stage07_external_provider_applies_to_target(
     intrinsic_family: u8,
-    has_pinned_target: bool,
-    pinned_target_matches: bool,
-    target_is_wasm: bool,
-    target_is_fixed_image: bool
-) -> bool
+    has_pinned_target: bool8,
+    pinned_target_matches: bool8,
+    target_is_wasm: bool8,
+    target_is_fixed_image: bool8
+) -> bool8
     reaches none {
-    let target_ok: bool = !has_pinned_target || pinned_target_matches;
+    let target_ok: bool8 = !has_pinned_target || pinned_target_matches;
     match intrinsic_family {
         0u8 -> target_ok,
         1u8 -> target_ok,
@@ -405,7 +405,7 @@ public machine stage07_external_provider_applies_to_target(
 }
 
 public machine stage07_native_service_package_owner_id(
-    is_toolchain_trait: bool,
+    is_toolchain_trait: bool8,
     declaring_package_id: u64
 ) -> u64
     reaches none {

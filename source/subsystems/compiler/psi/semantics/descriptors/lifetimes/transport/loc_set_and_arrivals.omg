@@ -8,7 +8,7 @@ public data LocSet128 [copy] {
 
 public data LocSetInsertResult [copy] {
     set: LocSet128;
-    changed: bool;
+    changed: bool8;
 }
 
 public machine loc_set_empty(
@@ -18,14 +18,14 @@ public machine loc_set_empty(
 
 public machine loc_set_is_empty(
     set: LocSet128
-) -> bool {
+) -> bool8 {
     set.lo == 0u64 && set.hi == 0u64
 }
 
 public machine loc_set_eq(
     a: LocSet128,
     b: LocSet128
-) -> bool {
+) -> bool8 {
     a.lo == b.lo && a.hi == b.hi
 }
 
@@ -39,7 +39,7 @@ public machine bit_mask_u64(
 public machine loc_set_contains(
     set: LocSet128,
     id: u64
-) -> bool
+) -> bool8
     requires id < 128u64 {
     transition (id < 64u64) {
         true -> {
@@ -108,8 +108,8 @@ public data ContentsStep [copy] {
 public machine contents_step_may_match(
     left: ContentsStep,
     right: ContentsStep
-) -> bool {
-    let valid_kinds: bool = left.kind >= 1u64 && left.kind <= 5u64 && right.kind >= 1u64 && right.kind <= 5u64;
+) -> bool8 {
+    let valid_kinds: bool8 = left.kind >= 1u64 && left.kind <= 5u64 && right.kind >= 1u64 && right.kind <= 5u64;
     transition (!valid_kinds) {
         true -> false,
         false -> {
@@ -136,8 +136,8 @@ public data FlowBindingSpec [copy] {
     source_kind: u64;
     access: u64;
     source_access: u64;
-    has_captured_storage: bool;
-    captured_is_element: bool;
+    has_captured_storage: bool8;
+    captured_is_element: bool8;
     captured_descriptor_id: u64;
     parameter_id: u64;
 }
@@ -145,7 +145,7 @@ public data FlowBindingSpec [copy] {
 public machine flow_binding_accepts_access(
     actual_access: u64,
     param_access: u64
-) -> bool {
+) -> bool8 {
     actual_access <= 2u64 && param_access <= 2u64 && actual_access == param_access
 }
 
@@ -154,8 +154,9 @@ public machine flow_binding_accepts_access(
 public machine indexed_borrow_source(
     binding: FlowBindingSpec
 ) -> u64 {
-    let is_borrow: bool = binding.access == 1u64 || binding.access == 2u64;
-    let eligible: bool = binding.source_kind == 1u64 && is_borrow && binding.source_access == binding.access && binding.has_captured_storage && binding.captured_is_element;
+    let is_borrow: bool8 = binding.access == 1u64 || binding.access == 2u64;
+    let eligible: bool8 = binding.source_kind == 1u64 && is_borrow && binding.source_access == binding.access && binding.has_captured_storage
+        && binding.captured_is_element;
     transition (eligible) {
         true -> binding.captured_descriptor_id,
         false -> 0u64
@@ -165,13 +166,13 @@ public machine indexed_borrow_source(
 // --- live_positions.rs: DeadTailCutoff ---
 
 public data DeadTailStop [copy] {
-    has_stop: bool;
+    has_stop: bool8;
     block: u64;
     stop_ordinal: u64;
 }
 
 public data DeadTailCutoffTable [copy] {
-    acyclic: bool;
+    acyclic: bool8;
     len: u64;
     p0: DeadTailStop;
     p1: DeadTailStop;
@@ -198,7 +199,7 @@ public machine dead_tail_stops_after(
     place_id: u64,
     at_block: u64,
     at_ordinal: u64
-) -> bool
+) -> bool8
     requires table.len <= 4u64 {
     transition (!table.acyclic || place_id == 0u64 || place_id > table.len) {
         true -> false,

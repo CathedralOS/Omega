@@ -29,7 +29,7 @@ public machine mathematical_function(
 public machine quotient_family_levels(
     carrier_level: u64,
     relation_pi_arity: u64,
-    relation_returns_sort: bool,
+    relation_returns_sort: bool8,
     relation_level: u64
 ) -> |quotients|::QuotientFamilyLevels {
     |quotients|::quotient_family_levels(carrier_level, relation_pi_arity, relation_returns_sort, relation_level)

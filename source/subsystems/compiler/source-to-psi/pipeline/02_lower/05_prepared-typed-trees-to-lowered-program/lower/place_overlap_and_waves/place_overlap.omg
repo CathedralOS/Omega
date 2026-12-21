@@ -9,7 +9,7 @@ public const SEGMENT_KIND_FIXED_INDEX: u32 = 2u32;
 public const SEGMENT_KIND_DYNAMIC_INDEX: u32 = 3u32;
 
 public data ExactPlaceNode [copy] {
-    is_root: bool;
+    is_root: bool8;
     root_identifier: u32;
     parent_place: u32;
     segment_kind: u32;
@@ -50,7 +50,7 @@ public machine root_place_of(
 }
 
 data LineageOutcome [copy] {
-    reached_root: bool;
+    reached_root: bool8;
     depth: u64;
 }
 
@@ -69,7 +69,7 @@ public machine places_may_touch_with_scratch(
     subject_values: @mutable [u32],
     written_kinds: @mutable [u32],
     written_values: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let subject_root: u32 = root_place_of(places, subject_place);
     let written_root: u32 = root_place_of(places, written_place);
     match subject_root == PLACE_ABSENT || written_root == PLACE_ABSENT || subject_root != written_root {
@@ -131,7 +131,7 @@ public machine places_may_touch_with_scratch(
         left_value: u32,
         right_kind: u32,
         right_value: u32
-    ) -> bool {
+    ) -> bool8 {
         match left_kind == SEGMENT_KIND_DYNAMIC_INDEX || right_kind == SEGMENT_KIND_DYNAMIC_INDEX {
             true -> true,
             false -> left_kind == right_kind && left_value == right_value
@@ -146,7 +146,7 @@ public machine places_may_touch_with_scratch(
         written_kinds: @[u32],
         written_values: @[u32],
         written_remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by subject_remaining {
         transition subject_remaining == 0u64 || written_remaining == 0u64 {
             true -> true,
@@ -177,7 +177,7 @@ public machine places_may_touch(
     places: @[ExactPlaceNode],
     subject_place: u32,
     written_place: u32
-) -> bool {
+) -> bool8 {
     mutable subject_kinds: [u32; 16];
     mutable subject_values: [u32; 16];
     mutable written_kinds: [u32; 16];
@@ -223,7 +223,7 @@ public machine invalidate_touched_dispatches_with_scratch(
             true -> cleared_count,
             false -> {
                 let current: ActiveDispatchSelection = selections[selection_index];
-                let should_clear: bool = current.payload_parameter_count > 0u32 && places_may_touch_with_scratch(
+                let should_clear: bool8 = current.payload_parameter_count > 0u32 && places_may_touch_with_scratch(
                     places,
                     current.subject_place,
                     written_place,

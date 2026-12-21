@@ -164,7 +164,7 @@ machine entry(
     source: @[u8],
     pool: @mutable [u8],
     scratch: @mutable |local|::Captured
-) -> bool {
+) -> bool8 {
     transition {
         source.length > pool.length || name.length > pool.length - source.length -> false,
         |src|::append_bytes(pool, 0, source) != source.length -> false,

@@ -60,7 +60,7 @@ public data FullPropNode [copy] {
     kind: u8;
     float_cmp_kind: u8;
     float_format: u8;
-    has_opaque_operand: bool;
+    has_opaque_operand: bool8;
     left_node: u16;
     right_node: u16;
     child_start: u16;
@@ -82,7 +82,7 @@ public data FullPropArena {
 }
 
 public data PropBuildResult [copy] {
-    some: bool;
+    some: bool8;
     node_index: u16;
 }
 
@@ -99,7 +99,7 @@ public data ValueIdRemapEntry [copy] {
 public data ValueIdRemapTable {
     entries: [ValueIdRemapEntry; 32];
     len: u64;
-    use_offset: bool;
+    use_offset: bool8;
     add_offset: u64;
 }
 
@@ -115,7 +115,7 @@ public data WalkScratchCounts [copy] {
     visited_scalar_len: u64;
     visited_math_len: u64;
     synthetic_math_value_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data WalkScratch {
@@ -127,13 +127,13 @@ public data WalkScratch {
     visited_maths: [u16; 32];
     visited_math_len: u64;
     synthetic_math_value_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data WalkResult [copy] {
     status: u8;
-    complete: bool;
-    matched: bool;
+    complete: bool8;
+    matched: bool8;
     remaining_budget: u64;
     visited_value_count: u64;
     visited_scalar_count: u64;
@@ -269,7 +269,7 @@ public machine full_prop_push_decl_identity_into(
     scalar_refs: @mutable [u16],
     scalar_ref_len: @mutable u64,
     clause_digest_id: u64,
-    has_opaque_operand: bool,
+    has_opaque_operand: bool8,
     scalar_inputs: @[u16]
 ) -> PropBuildResult {
     let start: u64 = $scalar_ref_len;
@@ -320,7 +320,7 @@ public machine full_prop_push_decl_identity_into(
 public machine full_prop_push_decl_identity(
     arena: @mutable FullPropArena,
     clause_digest_id: u64,
-    has_opaque_operand: bool,
+    has_opaque_operand: bool8,
     scalar_inputs: @[u16]
 ) -> PropBuildResult {
     full_prop_push_decl_identity_into(
@@ -342,7 +342,7 @@ public machine value_set_contains_slice(
     ids: @[u64],
     len: u64,
     value_id: u64
-) -> bool {
+) -> bool8 {
     match len > ids.length {
         true -> false,
         false -> scan(ids, value_id, 0u64, len)
@@ -353,7 +353,7 @@ public machine value_set_contains_slice(
         value_id: u64,
         entry_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= limit && limit <= ids.length
         terminates by limit - entry_index {
         match entry_index < limit {
@@ -370,7 +370,7 @@ public machine value_set_contains_slice(
 public machine value_set_contains(
     set: @ValueIdOccurrenceSet,
     value_id: u64
-) -> bool {
+) -> bool8 {
     value_set_contains_slice(@set.ids[..], set.len, value_id)
 }
 
@@ -378,7 +378,7 @@ public machine value_set_insert_into(
     ids: @mutable [u64],
     len: @mutable u64,
     value_id: u64
-) -> bool {
+) -> bool8 {
     let cur: u64 = $len;
     match cur > ids.length {
         true -> false,
@@ -401,7 +401,7 @@ public machine value_set_insert_into(
 public machine value_set_insert(
     set: @mutable ValueIdOccurrenceSet,
     value_id: u64
-) -> bool {
+) -> bool8 {
     value_set_insert_into(@mutable set.ids[..], @mutable set.len, value_id)
 }
 
@@ -410,7 +410,7 @@ public machine value_set_union_slice_into(
     target_len: @mutable u64,
     other_ids: @[u64],
     other_len: u64
-) -> bool {
+) -> bool8 {
     match other_len > other_ids.length || $target_len > target_ids.length {
         true -> false,
         false -> scan(target_ids, target_len, other_ids, 0u64, other_len)
@@ -422,7 +422,7 @@ public machine value_set_union_slice_into(
         other_ids: @[u64],
         entry_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= limit && limit <= other_ids.length
         terminates by limit - entry_index {
         match entry_index < limit {
@@ -439,7 +439,7 @@ public machine value_set_union_slice_into(
 public machine value_set_union_into(
     target: @mutable ValueIdOccurrenceSet,
     other: @ValueIdOccurrenceSet
-) -> bool {
+) -> bool8 {
     value_set_union_slice_into(@mutable target.ids[..], @mutable target.len, @other.ids[..], other.len)
 }
 
@@ -448,7 +448,7 @@ public machine remap_table_insert_into(
     len: @mutable u64,
     old_id: u64,
     new_id: u64
-) -> bool {
+) -> bool8 {
     let limit: u64 = $len;
     match limit > entries.length {
         true -> false,
@@ -462,7 +462,7 @@ public machine remap_table_insert_into(
         new_id: u64,
         entry_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= limit && limit <= entries.length
         terminates by limit - entry_index {
         match entry_index < limit {
@@ -492,19 +492,19 @@ public machine remap_table_insert(
     table: @mutable ValueIdRemapTable,
     old_id: u64,
     new_id: u64
-) -> bool {
+) -> bool8 {
     remap_table_insert_into(@mutable table.entries[..], @mutable table.len, old_id, new_id)
 }
 
 public data RemapApplyResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public machine remap_table_try_apply_slice(
     entries: @[ValueIdRemapEntry],
     len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64,
     value_id: u64
 ) -> RemapApplyResult {
@@ -550,7 +550,7 @@ public machine remap_table_try_apply(
 public machine remap_table_apply_slice(
     entries: @[ValueIdRemapEntry],
     len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64,
     value_id: u64
 ) -> u64 {
@@ -573,7 +573,7 @@ public machine remap_table_apply(
 }
 
 data PropChildSpan [copy] {
-    ok: bool;
+    ok: bool8;
     start: u16;
     end: u16;
 }
@@ -683,9 +683,9 @@ machine run_occurrence_walk_into(
     scalar_arguments: @[u16],
     start_kind: u8,
     start_index: u16,
-    bounded: bool,
+    bounded: bool8,
     initial_budget: u64,
-    stop_on_match: bool,
+    stop_on_match: bool8,
     match_target_id: u64,
     step_budget: u64,
     pending: @mutable [WalkPendingItem],
@@ -737,8 +737,8 @@ machine run_occurrence_walk_into(
 
     machine finish(
         status: u8,
-        complete: bool,
-        matched: bool,
+        complete: bool8,
+        matched: bool8,
         budget: u64,
         counts: @WalkScratchCounts
     ) -> WalkResult {
@@ -774,11 +774,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
         visited_scalars: @mutable [u16],
@@ -871,11 +871,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         item: WalkPendingItem,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -974,11 +974,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         item: WalkPendingItem,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -1070,11 +1070,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         prop_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -1142,11 +1142,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         prop_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -1674,11 +1674,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         prop_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -1740,11 +1740,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         inner: u16,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -1797,11 +1797,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         scalar_node: u16,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -1854,11 +1854,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         left_node: u16,
         right_node: u16,
         pending: @mutable [WalkPendingItem],
@@ -1923,11 +1923,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         left_node: u16,
         right_node: u16,
         pending: @mutable [WalkPendingItem],
@@ -1992,11 +1992,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         prop_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -2007,7 +2007,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires prop_idx < prop_nodes.length && stack_len < pending.length {
-        let next_complete: bool = complete && !prop_nodes[prop_idx].has_opaque_operand;
+        let next_complete: bool8 = complete && !prop_nodes[prop_idx].has_opaque_operand;
         let start: u64 = prop_nodes[prop_idx].child_start as u64;
         let count: u64 = prop_nodes[prop_idx].child_len as u64;
         let pushed_len: u64 = push_refs_rev(prop_scalar_refs, start, count, pending, counts, stack_len);
@@ -2079,11 +2079,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         math_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -2151,11 +2151,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         math_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -2316,11 +2316,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         scalar_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -2388,11 +2388,11 @@ machine run_occurrence_walk_into(
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
         scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         scalar_arguments: @[u16],
-        bounded: bool,
+        bounded: bool8,
         budget: u64,
-        stop_on_match: bool,
+        stop_on_match: bool8,
         match_target_id: u64,
-        complete: bool,
+        complete: bool8,
         scalar_idx: u64,
         pending: @mutable [WalkPendingItem],
         visited_values: @mutable [u64],
@@ -2724,9 +2724,9 @@ machine run_occurrence_walk(
     scalars: @|scalar_terms|::FullScalarArena,
     start_kind: u8,
     start_index: u16,
-    bounded: bool,
+    bounded: bool8,
     initial_budget: u64,
-    stop_on_match: bool,
+    stop_on_match: bool8,
     match_target_id: u64,
     scratch: @mutable WalkScratch
 ) -> WalkResult {
@@ -2992,7 +2992,7 @@ public machine collect_visited_value_set_into(
     visited_value_len: u64,
     out_ids: @mutable [u64],
     out_len: @mutable u64
-) -> bool {
+) -> bool8 {
     $out_len = 0u64;
     match visited_value_len > visited_values.length {
         true -> false,
@@ -3005,7 +3005,7 @@ public machine collect_visited_value_set_into(
         out_len: @mutable u64,
         entry_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= limit && limit <= visited_values.length
         terminates by limit - entry_index {
         match entry_index < limit {
@@ -3037,7 +3037,7 @@ public machine remap_scalar_nodes_value_ids_into(
     nodes: @mutable [|scalar_terms|::FullScalarNode],
     entries: @[ValueIdRemapEntry],
     entry_len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64
 ) -> u64
     ensures result <= nodes.length {
@@ -3047,7 +3047,7 @@ public machine remap_scalar_nodes_value_ids_into(
         nodes: @mutable [|scalar_terms|::FullScalarNode],
         entries: @[ValueIdRemapEntry],
         entry_len: u64,
-        use_offset: bool,
+        use_offset: bool8,
         add_offset: u64,
         node_index: u64,
         count: u64
@@ -3085,7 +3085,7 @@ public machine remap_math_nodes_value_ids_into(
     nodes: @mutable [|scalar_terms|::MathNode],
     entries: @[ValueIdRemapEntry],
     entry_len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64
 ) -> u64
     ensures result <= nodes.length {
@@ -3095,7 +3095,7 @@ public machine remap_math_nodes_value_ids_into(
         nodes: @mutable [|scalar_terms|::MathNode],
         entries: @[ValueIdRemapEntry],
         entry_len: u64,
-        use_offset: bool,
+        use_offset: bool8,
         add_offset: u64,
         node_index: u64,
         count: u64

@@ -11,7 +11,7 @@ public trait StorageReadsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -330,7 +330,7 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         }
     ];
 
-    mutable visited: [bool; 4];
+    mutable visited: [bool8; 4];
     mutable pending: [|obs|::PendingVisit; 8] = [
         |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
         |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },

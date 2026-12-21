@@ -9,7 +9,7 @@ public trait Stage05SignatureDataDefsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -359,7 +359,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
     // 1. Named match >8 cases (12 cases) with dirty scratch, plus legacy >8 fail-closed twin.
     mutable arms_12: [|nd|::MatchArmDesc; 12];
     fill_match_arms(@mutable arms_12[..], 0u64, 12u64);
-    mutable covered_12: [bool; 12] = [
+    mutable covered_12: [bool8; 12] = [
         true,
         true,
         true,
@@ -377,7 +377,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
     assert_true(mr_12.status == |nd|::nm_ok() && mr_12.boxed_strict_motive);
 
     // Negative twin: undersized covered buffer (8 < 12) fails closed even when dirty.
-    mutable covered_8: [bool; 8] = [true, true, true, true, true, true, true, true];
+    mutable covered_8: [bool8; 8] = [true, true, true, true, true, true, true, true];
     let mr_small: |nd|::NamedMatchResult = |nd|::check_named_match_into(true, true, false, 12u64, @arms_12[..], 12u64, @mutable covered_8[..]);
     assert_true(mr_small.status == |nd|::nm_err_omitted_arm());
 
@@ -393,12 +393,12 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
     // 2. Generic application >4 params / >8 fields (10 params, 10 fields) with dirty scratch + fail-closed twins.
     mutable fields_10: [|dt|::GenericAppField; 10];
     fill_param_fields(@mutable fields_10[..], 0u64, 10u64);
-    mutable bp_10: [bool; 10] = [true, true, true, true, true, true, true, true, true, true];
+    mutable bp_10: [bool8; 10] = [true, true, true, true, true, true, true, true, true, true];
     mutable bt_10: [u64; 10];
     assert_true(|entrypoints|::check_generic_application_into(10u64, 1u64, true, @fields_10[..], 10u64, @mutable bp_10[..], @mutable bt_10[..]) == |dt|::dt_ok());
 
     // Negative twin: undersized param scratch (4 < 10) fails closed.
-    mutable bp_4: [bool; 4] = [true, true, true, true];
+    mutable bp_4: [bool8; 4] = [true, true, true, true];
     mutable bt_4: [u64; 4];
     assert_true(|dt|::check_generic_application_into(10u64, 1u64, true, @fields_10[..], 10u64, @mutable bp_4[..], @mutable bt_4[..]) == |dt|::err_unbound_param());
 
@@ -414,7 +414,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
     // 3. Record graph >8 records: 12-node mutual cycle (11 -> 10 -> ... -> 0 -> 11) + non-mutual tail node 12.
     mutable graph_13: [|dt|::RecordGraphNode; 13];
     fill_cycle_graph_13(@mutable graph_13[..], 0u64);
-    mutable vis_f: [bool; 13] = [
+    mutable vis_f: [bool8; 13] = [
         true,
         true,
         true,
@@ -429,7 +429,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
         true,
         true
     ];
-    mutable vis_b: [bool; 13] = [
+    mutable vis_b: [bool8; 13] = [
         true,
         true,
         true,

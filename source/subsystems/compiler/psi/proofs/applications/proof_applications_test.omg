@@ -27,7 +27,7 @@ public machine with_proof_apps_bufs<const Test: ProofAppsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -64,7 +64,7 @@ machine u32_list_contains(
     items: @[u32],
     item_count: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     match item_count <= items.length {
         true -> scan(items, item_count, target, 0u64),
         _ -> false
@@ -75,7 +75,7 @@ machine u32_list_contains(
         item_count: u64,
         target: u32,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires item_count <= items.length && element_index <= item_count
         terminates by item_count - element_index {
         transition element_index < item_count {

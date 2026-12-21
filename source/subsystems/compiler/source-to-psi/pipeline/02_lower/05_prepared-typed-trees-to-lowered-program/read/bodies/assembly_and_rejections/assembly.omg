@@ -26,21 +26,21 @@ public const SYM_OTHER: u64 = 0u64;
 public data TraitServiceEntry [copy] {
     symbol: u64;
     vocabulary: u64;
-    has_scope: bool;
+    has_scope: bool8;
     dep_scope: u64;
     service_reach_id: u64;
 }
 
 public data ServiceResolveResult [copy] {
     status: u64;
-    has_service: bool;
+    has_service: bool8;
     service_reach_id: u64;
 }
 
 machine scan_service_providers(
     traits: @[TraitServiceEntry],
     vocab: u64,
-    has_machine_scope: bool,
+    has_machine_scope: bool8,
     machine_scope: u64,
     idx: u64,
     found_count: u64,
@@ -80,7 +80,7 @@ machine scan_service_providers(
             },
         true -> {
             let t: TraitServiceEntry = traits[idx];
-            let scope_ok: bool = !has_machine_scope || (t.has_scope && t.dep_scope == machine_scope);
+            let scope_ok: bool8 = !has_machine_scope || (t.has_scope && t.dep_scope == machine_scope);
             match t.vocabulary == vocab && scope_ok {
                 false -> scan_service_providers(traits, vocab, has_machine_scope, machine_scope, idx + 1u64, found_count, found_reach),
                 true -> {
@@ -103,7 +103,7 @@ machine ceiling_contains(
     ceiling: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ceiling.length
     terminates by ceiling.length - idx {
     match idx < ceiling.length {
@@ -120,9 +120,9 @@ machine ceiling_contains(
 public machine resolve_service_authority(
     authority: u64,
     traits: @[TraitServiceEntry],
-    has_machine_scope: bool,
+    has_machine_scope: bool8,
     machine_scope: u64,
-    has_written_ceiling: bool,
+    has_written_ceiling: bool8,
     written_ceiling: @[u64]
 ) -> ServiceResolveResult {
     match authority {
@@ -169,7 +169,7 @@ machine widths_match_loop(
     actual_bits: @[u64],
     expected_bits: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires actual_bits.length == expected_bits.length
     requires idx <= actual_bits.length
     terminates by actual_bits.length - idx {
@@ -185,12 +185,12 @@ machine widths_match_loop(
 
 // Mirrors assembly.rs::assembly_register_operation validation.
 public machine validate_register_operation(
-    admitted_by_catalog: bool,
-    has_contract: bool,
+    admitted_by_catalog: bool8,
+    has_contract: bool8,
     actual_bits: @[u64],
     expected_bits: @[u64],
-    resolved_has_service: bool,
-    op_requires_service: bool
+    resolved_has_service: bool8,
+    op_requires_service: bool8
 ) -> u64 {
     match !admitted_by_catalog || !has_contract {
         true -> ASM_FOREIGN,
@@ -212,11 +212,11 @@ public machine validate_register_operation(
 
 // Mirrors assembly.rs::assembly_sealed_msr_entry_write operand classification.
 public machine classify_msr_entry_stub(
-    is_name_node: bool,
-    symbol_valid: bool,
+    is_name_node: bool8,
+    symbol_valid: bool8,
     symbol_class: u64,
-    has_static_app: bool,
-    has_machine_decl: bool
+    has_static_app: bool8,
+    has_machine_decl: bool8
 ) -> u64 {
     match !is_name_node || !symbol_valid {
         true -> ASM_NOT_STUB,
@@ -249,7 +249,7 @@ machine pop_assembly_scc_members(
     tarjan_length: u64,
     member_count: u64,
     tarjan_stack: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     scc_members: @mutable [u64]
 ) -> AssemblySccPopResult
     requires block_count <= MAX_ASSEMBLY_BLOCKS
@@ -296,7 +296,7 @@ machine mark_assembly_scc_cycle_members(
     block_count: u64,
     member_count: u64,
     scc_members: @[u64],
-    on_cycle: @mutable [bool]
+    on_cycle: @mutable [bool8]
 ) -> u64
     requires block_count <= MAX_ASSEMBLY_BLOCKS
     requires scc_members.length >= block_count
@@ -322,7 +322,7 @@ machine mark_assembly_scc_cycle_members(
 machine run_assembly_tarjan_dfs(
     budget: u64,
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
     dfs_length: u64,
@@ -330,8 +330,8 @@ machine run_assembly_tarjan_dfs(
     next_time: u64,
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
-    on_cycle: @mutable [bool],
+    on_stack: @mutable [bool8],
+    on_cycle: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_nodes: @mutable [u64],
     dfs_edges: @mutable [u64],
@@ -571,14 +571,14 @@ machine run_assembly_tarjan_dfs(
 machine scan_assembly_scc_roots(
     start_block: u64,
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
     next_time: u64,
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
-    on_cycle: @mutable [bool],
+    on_stack: @mutable [bool8],
+    on_cycle: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_nodes: @mutable [u64],
     dfs_edges: @mutable [u64],
@@ -675,9 +675,9 @@ machine scan_assembly_scc_roots(
 machine find_first_unranked_cyclic_step(
     block_index: u64,
     block_count: u64,
-    reachable: @[bool],
-    has_ranking: @[bool],
-    on_cycle: @[bool]
+    reachable: @[bool8],
+    has_ranking: @[bool8],
+    on_cycle: @[bool8]
 ) -> u64
     requires block_count <= on_cycle.length
     requires block_count <= reachable.length
@@ -700,8 +700,8 @@ machine zero_assembly_scc_scratch_step(
     block_count: u64,
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
-    on_cycle: @mutable [bool]
+    on_stack: @mutable [bool8],
+    on_cycle: @mutable [bool8]
 )
     requires block_count <= disc.length
     requires block_count <= low.length
@@ -727,14 +727,14 @@ machine zero_assembly_scc_scratch_step(
 // Returns `block_count` if all cyclic reachable blocks are ranked.
 public machine find_first_unranked_cyclic_block_scc_into(
     block_count: u64,
-    reachable: @[bool],
-    has_ranking: @[bool],
+    reachable: @[bool8],
+    has_ranking: @[bool8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
-    on_cycle: @mutable [bool],
+    on_stack: @mutable [bool8],
+    on_cycle: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_nodes: @mutable [u64],
     dfs_edges: @mutable [u64],
@@ -776,8 +776,8 @@ public machine find_first_unranked_cyclic_block_scc_into(
 
 public machine find_first_unranked_cyclic_block_scc(
     block_count: u64,
-    reachable: @[bool],
-    has_ranking: @[bool],
+    reachable: @[bool8],
+    has_ranking: @[bool8],
     succ_offsets: @[u32],
     succ_targets: @[u32]
 ) -> u64
@@ -789,8 +789,8 @@ public machine find_first_unranked_cyclic_block_scc(
     ensures result <= block_count {
     mutable disc: [u64; 64];
     mutable low: [u64; 64];
-    mutable on_stack: [bool; 64];
-    mutable on_cycle: [bool; 64];
+    mutable on_stack: [bool8; 64];
+    mutable on_cycle: [bool8; 64];
     mutable tarjan_stack: [u64; 64];
     mutable dfs_nodes: [u64; 64];
     mutable dfs_edges: [u64; 64];
@@ -816,12 +816,12 @@ machine init_assembly_must_init_step(
     block_index: u64,
     block_count: u64,
     all_scratch_mask: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     block_gen: @[u64],
     block_kill: @[u64],
     in_init: @mutable [u64],
     out_init: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -915,9 +915,9 @@ machine enqueue_assembly_succs_step(
     succ_edge_index: u64,
     succ_edge_end: u64,
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     succ_targets: @[u32],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -969,7 +969,7 @@ machine assembly_must_init_worklist_loop(
     worklist_length: u64,
     block_count: u64,
     all_scratch_mask: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     block_gen: @[u64],
     block_kill: @[u64],
     succ_offsets: @[u32],
@@ -978,7 +978,7 @@ machine assembly_must_init_worklist_loop(
     pred_sources: @[u32],
     in_init: @mutable [u64],
     out_init: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires block_count <= MAX_ASSEMBLY_BLOCKS
@@ -1082,7 +1082,7 @@ machine assembly_must_init_worklist_loop(
 public machine solve_assembly_must_init_worklist(
     block_count: u64,
     all_scratch_mask: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     block_gen: @[u64],
     block_kill: @[u64],
     succ_offsets: @[u32],
@@ -1091,7 +1091,7 @@ public machine solve_assembly_must_init_worklist(
     pred_sources: @[u32],
     in_init: @mutable [u64],
     out_init: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires block_count <= MAX_ASSEMBLY_BLOCKS

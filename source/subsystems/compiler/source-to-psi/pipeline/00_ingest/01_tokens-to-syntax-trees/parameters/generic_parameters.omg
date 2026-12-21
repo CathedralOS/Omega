@@ -35,7 +35,7 @@ public data Issue [copy] {
     case Duplicate(name: |spans|::SyntaxSpan);
     case SomeOutsideData;
     case MachineBounds;
-    case RetiredMachine(name: |spans|::SyntaxSpan, in_trait: bool);
+    case RetiredMachine(name: |spans|::SyntaxSpan, in_trait: bool8);
     case Relation(name: |spans|::SyntaxSpan, issue: |families|::Issue);
     case RemovedBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
     case PropertyBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
@@ -177,7 +177,7 @@ machine word(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     spelling: @[u8]
-) -> bool {
+) -> bool8 {
     cursor.pos < cursor.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), spelling)
 }
 
@@ -190,13 +190,13 @@ machine duplicate(
     lifetimes: u32,
     types: u32,
     offset: u32
-) -> bool
+) -> bool8
     terminates by 4294967295u32 - offset
     crashes? Trap {
     let lifetime: u64 = (lifetimes as u64) + (offset as u64);
     let index: u64 = (types as u64) + (offset as u64);
-    let named_lifetime: bool = lifetime < (page.lifetime_count as u64) && lifetime < page.lifetimes.length;
-    let named_type: bool = index < (page.type_count as u64) && index < page.types.length;
+    let named_lifetime: bool8 = lifetime < (page.lifetime_count as u64) && lifetime < page.lifetimes.length;
+    let named_type: bool8 = index < (page.type_count as u64) && index < page.types.length;
     transition {
         offset >= page.lifetime_count && offset >= page.type_count -> false,
         named_lifetime && same_name(source, name, page.lifetimes[lifetime].source_span.span) -> true,
@@ -209,7 +209,7 @@ machine same_name(
     source: @[u8],
     left: |spans|::SyntaxSpan,
     right: |spans|::SyntaxSpan
-) -> bool
+) -> bool8
     crashes? Trap {
     left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length && |keywords|::lexeme_equals(
         @source[left.start..left.end],
@@ -242,8 +242,8 @@ machine parse_binder(
     crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let is_some: bool = word(source, stream, cursor, "some") && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, next));
-    let is_const: bool = word(source, stream, cursor, "const");
+    let is_some: bool8 = word(source, stream, cursor, "some") && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, next));
+    let is_const: bool8 = word(source, stream, cursor, "const");
     transition {
         code == |input|::PUNCT_LEFT_BRACKET -> refuse(cursor, Issue::LeadingBounds),
         code == TICK && tables.generics.type_count != types -> refuse(cursor, Issue::LateLifetime),
@@ -257,9 +257,9 @@ machine parse_binder(
                 |input|::IdentifierResult::Refused { refusal } -> Binder::Refused { error: Error::Identifier { refusal: refusal }, site: at_name },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let name: |spans|::SyntaxSpan = member.source_span.span;
-                    let repeated: bool = duplicate(source, name, @tables.generics, lifetimes, types, 0u32);
+                    let repeated: bool8 = duplicate(source, name, @tables.generics, lifetimes, types, 0u32);
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    let colon: bool = |input|::cursor_code(stream, rest) == COLON;
+                    let colon: bool8 = |input|::cursor_code(stream, rest) == COLON;
                     transition {
                         code == MACHINE -> refuse(cursor, Issue::RetiredMachine { name: name, in_trait: syntax in Syntax::TraitRequirements }),
                         is_const && !colon -> Binder::Refused { error: expected(COLON), site: rest },
@@ -333,8 +333,8 @@ machine annotated(
     cursor: |input|::ParserCursor,
     generation: u32,
     name: |ids|::Identifier,
-    is_const: bool,
-    repeated: bool,
+    is_const: bool8,
+    repeated: bool8,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Binder
@@ -383,7 +383,7 @@ machine append(
     kind: |decl|::TypeParameterKind,
     page: @mutable |decl|::GenericParameterPage
 ) -> Binder {
-    let brackets: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET;
+    let brackets: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET;
     transition {
         brackets && (kind in |decl|::TypeParameterKind::Machine || kind in |decl|::TypeParameterKind::InferredMachine) -> refuse(cursor, Issue::MachineBounds),
         _ -> {

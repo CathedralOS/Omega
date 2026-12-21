@@ -18,7 +18,7 @@ machine type_predicates(
     parameters: @[|machines|::StateParameterNode],
     clauses: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
-    machine_contract: bool,
+    machine_contract: bool8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     transition facts.count > 0 {
@@ -40,7 +40,7 @@ machine type_predicate_facts(
     parameters: @[|machines|::StateParameterNode],
     clauses: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
-    machine_contract: bool,
+    machine_contract: bool8,
     offset: u32,
     previous: u32,
     stack: @mutable |work|::ExprWorkStack,
@@ -75,7 +75,7 @@ machine type_predicate_facts(
                         true -> value,
                         false -> |rel|::PageHandle { .. }
                     };
-                    let proof: bool = fact in |machines|::ProofFact::Expression && |proofs|::proof_application(tables, resolved, value, stack, typed);
+                    let proof: bool8 = fact in |machines|::ProofFact::Expression && |proofs|::proof_application(tables, resolved, value, stack, typed);
                     match !proof {
                         true -> {
                             match fact in |machines|::ProofFact::Expression {
@@ -175,7 +175,7 @@ machine check_widths(
             let id: u64 = binder as u64;
             // An entry requirement can constrain a runtime value as well.
             // Widths also need a static parameter at the declaration.
-            let width: bool = id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1];
+            let width: bool8 = id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1];
             transition width && (!|membership|::const_parameter(@tables.generics, resolved, binder) || !positive(
                     tables,
                     resolved,
@@ -197,7 +197,7 @@ machine check_widths(
         contract: |rel|::PageHandleSpan,
         binder: u32,
         left: u32
-    ) -> bool
+    ) -> bool8
         terminates by left {
         let index: u64 = (contract.start.arena_index as u64) + (left as u64);
         transition {
@@ -219,7 +219,7 @@ machine check_widths(
         facts: |rel|::PageHandleSpan,
         binder: u32,
         left: u32
-    ) -> bool
+    ) -> bool8
         terminates by left {
         let index: u64 = (facts.start.arena_index as u64) + (left as u64);
         transition {
@@ -231,13 +231,13 @@ machine check_widths(
                     _ -> |rel|::PageHandle { .. }
                 };
                 let id: u64 = handle.arena_index as u64;
-                let established: bool = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
+                let established: bool8 = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
                     true -> {
                         let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
                         match node {
                             |exprs|::ExpressionNode::Binary { expression } -> {
-                                let greater: bool = expression.operator in |exprs|::BinaryOperator::Greater;
-                                let less: bool = expression.operator in |exprs|::BinaryOperator::Less;
+                                let greater: bool8 = expression.operator in |exprs|::BinaryOperator::Greater;
+                                let less: bool8 = expression.operator in |exprs|::BinaryOperator::Less;
                                 let subject: u64 = match less {
                                     true -> expression.right.arena_index as u64,
                                     false -> expression.left.arena_index as u64

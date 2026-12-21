@@ -13,7 +13,7 @@ public data Requested {
 public machine retain(
     profile: @mutable Requested,
     value: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         profile.length != 0 || !|validation|::take_value_admissible(value) -> false,
         !|bytes|::valid_utf8(value) || !|bytes|::no_nul(value) -> false,

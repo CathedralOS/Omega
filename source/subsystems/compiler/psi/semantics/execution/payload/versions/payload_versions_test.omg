@@ -8,7 +8,7 @@ public trait PsiSemanticsPayloadVersionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -69,7 +69,7 @@ public machine scalar_capture_dataflow_test()
     let redef_vals: [u64; 1] = [99u64];
 
     mutable versions: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued: [bool; 3] = [false, false, false];
+    mutable queued: [bool8; 3] = [false, false, false];
     mutable queue: [u64; 16] = [
         0u64,
         0u64,
@@ -107,7 +107,7 @@ public machine scalar_capture_dataflow_test()
 
     // Value 99 is redefined at step 1 on one incoming path -> join at step 2 becomes false!
     mutable versions2: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued2: [bool; 3] = [false, false, false];
+    mutable queued2: [bool8; 3] = [false, false, false];
     let bad_res: u8 = |ver|::solve_scalar_capture(
         @steps[..],
         @defs[..],
@@ -147,7 +147,7 @@ public machine version_flow_modes_test()
         }
     ];
     mutable versions: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued: [bool; 3] = [false, false, false];
+    mutable queued: [bool8; 3] = [false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Completed(0) starts true AFTER step 0's write -> reaches obs 2 unchanged!
@@ -167,7 +167,7 @@ public machine version_flow_modes_test()
 
     // Before(0) sees step 0's own modification -> killed before obs 2!
     mutable versions2: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued2: [bool; 3] = [false, false, false];
+    mutable queued2: [bool8; 3] = [false, false, false];
     let before_res: u8 = |ver|::version_flow_from(
         @steps[..],
         @edges[..],
@@ -262,7 +262,7 @@ public machine dense_version_flow_and_entry_fast_path_test()
     // Mask with only clean path {e0, e2} = 0b0101 = 5 -> preserved!
     let clean_mask: [u64; 1] = [5u64];
     mutable versions_ok: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    mutable queued_ok: [bool; 4] = [false, false, false, false];
+    mutable queued_ok: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 16] = [
         0u64,
         0u64,
@@ -299,7 +299,7 @@ public machine dense_version_flow_and_entry_fast_path_test()
     // Mask including dirty branch {e0, e1, e2, e3} = 0b1111 = 15 -> modified along e1->e3 -> VER_OK_FALSE!
     let dirty_mask: [u64; 1] = [15u64];
     mutable versions_bad: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    mutable queued_bad: [bool; 4] = [false, false, false, false];
+    mutable queued_bad: [bool8; 4] = [false, false, false, false];
     let bad_res: u8 = |ver|::version_flow_from_dense(
         @steps[..],
         @edges[..],

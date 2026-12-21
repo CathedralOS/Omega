@@ -203,25 +203,25 @@ public machine read_u64_le(
 
 public machine is_valid_memory_ordering(
     ord: u8
-) -> bool {
+) -> bool8 {
     ord >= TAG_ORD_NO_ORDERING && ord <= TAG_ORD_GLOBAL_ORDER
 }
 
 public machine is_valid_fence_ordering(
     ord: u8
-) -> bool {
+) -> bool8 {
     ord >= TAG_FENCE_RECEIVE && ord <= TAG_FENCE_RECEIVE_PUBLISH
 }
 
 public machine is_valid_rmw_op(
     op: u8
-) -> bool {
+) -> bool8 {
     op >= TAG_RMW_FETCH_ADD && op <= TAG_RMW_FETCH_XOR
 }
 
 public machine is_canonical_once_custody(
     c: OnceCustodyRecord
-) -> bool {
+) -> bool8 {
     (c.attempt == TAG_ATTEMPT_SINGLE_ATTEMPT && c.observation == TAG_OBSERVATION_OBSERVING && c.outcome_identity == TAG_OUTCOME_COMPARE_EXCHANGE_ONCE)
         || (c.attempt == TAG_ATTEMPT_SINGLE_ATTEMPT && c.observation == TAG_OBSERVATION_NON_OBSERVING && c.outcome_identity == TAG_OUTCOME_TRY_EXCHANGE_ONCE)
 }
@@ -264,8 +264,8 @@ public machine decode_once_custody(
                     let b0: u8 = buf[offset];
                     let b1: u8 = buf[offset + 1u64];
                     let b2: u8 = buf[offset + 2u64];
-                    let tags_ok: bool = (b0 == TAG_ATTEMPT_DECISIVE || b0 == TAG_ATTEMPT_SINGLE_ATTEMPT) && (b1 == TAG_OBSERVATION_OBSERVING || b1 == TAG_OBSERVATION_NON_OBSERVING)
-                        && (b2 >= TAG_OUTCOME_COMPARE_EXCHANGE && b2 <= TAG_OUTCOME_TRY_EXCHANGE_ONCE);
+                    let tags_ok: bool8 = (b0 == TAG_ATTEMPT_DECISIVE || b0 == TAG_ATTEMPT_SINGLE_ATTEMPT) && (b1 == TAG_OBSERVATION_OBSERVING
+                        || b1 == TAG_OBSERVATION_NON_OBSERVING) && (b2 >= TAG_OUTCOME_COMPARE_EXCHANGE && b2 <= TAG_OUTCOME_TRY_EXCHANGE_ONCE);
                     match tags_ok {
                         false -> DecodeOnceCustody { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                         true -> {

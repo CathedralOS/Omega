@@ -24,8 +24,8 @@ public data ReceiptRecord [copy] {
 
 public data StagedEntryRecord [copy] {
     path_id: u32;
-    is_regular_file: bool;
-    is_sealed: bool;
+    is_regular_file: bool8;
+    is_sealed: bool8;
 }
 
 public data SettlementRecord [copy] {
@@ -50,9 +50,9 @@ public data EntryMetadata [copy] {
     len: u64;
     mode: u32;
     nlink: u64;
-    is_symlink: bool;
-    is_file: bool;
-    is_dir: bool;
+    is_symlink: bool8;
+    is_file: bool8;
+    is_dir: bool8;
 }
 
 // Lookup staged entry status for staged_path_id.
@@ -69,8 +69,7 @@ machine lookup_staged_entry(
         remaining: u64
     ) -> u8
         requires remaining <= staged.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> 0u8,
             true -> {
@@ -122,8 +121,7 @@ public machine settle_build_output_obligations(
         remaining: u64
     ) -> SettleResult
         requires remaining <= obligations.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> SettleResult { status: 0u8, count: obligations.length, offending_idx: 0u64 },
             true -> {
@@ -177,8 +175,7 @@ public machine settle_build_output_obligations(
     )
         requires obligations.length <= out.length
         requires remaining <= obligations.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -204,7 +201,7 @@ public machine settle_build_output_obligations(
 public machine metadata_unchanged(
     initial: EntryMetadata,
     observed: EntryMetadata
-) -> bool {
+) -> bool8 {
     initial.dev == observed.dev && initial.ino == observed.ino && initial.ctime_sec == observed.ctime_sec && initial.ctime_nsec == observed.ctime_nsec
         && initial.mtime_sec == observed.mtime_sec && initial.mtime_nsec == observed.mtime_nsec && initial.len == observed.len && initial.mode == observed.mode
         && initial.is_symlink == observed.is_symlink && initial.is_file == observed.is_file && initial.is_dir == observed.is_dir
@@ -214,7 +211,7 @@ public machine verify_file_metadata(
     classified: EntryMetadata,
     opened: EntryMetadata,
     expected_len: u64,
-    expected_exec: bool
+    expected_exec: bool8
 ) -> u8 {
     match classified.is_symlink || !classified.is_file || classified.is_dir {
         true -> 1u8,
@@ -222,7 +219,7 @@ public machine verify_file_metadata(
             match !metadata_unchanged(classified, opened) {
                 true -> 2u8,
                 false -> {
-                    let is_exec: bool = (opened.mode & 73u32) != 0u32;
+                    let is_exec: bool8 = (opened.mode & 73u32) != 0u32;
                     match opened.len != expected_len || is_exec != expected_exec {
                         true -> 3u8,
                         false ->
@@ -242,26 +239,25 @@ public data ExpectedEntrySlot [copy] {
     path_key: u64;
     kind: u8;
     expected_len: u64;
-    remaining: bool;
+    remaining: bool8;
 }
 
 public data ExpectedEntryTakeResult [copy] {
-    found: bool;
+    found: bool8;
     kind: u8;
     expected_len: u64;
 }
 
 public data ExpectedMissingResult [copy] {
-    has_missing: bool;
+    has_missing: bool8;
     path_key: u64;
 }
 
 public machine expected_entries_strictly_sorted(
     entries: @[ExpectedEntrySlot],
     count: u64
-) -> bool
-    requires count <= entries.length
-{
+) -> bool8
+    requires count <= entries.length {
     transition count <= 1u64 {
         true -> true,
         false -> walk(entries, count, 0u64)
@@ -271,12 +267,11 @@ public machine expected_entries_strictly_sorted(
         entries: @[ExpectedEntrySlot],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= entries.length
         requires count >= 2u64
         requires idx <= count - 1u64
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count - 1u64 {
             false -> true,
             true -> {
@@ -296,8 +291,7 @@ public machine take_expected_entry(
     count: u64,
     target_key: u64
 ) -> ExpectedEntryTakeResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match expected_entries_strictly_sorted(entries, count) {
         false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
         true -> {
@@ -332,8 +326,7 @@ public machine take_expected_entry(
         cap: u64,
         target: u64
     ) -> u64
-        requires cap <= entries.length
-    {
+        requires cap <= entries.length {
         transition cap == 0u64 {
             true -> cap,
             false -> {
@@ -380,8 +373,7 @@ public machine take_expected_entry(
     ) -> u64
         requires cap <= entries.length
         requires lo <= cap && span <= cap - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> cap,
             false -> {
@@ -419,8 +411,7 @@ public machine first_missing_expected_entry(
     entries: @[ExpectedEntrySlot],
     count: u64
 ) -> ExpectedMissingResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     walk(entries, count, count)
 
     machine walk(
@@ -430,8 +421,7 @@ public machine first_missing_expected_entry(
     ) -> ExpectedMissingResult
         requires count <= entries.length
         requires remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> ExpectedMissingResult { has_missing: false, path_key: 0u64 },
             false -> {

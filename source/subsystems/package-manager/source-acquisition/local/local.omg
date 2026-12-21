@@ -17,15 +17,15 @@ use {package_manager_tree_traversal_and_batch_request}/tree_traversal_and_batch_
 
 public machine local_is_root_control_file(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |l_pol|::is_root_control_file(name)
 }
 
 public machine local_validate_capture_root(
-    is_absolute: bool,
-    has_cur_or_parent: bool,
-    is_canonical_spelling: bool,
-    has_nul: bool
+    is_absolute: bool8,
+    has_cur_or_parent: bool8,
+    is_canonical_spelling: bool8,
+    has_nul: bool8
 ) -> u64 {
     |l_fs|::validate_capture_root(|l_fs|::CaptureRootDescriptor {
         is_absolute: is_absolute,
@@ -37,7 +37,7 @@ public machine local_validate_capture_root(
 
 public machine local_verify_entry_stability(
     policy: u64,
-    is_dir: bool,
+    is_dir: bool8,
     open_ino: u64,
     close_ino: u64,
     open_size: u64,
@@ -67,7 +67,7 @@ public machine local_check_bounded_read_step(
     chunk_len: u64,
     remaining: u64,
     expected_len: u64,
-    is_eof: bool
+    is_eof: bool8
 ) -> u64 {
     |l_sel|::check_bounded_read_step(current_len, chunk_len, remaining, expected_len, is_eof)
 }
@@ -75,14 +75,14 @@ public machine local_check_bounded_read_step(
 public machine local_capture_worker_count(
     work_items: u64,
     available_cpus: u64,
-    is_windows: bool
+    is_windows: bool8
 ) -> u64 {
     |l_trav|::capture_worker_count(work_items, available_cpus, is_windows)
 }
 
 public machine local_valid_source_relative_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     |l_dig|::valid_source_relative_path(path)
 }
 
@@ -101,6 +101,6 @@ public machine local_parse_domain_digest_hex_slice(
 public machine local_encode_domain_digest_hex_into(
     src: @[u8],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |l_dig|::encode_domain_digest_hex_into(src, out)
 }

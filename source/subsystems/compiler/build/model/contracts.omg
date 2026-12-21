@@ -67,7 +67,7 @@ public data BuildEvaluationSponsorLimits [copy] {
 }
 
 public data OptSponsorLimits [copy] {
-    ok: bool;
+    ok: bool8;
     limits: BuildEvaluationSponsorLimits;
 }
 
@@ -95,15 +95,15 @@ public data BuildEvaluationUsage [copy] {
     usage_schema_version: u32;
     step_schedule_marker: u32;
     sponsor_schema_version: u32;
-    has_sponsor_schema_version: bool;
-    has_session_work_budget: bool;
-    has_session_build_log_byte_ceiling: bool;
-    has_session_filesystem_attempt_ceiling: bool;
-    has_session_live_filesystem_handle_ceiling: bool;
-    has_session_live_storage_cell_ceiling: bool;
-    has_session_live_payload_byte_ceiling: bool;
-    has_session_result_storage_cell_ceiling: bool;
-    has_session_result_payload_byte_ceiling: bool;
+    has_sponsor_schema_version: bool8;
+    has_session_work_budget: bool8;
+    has_session_build_log_byte_ceiling: bool8;
+    has_session_filesystem_attempt_ceiling: bool8;
+    has_session_live_filesystem_handle_ceiling: bool8;
+    has_session_live_storage_cell_ceiling: bool8;
+    has_session_live_payload_byte_ceiling: bool8;
+    has_session_result_storage_cell_ceiling: bool8;
+    has_session_result_payload_byte_ceiling: bool8;
 }
 
 public machine measurement_current(
@@ -117,13 +117,13 @@ public machine measurement_current(
 public machine measurement_eq(
     a: EvaluationMeasurementIdentity,
     b: EvaluationMeasurementIdentity
-) -> bool {
+) -> bool8 {
     a.work_schedule == b.work_schedule && a.storage_schedule == b.storage_schedule
 }
 
 public machine measurement_is_current(
     m: EvaluationMeasurementIdentity
-) -> bool {
+) -> bool8 {
     m.work_schedule == CURRENT_WORK_SCHEDULE_MARKER && m.storage_schedule == CURRENT_STORAGE_SCHEDULE_MARKER
 }
 
@@ -131,7 +131,7 @@ public machine measurement_is_supported(
     m: EvaluationMeasurementIdentity,
     schema: u32,
     schedule: u32
-) -> bool {
+) -> bool8 {
     schema == CURRENT_USAGE_SCHEMA_VERSION && schedule == m.work_schedule && measurement_is_current(m)
 }
 
@@ -145,7 +145,7 @@ public machine sponsor_limits_new(
     maximum_result_storage_cells: u64,
     maximum_result_payload_bytes: u64
 ) -> OptSponsorLimits {
-    let all_nonzero: bool = work_budget > 0u64 && maximum_build_log_bytes > 0u64 && maximum_filesystem_operation_attempts > 0u64 && maximum_live_filesystem_handles > 0u64
+    let all_nonzero: bool8 = work_budget > 0u64 && maximum_build_log_bytes > 0u64 && maximum_filesystem_operation_attempts > 0u64 && maximum_live_filesystem_handles > 0u64
         && maximum_live_storage_cells > 0u64 && maximum_live_payload_bytes > 0u64 && maximum_result_storage_cells > 0u64 && maximum_result_payload_bytes > 0u64;
     OptSponsorLimits {
         ok: all_nonzero,
@@ -282,10 +282,10 @@ public machine usage_validate(
     machine usage_validate_sponsor_fields(
         u: @BuildEvaluationUsage
     ) -> u8 {
-        let all_none: bool = !u.has_sponsor_schema_version && !u.has_session_work_budget && !u.has_session_build_log_byte_ceiling && !u.has_session_filesystem_attempt_ceiling
+        let all_none: bool8 = !u.has_sponsor_schema_version && !u.has_session_work_budget && !u.has_session_build_log_byte_ceiling && !u.has_session_filesystem_attempt_ceiling
             && !u.has_session_live_filesystem_handle_ceiling && !u.has_session_live_storage_cell_ceiling && !u.has_session_live_payload_byte_ceiling
             && !u.has_session_result_storage_cell_ceiling && !u.has_session_result_payload_byte_ceiling;
-        let all_some: bool = u.has_sponsor_schema_version && u.has_session_work_budget && u.has_session_build_log_byte_ceiling && u.has_session_filesystem_attempt_ceiling
+        let all_some: bool8 = u.has_sponsor_schema_version && u.has_session_work_budget && u.has_session_build_log_byte_ceiling && u.has_session_filesystem_attempt_ceiling
             && u.has_session_live_filesystem_handle_ceiling && u.has_session_live_storage_cell_ceiling && u.has_session_live_payload_byte_ceiling
             && u.has_session_result_storage_cell_ceiling && u.has_session_result_payload_byte_ceiling;
         match all_none {

@@ -24,7 +24,7 @@ public machine with_stage02_names_bufs<const Test: Stage02NamesTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -55,10 +55,10 @@ public machine test_domain_projections_single_and_conflicting_publishers(
     let p_c: |dp|::SymKey = |dp|::SymKey { arena_index: 300u32, generation: 1u32 };
 
     // Push out of domain order, including a repeated same publisher for d2 and two distinct publishers for d1.
-    let ok0: bool = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
-    let ok1: bool = |dp|::dp_push(@mutable bufs.projections, d1, p_a);
-    let ok2: bool = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
-    let ok3: bool = |dp|::dp_push(@mutable bufs.projections, d1, p_c);
+    let ok0: bool8 = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
+    let ok1: bool8 = |dp|::dp_push(@mutable bufs.projections, d1, p_a);
+    let ok2: bool8 = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
+    let ok3: bool8 = |dp|::dp_push(@mutable bufs.projections, d1, p_c);
     |dp|::dp_finalize(@mutable bufs.projections);
 
     // Positive twin: d2 has repeated identical publisher p_b -> ok.
@@ -70,7 +70,7 @@ public machine test_domain_projections_single_and_conflicting_publishers(
     // Missing domain d3 -> ok with empty range.
     let r_d3: |dp|::DomainRange = |dp|::dp_range_for_domain(@bufs.projections, d3);
 
-    let ok: bool = ok0 && ok1 && ok2 && ok3 && v_d2.ok && |dp|::sym_key_eq(v_d2.first_publisher, p_b) && !v_d1.ok && v_d1.conflict_count == 1u64
+    let ok: bool8 = ok0 && ok1 && ok2 && ok3 && v_d2.ok && |dp|::sym_key_eq(v_d2.first_publisher, p_b) && !v_d1.ok && v_d1.conflict_count == 1u64
         && |dp|::sym_key_eq(v_d1.first_publisher, p_a) && !v_d2_prior.ok && v_d2_prior.conflict_count == 2u64 && r_d3.start == r_d3.end;
 
     require_true(ok);
@@ -93,18 +93,18 @@ public machine test_template_subjects_tail_insert_and_last_wins(
     let s3: |dp|::SymKey = |dp|::SymKey { arena_index: 3u32, generation: 1u32 };
 
     |ts|::ts_reset(@mutable bufs.subjects);
-    let i0: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 0u32, 5u32, s1);
-    let i1: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 5u32, 5u32, s2);
-    let i2: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 10u32, 4u32, s3);
+    let i0: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 0u32, 5u32, s1);
+    let i1: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 5u32, 5u32, s2);
+    let i2: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 10u32, 4u32, s3);
     // Overwrite "Alpha" with invalid symbol (last-wins semantics).
-    let i3: bool = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 14u32, 5u32, |dp|::sym_key_invalid());
+    let i3: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 14u32, 5u32, |dp|::sym_key_invalid());
 
     let l_alpha: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_alpha[..]);
     let l_beta: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_beta[..]);
     let l_gamma: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_gamma[..]);
     let l_delta: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_delta[..]);
 
-    let ok: bool = i0 && i1 && i2 && i3 && bufs.subjects.len == 3u64 && l_alpha.found && !|dp|::sym_key_is_valid(l_alpha.subject) && l_beta.found
+    let ok: bool8 = i0 && i1 && i2 && i3 && bufs.subjects.len == 3u64 && l_alpha.found && !|dp|::sym_key_is_valid(l_alpha.subject) && l_beta.found
         && |dp|::sym_key_eq(l_beta.subject, s3) && l_gamma.found && |dp|::sym_key_eq(l_gamma.subject, s2) && !l_delta.found;
 
     require_true(ok);
@@ -124,7 +124,7 @@ public machine test_symbol_table_extension_and_machine_child_planning(
     let nested_plan: |ste|::MachineChildInsertPlan = |ste|::plan_selected_machine_child_insert(true, 42u32, 0u32);
     let root_plan: |ste|::MachineChildInsertPlan = |ste|::plan_selected_machine_child_insert(false, 0u32, 77u32);
 
-    let ok: bool = c_unnamed == |ste|::EXT_SKIP_UNNAMED_CONFORMANCE && c_named == |ste|::EXT_INSERT_AND_BIND && m_nested == |ste|::EXT_SKIP_NESTED_MACHINE
+    let ok: bool8 = c_unnamed == |ste|::EXT_SKIP_UNNAMED_CONFORMANCE && c_named == |ste|::EXT_INSERT_AND_BIND && m_nested == |ste|::EXT_SKIP_NESTED_MACHINE
         && m_root == |ste|::EXT_INSERT_AND_BIND && other == |ste|::EXT_INSERT_AND_BIND && nested_plan.needs_symbol_writeback && nested_plan.parent_symbol == 42u32
         && !root_plan.needs_symbol_writeback && root_plan.reuse_symbol == 77u32;
 
@@ -137,12 +137,12 @@ public machine test_pending_callable_handles_assembly_and_openings(
 )
     satisfies Stage02NamesTests::run
     crashes? Trap {
-    let valid_flags: [bool; 5] = [true, false, true, false, false];
+    let valid_flags: [bool8; 5] = [true, false, true, false, false];
     mutable pending: [u64; 5];
     let count: u64 = |ste|::collect_pending_runtime_callable_handles(@valid_flags[..], 1u64, @mutable pending[..]);
 
-    let no_asm: [bool; 3] = [false, false, false];
-    let has_asm: [bool; 3] = [false, true, false];
+    let no_asm: [bool8; 3] = [false, false, false];
+    let has_asm: [bool8; 3] = [false, true, false];
     let prior_openings: [u64; 2] = [111u64, 222u64];
 
     let dup: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 222u64, false, 0u32, 10u32);
@@ -150,7 +150,7 @@ public machine test_pending_callable_handles_assembly_and_openings(
     let keep: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 10u32, 10u32);
     let fresh: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, false, 0u32, 10u32);
 
-    let ok: bool = count == 3u64 && pending[0u64] == 1u64 && pending[1u64] == 3u64 && pending[2u64] == 4u64 && !|ste|::state_has_assembly_graph(@no_asm[..])
+    let ok: bool8 = count == 3u64 && pending[0u64] == 1u64 && pending[1u64] == 3u64 && pending[2u64] == 4u64 && !|ste|::state_has_assembly_graph(@no_asm[..])
         && |ste|::state_has_assembly_graph(@has_asm[..]) && dup == |ste|::OPENING_ERR_DUPLICATE && wrong_owner == |ste|::OPENING_ERR_WRONG_OWNER
         && keep == |ste|::OPENING_KEEP_EXISTING && fresh == |ste|::OPENING_BIND_OR_APPEND;
 
@@ -166,7 +166,7 @@ public machine test_program_symbol_assignment_borrowed_schedule(
     let no_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(4u64, 4u64);
     let with_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(7u64, 4u64);
 
-    let ok: bool = !no_openings.needs_package_openings && no_openings.borrowed_batches == 3u8 && no_openings.symbol_table_clones == 0u8 && with_openings.needs_package_openings
+    let ok: bool8 = !no_openings.needs_package_openings && no_openings.borrowed_batches == 3u8 && no_openings.symbol_table_clones == 0u8 && with_openings.needs_package_openings
         && with_openings.borrowed_batches == 3u8 && with_openings.symbol_table_clones == 0u8;
 
     |dp|::dp_reset(@mutable bufs.projections);
@@ -186,7 +186,7 @@ public machine test_assignment_phase_symbol_custody(
     let c5: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CALLABLE_OPENINGS);
     let c6: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CLAUSES_AND_SIGNATURES);
 
-    let ok: bool = c0 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c1 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS && c2 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS
+    let ok: bool8 = c0 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c1 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS && c2 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS
         && c3 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c4 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM && c5 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
         && c6 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES;
 
@@ -269,7 +269,7 @@ machine fill_domain_edges_200_loop(
             // 100 distinct domains in reverse pairs (99..0); domain 50 has two distinct publishers (conflict test),
             // all others publish two projections preserving insertion order (stability test).
             let dom_id: u64 = 99u64 - (index / 2u64);
-            let is_second: bool = (index % 2u64) == 1u64;
+            let is_second: bool8 = (index % 2u64) == 1u64;
             let proj_id: u64 = match dom_id == 50u64 && is_second {
                 true -> 9999u64,
                 false ->
@@ -387,7 +387,7 @@ machine verify_ts_200_lookups(
     len: u64,
     pool: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && pool.length == 1000u64 && idx <= 200u64
     terminates by 200u64 - idx {
     transition idx < 200u64 {
@@ -395,7 +395,7 @@ machine verify_ts_200_lookups(
         true -> {
             let base: u64 = idx * 5u64;
             let got: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(rows, len, pool, @pool[base..base + 5u64]);
-            let ok_row: bool = match idx == 0u64 {
+            let ok_row: bool8 = match idx == 0u64 {
                 true -> got.found && !|dp|::sym_key_is_valid(got.subject),
                 false ->
                     match idx < 40u64 {

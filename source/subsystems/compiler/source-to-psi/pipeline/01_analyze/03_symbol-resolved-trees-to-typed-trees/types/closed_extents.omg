@@ -7,7 +7,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 public machine unsigned_extent(
     literal: |numbers|::IntegerLiteral
-) -> bool {
+) -> bool8 {
     let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
     !literal.negative && !literal.is_large && (!literal.has_landing || (landed.kind == |numbers|::LANDED_FIXED && landed.carrier.sign == |carrier|::SIGN_UNSIGNED
         && landed.carrier.width == 64))
@@ -20,7 +20,7 @@ data Reduction [copy] {
     operator: |exprs|::BinaryOperator;
     outer: u64;
     right: u64;
-    right_ready: bool;
+    right_ready: bool8;
 }
 
 // A closed index has no runtime operands. Width checking also records the

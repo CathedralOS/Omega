@@ -20,25 +20,25 @@ public const MAX_ATTACHED_ROOTS: u64 = 64u64;
 public data EntryMachineDesc [copy] {
     resolved_count: u64;
     machine_id: u64;
-    is_unit_result: bool;
-    is_structural_result: bool;
+    is_unit_result: bool8;
+    is_structural_result: bool8;
     // The entry schema's arrival method declares a result.
-    declares_entry_result: bool;
-    has_source_decl: bool;
+    declares_entry_result: bool8;
+    has_source_decl: bool8;
     source_decl_id: u32;
 }
 
 public data TerminalAdmissionRoot [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     machine_id: u64;
 }
 
 public data ProgramEntryReceiptRequest [copy] {
-    present: bool;
+    present: bool8;
     entry: EntryMachineDesc;
     source_signature_identity: [u8; 32];
-    artifact_ok: bool;
+    artifact_ok: bool8;
     artifact_error: u8;
     artifact_semantic: |cm|::TerminalPsiIdentity;
 }
@@ -57,13 +57,13 @@ public data AttachedApplicationRoots [copy] {
 }
 
 public data TerminalApplicationCustody [copy] {
-    has_entry: bool;
-    entry_ok: bool;
+    has_entry: bool8;
+    entry_ok: bool8;
     entry: EntryMachineDesc;
-    has_entry_identity: bool;
+    has_entry_identity: bool8;
     entry_identity: [u8; 32];
-    has_composition: bool;
-    has_physical_adapter: bool;
+    has_composition: bool8;
+    has_physical_adapter: bool8;
     physical_adapter: EntryMachineDesc;
 }
 
@@ -77,14 +77,14 @@ public machine prepare_program_entry_receipt(
     match entry.resolved_count != 1u64 {
         true -> ENTRY_ERR_MULTIPLICITY,
         _ -> {
-            let declared_structural_result: bool = entry.is_structural_result && entry.declares_entry_result;
+            let declared_structural_result: bool8 = entry.is_structural_result && entry.declares_entry_result;
             match !entry.is_unit_result && !declared_structural_result {
                 true -> ENTRY_ERR_NON_UNIT,
                 _ ->
                     match !entry.has_source_decl {
                         true -> ENTRY_ERR_MISSING_DECL,
                         _ -> {
-                            let ok: bool = |cpe|::receipt_new(
+                            let ok: bool8 = |cpe|::receipt_new(
                                 source_signature_identity,
                                 source_machine_name,
                                 entry.source_decl_id,
@@ -104,12 +104,12 @@ public machine prepare_program_entry_receipt(
 }
 
 public machine custody_prepare(
-    entry_ok: bool,
+    entry_ok: bool8,
     entry: EntryMachineDesc,
-    has_entry_identity: bool,
+    has_entry_identity: bool8,
     entry_identity: [u8; 32],
-    has_composition: bool,
-    has_physical_adapter: bool,
+    has_composition: bool8,
+    has_physical_adapter: bool8,
     physical_adapter: EntryMachineDesc
 ) -> TerminalApplicationCustody {
     match !has_entry_identity && !has_composition {
@@ -154,7 +154,7 @@ machine project_root(
 public machine attach_application_roots_into(
     custody: @TerminalApplicationCustody,
     view: @|cm|::ClosedTerminalModuleMeta,
-    artifact_ok: bool,
+    artifact_ok: bool8,
     artifact_error: u8,
     artifact_meta: @|cm|::ClosedTerminalModuleMeta,
     callback_roots: @[TerminalAdmissionRoot],
@@ -259,7 +259,7 @@ public machine attach_application_roots_into(
 public machine attach_application_roots(
     custody: @TerminalApplicationCustody,
     view: @|cm|::ClosedTerminalModuleMeta,
-    artifact_ok: bool,
+    artifact_ok: bool8,
     artifact_error: u8,
     artifact_meta: @|cm|::ClosedTerminalModuleMeta,
     callback_roots: @[TerminalAdmissionRoot],

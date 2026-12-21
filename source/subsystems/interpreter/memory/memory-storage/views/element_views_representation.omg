@@ -42,16 +42,16 @@ const U64_MAX_VAL: u64 = 18446744073709551615u64;
 
 public data ClosedScalarDesc [copy] {
     kind: u8;
-    is_address: bool;
+    is_address: bool8;
     bits: u16;
 }
 
 public data RepScalarLeafRow [copy] {
     scalar_type_id: u32;
     steps_tag: u64;
-    steps_empty: bool;
+    steps_empty: bool8;
     byte_offset: u64;
-    descriptor_retained: bool;
+    descriptor_retained: bool8;
     closed: ClosedScalarDesc;
 }
 
@@ -93,7 +93,7 @@ public data RepLengthOutcome [copy] {
 public data TypedLeafSpec [copy] {
     scalar_type_id: u32;
     steps_tag: u64;
-    has_bounds: bool;
+    has_bounds: bool8;
     min_bound: i64;
     max_bound: i64;
 }
@@ -127,7 +127,7 @@ public machine scalar_byte_width(
 }
 
 public data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     val: u64;
 }
 
@@ -579,7 +579,7 @@ public machine encode_le_scalar_bits(
     base: u64,
     width: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     match width > 0u64 && width <= 8u64 && base <= bytes.length && width <= bytes.length - base {
         false -> false,
         true -> {
@@ -671,24 +671,24 @@ public machine select_typed_element_leaf(
 
 public machine checked_typed_leaf_value(
     value_type_id: u32,
-    belongs_to_type: bool,
-    is_integer: bool,
+    belongs_to_type: bool8,
+    is_integer: bool8,
     int_val: i64,
     leaf: TypedLeafSpec
-) -> bool {
+) -> bool8 {
     value_type_id == leaf.scalar_type_id && belongs_to_type && (!leaf.has_bounds || (is_integer && int_val >= leaf.min_bound && int_val <= leaf.max_bound))
 }
 
 public machine admit_typed_element_write(
     view_access: u8,
-    has_scalar_field: bool,
+    has_scalar_field: bool8,
     stored_field_type: u32,
     source_leaf: TypedLeafSpec,
-    incoming_target_ok: bool,
-    reinterpreted_source_ok: bool,
-    existing_stored_source_ok: bool
+    incoming_target_ok: bool8,
+    reinterpreted_source_ok: bool8,
+    existing_stored_source_ok: bool8
 ) -> u8 {
-    let field_ok: bool = !has_scalar_field || (stored_field_type == source_leaf.scalar_type_id && existing_stored_source_ok);
+    let field_ok: bool8 = !has_scalar_field || (stored_field_type == source_leaf.scalar_type_id && existing_stored_source_ok);
     match view_access == ACCESS_MUTABLE_BORROW && incoming_target_ok && reinterpreted_source_ok && field_ok {
         true -> EVR_OK,
         false -> EVR_ERR_MALFORMED

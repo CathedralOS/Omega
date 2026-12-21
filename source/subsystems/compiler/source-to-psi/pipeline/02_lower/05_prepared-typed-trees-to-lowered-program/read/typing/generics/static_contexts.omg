@@ -27,7 +27,7 @@ public data OwnerParamRosterRow [copy] {
     position: u64;
     param_symbol: u64;
     kind_signature: u64;
-    is_evidence: bool;
+    is_evidence: bool8;
 }
 
 public data SourceCallRow [copy] {
@@ -42,15 +42,15 @@ public data CallSiteBindingRow [copy] {
 
     site_id: u64;
     callee: u64;
-    is_call_op: bool;
-    has_binding: bool;
+    is_call_op: bool8;
+    has_binding: bool8;
     binding: u64;
 }
 
 public data OriginRow [copy] {
     param_symbol: u64;
     kind_signature: u64;
-    is_evidence: bool;
+    is_evidence: bool8;
     requirement: u64;
 }
 
@@ -67,7 +67,7 @@ public data StaticReachContextsOutcome [copy] {
 }
 
 data FoundRoster [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -97,9 +97,9 @@ machine check_existing_origin_loop(
     origin_count: u64,
     param_symbol: u64,
     kind_signature: u64,
-    is_evidence: bool,
+    is_evidence: bool8,
     pos: u64
-) -> bool
+) -> bool8
     requires origin_count <= origins.length
     requires pos <= origin_count
     terminates by origin_count - pos {
@@ -147,7 +147,7 @@ machine collect_origins_loop(
                     },
                 true -> {
                     let decl: OwnerParamRosterRow = roster[found.index];
-                    let consistent: bool = check_existing_origin_loop(origins, origin_count, decl.param_symbol, decl.kind_signature, decl.is_evidence, 0u64);
+                    let consistent: bool8 = check_existing_origin_loop(origins, origin_count, decl.param_symbol, decl.kind_signature, decl.is_evidence, 0u64);
                     match consistent {
                         false -> CollectOriginsOutcome {
                                 status: STATIC_ERR_CHANGED_ORIGIN,
@@ -180,7 +180,7 @@ machine published_contains_loop(
     parameter: u64,
     requirement: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= published.length
     requires pos <= count
     terminates by count - pos {
@@ -198,7 +198,7 @@ machine published_contains_loop(
 
 data PropagateRosterStep [copy] {
     status: u64;
-    matched_any: bool;
+    matched_any: bool8;
     published_count: u64;
 }
 
@@ -207,7 +207,7 @@ machine propagate_one_roster_entry_loop(
     origins: @[OriginRow],
     origin_count: u64,
     orig_pos: u64,
-    matched_any: bool,
+    matched_any: bool8,
     published_out: @mutable [StaticReachParamRow],
     pub_count: u64
 ) -> PropagateRosterStep
@@ -345,7 +345,7 @@ machine source_call_dup_inner_loop(
     machine_id: u64,
     site_id: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= calls.length
     terminates by calls.length - pos {
     match pos == calls.length {
@@ -363,7 +363,7 @@ machine source_call_dup_inner_loop(
 machine has_duplicate_source_call_loop(
     calls: @[SourceCallRow],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= calls.length
     terminates by calls.length - pos {
     match pos == calls.length {
@@ -403,7 +403,7 @@ machine requirement_present_loop(
     reach_params: @[StaticReachParamRow],
     callee: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= reach_params.length
     terminates by reach_params.length - pos {
     match pos == reach_params.length {
@@ -422,7 +422,7 @@ machine reach_param_present_loop(
     parameter: u64,
     requirement: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= reach_params.length
     terminates by reach_params.length - pos {
     match pos == reach_params.length {
@@ -507,7 +507,7 @@ machine normalize_call_sites_loop(
                                 normalized_count: 0u64
                             },
                         true -> {
-                            let is_req: bool = match reach_params.length == 1u64 {
+                            let is_req: bool8 = match reach_params.length == 1u64 {
                                 true -> reach_params[0u64].requirement == site.callee,
                                 false -> requirement_present_loop(reach_params, site.callee, 0u64)
                             };
@@ -545,7 +545,7 @@ machine normalize_call_sites_loop(
                                                     },
                                                 true -> {
                                                     let decl: OwnerParamRosterRow = roster[decl_lookup.index];
-                                                    let orig_ok: bool = reach_param_present_loop(
+                                                    let orig_ok: bool8 = reach_param_present_loop(
                                                         reach_params,
                                                         sc.source_member,
                                                         site.binding,
@@ -689,7 +689,7 @@ public data RetainedBindingEntry [copy] {
 
 public data BindingInsertOutcome [copy] {
     new_count: u64;
-    replaced: bool;
+    replaced: bool8;
     previous_binding_id: u64;
 }
 
@@ -698,7 +698,7 @@ machine binding_key_lt(
     a_gen: u64,
     b_idx: u64,
     b_gen: u64
-) -> bool {
+) -> bool8 {
     match a_idx < b_idx {
         true -> true,
         false -> a_idx == b_idx && a_gen < b_gen
@@ -743,7 +743,7 @@ machine shift_bindings_right(
     entries: @mutable [RetainedBindingEntry],
     pos: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires pos <= cursor
     requires cursor < entries.length
     terminates by cursor - pos {
@@ -862,7 +862,7 @@ public data CallSiteTargetRow [copy] {
 machine target_key_lt(
     a: CallSiteTargetRow,
     b: CallSiteTargetRow
-) -> bool {
+) -> bool8 {
     match a.machine_id < b.machine_id {
         true -> true,
         false -> a.machine_id == b.machine_id && a.site_id < b.site_id
@@ -872,7 +872,7 @@ machine target_key_lt(
 machine target_key_eq(
     a: CallSiteTargetRow,
     b: CallSiteTargetRow
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.site_id == b.site_id
 }
 
@@ -880,7 +880,7 @@ machine targets_sorted_loop(
     rows: @[CallSiteTargetRow],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires pos <= count
     terminates by count - pos {
@@ -903,7 +903,7 @@ machine insert_target_stable_loop(
     rows: @mutable [CallSiteTargetRow],
     key: CallSiteTargetRow,
     pos: u64
-) -> bool
+) -> bool8
     requires pos < rows.length
     terminates by pos {
     match pos == 0u64 {
@@ -931,7 +931,7 @@ machine sort_targets_stable_loop(
     rows: @mutable [CallSiteTargetRow],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires pos <= count
     terminates by count - pos {
@@ -1108,7 +1108,7 @@ machine mergesort_targets_rounds(
     b: @mutable [CallSiteTargetRow],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len

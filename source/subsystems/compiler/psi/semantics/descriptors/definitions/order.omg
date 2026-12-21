@@ -10,7 +10,7 @@ public const DERIVE_DISCRETENESS: u8 = 1u8;
 public const DERIVE_TRANSLATION: u8 = 2u8;
 
 public data EndpointSubstPlan [copy] {
-    needs_subst: bool;
+    needs_subst: bool8;
     eq_left: u64;
     eq_right: u64;
 }
@@ -19,7 +19,7 @@ public data EndpointSubstPlan [copy] {
 public machine can_apply_discreteness(
     premise_kind: u8,
     goal_kind: u8
-) -> bool {
+) -> bool8 {
     (premise_kind == PROP_LESS_OR_EQUAL && goal_kind == PROP_LESS_THAN) || (premise_kind == PROP_LESS_THAN && goal_kind == PROP_LESS_OR_EQUAL)
 }
 
@@ -51,10 +51,10 @@ public machine plan_endpoint_substitution(
 public machine classify_order_derivation(
     premise_kind: u8,
     goal_kind: u8,
-    discreteness_cert_ok: bool,
-    size_ok: bool,
-    fixed_lift_ok: bool,
-    upper_primitive_ok: bool
+    discreteness_cert_ok: bool8,
+    size_ok: bool8,
+    fixed_lift_ok: bool8,
+    upper_primitive_ok: bool8
 ) -> u8 {
     transition can_apply_discreteness(premise_kind, goal_kind) && discreteness_cert_ok {
         true -> DERIVE_DISCRETENESS,
@@ -62,7 +62,7 @@ public machine classify_order_derivation(
             transition goal_kind == PROP_MATH_LESS_OR_EQUAL && size_ok {
                 false -> DERIVE_NONE,
                 true -> {
-                    let premise_lifted: bool = premise_kind == PROP_MATH_LESS_OR_EQUAL || (premise_kind == PROP_LESS_OR_EQUAL && fixed_lift_ok);
+                    let premise_lifted: bool8 = premise_kind == PROP_MATH_LESS_OR_EQUAL || (premise_kind == PROP_LESS_OR_EQUAL && fixed_lift_ok);
                     transition premise_lifted && upper_primitive_ok {
                         true -> DERIVE_TRANSLATION,
                         false -> DERIVE_NONE

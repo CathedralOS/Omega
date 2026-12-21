@@ -6,7 +6,7 @@ public trait IntegerCastChainsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -352,7 +352,7 @@ machine fill_cast_chain_24(
     transition idx == 24u64 {
         true -> {},
         false -> {
-            let even: bool = (idx & 1u64) == 0u64;
+            let even: bool8 = (idx & 1u64) == 0u64;
             let src_c: |icc|::CastCarrier = match even {
                 true -> u8_c,
                 false -> i16_c

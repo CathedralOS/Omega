@@ -18,14 +18,14 @@ public data DomainDeclRow [copy] {
     id: u64;
     carrier: u64;
     semantic_domain: u64;
-    complete_predicate_theory: bool;
-    has_content_projection: bool;
-    content_observes_no_storage: bool;
-    has_predicate: bool;
-    predicate_is_truth: bool;
-    has_byte_predicate: bool;
-    has_establishment_routes: bool;
-    has_access_rules: bool;
+    complete_predicate_theory: bool8;
+    has_content_projection: bool8;
+    content_observes_no_storage: bool8;
+    has_predicate: bool8;
+    predicate_is_truth: bool8;
+    has_byte_predicate: bool8;
+    has_establishment_routes: bool8;
+    has_access_rules: bool8;
     req_start: u64;
     req_len: u64;
 }
@@ -34,7 +34,7 @@ public data CallEnsureRow [copy] {
     root: u64;
     path_start: u64;
     path_len: u64;
-    is_current: bool;
+    is_current: bool8;
     domain: u64;
 }
 
@@ -85,8 +85,8 @@ public machine find_domain_row_sorted(
             match found >= count || found >= domains.length {
                 true -> count,
                 false -> {
-                    let dup_prev: bool = found > 0u64 && domains[found - 1u64].id == id;
-                    let dup_next: bool = found + 1u64 < count && domains[found + 1u64].id == id;
+                    let dup_prev: bool8 = found > 0u64 && domains[found - 1u64].id == id;
+                    let dup_next: bool8 = found + 1u64 < count && domains[found + 1u64].id == id;
                     match dup_prev || dup_next {
                         true -> count,
                         false -> found
@@ -252,7 +252,7 @@ public machine path_contains_referent_loop(
     start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len || start >= paths.length || len > paths.length - start) {
@@ -295,7 +295,7 @@ public machine rewrite_indices_to_all_elements_loop(
 
 // Mirrors `DefaultRequirements::plain_view_byte` with early empty-membership fast path.
 public machine plain_view_byte(
-    is_byte_element_tip: bool,
+    is_byte_element_tip: bool8,
     root_memberships: |sq|::MembershipsSummary,
     projected: @[|sq|::ProjectedMembership],
     decl_paths: @[|sq|::PathSegment],
@@ -303,7 +303,7 @@ public machine plain_view_byte(
     query_start: u64,
     query_len: u64,
     scratch: @mutable [|sq|::PathSegment]
-) -> bool {
+) -> bool8 {
     transition (!is_byte_element_tip) {
         true -> false,
         false -> {
@@ -329,10 +329,10 @@ public machine plain_view_byte(
 }
 
 public machine content_projection_blocks_demand(
-    has_content_projection: bool,
-    content_observes_no_storage: bool,
+    has_content_projection: bool8,
+    content_observes_no_storage: bool8,
     demand: u8
-) -> bool {
+) -> bool8 {
     has_content_projection && (demand == DEMAND_RESTORATION || (demand == DEMAND_PARTIAL_WRITE && !content_observes_no_storage))
 }
 
@@ -342,7 +342,7 @@ public machine domain_clauses_loop(
     closure: @[u64],
     closure_start: u64,
     closure_len: u64,
-    has_referent: bool,
+    has_referent: bool8,
     demand: u8,
     delivered: @[u64],
     delivered_count: u64,
@@ -481,7 +481,7 @@ public machine domain_clauses(
             transition (domains[pos].carrier != carrier) {
                 true -> DomainClauseResult { status: CLAUSE_STATUS_CARRIER_MISMATCH, count: 0u64 },
                 false -> {
-                    let has_ref: bool = path_contains_referent_loop(path_pool, path_start, path_len, 0u64);
+                    let has_ref: bool8 = path_contains_referent_loop(path_pool, path_start, path_len, 0u64);
                     domain_clauses_loop(
                         domains,
                         domain_count,
@@ -508,7 +508,7 @@ public machine zero_active_suffix_loop(
     len: u64,
     zero_case_ids: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len || start >= suffix.length || len > suffix.length - start) {
@@ -533,14 +533,14 @@ public machine zero_active_suffix(
     start: u64,
     len: u64,
     zero_case_ids: @[u64]
-) -> bool {
+) -> bool8 {
     zero_active_suffix_loop(suffix, start, len, zero_case_ids, 0u64)
 }
 
 public machine needs_borrowed_storage(
-    machine_writes_default: bool,
-    has_non_owned_block_param: bool,
-    has_borrowed_storage_type: bool
-) -> bool {
+    machine_writes_default: bool8,
+    has_non_owned_block_param: bool8,
+    has_borrowed_storage_type: bool8
+) -> bool8 {
     machine_writes_default && (has_non_owned_block_param || has_borrowed_storage_type)
 }

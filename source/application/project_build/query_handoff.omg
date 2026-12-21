@@ -21,8 +21,8 @@ public data Trace {
     serial: u64;
     root: u64;
     count: u64;
-    invalid: bool;
-    seen: [bool; |canonical|::BUILD_MAX_CALL_SITES];
+    invalid: bool8;
+    seen: [bool8; |canonical|::BUILD_MAX_CALL_SITES];
 }
 
 public machine observe(
@@ -81,7 +81,7 @@ machine additional(
     slabs: @|page_slabs|::PageSlabs,
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index <= count {
     let additional_pages: @[|batch|::ParsedSource] = @slabs.additional[..];
     let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
@@ -95,7 +95,7 @@ machine additional_loop(
     typed_pages: @[|typing|::TypedPage],
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     mutable restored: |batch|::ParsedSource;
@@ -113,7 +113,7 @@ public machine checked_pages(
     product: @|pages|::Page,
     inputs: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs
-) -> bool {
+) -> bool8 {
     let count: u64 = inputs.requests.local_count;
     let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
     transition {
@@ -133,8 +133,8 @@ public machine admitted(
     result: |receiver|::Invocation,
     session: @|installed|::Session,
     authored: @|pages|::Page
-) -> bool {
-    let returned: bool = match result {
+) -> bool8 {
+    let returned: bool8 = match result {
         |receiver|::Invocation::Completed { root_id,.. } -> root_id != 0 && root_id == trace.root,
         _ -> false
     };

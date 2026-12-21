@@ -60,7 +60,7 @@ public const MAX_BINDINGS: u64 = 16;
 public data PolicySubjectEntry [copy] {
     kind: u8;
     digest_id: u64;
-    required: bool;
+    required: bool8;
 }
 
 public data PolicyDecisionEntry [copy] {
@@ -72,7 +72,7 @@ public data PolicyDecisionEntry [copy] {
 public data DecisionResolutionResult [copy] {
     err: u8;
     decision_count: u64;
-    all_accepted: bool;
+    all_accepted: bool8;
 }
 
 machine cmp_subject(
@@ -105,14 +105,14 @@ machine cmp_subject(
 machine subject_less(
     a: PolicySubjectEntry,
     b: PolicySubjectEntry
-) -> bool {
+) -> bool8 {
     cmp_subject(a.kind, a.digest_id, b.kind, b.digest_id) < 0i8
 }
 
 machine decision_less(
     a: PolicyDecisionEntry,
     b: PolicyDecisionEntry
-) -> bool {
+) -> bool8 {
     cmp_subject(a.kind, a.digest_id, b.kind, b.digest_id) < 0i8
 }
 
@@ -206,7 +206,7 @@ machine has_duplicate_subject_slice(
     buf: @[PolicySubjectEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -261,7 +261,7 @@ machine lower_bound_subject(
 data CollectSubjectsResult [copy] {
     err: u8;
     required_count: u64;
-    is_strictly_asc: bool;
+    is_strictly_asc: bool8;
 }
 
 // Single-pass copy + kind check + required count + ascending fast-path detection.
@@ -269,7 +269,7 @@ machine collect_subjects_slice(
     src: @[PolicySubjectEntry],
     idx: u64,
     req_count: u64,
-    is_asc: bool,
+    is_asc: bool8,
     dst: @mutable [PolicySubjectEntry]
 ) -> CollectSubjectsResult
     requires src.length <= dst.length, idx <= src.length, req_count <= idx
@@ -293,7 +293,7 @@ machine collect_subjects_slice(
                         true -> req_count + 1u64,
                         false -> req_count
                     };
-                    let next_asc: bool = match is_asc && idx > 0u64 {
+                    let next_asc: bool8 = match is_asc && idx > 0u64 {
                         true -> cmp_subject(dst[idx - 1u64].kind, dst[idx - 1u64].digest_id, cur.kind, cur.digest_id) < 0i8,
                         false -> is_asc
                     };
@@ -395,7 +395,7 @@ machine has_duplicate_decision_slice(
     buf: @[PolicyDecisionEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -418,14 +418,14 @@ machine has_duplicate_decision_slice(
 
 data CollectDecisionsResult [copy] {
     err: u8;
-    is_strictly_asc: bool;
+    is_strictly_asc: bool8;
 }
 
 machine collect_valid_decisions_slice(
     subjects: @[PolicySubjectEntry],
     decisions: @[PolicyDecisionEntry],
     idx: u64,
-    is_asc: bool,
+    is_asc: bool8,
     sorted_out: @mutable [PolicyDecisionEntry]
 ) -> CollectDecisionsResult
     requires decisions.length <= sorted_out.length, idx <= decisions.length
@@ -451,7 +451,7 @@ machine collect_valid_decisions_slice(
                                             match !subj.required {
                                                 true -> CollectDecisionsResult { err: ERR_NON_BLOCKING_CHANGE, is_strictly_asc: false },
                                                 false -> {
-                                                    let next_asc: bool = match is_asc && idx > 0u64 {
+                                                    let next_asc: bool8 = match is_asc && idx > 0u64 {
                                                         true ->
                                                             cmp_subject(sorted_out[idx - 1u64].kind, sorted_out[idx - 1u64].digest_id, d.kind, d.digest_id) < 0i8,
                                                         false -> is_asc
@@ -478,7 +478,7 @@ machine verify_all_required_covered_loop(
     sorted_decs: @[PolicyDecisionEntry],
     dec_len: u64,
     didx: u64,
-    all_acc: bool
+    all_acc: bool8
 ) -> DecisionResolutionResult
     requires subj_len <= subjects.length, sidx <= subj_len, dec_len <= sorted_decs.length, didx <= dec_len
     ensures result.decision_count <= dec_len
@@ -505,7 +505,7 @@ machine verify_all_required_covered_loop(
                                         all_accepted: false
                                     },
                                 false -> {
-                                    let next_acc: bool = all_acc && d.disposition == DISP_ACCEPT;
+                                    let next_acc: bool8 = all_acc && d.disposition == DISP_ACCEPT;
                                     verify_all_required_covered_loop(subjects, subj_len, sidx + 1u64, sorted_decs, dec_len, didx + 1u64, next_acc)
                                 }
                             }
@@ -540,7 +540,7 @@ public machine resolve_package_policy_decisions_into(
                     match sres.err != DEC_OK {
                         true -> DecisionResolutionResult { err: sres.err, decision_count: 0, all_accepted: false },
                         false -> {
-                            let subj_dup: bool = match sres.is_strictly_asc {
+                            let subj_dup: bool8 = match sres.is_strictly_asc {
                                 true -> false,
                                 false -> {
                                     heapsort_subjects_slice(sorted_subjects_scratch, raw_subjects.length);
@@ -571,7 +571,7 @@ public machine resolve_package_policy_decisions_into(
                                             match dres.err != DEC_OK {
                                                 true -> DecisionResolutionResult { err: dres.err, decision_count: 0, all_accepted: false },
                                                 false -> {
-                                                    let dec_dup: bool = match dres.is_strictly_asc {
+                                                    let dec_dup: bool8 = match dres.is_strictly_asc {
                                                         true -> false,
                                                         false -> {
                                                             heapsort_decisions_slice(sorted_decisions_out, decisions.length);
@@ -636,11 +636,11 @@ public machine resolve_package_policy_decisions(
 
 public data SemanticBindingInput [copy] {
     consumer_id: u64;
-    has_custody: bool;
-    in_roster: bool;
+    has_custody: bool8;
+    in_roster: bool8;
     purpose: u8;
     target_id: u32;
-    has_build_exec_profile: bool;
+    has_build_exec_profile: bool8;
     build_exec_profile: u32;
     role: u8;
 }
@@ -702,7 +702,7 @@ machine role_seen_loop(
     len: u64,
     k: RoleKey,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= seen.length, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -743,7 +743,7 @@ public const BIND_INDEX_EMPTY_SLOT: u64 = 18446744073709551615u64;
 machine validate_binding_input_context(
     inp: SemanticBindingInput,
     product_target: u32,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u32
 ) -> u8 {
     match inp.purpose > PURPOSE_BUILD || inp.role > ROLE_TIME_HOST {
@@ -752,11 +752,11 @@ machine validate_binding_input_context(
             match !inp.has_custody {
                 true -> ERR_CONSUMER_ABSENT,
                 false -> {
-                    let target_matches: bool = match inp.purpose == PURPOSE_PRODUCT {
+                    let target_matches: bool8 = match inp.purpose == PURPOSE_PRODUCT {
                         true -> inp.target_id == product_target,
                         false -> has_exec_profile && inp.target_id == exec_profile
                     };
-                    let exec_matches: bool = match has_exec_profile {
+                    let exec_matches: bool8 = match has_exec_profile {
                         true -> inp.has_build_exec_profile && inp.build_exec_profile == exec_profile,
                         false -> !inp.has_build_exec_profile
                     };
@@ -772,7 +772,7 @@ machine validate_binding_input_context(
 machine validate_bindings_slice_loop(
     inputs: @[SemanticBindingInput],
     product_target: u32,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u32,
     idx: u64,
     seen_len: u64,
@@ -926,7 +926,7 @@ machine role_index_insert_or_dup(
                         BIND_OK
                     },
                     false -> {
-                        let is_dup: bool = match entry < seen_len {
+                        let is_dup: bool8 = match entry < seen_len {
                             true -> cmp_role_key(seen_roles[entry], rk) == 0i8,
                             false -> false
                         };
@@ -1050,7 +1050,7 @@ machine group_index_find_or_insert(
 machine validate_bindings_indexed_loop(
     inputs: @[SemanticBindingInput],
     product_target: u32,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u32,
     idx: u64,
     seen_len: u64,
@@ -1119,7 +1119,7 @@ machine validate_bindings_indexed_loop(
 public machine semantic_bindings_by_consumer_indexed(
     inputs: @[SemanticBindingInput],
     product_target: u32,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u32,
     seen_roles_scratch: @mutable [RoleKey],
     role_slots: @mutable [u64],
@@ -1157,7 +1157,7 @@ public machine semantic_bindings_by_consumer_indexed(
 public machine semantic_bindings_by_consumer_into(
     inputs: @[SemanticBindingInput],
     product_target: u32,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u32,
     seen_roles_scratch: @mutable [RoleKey],
     groups_out: @mutable [ConsumerGroup]
@@ -1173,7 +1173,7 @@ public machine semantic_bindings_by_consumer(
     inputs: @[SemanticBindingInput],
     in_len: u64,
     product_target: u32,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u32,
     seen_roles_scratch: @mutable [RoleKey; 16],
     groups_out: @mutable [ConsumerGroup; 16]
@@ -1192,7 +1192,7 @@ public machine semantic_bindings_by_consumer(
 // Mirrors `candidate_semantic_binding_inputs` permission scoping:
 // only root Product occurrence derives settled host permissions; non-root/Build clears them.
 public machine candidate_permission_action(
-    is_root: bool,
+    is_root: bool8,
     purpose: u8,
     role: u8
 ) -> u8 {

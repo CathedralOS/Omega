@@ -32,14 +32,14 @@ public const X86_CLAIM_ADMIT_ERR: u8 = 2u8;
 
 // Per-target explicit ELF interpreter overrides (at most one per ELF target profile: LinuxArm64 / LinuxX64).
 public data ElfInterpreterSelections [copy] {
-    has_linux_arm64: bool;
+    has_linux_arm64: bool8;
     linux_arm64: |el|::NormalizedElfInterpreterPlan;
-    has_linux_x64: bool;
+    has_linux_x64: bool8;
     linux_x64: |el|::NormalizedElfInterpreterPlan;
 }
 
 public data OptElfInterpreterPlan [copy] {
-    some: bool;
+    some: bool8;
     plan: |el|::NormalizedElfInterpreterPlan;
 }
 
@@ -51,13 +51,13 @@ public data X86DeploymentAdmitResult [copy] {
 
 public data EvaluatedBuildSettings [copy] {
     application_intent: u8;
-    has_application_identifier: bool;
+    has_application_identifier: bool8;
     application_identifier_len: u64;
     subsystem: u16;
     optimizations: |osel|::OptimizationSelections;
     x86_deployment_claim: u8;
     elf_interpreters: ElfInterpreterSelections;
-    tests_disabled: bool;
+    tests_disabled: bool8;
     proof_index_expansion_terms: u64;
 }
 
@@ -182,7 +182,7 @@ public machine x86_deployment_claim_features(
     claim: u8,
     profile: u8
 ) -> |xf|::X86FeatureSet {
-    let has_native: bool = |tp|::profile_has_native_realization(profile);
+    let has_native: bool8 = |tp|::profile_has_native_realization(profile);
     transition !has_native {
         true -> |xf|::x86_set_empty(),
         _ -> {
@@ -211,11 +211,11 @@ public machine x86_deployment_claim_features(
 public machine x86_deployment_claim_admit_for(
     encoder: @mutable |dde|::DomainDigestEncoder,
     claim: u8,
-    has_profile: bool,
+    has_profile: bool8,
     profile: u8
 ) -> X86DeploymentAdmitResult {
     mutable empty_provider: |xf|::AdmittedX86ScalarFmaProvider;
-    let invalid_profile: bool = has_profile && (profile < |tp|::PROFILE_LINUX_ARM64 || profile > |tp|::PROFILE_WASM64_FREESTANDING);
+    let invalid_profile: bool8 = has_profile && (profile < |tp|::PROFILE_LINUX_ARM64 || profile > |tp|::PROFILE_WASM64_FREESTANDING);
     transition claim > X86_CLAIM_AVX512F || invalid_profile {
         true -> X86DeploymentAdmitResult {
                 status: X86_CLAIM_ADMIT_ERR,
@@ -223,7 +223,7 @@ public machine x86_deployment_claim_admit_for(
                 provider: empty_provider
             },
         _ -> {
-            let admits_scalar_fma: bool = claim == X86_CLAIM_AVX_FMA3 || claim == X86_CLAIM_AVX_FMA3_AVX_VNNI;
+            let admits_scalar_fma: bool8 = claim == X86_CLAIM_AVX_FMA3 || claim == X86_CLAIM_AVX_FMA3_AVX_VNNI;
             transition !admits_scalar_fma || !has_profile || !|tp|::profile_has_native_realization(profile) {
                 true -> X86DeploymentAdmitResult {
                         status: X86_CLAIM_ADMIT_NONE,

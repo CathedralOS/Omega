@@ -43,7 +43,7 @@ public machine loc_3(
 public machine loc_contains(
     outer: |ot|::Location4,
     inner: |ot|::Location4
-) -> bool
+) -> bool8
     requires outer.len <= 4u64
     requires inner.len <= 4u64 {
     |ot|::loc_contains(outer, inner)
@@ -52,7 +52,7 @@ public machine loc_contains(
 public machine loc_equal(
     a: |ot|::Location4,
     b: |ot|::Location4
-) -> bool
+) -> bool8
     requires a.len <= 4u64
     requires b.len <= 4u64 {
     |ot|::loc_equal(a, b)
@@ -62,7 +62,7 @@ public machine overlap_tracker_check_and_insert(
     entries: @mutable [|ot|::WriteDestination],
     count: u64,
     location: |ot|::Location4,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> |ot|::InsertOutcome
     requires count <= entries.length
@@ -97,7 +97,7 @@ public machine loc_contains_slices(
     outer_segs: @[u64],
     inner_root: u64,
     inner_segs: @[u64]
-) -> bool {
+) -> bool8 {
     |ot|::loc_contains_slices(outer_root, outer_segs, inner_root, inner_segs)
 }
 
@@ -106,7 +106,7 @@ public machine loc_equal_slices(
     a_segs: @[u64],
     b_root: u64,
     b_segs: @[u64]
-) -> bool {
+) -> bool8 {
     |ot|::loc_equal_slices(a_root, a_segs, b_root, b_segs)
 }
 
@@ -115,7 +115,7 @@ public machine overlap_tracker_check_and_insert_spans(
     count: u64,
     segs: @[u64],
     location: |ot|::LocationSpan,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> |ot|::InsertOutcome
     requires count <= entries.length
@@ -152,15 +152,15 @@ public machine retain_changed_assignments_spans(
 
 public machine can_keep_exact_storage(
     flags: |tp|::ProjectionFlags
-) -> bool {
+) -> bool8 {
     |tp|::can_keep_exact_storage(flags)
 }
 
 public machine is_initialized_parameter(
-    is_parameter: bool,
-    is_write_only_borrow: bool,
-    is_descriptor: bool
-) -> bool {
+    is_parameter: bool8,
+    is_write_only_borrow: bool8,
+    is_descriptor: bool8
+) -> bool8 {
     |tp|::is_initialized_parameter(is_parameter, is_write_only_borrow, is_descriptor)
 }
 
@@ -171,10 +171,10 @@ public machine substitution_key_kind(
 }
 
 public machine should_invalidate_unknown_contents(
-    value_is_known: bool,
-    ends_with_unknown_contents: bool,
-    actual_contains_location: bool
-) -> bool {
+    value_is_known: bool8,
+    ends_with_unknown_contents: bool8,
+    actual_contains_location: bool8
+) -> bool8 {
     |tp|::should_invalidate_unknown_contents(value_is_known, ends_with_unknown_contents, actual_contains_location)
 }
 

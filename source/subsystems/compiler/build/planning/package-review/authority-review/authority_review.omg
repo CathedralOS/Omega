@@ -32,7 +32,7 @@ public const INTRINSIC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -42,10 +42,9 @@ public machine bytes_eq(
         x: @[u8],
         y: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && i <= x.length
-        terminates by x.length - i
-    {
+        terminates by x.length - i {
         transition i < x.length {
             true ->
                 match x[i] == y[i] {
@@ -107,22 +106,22 @@ public machine semantic_binding_critical_class(
 // ---------------------------------------------------------------------------
 
 public data HostedSupplierPlan [copy] {
-    has_provider_pkg: bool;
+    has_provider_pkg: bool8;
     provider_pkg: [u8; 32];
-    has_origin_pkg: bool;
+    has_origin_pkg: bool8;
     origin_pkg: [u8; 32];
-    has_trait_pkg: bool;
+    has_trait_pkg: bool8;
     trait_pkg: [u8; 32];
 }
 
 public data HostedSupplierResult [copy] {
-    matched: bool;
+    matched: bool8;
     supplier: [u8; 32];
     role: u8;
 }
 
 public data HostedMethodExpectation [copy] {
-    matched: bool;
+    matched: bool8;
     intrinsic_tag: u8;
     authority_bit: u32;
 }
@@ -247,7 +246,7 @@ public machine hosted_method_expectation(
 // ---------------------------------------------------------------------------
 
 public data CallableNode [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     id: u64;
 }
 
@@ -272,7 +271,7 @@ public data DiscoveredBoundaryCallSpan [copy] {
 }
 
 public data FlatBoundaryCallTraces [copy] {
-    ok: bool;
+    ok: bool8;
     path_count: u64;
     step_count: u64;
 }
@@ -280,7 +279,7 @@ public data FlatBoundaryCallTraces [copy] {
 public machine callable_node_eq(
     left: CallableNode,
     right: CallableNode
-) -> bool {
+) -> bool8 {
     left.is_boundary == right.is_boundary && left.id == right.id
 }
 
@@ -290,8 +289,7 @@ machine callable_slot(
     nodes: @[CallableNode],
     target: CallableNode
 ) -> u64
-    ensures result <= nodes.length
-{
+    ensures result <= nodes.length {
     search(nodes, target, 0, nodes.length)
 
     machine search(
@@ -302,8 +300,7 @@ machine callable_slot(
     ) -> u64
         requires start <= end, end <= nodes.length
         ensures result <= nodes.length
-        terminates by end - start
-    {
+        terminates by end - start {
         transition start < end {
             false -> nodes.length,
             true -> {
@@ -330,9 +327,8 @@ machine csr_build(
     edges: @[CallableEdge],
     vertices: @mutable [CallVertex],
     neighbors: @mutable [u64]
-) -> bool
-    requires nodes.length == vertices.length, edges.length <= neighbors.length
-{
+) -> bool8
+    requires nodes.length == vertices.length, edges.length <= neighbors.length {
     initialize(nodes, vertices, 0) && count_degrees(nodes, edges, vertices, 0) && assign_offsets(vertices, 0, 0, edges.length) && fill_neighbors(
         nodes,
         edges,
@@ -345,10 +341,9 @@ machine csr_build(
         nodes: @[CallableNode],
         vertices: @mutable [CallVertex],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires nodes.length == vertices.length, index <= nodes.length
-        terminates by nodes.length - index
-    {
+        terminates by nodes.length - index {
         transition {
             index == nodes.length -> true,
             nodes[index].id == 0 -> false,
@@ -365,10 +360,9 @@ machine csr_build(
         edges: @[CallableEdge],
         vertices: @mutable [CallVertex],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             false -> true,
             true -> {
@@ -395,10 +389,9 @@ machine csr_build(
         index: u64,
         offset: u64,
         edge_count: u64
-    ) -> bool
+    ) -> bool8
         requires index <= vertices.length, offset <= edge_count
-        terminates by vertices.length - index
-    {
+        terminates by vertices.length - index {
         transition index < vertices.length {
             false -> offset == edge_count,
             true -> {
@@ -421,10 +414,9 @@ machine csr_build(
         vertices: @mutable [CallVertex],
         neighbors: @mutable [u64],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= edges.length, edges.length <= neighbors.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             false -> true,
             true -> {
@@ -454,10 +446,9 @@ machine install_targets(
     targets: @[u64],
     vertices: @mutable [CallVertex],
     index: u64
-) -> bool
+) -> bool8
     requires index <= targets.length
-    terminates by targets.length - index
-{
+    terminates by targets.length - index {
     transition index < targets.length {
         false -> true,
         true -> {
@@ -492,8 +483,7 @@ machine expand_neighbors(
 ) -> u64
     requires offset <= end, end <= neighbors.length, current < vertices.length, tail <= queue.length
     ensures result <= queue.length
-    terminates by end - offset
-{
+    terminates by end - offset {
     transition offset < end {
         false -> tail,
         true -> {
@@ -523,7 +513,7 @@ machine record_path(
     steps: @mutable [CallableNode],
     paths: @mutable [DiscoveredBoundaryCallSpan],
     traces: @mutable FlatBoundaryCallTraces
-) -> bool {
+) -> bool8 {
     let start: u64 = traces.step_count;
     let path_index: u64 = traces.path_count;
     transition {
@@ -556,8 +546,7 @@ machine record_path(
         index: u64
     ) -> u64
         requires index <= steps.length
-        terminates by steps.length - index
-    {
+        terminates by steps.length - index {
         transition {
             handle == 0 -> index,
             index < steps.length && handle - 1 < nodes.length && handle - 1 < vertices.length -> {
@@ -574,8 +563,7 @@ machine record_path(
         end: u64
     )
         requires end <= steps.length
-        terminates by end
-    {
+        terminates by end {
         transition start < end && start + 1 < end {
             false -> {},
             true -> {
@@ -599,10 +587,9 @@ machine bfs_collect_boundary_paths(
     steps: @mutable [CallableNode],
     paths: @mutable [DiscoveredBoundaryCallSpan],
     traces: @mutable FlatBoundaryCallTraces
-) -> bool
+) -> bool8
     requires head <= queue.length, tail <= queue.length
-    terminates by queue.length - head
-{
+    terminates by queue.length - head {
     transition head < tail {
         false -> true,
         true -> {
@@ -644,14 +631,13 @@ public machine collect_raw_boundary_call_paths(
     steps: @mutable [CallableNode],
     paths: @mutable [DiscoveredBoundaryCallSpan]
 ) -> FlatBoundaryCallTraces
-    ensures result.step_count <= steps.length, result.path_count <= paths.length
-{
+    ensures result.step_count <= steps.length, result.path_count <= paths.length {
     mutable traces: FlatBoundaryCallTraces;
     transition {
         roots.length == 0 || targets.length == 0 -> FlatBoundaryCallTraces { ok: true, .. },
         nodes.length > vertices.length || nodes.length > queue.length || edges.length > neighbors.length -> FlatBoundaryCallTraces { .. },
         _ -> {
-            let valid: bool = csr_build(nodes, edges, @mutable vertices[0..nodes.length], neighbors) && install_targets(
+            let valid: bool8 = csr_build(nodes, edges, @mutable vertices[0..nodes.length], neighbors) && install_targets(
                 nodes,
                 targets,
                 @mutable vertices[0..nodes.length],
@@ -676,10 +662,9 @@ public machine collect_raw_boundary_call_paths(
         steps: @mutable [CallableNode],
         paths: @mutable [DiscoveredBoundaryCallSpan],
         traces: @mutable FlatBoundaryCallTraces
-    ) -> bool
+    ) -> bool8
         requires index <= roots.length
-        terminates by roots.length - index
-    {
+        terminates by roots.length - index {
         transition index < roots.length {
             false -> true,
             true -> {
@@ -725,7 +710,7 @@ public data AdmissionRange [copy] {
 machine callable_lt(
     left: CallableNode,
     right: CallableNode
-) -> bool {
+) -> bool8 {
     match left.is_boundary == right.is_boundary {
         true -> left.id < right.id,
         false -> !left.is_boundary
@@ -753,8 +738,7 @@ public machine unsafe_admission_range_for_callable(
         span: u64
     ) -> u64
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -785,8 +769,7 @@ public machine unsafe_admission_range_for_callable(
         i: u64
     ) -> u64
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             true ->
                 match callable_node_eq(rs[i].origin, target) {
@@ -799,13 +782,13 @@ public machine unsafe_admission_range_for_callable(
 }
 
 public data ScopedBuildRequest [copy] {
-    has_selected_target: bool;
+    has_selected_target: bool8;
     selected_target: u8;
     build_execution_profile: u8;
 }
 
 public data TargetScopeResult [copy] {
-    ok: bool;
+    ok: bool8;
     scoped: ScopedBuildRequest;
 }
 

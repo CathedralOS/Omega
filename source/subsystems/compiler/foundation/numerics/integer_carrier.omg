@@ -12,12 +12,12 @@ public data FixedInteger [copy] {
 }
 
 public data OptFixedInteger [copy] {
-    some: bool;
+    some: bool8;
     carrier: FixedInteger;
 }
 
 public data OptScalarBytes [copy] {
-    some: bool;
+    some: bool8;
     bytes: u64;
 }
 
@@ -49,14 +49,14 @@ public machine fixed_int_new(
 
 public machine fixed_int_is_signed(
     carrier: FixedInteger
-) -> bool {
+) -> bool8 {
     carrier.sign == SIGN_SIGNED
 }
 
 public machine fixed_int_eq(
     a: FixedInteger,
     b: FixedInteger
-) -> bool {
+) -> bool8 {
     a.sign == b.sign && a.width == b.width
 }
 
@@ -127,10 +127,10 @@ public machine fixed_int_from_decimal_spelling(
 // (mirrors the zero-allocation Rust `FixedInteger::admits` identity).
 public machine fixed_int_admits_bits(
     carrier: FixedInteger,
-    negative: bool,
+    negative: bool8,
     mag_bits: u64,
-    mag_is_pow2: bool
-) -> bool {
+    mag_is_pow2: bool8
+) -> bool8 {
     match carrier.width == 0u64 {
         true -> false,
         _ ->
@@ -187,7 +187,7 @@ machine u64_bit_len(
 
 machine u64_is_pow2(
     v: u64
-) -> bool {
+) -> bool8 {
     match v == 0u64 {
         true -> false,
         _ -> (v & (v - 1u64)) == 0u64
@@ -197,7 +197,7 @@ machine u64_is_pow2(
 public machine fixed_int_admits_u64(
     carrier: FixedInteger,
     value: u64
-) -> bool {
+) -> bool8 {
     match carrier.sign == SIGN_UNSIGNED && carrier.width >= 64u64 {
         true -> true,
         _ ->
@@ -211,7 +211,7 @@ public machine fixed_int_admits_u64(
 public machine fixed_int_admits_i64(
     carrier: FixedInteger,
     value: i64
-) -> bool {
+) -> bool8 {
     match value >= 0i64 {
         true -> fixed_int_admits_u64(carrier, value as u64),
         _ ->

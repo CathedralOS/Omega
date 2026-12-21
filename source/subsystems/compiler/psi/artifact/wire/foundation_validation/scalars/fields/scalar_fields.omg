@@ -36,33 +36,33 @@ public data FieldQualRow [copy] {
     qual_set_id: u64;
     dom_start: u64;
     dom_count: u64;
-    qual_set_present: bool;
+    qual_set_present: bool8;
 }
 
 public data TypeGraphNode [copy] {
     type_id: u64;
     shape_kind: u32;
     elem_type_id: u64;
-    array_is_zero_len: bool;
+    array_is_zero_len: bool8;
     field_start: u64;
     field_count: u64;
 }
 
 public data TypeFieldEdge [copy] {
     field_id: u64;
-    is_erased: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    is_structural: bool8;
     child_type_id: u64;
 }
 
 public data MembershipCheck [copy] {
     code: u32;
-    found: bool;
+    found: bool8;
 }
 
 data EdgeScan [copy] {
     code: u32;
-    found: bool;
+    found: bool8;
     next_p_len: u64;
 }
 
@@ -135,8 +135,8 @@ public machine validate_write(
     sorted_field_rows: @[FieldQualRow],
     req_doms_pool: @[u64],
     field_id: u64,
-    has_ssa_source: bool,
-    actual_qual_set_present: bool,
+    has_ssa_source: bool8,
+    actual_qual_set_present: bool8,
     actual_doms: @[u64]
 ) -> u32 {
     let idx: u64 = find_field_qual_row(sorted_field_rows, field_id);
@@ -179,7 +179,7 @@ public machine validate_write(
         haystack: @[u64],
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= haystack.length
         terminates by haystack.length - idx {
         match idx >= haystack.length {
@@ -198,7 +198,7 @@ public machine validate_write(
         count: u64,
         actual: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length
         requires count <= pool.length - start
         requires idx <= count
@@ -216,8 +216,8 @@ public machine validate_write(
 
 public machine validate_primitive_reference_presentation(
     access: u32,
-    has_place_type: bool,
-    has_storage_field: bool,
+    has_place_type: bool8,
+    has_storage_field: bool8,
     storage_field_id: u64,
     sorted_field_rows: @[FieldQualRow]
 ) -> u32 {
@@ -261,7 +261,7 @@ public machine contains_membership_into(
     sorted_field_rows: @[FieldQualRow],
     root_type_id: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> MembershipCheck {
     match pending.length == 0u64 || pending.length > MAX_MEMBERSHIP_PENDING || nodes.length > MAX_MEMBERSHIP_NODES || nodes.length > visited.length {
         true -> MembershipCheck { code: ERR_CAPACITY, found: false },
@@ -273,7 +273,7 @@ public machine contains_membership_into(
     }
 
     machine zero_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         count: u64,
         idx: u64
     )
@@ -375,7 +375,7 @@ public machine contains_membership_into(
         sorted_field_rows: @[FieldQualRow],
         pending: @mutable [u64],
         p_len: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         rem_v: u64
     ) -> MembershipCheck
         requires pending.length <= MAX_MEMBERSHIP_PENDING
@@ -468,21 +468,21 @@ public machine contains_membership(
     root_type_id: u64
 ) -> MembershipCheck {
     mutable pending: [u64; 64];
-    mutable visited: [bool; 64];
+    mutable visited: [bool8; 64];
     contains_membership_into(nodes, edges, sorted_field_rows, root_type_id, @mutable pending[..], @mutable visited[..])
 }
 
 public machine validate_storage_interpretation_into(
-    has_ref_type: bool,
+    has_ref_type: bool8,
     referent_type_id: u64,
     source_type_id: u64,
     access: u32,
-    referent_has_shared_mutation: bool,
+    referent_has_shared_mutation: bool8,
     nodes: @[TypeGraphNode],
     edges: @[TypeFieldEdge],
     sorted_field_rows: @[FieldQualRow],
     pending: @mutable [u64],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> u32 {
     match !has_ref_type {
         true -> ERR_INTERP_NO_REF_TYPE,
@@ -494,7 +494,7 @@ public machine validate_storage_interpretation_into(
                     match ref_check.found {
                         true -> ERR_INTERP_NO_CORRESPONDENCE,
                         false -> {
-                            let read_only: bool = access == ACCESS_SHARED_BORROW && !referent_has_shared_mutation;
+                            let read_only: bool8 = access == ACCESS_SHARED_BORROW && !referent_has_shared_mutation;
                             match read_only {
                                 true -> ERR_OK,
                                 false -> {
@@ -517,17 +517,17 @@ public machine validate_storage_interpretation_into(
 }
 
 public machine validate_storage_interpretation(
-    has_ref_type: bool,
+    has_ref_type: bool8,
     referent_type_id: u64,
     source_type_id: u64,
     access: u32,
-    referent_has_shared_mutation: bool,
+    referent_has_shared_mutation: bool8,
     nodes: @[TypeGraphNode],
     edges: @[TypeFieldEdge],
     sorted_field_rows: @[FieldQualRow]
 ) -> u32 {
     mutable pending: [u64; 64];
-    mutable visited: [bool; 64];
+    mutable visited: [bool8; 64];
     validate_storage_interpretation_into(
         has_ref_type,
         referent_type_id,

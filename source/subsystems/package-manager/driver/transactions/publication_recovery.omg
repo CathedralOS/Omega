@@ -24,7 +24,7 @@ public data Action [copy] {
     case ChangedLock;
     case MissingProposal;
     case ReplaceBuild(offset: u64, length: u64);
-    case ReplaceLock(offset: u64, length: u64, create: bool);
+    case ReplaceLock(offset: u64, length: u64, create: bool8);
     case RemoveProposal;
     case RemoveJournal;
 }
@@ -33,15 +33,15 @@ machine matches(
     contents: @[u8],
     intent: @[u8],
     span: |journal|::JournalByteSpan
-) -> bool {
+) -> bool8 {
     |views|::view_bytes_equal(intent, |views|::FieldSpan { offset: span.offset, length: span.length }, contents)
 }
 
 machine classify(
     intent: @[u8],
     contents: @[u8],
-    present: bool,
-    has_before: bool,
+    present: bool8,
+    has_before: bool8,
     before: |journal|::JournalByteSpan,
     after: |journal|::JournalByteSpan
 ) -> |transaction|::FileContentMatch {
@@ -58,7 +58,7 @@ machine proposal_matches(
     intent: @[u8],
     offset: u64,
     proposal: @[u8]
-) -> bool {
+) -> bool8 {
     let digest: |blake3|::Hash = |blake3|::hash(proposal);
     let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@digest);
     |views|::view_bytes_equal(intent, |views|::FieldSpan { offset: offset, length: 64 }, @hex.bytes[..])
@@ -70,16 +70,16 @@ public machine next_action(
     request: Request,
     intent: @[u8],
     pending: @[u8],
-    has_proposal: bool,
+    has_proposal: bool8,
     proposal: @[u8],
     build: @[u8],
-    has_lock: bool,
+    has_lock: bool8,
     lock: @[u8],
     file_limit: u64,
     journal_limit: u64
 ) -> Action {
     let view: |journal|::RecoveredJournalView = |journal|::recover_publication_journal(intent, file_limit, journal_limit);
-    let matching: bool = match request {
+    let matching: bool8 = match request {
         Request::Begin -> false,
         Request::ResumeInstall -> view.command_kind == |journal|::COMMAND_INSTALL,
         Request::ResumeUpdate -> view.command_kind == |journal|::COMMAND_UPDATE,

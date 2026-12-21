@@ -20,6 +20,6 @@ public machine known_parent_declaration(
 public machine known_in_namespace(
     fam: |vr|::ValueFamilyMeta,
     value_id: u64
-) -> bool {
+) -> bool8 {
     |vr|::in_namespace(fam, value_id)
 }

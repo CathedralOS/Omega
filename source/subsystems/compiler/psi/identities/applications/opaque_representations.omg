@@ -18,7 +18,7 @@ public const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 1u8;
 const DOMAIN_OPAQUE_REP_APP: [u8; 42] = "omega.opaque-representation-application.v1";
 
 public data OpaqueCommitmentResult [copy] {
-    ok: bool;
+    ok: bool8;
     commitment: [u8; 32];
 }
 
@@ -30,7 +30,7 @@ public machine selected_application_commitment(
     copy_disposition: u8,
     origin: u8
 ) -> OpaqueCommitmentResult {
-    let valid_tags: bool = origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && lifecycle == OPAQUE_LIFECYCLE_INERT && (copy_disposition == OPAQUE_COPY_PLACEMENT_ONLY
+    let valid_tags: bool8 = origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && lifecycle == OPAQUE_LIFECYCLE_INERT && (copy_disposition == OPAQUE_COPY_PLACEMENT_ONLY
         || copy_disposition == OPAQUE_COPY_CHECKED_SEMANTIC);
     match valid_tags {
         false -> {

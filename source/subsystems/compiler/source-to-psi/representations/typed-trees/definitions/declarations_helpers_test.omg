@@ -27,7 +27,7 @@ public machine with_decl_helpers_bufs<const Test: DeclHelpersTestFn>()
 }
 
 machine assert_yes(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -397,7 +397,7 @@ public machine test_domain_aliases_and_machine_scopes_unbounded_above_64(
     // 2. Machine parameter scope chain of 80 nested scopes (> 64-bit visited_mask ceiling).
     mutable scopes: [|mps|::LexicalScopeRow; 80] = zero_value::<[|mps|::LexicalScopeRow; 80]>();
     mutable params: [|mps|::ScopeParamRow; 82] = zero_value::<[|mps|::ScopeParamRow; 82]>();
-    mutable visited_flags: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable visited_flags: [bool8; 80] = zero_value::<[bool8; 80]>();
     mutable visited_scopes: [u32; 80] = zero_value::<[u32; 80]>();
 
     seed_unbounded_scopes(@mutable scopes[..], @mutable params[..], 0u64, 80u64);

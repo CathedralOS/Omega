@@ -51,7 +51,7 @@ machine strictly_ascending_step(
     items: @[u64],
     item_index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires item_index <= end
     requires end <= items.length
     terminates by end - item_index {
@@ -76,7 +76,7 @@ public machine required_is_strictly_ascending(
     items: @[u64],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     transition len <= 1u64 {
         true -> true,
         false -> {
@@ -98,7 +98,7 @@ machine contains_u64_step(
     item_index: u64,
     item_count: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count
     requires item_count <= items.length
     terminates by item_count - item_index {
@@ -117,15 +117,15 @@ public const MAX_CLOSURE_PENDING: u64 = 1048576u64;
 public const MAX_CLOSURE_NODES: u64 = 1048576u64;
 
 public data ClosureResult [copy] {
-    ok: bool;
-    complete: bool;
+    ok: bool8;
+    complete: bool8;
     node_count: u64;
     node_domains: [u64; 32];
 }
 
 public data ClosureSliceResult [copy] {
-    ok: bool;
-    complete: bool;
+    ok: bool8;
+    complete: bool8;
     node_count: u64;
 }
 
@@ -139,7 +139,7 @@ data WalkCounters [copy] {
     active_len: u64;
     visited_len: u64;
     nodes_len: u64;
-    complete: bool;
+    complete: bool8;
 }
 
 machine push_pending_rev_slice_step(
@@ -147,10 +147,10 @@ machine push_pending_rev_slice_step(
     start: u64,
     remaining: u64,
     pending_dom: @mutable [u64],
-    pending_done: @mutable [bool],
+    pending_done: @mutable [bool8],
     pending_cap: u64,
     counters: @mutable WalkCounters
-) -> bool
+) -> bool8
     requires start <= required.length
     requires remaining <= required.length - start
     requires pending_cap <= pending_dom.length
@@ -185,7 +185,7 @@ machine walk_slice_step(
     pruned: @[u64],
     pruned_len: u64,
     pending_dom: @mutable [u64],
-    pending_done: @mutable [bool],
+    pending_done: @mutable [bool8],
     pending_cap: u64,
     pending_stride: u64,
     active: @mutable [u64],
@@ -195,7 +195,7 @@ machine walk_slice_step(
     counters: @mutable WalkCounters,
     rem_nodes: u64,
     sp: u64
-) -> bool
+) -> bool8
     requires rows_len <= rows.length
     requires pruned_len <= pruned.length
     requires pending_cap <= MAX_CLOSURE_PENDING
@@ -215,7 +215,7 @@ machine walk_slice_step(
         false -> {
             let top: u64 = sp - 1u64;
             let domain: u64 = pending_dom[top];
-            let completed: bool = pending_done[top];
+            let completed: bool8 = pending_done[top];
             counters.pending_len = top;
             transition completed {
                 true -> {
@@ -452,7 +452,7 @@ public machine domain_closure_slice(
     pruned: @[u64],
     pruned_len: u64,
     pending_dom: @mutable [u64],
-    pending_done: @mutable [bool],
+    pending_done: @mutable [bool8],
     active: @mutable [u64],
     visited: @mutable [u64],
     node_domains_out: @mutable [u64]
@@ -484,7 +484,7 @@ public machine domain_closure_slice(
             };
             pending_dom[0u64] = root.semantic_domain;
             pending_done[0u64] = false;
-            let ok: bool = walk_slice_step(
+            let ok: bool8 = walk_slice_step(
                 rows,
                 rows_len,
                 required_pool,
@@ -524,7 +524,7 @@ public machine domain_closure(
     requires pruned_len <= pruned.length
     reaches none {
     mutable pending_dom: [u64; 64];
-    mutable pending_done: [bool; 64];
+    mutable pending_done: [bool8; 64];
     mutable active: [u64; 32];
     mutable visited: [u64; 32];
     mutable nodes: [u64; 32];
@@ -551,7 +551,7 @@ public machine domain_closure(
 
 machine domain_is_locally_content_independent(
     row: |q|::StructuralDomainDecl
-) -> bool {
+) -> bool8 {
     row.complete_predicate_theory && row.has_truth_predicate && !row.has_byte_predicate && !row.has_content_projection
 }
 
@@ -560,7 +560,7 @@ machine has_dup_id_inner(
     first_index: u64,
     second_index: u64,
     domain_count: u64
-) -> bool
+) -> bool8
     requires first_index < domain_count
     requires second_index <= domain_count
     requires domain_count <= rows.length
@@ -580,7 +580,7 @@ machine has_dup_id_outer(
     rows: @[|q|::StructuralDomainDecl],
     first_index: u64,
     domain_count: u64
-) -> bool
+) -> bool8
     requires first_index <= domain_count
     requires domain_count <= rows.length
     terminates by domain_count - first_index {
@@ -602,7 +602,7 @@ machine all_closure_nodes_content_independent_step(
     node_domains: @[u64],
     node_index: u64,
     node_count: u64
-) -> bool
+) -> bool8
     requires rows_len <= rows.length
     requires node_index <= node_count
     requires node_count <= node_domains.length
@@ -643,7 +643,7 @@ machine collect_content_independent_step(
             let row: |q|::StructuralDomainDecl = rows[domain_index];
             mutable empty_pruned: [u64; 1];
             let closure: ClosureResult = domain_closure(row, rows, domain_count, required_pool, @empty_pruned[..], 0u64);
-            let holds: bool = match closure.complete && closure.node_count <= 32u64 {
+            let holds: bool8 = match closure.complete && closure.node_count <= 32u64 {
                 false -> false,
                 true -> all_closure_nodes_content_independent_step(rows, domain_count, row.carrier, @closure.node_domains[..], 0u64, closure.node_count)
             };
@@ -662,7 +662,7 @@ machine u64_slice_is_sorted(
     items: @[u64],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64
     requires idx <= count
     requires count <= items.length
@@ -779,7 +779,7 @@ machine rows_ids_strictly_ascending(
     rows: @[|q|::StructuralDomainDecl],
     idx: u64,
     domain_count: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= domain_count && domain_count <= rows.length
     terminates by domain_count - idx {
     transition idx < domain_count {
@@ -844,7 +844,7 @@ public data RequirementsSatisfyResult [copy] {
 machine key_index_less(
     a: DomainKeyIndex,
     b: DomainKeyIndex
-) -> bool {
+) -> bool8 {
     a.carrier < b.carrier || (a.carrier == b.carrier && (a.semantic_domain < b.semantic_domain || (a.semantic_domain == b.semantic_domain && a.position < b.position)))
 }
 
@@ -852,7 +852,7 @@ machine key_pair_eq(
     a: DomainKeyIndex,
     carrier: u64,
     semantic_domain: u64
-) -> bool {
+) -> bool8 {
     a.carrier == carrier && a.semantic_domain == semantic_domain
 }
 
@@ -860,7 +860,7 @@ machine key_pair_less(
     a: DomainKeyIndex,
     carrier: u64,
     semantic_domain: u64
-) -> bool {
+) -> bool8 {
     a.carrier < carrier || (a.carrier == carrier && a.semantic_domain < semantic_domain)
 }
 
@@ -962,8 +962,8 @@ machine find_unique_key(
     transition pos < count {
         false -> count,
         true -> {
-            let dup_prev: bool = pos > 0u64 && key_pair_eq(entries[pos - 1u64], carrier, semantic_domain);
-            let dup_next: bool = pos + 1u64 < count && key_pair_eq(entries[pos + 1u64], carrier, semantic_domain);
+            let dup_prev: bool8 = pos > 0u64 && key_pair_eq(entries[pos - 1u64], carrier, semantic_domain);
+            let dup_next: bool8 = pos + 1u64 < count && key_pair_eq(entries[pos + 1u64], carrier, semantic_domain);
             match dup_prev || dup_next {
                 true -> count,
                 false -> pos
@@ -1015,15 +1015,15 @@ public machine requirements_satisfy_u32(
     rows: @[|q|::StructuralDomainDecl],
     row_count: u64,
     required_pool: @[u64],
-    local_ok: @[bool],
+    local_ok: @[bool8],
     key_index: @mutable [DomainKeyIndex],
     remaining: @mutable [u32],
     dep_head: @mutable [u32],
     dep_nodes: @mutable [DependentEdgeNode],
     pending: @mutable [u32],
-    answers: @mutable [bool]
+    answers: @mutable [bool8]
 ) -> RequirementsSatisfyResult {
-    let slices_ok: bool = row_count <= rows.length && row_count < 4294967295u64 && row_count <= local_ok.length && row_count <= key_index.length
+    let slices_ok: bool8 = row_count <= rows.length && row_count < 4294967295u64 && row_count <= local_ok.length && row_count <= key_index.length
         && row_count <= remaining.length && row_count <= dep_head.length && row_count <= pending.length && row_count <= answers.length;
     transition slices_ok {
         false -> RequirementsSatisfyResult {
@@ -1039,7 +1039,7 @@ public machine requirements_satisfy_u32(
                     sort_key_index(key_index, row_count);
                     mark_dup_keys_loop(@key_index[..], row_count, answers, 1u64);
                     mutable edge_count: u64 = 0u64;
-                    let edges_ok: bool = build_dep_graph_loop(
+                    let edges_ok: bool8 = build_dep_graph_loop(
                         rows,
                         row_count,
                         required_pool,
@@ -1085,11 +1085,11 @@ public machine requirements_satisfy_u32(
     machine init_rows_loop(
         decls: @[|q|::StructuralDomainDecl],
         count: u64,
-        loc: @[bool],
+        loc: @[bool8],
         keys: @mutable [DomainKeyIndex],
         rem: @mutable [u32],
         heads: @mutable [u32],
-        ans: @mutable [bool],
+        ans: @mutable [bool8],
         idx: u64
     )
         requires count <= decls.length
@@ -1121,7 +1121,7 @@ public machine requirements_satisfy_u32(
     machine mark_dup_keys_loop(
         keys: @[DomainKeyIndex],
         count: u64,
-        ans: @mutable [bool],
+        ans: @mutable [bool8],
         idx: u64
     )
         requires count <= keys.length && count <= ans.length && idx >= 1u64 && idx <= count
@@ -1166,9 +1166,9 @@ public machine requirements_satisfy_u32(
         rem: @mutable [u32],
         heads: @mutable [u32],
         nodes: @mutable [DependentEdgeNode],
-        ans: @mutable [bool],
+        ans: @mutable [bool8],
         e_count: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires count <= keys.length
             && count < 4294967295u64
             && count <= rem.length
@@ -1216,10 +1216,10 @@ public machine requirements_satisfy_u32(
         rem: @mutable [u32],
         heads: @mutable [u32],
         nodes: @mutable [DependentEdgeNode],
-        ans: @mutable [bool],
+        ans: @mutable [bool8],
         e_count: @mutable u64,
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires count <= decls.length
             && count < 4294967295u64
             && count <= keys.length
@@ -1234,7 +1234,7 @@ public machine requirements_satisfy_u32(
                 let row: |q|::StructuralDomainDecl = decls[pos];
                 let r_start: u64 = row.required_start;
                 let r_len: u64 = row.required_len;
-                let valid_req: bool = row.has_required_memberships && r_start <= req_pool.length && r_len <= req_pool.length - r_start && required_is_strictly_ascending(
+                let valid_req: bool8 = row.has_required_memberships && r_start <= req_pool.length && r_len <= req_pool.length - r_start && required_is_strictly_ascending(
                     req_pool,
                     r_start,
                     r_len
@@ -1245,7 +1245,7 @@ public machine requirements_satisfy_u32(
                         build_dep_graph_loop(decls, count, req_pool, keys, rem, heads, nodes, ans, e_count, pos + 1u64)
                     },
                     true -> {
-                        let ok: bool = add_row_deps_loop(count, req_pool, keys, row.carrier, pos, r_start, r_start + r_len, rem, heads, nodes, ans, e_count);
+                        let ok: bool8 = add_row_deps_loop(count, req_pool, keys, row.carrier, pos, r_start, r_start + r_len, rem, heads, nodes, ans, e_count);
                         transition ok {
                             false -> false,
                             true -> build_dep_graph_loop(decls, count, req_pool, keys, rem, heads, nodes, ans, e_count, pos + 1u64)
@@ -1283,12 +1283,12 @@ public machine requirements_satisfy_u32(
         count: u64,
         nodes: @[DependentEdgeNode],
         e_count: u64,
-        pos_answer: bool,
+        pos_answer: bool8,
         cursor: u32,
         rem_steps: u64,
         rem: @mutable [u32],
         pend: @mutable [u32],
-        ans: @mutable [bool],
+        ans: @mutable [bool8],
         p_len: u64
     ) -> u64
         requires e_count <= nodes.length && count <= rem.length && count <= pend.length && count <= ans.length && p_len <= count
@@ -1332,7 +1332,7 @@ public machine requirements_satisfy_u32(
         e_count: u64,
         rem: @mutable [u32],
         pend: @mutable [u32],
-        ans: @mutable [bool],
+        ans: @mutable [bool8],
         p_len: u64,
         budget: u64
     )
@@ -1355,7 +1355,7 @@ public machine requirements_satisfy_u32(
     machine finalize_answers_loop(
         rem: @[u32],
         count: u64,
-        ans: @mutable [bool],
+        ans: @mutable [bool8],
         idx: u64
     )
         requires count <= rem.length && count <= ans.length && idx <= count
@@ -1373,7 +1373,7 @@ public machine requirements_satisfy_u32(
 machine fill_local_content_independent_loop(
     rows: @[|q|::StructuralDomainDecl],
     domain_count: u64,
-    local_ok: @mutable [bool],
+    local_ok: @mutable [bool8],
     idx: u64
 )
     requires domain_count <= rows.length && domain_count <= local_ok.length && idx <= domain_count
@@ -1390,7 +1390,7 @@ machine fill_local_content_independent_loop(
 
 machine collect_true_domain_ids_loop(
     rows: @[|q|::StructuralDomainDecl],
-    answers: @[bool],
+    answers: @[bool8],
     domain_count: u64,
     output_ids: @mutable [u64],
     idx: u64,
@@ -1441,7 +1441,7 @@ machine sorted_key_index_has_dup_carrier(
     entries: @[DomainKeyIndex],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     requires idx >= 1u64
     requires idx <= count
@@ -1461,7 +1461,7 @@ machine rows_have_duplicate_id_using_scratch(
     rows: @[|q|::StructuralDomainDecl],
     domain_count: u64,
     key_index: @mutable [DomainKeyIndex]
-) -> bool
+) -> bool8
     requires domain_count <= rows.length
     requires domain_count <= key_index.length
     requires domain_count < 4294967295u64
@@ -1482,13 +1482,13 @@ public machine content_independent_memberships_slice(
     rows: @[|q|::StructuralDomainDecl],
     domain_count: u64,
     required_pool: @[u64],
-    local_ok: @mutable [bool],
+    local_ok: @mutable [bool8],
     key_index: @mutable [DomainKeyIndex],
     remaining: @mutable [u32],
     dep_head: @mutable [u32],
     dep_nodes: @mutable [DependentEdgeNode],
     pending: @mutable [u32],
-    answers: @mutable [bool],
+    answers: @mutable [bool8],
     output_ids: @mutable [u64]
 ) -> ContentIndependentResult
     requires domain_count <= rows.length {
@@ -1498,8 +1498,8 @@ public machine content_independent_memberships_slice(
             transition domain_count < 4294967295u64 && domain_count <= local_ok.length && domain_count <= key_index.length && domain_count <= answers.length {
                 false -> ContentIndependentResult { status: REQ_SOLVE_ERR_CAPACITY, count: 0u64 },
                 true -> {
-                    let ids_strictly_ascending: bool = domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count);
-                    let has_dup_id: bool = match ids_strictly_ascending {
+                    let ids_strictly_ascending: bool8 = domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count);
+                    let has_dup_id: bool8 = match ids_strictly_ascending {
                         true -> false,
                         false -> rows_have_duplicate_id_using_scratch(rows, domain_count, key_index)
                     };

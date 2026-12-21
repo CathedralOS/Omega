@@ -79,12 +79,12 @@ public data TypeNode [copy] {
     arg_count: u32;
     param_spec_start: u32;
     param_spec_count: u32;
-    is_integer_family: bool;
-    has_lifetime: bool;
-    length_is_param: bool;
-    bool_value: bool;
-    is_bool_literal: bool;
-    is_int_literal: bool;
+    is_integer_family: bool8;
+    has_lifetime: bool8;
+    length_is_param: bool8;
+    bool_value: bool8;
+    is_bool_literal: bool8;
+    is_int_literal: bool8;
 }
 
 public data ConstructorParamSpec [copy] {
@@ -97,7 +97,7 @@ public data BindingSlot [copy] {
     tag: u32;
     type_handle: u32;
     int_value: i64;
-    bool_value: bool;
+    bool_value: bool8;
 }
 
 public data ConstructorHead [copy] {
@@ -116,7 +116,7 @@ public data ConstructStep [copy] {
     step_kind: u32;
     pattern_handle: u32;
     access: u32;
-    has_lifetime: bool;
+    has_lifetime: bool8;
     lifetime_hash: u64;
     length_value: i64;
 }
@@ -163,14 +163,14 @@ machine find_template_param(
 machine is_invocation_lifetime(
     lifetimes: @[u64],
     lifetime_hash: u64
-) -> bool {
+) -> bool8 {
     scan(lifetimes, 0u64, lifetime_hash)
 
     machine scan(
         lifetimes: @[u64],
         idx: u64,
         lifetime_hash: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= lifetimes.length
         terminates by lifetimes.length - idx {
         match idx == lifetimes.length {
@@ -185,7 +185,7 @@ machine is_invocation_lifetime(
 }
 
 data PushLenResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -262,7 +262,7 @@ public machine has_binder_mention(
     invocation_lifetimes: @[u64],
     work_stack: @mutable [u32],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     let seeded: PushLenResult = push_u32_checked(work_stack, 0u64, root);
     match seeded.ok {
         false -> true,
@@ -277,7 +277,7 @@ public machine has_binder_mention(
         work_stack: @mutable [u32],
         stack_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires stack_len <= work_stack.length
         terminates by budget {
         match stack_len == 0u64 {
@@ -318,7 +318,7 @@ public machine has_binder_mention(
                                         }
                                     },
                                     3u32 -> {
-                                        let lt_hit: bool = node.has_lifetime && (is_invocation_lifetime(invocation_lifetimes, node.lifetime_hash)
+                                        let lt_hit: bool8 = node.has_lifetime && (is_invocation_lifetime(invocation_lifetimes, node.lifetime_hash)
                                             || find_template_param(params, node.lifetime_hash) != TE_ABSENT);
                                         match lt_hit {
                                             true -> true,
@@ -419,7 +419,7 @@ public machine distinct_constructors(
     actual: u32,
     pattern: u32,
     types: @[TypeNode]
-) -> bool {
+) -> bool8 {
     let ah: ConstructorHead = classify_constructor_head(actual, types);
     let ph: ConstructorHead = classify_constructor_head(pattern, types);
     match ah.kind == HEAD_UNKNOWN || ph.kind == HEAD_UNKNOWN {
@@ -432,7 +432,7 @@ machine equal_closed_type(
     left: u32,
     right: u32,
     types: @[TypeNode]
-) -> bool {
+) -> bool8 {
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
     match li < types.length && ri < types.length {
@@ -560,7 +560,7 @@ machine bind_int_slot(
 machine bind_bool_slot(
     bindings: @mutable [BindingSlot],
     pos_idx: u64,
-    value: bool
+    value: bool8
 ) -> u32
     requires pos_idx < bindings.length {
     let existing: BindingSlot = bindings[pos_idx];
@@ -770,7 +770,7 @@ public machine match_type_structure(
                                     _ ->
                                         match pnode.kind {
                                             3u32 -> {
-                                                let lt_ok: bool = match pnode.has_lifetime {
+                                                let lt_ok: bool8 = match pnode.has_lifetime {
                                                     true -> is_invocation_lifetime(invocation_lifetimes, pnode.lifetime_hash),
                                                     false -> true
                                                 };
@@ -945,7 +945,7 @@ public machine match_type_structure(
                                                 }
                                             },
                                             4u32 -> {
-                                                let actual_is_app: bool = anode.kind == TYPE_KIND_GENERIC || anode.kind == TYPE_KIND_DOMAIN_CONSTRAINED;
+                                                let actual_is_app: bool8 = anode.kind == TYPE_KIND_GENERIC || anode.kind == TYPE_KIND_DOMAIN_CONSTRAINED;
                                                 match actual_is_app && pnode.decl_id != TE_ABSENT && pnode.decl_id == anode.decl_id {
                                                     false -> MATCH_ERR_CONSTRUCTOR,
                                                     true ->
@@ -1006,7 +1006,7 @@ public machine match_type_structure(
                                                 }
                                             },
                                             5u32 -> {
-                                                let actual_is_app: bool = anode.kind == TYPE_KIND_GENERIC || anode.kind == TYPE_KIND_DOMAIN_CONSTRAINED;
+                                                let actual_is_app: bool8 = anode.kind == TYPE_KIND_GENERIC || anode.kind == TYPE_KIND_DOMAIN_CONSTRAINED;
                                                 match actual_is_app && pnode.decl_id != TE_ABSENT && pnode.decl_id == anode.decl_id {
                                                     false -> MATCH_ERR_CONSTRUCTOR,
                                                     true ->
@@ -1490,7 +1490,7 @@ public machine construct_type_structure(
                                                 }
                                             },
                                             3u32 -> {
-                                                let lt_ok: bool = match pnode.has_lifetime {
+                                                let lt_ok: bool8 = match pnode.has_lifetime {
                                                     true -> is_invocation_lifetime(invocation_lifetimes, pnode.lifetime_hash),
                                                     false -> true
                                                 };

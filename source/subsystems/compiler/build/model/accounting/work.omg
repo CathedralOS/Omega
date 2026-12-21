@@ -16,8 +16,8 @@ public data EvaluationWorkMeter [copy] {
     quantum: u64;
     pending_units: u64;
     total_units: u64;
-    sponsored: bool;
-    has_quantum: bool;
+    sponsored: bool8;
+    has_quantum: bool8;
 }
 
 machine checked_add_u64(
@@ -34,7 +34,7 @@ machine checked_add_u64(
 // the current Terminal Psi work schedule before binding payment.
 public machine sponsored_meter(
     inv: @|acc|::EvaluationInvocationAccount,
-    has_quantum: bool,
+    has_quantum: bool8,
     quantum: u64,
     out: @mutable EvaluationWorkMeter
 ) -> u8 {
@@ -58,7 +58,7 @@ public machine sponsored_meter(
 
 // Mirrors `unsponsored_meter(quantum)`: records work without charging a sponsor account.
 public machine unsponsored_meter(
-    has_quantum: bool,
+    has_quantum: bool8,
     quantum: u64
 ) -> EvaluationWorkMeter {
     EvaluationWorkMeter {
@@ -73,7 +73,7 @@ public machine unsponsored_meter(
 
 public machine meter_is_sponsored(
     meter: @EvaluationWorkMeter
-) -> bool {
+) -> bool8 {
     meter.sponsored
 }
 
@@ -130,7 +130,7 @@ public machine meter_charge_sponsored(
                     match meter.invocation_id == inv.invocation_id && inv.sponsor_id == sponsor.sponsor_id {
                         false -> WORK_METER_ERR_ACCOUNT_MISMATCH,
                         true -> {
-                            let should_pay: bool = !meter.has_quantum || next_pending.value >= meter.quantum;
+                            let should_pay: bool8 = !meter.has_quantum || next_pending.value >= meter.quantum;
                             match should_pay {
                                 true -> {
                                     let res: |acc|::AccountingResult = |acc|::invocation_charge_work(sponsor, inv, next_pending.value);

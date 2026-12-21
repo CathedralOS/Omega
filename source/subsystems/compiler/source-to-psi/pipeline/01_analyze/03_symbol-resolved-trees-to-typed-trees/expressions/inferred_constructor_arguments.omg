@@ -14,7 +14,7 @@ public data Arguments {
     parameters: |rel|::PageHandleSpan;
     // bind indexes by declaration offset. Only finish appends to the shared pool.
     selected: [u32; |declarations|::TYPE_PARAMETER_CAPACITY];
-    inferred: bool;
+    inferred: bool8;
 }
 
 public machine begin(
@@ -166,7 +166,7 @@ public machine finish(
     let count: u64 = arguments.parameters.count as u64;
     let id: u64 = arguments.owner as u64;
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, arguments.owner);
-    let locator: bool = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
+    let locator: bool8 = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
     transition {
         id == 0 || id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
         count > arguments.selected.length -> {
@@ -196,7 +196,7 @@ public machine finish(
         values: @[u32],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,

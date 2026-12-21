@@ -44,10 +44,10 @@ public data LruEntry [copy] {
     mtime_secs: u64;
     name_id: u64;
     byte_len: u64;
-    is_stage: bool;
-    is_symlink: bool;
-    is_regular_file: bool;
-    is_protected: bool;
+    is_stage: bool8;
+    is_symlink: bool8;
+    is_regular_file: bool8;
+    is_protected: bool8;
 }
 
 public data LruCandidate [copy] {
@@ -58,7 +58,7 @@ public data LruCandidate [copy] {
 }
 
 public data LruEvictionPlan [copy] {
-    valid: bool;
+    valid: bool8;
     total_before: u64;
     target_bytes: u64;
     evicted_bytes: u64;
@@ -103,7 +103,7 @@ public machine cache_high_water_bytes(
 public machine should_refresh_lru_mtime(
     now_secs: u64,
     modified_secs: u64
-) -> bool {
+) -> bool8 {
     transition (now_secs < modified_secs) {
         true -> false,
         false -> {
@@ -114,7 +114,7 @@ public machine should_refresh_lru_mtime(
 
 machine is_ascii_whitespace(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
@@ -189,7 +189,7 @@ machine parse_decimal_slice_loop(
 }
 
 public machine parse_cache_max_bytes_slice(
-    has_value: bool,
+    has_value: bool8,
     bytes: @[u8]
 ) -> u64 {
     transition (!has_value) {
@@ -206,7 +206,7 @@ public machine parse_cache_max_bytes_slice(
 }
 
 public machine parse_cache_max_bytes(
-    has_value: bool,
+    has_value: bool8,
     bytes: @[u8; 32],
     raw_len: u64
 ) -> u64 {
@@ -258,7 +258,7 @@ machine format_hex_slice_loop(
 public machine format_hex_digest_into(
     digest: @[u8],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition (digest.length <= 9223372036854775807u64 && out.length >= digest.length * 2u64) {
         true -> {
             format_hex_slice_loop(digest, out, 0u64);
@@ -277,7 +277,7 @@ public machine format_hex_digest(
 
 public machine is_stage_entry_name_slice(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     transition (name.length < 7u64) {
         true -> false,
         false -> {
@@ -290,7 +290,7 @@ public machine is_stage_entry_name_slice(
 public machine is_stage_entry_name(
     name: @[u8; 32],
     len: u64
-) -> bool {
+) -> bool8 {
     transition (len < 7u64 || len > 32u64) {
         true -> false,
         false -> is_stage_entry_name_slice(@name[0u64..len])
@@ -298,11 +298,11 @@ public machine is_stage_entry_name(
 }
 
 public machine resolve_user_storage_base(
-    has_override: bool,
+    has_override: bool8,
     override_len: u64,
-    override_absolute: bool,
-    has_fallback: bool,
-    fallback_absolute: bool
+    override_absolute: bool8,
+    has_fallback: bool8,
+    fallback_absolute: bool8
 ) -> StorageBaseOutcome {
     transition (has_override && override_len > 0u64) {
         true -> {
@@ -327,12 +327,12 @@ public machine resolve_user_storage_base(
 
 public machine resolve_platform_default_cache_base(
     platform: u64,
-    has_local_app_data: bool,
-    local_app_data_abs: bool,
-    has_xdg_cache_home: bool,
-    xdg_abs: bool,
-    has_home: bool,
-    home_abs: bool
+    has_local_app_data: bool8,
+    local_app_data_abs: bool8,
+    has_xdg_cache_home: bool8,
+    xdg_abs: bool8,
+    has_home: bool8,
+    home_abs: bool8
 ) -> u64 {
     transition (platform) {
         0u64 -> {
@@ -383,12 +383,12 @@ public machine resolve_platform_default_cache_base(
 }
 
 public machine validate_read_entry_metadata(
-    exists: bool,
-    is_symlink: bool,
-    is_regular_file: bool,
-    owner_and_mode_ok: bool,
-    acl_ok: bool,
-    open_is_file: bool,
+    exists: bool8,
+    is_symlink: bool8,
+    is_regular_file: bool8,
+    owner_and_mode_ok: bool8,
+    acl_ok: bool8,
+    open_is_file: bool8,
     declared_len: u64,
     read_len: u64,
     max_bytes: u64
@@ -427,7 +427,7 @@ public machine validate_read_entry_metadata(
 machine candidate_is_older(
     a: LruCandidate,
     b: LruCandidate
-) -> bool {
+) -> bool8 {
     transition (a.mtime_secs < b.mtime_secs) {
         true -> true,
         false -> {
@@ -447,7 +447,7 @@ data CollectSummary [copy] {
 }
 
 machine clear_evicted_flags(
-    evicted_flags: @mutable [bool],
+    evicted_flags: @mutable [bool8],
     entry_count: u64,
     entry_cursor: u64
 )
@@ -480,7 +480,7 @@ machine collect_candidates_slice_loop(
         true -> CollectSummary { cand_len: cand_len, total_bytes: total_bytes },
         false -> {
             let entry: LruEntry = entries[entry_cursor];
-            let usable: bool = !entry.is_stage && !entry.is_symlink && entry.is_regular_file;
+            let usable: bool8 = !entry.is_stage && !entry.is_symlink && entry.is_regular_file;
             transition (usable) {
                 false -> collect_candidates_slice_loop(entries, entry_count, entry_cursor + 1u64, candidates, cand_len, total_bytes),
                 true -> {
@@ -601,7 +601,7 @@ machine evict_candidates_slice_loop(
     evicted_bytes: u64,
     evicted_count: u64,
     evicted_mask: u64,
-    evicted_flags_out: @mutable [bool]
+    evicted_flags_out: @mutable [bool8]
 ) -> LruEvictionPlan
     requires cand_len <= candidates.length
     requires cand_cursor <= cand_len
@@ -665,7 +665,7 @@ public machine plan_lru_eviction_with_scratch(
     raw_count: u64,
     max_bytes: u64,
     candidates_scratch: @mutable [LruCandidate],
-    evicted_flags_out: @mutable [bool]
+    evicted_flags_out: @mutable [bool8]
 ) -> LruEvictionPlan {
     let target: u64 = cache_high_water_bytes(max_bytes);
     transition (raw_count > entries.length || raw_count > candidates_scratch.length || raw_count > evicted_flags_out.length || raw_count > 1073741824u64) {
@@ -756,7 +756,7 @@ public machine plan_lru_eviction(
                 byte_len: 0u64
             };
             mutable candidates: [LruCandidate; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
-            mutable evicted_flags: [bool; 8] = [false, false, false, false, false, false, false, false];
+            mutable evicted_flags: [bool8; 8] = [false, false, false, false, false, false, false, false];
             plan_lru_eviction_with_scratch(@entries[..], raw_count, max_bytes, @mutable candidates[..], @mutable evicted_flags[..])
         }
     }
@@ -768,7 +768,7 @@ public machine plan_lru_eviction(
 // (`0o700`) regardless of process umask (`0o002`), while existing directories
 // preserve their mode bits.
 public machine resolve_missing_base_directory_mode(
-    already_exists: bool,
+    already_exists: bool8,
     existing_mode_bits: u64
 ) -> u64 {
     transition (already_exists) {
@@ -779,7 +779,7 @@ public machine resolve_missing_base_directory_mode(
 
 public machine directory_mode_is_exact_private(
     mode_bits: u64
-) -> bool {
+) -> bool8 {
     (mode_bits & 4095u64) == PRIVATE_CACHE_DIR_MODE
 }
 
@@ -787,7 +787,7 @@ public machine directory_mode_is_exact_private(
 // unless the directory is sticky-entry protected (`0o1000`).
 public machine directory_mode_allows_custody_ancestry(
     mode_bits: u64,
-    has_sticky_bit: bool
-) -> bool {
+    has_sticky_bit: bool8
+) -> bool8 {
     (mode_bits & 18u64) == 0u64 || has_sticky_bit
 }

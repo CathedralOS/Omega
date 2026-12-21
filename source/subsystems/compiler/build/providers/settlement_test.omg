@@ -10,7 +10,7 @@ public trait ProviderSettlementTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

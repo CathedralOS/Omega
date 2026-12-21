@@ -57,8 +57,8 @@ machine scan(
                                 anchor: |plan|::ByteSpan { start: target.start, end: target.end },
                                 rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
                                 target_kind: |plan|::TARGET_CALL_MARKER,
-                                strip_suspend: decision.strip_suspend,
-                                strip_block: decision.strip_block
+                                strip_suspend: decision.strip_suspend == true,
+                                strip_block: decision.strip_block == true
                             };
                             count + 1
                         }
@@ -117,8 +117,8 @@ machine select_markers(
                 false -> {
                     let required: |analysis|::MachineEffectNode = nodes[table.items[root].slot];
                     let site: |analysis|::CallSiteAccum = |analysis|::CallSiteAccum {
-                        has_suspend: |semantics|::modality_is_possible(acknowledgement.suspend_modality),
-                        has_block: |semantics|::modality_is_possible(acknowledgement.block_modality),
+                        has_suspend: |semantics|::modality_is_possible(acknowledgement.suspend_modality) == true,
+                        has_block: |semantics|::modality_is_possible(acknowledgement.block_modality) == true,
                         needs_suspend: required.may_suspend,
                         needs_block: required.may_block,
                         in_generic_template: !ordinary_caller(roots, target.span, 0),
@@ -137,7 +137,7 @@ machine ordinary_caller(
     roots: @|parser|::ParsedRootItems,
     target: |spans|::SyntaxSpan,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= roots.items.length
     terminates by roots.items.length - offset {
     transition offset >= roots.count || offset == roots.items.length {

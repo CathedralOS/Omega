@@ -6,14 +6,14 @@ use codecs/machines/scalar_machine_body.omg as scalar;
 // scalar operand encoding. Their final ID belongs to the obligation table.
 public machine native_checked_integer(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= |structural|::OP_INTEGER_EXACT_CAST && kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER
 }
 
 machine constant_fits(
     value: u64,
     width: u16
-) -> bool {
+) -> bool8 {
     transition {
         width == 64 -> true,
         width == 0 -> (value == 0),
@@ -38,19 +38,19 @@ public machine normal_return_kind(
 
 public machine is_trapping_integer(
     operation: @|scalar|::ScalarOperation
-) -> bool {
+) -> bool8 {
     operation.kind == |structural|::OP_TRAPPING_INTEGER && normal_return_kind(operation) != |checked|::TAG_NONE
 }
 
 public machine is_trapping_conversion(
     operation: @|scalar|::ScalarOperation
-) -> bool {
+) -> bool8 {
     operation.kind == |structural|::OP_TRAPPING_INTEGER && normal_return_kind(operation) == |structural|::OP_INTEGER_EXACT_CAST
 }
 
 public machine is_trapping_shift(
     operation: @|scalar|::ScalarOperation
-) -> bool {
+) -> bool8 {
     let kind: u8 = normal_return_kind(operation);
     operation.kind == |structural|::OP_TRAPPING_INTEGER && (kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT)
 }
@@ -59,7 +59,7 @@ machine valid_shift(
     left: |scalar|::ScalarType,
     right: |scalar|::ScalarType,
     result: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     |scalar|::fixed_integer(left) && |scalar|::fixed_integer(right) && |scalar|::same_type(left, result)
 }
 
@@ -67,7 +67,7 @@ public machine valid_scalar_operation(
     operation: @|scalar|::ScalarOperation,
     left: |scalar|::ScalarType,
     right: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     let kind: u8 = normal_return_kind(operation);
     let result: |scalar|::ScalarType = operation.result.scalar_type;
     transition {
@@ -87,7 +87,7 @@ public machine valid_leaf(
     operation: @|scalar|::ScalarOperation,
     left: |scalar|::ScalarType,
     right: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     let result: |scalar|::ScalarType = operation.result.scalar_type;
     transition operation.obligation == 0 && operation.constant_high == 0 {
         false -> false,

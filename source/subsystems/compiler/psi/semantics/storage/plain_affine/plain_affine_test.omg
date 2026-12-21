@@ -14,7 +14,7 @@ public trait PlainAffineTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -219,7 +219,7 @@ public machine test_call_fences_and_propagation()
     let c_children: [u64; 6] = [1u64, 3u64, 2u64, 6u64, 5u64, 1u64];
 
     mutable stack: [u64; 6];
-    mutable visited: [bool; 6];
+    mutable visited: [bool8; 6];
     let roots: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 9u64];
     require_true(!|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[0u64..1u64], @mutable stack[..], @mutable visited[..]));
     require_true(|fn_|::any_structural_formal_may_hold_callable(@c_types[..], @c_children[..], @roots[1u64..2u64], @mutable stack[..], @mutable visited[..]));
@@ -313,7 +313,7 @@ public machine test_affine_access_and_transfer_queries()
     require_true(!|pa_idx|::atom_preferred_rep(|pa_idx|::Atom { is_literal: false, val: 1u64 }, |pa_idx|::Atom { is_literal: true, val: 10u64 }));
 
     // liveness-transferred
-    let dom: [bool; 4] = [true, true, false, true];
+    let dom: [bool8; 4] = [true, true, false, true];
     require_true(|pa_lt|::position_before(@dom[..], 2u64, 0u64, 5u64, 1u64, 0u64));
     require_true(!|pa_lt|::position_before(@dom[..], 2u64, 1u64, 0u64, 0u64, 5u64));
 
@@ -433,7 +433,7 @@ machine verify_all_fenced(
     machine_count: u64,
     expected: u32,
     machine_index: u64
-) -> bool
+) -> bool8
     requires machine_count <= fences.length && machine_index <= machine_count
     terminates by machine_count - machine_index {
     transition machine_index < machine_count {
@@ -453,7 +453,7 @@ public machine test_unbounded_fences_over_64_nodes()
     mutable types: [|fn_|::CallableTypeDesc; 80];
     mutable children: [u64; 320];
     mutable stack_scratch: [u64; 80];
-    mutable visited_scratch: [bool; 80];
+    mutable visited_scratch: [bool8; 80];
 
     let root_param: [u64; 1] = [1u64];
     // Plain leaf at node 80 -> root 1 must return false.
@@ -594,7 +594,7 @@ machine init_wide_perm_catalog(
     transition idx == count {
         true -> {},
         false -> {
-            let is_leaf: bool = idx + 1u64 == count;
+            let is_leaf: bool8 = idx + 1u64 == count;
             let child_start: u64 = idx * 4u64;
             match is_leaf {
                 true -> {
@@ -694,7 +694,7 @@ public machine test_shared_formals_and_callers_use_one_worklist()
     mutable types: [|fn_|::CallableTypeDesc; 1200];
     mutable children: [u64; 4800];
     mutable stack: [u64; 1200];
-    mutable visited: [bool; 1200];
+    mutable visited: [bool8; 1200];
     let roots: [u64; 5] = [2u64, 1u64, 2u64, 1u64, 600u64];
     init_callable_chain(@mutable types[..], @mutable children[..], 1200u64, 0u64, |fn_|::CTYPE_PLAIN_LEAF);
     require_true(!|fn_|::any_structural_formal_may_hold_callable(@types[..], @children[..], @roots[..], @mutable stack[..], @mutable visited[..]));

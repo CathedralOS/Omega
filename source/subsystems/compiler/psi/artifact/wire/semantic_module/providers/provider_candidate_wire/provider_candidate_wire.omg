@@ -70,7 +70,7 @@ public data DecodedRequiredInstance [copy] {
 public data InstanceRequirementsRow [copy] {
     template: u32;
     package_index: u32;
-    has_selecting_declaration: bool;
+    has_selecting_declaration: bool8;
     selecting_declaration: u32;
     source_candidate_identity: u32;
     required_instance_count: u32;
@@ -711,7 +711,7 @@ public machine decode_instance_requirements(
                                         row: empty_instance_requirements()
                                     },
                                 false -> {
-                                    let has_decl: bool = r_opt.value == 1u8;
+                                    let has_decl: bool8 = r_opt.value == 1u8;
                                     let r_decl: ReadU32 = match has_decl {
                                         false -> ReadU32 { code: OK, offset: r_opt.offset, value: 0u32 },
                                         true -> read_u32_le(buf, r_opt.offset)

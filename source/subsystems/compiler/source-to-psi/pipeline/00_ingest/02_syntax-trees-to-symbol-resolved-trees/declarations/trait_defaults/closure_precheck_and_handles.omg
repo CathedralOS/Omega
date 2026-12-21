@@ -6,7 +6,7 @@
 use trait_defaults.omg as td;
 
 public data TraitDefaultMeta [copy] {
-    has_own_default: bool;
+    has_own_default: bool8;
     parent_start: u64;
     parent_count: u64;
     param_count: u64;
@@ -25,7 +25,7 @@ public data AliasOwnerUpdateMode [copy] {
 }
 
 machine clear_visited_step(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     idx: u64
 ) -> u64
     requires idx <= visited.length
@@ -45,7 +45,7 @@ machine push_matching_parents_step(
     edge_idx: u64,
     edge_end: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     sp: u64
 ) -> u64
     requires edge_idx <= edge_end && edge_end <= edges.length && sp <= stack.length
@@ -78,10 +78,10 @@ machine closure_has_defaults_dfs_step(
     nodes: @[TraitDefaultMeta],
     edges: @[|td|::ParentEdge],
     stack: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     sp: u64,
     budget: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length
     terminates by budget {
     match budget == 0u64 || sp == 0u64 {
@@ -132,8 +132,8 @@ public machine trait_closure_has_defaults(
     edges: @[|td|::ParentEdge],
     root_idx: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     _ = clear_visited_step(visited, 0u64);
     match root_idx < nodes.length && root_idx < visited.length && stack.length > 0u64 {
         false -> false,
@@ -155,10 +155,10 @@ public machine trait_closure_has_defaults(
     methods), or collect all requirements for sealed equality synthesis.
 */
 public machine plan_conformance_synthesis(
-    has_closure_defaults: bool,
+    has_closure_defaults: bool8,
     sealed_kind: |td|::SealedIntrinsicKind
 ) -> ConformanceSynthesisPlan {
-    let is_sealed_equality: bool = match sealed_kind {
+    let is_sealed_equality: bool8 = match sealed_kind {
         |td|::SealedIntrinsicKind::EqualityProtocol -> true,
         |td|::SealedIntrinsicKind::EqualityEvidence -> true,
         |td|::SealedIntrinsicKind::None -> false
@@ -191,7 +191,7 @@ public machine plan_supplied_alias_owner_updates(
 }
 
 public data LazyMemberCopyPlan [copy] {
-    should_clone_existing: bool;
+    should_clone_existing: bool8;
     total_members_written: u64;
 }
 
@@ -226,7 +226,7 @@ public data RefinementPrecheckOutcome [copy] {
     or its lifetime arguments.
 */
 public machine check_refinement_base_application(
-    has_base_trait: bool,
+    has_base_trait: bool8,
     expected_types: u64,
     actual_types: u64,
     expected_lifetimes: u64,

@@ -6,17 +6,17 @@ public const CS_FOREIGN: u64 = 1u64;
 public const CS_REJECTED: u64 = 2u64;
 
 public data ConstBinderRow [copy] {
-    symbol_valid: bool;
+    symbol_valid: bool8;
     symbol: u64;
-    is_named_scalar: bool;
-    is_declared: bool;
+    is_named_scalar: bool8;
+    is_declared: bool8;
     scalar_tag: u64;
 }
 
 public data FormalShapeRow [copy] {
-    declared: bool;
-    erased: bool;
-    borrowed: bool;
+    declared: bool8;
+    erased: bool8;
+    borrowed: bool8;
 }
 
 public data ConstBindingOut [copy] {
@@ -29,15 +29,15 @@ public data ConstPrepareResult [copy] {
     status: u64;
     binding_count: u64;
     total_value_ids: u64;
-    needs_source_scope_clone: bool;
+    needs_source_scope_clone: bool8;
 }
 
 public data TypeEquationRow [copy] {
-    param_valid: bool;
+    param_valid: bool8;
     param_symbol: u64;
-    param_in_scope: bool;
-    param_is_rigid: bool;
-    def_valid: bool;
+    param_in_scope: bool8;
+    param_is_rigid: bool8;
+    def_valid: bool8;
     dep_start: u64;
     dep_len: u64;
 }
@@ -51,7 +51,7 @@ public machine has_invalid_or_dup_symbol_loop(
     binders: @[ConstBinderRow],
     idx: u64,
     prev_sym: u64,
-    strictly_sorted: bool
+    strictly_sorted: bool8
 ) -> u64
     requires idx <= binders.length
     terminates by binders.length - idx {
@@ -66,7 +66,7 @@ public machine has_invalid_or_dup_symbol_loop(
             match !b.symbol_valid {
                 true -> 2u64,
                 false -> {
-                    let next_sorted: bool = strictly_sorted && (idx == 0u64 || prev_sym < b.symbol);
+                    let next_sorted: bool8 = strictly_sorted && (idx == 0u64 || prev_sym < b.symbol);
                     has_invalid_or_dup_symbol_loop(binders, idx + 1u64, b.symbol, next_sorted)
                 }
             }
@@ -78,7 +78,7 @@ public machine any_duplicate_pair_inner(
     binders: @[ConstBinderRow],
     target_sym: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= binders.length
     terminates by binders.length - idx {
     match idx >= binders.length {
@@ -94,7 +94,7 @@ public machine any_duplicate_pair_inner(
 public machine any_duplicate_pair_loop(
     binders: @[ConstBinderRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= binders.length
     terminates by binders.length - idx {
     match idx >= binders.length {
@@ -257,7 +257,7 @@ public machine validate_const_binders_with_scratch(
         arr: @[u64],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= arr.length && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -360,7 +360,7 @@ public machine prepare_const_scope(
     binders: @[ConstBinderRow],
     record_binder_count: u64,
     extra_scalar_binders: u64,
-    has_declared_result: bool,
+    has_declared_result: bool8,
     out: @mutable [ConstBindingOut]
 ) -> ConstPrepareResult
     ensures result.binding_count <= out.length {
@@ -477,7 +477,7 @@ public machine collect_rigid_equations_loop(
 }
 
 public data PushDepResult [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -489,7 +489,7 @@ public machine push_dep_nodes_checked(
     cur: u64,
     end: u64,
     stack_node: @mutable [u64],
-    stack_fin: @mutable [bool],
+    stack_fin: @mutable [bool8],
     sp: u64
 ) -> PushDepResult
     requires rigid_count <= rigid_indices.length
@@ -528,7 +528,7 @@ public machine push_dep_nodes_loop(
     cur: u64,
     end: u64,
     stack_node: @mutable [u64],
-    stack_fin: @mutable [bool],
+    stack_fin: @mutable [bool8],
     sp: u64
 ) -> u64
     requires rigid_count <= rigid_indices.length
@@ -548,7 +548,7 @@ public machine topo_dfs_loop(
     rigid_count: u64,
     states: @mutable [u64],
     stack_node: @mutable [u64],
-    stack_fin: @mutable [bool],
+    stack_fin: @mutable [bool8],
     sp: u64,
     order: @mutable [u64],
     order_count: u64,
@@ -569,7 +569,7 @@ public machine topo_dfs_loop(
                 false -> {
                     let top: u64 = sp - 1u64;
                     let node: u64 = stack_node[top];
-                    let fin: bool = stack_fin[top];
+                    let fin: bool8 = stack_fin[top];
                     match node >= rigid_count {
                         true -> TopoResult { status: CS_FOREIGN, order_count: order_count },
                         false ->
@@ -681,7 +681,7 @@ public machine topo_roots_loop(
     rigid_count: u64,
     states: @mutable [u64],
     stack_node: @mutable [u64],
-    stack_fin: @mutable [bool],
+    stack_fin: @mutable [bool8],
     order: @mutable [u64],
     order_count: u64,
     root: u64
@@ -751,7 +751,7 @@ public machine assume_type_equations_with_scratch(
     rigid_indices: @mutable [u64],
     states: @mutable [u64],
     stack_node: @mutable [u64],
-    stack_fin: @mutable [bool],
+    stack_fin: @mutable [bool8],
     order: @mutable [u64]
 ) -> TopoResult
     ensures result.order_count <= order.length {
@@ -789,7 +789,7 @@ public machine assume_type_equations(
             mutable rigid_indices: [u64; 16];
             mutable states: [u64; 16];
             mutable stack_node: [u64; 32];
-            mutable stack_fin: [bool; 32];
+            mutable stack_fin: [bool8; 32];
             assume_type_equations_with_scratch(
                 eqs,
                 dep_pool,

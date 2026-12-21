@@ -29,11 +29,11 @@ public data TypeContractRow [copy] {
     field_start: u32;
     field_end: u32;
     shape_kind: u8;
-    requires_false: bool;
+    requires_false: bool8;
 }
 
 public data OwnedFieldEdge [copy] {
-    is_case: bool;
+    is_case: bool8;
     case_index: u32;
     child_type_id: u64;
 }
@@ -178,7 +178,7 @@ machine find_in_contracts(
 
 machine exclude_type(
     type_index: u64,
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_first_link: @[u32],
     queue: @mutable [u32],
     queue_length: u64
@@ -205,9 +205,9 @@ machine exclude_type(
 }
 
 machine notify_dependent(
-    is_case: bool,
+    is_case: bool8,
     dependent_index: u64,
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     pending_case_owner: @mutable [u32],
     type_first_link: @[u32],
@@ -413,7 +413,7 @@ machine initialize_cases(
     owner: u32,
     first: u64,
     end: u64,
-    excluded_cases: @[bool],
+    excluded_cases: @[bool8],
     pending_case_owner: @mutable [u32],
     remaining: u32
 ) -> u32
@@ -424,7 +424,7 @@ machine initialize_cases(
     transition first == end {
         true -> remaining,
         false -> {
-            let excluded: bool = excluded_cases[first];
+            let excluded: bool8 = excluded_cases[first];
             let next: u32 = match excluded && remaining > 0u32 {
                 true -> {
                     pending_case_owner[first] = 0u32;
@@ -441,14 +441,14 @@ machine initialize_cases(
 }
 
 machine init_types_step(
-    excluded_cases: @[bool],
+    excluded_cases: @[bool8],
     contracts: @[TypeContractRow],
     total_len: u64,
     index: u64,
     first_case: u64,
     dense_count: u64,
     sparse_ids: @mutable [u64],
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     type_first_case: @mutable [u32],
     type_first_link: @mutable [u32],
@@ -476,7 +476,7 @@ machine init_types_step(
                 },
                 false -> {}
             };
-            let is_sum: bool = row.shape_kind == SHAPE_SUM;
+            let is_sum: bool8 = row.shape_kind == SHAPE_SUM;
             let declared_cases: u32 = match is_sum {
                 true -> row.case_count,
                 false -> 0u32
@@ -524,14 +524,14 @@ machine wire_dependency(
     child: u64,
     type_count: u64,
     start: u64,
-    is_case: bool,
+    is_case: bool8,
     dependent: u64,
     progress: PropagationState,
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     type_first_link: @mutable [u32],
     pending_case_owner: @mutable [u32],
-    link_is_case: @mutable [bool],
+    link_is_case: @mutable [bool8],
     link_dependent: @mutable [u32],
     link_next: @mutable [u32],
     queue: @mutable [u32]
@@ -584,12 +584,12 @@ machine wire_fields(
     dense_count: u64,
     progress: PropagationState,
     sparse_ids: @[u64],
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     type_first_case: @[u32],
     type_first_link: @mutable [u32],
     pending_case_owner: @mutable [u32],
-    link_is_case: @mutable [bool],
+    link_is_case: @mutable [bool8],
     link_dependent: @mutable [u32],
     link_next: @mutable [u32],
     queue: @mutable [u32]
@@ -673,12 +673,12 @@ machine wire_row(
     index: u64,
     progress: PropagationState,
     sparse_ids: @[u64],
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     type_first_case: @[u32],
     type_first_link: @mutable [u32],
     pending_case_owner: @mutable [u32],
-    link_is_case: @mutable [bool],
+    link_is_case: @mutable [bool8],
     link_dependent: @mutable [u32],
     link_next: @mutable [u32],
     queue: @mutable [u32]
@@ -754,12 +754,12 @@ machine wire_types_step(
     index: u64,
     progress: PropagationState,
     sparse_ids: @[u64],
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     type_first_case: @[u32],
     type_first_link: @mutable [u32],
     pending_case_owner: @mutable [u32],
-    link_is_case: @mutable [bool],
+    link_is_case: @mutable [bool8],
     link_dependent: @mutable [u32],
     link_next: @mutable [u32],
     queue: @mutable [u32]
@@ -827,10 +827,10 @@ machine walk_links_step(
     link_id: u32,
     budget: u64,
     queue_length: u64,
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     pending_case_owner: @mutable [u32],
-    link_is_case: @[bool],
+    link_is_case: @[bool8],
     link_dependent: @[u32],
     link_next: @[u32],
     type_first_link: @[u32],
@@ -850,7 +850,7 @@ machine walk_links_step(
             match link_index < link_is_case.length {
                 false -> queue_length,
                 true -> {
-                    let is_case: bool = link_is_case[link_index];
+                    let is_case: bool8 = link_is_case[link_index];
                     let dependent: u64 = link_dependent[link_index] as u64;
                     let next_link: u32 = link_next[link_index];
                     let next_length: u64 = notify_dependent(
@@ -886,11 +886,11 @@ machine propagate_exclusions(
     cursor: u64,
     queue_length: u64,
     max_links: u64,
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     type_first_link: @[u32],
     pending_case_owner: @mutable [u32],
-    link_is_case: @[bool],
+    link_is_case: @[bool8],
     link_dependent: @[u32],
     link_next: @[u32],
     queue: @mutable [u32]
@@ -961,14 +961,14 @@ public machine extend_inhabitation(
     meta: InhabitationMeta,
     contracts: @[TypeContractRow],
     fields: @[OwnedFieldEdge],
-    excluded_cases: @[bool],
+    excluded_cases: @[bool8],
     sparse_ids: @mutable [u64],
-    type_empty: @mutable [bool],
+    type_empty: @mutable [bool8],
     type_cases_left: @mutable [u32],
     type_first_case: @mutable [u32],
     type_first_link: @mutable [u32],
     pending_case_owner: @mutable [u32],
-    link_is_case: @mutable [bool],
+    link_is_case: @mutable [bool8],
     link_dependent: @mutable [u32],
     link_next: @mutable [u32],
     queue: @mutable [u32]
@@ -1027,7 +1027,7 @@ public machine extend_inhabitation(
                             },
                         false -> {
                             let dense_count: u64 = id_check.dense_count;
-                            let capacity_available: bool = dense_count <= total_len && total_len - dense_count <= sparse_ids.length && id_check.case_count <= pending_case_owner.length
+                            let capacity_available: bool8 = dense_count <= total_len && total_len - dense_count <= sparse_ids.length && id_check.case_count <= pending_case_owner.length
                                 && meta.case_count <= excluded_cases.length && id_check.case_count <= excluded_cases.length && id_check.link_count <= link_is_case.length;
                             match capacity_available {
                                 false ->
@@ -1120,7 +1120,7 @@ public machine extend_inhabitation(
 public machine query_type_status(
     meta: InhabitationMeta,
     sparse_ids: @[u64],
-    type_empty: @[bool],
+    type_empty: @[bool8],
     type_id: u64
 ) -> u8
     requires meta.type_count <= type_empty.length {
@@ -1137,7 +1137,7 @@ public machine query_type_status(
 public machine query_case_status(
     meta: InhabitationMeta,
     sparse_ids: @[u64],
-    type_empty: @[bool],
+    type_empty: @[bool8],
     type_first_case: @[u32],
     pending_case_owner: @[u32],
     owner_id: u64,

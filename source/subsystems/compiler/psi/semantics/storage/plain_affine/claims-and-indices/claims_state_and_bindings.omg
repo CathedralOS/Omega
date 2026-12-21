@@ -10,7 +10,7 @@ public data BindingRow [copy] {
 machine strictly_ascending_claims_loop(
     supplied: @[BindingRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= supplied.length
     terminates by supplied.length - idx {
     transition (supplied.length <= 1u64 || idx >= supplied.length - 1u64) {
@@ -28,7 +28,7 @@ machine has_dup_binding_path_inner(
     supplied: @[BindingRow],
     idx: u64,
     prior: u64
-) -> bool
+) -> bool8
     requires idx < supplied.length
     requires prior <= idx
     terminates by idx - prior {
@@ -46,7 +46,7 @@ machine has_dup_binding_path_inner(
 machine has_dup_binding_path_loop(
     supplied: @[BindingRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= supplied.length
     terminates by supplied.length - idx {
     transition (idx >= supplied.length) {
@@ -64,7 +64,7 @@ machine contains_expected_path_loop(
     expected: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= expected.length
     terminates by expected.length - idx {
     transition (idx >= expected.length) {
@@ -82,7 +82,7 @@ machine all_supplied_in_expected_loop(
     expected: @[u64],
     supplied: @[BindingRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= supplied.length
     terminates by supplied.length - idx {
     transition (idx >= supplied.length) {
@@ -100,8 +100,8 @@ machine all_supplied_in_expected_loop(
 public machine validate_binding_paths(
     expected: @[u64],
     supplied: @[BindingRow],
-    complete: bool
-) -> bool {
+    complete: bool8
+) -> bool8 {
     transition (supplied.length == 0u64) {
         true -> {
             (!complete) || expected.length == 0u64
@@ -112,7 +112,7 @@ public machine validate_binding_paths(
                     ((!complete) || expected.length == 1u64) && contains_expected_path_loop(expected, supplied[0u64].path_tag, 0u64)
                 },
                 false -> {
-                    let len_ok: bool = (!complete) || supplied.length == expected.length;
+                    let len_ok: bool8 = (!complete) || supplied.length == expected.length;
                     len_ok && strictly_ascending_claims_loop(supplied, 0u64) && (!has_dup_binding_path_loop(supplied, 0u64)) && all_supplied_in_expected_loop(
                         expected,
                         supplied,
@@ -134,7 +134,7 @@ public data InlinePath [copy] {
 public machine path_starts_with(
     full: InlinePath,
     prefix: InlinePath
-) -> bool {
+) -> bool8 {
     transition (prefix.len == 0u64) {
         true -> true,
         false -> {
@@ -156,19 +156,19 @@ public machine path_starts_with(
 public machine paths_equal(
     a: InlinePath,
     b: InlinePath
-) -> bool {
+) -> bool8 {
     a.len == b.len && (a.len == 0u64 || (a.seg0 == b.seg0 && (a.len == 1u64 || a.seg1 == b.seg1)))
 }
 
 public machine path_overlaps(
     a: InlinePath,
     b: InlinePath
-) -> bool {
+) -> bool8 {
     path_starts_with(a, b) || path_starts_with(b, a)
 }
 
 public data LiveClaimRow [copy] {
-    live: bool;
+    live: bool8;
     identity: u64;
     place: u64;
     path: InlinePath;
@@ -189,7 +189,7 @@ public data VacancyWindowRow [copy] {
 //   6 = UntransferredClaimAtReturn
 //   7 = NonInlinePath
 public data ClaimOpOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
     taken_count: u64;
 }
@@ -199,7 +199,7 @@ machine hits_window_loop(
     place: u64,
     path: InlinePath,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= windows.length
     terminates by windows.length - idx {
     transition (idx >= windows.length) {
@@ -218,7 +218,7 @@ machine has_live_identity_loop(
     claims: @[LiveClaimRow],
     identity: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     transition (idx >= claims.length) {
@@ -237,7 +237,7 @@ machine overlaps_live_at_place_loop(
     place: u64,
     path: InlinePath,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     transition (idx >= claims.length) {
@@ -281,7 +281,7 @@ machine splits_intrinsic_claim_loop(
     place: u64,
     arg_path: InlinePath,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     transition (idx >= claims.length) {
@@ -322,8 +322,8 @@ machine count_taken_claims_loop(
 public machine check_take_claims(
     claims: @[LiveClaimRow],
     windows: @[VacancyWindowRow],
-    access_owned: bool,
-    path_is_inline: bool,
+    access_owned: bool8,
+    path_is_inline: bool8,
     place: u64,
     arg_path: InlinePath
 ) -> ClaimOpOutcome {
@@ -354,7 +354,7 @@ public machine check_take_claims(
 machine any_live_claim_loop(
     claims: @[LiveClaimRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     transition (idx >= claims.length) {
@@ -392,7 +392,7 @@ machine binary_search_expected_path(
     target_tag: u64,
     low_index: u64,
     high_index: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index
     requires high_index <= expected_sorted.length
     terminates by high_index - low_index {
@@ -434,7 +434,7 @@ machine all_supplied_in_sorted_expected_loop(
     expected_sorted: @[u64],
     supplied: @[BindingRow],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= supplied.length
     terminates by supplied.length - entry_index {
     transition entry_index >= supplied.length {
@@ -451,7 +451,7 @@ machine all_supplied_in_sorted_expected_loop(
 machine strictly_ascending_paths_loop(
     supplied: @[BindingRow],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= supplied.length
     terminates by supplied.length - entry_index {
     transition supplied.length <= 1u64 || entry_index >= supplied.length - 1u64 {
@@ -468,8 +468,8 @@ machine strictly_ascending_paths_loop(
 public machine validate_binding_paths_sorted(
     expected_sorted: @[u64],
     supplied: @[BindingRow],
-    complete: bool
-) -> bool {
+    complete: bool8
+) -> bool8 {
     transition supplied.length == 0u64 {
         true -> {
             (!complete) || expected_sorted.length == 0u64
@@ -485,8 +485,8 @@ public machine validate_binding_paths_sorted(
                     )
                 },
                 false -> {
-                    let length_ok: bool = (!complete) || supplied.length == expected_sorted.length;
-                    let unique_paths: bool = strictly_ascending_paths_loop(supplied, 0u64) || (!has_dup_binding_path_loop(supplied, 0u64));
+                    let length_ok: bool8 = (!complete) || supplied.length == expected_sorted.length;
+                    let unique_paths: bool8 = strictly_ascending_paths_loop(supplied, 0u64) || (!has_dup_binding_path_loop(supplied, 0u64));
                     length_ok && strictly_ascending_claims_loop(supplied, 0u64) && unique_paths && all_supplied_in_sorted_expected_loop(
                         expected_sorted,
                         supplied,
@@ -501,7 +501,7 @@ public machine validate_binding_paths_sorted(
 machine vacancy_window_less_than(
     left: VacancyWindowRow,
     right: VacancyWindowRow
-) -> bool {
+) -> bool8 {
     match left.place != right.place {
         true -> left.place < right.place,
         false ->
@@ -624,7 +624,7 @@ public data PlaceClaimSpan [copy] {
 machine place_claim_slot_less_than(
     left_entry: PlaceClaimSlot,
     right_entry: PlaceClaimSlot
-) -> bool {
+) -> bool8 {
     match left_entry.place_slot != right_entry.place_slot {
         true -> left_entry.place_slot < right_entry.place_slot,
         false -> left_entry.claim_slot < right_entry.claim_slot

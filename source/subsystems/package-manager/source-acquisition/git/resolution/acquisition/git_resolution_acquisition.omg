@@ -26,32 +26,32 @@ public const ACQ_ERR_NAMESPACE_DRIFT: u64 = 5u64;
 
 public data PreservationPlan [copy] {
     action: u64;
-    reopened_repository: bool;
+    reopened_repository: bool8;
 }
 
 public data AcquisitionOutcome [copy] {
     status: u64;
     pre_inspect_lock_checks: u64;
-    invalidated_entry: bool;
+    invalidated_entry: bool8;
 }
 
 public machine permits_new_acquisition(
     selection_kind: u64
-) -> bool {
+) -> bool8 {
     selection_kind == SEL_ORDINARY_FLOATING || selection_kind == SEL_EXACT_ALLOW_FETCH
 }
 
 public machine should_fetch_on_inspect(
     selection_kind: u64,
-    cache_entry_existed: bool,
-    rev_is_oid: bool
-) -> bool {
+    cache_entry_existed: bool8,
+    rev_is_oid: bool8
+) -> bool8 {
     selection_kind == SEL_ORDINARY_FLOATING && (!cache_entry_existed || !rev_is_oid)
 }
 
 machine is_valid_selection(
     selection_kind: u64
-) -> bool {
+) -> bool8 {
     selection_kind <= SEL_EXACT_ALLOW_FETCH
 }
 
@@ -71,15 +71,15 @@ public machine plan_missing_cache_entry(
 
 public machine plan_error_preservation(
     selection_kind: u64,
-    namespace_ok: bool,
-    is_exact_unavailable: bool,
-    may_preserve: bool,
-    repo_still_healthy: bool
+    namespace_ok: bool8,
+    is_exact_unavailable: bool8,
+    may_preserve: bool8,
+    repo_still_healthy: bool8
 ) -> PreservationPlan {
     transition (!is_valid_selection(selection_kind) || !namespace_ok) {
         true -> PreservationPlan { action: INVALIDATE_CACHE_ENTRY, reopened_repository: false },
         false -> {
-            let is_exact: bool = selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH;
+            let is_exact: bool8 = selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH;
             transition (is_exact && is_exact_unavailable) {
                 true -> PreservationPlan {
                         action: PRESERVE_EXACT_UNAVAILABLE,
@@ -106,13 +106,13 @@ public machine plan_error_preservation(
 
 public machine plan_git_cache_acquisition(
     selection_kind: u64,
-    entry_existed: bool,
-    incomplete_discarded: bool,
-    open_or_create_ok: bool,
-    lock_verified_ok: bool,
-    inspect_ok: bool,
-    post_namespace_ok: bool,
-    preserve_on_err: bool
+    entry_existed: bool8,
+    incomplete_discarded: bool8,
+    open_or_create_ok: bool8,
+    lock_verified_ok: bool8,
+    inspect_ok: bool8,
+    post_namespace_ok: bool8,
+    preserve_on_err: bool8
 ) -> AcquisitionOutcome {
     transition (!is_valid_selection(selection_kind)) {
         true -> AcquisitionOutcome {
@@ -121,7 +121,7 @@ public machine plan_git_cache_acquisition(
                 invalidated_entry: false
             },
         false -> {
-            let effective_existed: bool = entry_existed && !(permits_new_acquisition(selection_kind) && incomplete_discarded);
+            let effective_existed: bool8 = entry_existed && !(permits_new_acquisition(selection_kind) && incomplete_discarded);
             transition (effective_existed) {
                 false -> {
                     let missing_plan: u64 = plan_missing_cache_entry(selection_kind);
@@ -168,9 +168,9 @@ public machine plan_git_cache_acquisition(
 }
 
 machine finalize_inspect_outcome(
-    inspect_ok: bool,
-    post_namespace_ok: bool,
-    preserve_on_err: bool
+    inspect_ok: bool8,
+    post_namespace_ok: bool8,
+    preserve_on_err: bool8
 ) -> AcquisitionOutcome {
     transition (inspect_ok) {
         true -> {

@@ -49,14 +49,14 @@ public data ReachArgSpec [copy] {
 public data ReachParamSpec [copy] {
     kind: u8;
     identity: u64;
-    is_runtime_value_carrier: bool;
+    is_runtime_value_carrier: bool8;
     commitment: u64;
 }
 
 public data SchemaRowSummary [copy] {
     schema_id: u32;
     tuple_key: u64;
-    tuple_empty: bool;
+    tuple_empty: bool8;
     realization_id: u64;
 }
 
@@ -72,35 +72,35 @@ public data DispatchAppEntry [copy] {
 public data ClauseOpEntry [copy] {
     owner: u64;
     decl_id: u64;
-    has_body: bool;
+    has_body: bool8;
     body_machine: u64;
 }
 
 public data ClausePurityFlags [copy] {
-    terminates: bool;
-    declared_reach_empty: bool;
-    declared_crash_empty: bool;
-    sync_entries_empty: bool;
-    may_suspend: bool;
-    may_block: bool;
-    requires_empty: bool;
-    source_requires_empty: bool;
-    membership_requires_empty: bool;
-    entry_claims_empty: bool;
-    content_claims_empty: bool;
-    erased_proof_empty: bool;
-    erased_scalar_empty: bool;
-    published_writes_empty: bool;
+    terminates: bool8;
+    declared_reach_empty: bool8;
+    declared_crash_empty: bool8;
+    sync_entries_empty: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
+    requires_empty: bool8;
+    source_requires_empty: bool8;
+    membership_requires_empty: bool8;
+    entry_claims_empty: bool8;
+    content_claims_empty: bool8;
+    erased_proof_empty: bool8;
+    erased_scalar_empty: bool8;
+    published_writes_empty: bool8;
 }
 
 public data SelectedEffectsFlags [copy] {
-    has_declared_reach: bool;
-    reach_matches_body: bool;
-    has_declared_sync: bool;
-    sync_matches_body: bool;
-    has_declared_crash: bool;
-    crash_matches_body: bool;
-    deferred_invocations_match: bool;
+    has_declared_reach: bool8;
+    reach_matches_body: bool8;
+    has_declared_sync: bool8;
+    sync_matches_body: bool8;
+    has_declared_crash: bool8;
+    crash_matches_body: bool8;
+    deferred_invocations_match: bool8;
 }
 
 public data LookupResult [copy] {
@@ -111,7 +111,7 @@ public data LookupResult [copy] {
 machine all_kinds_valid_binder_loop(
     kinds: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= kinds.length
     terminates by kinds.length - idx {
     match idx < kinds.length {
@@ -129,7 +129,7 @@ machine all_kinds_valid_binder_loop(
 machine all_kinds_in_finite_range_loop(
     kinds: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= kinds.length
     terminates by kinds.length - idx {
     match idx < kinds.length {
@@ -148,7 +148,7 @@ machine all_tuple_lens_match_loop(
     tuple_lens: @[u64],
     expected_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= tuple_lens.length
     terminates by tuple_lens.length - idx {
     match idx < tuple_lens.length {
@@ -165,10 +165,10 @@ public machine validate_schema_classification(
     schema_kind: u8,
     lifetime_param_count: u32,
     param_kinds: @[u8],
-    has_finite_tuples: bool,
+    has_finite_tuples: bool8,
     finite_tuple_lens: @[u64]
 ) -> u32 {
-    let generic: bool = lifetime_param_count != 0u32 || param_kinds.length > 0u64;
+    let generic: bool8 = lifetime_param_count != 0u32 || param_kinds.length > 0u64;
     match schema_kind {
         0u8 ->
             match !generic && !has_finite_tuples {
@@ -195,15 +195,15 @@ public machine validate_schema_classification(
 public machine binder_category_matches(
     actual_kind: u8,
     expected_kind: u8
-) -> bool {
-    let valid_tags: bool = actual_kind >= ARG_TYPE && actual_kind <= ARG_PROPOSITION && expected_kind >= ARG_TYPE && expected_kind <= ARG_PROPOSITION;
+) -> bool8 {
+    let valid_tags: bool8 = actual_kind >= ARG_TYPE && actual_kind <= ARG_PROPOSITION && expected_kind >= ARG_TYPE && expected_kind <= ARG_PROPOSITION;
     valid_tags && (actual_kind == expected_kind || (actual_kind == 2u8 && expected_kind == 3u8))
 }
 
 public machine argument_matches_param(
     expected: ReachArgSpec,
     actual: ReachParamSpec
-) -> bool {
+) -> bool8 {
     match expected.kind {
         1u8 -> actual.kind == PARAM_TYPE && expected.identity == actual.identity,
         6u8 -> actual.kind == PARAM_PROPOSITION && expected.identity == actual.identity,
@@ -222,7 +222,7 @@ public machine argument_matches_param(
 machine strictly_increasing_u64_loop(
     keys: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= keys.length
     terminates by keys.length - idx {
     match idx < keys.length {
@@ -318,7 +318,7 @@ machine check_finite_tuples_covered_loop(
     schema_id: u32,
     tuple_keys: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= tuple_keys.length
     terminates by tuple_keys.length - idx {
     match idx < tuple_keys.length {
@@ -372,7 +372,7 @@ machine app_key_lt(
     owner: u64,
     commitment: u64,
     fingerprint: u64
-) -> bool {
+) -> bool8 {
     match a.owner != owner {
         true -> a.owner < owner,
         false ->
@@ -388,14 +388,14 @@ machine app_key_eq(
     owner: u64,
     commitment: u64,
     fingerprint: u64
-) -> bool {
+) -> bool8 {
     a.owner == owner && a.commitment == commitment && a.fingerprint == fingerprint
 }
 
 machine apps_sorted_non_decreasing_loop(
     apps: @[DispatchAppEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= apps.length
     terminates by apps.length - idx {
     match idx < apps.length {
@@ -463,7 +463,7 @@ public machine dispatch_application_lookup(
                         false -> LookupResult { status: ERR_DISPATCH_APP_NOT_UNIQUE, value: 0u64 },
                         true -> {
                             let row: DispatchAppEntry = sorted_apps[pos];
-                            let has_dup: bool = match pos + 1u64 < sorted_apps.length {
+                            let has_dup: bool8 = match pos + 1u64 < sorted_apps.length {
                                 true -> app_key_eq(sorted_apps[pos + 1u64], caller, commitment, fingerprint),
                                 false -> false
                             };
@@ -490,7 +490,7 @@ machine clause_key_lt(
     e: ClauseOpEntry,
     owner: u64,
     decl_id: u64
-) -> bool {
+) -> bool8 {
     match e.owner != owner {
         true -> e.owner < owner,
         false -> e.decl_id < decl_id
@@ -500,7 +500,7 @@ machine clause_key_lt(
 machine clauses_sorted_non_decreasing_loop(
     entries: @[ClauseOpEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     match idx < entries.length {
@@ -564,7 +564,7 @@ public machine resolve_clause_operation(
                     match row.owner == owner && row.decl_id == decl_id {
                         false -> LookupResult { status: ERR_CLAUSE_MISSING, value: 0u64 },
                         true -> {
-                            let conflict: bool = match pos + 1u64 < sorted_entries.length {
+                            let conflict: bool8 = match pos + 1u64 < sorted_entries.length {
                                 true -> {
                                     let next: ClauseOpEntry = sorted_entries[pos + 1u64];
                                     next.owner == owner && next.decl_id == decl_id
@@ -601,10 +601,10 @@ public machine validate_clause_contract_purity(
 public machine validate_selected_effects_match(
     e: SelectedEffectsFlags
 ) -> u32 {
-    let bad_reach: bool = !e.has_declared_reach && !e.reach_matches_body;
-    let bad_sync: bool = !e.has_declared_sync && !e.sync_matches_body;
-    let bad_crash: bool = !e.has_declared_crash && !e.crash_matches_body;
-    let bad_deferred: bool = !e.has_declared_sync && !e.deferred_invocations_match;
+    let bad_reach: bool8 = !e.has_declared_reach && !e.reach_matches_body;
+    let bad_sync: bool8 = !e.has_declared_sync && !e.sync_matches_body;
+    let bad_crash: bool8 = !e.has_declared_crash && !e.crash_matches_body;
+    let bad_deferred: bool8 = !e.has_declared_sync && !e.deferred_invocations_match;
     match bad_reach || bad_sync || bad_crash || bad_deferred {
         true -> ERR_EFFECTS_MISMATCH,
         false -> ERR_OK

@@ -3,26 +3,26 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 // Build::bind root-binding validation from statements/root_bindings.rs.
 
 public data CallCandidate [copy] {
-    target_is_static: bool;
-    has_receiver: bool;
+    target_is_static: bool8;
+    has_receiver: bool8;
     machine_arg_count: u64;
     evidence_arg_count: u64;
     arg_count: u64;
-    target_is_bind: bool;
-    receiver_is_plain_build_ident: bool;
+    target_is_bind: bool8;
+    receiver_is_plain_build_ident: bool8;
 }
 
 public data RootBindingValidation [copy] {
     // 0 = Ok, 1 = InvalidCallShape, 2 = InvalidSlotOperand, 3 = InvalidImplOperand
     status: u8;
-    uses_path_impl: bool;
-    uses_described_impl: bool;
+    uses_path_impl: bool8;
+    uses_described_impl: bool8;
 }
 
 // Fast-path cheap static/receiver/machine-arg checks before checking identifier text.
 public machine is_root_binding_candidate(
     call: CallCandidate
-) -> bool {
+) -> bool8 {
     call.target_is_static && call.has_receiver && call.machine_arg_count == 0u64 && call.target_is_bind && call.receiver_is_plain_build_ident
 }
 
@@ -85,8 +85,8 @@ public machine validate_root_binding_declaration(
 
 public machine candidate(
     call: |expressions|::TableCallExpression,
-    target_is_bind: bool,
-    owner_is_build: bool
+    target_is_bind: bool8,
+    owner_is_build: bool8
 ) -> CallCandidate {
     CallCandidate {
         target_is_static: call.target_is_static,

@@ -13,7 +13,7 @@ machine follows(
     earlier: |ids|::Identifier,
     later: |ids|::Identifier,
     length: u64
-) -> bool {
+) -> bool8 {
     let left: |rel|::SyntaxSpan = earlier.source_span.span;
     let right: |rel|::SyntaxSpan = later.source_span.span;
     earlier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && later.kind == |ids|::IDENT_KIND_SOURCE_BACKED && earlier.source_gen == later.source_gen
@@ -24,7 +24,7 @@ machine follows(
 machine named(
     source: @[u8],
     span: |rel|::SyntaxSpan
-) -> bool {
+) -> bool8 {
     transition span.start <= span.end && span.end <= source.length {
         false -> false,
         true ->
@@ -39,7 +39,7 @@ machine matches(
     source: @[u8],
     left: |rel|::SyntaxSpan,
     right: |rel|::SyntaxSpan
-) -> bool {
+) -> bool8 {
     transition left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length {
         true -> |side|::spelling_equals(@source[left.start..left.end], @source[right.start..right.end]),
         false -> false
@@ -80,7 +80,7 @@ public machine uses_binder(
     table: @|types|::TypeReferenceTable,
     field: |decl|::DataField,
     binder: |ids|::Identifier
-) -> bool {
+) -> bool8 {
     transition !field.is_erased && follows(binder, field.name, source.length) {
         true -> stored_field(source, table, field.type_reference, binder.source_span.span, field.name, 2),
         false -> false
@@ -95,7 +95,7 @@ machine qualified_slice(
     base: |rel|::PageHandle,
     constraints: |rel|::PageHandleSpan,
     generation: u32
-) -> bool {
+) -> bool8 {
     let slice: u64 = (base.arena_index as u64) -| 1;
     let start: u64 = constraints.start.arena_index as u64;
     transition {
@@ -128,7 +128,7 @@ machine forwarded(
     spelling: |rel|::SyntaxSpan,
     base: |types|::StaticName,
     lifetimes: |rel|::PageHandleSpan
-) -> bool {
+) -> bool8 {
     let name: u64 = base.path.start.arena_index as u64;
     let argument: u64 = lifetimes.start.arena_index as u64;
     transition {
@@ -152,7 +152,7 @@ machine stored_field(
     spelling: |rel|::SyntaxSpan,
     previous: |ids|::Identifier,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let index: u64 = handle.arena_index as u64;
     transition remaining > 0 && handle.generation == previous.source_gen && index > 0 && index <= table.count && index <= table.nodes.length {

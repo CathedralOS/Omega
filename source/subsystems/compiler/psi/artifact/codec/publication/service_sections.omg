@@ -191,7 +191,7 @@ machine write_candidates(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     writer: @mutable |decl_wire|::WireWriter,
     index: u64
-) -> bool
+) -> bool8
     requires index <= input.candidate_count
     terminates by input.candidate_count - index {
     transition {

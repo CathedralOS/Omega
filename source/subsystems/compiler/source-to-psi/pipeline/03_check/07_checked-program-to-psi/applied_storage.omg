@@ -9,7 +9,7 @@ public machine is_record(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
     transition {
@@ -40,7 +40,7 @@ public machine fixed_storage_scalar(
 public machine stored_argument(
     pool: @|types|::TypePool,
     argument: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |types|::type_kind(pool, argument);
     kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_GENERIC_INSTANCE
 }
@@ -77,11 +77,11 @@ public machine type_argument(
 public machine installed_record(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32
-) -> bool {
+) -> bool8 {
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, owner);
     let slot: u64 = (owner as u64) -| 1;
     let kind: u8 = selected.vocab.sub;
-    let description: bool = selected.vocab.tag == |vocabulary|::CV_REFLECTION && (kind == |vocabulary|::REFL_PARAMETER_INFO || kind == |vocabulary|::REFL_FIELD_INFO
+    let description: bool8 = selected.vocab.tag == |vocabulary|::CV_REFLECTION && (kind == |vocabulary|::REFL_PARAMETER_INFO || kind == |vocabulary|::REFL_FIELD_INFO
         || kind == |vocabulary|::REFL_CASE_INFO);
     transition {
         !selected.found || slot >= |symbols|::MAX_SYMBOLS -> false,
@@ -97,7 +97,7 @@ public machine installed_record(
 public machine known_owner(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (owner as u64) -| 1;
     transition owner > 0 && owner <= resolved.symbol_count && slot < |symbols|::MAX_SYMBOLS {
         false -> false,
@@ -113,7 +113,7 @@ public machine known_owner(
 machine package_module(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     parent: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (parent as u64) -| 1;
     transition {
         slot >= |symbols|::MAX_SYMBOLS || parent <= |symbols|::ROOT_SYMBOL || parent > resolved.symbol_count -> false,
@@ -137,7 +137,7 @@ public machine direct_argument(
     receiver: u32,
     declared: u32,
     applied: u32
-) -> bool {
+) -> bool8 {
     let parameter: u64 = |types|::type_data_a(@typed.pool, declared) as u64;
     transition {
         |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_PARAM -> |constants|::substitution(resolved, typed, receiver, declared, applied),

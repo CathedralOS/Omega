@@ -20,7 +20,7 @@ public machine prepare(
     plan: @mutable |roster|::Plan,
     route: |preflight|::Route,
     target: u8,
-    selected: @[bool],
+    selected: @[bool8],
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|build_sources|::Workspace,
     author: |custody|::SourceFile,
@@ -56,13 +56,13 @@ public machine prepare(
         !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
         plan.count > plan.tests.length || plan.group_count > plan.groups.length -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         _ -> {
-            mutable unmatched: [bool; 512];
+            mutable unmatched: [bool8; 512];
             let groups: @|registrations|::Executed = @execution.dependencies.groups;
             let name: @[u8] = |targets|::profile_target_name(target);
             transition write_groups(plan, @mutable unmatched[..], groups, @product.checked, route, name, 0, 0) {
                 false -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
                 true -> {
-                    let compare: bool = match route {
+                    let compare: bool8 = match route {
                         |preflight|::Route::Psi -> false,
                         |preflight|::Route::Build { compare as enabled,.. } -> enabled
                     };
@@ -83,14 +83,14 @@ public machine prepare(
 
 machine write_groups(
     plan: @|roster|::Plan,
-    unmatched: @mutable [bool],
+    unmatched: @mutable [bool8],
     groups: @|registrations|::Executed,
     product: @|frontend|::Stage06Workspace,
     route: |preflight|::Route,
     target: @[u8],
     ordinal: u64,
     position: u64
-) -> bool
+) -> bool8
     reaches |process|::StandardError
     requires ordinal <= plan.groups.length && position <= plan.tests.length
     terminates by (plan.groups.length - ordinal, plan.tests.length - position) {

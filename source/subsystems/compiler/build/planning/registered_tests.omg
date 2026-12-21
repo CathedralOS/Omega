@@ -36,12 +36,12 @@ public const COMPARE_DIFF_STDERR: u8 = 3u8;
 public const COMPARE_UNAVAILABLE_TERMINATION: u8 = 4u8;
 
 public data ByteDiff [copy] {
-    differs: bool;
+    differs: bool8;
     offset: u64;
 }
 
 public data StreamDiff [copy] {
-    differs: bool;
+    differs: bool8;
     stream: u8;
     offset: u64;
 }
@@ -55,9 +55,9 @@ public data PsiTermination [copy] {
 public data NativeTermination [copy] {
     target_profile: u8;
     host_profile: u8;
-    is_unix_host: bool;
+    is_unix_host: bool8;
     status: |obs|::ProcessExitObservation;
-    can_exit: bool;
+    can_exit: bool8;
 }
 
 public data FileDiffResult [copy] {
@@ -85,8 +85,7 @@ public machine first_byte_difference(
     ) -> ByteDiff
         requires byte_index <= left_bytes.length
         requires byte_index <= right_bytes.length
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition byte_index < left_bytes.length {
             true -> {
                 transition byte_index < right_bytes.length {
@@ -160,7 +159,7 @@ public machine native_termination_matches(
     native: NativeTermination,
     psi: PsiTermination
 ) -> u8 {
-    let returned: bool = native.status.kind == |obs|::EXIT_OBS_EXITED && native.status.value == 0i32;
+    let returned: bool8 = native.status.kind == |obs|::EXIT_OBS_EXITED && native.status.value == 0i32;
     transition psi.kind == PSI_TERM_RETURNED {
         true -> {
             transition returned {
@@ -177,7 +176,7 @@ public machine native_termination_matches(
             transition psi.kind == PSI_TERM_CRASHED {
                 true -> {
                     let m: u8 = |obs|::matches_crash_presentation_for_target(native.status, native.target_profile, native.host_profile, psi.crash_cause);
-                    let ambig: bool = native.can_exit && |obs|::exit_obs_code(native.status).some;
+                    let ambig: bool8 = native.can_exit && |obs|::exit_obs_code(native.status).some;
                     transition m == |obs|::MATCH_TRUE && ambig {
                         true -> |obs|::MATCH_UNVERIFIED,
                         _ -> m
@@ -196,7 +195,7 @@ public machine native_termination_matches(
                                         native.host_profile,
                                         |obs|::CRASH_TRAP
                                     );
-                                    let ambig: bool = native.is_unix_host || returned || trap_m == |obs|::MATCH_TRUE;
+                                    let ambig: bool8 = native.is_unix_host || returned || trap_m == |obs|::MATCH_TRUE;
                                     transition m == |obs|::MATCH_TRUE && ambig {
                                         true -> |obs|::MATCH_UNVERIFIED,
                                         _ -> m
@@ -214,9 +213,9 @@ public machine native_termination_matches(
 
 // Mirrors `compare_files` in `result.rs`.
 public machine compare_file_observations(
-    psi_present: bool,
+    psi_present: bool8,
     psi_bytes: @[u8],
-    native_present: bool,
+    native_present: bool8,
     native_bytes: @[u8]
 ) -> FileDiffResult {
     transition psi_present != native_present {

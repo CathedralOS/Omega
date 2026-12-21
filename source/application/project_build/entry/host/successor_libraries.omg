@@ -126,7 +126,7 @@ machine select(
 machine same_key(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |views|::view_bytes_equal(@left[..], |views|::FieldSpan { offset: 0, length: 32 }, @right[..])
 }
 
@@ -211,7 +211,7 @@ machine active(
     files: @[|custody|::SourceFile],
     chosen: @|selected|::SourceSelection,
     index: u64
-) -> bool {
+) -> bool8 {
     transition {
         index >= files.length || index >= chosen.flags.length || !chosen.flags[index] -> false,
         _ -> {
@@ -239,7 +239,7 @@ machine locate(
         index == files.length -> found,
         _ -> {
             let page: |custody|::SourceFile = files[index];
-            let applies: bool = active(files, chosen, index) && page.has_package_identity && |provenance|::package_key_eq(page.package_identity, owner)
+            let applies: bool8 = active(files, chosen, index) && page.has_package_identity && |provenance|::package_key_eq(page.package_identity, owner)
                 && |custody|::text_span_eq(page.package_root, pool, |custody|::TextSpan { start: 0, len: root.length }, root) && at_path(page, pool, path);
             transition {
                 !applies -> locate(owner, path, body, root, files, chosen, pool, index + 1, found),
@@ -254,7 +254,7 @@ machine at_path(
     page: |custody|::SourceFile,
     pool: @[u8],
     path: @[u8]
-) -> bool {
+) -> bool8 {
     mutable buffer: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];

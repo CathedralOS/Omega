@@ -66,8 +66,8 @@ public machine resolve_file_headers(
 // Demand belongs to the containing page. A conformance adds a name
 // scope, but does not turn a local implementation into an import.
 data MemberPass [copy] {
-    case Index(deferred: bool);
-    case Resolve(headers_only: bool);
+    case Index(deferred: bool8);
+    case Resolve(headers_only: bool8);
     case Resume;
 }
 
@@ -88,7 +88,7 @@ machine defer_machine(
 machine requested(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     sym: u32
-) -> bool {
+) -> bool8 {
     resolved.outstanding_bodies > 0 && sym > 0 && (sym as u64) <= |rside|::MAX_SYMBOLS && resolved.machine_bodies[(sym - 1) as u64] in |rside|::MachineBody::Requested
 }
 
@@ -215,7 +215,7 @@ machine index_roots(
     limit: u64,
     root_syms: @mutable [u32],
     origin: PageOrigin,
-    deferred: bool,
+    deferred: bool8,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
@@ -289,7 +289,7 @@ machine index_roots(
                         },
                         false -> {}
                     };
-                    let installed: bool = match origin {
+                    let installed: bool8 = match origin {
                         PageOrigin::Bundled { source_id, file } ->
                             file == |core_files|::BF_CORE_NAT && machine_sym > 0 && (machine_sym as u64) <= resolved.machine_name_spans.length
                                 && resolved.machine_name_spans[(machine_sym - 1) as u64].source_id == source_id,
@@ -319,7 +319,7 @@ machine index_roots(
                 true -> {
                     let slot: u64 = (sym - 1) as u64;
                     let name: u32 = resolved.symbol_name[slot];
-                    let boundary: bool = match root_entry {
+                    let boundary: bool8 = match root_entry {
                         |parser|::Root::Trait { declaration } -> declaration.is_boundary,
                         _ -> false
                     };
@@ -414,7 +414,7 @@ public machine demand_members(
     owner: u32,
     symbol: u32,
     definition: |decl|::DataDefinition
-) -> bool {
+) -> bool8 {
     owner == |rside|::SYMBOL_NONE || symbol <= |rside|::ROOT_SYMBOL || owner == symbol || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0
         || definition.requires_facts.count != 0 || definition.cleanup_selection.arena_index != 0 || definition.quotient.carrier.arena_index != 0
         || definition.quotient.relation.arena_index != 0 || definition.retired.count != 0 || definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE
@@ -428,7 +428,7 @@ machine predicate_carrier(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
@@ -450,9 +450,9 @@ machine resolve_roots(
     root_syms: @[u32],
     root_index: u64,
     limit: u64,
-    toolchain: bool,
-    headers_only: bool,
-    member_query: bool,
+    toolchain: bool8,
+    headers_only: bool8,
+    member_query: bool8,
     member_owner: u32,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
@@ -625,9 +625,9 @@ machine resolve_roots(
 // arena index on two pages must keep two different bindings.
 public data ResolvedPage {
     // An independent root with no authored import selects declarations.
-    declarations_only: bool;
+    declarations_only: bool8;
     // A description may read this page. Execution requires the full pass.
-    headers_only: bool;
+    headers_only: bool8;
     // Zero denotes a complete set of signatures.
     member_owner: u32;
     source_id: u64;
@@ -772,8 +772,8 @@ machine visit(
     pages: @[|batch|::ParsedSource],
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    indexing: bool,
-    has_entry: bool,
+    indexing: bool8,
+    has_entry: bool8,
     index: u64
 ) -> ModuleResult
     requires index <= pages.length && pages.length <= bindings.length
@@ -794,7 +794,7 @@ machine visit(
                     ModuleResult::InvalidPage { index: page_index },
                 start <= bytes.length -> {
                     let tail: @[u8] = @bytes[start..bytes.length];
-                    let valid: bool = match len <= tail.length {
+                    let valid: bool8 = match len <= tail.length {
                         true ->
                             visit_page(
                                 @tail[0..len],
@@ -896,7 +896,7 @@ machine index_outcome(
 machine page_origin(
     bytes: @[u8],
     file: |custody|::SourceFile,
-    indexing: bool
+    indexing: bool8
 ) -> PageOrigin {
     let start: u64 = file.path.start;
     let len: u64 = file.path.len;
@@ -995,11 +995,11 @@ machine visit_page(
     binding: @mutable ResolvedPage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     origin: PageOrigin,
-    foreign_package: bool,
-    indexing: bool,
-    headers_only: bool,
-    member_query: bool
-) -> bool {
+    foreign_package: bool8,
+    indexing: bool8,
+    headers_only: bool8,
+    member_query: bool8
+) -> bool8 {
     binding.headers_only = headers_only;
     match indexing {
         true -> {
@@ -1027,7 +1027,7 @@ machine visit_page(
             resolved.active_module = binding.module_scope;
             binding.source_id = id;
             binding.generation = generation;
-            let deferred: bool = match resolved.deferred_bodies {
+            let deferred: bool8 = match resolved.deferred_bodies {
                 |selected|::DeferredBodies::None -> false,
                 |selected|::DeferredBodies::Installed ->
                     binding.module_scope != |rside|::ROOT_SYMBOL && (binding.declarations_only || foreign_package || !(origin in PageOrigin::User)),
@@ -1161,7 +1161,7 @@ machine resolve_imports(
     entry_binding: @mutable ResolvedPage,
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    headers_only: bool,
+    headers_only: bool8,
     owner_name: @[u8]
 ) -> ModuleResult {
     let count: u64 = |packed|::length(additional);
@@ -1196,7 +1196,7 @@ machine resolve_exact(
     entry_binding: @mutable ResolvedPage,
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    headers_only: bool,
+    headers_only: bool8,
     owner_name: @[u8]
 ) -> ModuleResult {
     let entry_id: u64 = entry_file.source_id.index;
@@ -1225,7 +1225,7 @@ machine resolve_exact(
                 true -> {
                     // Retain file identity for both standalone and package
                     // Products. A local import can refer back to either entry.
-                    let product_entry: bool = selection.shared_count == 0 && selection.namespace_count == 0 && entry_file.origin == |custody|::SOURCE_ORIGIN_USER
+                    let product_entry: bool8 = selection.shared_count == 0 && selection.namespace_count == 0 && entry_file.origin == |custody|::SOURCE_ORIGIN_USER
                         && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT;
                     let configured: ModuleResult = match product_entry && entry_file.has_package_identity && !|provenance|::package_key_is_valid(entry_file.package_identity) {
                         true -> ModuleResult::InvalidPage { index: 0 },
@@ -1311,8 +1311,8 @@ machine resolve_exact(
                 let id: u64 = |packed|::source_file(pages, index).source_id.index;
                 let roots: u64 = selection.shared_count;
                 let private_limit: u64 = roots +| selection.private_count;
-                let implementation: bool = index < selection.implementations.length && selection.implementations[index];
-                let referenced: bool = index >= roots && (implementation || imported(imports, id, 0));
+                let implementation: bool8 = index < selection.implementations.length && selection.implementations[index];
+                let referenced: bool8 = index >= roots && (implementation || imported(imports, id, 0));
                 let owner: u32 = match {
                     index < roots -> |rside|::ROOT_SYMBOL,
                     index < private_limit || referenced -> |rside|::insert_symbol_raw(resolved, |rside|::KIND_MODULE, |rside|::SYMBOL_NONE, 0, false, 0, 0, 0),
@@ -1420,7 +1420,7 @@ machine resolve_exact(
         imports: @[|selected|::SourceImportBinding],
         id: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= imports.length
         terminates by imports.length - i {
         transition {
@@ -1448,7 +1448,7 @@ machine resolve_exact(
     machine rooted_import(
         roots: @|parser|::ParsedRootItems,
         ordinal: u64
-    ) -> bool {
+    ) -> bool8 {
         ordinal < roots.import_count && ordinal < roots.imports.length && roots.imports[ordinal].root.kind != |syntax_ids|::IDENT_KIND_MISSING
     }
 
@@ -1478,7 +1478,7 @@ machine resolve_exact(
         id: u64,
         name: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= resolved.file_aliases.length
         terminates by resolved.file_aliases.length - i {
         transition {
@@ -1496,7 +1496,7 @@ machine resolve_exact(
         pages: @[|batch|::ParsedSource],
         bindings: @[ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
@@ -1506,8 +1506,8 @@ machine resolve_exact(
             bindings[index].module_scope == |rside|::SYMBOL_NONE -> retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
             _ -> {
                 let file: |custody|::SourceFile = |packed|::source_file(pages, index);
-                let local: bool = |file_inputs|::file_visibility(entry_file, file, bytes).same_instance;
-                let keyed_origin: bool = file.origin == |custody|::SOURCE_ORIGIN_USER || |custody|::source_origin_is_toolchain(file.origin);
+                let local: bool8 = |file_inputs|::file_visibility(entry_file, file, bytes).same_instance;
+                let keyed_origin: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER || |custody|::source_origin_is_toolchain(file.origin);
                 let saved: ModuleResult = match {
                     !local && (!file.has_package_identity || !keyed_origin || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT) ->
                         ModuleResult::Complete,
@@ -1526,9 +1526,9 @@ machine resolve_exact(
         bytes: @[u8],
         file: |custody|::SourceFile,
         owner: u32,
-        local: bool,
+        local: bool8,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         index: u64
     ) -> ModuleResult {
         mutable path: [u8; 8192];
@@ -1577,7 +1577,7 @@ machine resolve_exact(
         imports: @[|selected|::SourceImportBinding],
         bindings: @[ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        product_entry: bool,
+        product_entry: bool8,
         i: u64
     ) -> ModuleResult
         requires i <= imports.length && imports.length <= resolved.file_aliases.length
@@ -1587,7 +1587,7 @@ machine resolve_exact(
             i == imports.length && product_entry && entry_file.path.len > 0 -> {
                 // SourceInputs::validate_logical_filenames requires unique
                 // logical names within this Product instance.
-                mutable seen: [bool; |rside|::MAX_NAMES];
+                mutable seen: [bool8; |rside|::MAX_NAMES];
                 retain_filenames(bytes, entry_file, pages, bindings, resolved, @mutable seen[..], 0)
             },
             i == imports.length -> ModuleResult::Complete,
@@ -1596,7 +1596,7 @@ machine resolve_exact(
                 let target: u64 = locate(pages, bindings.length, row.declaration_source_id, 0);
                 mutable restored: |batch|::ParsedSource;
                 let at: u64 = locate(pages, bindings.length, row.importer_source_id, 0);
-                let back: bool = row.declaration_source_id == entry_file.source_id.index;
+                let back: bool8 = row.declaration_source_id == entry_file.source_id.index;
                 transition {
                     at < bindings.length && !|packed|::read(pages, at, @mutable restored.parsed) -> ModuleResult::InvalidPage { index: at },
                     back && !product_entry -> ModuleResult::InvalidPage { index: target },
@@ -1629,11 +1629,11 @@ machine resolve_exact(
                                 let access: |file_inputs|::FileVisibility = |file_inputs|::file_visibility(importer, declaration, bytes);
                                 // Two anonymous captures with empty roots compare equal. A
                                 // dependency alias still crosses a package boundary.
-                                let rooted: bool = match at < bindings.length {
+                                let rooted: bool8 = match at < bindings.length {
                                     true -> rooted_import(@restored.parsed.roots, row.import_ordinal),
                                     false -> rooted_import(roots, row.import_ordinal)
                                 };
-                                let anonymous_dependency: bool = rooted && !importer.has_package_identity && importer.package_root.len == 0;
+                                let anonymous_dependency: bool8 = rooted && !importer.has_package_identity && importer.package_root.len == 0;
                                 transition back && (rooted || !access.visible || !access.same_instance || importer.resolution_stratum != |custody|::STRATUM_BASE) {
                                     true -> ModuleResult::InvalidPage { index: at },
                                     false -> {
@@ -1674,13 +1674,13 @@ machine resolve_exact(
         entry_binding: @mutable ResolvedPage,
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        indexing: bool,
-        headers_only: bool,
+        indexing: bool8,
+        headers_only: bool8,
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
         terminates by bindings.length - index {
-        let member_query: bool = headers_only && !indexing && entry_binding.member_owner != |rside|::SYMBOL_NONE;
+        let member_query: bool8 = headers_only && !indexing && entry_binding.member_owner != |rside|::SYMBOL_NONE;
         transition {
             index == 0 && !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, false, indexing, headers_only, member_query) ->
                 ModuleResult::InvalidPage { index: 0 },
@@ -1702,7 +1702,7 @@ machine resolve_exact(
                 let start: u64 = |packed|::source_file(pages, index).source.start;
                 let len: u64 = |packed|::source_file(pages, index).source.len;
                 let end: u64 = start +| len;
-                let foreign_package: bool = |packed|::source_file(pages, index).has_package_identity && !|file_inputs|::file_visibility(
+                let foreign_package: bool8 = |packed|::source_file(pages, index).has_package_identity && !|file_inputs|::file_visibility(
                     entry_file,
                     |packed|::source_file(pages, index),
                     bytes
@@ -1819,7 +1819,7 @@ public machine complete_deferred_bodies(
                 let used: u64 = roots.used as u64;
                 let root_entry: |parser|::Root = roots.items[index];
                 let slot: u64 = (raw_id as u64) -| 1;
-                let conformance: bool = match raw_id != 0 && slot < resolved.symbol_kind.length {
+                let conformance: bool8 = match raw_id != 0 && slot < resolved.symbol_kind.length {
                     false -> false,
                     true -> resolved.symbol_kind[slot] == |rside|::KIND_CONFORMANCE
                 };
@@ -1958,7 +1958,7 @@ data PathMatch [copy] {
 data TargetScan [copy] {
     matched: u64;
     matches: u64;
-    exact: bool;
+    exact: bool8;
 }
 
 machine bind_page_imports(
@@ -2070,7 +2070,7 @@ machine bind_page_imports(
                     true -> PathMatch::Missing,
                     false -> match_file(source, importer, root, components, bytes, candidate)
                 };
-                let exact: bool = kind in PathMatch::Exact;
+                let exact: bool8 = kind in PathMatch::Exact;
                 let next: TargetScan = match {
                     kind in PathMatch::Missing || (scan.exact && !exact) -> scan,
                     exact && !scan.exact -> TargetScan { matched: index, matches: 1, exact: true },
@@ -2173,13 +2173,13 @@ machine bind_page_imports(
         path: @[u8],
         source: @[u8],
         comps: @[|syntax_ids|::Identifier],
-        exact: bool,
+        exact: bool8,
         root_bytes: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition path.length < 4 || comps.length == 0 {
             true -> false,
             false -> {
-                let ext_ok: bool = path[path.length - 4] == 46u8 && path[path.length - 3] == 111u8 && path[path.length - 2] == 109u8 && path[path.length - 1] == 103u8;
+                let ext_ok: bool8 = path[path.length - 4] == 46u8 && path[path.length - 3] == 111u8 && path[path.length - 2] == 109u8 && path[path.length - 1] == 103u8;
                 let base_end: u64 = path.length - 4;
                 transition ext_ok {
                     false -> false,
@@ -2202,9 +2202,9 @@ machine bind_page_imports(
         source: @[u8],
         comps: @[|syntax_ids|::Identifier],
         remaining: u64,
-        exact: bool,
+        exact: bool8,
         root_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires cursor <= path.length && remaining <= comps.length
         terminates by remaining {
         transition remaining == 0 {
@@ -2247,13 +2247,13 @@ machine bind_page_imports(
         path: @[u8],
         end: u64,
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         requires end <= path.length {
         transition expected.length == 0 || end < expected.length {
             true -> false,
             false -> {
                 let start: u64 = end - expected.length;
-                let boundary: bool = start == 0 || path[start - 1] == 47u8 || path[start - 1] == 92u8;
+                let boundary: bool8 = start == 0 || path[start - 1] == 47u8 || path[start - 1] == 92u8;
                 boundary && bytes_equal(@path[start..end], expected, 0)
             }
         }
@@ -2263,7 +2263,7 @@ machine bind_page_imports(
         source: @[u8],
         ident: |syntax_ids|::Identifier,
         expected: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let s: u64 = ident.source_span.span.start;
         let e: u64 = ident.source_span.span.end;
         transition s < e && e <= source.length {
@@ -2276,7 +2276,7 @@ machine bind_page_imports(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.length
         terminates by left.length - index {
         transition {

@@ -36,7 +36,7 @@ machine retain_row(
     span: |rel|::PageHandleSpan,
     slot: u64,
     rows: @mutable |ir|::ServiceRows
-) -> bool
+) -> bool8
     requires slot < |ir|::MAX_LOWERED_MACHINES {
     let first: u64 = span.start.arena_index as u64;
     let n: u64 = span.count as u64;
@@ -164,7 +164,7 @@ public machine finish(
     program: @mutable |ir|::LoweredProgram
 ) {
     let n: u64 = program.machine_count as u64;
-    let derive: bool = |private_progress|::needed(@program.progress[..], n);
+    let derive: bool8 = |private_progress|::needed(@program.progress[..], n);
     mutable calls: Calls;
     calls.used = 0;
     calls.offsets[0] = 0u32;
@@ -198,7 +198,7 @@ machine propagate(
     rows: @mutable |ir|::ServiceRows,
     ceilings: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires n <= |ir|::MAX_LOWERED_MACHINES {
     transition count == 0 && !has_services(rows, n) {
         true -> true,
@@ -233,7 +233,7 @@ machine apply_authorship(
     calls: @mutable Calls,
     rows: @|ir|::ServiceRows,
     n: u64,
-    include_boundaries: bool
+    include_boundaries: bool8
 )
     requires n <= |ir|::MAX_LOWERED_MACHINES
     terminates by n {
@@ -255,7 +255,7 @@ machine apply_authorship(
 machine has_services(
     rows: @|ir|::ServiceRows,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 || n > rows.counts.length -> false,
@@ -270,7 +270,7 @@ machine index_calls(
     calls: @mutable Calls,
     n: u64,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= n
     terminates by n - slot {
     transition {
@@ -298,7 +298,7 @@ machine index_calls(
 
 machine
     blocks (program: @|ir|::LoweredProgram, typed: @|types|::TypedSyntaxSideTable, calls: @mutable Calls, at: u64, remaining: u64)
-    -> bool
+    -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -320,7 +320,7 @@ machine instructions(
     start: u64,
     at: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -360,7 +360,7 @@ machine index_requirements(
     rows: @|ir|::ServiceRows,
     calls: @mutable Calls,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> true,
@@ -384,7 +384,7 @@ machine record_boundary(
     typed: @|types|::TypedSyntaxSideTable,
     application: u64,
     calls: @mutable Calls
-) -> bool {
+) -> bool8 {
     let index: u64 = application -| 1;
     let at: u64 = calls.boundary_used;
     transition {

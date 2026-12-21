@@ -1267,7 +1267,7 @@ machine short_kind(
 ) -> u16 {
     let slot: u64 = prefix_slot(word, width);
     let shift: u64 = (PREFIX_SHIFTS[slot] as u64) % 64;
-    let matched: bool = ((word ^ PREFIX_WORDS[slot]) <<% shift) == 0;
+    let matched: bool8 = ((word ^ PREFIX_WORDS[slot]) <<% shift) == 0;
     match matched && (PREFIX_WIDTHS[slot] as u64) == width {
         true -> PREFIX_KINDS[slot] as u16,
         false -> fallback

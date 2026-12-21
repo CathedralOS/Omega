@@ -23,8 +23,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -583,10 +583,10 @@ public machine test_application_arg_storage_zero_alloc_routing()
 public machine test_const_param_loop_hoisted_precheck()
     satisfies Stage03TypeReferenceLoweringTests::run
     crashes? Trap {
-    let type_only: [bool; 3] = [false, false, false];
+    let type_only: [bool8; 3] = [false, false, false];
     assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@type_only[..], 3u64), false);
 
-    let with_const: [bool; 3] = [false, true, false];
+    let with_const: [bool8; 3] = [false, true, false];
     assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@with_const[..], 0u64), false);
     assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@with_const[..], 3u64), true);
 }
@@ -658,18 +658,18 @@ public machine test_type_reference_lowering_guards_and_path_bounds()
         |arithmetic_and_constraint_subjects|::EXTENT_LOOKUP_SKIP
     );
 
-    let none_backed: [bool; 3] = [false, false, false];
+    let none_backed: [bool8; 3] = [false, false, false];
     let empty_bounds: |arithmetic_and_constraint_subjects|::SourceBackedPathBounds = |arithmetic_and_constraint_subjects|::find_source_backed_path_bounds(@none_backed[..]);
     assert_equal_bool(empty_bounds.has_source_backed_member, false);
     assert_equal_u32(empty_bounds.first_member_index, |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_ABSENT);
 
-    let single_backed: [bool; 3] = [false, true, false];
+    let single_backed: [bool8; 3] = [false, true, false];
     let single_bounds: |arithmetic_and_constraint_subjects|::SourceBackedPathBounds = |arithmetic_and_constraint_subjects|::find_source_backed_path_bounds(@single_backed[..]);
     assert_equal_bool(single_bounds.has_source_backed_member, true);
     assert_equal_u32(single_bounds.first_member_index, 1u32);
     assert_equal_u32(single_bounds.last_member_index, 1u32);
 
-    let multi_backed: [bool; 5] = [false, true, false, true, false];
+    let multi_backed: [bool8; 5] = [false, true, false, true, false];
     let multi_bounds: |arithmetic_and_constraint_subjects|::SourceBackedPathBounds = |arithmetic_and_constraint_subjects|::find_source_backed_path_bounds(@multi_backed[..]);
     assert_equal_bool(multi_bounds.has_source_backed_member, true);
     assert_equal_u32(multi_bounds.first_member_index, 1u32);
@@ -734,8 +734,8 @@ machine init_deep_constrained_chain_step(
 }
 
 machine fill_bool_dirty_trl(
-    dst: @mutable [bool],
-    val: bool,
+    dst: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= dst.length
@@ -761,7 +761,7 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
         arithmetic_policy: |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING
     };
 
-    mutable visited_24: [bool; 24];
+    mutable visited_24: [bool8; 24];
     fill_bool_dirty_trl(@mutable visited_24[..], true, 0u64);
 
     // Positive twin: caller-owned visited slice resolves depth-20 wrapper chain with dirty scratch.
@@ -788,7 +788,7 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
     assert_equal_bool(legacy_res.is_numeric_carrier, false);
 
     // Negative twin 2: undersized 16-entry visited slice fails closed for 20 type nodes.
-    mutable visited_16: [bool; 16];
+    mutable visited_16: [bool8; 16];
     let short_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
@@ -812,7 +812,7 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
 
 machine init_index_slots_4200(
     slots: @mutable [|const_argument_normalization|::IndexSlot],
-    needs_admit_odd: bool,
+    needs_admit_odd: bool8,
     idx: u64
 )
     requires slots.length == 4200u64 && idx <= 4200u64
@@ -939,7 +939,7 @@ public machine test_const_argument_normalization_above_4096_and_dedup()
         |trle|::trl_classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_SERVICE_REACH) as u32,
         |const_argument_normalization|::ARG_STORAGE_OWNED_VEC as u32
     );
-    let param_flags: [bool; 2] = [false, true];
+    let param_flags: [bool8; 2] = [false, true];
     assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 2u64), true);
     assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 0u64), false);
 }

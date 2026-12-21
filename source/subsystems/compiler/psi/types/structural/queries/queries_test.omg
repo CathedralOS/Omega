@@ -8,7 +8,7 @@ public trait PsiTypesStructuralQueriesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -105,7 +105,7 @@ machine populate_chain_step(
     types: @mutable [|f|::StructuralTypeDecl],
     fields: @mutable [|f|::StructuralFieldDecl],
     step: u64
-) -> bool
+) -> bool8
     requires step <= 24u64
     requires 64u64 <= types.length
     requires 128u64 <= fields.length
@@ -409,14 +409,14 @@ public machine atomic_outcomes_and_field_carriers_test()
     decl.cases_len = 3u64;
 
     let custody: |ao|::AtomicOnceCustody = |ao|::AtomicOnceCustody { observation: |ao|::OBS_OBSERVING, canonical: true };
-    let ok_initial: bool = |ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
+    let ok_initial: bool8 = |ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
 
     decl.multiplicity = |f|::MULT_LINEAR;
-    let bad_linear: bool = !|ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
+    let bad_linear: bool8 = !|ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
 
     decl.multiplicity = |f|::MULT_UNRESTRICTED;
     decl.requires_len = 1u64;
-    let bad_requires: bool = !|ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
+    let bad_requires: bool8 = !|ao|::atomic_once_outcome_cases_valid(decl, @cases[..], @fields[..], 7u32, custody);
 
     let res_plain: |ao|::AtomicOnceResultSummary = |ao|::AtomicOnceResultSummary {
         additional_input_quals_len: 0u64,
@@ -588,8 +588,8 @@ public machine test_wired_structural_queries_entrypoints()
 }
 
 machine poison_bools_sq(
-    dst: @mutable [bool],
-    val: bool,
+    dst: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= dst.length
@@ -615,7 +615,7 @@ public machine test_unbounded_structural_queries_with_scratch()
     chain_types[119u64] = empty_decl(120u64, |f|::SHAPE_PRIMITIVE_SCALAR);
 
     mutable pending120: [u64; 120];
-    mutable visited120: [bool; 120];
+    mutable visited120: [bool8; 120];
     poison_bools_sq(@mutable visited120[..], true, 0u64);
 
     require_true(!|q|::structural_type_contains_reference_with_scratch(
@@ -732,7 +732,7 @@ public machine test_unbounded_structural_queries_with_scratch()
     fill_plain_fields_step(@mutable wide_fields[..], 0u64, 120u64, 1u64);
     wide_types[1u64] = record_decl(2u64, 0u64, 120u64);
     mutable tiny_pending: [u64; 2];
-    mutable tiny_visited: [bool; 2];
+    mutable tiny_visited: [bool8; 2];
     require_true(!|q|::structural_type_contains_reference_with_scratch(
         @wide_types[..],
         2u64,

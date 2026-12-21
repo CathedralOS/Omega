@@ -62,7 +62,7 @@ public machine publish_opaque_carriers_with_native_layouts(
     carriers: @[|op|::OpaqueCarrierEntry],
     sorted_demand: @[u64],
     structural_types: @mutable [|op|::OpaqueTypeDeclRow],
-    carrier_has_native_layout: @[bool],
+    carrier_has_native_layout: @[bool8],
     carrier_field_ids: @[u64],
     fields_minted: u64,
     cases_minted: u64,

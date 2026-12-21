@@ -38,7 +38,7 @@ public machine runtime_index_bound(
     extent: u64
 ) -> RuntimeIndexBound {
     let integer: |integers|::IntegerType = index_type.value;
-    let signed: bool = integer.sign == |carrier|::SIGN_SIGNED;
+    let signed: bool8 = integer.sign == |carrier|::SIGN_SIGNED;
     transition {
         index == 0u64 || !index_type.some || !|integers|::int_type_is_computational(integer) -> RuntimeIndexBound::Invalid,
         !signed && integer.sign != |carrier|::SIGN_UNSIGNED -> RuntimeIndexBound::Invalid,
@@ -61,7 +61,7 @@ public machine runtime_index_bound(
         index: u64,
         integer: |integers|::IntegerType,
         extent: u64,
-        signed: bool
+        signed: bool8
     ) -> RuntimeIndexBound {
         match signed {
             true -> RuntimeIndexBound::Conjunction { index: index, integer: integer, extent: extent },
@@ -171,14 +171,14 @@ public data StructuralTypeRow [copy] {
     cases_start: u64;
     cases_len: u64;
     shape: u8;
-    has_literal_len: bool;
+    has_literal_len: bool8;
 }
 
 public data StructuralFieldRow [copy] {
     field_id: u64;
     child_type: u64;
     identity: u32;
-    erased: bool;
+    erased: bool8;
 }
 
 public data StructuralCaseRow [copy] {
@@ -190,7 +190,7 @@ public data StructuralCaseRow [copy] {
 machine same_location_seg(
     left: PathSegment,
     right: PathSegment
-) -> bool {
+) -> bool8 {
     transition left.kind != right.kind {
         true -> false,
         false -> {
@@ -213,7 +213,7 @@ machine same_location_step(
     r_start: u64,
     offset: u64,
     len: u64
-) -> bool
+) -> bool8
     requires offset <= len
     requires l_start <= segs.length
     requires len <= segs.length - l_start
@@ -236,7 +236,7 @@ public machine structural_paths_select_same_location(
     segs: @[PathSegment],
     left: PathSpan,
     right: PathSpan
-) -> bool {
+) -> bool8 {
     transition left.len != right.len {
         true -> false,
         false -> {
@@ -265,14 +265,14 @@ public machine structural_paths_select_same_location(
 
 machine is_element_selector(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == SP_SEG_FIXED_INDEX || kind == SP_SEG_RUNTIME_INDEX || kind == SP_SEG_FIXED_RANGE
 }
 
 machine seg_pair_overlaps(
     left: PathSegment,
     right: PathSegment
-) -> bool {
+) -> bool8 {
     transition left.kind == SP_SEG_REP_VIEW || right.kind == SP_SEG_REP_VIEW {
         true -> true,
         false -> {
@@ -379,7 +379,7 @@ public machine structural_paths_may_overlap(
     segs: @[PathSegment],
     left: PathSpan,
     right: PathSpan
-) -> bool {
+) -> bool8 {
     compare_path_prefix(segs, left, right) != PATHS_DISJOINT
 }
 
@@ -388,7 +388,7 @@ public machine structural_path_may_overlap_projection(
     left: PathSpan,
     base: PathSpan,
     suffix: PathSpan
-) -> bool {
+) -> bool8 {
     let prefix: u8 = compare_path_prefix(segs, left, base);
     transition prefix == PREFIX_MATCHED && base.len < left.len && suffix.len != 0u64 && left.start <= segs.length && base.len <= segs.length - left.start {
         false -> prefix != PATHS_DISJOINT,
@@ -405,7 +405,7 @@ machine all_projected_disjoint_step(
     idx: u64,
     proj_len: u64,
     written: PathSpan
-) -> bool
+) -> bool8
     requires idx <= proj_len
     requires proj_len <= projected.length
     terminates by proj_len - idx {
@@ -422,12 +422,12 @@ machine all_projected_disjoint_step(
 
 // Mirrors `structural_memberships_disjoint_from_write`.
 public machine structural_memberships_disjoint_from_write(
-    has_whole_memberships: bool,
+    has_whole_memberships: bool8,
     segs: @[PathSegment],
     projected: @[PathSpan],
     proj_len: u64,
     written: PathSpan
-) -> bool
+) -> bool8
     requires proj_len <= projected.length {
     transition has_whole_memberships {
         true -> false,
@@ -456,7 +456,7 @@ machine unique_type_handle(
 machine unique_field_handle(
     fields: @[StructuralFieldRow],
     selector: u64,
-    by_identity: bool,
+    by_identity: bool8,
     index: u64,
     selected: u64
 ) -> u64
@@ -485,7 +485,7 @@ machine field_child(
     start: u64,
     length: u64,
     selector: u64,
-    qualification: bool
+    qualification: bool8
 ) -> u64 {
     transition {
         start > fields.length -> 0u64,
@@ -532,7 +532,7 @@ machine projection_declaration(
     root: u64,
     path: @[PathSegment],
     index: u64,
-    qualification: bool
+    qualification: bool8
 ) -> u64
     requires index <= path.length
     terminates by path.length - index {
@@ -561,13 +561,13 @@ machine projection_declaration(
 
 machine has_cases(
     shape: u8
-) -> bool {
+) -> bool8 {
     shape == SP_SHAPE_SUM || shape == SP_SHAPE_MIXED || shape == SP_SHAPE_TARGET_SUM
 }
 
 machine has_direct_fields(
     shape: u8
-) -> bool {
+) -> bool8 {
     shape == SP_SHAPE_RECORD || shape == SP_SHAPE_MIXED || shape == SP_SHAPE_TARGET_SUM
 }
 
@@ -577,7 +577,7 @@ machine case_field_child(
     selector: u64,
     cases: @[StructuralCaseRow],
     fields: @[StructuralFieldRow],
-    qualification: bool
+    qualification: bool8
 ) -> u64 {
     transition {
         case_id == 0u64 || owner.cases_start > cases.length -> 0u64,
@@ -600,10 +600,10 @@ machine project_child(
     owner: StructuralTypeRow,
     segment: PathSegment,
     fields: @[StructuralFieldRow],
-    qualification: bool
+    qualification: bool8
 ) -> u64 {
-    let array: bool = owner.shape == SP_SHAPE_FIXED_ARRAY;
-    let view: bool = owner.shape == SP_SHAPE_ELEMENT_VIEW;
+    let array: bool8 = owner.shape == SP_SHAPE_FIXED_ARRAY;
+    let view: bool8 = owner.shape == SP_SHAPE_ELEMENT_VIEW;
     transition {
         segment.kind == SP_SEG_FIELD && has_direct_fields(owner.shape) -> field_child(fields, owner.fields_start, owner.fields_len, segment.a, qualification),
         segment.kind == SP_SEG_REFERENT && owner.shape == SP_SHAPE_REFERENCE -> owner.child_type,

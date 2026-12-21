@@ -5,15 +5,15 @@ use permissions.omg as pm;
 public data CleanupHome [copy] {
     place: u64;
     structural_type: u64;
-    named: bool;
-    consumed: bool;
-    explicitly_retired: bool;
-    needed: bool;
-    pinned: bool;
+    named: bool8;
+    consumed: bool8;
+    explicitly_retired: bool8;
+    needed: bool8;
+    pinned: bool8;
 }
 
 public data EdgeCleanup [copy] {
-    valid: bool;
+    valid: bool8;
     count: u64;
 }
 

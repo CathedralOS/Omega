@@ -48,7 +48,7 @@ public const SITE_INVOKE: u64 = 1u64;
 public const SITE_STORE: u64 = 2u64;
 
 public data StorageTypeRow [copy] {
-    present: bool;
+    present: bool8;
     shape: u64;
     // Element type id for ElementView or FixedArray.
     element_type: u64;
@@ -64,11 +64,11 @@ public data MachineParamRow [copy] {
 
 public data CallArgRow [copy] {
     place: u64;
-    path_empty: bool;
+    path_empty: bool8;
     access: u64;
     formal_type: u64;
     formal_access: u64;
-    matches_stored_reference: bool;
+    matches_stored_reference: bool8;
 }
 
 public data OpenedSubject [copy] {
@@ -83,8 +83,8 @@ public data OpenedSubject [copy] {
 public data BetweenOpRow [copy] {
     kind: u64;
     // For OP_CALL_MACHINE:
-    envelope_pure_non_blocking: bool;
-    same_opening_invoke_site: bool;
+    envelope_pure_non_blocking: bool8;
+    same_opening_invoke_site: bool8;
     arg_start: u64;
     arg_len: u64;
 }
@@ -94,14 +94,14 @@ public data StoreOpCheck [copy] {
     site_kind: u64;
     site_opening_id: u64;
     destination_place: u64;
-    same_location_as_subject: bool;
-    is_non_erased_unopened_scalar_field: bool;
+    same_location_as_subject: bool8;
+    is_non_erased_unopened_scalar_field: bool8;
 }
 
 public machine access_covers(
     outer: u64,
     inner: u64
-) -> bool {
+) -> bool8 {
     transition (outer <= ACCESS_OWNED && inner <= ACCESS_OWNED) {
         false -> false,
         true -> {
@@ -123,7 +123,7 @@ public machine access_covers(
 }
 
 data ScalarLeaf [copy] {
-    present: bool;
+    present: bool8;
     scalar_kind: u64;
 }
 
@@ -196,7 +196,7 @@ machine unwrap_fixed_array_scalar(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -231,7 +231,7 @@ machine resolve_scalar_leaf(
 public machine primitive_output_storage(
     types: @[StorageTypeRow],
     formal_type: u64
-) -> bool {
+) -> bool8 {
     transition (formal_type < types.length) {
         false -> false,
         true -> {
@@ -274,7 +274,7 @@ public machine path_has_runtime_index(
     start: u64,
     len: u64,
     step: u64
-) -> bool
+) -> bool8
     requires step <= steps.length
     terminates by steps.length - step {
     transition (start > steps.length || len > steps.length - start) {
@@ -298,7 +298,7 @@ machine path_is_static_only(
     start: u64,
     len: u64,
     step: u64
-) -> bool
+) -> bool8
     requires step <= steps.length
     terminates by steps.length - step {
     transition (step < len) {
@@ -317,7 +317,7 @@ machine path_is_static_only(
                         },
                         true -> {
                             let kind: u64 = steps[start + step];
-                            let ok: bool = kind == STEP_FIELD || kind == STEP_CASE || kind == STEP_FIXED_INDEX;
+                            let ok: bool8 = kind == STEP_FIELD || kind == STEP_CASE || kind == STEP_FIXED_INDEX;
                             transition (ok) {
                                 false -> {
                                     false
@@ -341,7 +341,7 @@ machine has_matching_machine_param(
     formal_type: u64,
     arg_access: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires param_len <= params.length && idx <= params.length
     terminates by params.length - idx {
     transition (idx < param_len && idx < params.length) {
@@ -350,7 +350,7 @@ machine has_matching_machine_param(
         },
         true -> {
             let p: MachineParamRow = params[idx];
-            let ok: bool = p.place == place && p.structural_type == formal_type && access_covers(p.access, arg_access);
+            let ok: bool8 = p.place == place && p.structural_type == formal_type && access_covers(p.access, arg_access);
             transition (ok) {
                 true -> {
                     true
@@ -368,12 +368,12 @@ public machine separate_primitive_input(
     params: @[MachineParamRow],
     param_len: u64,
     opened: OpenedSubject,
-    subject_has_runtime_index: bool,
-    has_materialized: bool,
+    subject_has_runtime_index: bool8,
+    has_materialized: bool8,
     materialized_place: u64,
     arg: CallArgRow
-) -> bool {
-    let disjoint_places: bool = param_len <= params.length && arg.path_empty && arg.place != opened.place && (!has_materialized || arg.place != materialized_place)
+) -> bool8 {
+    let disjoint_places: bool8 = param_len <= params.length && arg.path_empty && arg.place != opened.place && (!has_materialized || arg.place != materialized_place)
         && !subject_has_runtime_index;
     transition (disjoint_places) {
         false -> {
@@ -389,8 +389,8 @@ public machine preserves_package_witness(
     subject_steps: @[u64],
     opened: OpenedSubject,
     op: StoreOpCheck
-) -> bool {
-    let is_field_store: bool = op.kind == OP_SCALAR_FIELD_STORE || op.kind == OP_STRUCTURAL_FIELD_STORE;
+) -> bool8 {
+    let is_field_store: bool8 = op.kind == OP_SCALAR_FIELD_STORE || op.kind == OP_STRUCTURAL_FIELD_STORE;
     transition (is_field_store) {
         false -> {
             false
@@ -418,7 +418,7 @@ public machine preserves_package_witness(
 machine mask_has(
     mask: u64,
     idx: u64
-) -> bool {
+) -> bool8 {
     transition (idx < 64u64) {
         true -> {
             (mask & (1u64 << idx)) != 0u64
@@ -437,12 +437,12 @@ machine call_args_preserve_version(
     arg_start: u64,
     arg_len: u64,
     opened: OpenedSubject,
-    subject_has_runtime_index: bool,
-    has_materialized: bool,
+    subject_has_runtime_index: bool8,
+    has_materialized: bool8,
     materialized_place: u64,
     step: u64,
-    saw_witness: bool
-) -> bool
+    saw_witness: bool8
+) -> bool8
     requires step <= args.length
     terminates by args.length - step {
     transition (step < arg_len) {
@@ -461,13 +461,13 @@ machine call_args_preserve_version(
                         },
                         true -> {
                             let arg: CallArgRow = args[arg_start + step];
-                            let access_ok: bool = (arg.access == ACCESS_SHARED || arg.access == ACCESS_MUTABLE) && arg.formal_access == arg.access;
+                            let access_ok: bool8 = (arg.access == ACCESS_SHARED || arg.access == ACCESS_MUTABLE) && arg.formal_access == arg.access;
                             transition (access_ok) {
                                 false -> {
                                     false
                                 },
                                 true -> {
-                                    let is_witness: bool = mask_has(opened.witness_mask, arg.formal_type);
+                                    let is_witness: bool8 = mask_has(opened.witness_mask, arg.formal_type);
                                     transition (is_witness) {
                                         true -> {
                                             transition (arg.matches_stored_reference) {
@@ -539,11 +539,11 @@ machine straight_line_loop(
     between_len: u64,
     args: @[CallArgRow],
     opened: OpenedSubject,
-    subject_has_runtime_index: bool,
-    has_materialized: bool,
+    subject_has_runtime_index: bool8,
+    has_materialized: bool8,
     materialized_place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= between.length
     terminates by between.length - idx {
     transition (idx < between_len) {
@@ -627,20 +627,20 @@ public machine same_storage_version_straight_line(
     between_len: u64,
     args: @[CallArgRow],
     opened: OpenedSubject,
-    has_materialized: bool,
+    has_materialized: bool8,
     materialized_place: u64,
     read_block: u64,
     read_offset: u64,
     use_block: u64,
     use_offset: u64
-) -> bool {
+) -> bool8 {
     transition (read_block == use_block && read_offset < use_offset && param_len <= params.length && between_len <= between.length) {
         false -> {
             false
         },
         true -> {
             // Hoisted once per straight-line window (matching Rust backport).
-            let has_rt_idx: bool = path_has_runtime_index(subject_steps, opened.path_start, opened.path_len, 0u64);
+            let has_rt_idx: bool8 = path_has_runtime_index(subject_steps, opened.path_start, opened.path_len, 0u64);
             straight_line_loop(types, params, param_len, between, between_len, args, opened, has_rt_idx, has_materialized, materialized_place, 0u64)
         }
     }

@@ -14,17 +14,17 @@ public const OPAQUE_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
 public data StructuralTypeRow [copy] {
     id: u64;
     shape_kind: u8;
-    has_scalar_restriction: bool;
+    has_scalar_restriction: bool8;
     restriction_tag: u32;
     requires_len: u64;
-    has_quotient_carrier: bool;
+    has_quotient_carrier: bool8;
 }
 
 public data SavedOpaqueShape [copy] {
     index: u64;
     id: u64;
     shape_kind: u8;
-    has_scalar_restriction: bool;
+    has_scalar_restriction: bool8;
     restriction_tag: u32;
 }
 
@@ -137,7 +137,7 @@ machine plan_opaque_step(
     opaque_ids: @[u64],
     opaque_index: u64,
     opaque_len: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_index: u64,
     output: @mutable [SavedOpaqueShape]
 ) -> u8
@@ -185,7 +185,7 @@ machine apply_hide_step(
     saved: @[SavedOpaqueShape],
     saved_index: u64,
     saved_count: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length
     requires saved_index <= saved_count
     requires saved_count <= saved.length
@@ -212,7 +212,7 @@ machine types_sorted_unique_nonzero_step(
     types: @[StructuralTypeRow],
     types_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64
     requires idx <= types_len
     requires types_len <= types.length
@@ -231,7 +231,7 @@ machine types_sorted_unique_nonzero_step(
 machine types_sorted_unique_nonzero(
     types: @[StructuralTypeRow],
     types_len: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length {
     transition types_len == 0u64 {
         true -> true,
@@ -249,7 +249,7 @@ machine saved_index_seen_before(
     idx: u64,
     limit: u64,
     target_slot: u64
-) -> bool
+) -> bool8
     requires idx <= limit
     requires limit <= saved.length
     terminates by limit - idx {
@@ -310,7 +310,7 @@ public machine take_opaque_storage_shapes(
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     limit: u64
 )
@@ -332,8 +332,8 @@ machine verify_restore_step_with_seen(
     saved: @[SavedOpaqueShape],
     saved_index: u64,
     saved_count: u64,
-    seen_slots: @mutable [bool]
-) -> bool
+    seen_slots: @mutable [bool8]
+) -> bool8
     requires types_len <= types.length
     requires types_len <= seen_slots.length
     requires saved_index <= saved_count
@@ -365,7 +365,7 @@ machine verify_restore_step(
     saved: @[SavedOpaqueShape],
     saved_index: u64,
     saved_count: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length
     requires saved_index <= saved_count
     requires saved_count <= saved.length
@@ -395,7 +395,7 @@ machine apply_restore_step(
     saved: @[SavedOpaqueShape],
     saved_index: u64,
     saved_count: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length
     requires saved_index <= saved_count
     requires saved_count <= saved.length
@@ -425,7 +425,7 @@ public machine restore_opaque_storage_shapes_into(
     saved: @[SavedOpaqueShape],
     types: @mutable [StructuralTypeRow],
     types_len: u64,
-    seen_slots: @mutable [bool]
+    seen_slots: @mutable [bool8]
 ) -> u8
     requires types_len <= types.length {
     let saved_count: u64 = header.len;

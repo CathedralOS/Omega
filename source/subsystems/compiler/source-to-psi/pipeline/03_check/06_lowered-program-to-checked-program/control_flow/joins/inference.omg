@@ -9,12 +9,12 @@ public const VIEW_ROOT_NONE: u8 = 2u8;
 public data ViewRootState [copy] {
     kind: u8;
     formal_place: u64;
-    exact: bool;
+    exact: bool8;
 }
 
 public machine propagate_edge_view_root(
     source_root: ViewRootState,
-    edge_exact: bool
+    edge_exact: bool8
 ) -> ViewRootState {
     match source_root.kind == VIEW_ROOT_FORMAL {
         true -> ViewRootState {
@@ -56,12 +56,12 @@ public machine merge_view_root(
 machine view_root_equal(
     left_root: ViewRootState,
     right_root: ViewRootState
-) -> bool {
+) -> bool8 {
     left_root.kind == right_root.kind && left_root.formal_place == right_root.formal_place && left_root.exact == right_root.exact
 }
 
 data JoinPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -69,7 +69,7 @@ machine seed_view_root_worklist_step(
     place_index: u64,
     place_count: u64,
     roots: @[ViewRootState],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> JoinPushResult
@@ -106,9 +106,9 @@ machine propagate_view_root_edges_step(
     place_count: u64,
     source_root: ViewRootState,
     edge_targets: @[u32],
-    edge_exacts: @[bool],
+    edge_exacts: @[bool8],
     roots: @mutable [ViewRootState],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> JoinPushResult
@@ -195,9 +195,9 @@ machine forwarded_view_roots_worklist_loop(
     place_count: u64,
     edge_offsets: @[u32],
     edge_targets: @[u32],
-    edge_exacts: @[bool],
+    edge_exacts: @[bool8],
     roots: @mutable [ViewRootState],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires place_count <= 4294967295u64
@@ -264,9 +264,9 @@ public machine solve_forwarded_view_roots_worklist(
     place_count: u64,
     edge_offsets: @[u32],
     edge_targets: @[u32],
-    edge_exacts: @[bool],
+    edge_exacts: @[bool8],
     roots: @mutable [ViewRootState],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires place_count <= 4294967295u64
@@ -297,7 +297,7 @@ machine propagate_monotone_bound_drop_step(
     dep_targets: @[u32],
     dep_preserve_masks: @[u8],
     bound_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> JoinPushResult
@@ -382,7 +382,7 @@ machine seed_monotone_drop_worklist_step(
     value_index: u64,
     value_count: u64,
     bound_masks: @[u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> JoinPushResult
@@ -421,7 +421,7 @@ machine monotone_bound_drop_worklist_loop(
     dep_targets: @[u32],
     dep_preserve_masks: @[u8],
     bound_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires value_count <= 4294967295u64
@@ -489,7 +489,7 @@ public machine solve_monotone_bound_drops_worklist(
     dep_targets: @[u32],
     dep_preserve_masks: @[u8],
     bound_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires value_count <= 4294967295u64
@@ -526,7 +526,7 @@ public machine push_dominance_entry_row(
     counts: @mutable DominanceBlockCounts,
     entry_rows: @mutable [u64],
     row_index: u64
-) -> bool {
+) -> bool8 {
     let cursor: u64 = counts.entry_count;
     match cursor < entry_rows.length {
         false -> false,
@@ -627,7 +627,7 @@ public machine collect_block_dominating_rows(
     counts: DominanceBlockCounts,
     entry_rows: @[u64],
     op_rows: @[BlockOpRow],
-    is_used_block: bool,
+    is_used_block: bool8,
     used_position: u64,
     out_rows: @mutable [u64],
     out_len: u64
@@ -669,7 +669,7 @@ public data BlockOpRowU32 [copy] {
 }
 
 public data DominanceCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -697,7 +697,7 @@ public machine init_block_entry_heads(
     block_count: u64,
     block_entry_head: @mutable [u32],
     block_entry_tail: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match block_count <= block_entry_head.length && block_count <= block_entry_tail.length {
         false -> false,
         true -> {
@@ -1033,12 +1033,12 @@ public machine collect_dominating_rows_intrusive_csr(
 public const EMPTY_EDGE_BOUND_SLOT_U32: u32 = 4294967295u32;
 
 public data EdgeBoundsInsertResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_slot: u64;
 }
 
 public data EdgeBoundsTakeResult [copy] {
-    found: bool;
+    found: bool8;
     slot: u32;
 }
 
@@ -1061,7 +1061,7 @@ machine fill_empty_edge_slots(
 public machine init_precomputed_edge_slots(
     edge_count: u64,
     edge_slots: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition edge_count <= edge_slots.length {
         false -> false,
         true -> {
@@ -1124,26 +1124,26 @@ public machine take_precomputed_edge_slot(
 public data ViewDepEdge [copy] {
     source_slot: u32;
     target_slot: u32;
-    exact: bool;
+    exact: bool8;
 }
 
 public data StreamViewArrivalResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_edge_len: u64;
 }
 
 public machine stream_forwarded_view_arrival(
     place_count: u64,
     place_slot: u64,
-    has_edge: bool,
-    actual_is_tracked: bool,
+    has_edge: bool8,
+    actual_is_tracked: bool8,
     actual_slot: u64,
-    actual_is_formal: bool,
+    actual_is_formal: bool8,
     actual_formal_place: u64,
-    edge_exact: bool,
-    tracked: @[bool],
+    edge_exact: bool8,
+    tracked: @[bool8],
     roots: @mutable [ViewRootState],
-    has_arrival: @mutable [bool],
+    has_arrival: @mutable [bool8],
     dep_edges: @mutable [ViewDepEdge],
     dep_edge_len: u64
 ) -> StreamViewArrivalResult
@@ -1207,10 +1207,10 @@ public machine stream_forwarded_view_arrival(
 
 public machine finalize_unreached_view_roots(
     place_count: u64,
-    tracked: @[bool],
-    has_arrival: @[bool],
+    tracked: @[bool8],
+    has_arrival: @[bool8],
     roots: @mutable [ViewRootState]
-) -> bool {
+) -> bool8 {
     transition place_count <= tracked.length && place_count <= has_arrival.length && place_count <= roots.length {
         false -> false,
         true -> {
@@ -1221,8 +1221,8 @@ public machine finalize_unreached_view_roots(
 
     machine step(
         count: u64,
-        tracked: @[bool],
-        has_arrival: @[bool],
+        tracked: @[bool8],
+        has_arrival: @[bool8],
         roots: @mutable [ViewRootState],
         i: u64
     )
@@ -1238,8 +1238,8 @@ public machine finalize_unreached_view_roots(
     }
 
     machine mark_one(
-        is_tracked: bool,
-        reached: bool,
+        is_tracked: bool8,
+        reached: bool8,
         roots: @mutable [ViewRootState],
         i: u64
     )

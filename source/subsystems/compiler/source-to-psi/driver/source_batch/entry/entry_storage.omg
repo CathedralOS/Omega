@@ -91,7 +91,7 @@ public machine project_parent(
     parent: |projection|::ImportedParent,
     import_index: u64,
     page: @mutable Page
-) -> bool
+) -> bool8
     crashes? Trap {
     clear(page);
     let file: |bundled|::BundledFileResult = |bundled|::bundled_file_from_core_relative_path(core_path);
@@ -133,7 +133,7 @@ machine matches_arrival(
     arrival: @[u8],
     roots: @|parser|::ParsedRootItems,
     surface: @|projection|::LocalSurface
-) -> bool {
+) -> bool8 {
     let index: u64 = surface.requirements[0].signature_index;
     transition {
         surface.requirement_count != 1 || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
@@ -153,7 +153,7 @@ machine matches_arrival(
         arrival: @[u8],
         owner: @[u8],
         method: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition {
             owner.length >= arrival.length || arrival.length - owner.length <= 2 -> false,
             !|keywords|::lexeme_equals(@arrival[..owner.length], owner) -> false,

@@ -29,7 +29,7 @@ public machine counterexample_relax_var_orders_csr_worklist(
     upper_offsets: @[u64],
     upper_edges: @[u64],
     intervals: @mutable [|rg|::UnsignedInterval],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u64],
     worklist: @mutable [u64]
 )
@@ -59,15 +59,15 @@ public machine counterexample_propagate_determined_equations_kahn(
     value_count: u64,
     rules: @[|rg|::DirectedEquationRule],
     rule_inputs: @[u64],
-    unreached: @[bool],
-    has_override: bool,
+    unreached: @[bool8],
+    has_override: bool8,
     override_slot: u64,
-    determined: @mutable [bool],
+    determined: @mutable [bool8],
     watcher_offsets: @mutable [u64],
     watcher_rules: @mutable [u64],
     remaining_inputs: @mutable [u64],
     queue: @mutable [u64],
-    queued: @mutable [bool]
+    queued: @mutable [bool8]
 ) -> u64
     requires value_count <= |rg|::MAX_COUNTEREXAMPLE_VARS
     requires unreached.length >= value_count
@@ -105,9 +105,9 @@ public machine counterexample_propagate_equalities_worklist(
     node_bits: @mutable [|kb|::KnownBits],
     node_targets: @mutable [|kb|::KnownBits],
     eval_counts: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires eq_count <= |kb|::MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
     requires node_count <= nodes.length

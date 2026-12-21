@@ -26,8 +26,8 @@ public const MAX_ROOT_BINDINGS: u64 = 16u64;
 
 public data MachineBindingCandidate [copy] {
     symbol_id: u64;
-    is_selected: bool;
-    in_scope: bool;
+    is_selected: bool8;
+    in_scope: bool8;
     display_path_id: u64;
     name_id: u64;
 }
@@ -37,15 +37,15 @@ public data RootBindingRequest [copy] {
     mode: u8;
     // For BINDING_MODE_DESCRIBED:
     described_slot_id: u64;
-    described_rejoin_ok: bool;
+    described_rejoin_ok: bool8;
     described_symbol_id: u64;
     // For BINDING_MODE_AUTHORED_PATH:
     // Visibility belongs to the binding occurrence. Its rows include hidden
     // candidates for diagnostics and can be shared only for identical scopes.
     candidate_start: u64;
     candidate_count: u64;
-    has_non_empty_span: bool;
-    occurrence_source_selected: bool;
+    has_non_empty_span: bool8;
+    occurrence_source_selected: bool8;
     scope_path_id: u64;
     probe_id: u64;
 }
@@ -195,7 +195,7 @@ machine resolve_visible_candidates(
             true -> matched_count,
             false -> {
                 let row: MachineBindingCandidate = candidates[candidate_index];
-                let hit: bool = row.is_selected && row.in_scope && row.display_path_id == scope_path_id;
+                let hit: bool8 = row.is_selected && row.in_scope && row.display_path_id == scope_path_id;
                 let next_count: u64 = match hit && matched_count < candidates.length {
                     true -> matched_count + 1u64,
                     false -> matched_count
@@ -235,7 +235,7 @@ machine resolve_visible_candidates(
         candidates: @[MachineBindingCandidate],
         probe_id: u64,
         candidate_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires candidate_index <= candidates.length
         terminates by candidates.length - candidate_index {
@@ -264,7 +264,7 @@ public machine collect_root_bindings_into(
         rows: @[AdmittedRootBindingRow],
         remaining: u64,
         slot_id: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires remaining <= rows.length
         terminates by remaining {

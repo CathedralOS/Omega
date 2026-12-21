@@ -16,7 +16,7 @@ machine collect(
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.count
     terminates by rows.count - index {
     transition {
@@ -45,7 +45,7 @@ machine install(
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
-) -> bool {
+) -> bool8 {
     let types: u64 = summary.counts.structural_type_count;
     let declarations: u64 = summary.counts.boundary_machine_count;
     transition {
@@ -59,7 +59,7 @@ machine contains(
     rows: @[|groups|::Binding],
     site: |requests|::Site,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition {

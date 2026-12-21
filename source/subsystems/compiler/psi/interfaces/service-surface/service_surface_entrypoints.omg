@@ -14,7 +14,7 @@ public machine ss_provider_id_invalid(
 
 public machine ss_provider_id_is_valid(
     pid: |id|::ProviderIdentityId
-) -> bool {
+) -> bool8 {
     |id|::provider_id_is_valid(pid)
 }
 

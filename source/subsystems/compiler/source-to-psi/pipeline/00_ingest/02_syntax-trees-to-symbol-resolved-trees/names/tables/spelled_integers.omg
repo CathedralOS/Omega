@@ -15,20 +15,20 @@ public data FixedIntCarrier [copy] {
 public data SpelledIntegers {
     carrier_len: u64;
     carriers: [FixedIntCarrier; 32];
-    family_heads: bool;
+    family_heads: bool8;
 }
 
 public machine carrier_eq(
     a: FixedIntCarrier,
     b: FixedIntCarrier
-) -> bool {
+) -> bool8 {
     a.sign == b.sign && a.bits == b.bits
 }
 
 public machine carrier_lt(
     a: FixedIntCarrier,
     b: FixedIntCarrier
-) -> bool {
+) -> bool8 {
     a.sign < b.sign || (a.sign == b.sign && a.bits < b.bits)
 }
 
@@ -36,7 +36,7 @@ public machine carrier_lt(
 // fixed root roster slots and do not need extra carrier installation.
 public machine carrier_has_fixed_roster_slot(
     bits: u64
-) -> bool {
+) -> bool8 {
     bits == 8u64 || bits == 16u64 || bits == 32u64 || bits == 64u64 || bits == 128u64
 }
 
@@ -80,16 +80,16 @@ machine parse_decimal_bits(
 }
 
 public data SpelledIntInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     new_len: u64;
 }
 
 public data SpelledIntRecordResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     new_len: u64;
-    family_heads: bool;
+    family_heads: bool8;
 }
 
 machine si_lower_bound_slice(
@@ -176,7 +176,7 @@ public machine si_insert_sorted_unique_slice(
                         true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: len },
                         false -> {
                             let pos: u64 = si_lower_bound_slice(@carriers[..], len, 0u64, len, c);
-                            let dup: bool = match pos < len {
+                            let dup: bool8 = match pos < len {
                                 true -> carrier_eq(carriers[pos], c),
                                 false -> false
                             };
@@ -205,7 +205,7 @@ public machine si_insert_sorted_unique_slice(
 public machine si_record_name_slice(
     carriers: @mutable [FixedIntCarrier],
     carrier_len: u64,
-    family_heads: bool,
+    family_heads: bool8,
     buf: @[u8],
     len: u64
 ) -> SpelledIntRecordResult

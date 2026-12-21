@@ -40,7 +40,7 @@ public const SHAPE_ACTIVE: u64 = 1u64;
 public const SHAPE_READY: u64 = 2u64;
 
 public data ProtocolActionOutcome [copy] {
-    accepted: bool;
+    accepted: bool8;
     action_code: u64;
 }
 
@@ -48,7 +48,7 @@ public data DesignatedOperandRow [copy] {
     machine_id: u64;
     operation_id: u64;
     request_id: u64;
-    consumed: bool;
+    consumed: bool8;
 }
 
 public data ConsumeOperandOutcome [copy] {
@@ -59,9 +59,9 @@ public data ConsumeOperandOutcome [copy] {
 public data LocatorShapeNode [copy] {
     structural_type_id: u64;
     state: u64;
-    owns_linear_claim: bool;
-    is_quotient_carrier: bool;
-    is_supported_kind: bool;
+    owns_linear_claim: bool8;
+    is_quotient_carrier: bool8;
+    is_supported_kind: bool8;
     child_start: u64;
     child_count: u64;
 }
@@ -103,12 +103,12 @@ public machine protocol_action_for_selection(
 
 public machine validate_native_binding_action(
     action_code: u64,
-    is_native_binding: bool,
-    is_native_export: bool
-) -> bool {
-    let invalid_bind: bool = (action_code == ACTION_BIND_NATIVE && !is_native_binding) || (is_native_binding && action_code != ACTION_PREPARE
+    is_native_binding: bool8,
+    is_native_export: bool8
+) -> bool8 {
+    let invalid_bind: bool8 = (action_code == ACTION_BIND_NATIVE && !is_native_binding) || (is_native_binding && action_code != ACTION_PREPARE
         && action_code != ACTION_BIND_NATIVE);
-    let invalid_export: bool = (action_code == ACTION_EXPORT_NATIVE && !is_native_export) || (is_native_export && action_code != ACTION_PREPARE
+    let invalid_export: bool8 = (action_code == ACTION_EXPORT_NATIVE && !is_native_export) || (is_native_export && action_code != ACTION_PREPARE
         && action_code != ACTION_EXPORT_NATIVE);
     !invalid_bind && !invalid_export
 }
@@ -118,7 +118,7 @@ public machine operand_site_less_than(
     left_operation: u64,
     right_machine: u64,
     right_operation: u64
-) -> bool {
+) -> bool8 {
     match left_machine < right_machine {
         true -> true,
         false ->
@@ -133,12 +133,11 @@ machine operands_are_sorted_loop(
     operands: @[DesignatedOperandRow],
     operand_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires operand_count <= operands.length
     requires current_index > 0u64
     requires current_index <= operand_count
-    terminates by operand_count - current_index
-{
+    terminates by operand_count - current_index {
     match current_index < operand_count {
         false -> true,
         true -> {
@@ -159,8 +158,7 @@ machine sift_down_operands(
 )
     requires heap_length <= operands.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -211,8 +209,7 @@ machine build_operands_heap(
 )
     requires heap_length <= operands.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -228,8 +225,7 @@ machine extract_operands_heap(
     heap_length: u64
 )
     requires heap_length <= operands.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -247,8 +243,7 @@ machine sort_operands_heapsort(
     operands: @mutable [DesignatedOperandRow],
     operand_count: u64
 )
-    requires operand_count <= operands.length
-{
+    requires operand_count <= operands.length {
     match operand_count <= 1u64 {
         true -> {},
         false -> {
@@ -261,9 +256,8 @@ machine sort_operands_heapsort(
 public machine sort_designated_operands_guarded(
     operands: @mutable [DesignatedOperandRow],
     operand_count: u64
-) -> bool
-    requires operand_count <= operands.length
-{
+) -> bool8
+    requires operand_count <= operands.length {
     match operand_count <= 1u64 {
         true -> false,
         false ->
@@ -287,8 +281,7 @@ machine find_operand_index_loop(
     requires low_index <= operands.length
     requires remaining_span <= operands.length - low_index
     ensures result <= operands.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> operands.length,
         false -> {
@@ -326,8 +319,7 @@ public machine consume_designated_operand(
     machine_id: u64,
     operation_id: u64
 ) -> ConsumeOperandOutcome
-    requires operand_count <= operands.length
-{
+    requires operand_count <= operands.length {
     let found_index: u64 = find_operand_index_loop(operands, 0u64, operand_count, machine_id, operation_id);
     match found_index < operand_count {
         false -> ConsumeOperandOutcome { status_code: 1u64, request_id: 0u64 },
@@ -353,11 +345,10 @@ machine all_operands_consumed_loop(
     operands: @[DesignatedOperandRow],
     operand_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires operand_count <= operands.length
     requires scan_index <= operand_count
-    terminates by operand_count - scan_index
-{
+    terminates by operand_count - scan_index {
     match scan_index < operand_count {
         false -> true,
         true ->
@@ -371,9 +362,8 @@ machine all_operands_consumed_loop(
 public machine all_designated_operands_consumed(
     operands: @[DesignatedOperandRow],
     operand_count: u64
-) -> bool
-    requires operand_count <= operands.length
-{
+) -> bool8
+    requires operand_count <= operands.length {
     all_operands_consumed_loop(operands, operand_count, 0u64)
 }
 
@@ -381,12 +371,11 @@ machine shapes_are_sorted_loop(
     shapes: @[LocatorShapeNode],
     shape_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires shape_count <= shapes.length
     requires current_index > 0u64
     requires current_index <= shape_count
-    terminates by shape_count - current_index
-{
+    terminates by shape_count - current_index {
     match current_index < shape_count {
         false -> true,
         true ->
@@ -403,8 +392,7 @@ machine shapes_sift_down(
     heap_len: u64
 )
     requires heap_len <= shapes.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         true -> {
@@ -444,8 +432,7 @@ machine shapes_heapify_loop(
     shape_count: u64
 )
     requires shape_count <= shapes.length && idx <= shape_count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -461,8 +448,7 @@ machine shapes_extract_loop(
     end: u64
 )
     requires end <= shapes.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -482,8 +468,7 @@ machine sort_shapes_loop(
     _current_index: u64
 )
     requires shape_count <= shapes.length
-    requires _current_index <= shape_count
-{
+    requires _current_index <= shape_count {
     match shape_count > 1u64 {
         true -> {
             shapes_heapify_loop(shapes, shape_count / 2u64, shape_count);
@@ -497,12 +482,11 @@ machine has_duplicate_shape_id_loop(
     shapes: @[LocatorShapeNode],
     shape_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires shape_count <= shapes.length
     requires current_index > 0u64
     requires current_index <= shape_count
-    terminates by shape_count - current_index
-{
+    terminates by shape_count - current_index {
     match current_index < shape_count {
         false -> false,
         true ->
@@ -517,8 +501,7 @@ public machine finalize_locator_shape_rows(
     shapes: @mutable [LocatorShapeNode],
     shape_count: u64
 ) -> u64
-    requires shape_count <= shapes.length
-{
+    requires shape_count <= shapes.length {
     match shape_count <= 1u64 {
         true -> 0u64,
         false -> {
@@ -545,8 +528,7 @@ machine find_shape_binary_loop(
     requires low_index <= shapes.length
     requires remaining_span <= shapes.length - low_index
     ensures result <= shapes.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> shapes.length,
         false -> {
@@ -584,8 +566,7 @@ public machine find_locator_shape_position(
     structural_type_id: u64
 ) -> u64
     requires shape_count <= shapes.length
-    ensures result <= shapes.length
-{
+    ensures result <= shapes.length {
     match structural_type_id > 0u64 && structural_type_id - 1u64 < shape_count {
         true -> {
             let probe_index: u64 = structural_type_id - 1u64;
@@ -608,8 +589,7 @@ machine mark_shape_state(
     position: u64,
     new_state: u64
 )
-    requires position < shapes.length
-{
+    requires position < shapes.length {
     let node: LocatorShapeNode = shapes[position];
     shapes[position] = LocatorShapeNode {
         structural_type_id: node.structural_type_id,
@@ -632,8 +612,7 @@ machine validate_locator_shape_dfs_loop(
 ) -> u64
     requires shape_count <= shapes.length
     requires stack_depth <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match stack_depth == 0u64 {
         true -> 0u64,
         false ->
@@ -722,8 +701,7 @@ public machine validate_locator_shape(
     children: @[u64],
     root_type_id: u64
 ) -> u64
-    requires shape_count <= shapes.length
-{
+    requires shape_count <= shapes.length {
     let root_position: u64 = find_locator_shape_position(shapes, shape_count, root_type_id);
     match root_position < shape_count {
         false -> 1u64,
@@ -759,8 +737,7 @@ machine find_native_formation_loop(
     requires formation_count <= formations.length
     requires scan_index <= formation_count
     ensures result <= formation_count
-    terminates by formation_count - scan_index
-{
+    terminates by formation_count - scan_index {
     match scan_index < formation_count {
         false -> formation_count,
         true ->
@@ -778,8 +755,7 @@ public machine retain_native_formation(
     owner_digest: u64
 ) -> RetainFormationOutcome
     requires formation_count <= formations.length
-    ensures result.formation_count <= formations.length
-{
+    ensures result.formation_count <= formations.length {
     let existing_index: u64 = find_native_formation_loop(formations, formation_count, 0u64, request_id);
     match existing_index < formation_count {
         true ->

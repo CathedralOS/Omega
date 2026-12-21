@@ -24,7 +24,7 @@ public machine with_integer_arithmetic_bufs<const Test: IntegerArithmeticTestFn>
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -46,7 +46,7 @@ public machine test_lazy_compare_ops_layer_isolation(
 
     // Mirrors `compare.rs::emit_compare_ops`: emits `IntegerCore` (28) + `IntegerCompareOps` (11) = 39
     // without pulling in `IntegerOrderLaws`, `IntegerClampLaws`, `IntegerMulLaws`, or `IntegerPow2Laws`.
-    let emitted_ok: bool = |ico|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory);
+    let emitted_ok: bool8 = |ico|::ensure_integer_compare_ops(@mutable buffers.arena, @mutable buffers.theory);
     require_true(emitted_ok);
     require_true(buffers.theory.has_core);
     require_true(buffers.theory.has_compare_ops);
@@ -72,7 +72,7 @@ public machine test_full_integer_theory_checks_with_zero_assumptions(
     |ico|::integer_arena_init(@mutable buffers.arena);
     |ico|::integer_theory_reset(@mutable buffers.theory);
 
-    let standard_ok: bool = |ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory);
+    let standard_ok: bool8 = |ico|::ensure_standard_integer_theory(@mutable buffers.arena, @mutable buffers.theory);
     require_true(standard_ok);
     require_true(buffers.arena.status == |ico|::ARITH_STATUS_OK);
     require_true(buffers.theory.has_core);
@@ -484,8 +484,8 @@ machine build_nested_pi_chain_step(
 }
 
 machine fill_bool_slice_step(
-    flags: @mutable [bool],
-    val: bool,
+    flags: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= flags.length
@@ -631,7 +631,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     ));
 
     // Dirty visited_decls scratch must be cleared cleanly by count_reachable_assumptions_slice.
-    mutable visited_decls: [bool; 256];
+    mutable visited_decls: [bool8; 256];
     mutable decl_stack: [u32; 256];
     fill_bool_slice_step(@mutable visited_decls[..], true, 0u64);
     require_true(|ico|::count_reachable_assumptions_slice(
@@ -685,7 +685,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     ) == 1u64);
 
     // Fail-closed negative twins: undersized visited_decls or <4 term_stack returns INTEGER_ASSUMPTION_ERR.
-    mutable small_visited: [bool; 4];
+    mutable small_visited: [bool8; 4];
     require_true(|ico|::count_reachable_assumptions_slice(
         @buffers.arena,
         dep_decl,

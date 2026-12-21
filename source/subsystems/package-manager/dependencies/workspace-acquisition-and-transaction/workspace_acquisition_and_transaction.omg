@@ -56,17 +56,17 @@ public data ApplyPlan [copy] {
     status: u64;
     build_action: u64;
     lock_action: u64;
-    removes_proposal: bool;
+    removes_proposal: bool8;
 }
 
 machine project_member_scan_slice_loop(
     entries: @[CapturedTreeRow],
     idx: u64,
     member_dir_id: u64,
-    found_dir: bool,
+    found_dir: bool8,
     projected_count: u64,
     member_bytes: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> MemberProjectionResult
     requires idx <= entries.length && projected_count <= idx
     terminates by entries.length - idx {
@@ -115,9 +115,9 @@ machine project_member_scan_slice_loop(
                         tree_scans: 1u64
                     },
                 false -> {
-                    let is_dir_match: bool = row.self_dir_id == member_dir_id && row.node_kind == NODE_DIR;
-                    let next_found: bool = found_dir || is_dir_match;
-                    let is_descendant: bool = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
+                    let is_dir_match: bool8 = row.self_dir_id == member_dir_id && row.node_kind == NODE_DIR;
+                    let next_found: bool8 = found_dir || is_dir_match;
+                    let is_descendant: bool8 = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
                     transition (is_descendant) {
                         false -> project_member_scan_slice_loop(entries, idx + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed),
                         true -> {
@@ -226,8 +226,8 @@ public machine project_workspace_member_single_pass(
 public machine validate_workspace_roster_alignment(
     member_count: u64,
     decl_count: u64,
-    all_captures_match: bool,
-    has_named_selection: bool
+    all_captures_match: bool8,
+    has_named_selection: bool8
 ) -> u64 {
     transition (member_count != decl_count || !all_captures_match) {
         true -> ROSTER_ERR_MISMATCH,
@@ -242,7 +242,7 @@ public machine validate_workspace_roster_alignment(
 
 public machine validate_workspace_member_declaration_kind(
     decl_kind: u64
-) -> bool {
+) -> bool8 {
     decl_kind == DECL_PACKAGE || decl_kind == DECL_APPLICATION || decl_kind == DECL_SHARED_LIBRARY
 }
 
@@ -268,7 +268,7 @@ public machine plan_transaction_replace(
 }
 
 public machine plan_transaction_apply(
-    has_proposal: bool,
+    has_proposal: bool8,
     build_actual: u64,
     lock_actual: u64,
     build_before: u64,
@@ -276,8 +276,8 @@ public machine plan_transaction_apply(
     lock_before: u64,
     lock_after: u64
 ) -> ApplyPlan {
-    let build_ok: bool = build_actual == build_before || build_actual == build_after;
-    let lock_ok: bool = lock_actual == lock_before || lock_actual == lock_after;
+    let build_ok: bool8 = build_actual == build_before || build_actual == build_after;
+    let lock_ok: bool8 = lock_actual == lock_before || lock_actual == lock_after;
     transition (!build_ok || !lock_ok) {
         true ->
             ApplyPlan {
@@ -311,9 +311,9 @@ public machine plan_transaction_apply(
 }
 
 public machine plan_inspection_open(
-    state_dir_exists: bool,
-    state_dir_io_err: bool,
-    lock_acquired: bool
+    state_dir_exists: bool8,
+    state_dir_io_err: bool8,
+    lock_acquired: bool8
 ) -> u64 {
     transition (state_dir_io_err) {
         true -> INSPECT_ERR_IO,

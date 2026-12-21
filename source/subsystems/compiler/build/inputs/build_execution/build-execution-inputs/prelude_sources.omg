@@ -29,7 +29,7 @@ public data PreludeSources [copy] {
     status: u8;
     count: u64;
     source_ids: [u64; PRELUDE_UNIT_COUNT];
-    has_alias: bool;
+    has_alias: bool8;
     alias_source_id: u64;
 }
 
@@ -50,7 +50,7 @@ machine matches_source(
     slot: u64,
     bytes: @[u8],
     span: |custody|::TextSpan
-) -> bool {
+) -> bool8 {
     transition {
         span.start > bytes.length -> false,
         span.len > bytes.length - span.start -> false,
@@ -64,8 +64,8 @@ machine collect(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     index: u64,
-    copied_from_catalog: bool,
-    seen: @mutable [bool],
+    copied_from_catalog: bool8,
+    seen: @mutable [bool8],
     result: @mutable PreludeSources
 ) -> u8
     requires index <= files.length && PRELUDE_UNIT_COUNT <= seen.length
@@ -83,7 +83,7 @@ machine collect(
                     let slot: u64 = unit_slot(name, 0);
                     // Core imports share their spelling with ordinary paths. Only the
                     // toolchain's Build occurrence can supply the installed vocabulary.
-                    let core: bool = slot >= |installed|::UNIT_COUNT && slot < PRELUDE_UNIT_COUNT && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN
+                    let core: bool8 = slot >= |installed|::UNIT_COUNT && slot < PRELUDE_UNIT_COUNT && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN
                         && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
                     transition core || |custody|::is_build_prelude_path(name) {
                         false -> collect(files, bytes, index + 1, copied_from_catalog, seen, result),
@@ -121,7 +121,7 @@ public machine bind_prelude(
         entry_source_id >= files.length -> PreludeSources { status: PRELUDE_INVALID_SOURCE, .. },
         _ -> {
             let entry: |custody|::SourceFile = files[entry_source_id];
-            mutable seen: [bool; PRELUDE_UNIT_COUNT];
+            mutable seen: [bool8; PRELUDE_UNIT_COUNT];
             mutable result: PreludeSources;
             let status: u8 = collect(files, bytes, 0, false, @mutable seen[..], @mutable result);
             finish_binding(decision, entry_source_id, entry, status, result)
@@ -153,10 +153,10 @@ machine finish_binding(
 
 machine selection_includes_slice(
     kind: u8,
-    flags: @[bool],
+    flags: @[bool8],
     flag_len: u64,
     source_id: u64
-) -> bool {
+) -> bool8 {
     transition {
         kind == |sources|::SEL_ALL -> true,
         kind != |sources|::SEL_EXPLICIT || source_id >= flag_len || source_id >= flags.length -> false,
@@ -165,8 +165,8 @@ machine selection_includes_slice(
 }
 
 machine copy_bools(
-    dst: @mutable [bool],
-    src: @[bool],
+    dst: @mutable [bool8],
+    src: @[bool8],
     idx: u64,
     len: u64
 )
@@ -182,8 +182,8 @@ machine copy_bools(
 }
 
 machine fill_bools(
-    dst: @mutable [bool],
-    val: bool,
+    dst: @mutable [bool8],
+    val: bool8,
     idx: u64,
     end: u64
 )
@@ -201,9 +201,9 @@ machine fill_bools(
 public machine prelude_selected_slices(
     units: @PreludeSources,
     selection_kind: u8,
-    selection_flags: @[bool],
+    selection_flags: @[bool8],
     selection_flag_len: u64
-) -> bool {
+) -> bool8 {
     units.status == PRELUDE_OK && (units.count == 0 || (units.count == PRELUDE_UNIT_COUNT && includes_all(
         units,
         selection_kind,
@@ -215,10 +215,10 @@ public machine prelude_selected_slices(
     machine includes_all(
         units: @PreludeSources,
         selection_kind: u8,
-        selection_flags: @[bool],
+        selection_flags: @[bool8],
         selection_flag_len: u64,
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= PRELUDE_UNIT_COUNT
         terminates by PRELUDE_UNIT_COUNT - slot {
         transition slot == PRELUDE_UNIT_COUNT {
@@ -238,7 +238,7 @@ public machine prelude_selected_slices(
 public machine prelude_selected(
     units: @PreludeSources,
     selection: @|sources|::SourceSelection
-) -> bool {
+) -> bool8 {
     prelude_selected_slices(units, selection.kind, @selection.flags[..], selection.flag_len)
 }
 
@@ -250,9 +250,9 @@ public machine install_prelude_slices(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     selection_kind: u8,
-    selection_flags: @mutable [bool],
+    selection_flags: @mutable [bool8],
     selection_flag_len: u64,
-    scratch_flags: @mutable [bool]
+    scratch_flags: @mutable [bool8]
 ) -> PreludeSources {
     let units: PreludeSources = bind_prelude(decision, entry_source_id, files, bytes);
     activate_units_slices(decision, entry_source_id, files, units, selection_kind, selection_flags, selection_flag_len, scratch_flags)
@@ -265,7 +265,7 @@ public machine install_prelude(
     bytes: @[u8],
     selection: @mutable |sources|::SourceSelection
 ) -> PreludeSources {
-    mutable scratch: [bool; |sources|::SRC_MAX_FILES];
+    mutable scratch: [bool8; |sources|::SRC_MAX_FILES];
     install_prelude_slices(decision, entry_source_id, files, bytes, selection.kind, @mutable selection.flags[..], selection.flag_len, @mutable scratch[..])
 }
 
@@ -275,9 +275,9 @@ machine activate_units_slices(
     files: @[|custody|::SourceFile],
     units: PreludeSources,
     selection_kind: u8,
-    selection_flags: @mutable [bool],
+    selection_flags: @mutable [bool8],
     selection_flag_len: u64,
-    scratch_flags: @mutable [bool]
+    scratch_flags: @mutable [bool8]
 ) -> PreludeSources {
     transition {
         units.status != PRELUDE_OK || !decision.inject -> units,
@@ -299,9 +299,9 @@ machine activate_units_slices(
 
     machine enable_units(
         units: @PreludeSources,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= PRELUDE_UNIT_COUNT
         terminates by PRELUDE_UNIT_COUNT - slot {
         transition slot == PRELUDE_UNIT_COUNT {
@@ -356,7 +356,7 @@ machine retain_supplied_core_core(
     requests: |imports|::EntryImportsHeader,
     request_edges: @[|imports|::Occurrence],
     selection_kind: u8,
-    selection_flags: @[bool],
+    selection_flags: @[bool8],
     selection_flag_len: u64,
     imports_buf: @mutable [|sources|::SourceImportBinding],
     prepared: @mutable PreparedSourcesHeader,
@@ -442,7 +442,7 @@ machine retain_supplied_core_core(
         id: u64,
         ordinal: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition {
@@ -458,7 +458,7 @@ public machine retain_supplied_core_slices(
     requests: |imports|::EntryImportsHeader,
     request_edges: @[|imports|::Occurrence],
     selection_kind: u8,
-    selection_flags: @[bool],
+    selection_flags: @[bool8],
     selection_flag_len: u64,
     imports_buf: @mutable [|sources|::SourceImportBinding],
     prepared: @mutable PreparedSourcesHeader
@@ -520,7 +520,7 @@ machine retain_namespaces(
     units: @PreludeSources,
     roots: @mutable |sources|::SourceRoots,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= |installed|::UNIT_COUNT
     terminates by |installed|::UNIT_COUNT - slot {
     transition {
@@ -560,7 +560,7 @@ machine retain_namespaces(
 machine retain_imports_slices(
     entry: u64,
     chosen: |imports|::SelectionHeader,
-    chosen_active: @[bool],
+    chosen_active: @[bool8],
     chosen_edges: @[|imports|::Occurrence],
     files: @[|custody|::SourceFile],
     locals: u64,
@@ -569,7 +569,7 @@ machine retain_imports_slices(
     retained: @mutable [|bindings|::RetainedImportBinding],
     imports_out: @mutable [|sources|::SourceImportBinding],
     prepared: @mutable PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     mutable ids: [u64; CATALOG_COUNT];
     let installed_count: u64 = PRELUDE_UNIT_COUNT +| chosen.additional;
     let count: u64 = installed_count +| locals;
@@ -602,13 +602,13 @@ machine retain_imports_slices(
     machine select_units(
         units: @PreludeSources,
         additional: u64,
-        active: @[bool],
+        active: @[bool8],
         first: u64,
         selected: @mutable [|bindings|::SelectedSourceEntry],
         ids: @mutable [u64],
         slot: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= CATALOG_COUNT && CATALOG_COUNT <= ids.length && CATALOG_COUNT <= active.length
         terminates by CATALOG_COUNT - slot {
         transition {
@@ -640,7 +640,7 @@ machine retain_imports_slices(
         selected: @mutable [|bindings|::SelectedSourceEntry],
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires start <= end && end <= selected.length
         terminates by end - start {
         transition start == end {
@@ -675,7 +675,7 @@ machine retain_imports_slices(
         ids: @[u64],
         rows: @mutable [|bindings|::ResolvedImportRow],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= edge_count && edge_count <= chosen_edges.length && edge_count <= rows.length
         terminates by edge_count - i {
         transition i < edge_count {
@@ -725,7 +725,7 @@ machine retain_imports_slices(
     machine resolved_row_gt(
         a: |bindings|::ResolvedImportRow,
         b: |bindings|::ResolvedImportRow
-    ) -> bool {
+    ) -> bool8 {
         a.importer_source_id > b.importer_source_id || (a.importer_source_id == b.importer_source_id && a.package_alias_id > b.package_alias_id)
     }
 
@@ -851,11 +851,11 @@ machine retain_imports_slices(
 }
 
 machine fits_slices(
-    admitted: @[bool],
-    active: @[bool],
+    admitted: @[bool8],
+    active: @[bool8],
     available: u64,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= CATALOG_COUNT && CATALOG_COUNT <= active.length
     terminates by CATALOG_COUNT - slot {
     transition {
@@ -892,8 +892,8 @@ machine append_bytes(
 }
 
 machine append_units_slices(
-    admitted: @[bool],
-    active: @[bool],
+    admitted: @[bool8],
+    active: @[bool8],
     files: @mutable [|custody|::SourceFile],
     index: u64,
     bytes: @mutable [u8],
@@ -968,13 +968,13 @@ public machine prepare_sources_slices(
     bytes: @mutable [u8],
     byte_count: u64,
     selection_kind: u8,
-    selection_flags: @mutable [bool],
+    selection_flags: @mutable [bool8],
     selection_flag_len: @mutable u64,
-    pending_flags: @mutable [bool],
-    scratch_flags: @mutable [bool],
-    selection_active: @mutable [bool],
+    pending_flags: @mutable [bool8],
+    scratch_flags: @mutable [bool8],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|imports|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     selected_buf: @mutable [|bindings|::SelectedSourceEntry],
     requests_buf: @mutable [|bindings|::ResolvedImportRow],
     retained_buf: @mutable [|bindings|::RetainedImportBinding],
@@ -990,7 +990,7 @@ public machine prepare_sources_slices(
         _ -> {
             // A core file can already be present through an authored import.
             // Reuse its admitted source ID and reserve only the missing rows.
-            mutable admitted: [bool; PRELUDE_UNIT_COUNT];
+            mutable admitted: [bool8; PRELUDE_UNIT_COUNT];
             mutable existing: PreludeSources;
             mutable chosen: |imports|::SelectionHeader = |imports|::selection_header_empty();
             let status: u8 = collect(@files[..file_count], @bytes[..byte_count], 0, false, @mutable admitted[..], @mutable existing);
@@ -1121,11 +1121,11 @@ public machine prepare_sources(
         package_count: imports_in.package_count
     };
     mutable flag_len: u64 = selection.flag_len;
-    mutable pending_flags: [bool; |sources|::SRC_MAX_FILES];
-    mutable scratch_flags: [bool; |sources|::SRC_MAX_FILES];
-    mutable selection_active: [bool; |imports|::CATALOG_FILE_COUNT];
+    mutable pending_flags: [bool8; |sources|::SRC_MAX_FILES];
+    mutable scratch_flags: [bool8; |sources|::SRC_MAX_FILES];
+    mutable selection_active: [bool8; |imports|::CATALOG_FILE_COUNT];
     mutable selection_edges: [|imports|::Occurrence; |imports|::IMPORT_CAPACITY];
-    mutable expanded: [bool; |imports|::CATALOG_FILE_COUNT];
+    mutable expanded: [bool8; |imports|::CATALOG_FILE_COUNT];
     mutable selected_buf: [|bindings|::SelectedSourceEntry; FILE_CAPACITY];
     mutable requests_buf: [|bindings|::ResolvedImportRow; |imports|::IMPORT_CAPACITY];
     mutable retained_buf: [|bindings|::RetainedImportBinding; |imports|::IMPORT_CAPACITY];
@@ -1169,8 +1169,8 @@ public machine seed_prelude(
     bytes: @mutable [u8],
     offset: u64
 ) -> u64 {
-    mutable admitted: [bool; PRELUDE_UNIT_COUNT];
-    mutable no_active: [bool; CATALOG_COUNT];
+    mutable admitted: [bool8; PRELUDE_UNIT_COUNT];
+    mutable no_active: [bool8; CATALOG_COUNT];
     append_units_slices(@admitted[..], @no_active[..], files, 1, bytes, offset, 0)
 }
 
@@ -1178,7 +1178,7 @@ public machine install_locals(
     captured: @[|custody|::SourceFile],
     files: @mutable [|custody|::SourceFile],
     index: u64
-) -> bool
+) -> bool8
     requires index <= captured.length {
     install(captured, files, index, LOCAL_BASE, |provenance|::DEP_SCOPE_BUILD)
 }
@@ -1189,7 +1189,7 @@ public machine install_product_locals(
     captured: @[|custody|::SourceFile],
     files: @mutable [|custody|::SourceFile],
     index: u64
-) -> bool
+) -> bool8
     requires index <= captured.length {
     install(captured, files, index, 1, |provenance|::DEP_SCOPE_PRODUCT)
 }
@@ -1200,7 +1200,7 @@ machine install(
     index: u64,
     base: u64,
     scope: u8
-) -> bool
+) -> bool8
     requires index <= captured.length
     terminates by captured.length - index {
     let slot: u64 = base +| index;

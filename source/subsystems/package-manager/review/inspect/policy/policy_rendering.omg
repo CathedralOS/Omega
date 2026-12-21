@@ -68,7 +68,7 @@ public data NativeBindingRenderInput [copy] {
     secondary_text: |ren|::TextSpan;
     tertiary_text: |ren|::TextSpan;
     numeric_value: u64;
-    has_producer: bool;
+    has_producer: bool8;
     producer_name: |ren|::TextSpan;
 }
 
@@ -84,7 +84,7 @@ machine push_comma_spans(
     transition idx < items.length {
         true -> {
             let comma: [u8; 2] = ", ";
-            let sep_ok: bool = match idx != 0u64 {
+            let sep_ok: bool8 = match idx != 0u64 {
                 true -> |prep|::bounded_push(bo, buf, @comma[..]) == |prep|::REPORT_OK,
                 _ -> true
             };
@@ -126,7 +126,7 @@ machine push_span(
 machine span_in_bounds(
     sp: |ren|::TextSpan,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     sp.start <= pool_len && sp.len <= pool_len - sp.start
 }
 
@@ -134,7 +134,7 @@ machine all_spans_in_bounds(
     items: @[|ren|::TextSpan],
     pool_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition idx < items.length {
@@ -256,13 +256,13 @@ machine validate_native_binding_input(
                             match !input.has_producer {
                                 true -> POLICY_RENDER_ERR_MISSING_PRODUCER,
                                 _ -> {
-                                    let needs_angles: bool = input.app_kind == NATIVE_APP_UNUSED_GENERIC || input.app_kind == NATIVE_APP_CONCRETE_APPLIED;
-                                    let head_spans_ok: bool = span_in_bounds(input.requirement_name, pool_len) && (!needs_angles || all_spans_in_bounds(
+                                    let needs_angles: bool8 = input.app_kind == NATIVE_APP_UNUSED_GENERIC || input.app_kind == NATIVE_APP_CONCRETE_APPLIED;
+                                    let head_spans_ok: bool8 = span_in_bounds(input.requirement_name, pool_len) && (!needs_angles || all_spans_in_bounds(
                                         angle_items,
                                         pool_len,
                                         0u64
                                     )) && span_in_bounds(input.producer_name, pool_len);
-                                    let bind_spans_ok: bool = match input.binding_kind {
+                                    let bind_spans_ok: bool8 = match input.binding_kind {
                                         1u8 -> span_in_bounds(input.primary_text, pool_len) && span_in_bounds(input.secondary_text, pool_len),
                                         2u8 -> span_in_bounds(input.primary_text, pool_len),
                                         3u8 ->
@@ -504,20 +504,20 @@ public machine render_native_binding_summary(
 public data DomainUseSiteRow [copy] {
     position: u8;
     owner_name: |ren|::TextSpan;
-    at_boundary_or_service: bool;
+    at_boundary_or_service: bool8;
 }
 
 public data DomainFindingFlags [copy] {
     status: u8;
-    unrestricted_at_boundary: bool;
-    downgraded_from_restricted: bool;
+    unrestricted_at_boundary: bool8;
+    downgraded_from_restricted: bool8;
 }
 
 machine all_domain_use_spans_valid(
     uses: @[DomainUseSiteRow],
     pool_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= uses.length
     terminates by uses.length - idx {
     transition idx < uses.length {
@@ -533,8 +533,8 @@ machine all_domain_use_spans_valid(
 machine emit_domain_uses_and_findings(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
-    is_restricted: bool,
-    was_restricted: bool,
+    is_restricted: bool8,
+    was_restricted: bool8,
     uses: @[DomainUseSiteRow],
     pool: @[u8]
 ) -> DomainFindingFlags {
@@ -546,16 +546,16 @@ machine emit_domain_uses_and_findings(
                 downgraded_from_restricted: false
             },
         _ -> {
-            let has_bs: bool = found_bs == 1u8;
-            let f_unrest: bool = !is_restricted && has_bs;
-            let f_down: bool = was_restricted && !is_restricted;
+            let has_bs: bool8 = found_bs == 1u8;
+            let f_unrest: bool8 = !is_restricted && has_bs;
+            let f_down: bool8 = was_restricted && !is_restricted;
             let msg_unrest: [u8; 68] = "    finding: unrestricted issuance at boundary or service interface\n";
             let msg_down: [u8; 62] = "    finding: issuance changed from restricted to unrestricted\n";
-            let ok1: bool = match f_unrest {
+            let ok1: bool8 = match f_unrest {
                 true -> |prep|::bounded_push(bo, buf, @msg_unrest[..]) == |prep|::REPORT_OK,
                 _ -> true
             };
-            let ok2: bool = match ok1 && f_down {
+            let ok2: bool8 = match ok1 && f_down {
                 true -> |prep|::bounded_push(bo, buf, @msg_down[..]) == |prep|::REPORT_OK,
                 _ -> ok1
             };
@@ -581,7 +581,7 @@ machine emit_domain_uses_and_findings(
         us: @[DomainUseSiteRow],
         p: @[u8],
         idx: u64,
-        saw_bs: bool
+        saw_bs: bool8
     ) -> u8
         requires idx <= us.length
         terminates by us.length - idx {
@@ -596,7 +596,7 @@ machine emit_domain_uses_and_findings(
                 let mid: [u8; 4] = " of ";
                 let sfx_bs: [u8; 20] = " [boundary/service]\n";
                 let nl: [u8; 1] = "\n";
-                let pos_ok: bool = |prep|::bounded_push(b, out, @pfx[..]) == |prep|::REPORT_OK && match u.position {
+                let pos_ok: bool8 = |prep|::bounded_push(b, out, @pfx[..]) == |prep|::REPORT_OK && match u.position {
                     1u8 -> |prep|::bounded_push(b, out, @pos_param[..]) == |prep|::REPORT_OK,
                     2u8 -> |prep|::bounded_push(b, out, @pos_res[..]) == |prep|::REPORT_OK,
                     3u8 -> |prep|::bounded_push(b, out, @pos_fld[..]) == |prep|::REPORT_OK,
@@ -623,8 +623,8 @@ machine emit_domain_uses_and_findings(
 public machine render_domain_uses_and_findings(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
-    is_restricted: bool,
-    was_restricted: bool,
+    is_restricted: bool8,
+    was_restricted: bool8,
     uses: @[DomainUseSiteRow],
     pool: @[u8]
 ) -> DomainFindingFlags {
@@ -675,13 +675,13 @@ machine all_invocation_spans_valid(
     invocations: @[InvocationRenderRow],
     pool_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= invocations.length
     terminates by invocations.length - idx {
     transition idx < invocations.length {
         true -> {
             let inv: InvocationRenderRow = invocations[idx];
-            let ok: bool = match inv.kind {
+            let ok: bool8 = match inv.kind {
                 1u8 -> true,
                 _ -> span_in_bounds(inv.text, pool_len)
             };
@@ -698,7 +698,7 @@ machine emit_reach_line(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     services: @[|ren|::TextSpan],
     absent: @[u8],
     pool: @[u8]
@@ -707,7 +707,7 @@ machine emit_reach_line(
     let sp: [u8; 1] = " ";
     let empty: [u8; 2] = "[]";
     let nl: [u8; 1] = "\n";
-    let pfx_ok: bool = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
+    let pfx_ok: bool8 = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
         && |prep|::bounded_push(bo, buf, @sp[..]) == |prep|::REPORT_OK;
     match !pfx_ok {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
@@ -745,7 +745,7 @@ public machine render_reach_line(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     services: @[|ren|::TextSpan],
     absent: @[u8],
     pool: @[u8]
@@ -779,7 +779,7 @@ machine emit_invocations_line(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     invocations: @[InvocationRenderRow],
     absent: @[u8],
     pool: @[u8]
@@ -788,7 +788,7 @@ machine emit_invocations_line(
     let sp: [u8; 1] = " ";
     let empty: [u8; 2] = "[]";
     let nl: [u8; 1] = "\n";
-    let pfx_ok: bool = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
+    let pfx_ok: bool8 = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
         && |prep|::bounded_push(bo, buf, @sp[..]) == |prep|::REPORT_OK;
     match !pfx_ok {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
@@ -833,7 +833,7 @@ machine emit_invocations_line(
             true -> {
                 let comma: [u8; 2] = ", ";
                 let param_pfx: [u8; 10] = "parameter ";
-                let sep_ok: bool = match idx != 0u64 {
+                let sep_ok: bool8 = match idx != 0u64 {
                     true -> |prep|::bounded_push(b, out, @comma[..]) == |prep|::REPORT_OK,
                     _ -> true
                 };
@@ -841,7 +841,7 @@ machine emit_invocations_line(
                     true -> POLICY_RENDER_ERR_BYTE_LIMIT,
                     _ -> {
                         let inv: InvocationRenderRow = invs[idx];
-                        let item_ok: bool = match inv.kind {
+                        let item_ok: bool8 = match inv.kind {
                             1u8 ->
                                 |prep|::bounded_push(b, out, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(b, out, inv.parameter_ordinal) == |prep|::REPORT_OK,
                             2u8 ->
@@ -866,7 +866,7 @@ public machine render_invocations_line(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     invocations: @[InvocationRenderRow],
     absent: @[u8],
     pool: @[u8]

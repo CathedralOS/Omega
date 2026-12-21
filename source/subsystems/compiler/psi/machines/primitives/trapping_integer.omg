@@ -30,7 +30,7 @@ public machine trapping_int_primitive(
 
 public machine trapping_int_is_arith_set(
     op: TrappingIntegerOperation
-) -> bool {
+) -> bool8 {
     op.kind == TRAP_INT_ADD || op.kind == TRAP_INT_SUBTRACT || op.kind == TRAP_INT_MULTIPLY || op.kind == TRAP_INT_DIVIDE || op.kind == TRAP_INT_REMAINDER
 }
 

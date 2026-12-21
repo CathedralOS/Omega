@@ -21,7 +21,7 @@ public trait SelectedLayoutTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -56,7 +56,7 @@ public machine test_packed_boolean_declaration()
 }
 
 machine declaration(
-    packed: bool
+    packed: bool8
 )
     crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
@@ -214,7 +214,7 @@ machine declaration(
 
 machine round_trip(
     input: @mutable |canon|::CanonicalPublishInput,
-    packed: bool
+    packed: bool8
 )
     crashes? Trap {
     // A minimal unit entry makes the declared types publishable without
@@ -270,7 +270,7 @@ machine round_trip(
 
 machine decode(
     input: @mutable |canon|::CanonicalPublishInput,
-    valid: bool
+    valid: bool8
 )
     crashes? Trap {
     mutable scratch: |canon|::CanonicalPublishScratch;

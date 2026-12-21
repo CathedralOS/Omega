@@ -39,17 +39,17 @@ public machine lookup_field_type_shape(
 // Records and sum payloads place the same checked fields. Keep the end
 // before tail padding so mixed sums can append their discriminator there.
 data FieldLayout [copy] {
-    ok: bool;
+    ok: bool8;
     next_offset: u64;
     size: u32;
     alignment: u32;
     live_fields: u64;
-    first_is_nonzero_ref: bool;
+    first_is_nonzero_ref: bool8;
 }
 
 public machine erased_field(
     field: @|sfield|::FieldDeclaration
-) -> bool {
+) -> bool8 {
     field.header.relevance == |sfield|::TAG_RELEVANCE_ERASED || match field.field_type {
         |sfield|::FieldType::Erased { identity as _ } -> true,
         |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> true,
@@ -151,8 +151,8 @@ machine resolve_sum_cases_loop(
     common_live: u64,
     max_payload_size: u32,
     max_payload_align: u32,
-    first_empty: bool,
-    second_single_reference: bool,
+    first_empty: bool8,
+    second_single_reference: bool8,
     second_size: u32,
     second_alignment: u32
 ) -> |geometry|::Shape
@@ -222,11 +222,11 @@ machine resolve_sum_cases_loop(
                                 true -> padded.alignment,
                                 false -> max_payload_align
                             };
-                            let first_case_empty: bool = match case_index == 0u64 {
+                            let first_case_empty: bool8 = match case_index == 0u64 {
                                 true -> payload.live_fields == 0u64,
                                 false -> first_empty
                             };
-                            let second_case_reference: bool = match case_index == 1u64 {
+                            let second_case_reference: bool8 = match case_index == 1u64 {
                                 true -> payload.live_fields == 1u64 && payload.first_is_nonzero_ref,
                                 false -> second_single_reference
                             };
@@ -266,7 +266,7 @@ machine resolve_sum_cases_loop(
 
 machine is_primitive(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED
 }
 
@@ -310,7 +310,7 @@ machine has_primitive_leaf(
     rows: @[|structural|::StructuralRow],
     type_index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || type_index >= rows.length -> false,
@@ -538,8 +538,8 @@ public machine resolve_type_shapes(
         rows: @[|structural|::StructuralRow],
         shapes: @mutable [|geometry|::Shape],
         type_index: u64,
-        progress: bool
-    ) -> bool
+        progress: bool8
+    ) -> bool8
         requires rows.length == shapes.length, type_index <= rows.length
         terminates by rows.length - type_index {
         transition {

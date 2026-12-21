@@ -12,7 +12,7 @@ public trait ImportedInterfaceLoaderTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -104,7 +104,7 @@ public machine test_positive_imported_interface_roundtrip_and_binary_lookup()
         sample_machine(20u64, 0x2222u64, 29u8)
     ];
     let interfaces: [|imp|::ImportedInterfaceHeader; 1] = [|imp|::ImportedInterfaceHeader { package_id: 77u64, program_fingerprint: make_digest(11u8), abi_hash: make_digest(22u8), content_sha256: make_digest(33u8), decl_start: 0u64, decl_count: 2u64, machine_start: 0u64, machine_count: 2u64 }];
-    mutable bound_flags: [bool; 4] = [false, false, false, false];
+    mutable bound_flags: [bool8; 4] = [false, false, false, false];
     mutable out_bindings: [|imp|::ImportedSymbolBinding; 4];
     mutable out_machines: [|imp|::ResolvedImportedMachine; 4];
 
@@ -164,7 +164,7 @@ public machine test_negative_zero_commitments_refused()
     let machines: [|imp|::ImportedMachineSummary; 1] = [sample_machine(1u64, 1u64, 5u8)];
     // Zero abi_hash must fail closed with REFUSAL_INVALID_IMPORTED_INTERFACE.
     let bad_interfaces: [|imp|::ImportedInterfaceHeader; 1] = [|imp|::ImportedInterfaceHeader { package_id: 1u64, program_fingerprint: make_digest(1u8), abi_hash: |imp|::bytes32_zero(), content_sha256: make_digest(2u8), decl_start: 0u64, decl_count: 1u64, machine_start: 0u64, machine_count: 1u64 }];
-    mutable bound_flags: [bool; 2] = [false, false];
+    mutable bound_flags: [bool8; 2] = [false, false];
     mutable out_bindings: [|imp|::ImportedSymbolBinding; 2];
     mutable out_machines: [|imp|::ResolvedImportedMachine; 2];
 
@@ -212,7 +212,7 @@ public machine test_negative_non_canonical_decl_ids_and_empty_name_refused()
     ];
     mutable resolved_a: |rside|::ResolvedSyntaxSideTable;
     |resolver|::init_side_table(@mutable resolved_a);
-    mutable bound_flags: [bool; 2] = [false, false];
+    mutable bound_flags: [bool8; 2] = [false, false];
     mutable out_bindings: [|imp|::ImportedSymbolBinding; 4];
     mutable out_machines: [|imp|::ResolvedImportedMachine; 4];
     let res_a: |loader|::ImportedInterfaceLoadResult = |loader|::resolve_imported_interfaces_into_side_table(
@@ -270,7 +270,7 @@ public machine test_negative_zero_machine_digest_refused()
     let decls: [|imp|::ImportedPublicDeclaration; 1] = [|imp|::ImportedPublicDeclaration { decl_id: 5u64, kind: |imp|::IMPORTED_DECL_KIND_MACHINE, name_start: 0u64, name_len: 4u64, flags: 1u32, abi_hash: 99u64 }];
     let bad_machines: [|imp|::ImportedMachineSummary; 1] = [|imp|::ImportedMachineSummary { decl_id: 5u64, reaches_mask: 0u64, write_frame: 0u64, ret_lo: 0i64, ret_hi: 10i64, abi_hash: 99u64, crashes_mask: 0u32, flags: 1u32, frame_bytes: 0u32, code_offset: 0u32, content_sha256: |imp|::bytes32_zero() }];
     let interfaces: [|imp|::ImportedInterfaceHeader; 1] = [|imp|::ImportedInterfaceHeader { package_id: 3u64, program_fingerprint: make_digest(1u8), abi_hash: make_digest(2u8), content_sha256: make_digest(3u8), decl_start: 0u64, decl_count: 1u64, machine_start: 0u64, machine_count: 1u64 }];
-    mutable bound_flags: [bool; 2] = [false, false];
+    mutable bound_flags: [bool8; 2] = [false, false];
     mutable out_bindings: [|imp|::ImportedSymbolBinding; 2];
     mutable out_machines: [|imp|::ResolvedImportedMachine; 2];
 

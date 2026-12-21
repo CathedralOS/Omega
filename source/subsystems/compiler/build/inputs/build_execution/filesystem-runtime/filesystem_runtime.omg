@@ -11,7 +11,7 @@ use runtime_ledger_and_attempts.omg;
 
 public machine classify_open_flags(
     flags: i32,
-    wants_write: bool
+    wants_write: bool8
 ) -> u8 {
     |descriptors_mapped_and_staging|::classify_open_flags(flags, wants_write)
 }
@@ -20,7 +20,7 @@ public machine spans_equal(
     pool: @[u8],
     a: |obligations_and_custody|::TextSpan,
     b: |obligations_and_custody|::TextSpan
-) -> bool {
+) -> bool8 {
     |obligations_and_custody|::spans_equal(pool, a, b)
 }
 

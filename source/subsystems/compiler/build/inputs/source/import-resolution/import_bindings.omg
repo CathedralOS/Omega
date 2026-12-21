@@ -22,15 +22,15 @@ public data SourceOrdinalKey [copy] {
 }
 
 public data SortedSearchHit [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data BuildImportCandidate [copy] {
     source_id: u64;
-    source_is_selected: bool;
+    source_is_selected: bool8;
     ordinal: u64;
-    requires_build_binding: bool;
+    requires_build_binding: bool8;
     target_id: u64;
 }
 
@@ -41,7 +41,7 @@ public data PendingBuildImportRow [copy] {
 
 public data PendingCollectResult [copy] {
     count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data PendingResolveResult [copy] {
@@ -53,7 +53,7 @@ public data SelectedSourceEntry [copy] {
     file_id: u64;
     dependency_scope: u8;
     source_id: u64;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity: u64;
 }
 
@@ -63,7 +63,7 @@ public data ResolvedImportRow [copy] {
     ordinal: u64;
     target_file_id: u64;
     alias_id: u64;
-    has_package_alias: bool;
+    has_package_alias: bool8;
     package_alias_id: u64;
 }
 
@@ -71,7 +71,7 @@ public data RetainedImportBinding [copy] {
     importer_source_id: u64;
     declaration_source_id: u64;
     alias_id: u64;
-    has_dependency_custody: bool;
+    has_dependency_custody: bool8;
     package_alias_id: u64;
     package_identity: u64;
 }
@@ -158,6 +158,7 @@ public machine lookup_sorted_source_ordinal(
             }
         }
     }
+
     machine bsearch(
         sorted: @[SourceOrdinalKey],
         target: SourceOrdinalKey,
@@ -166,8 +167,7 @@ public machine lookup_sorted_source_ordinal(
     ) -> SortedSearchHit
         requires lo <= sorted.length
         requires len <= sorted.length - lo
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> SortedSearchHit { found: false, index: 0u64 },
             _ -> {
@@ -204,8 +204,7 @@ public machine first_sorted_index_for_file(
     sources: @[SelectedSourceEntry],
     target_file_id: u64
 ) -> u64
-    ensures result <= sources.length
-{
+    ensures result <= sources.length {
     transition sources.length == 0u64 {
         true -> 0u64,
         _ -> {
@@ -231,6 +230,7 @@ public machine first_sorted_index_for_file(
             }
         }
     }
+
     machine lower_bound(
         sources: @[SelectedSourceEntry],
         target_file_id: u64,
@@ -240,8 +240,7 @@ public machine first_sorted_index_for_file(
         requires lo <= sources.length
         requires len <= sources.length - lo
         ensures result <= sources.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             _ -> {
@@ -269,13 +268,13 @@ public machine first_sorted_index_for_file(
 
 machine is_valid_scope(
     scope: u8
-) -> bool {
+) -> bool8 {
     scope == |fi|::SCOPE_PRODUCT || scope == |fi|::SCOPE_BUILD
 }
 
 machine is_sorted_source_ordinals(
     sorted: @[SourceOrdinalKey]
-) -> bool {
+) -> bool8 {
     transition sorted.length <= 1u64 {
         true -> true,
         _ -> scan(sorted, 1u64)
@@ -284,11 +283,10 @@ machine is_sorted_source_ordinals(
     machine scan(
         xs: @[SourceOrdinalKey],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true -> {
@@ -303,7 +301,7 @@ machine is_sorted_source_ordinals(
 
 machine is_sorted_sources_by_file(
     sources: @[SelectedSourceEntry]
-) -> bool {
+) -> bool8 {
     transition sources.length <= 1u64 {
         true -> true,
         _ -> scan(sources, 1u64)
@@ -312,11 +310,10 @@ machine is_sorted_sources_by_file(
     machine scan(
         xs: @[SelectedSourceEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true -> {
@@ -331,7 +328,7 @@ machine is_sorted_sources_by_file(
 
 machine is_sorted_imports(
     imports: @[ResolvedImportRow]
-) -> bool {
+) -> bool8 {
     transition imports.length <= 1u64 {
         true -> true,
         _ -> scan(imports, 1u64)
@@ -340,17 +337,16 @@ machine is_sorted_imports(
     machine scan(
         xs: @[ResolvedImportRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true -> {
                 let a: ResolvedImportRow = xs[idx - 1u64];
                 let b: ResolvedImportRow = xs[idx];
-                let ordered: bool = a.importer_source_id < b.importer_source_id || (a.importer_source_id == b.importer_source_id && a.ordinal <= b.ordinal);
+                let ordered: bool8 = a.importer_source_id < b.importer_source_id || (a.importer_source_id == b.importer_source_id && a.ordinal <= b.ordinal);
                 transition ordered {
                     true -> scan(xs, idx + 1u64),
                     _ -> false
@@ -366,9 +362,9 @@ machine is_sorted_imports(
 // handoff generated units, then enforces exact-single vs Build-unbound rules.
 public machine resolve_pending_package_import(
     scope: u8,
-    has_physical: bool,
+    has_physical: bool8,
     physical_file_id: u64,
-    has_emitted_non_base: bool,
+    has_emitted_non_base: bool8,
     emitted_file_id: u64,
     handoff_file_ids: @[u64]
 ) -> PendingResolveResult {
@@ -394,6 +390,7 @@ public machine resolve_pending_package_import(
             scan_handoffs(scope, handoff_file_ids, 0u64, distinct_count, first_id)
         }
     }
+
     machine scan_handoffs(
         scope: u8,
         handoff_file_ids: @[u64],
@@ -402,8 +399,7 @@ public machine resolve_pending_package_import(
         first_id: u64
     ) -> PendingResolveResult
         requires idx <= handoff_file_ids.length
-        terminates by handoff_file_ids.length - idx
-    {
+        terminates by handoff_file_ids.length - idx {
         transition idx == handoff_file_ids.length {
             true -> {
                 transition count == 0u64 {
@@ -442,21 +438,20 @@ machine contains_pending_row(
     len: u64,
     source_id: u64,
     target_id: u64
-) -> bool
-    requires len <= rows.length
-{
+) -> bool8
+    requires len <= rows.length {
     walk(rows, len, source_id, target_id, 0u64)
+
     machine walk(
         rows: @[PendingBuildImportRow],
         len: u64,
         source_id: u64,
         target_id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= len
         requires len <= rows.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx == len {
             true -> false,
             _ -> {
@@ -495,16 +490,15 @@ public machine collect_pending_build_imports(
         source_id: u64,
         target_id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= candidates.length
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> false,
             _ -> {
                 let prev: BuildImportCandidate = candidates[idx];
-                let same_pair: bool = prev.source_is_selected && prev.requires_build_binding && prev.source_id == source_id && prev.target_id == target_id;
+                let same_pair: bool8 = prev.source_is_selected && prev.requires_build_binding && prev.source_id == source_id && prev.target_id == target_id;
                 transition same_pair && !lookup_sorted_source_ordinal(resolved_sorted, SourceOrdinalKey { source_id: prev.source_id, ordinal: prev.ordinal }).found {
                     true -> true,
                     _ -> earlier_pending_duplicate(resolved_sorted, candidates, limit, source_id, target_id, idx + 1u64)
@@ -522,13 +516,12 @@ public machine collect_pending_build_imports(
     ) -> PendingCollectResult
         requires idx <= candidates.length
         requires needed <= capacity
-        terminates by candidates.length - idx
-    {
+        terminates by candidates.length - idx {
         transition idx == candidates.length {
             true -> PendingCollectResult { count: needed, overflow: false },
             _ -> {
                 let cand: BuildImportCandidate = candidates[idx];
-                let need: bool = cand.source_is_selected && cand.requires_build_binding;
+                let need: bool8 = cand.source_is_selected && cand.requires_build_binding;
                 transition !need {
                     true -> validate_capacity(resolved_sorted, candidates, capacity, idx + 1u64, needed),
                     _ -> {
@@ -560,13 +553,12 @@ public machine collect_pending_build_imports(
     ) -> PendingCollectResult
         requires idx <= candidates.length
         requires written <= out_rows.length
-        terminates by candidates.length - idx
-    {
+        terminates by candidates.length - idx {
         transition idx == candidates.length {
             true -> PendingCollectResult { count: written, overflow: false },
             _ -> {
                 let cand: BuildImportCandidate = candidates[idx];
-                let need: bool = cand.source_is_selected && cand.requires_build_binding;
+                let need: bool8 = cand.source_is_selected && cand.requires_build_binding;
                 transition !need {
                     true -> walk(resolved_sorted, candidates, out_rows, idx + 1u64, written),
                     _ -> {
@@ -612,8 +604,7 @@ machine scan_scope_matches(
     first_index: u64
 ) -> ScopeMatchResult
     requires idx <= sources_sorted.length
-    terminates by sources_sorted.length - idx
-{
+    terminates by sources_sorted.length - idx {
     transition idx == sources_sorted.length {
         true -> ScopeMatchResult { count: found_count, first_index: first_index },
         _ -> {
@@ -676,14 +667,13 @@ public machine retain_import_bindings(
         capacity: u64,
         idx: u64,
         written: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_row: ResolvedImportRow,
         prev_decl_source_id: u64
     ) -> RetainBindingsResult
         requires idx <= imports_sorted.length
         requires written <= capacity
-        terminates by imports_sorted.length - idx
-    {
+        terminates by imports_sorted.length - idx {
         transition idx == imports_sorted.length {
             true -> RetainBindingsResult { status: RETAIN_OK, count: written },
             _ -> {
@@ -702,10 +692,10 @@ public machine retain_import_bindings(
                                         transition matched.first_index < sources_sorted.length {
                                             true -> {
                                                 let decl: SelectedSourceEntry = sources_sorted[matched.first_index];
-                                                let same_occ: bool = has_prev && prev_row.importer_source_id == imp.importer_source_id && prev_row.ordinal == imp.ordinal;
+                                                let same_occ: bool8 = has_prev && prev_row.importer_source_id == imp.importer_source_id && prev_row.ordinal == imp.ordinal;
                                                 transition same_occ {
                                                     true -> {
-                                                        let exact_same: bool = prev_row.target_file_id == imp.target_file_id && prev_row.alias_id == imp.alias_id
+                                                        let exact_same: bool8 = prev_row.target_file_id == imp.target_file_id && prev_row.alias_id == imp.alias_id
                                                             && prev_row.has_package_alias == imp.has_package_alias && prev_row.package_alias_id == imp.package_alias_id
                                                             && prev_decl_source_id == decl.source_id;
                                                         transition !exact_same {
@@ -759,14 +749,13 @@ public machine retain_import_bindings(
         out_bindings: @mutable [RetainedImportBinding],
         idx: u64,
         written: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_row: ResolvedImportRow,
         prev_decl_source_id: u64
     ) -> RetainBindingsResult
         requires idx <= imports_sorted.length
         requires written <= out_bindings.length
-        terminates by imports_sorted.length - idx
-    {
+        terminates by imports_sorted.length - idx {
         transition idx == imports_sorted.length {
             true -> RetainBindingsResult { status: RETAIN_OK, count: written },
             _ -> {
@@ -782,10 +771,10 @@ public machine retain_import_bindings(
                                 transition matched.first_index < sources_sorted.length {
                                     true -> {
                                         let decl: SelectedSourceEntry = sources_sorted[matched.first_index];
-                                        let same_occ: bool = has_prev && prev_row.importer_source_id == imp.importer_source_id && prev_row.ordinal == imp.ordinal;
+                                        let same_occ: bool8 = has_prev && prev_row.importer_source_id == imp.importer_source_id && prev_row.ordinal == imp.ordinal;
                                         transition same_occ {
                                             true -> {
-                                                let exact_same: bool = prev_row.target_file_id == imp.target_file_id && prev_row.alias_id == imp.alias_id
+                                                let exact_same: bool8 = prev_row.target_file_id == imp.target_file_id && prev_row.alias_id == imp.alias_id
                                                     && prev_row.has_package_alias == imp.has_package_alias && prev_row.package_alias_id == imp.package_alias_id
                                                     && prev_decl_source_id == decl.source_id;
                                                 transition !exact_same {
@@ -807,7 +796,7 @@ public machine retain_import_bindings(
                                                 transition written == out_bindings.length {
                                                     true -> RetainBindingsResult { status: RETAIN_ERR_CAPACITY, count: 0u64 },
                                                     _ -> {
-                                                        let has_dep: bool = imp.has_package_alias && decl.has_package_identity;
+                                                        let has_dep: bool8 = imp.has_package_alias && decl.has_package_identity;
                                                         out_bindings[written] = RetainedImportBinding {
                                                             importer_source_id: imp.importer_source_id,
                                                             declaration_source_id: decl.source_id,

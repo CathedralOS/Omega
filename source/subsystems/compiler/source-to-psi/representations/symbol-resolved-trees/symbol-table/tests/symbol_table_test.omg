@@ -36,7 +36,7 @@ public machine with_symbol_table_bufs<const Test: SymbolTableTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -484,7 +484,7 @@ public machine test_wired_all_symbol_table_entrypoints(
 
     // 4. source_selection.omg
     let sel: |ssel|::SourceSelection = zero_value::<|ssel|::SourceSelection>();
-    let inc: bool = |ste|::symt_source_selection_includes(@sel, 0u32);
+    let inc: bool8 = |ste|::symt_source_selection_includes(@sel, 0u32);
     require_true(inc == inc);
 
     // 5. source_tables.omg
@@ -595,7 +595,7 @@ machine intern_40_abstract_chain(
 }
 
 machine dirty_bools(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     i: u64
 )
     requires i <= buf.length
@@ -709,7 +709,7 @@ public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
     require_true(chain_res.ok && chain_res.next_row_count == 42u64 && chain_res.id == 42u32);
 
     // Resolve 40-hop chain with pre-dirtied visited scratch -> recovers all 12 sorted services.
-    mutable vis: [bool; 48];
+    mutable vis: [bool8; 48];
     dirty_bools(@mutable vis[..], 0u64);
     mutable out_svcs: [u32; 16];
     let resolved: |st|::SrrSliceResolveResult = |ste|::symt_srr_slice_resolve_services(

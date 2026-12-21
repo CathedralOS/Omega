@@ -134,36 +134,36 @@ public machine status_err_theorem_arity(
 }
 
 public data CallArgSpec [copy] {
-    is_erased: bool;
-    is_erased_record: bool;
+    is_erased: bool8;
+    is_erased_record: bool8;
     erased_proof_fields: u64;
-    is_borrow: bool;
+    is_borrow: bool8;
     borrow_access: u64;
     formal_access: u64;
-    is_record: bool;
-    is_owned_temp: bool;
-    has_lent_temp: bool;
+    is_record: bool8;
+    is_owned_temp: bool8;
+    has_lent_temp: bool8;
 }
 
 public data CallSignatureSpec [copy] {
     result_kind: u64;
     result_rigid_id: u64;
-    must_crash: bool;
-    result_uninhabited: bool;
-    postcondition_false: bool;
-    termination_silent: bool;
+    must_crash: bool8;
+    result_uninhabited: bool8;
+    postcondition_false: bool8;
+    termination_silent: bool8;
     requires_count: u64;
     crash_route_count: u64;
     theorem_count: u64;
-    boundary_normal_return: bool;
-    observes_storage: bool;
+    boundary_normal_return: bool8;
+    observes_storage: bool8;
 }
 
 public data CallLoweringSummary [copy] {
     status: u64;
     op_kind: u64;
-    ended_path: bool;
-    emitted_eliminate_empty: bool;
+    ended_path: bool8;
+    emitted_eliminate_empty: bool8;
     actual_count: u64;
     scalar_count: u64;
     structural_count: u64;
@@ -182,9 +182,9 @@ public data CallLoweringSummary [copy] {
 
 public machine call_completes_normally(
     target_kind: u64,
-    has_required_contract: bool,
+    has_required_contract: bool8,
     sig: CallSignatureSpec
-) -> bool {
+) -> bool8 {
     match sig.must_crash || sig.result_uninhabited || sig.postcondition_false {
         true -> false,
         false ->
@@ -202,7 +202,7 @@ public machine call_completes_normally(
 public machine call_empty_operation_result(
     target_kind: u64,
     sig: CallSignatureSpec
-) -> bool {
+) -> bool8 {
     match sig.result_uninhabited {
         false -> false,
         true ->
@@ -238,7 +238,7 @@ public machine select_call_operation_kind(
 }
 
 public data ArgLaneState [copy] {
-    ok: bool;
+    ok: bool8;
     actual_count: u64;
     scalar_count: u64;
     structural_count: u64;
@@ -252,7 +252,7 @@ public data ArgLaneState [copy] {
 machine eval_arguments_loop(
     args: @[CallArgSpec],
     arg_count: u64,
-    result_is_unit_or_scalar: bool,
+    result_is_unit_or_scalar: bool8,
     pos: u64,
     state: ArgLaneState
 ) -> ArgLaneState
@@ -312,12 +312,12 @@ machine eval_arguments_loop(
                                         home_count: state.home_count
                                     },
                                 false -> {
-                                    let is_exclusive: bool = (arg.borrow_access == access_mutable()) || (arg.borrow_access == access_write_only());
+                                    let is_exclusive: bool8 = (arg.borrow_access == access_mutable()) || (arg.borrow_access == access_write_only());
                                     let next_excl: u64 = match is_exclusive {
                                         true -> state.exclusive_loan_count + 1u64,
                                         false -> state.exclusive_loan_count
                                     };
-                                    let add_home: bool = arg.has_lent_temp || (arg.is_owned_temp && result_is_unit_or_scalar);
+                                    let add_home: bool8 = arg.has_lent_temp || (arg.is_owned_temp && result_is_unit_or_scalar);
                                     let next_homes: u64 = match add_home {
                                         true -> state.home_count + 1u64,
                                         false -> state.home_count
@@ -400,9 +400,9 @@ machine error_summary(
 
 public machine lower_call(
     target_kind: u64,
-    has_required_contract: bool,
-    has_designated: bool,
-    caller_termination_silent: bool,
+    has_required_contract: bool8,
+    has_designated: bool8,
+    caller_termination_silent: bool8,
     expr_result_kind: u64,
     expr_rigid_id: u64,
     proof_arg_count: u64,
@@ -413,7 +413,7 @@ public machine lower_call(
     match has_designated && (target_kind != target_boundary()) {
         true -> error_summary(status_err_designated_non_boundary()),
         false -> {
-            let rigid_ok: bool = match (expr_result_kind == result_rigid()) || (sig.result_kind == result_rigid()) {
+            let rigid_ok: bool8 = match (expr_result_kind == result_rigid()) || (sig.result_kind == result_rigid()) {
                 false -> true,
                 true -> (expr_result_kind == result_rigid()) && (sig.result_kind == result_rigid()) && (expr_rigid_id == sig.result_rigid_id)
             };
@@ -434,13 +434,13 @@ public machine lower_call(
                                 exclusive_loan_count: 0u64,
                                 home_count: 0u64
                             };
-                            let result_unit_or_scalar: bool = (sig.result_kind == result_unit()) || (sig.result_kind == result_scalar());
+                            let result_unit_or_scalar: bool8 = (sig.result_kind == result_unit()) || (sig.result_kind == result_scalar());
                             let lanes: ArgLaneState = eval_arguments_loop(args, arg_count, result_unit_or_scalar, 0u64, init);
                             match !lanes.ok {
                                 true -> error_summary(status_err_borrow_mismatch()),
                                 false -> {
-                                    let empty_op: bool = call_empty_operation_result(target_kind, sig);
-                                    let normal: bool = call_completes_normally(target_kind, has_required_contract, sig);
+                                    let empty_op: bool8 = call_empty_operation_result(target_kind, sig);
+                                    let normal: bool8 = call_completes_normally(target_kind, has_required_contract, sig);
                                     let storage_allocs: u64 = match sig.crash_route_count > 0u64 {
                                         true -> 1u64,
                                         false -> 0u64

@@ -32,10 +32,10 @@ public data GitLocatorPolicySummary [copy] {
     status: u8;
     lineage_kind: u64;
     transport_kind: u64;
-    is_network_source: bool;
-    allows_https: bool;
-    allows_ssh: bool;
-    allows_insecure_protocols: bool;
+    is_network_source: bool8;
+    allows_https: bool8;
+    allows_ssh: bool8;
+    allows_insecure_protocols: bool8;
 }
 
 public data GitRevisionAndPinSummary [copy] {
@@ -45,7 +45,7 @@ public data GitRevisionAndPinSummary [copy] {
 }
 
 public data CapturePathsValidationSummary [copy] {
-    valid: bool;
+    valid: bool8;
     registered_count: u64;
     selection_status: u8;
     member_path_status: u64;
@@ -95,7 +95,7 @@ machine map_git_identity_error(
 
 machine failed_locator_summary(
     status: u8,
-    is_network: bool
+    is_network: bool8
 ) -> GitLocatorPolicySummary {
     GitLocatorPolicySummary {
         status: status,
@@ -111,14 +111,14 @@ machine failed_locator_summary(
 machine build_admitted_locator_summary(
     lineage_kind: u64,
     identity_transport: u64,
-    is_network: bool
+    is_network: bool8
 ) -> GitLocatorPolicySummary {
     let active_transport: u64 = match identity_transport == |git_identity|::TRANSPORT_HTTPS {
         true -> |git_policy|::TRANSPORT_HTTPS,
         false -> |git_policy|::TRANSPORT_SSH
     };
     let sealed: |git_policy|::SealedTransportPolicy = |git_policy|::sealed_transport_policy(active_transport, false);
-    let insecure_allowed: bool = sealed.allow_http != |git_policy|::ALLOW_NEVER || sealed.allow_git != |git_policy|::ALLOW_NEVER || sealed.allow_ext != |git_policy|::ALLOW_NEVER
+    let insecure_allowed: bool8 = sealed.allow_http != |git_policy|::ALLOW_NEVER || sealed.allow_git != |git_policy|::ALLOW_NEVER || sealed.allow_ext != |git_policy|::ALLOW_NEVER
         || sealed.allow_file != |git_policy|::ALLOW_NEVER;
     GitLocatorPolicySummary {
         status: GIT_LOCATOR_OK,
@@ -137,7 +137,7 @@ machine build_admitted_locator_summary(
 public machine validate_git_source_locator(
     locator_text: @[u8]
 ) -> GitLocatorPolicySummary {
-    let is_network: bool = |txn_planning|::is_network_source(locator_text);
+    let is_network: bool8 = |txn_planning|::is_network_source(locator_text);
     transition locator_text.length == 0u64 {
         true -> failed_locator_summary(GIT_LOCATOR_EMPTY, false),
         false -> {
@@ -173,8 +173,8 @@ public machine validate_git_revision_and_pin_policy_slice(
     accepted_package_count: u64,
     requested_updates: @[u64],
     requested_update_count: u64,
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acquisition: u64,
     update_lineages: @[u64],
     update_lineage_count: u64,
@@ -183,7 +183,7 @@ public machine validate_git_revision_and_pin_policy_slice(
     request_lineage: u64,
     request_locator: u64,
     request_revision: u64,
-    request_is_full_hex_commit: bool,
+    request_is_full_hex_commit: bool8,
     request_hex_commit_id: u64
 ) -> GitRevisionAndPinSummary {
     let revision_check: |git_policy|::RevisionCheckResult = |git_policy|::validate_git_revision_slice(revision_text, maximum_revision_length);
@@ -216,8 +216,8 @@ public machine validate_git_revision_and_pin_policy(
     accepted_package_count: u64,
     requested_updates: @[u64; 16],
     requested_update_count: u64,
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acquisition: u64,
     update_lineages: @[u64; 16],
     update_lineage_count: u64,
@@ -226,7 +226,7 @@ public machine validate_git_revision_and_pin_policy(
     request_lineage: u64,
     request_locator: u64,
     request_revision: u64,
-    request_is_full_hex_commit: bool,
+    request_is_full_hex_commit: bool8,
     request_hex_commit_id: u64
 ) -> GitRevisionAndPinSummary {
     validate_git_revision_and_pin_policy_slice(
@@ -255,13 +255,13 @@ public machine validate_git_revision_and_pin_policy(
 // fixed-size identifiers used for private cache children.
 public machine is_snapshot_entry_name(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     is_canonical_snapshot_entry_path(name) && find_byte_from_loop(name, 0u64, 47u8) == name.length
 }
 
 public machine is_canonical_snapshot_entry_path(
     relative_path: @[u8]
-) -> bool {
+) -> bool8 {
     |acq_selection|::source_snapshot_path_is_canonical(relative_path, false)
 }
 
@@ -305,7 +305,7 @@ machine register_capture_spans_slice_loop(
 public machine validate_capture_and_workspace_member_paths_slice(
     path_pool: @[u8],
     capture_spans: @[|acq_selection|::PathSpan],
-    has_requester_member: bool,
+    has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8],
     entries_scratch: @mutable [|acq_selection|::CaptureEntry],
@@ -343,7 +343,7 @@ public machine validate_capture_and_workspace_member_paths_slice(
 public machine validate_capture_and_workspace_member_paths(
     path_pool: @[u8],
     capture_spans: @[|acq_selection|::PathSpan],
-    has_requester_member: bool,
+    has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8]
 ) -> CapturePathsValidationSummary {
@@ -361,9 +361,9 @@ public machine validate_capture_and_workspace_member_paths(
 }
 
 public machine verify_locked_source_and_acceptance_slice(
-    context_matches: bool,
-    root_matches: bool,
-    dependencies_match: bool,
+    context_matches: bool8,
+    root_matches: bool8,
+    dependencies_match: bool8,
     current_packages: @[|workspace_acceptance|::PackageEntry],
     current_package_count: u64,
     accepted_packages: @[|workspace_acceptance|::PackageEntry],
@@ -426,9 +426,9 @@ public machine verify_locked_source_and_acceptance_slice(
 }
 
 public machine verify_locked_source_and_acceptance(
-    context_matches: bool,
-    root_matches: bool,
-    dependencies_match: bool,
+    context_matches: bool8,
+    root_matches: bool8,
+    dependencies_match: bool8,
     current_packages: @[|workspace_acceptance|::PackageEntry; 4],
     current_package_count: u64,
     accepted_packages: @[|workspace_acceptance|::PackageEntry; 4],

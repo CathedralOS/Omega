@@ -16,14 +16,14 @@ public data Relation [copy] {
 
 public data Comparison [copy] {
     width: u16;
-    signed: bool;
+    signed: bool8;
     relation: Relation;
     left: IntegerTerm;
     right: IntegerTerm;
 }
 
 public data PropositionDigest [copy] {
-    ok: bool;
+    ok: bool8;
     bytes: [u8; 32];
 }
 
@@ -56,8 +56,8 @@ machine hash_integer_type(
 machine fits(
     operand: IntegerTerm,
     width: u64,
-    signed: bool
-) -> bool {
+    signed: bool8
+) -> bool8 {
     transition operand {
         IntegerTerm::Value { id } -> id != 0,
         IntegerTerm::Literal { value } -> {
@@ -134,7 +134,7 @@ public machine portable_proposition_digest(
 public machine hash_proposition_for_commitment(
     outer: @mutable |digest|::DomainDigestEncoder,
     comparison: Comparison
-) -> bool {
+) -> bool8 {
     let encoded: PropositionDigest = portable_proposition_digest(comparison);
     match encoded.ok {
         false -> false,

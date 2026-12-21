@@ -20,7 +20,7 @@ public machine format_review_document_name(
 }
 
 public machine discard_review_report_bytes(
-    had_pending_proposal: bool
+    had_pending_proposal: bool8
 ) -> @[u8] {
     |cdr|::discard_review_report_bytes(had_pending_proposal)
 }
@@ -38,7 +38,7 @@ public machine encode_publication_journal(
     proposal_digest_hex: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -62,7 +62,7 @@ public machine encode_publication_journal(
 public machine assemble_source_review(
     rows: @[|srr|::SourceReviewPackageRow],
     text_pool: @[u8],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     output_path: @[u8],
     document_byte_limit: u64,
     document_out: @mutable [u8],
@@ -76,7 +76,7 @@ public machine assemble_source_review(
 public machine prepare_change_decisions(
     rows: @[|trs|::TargetReviewRow; 8],
     count: u64,
-    resume: bool,
+    resume: bool8,
     byte_limit: u64
 ) -> |trs|::DecisionsOutcome {
     |trs|::prepare_change_decisions(rows, count, resume, byte_limit)
@@ -85,7 +85,7 @@ public machine prepare_change_decisions(
 public machine prepare_change_decisions_in_slice(
     rows: @[|trs|::TargetReviewRow],
     count: u64,
-    resume: bool,
+    resume: bool8,
     byte_limit: u64
 ) -> |trs|::DecisionsOutcome {
     |trs|::prepare_change_decisions_in_slice(rows, count, resume, byte_limit)

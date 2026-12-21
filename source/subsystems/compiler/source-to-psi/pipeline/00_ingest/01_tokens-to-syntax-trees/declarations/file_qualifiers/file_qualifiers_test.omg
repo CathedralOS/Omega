@@ -8,7 +8,7 @@ public trait Stage01FileQualifiersTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

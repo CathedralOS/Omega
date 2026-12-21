@@ -18,32 +18,32 @@ public const STORE_ERR_WITNESS_TYPE: u8 = 6u8;
 
 public data CheckedStoreInput [copy] {
     op_kind: u8;
-    structural_value_owned_whole: bool;
-    scalar_is_callable_no_range: bool;
-    field_present_non_erased: bool;
-    has_explicit_field: bool;
-    explicit_field_matches: bool;
-    path_tail_field_matches: bool;
-    same_storage_at_parent: bool;
-    parent_enters_package: bool;
-    has_projected_source: bool;
+    structural_value_owned_whole: bool8;
+    scalar_is_callable_no_range: bool8;
+    field_present_non_erased: bool8;
+    has_explicit_field: bool8;
+    explicit_field_matches: bool8;
+    path_tail_field_matches: bool8;
+    same_storage_at_parent: bool8;
+    parent_enters_package: bool8;
+    has_projected_source: bool8;
     source_kind: u8;
-    source_record_matches: bool;
-    source_witnesses_match: bool;
-    same_storage_version: bool;
-    field_uses_any_witness: bool;
-    substitution_admits: bool;
+    source_record_matches: bool8;
+    source_witnesses_match: bool8;
+    same_storage_version: bool8;
+    field_uses_any_witness: bool8;
+    substitution_admits: bool8;
 }
 
 // 1:1 with `store::checked_store`.
 public machine validate_checked_store(
     inp: CheckedStoreInput
 ) -> u8 {
-    let op_ok: bool = (inp.op_kind == STORE_OP_STRUCTURAL && inp.structural_value_owned_whole) || (inp.op_kind == STORE_OP_SCALAR_CALLABLE && inp.scalar_is_callable_no_range);
+    let op_ok: bool8 = (inp.op_kind == STORE_OP_STRUCTURAL && inp.structural_value_owned_whole) || (inp.op_kind == STORE_OP_SCALAR_CALLABLE && inp.scalar_is_callable_no_range);
     transition op_ok {
         false -> STORE_ERR_OP_KIND,
         true -> {
-            let field_ok: bool = inp.field_present_non_erased && ((inp.has_explicit_field && inp.explicit_field_matches) || (!inp.has_explicit_field
+            let field_ok: bool8 = inp.field_present_non_erased && ((inp.has_explicit_field && inp.explicit_field_matches) || (!inp.has_explicit_field
                 && inp.path_tail_field_matches));
             transition field_ok {
                 false -> STORE_ERR_FIELD_SELECT,

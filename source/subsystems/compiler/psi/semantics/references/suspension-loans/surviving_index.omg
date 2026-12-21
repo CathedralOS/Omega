@@ -18,7 +18,7 @@ public data DerivationEdge [copy] {
 machine entry_less(
     a: |sl|::SurvivingEntry,
     b: |sl|::SurvivingEntry
-) -> bool {
+) -> bool8 {
     match a.pos != b.pos {
         true -> a.pos < b.pos,
         false ->
@@ -32,7 +32,7 @@ machine entry_less(
 machine entry_eq(
     a: |sl|::SurvivingEntry,
     b: |sl|::SurvivingEntry
-) -> bool {
+) -> bool8 {
     a.pos == b.pos && a.loc == b.loc && a.birth_idx == b.birth_idx
 }
 
@@ -40,7 +40,7 @@ machine key_less(
     entry: |sl|::SurvivingEntry,
     pos: u64,
     loc: u64
-) -> bool {
+) -> bool8 {
     match entry.pos != pos {
         true -> entry.pos < pos,
         false -> entry.loc < loc
@@ -147,7 +147,7 @@ machine dedup_entries_loop(
         true -> write_idx,
         false -> {
             let cur: |sl|::SurvivingEntry = entries[read_idx];
-            let is_dup: bool = match write_idx > 0u64 {
+            let is_dup: bool8 = match write_idx > 0u64 {
                 true -> entry_eq(entries[write_idx - 1u64], cur),
                 false -> false
             };
@@ -244,7 +244,7 @@ public machine has_surviving_birth_at(
     entries: @[|sl|::SurvivingEntry],
     pos: u64,
     loc: u64
-) -> bool {
+) -> bool8 {
     let r: BirthRange = surviving_range_for(entries, pos, loc);
     r.start < r.end
 }
@@ -256,7 +256,7 @@ machine transported_loop(
     slot_loc: u64,
     derivations: @[DerivationEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= derivations.length
     terminates by derivations.length - idx {
     match idx == derivations.length {
@@ -276,6 +276,6 @@ public machine is_transported_from_existing(
     at_pos: u64,
     slot_loc: u64,
     derivations: @[DerivationEdge]
-) -> bool {
+) -> bool8 {
     transported_loop(entries, at_pos, slot_loc, derivations, 0u64)
 }

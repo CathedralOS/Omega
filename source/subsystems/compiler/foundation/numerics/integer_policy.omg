@@ -53,9 +53,9 @@ public machine integer_policy_bridge(
         3u8 -> RESULT_LAW_CLAMP_TO_CARRIER,
         _ -> RESULT_LAW_MATHEMATICAL
     };
-    let is_add_sub_mul: bool = primitive == PRIM_ADD || primitive == PRIM_SUBTRACT || primitive == PRIM_MULTIPLY;
-    let is_div_rem: bool = primitive == PRIM_DIVIDE || primitive == PRIM_REMAINDER;
-    let is_shift: bool = primitive == PRIM_SHIFT_LEFT || primitive == PRIM_SHIFT_RIGHT;
+    let is_add_sub_mul: bool8 = primitive == PRIM_ADD || primitive == PRIM_SUBTRACT || primitive == PRIM_MULTIPLY;
+    let is_div_rem: bool8 = primitive == PRIM_DIVIDE || primitive == PRIM_REMAINDER;
+    let is_shift: bool8 = primitive == PRIM_SHIFT_LEFT || primitive == PRIM_SHIFT_RIGHT;
 
     let formation_mask: u8 = match policy == |arith|::ARITH_EXACT {
         true ->

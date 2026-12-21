@@ -22,11 +22,11 @@ public const RC_ERR_CLAIM_SCRATCH: u8 = 6u8;
 public data ResidentSlot [copy] {
     owner_place: u64;
     owner_seg: u64;
-    has_owner_seg: bool;
+    has_owner_seg: bool8;
     carrier: u64;
     field_seg: u64;
     elem_seg: u64;
-    has_elem_seg: bool;
+    has_elem_seg: bool8;
 }
 
 public data ResidentEntry [copy] {
@@ -42,13 +42,13 @@ public data ResidentContents [copy] {
 }
 
 public data VacantOwnerResult [copy] {
-    found: bool;
+    found: bool8;
     place: u64;
 }
 
 machine bool_cmp(
-    a: bool,
-    b: bool
+    a: bool8,
+    b: bool8
 ) -> i8
     reaches none {
     match a == b {
@@ -122,7 +122,7 @@ public machine slot_cmp(
 public machine slot_same_location(
     a: ResidentSlot,
     b: ResidentSlot
-) -> bool
+) -> bool8
     reaches none {
     slot_cmp(a, b) == 0i8
 }
@@ -132,17 +132,17 @@ public machine slot_same_location(
 public machine slot_intersects(
     a: ResidentSlot,
     b: ResidentSlot
-) -> bool
+) -> bool8
     reaches none {
-    let owner_overlap: bool = (!a.has_owner_seg) || (!b.has_owner_seg) || (a.owner_seg == b.owner_seg);
-    let field_overlap: bool = (a.field_seg == b.field_seg) && ((!a.has_elem_seg) || (!b.has_elem_seg) || (a.elem_seg == b.elem_seg));
+    let owner_overlap: bool8 = (!a.has_owner_seg) || (!b.has_owner_seg) || (a.owner_seg == b.owner_seg);
+    let field_overlap: bool8 = (a.field_seg == b.field_seg) && ((!a.has_elem_seg) || (!b.has_elem_seg) || (a.elem_seg == b.elem_seg));
     a.owner_place == b.owner_place && owner_overlap && ((a.carrier != b.carrier) || field_overlap)
 }
 
 machine valid_claim_span(
     entry: ResidentEntry,
     claim_length: u64
-) -> bool
+) -> bool8
     reaches none {
     transition {
         entry.field_kind == RC_FIELD_VACANT -> entry.claim_count == 0u64,
@@ -155,7 +155,7 @@ machine field_eq(
     left: ResidentEntry,
     right: ResidentEntry,
     claims: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         left.field_kind != right.field_kind || left.claim_count != right.claim_count -> false,
@@ -169,7 +169,7 @@ machine field_eq(
         left: u64,
         right: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by remaining {
         transition {
@@ -288,13 +288,13 @@ public machine rc_insert_slice(
     entries: @mutable [ResidentEntry],
     len: @mutable u64,
     entry: ResidentEntry
-) -> bool
+) -> bool8
     reaches none {
     let cur_len: u64 = $len;
     transition cur_len <= entries.length {
         true -> {
             let pos: u64 = rc_lower_bound(@entries[0u64..cur_len], 0u64, cur_len, entry.slot);
-            let hit: bool = match pos < cur_len {
+            let hit: bool8 = match pos < cur_len {
                 true -> slot_cmp(entries[pos].slot, entry.slot) == 0i8,
                 _ -> false
             };
@@ -324,10 +324,10 @@ public machine rc_insert_slice(
 public machine rc_insert(
     contents: @mutable ResidentContents,
     entry: ResidentEntry
-) -> bool
+) -> bool8
     reaches none {
     mutable len: u64 = contents.len;
-    let ok: bool = rc_insert_slice(@mutable contents.entries[..], @mutable len, entry);
+    let ok: bool8 = rc_insert_slice(@mutable contents.entries[..], @mutable len, entry);
     contents.len = len;
     ok
 }
@@ -339,7 +339,7 @@ public machine rc_remove_slice(
     entries: @mutable [ResidentEntry],
     len: @mutable u64,
     slot: ResidentSlot
-) -> bool
+) -> bool8
     reaches none {
     let cur_len: u64 = $len;
     transition cur_len > 0u64 && cur_len <= entries.length {
@@ -368,10 +368,10 @@ public machine rc_remove_slice(
 public machine rc_remove(
     contents: @mutable ResidentContents,
     slot: ResidentSlot
-) -> bool
+) -> bool8
     reaches none {
     mutable len: u64 = contents.len;
-    let ok: bool = rc_remove_slice(@mutable contents.entries[..], @mutable len, slot);
+    let ok: bool8 = rc_remove_slice(@mutable contents.entries[..], @mutable len, slot);
     contents.len = len;
     ok
 }
@@ -419,7 +419,7 @@ public machine rc_vacant_owner(
 // local liveness column changes as the frontier moves.
 public data ClaimSlot [copy] {
     identity: u64;
-    live_local: bool;
+    live_local: bool8;
 }
 
 machine claim_slot(
@@ -467,7 +467,7 @@ machine claim_slot(
 machine prepare_claim_words(
     words: @mutable [u64],
     slot_count: u64
-) -> bool
+) -> bool8
     reaches none {
     let needed: u64 = match slot_count == 0u64 {
         true -> 0u64,
@@ -554,7 +554,7 @@ public machine rc_check_claims(
         claims: @[u64],
         roster: @[ClaimSlot],
         words: @mutable [u64],
-        initialized: bool,
+        initialized: bool8,
         status: u8
     ) -> u8
         reaches none
@@ -590,7 +590,7 @@ machine rc_meet_slice_loop(
     claims: @[u64],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= a.length && len <= b.length && idx <= len
     reaches none
     terminates by len - idx {
@@ -640,9 +640,9 @@ public machine rc_meet_agrees(
 machine rc_owner_aliases(
     slot: ResidentSlot,
     place: u64,
-    has_seg: bool,
+    has_seg: bool8,
     seg: u64
-) -> bool
+) -> bool8
     reaches none {
     slot.owner_place == place && ((!slot.has_owner_seg) || (!has_seg) || (slot.owner_seg == seg))
 }
@@ -650,11 +650,11 @@ machine rc_owner_aliases(
 machine rc_has_aliased_vacancy_slice(
     entries: @[ResidentEntry],
     place: u64,
-    has_seg: bool,
+    has_seg: bool8,
     seg: u64,
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= entries.length && idx <= len
     reaches none
     terminates by len - idx {
@@ -673,7 +673,7 @@ machine rc_has_aliased_vacancy_slice(
 machine rc_retain_unaliased_slice(
     entries: @mutable [ResidentEntry],
     place: u64,
-    has_seg: bool,
+    has_seg: bool8,
     seg: u64,
     read_idx: u64,
     write_idx: u64,
@@ -702,9 +702,9 @@ machine rc_retain_unaliased_slice(
 public machine rc_expose_owner_slice(
     entries: @mutable [ResidentEntry],
     len: @mutable u64,
-    may_replace: bool,
+    may_replace: bool8,
     place: u64,
-    has_seg: bool,
+    has_seg: bool8,
     seg: u64
 ) -> u8
     reaches none {
@@ -739,9 +739,9 @@ public machine rc_expose_owner_slice(
 // `may_replace` is true.
 public machine rc_expose_owner(
     contents: @mutable ResidentContents,
-    may_replace: bool,
+    may_replace: bool8,
     place: u64,
-    has_seg: bool,
+    has_seg: bool8,
     seg: u64
 ) -> u8
     reaches none {

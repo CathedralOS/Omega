@@ -46,10 +46,10 @@ public data TerminalOriginalStorageLoan [copy] {
     root: TerminalOriginalStorageRoot;
     referent_start: u64;
     referent_len: u64;
-    has_scalar_projection: bool;
+    has_scalar_projection: bool8;
     projection_start: u64;
     projection_len: u64;
-    has_byte_window: bool;
+    has_byte_window: bool8;
     byte_window_start: u64;
     byte_window_len: u64;
 }
@@ -58,7 +58,7 @@ public data TerminalOriginalScalarValue [copy] {
     path_start: u64;
     path_len: u64;
     scalar_value_bits: u64;
-    has_backing: bool;
+    has_backing: bool8;
     backing_id: u64;
 }
 
@@ -86,12 +86,12 @@ public data TerminalOriginalStorageRequest [copy] {
     view_type_id: u64;
     references_start: u64;
     references_len: u64;
-    has_scalar_projection: bool;
+    has_scalar_projection: bool8;
     projection_start: u64;
     projection_len: u64;
-    has_byte_extent: bool;
+    has_byte_extent: bool8;
     byte_extent: u64;
-    has_byte_window: bool;
+    has_byte_window: bool8;
     byte_window_start: u64;
     byte_window_len: u64;
 }
@@ -123,7 +123,7 @@ public machine root_allocation(
 public machine root_equals(
     first_root: TerminalOriginalStorageRoot,
     second_root: TerminalOriginalStorageRoot
-) -> bool {
+) -> bool8 {
     first_root.artifact_identity == second_root.artifact_identity && first_root.namespace_id == second_root.namespace_id && first_root.allocation_id == second_root.allocation_id
 }
 
@@ -223,7 +223,7 @@ machine copy_path_range(
     source_len: u64,
     destination: @mutable [CanonicalPathSegment],
     destination_offset: u64
-) -> bool
+) -> bool8
     requires source_start <= source_pool.length
     requires source_len <= source_pool.length - source_start
     requires destination_offset <= destination.length {
@@ -239,7 +239,7 @@ machine copy_path_range(
         dst_pool: @mutable [CanonicalPathSegment],
         dst_base: u64,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires src_base <= src_pool.length
         requires count <= src_pool.length - src_base
         requires dst_base <= dst_pool.length
@@ -274,7 +274,7 @@ machine copy_projection_target(
 machine entry_view_in_bounds(
     entry: ScalarProjectionEntry,
     segment_pool: @[CanonicalPathSegment]
-) -> bool {
+) -> bool8 {
     entry.view_start <= segment_pool.length && entry.view_len <= segment_pool.length - entry.view_start
 }
 
@@ -455,8 +455,8 @@ public machine loan_resolve_scalar_path(
                                     match view_len > destination.length - ref_len {
                                         true -> ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 },
                                         false -> {
-                                            let referent_ok: bool = copy_path_range(segment_pool, ref_start, ref_len, destination, 0u64);
-                                            let view_ok: bool = copy_path_range(view_path, 0u64, view_len, destination, ref_len);
+                                            let referent_ok: bool8 = copy_path_range(segment_pool, ref_start, ref_len, destination, 0u64);
+                                            let view_ok: bool8 = copy_path_range(view_path, 0u64, view_len, destination, ref_len);
                                             match referent_ok && view_ok {
                                                 true -> ScalarPathResolution { status: PATH_RESOLVE_FOUND, resolved_len: ref_len + view_len },
                                                 false -> ScalarPathResolution { status: PATH_RESOLVE_CAPACITY_EXHAUSTED, resolved_len: 0u64 }

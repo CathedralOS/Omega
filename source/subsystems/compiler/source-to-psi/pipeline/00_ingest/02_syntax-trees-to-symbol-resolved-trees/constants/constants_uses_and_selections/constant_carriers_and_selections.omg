@@ -27,7 +27,7 @@ public const LANDING_FLOAT_F64: u32 = 4u32;
 public data ResolvedTypeNode [copy] {
     node_kind: u32;
     symbol_handle: u32;
-    symbol_is_data: bool;
+    symbol_is_data: bool8;
     array_length: u64;
     inner_type_node: u32;
 }
@@ -39,12 +39,12 @@ public data DecodedConstValueNode [copy] {
 }
 
 public data EncodingClassification [copy] {
-    has_nominal_carrier: bool;
-    is_structured: bool;
+    has_nominal_carrier: bool8;
+    is_structured: bool8;
 }
 
 public data ScalarLandingResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     resulting_literal_kind: u32;
     resulting_landing: u32;
 }
@@ -54,7 +54,7 @@ public machine has_nominal_carrier(
     type_nodes: @[ResolvedTypeNode],
     root_type_node: u32,
     remaining_steps: u32
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     transition remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
         true -> false,
@@ -76,7 +76,7 @@ public machine same_resolved_carrier(
     left_type_node: u32,
     right_type_node: u32,
     remaining_steps: u32
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     transition remaining_steps == 0u32 || (left_type_node as u64) >= type_nodes.length || (right_type_node as u64) >= type_nodes.length {
         true -> false,
@@ -127,11 +127,11 @@ public machine classify_canonical_encoding_with_visited(
         true -> EncodingClassification { has_nominal_carrier: false, is_structured: false },
         false -> {
             let root_node: DecodedConstValueNode = nodes[root_value_node as u64];
-            let structured: bool = root_node.value_kind == DECODED_VALUE_ARRAY || root_node.value_kind == DECODED_VALUE_RECORD || root_node.value_kind == DECODED_VALUE_VARIANT;
+            let structured: bool8 = root_node.value_kind == DECODED_VALUE_ARRAY || root_node.value_kind == DECODED_VALUE_RECORD || root_node.value_kind == DECODED_VALUE_VARIANT;
             let visited_cap: u64 = visited.length * 64u64;
             zero_bitmap(visited, 0u64);
             work_stack[0u64] = root_value_node;
-            let nominal: bool = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64, visited, visited_cap, visited_cap);
+            let nominal: bool8 = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64, visited, visited_cap, visited_cap);
             EncodingClassification { has_nominal_carrier: nominal, is_structured: structured }
         }
     }
@@ -176,7 +176,7 @@ public machine classify_canonical_encoding_with_visited(
         visited: @mutable [u64],
         visited_cap: u64,
         rem_unvisited: u64
-    ) -> bool
+    ) -> bool8
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
         requires visited.length <= 16384u64
@@ -194,7 +194,7 @@ public machine classify_canonical_encoding_with_visited(
                     true -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                     false -> {
                         let bit_mask: u64 = 1u64 << (value_slot & 63u64);
-                        let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
+                        let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
                         transition already_seen {
                             true -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                             false -> {
@@ -238,13 +238,13 @@ public machine classify_canonical_encoding_with_visited(
 
 machine is_integer_landing(
     landing: u32
-) -> bool {
+) -> bool8 {
     landing == LANDING_INTEGER_U32 || landing == LANDING_INTEGER_U64
 }
 
 machine is_float_landing(
     landing: u32
-) -> bool {
+) -> bool8 {
     landing == LANDING_FLOAT_F32 || landing == LANDING_FLOAT_F64
 }
 
@@ -331,9 +331,9 @@ public machine retain_scalar_numeric_landing(
 
 // Module type-scoped constants require an accessible data carrier in their declaring source.
 public machine module_type_scoped_carrier_accessible(
-    carrier_exists: bool,
-    carrier_is_public: bool,
-    same_source_package: bool
-) -> bool {
+    carrier_exists: bool8,
+    carrier_is_public: bool8,
+    same_source_package: bool8
+) -> bool8 {
     carrier_exists && (carrier_is_public || same_source_package)
 }

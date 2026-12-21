@@ -85,37 +85,37 @@ public data PathSegment [copy] {
 public data OriginalScalarCell [copy] {
     path_start: u64;
     path_len: u64;
-    is_unsigned_8bit: bool;
+    is_unsigned_8bit: bool8;
     byte_value: u8;
 }
 
 public data IndexedByteCell [copy] {
     element_index: u64;
-    is_unsigned_8bit: bool;
+    is_unsigned_8bit: bool8;
     byte_value: u8;
 }
 
 public data StorageRequirementsSpec [copy] {
-    original: bool;
+    original: bool8;
     argument_count: u64;
     argument_0: u64;
     argument_1: u64;
 }
 
 public data CStringLengthImport [copy] {
-    has_input_layout: bool;
+    has_input_layout: bool8;
     input_layout_id: u64;
     input_access: u8;
-    has_original_length: bool;
+    has_original_length: bool8;
     original_length: u64;
 }
 
 public data CStringLengthAdmissionInput [copy] {
-    locator_matches: bool;
+    locator_matches: bool8;
     structural_parameter_count: u64;
     scalar_parameter_count: u64;
-    result_is_unsigned_64bit_scalar: bool;
-    parameter_order_is_single_structural: bool;
+    result_is_unsigned_64bit_scalar: bool8;
+    parameter_order_is_single_structural: bool8;
     input_access: u8;
     input_multiplicity: u8;
     input_qualification_count: u64;
@@ -123,7 +123,7 @@ public data CStringLengthAdmissionInput [copy] {
     reference_output_count: u64;
     input_structural_type_id: u64;
     input_shape_kind: u8;
-    exact_foreign_call_admitted: bool;
+    exact_foreign_call_admitted: bool8;
 }
 
 public data CStringLengthAdmissionOutcome [copy] {
@@ -138,7 +138,7 @@ public data TerminatedLengthOutcome [copy] {
 
 public data CStringLengthEffectInput [copy] {
     scalar_argument_count: u64;
-    result_matches_signature: bool;
+    result_matches_signature: bool8;
     structural_argument_count: u64;
     byte_buffer_count: u64;
 }
@@ -149,7 +149,7 @@ public data CStringLengthEffectOutcome [copy] {
 }
 
 public data IntegerParsingImport [copy] {
-    has_input_layout: bool;
+    has_input_layout: bool8;
     input_layout_id: u64;
     input_access: u8;
     output_structural_type_id: u64;
@@ -158,12 +158,12 @@ public data IntegerParsingImport [copy] {
 }
 
 public data IntegerParsingAdmissionInput [copy] {
-    locator_matches: bool;
+    locator_matches: bool8;
     structural_parameter_count: u64;
     scalar_parameter_count: u64;
-    scalar_parameter_is_signed_32bit: bool;
-    result_is_signed_64bit_scalar: bool;
-    parameter_order_is_struct_struct_scalar: bool;
+    scalar_parameter_is_signed_32bit: bool8;
+    result_is_signed_64bit_scalar: bool8;
+    parameter_order_is_struct_struct_scalar: bool8;
     input_access: u8;
     input_multiplicity: u8;
     input_qualification_count: u64;
@@ -173,18 +173,18 @@ public data IntegerParsingAdmissionInput [copy] {
     output_qualification_count: u64;
     output_projected_qualification_count: u64;
     reference_output_count: u64;
-    reference_output_destination_is_param_1: bool;
-    reference_output_endpoint_found: bool;
-    reference_output_endpoint_is_reference: bool;
+    reference_output_destination_is_param_1: bool8;
+    reference_output_endpoint_found: bool8;
+    reference_output_endpoint_is_reference: bool8;
     reference_output_endpoint_access: u8;
     reference_output_declared_access: u8;
     reference_output_dependency_count: u64;
-    reference_output_referent_is_non_address_byte: bool;
+    reference_output_referent_is_non_address_byte: bool8;
     input_structural_type_id: u64;
-    input_is_primitive_scalar: bool;
+    input_is_primitive_scalar: bool8;
     output_structural_type_id: u64;
-    output_plan_valid: bool;
-    exact_foreign_call_admitted: bool;
+    output_plan_valid: bool8;
+    exact_foreign_call_admitted: bool8;
 }
 
 public data IntegerParsingAdmissionOutcome [copy] {
@@ -194,16 +194,16 @@ public data IntegerParsingAdmissionOutcome [copy] {
 
 public data IntegerParsingEffectInput [copy] {
     scalar_argument_count: u64;
-    scalar_argument_is_signed_32bit: bool;
+    scalar_argument_is_signed_32bit: bool8;
     base_value: i64;
-    result_matches_signature: bool;
+    result_matches_signature: bool8;
     structural_argument_count: u64;
     byte_buffer_count: u64;
     storage_buffer_count: u64;
-    output_buffer_is_structural: bool;
+    output_buffer_is_structural: bool8;
     output_buffer_argument_index: u64;
     output_buffer_structural_type_id: u64;
-    output_plan_valid: bool;
+    output_plan_valid: bool8;
 }
 
 public data IntegerParsingEffectOutcome [copy] {
@@ -217,7 +217,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires index <= left.length
     terminates by left.length - index
@@ -235,7 +235,7 @@ machine bytes_equal_loop(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left.length == right.length {
         false -> false,
@@ -250,7 +250,7 @@ public machine matches_c_string_length_locator(
     library_or_object: @[u8],
     symbol: @[u8],
     version: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8]; // "libc.so.6"
     let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8]; // "strlen"
@@ -359,14 +359,14 @@ public machine matches_c_string_length_locator(
 
 // Mirrors `integer_parsing.rs::matches_locator`.
 public machine matches_integer_parsing_locator(
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: u8,
     target: u8,
     locator_kind: u8,
     library_or_object: @[u8],
     symbol: @[u8],
     version: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match !has_host_target || host_target != target {
         true -> false,
@@ -495,8 +495,8 @@ public machine admit_c_string_length_import(
                 admitted: empty_c_string_length_import()
             },
         true -> {
-            let access_ok: bool = input.input_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
-            let sig_ok: bool = input.structural_parameter_count == 1u64 && input.scalar_parameter_count == 0u64 && input.result_is_unsigned_64bit_scalar
+            let access_ok: bool8 = input.input_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
+            let sig_ok: bool8 = input.structural_parameter_count == 1u64 && input.scalar_parameter_count == 0u64 && input.result_is_unsigned_64bit_scalar
                 && input.parameter_order_is_single_structural && access_ok && input.input_multiplicity == MULTIPLICITY_UNRESTRICTED && input.input_qualification_count == 0u64
                 && input.input_projected_qualification_count == 0u64 && input.reference_output_count == 0u64;
             match sig_ok {
@@ -593,7 +593,7 @@ machine path_segments_equal_loop(
     right_start: u64,
     length: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires left_start <= segments.length
     requires length <= segments.length - left_start
     requires right_start <= segments.length
@@ -615,9 +615,9 @@ machine path_segments_equal_loop(
 }
 
 data FastScanOutcome [copy] {
-    strictly_ordered_and_contiguous: bool;
-    unreadable_byte: bool;
-    found_nul: bool;
+    strictly_ordered_and_contiguous: bool8;
+    unreadable_byte: bool8;
+    found_nul: bool8;
     nul_offset: u64;
 }
 
@@ -629,10 +629,10 @@ machine fast_scan_terminated_length_loop(
     cells: @[OriginalScalarCell],
     cell_count: u64,
     cell_cursor: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_index: u64,
     contiguous_offset: u64,
-    found_nul: bool,
+    found_nul: bool8,
     nul_offset: u64
 ) -> FastScanOutcome
     requires array_prefix_start <= segments.length
@@ -651,7 +651,7 @@ machine fast_scan_terminated_length_loop(
             },
         true -> {
             let cell: OriginalScalarCell = cells[cell_cursor];
-            let path_in_bounds: bool = cell.path_len > 0u64 && cell.path_start <= segments.length && cell.path_len <= segments.length - cell.path_start;
+            let path_in_bounds: bool8 = cell.path_len > 0u64 && cell.path_start <= segments.length && cell.path_len <= segments.length - cell.path_start;
             match !path_in_bounds || cell.path_len - 1u64 != array_prefix_len {
                 true ->
                     fast_scan_terminated_length_loop(
@@ -670,7 +670,7 @@ machine fast_scan_terminated_length_loop(
                     ),
                 false -> {
                     let last_seg: PathSegment = segments[cell.path_start + array_prefix_len];
-                    let matches_array: bool = last_seg.kind == PATH_SEGMENT_FIXED_INDEX && last_seg.value >= first_index && path_segments_equal_loop(
+                    let matches_array: bool8 = last_seg.kind == PATH_SEGMENT_FIXED_INDEX && last_seg.value >= first_index && path_segments_equal_loop(
                         segments,
                         cell.path_start,
                         array_prefix_start,
@@ -783,7 +783,7 @@ machine fast_scan_terminated_length_loop(
 }
 
 data CollectCellsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -810,7 +810,7 @@ machine collect_matching_cells_loop(
         false -> CollectCellsOutcome { ok: true, count: written },
         true -> {
             let cell: OriginalScalarCell = cells[cell_cursor];
-            let path_in_bounds: bool = cell.path_len > 0u64 && cell.path_start <= segments.length && cell.path_len <= segments.length - cell.path_start;
+            let path_in_bounds: bool8 = cell.path_len > 0u64 && cell.path_start <= segments.length && cell.path_len <= segments.length - cell.path_start;
             match !path_in_bounds || cell.path_len - 1u64 != array_prefix_len {
                 true ->
                     collect_matching_cells_loop(
@@ -826,7 +826,7 @@ machine collect_matching_cells_loop(
                     ),
                 false -> {
                     let last_seg: PathSegment = segments[cell.path_start + array_prefix_len];
-                    let matches_array: bool = last_seg.kind == PATH_SEGMENT_FIXED_INDEX && last_seg.value >= first_index && path_segments_equal_loop(
+                    let matches_array: bool8 = last_seg.kind == PATH_SEGMENT_FIXED_INDEX && last_seg.value >= first_index && path_segments_equal_loop(
                         segments,
                         cell.path_start,
                         array_prefix_start,
@@ -879,7 +879,7 @@ machine is_sorted_by_element_index_loop(
     scratch: @[IndexedByteCell],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= scratch.length
     requires index >= 1u64
     requires index <= count
@@ -1028,7 +1028,7 @@ public machine terminated_length_from_original_cells(
 ) -> TerminatedLengthOutcome
     requires cell_count <= cells.length
     reaches none {
-    let start_valid: bool = start_path_len > 0u64 && start_path_start <= segments.length && start_path_len <= segments.length - start_path_start;
+    let start_valid: bool8 = start_path_len > 0u64 && start_path_start <= segments.length && start_path_len <= segments.length - start_path_start;
     match !start_valid {
         true -> TerminatedLengthOutcome { status: CSTR_ERR_NOT_ARRAY_ELEMENT, length: 0u64 },
         false -> {
@@ -1076,7 +1076,7 @@ public machine terminated_length_from_original_cells(
                                     match !collected.ok {
                                         true -> TerminatedLengthOutcome { status: CSTR_ERR_SCRATCH_CAPACITY, length: 0u64 },
                                         false -> {
-                                            let already_sorted: bool = match collected.count <= 1u64 {
+                                            let already_sorted: bool8 = match collected.count <= 1u64 {
                                                 true -> true,
                                                 false -> is_sorted_by_element_index_loop(scratch, collected.count, 1u64)
                                             };
@@ -1145,7 +1145,7 @@ public machine prepare_c_string_length_original_storage(
 }
 
 data NulScanOutcome [copy] {
-    found: bool;
+    found: bool8;
     nul_offset: u64;
 }
 
@@ -1227,8 +1227,8 @@ public machine admit_integer_parsing_import(
                 admitted: empty_integer_parsing_import()
             },
         true -> {
-            let input_access_ok: bool = input.input_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
-            let sig_ok: bool = input.structural_parameter_count == 2u64 && input.scalar_parameter_count == 1u64 && input.scalar_parameter_is_signed_32bit
+            let input_access_ok: bool8 = input.input_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
+            let sig_ok: bool8 = input.structural_parameter_count == 2u64 && input.scalar_parameter_count == 1u64 && input.scalar_parameter_is_signed_32bit
                 && input.result_is_signed_64bit_scalar && input.parameter_order_is_struct_struct_scalar && input_access_ok && input.output_access == ACCESS_MUTABLE_BORROW
                 && input.input_multiplicity == MULTIPLICITY_UNRESTRICTED && input.input_qualification_count == 0u64 && input.input_projected_qualification_count == 0u64
                 && input.output_multiplicity == MULTIPLICITY_UNRESTRICTED && input.output_qualification_count == 0u64 && input.output_projected_qualification_count == 0u64;
@@ -1238,10 +1238,10 @@ public machine admit_integer_parsing_import(
                         admitted: empty_integer_parsing_import()
                     },
                 false -> {
-                    let ref_access_admitted: bool = input.reference_output_endpoint_access == ACCESS_SHARED_BORROW || input.reference_output_endpoint_access == ACCESS_MUTABLE_BORROW
+                    let ref_access_admitted: bool8 = input.reference_output_endpoint_access == ACCESS_SHARED_BORROW || input.reference_output_endpoint_access == ACCESS_MUTABLE_BORROW
                         || input.reference_output_endpoint_access == ACCESS_WRITE_ONLY_BORROW;
-                    let mutability_ok: bool = input.reference_output_endpoint_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
-                    let ref_ok: bool = input.reference_output_count == 1u64 && input.reference_output_endpoint_found && input.reference_output_endpoint_is_reference
+                    let mutability_ok: bool8 = input.reference_output_endpoint_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
+                    let ref_ok: bool8 = input.reference_output_count == 1u64 && input.reference_output_endpoint_found && input.reference_output_endpoint_is_reference
                         && input.reference_output_destination_is_param_1 && input.reference_output_endpoint_access == input.reference_output_declared_access
                         && ref_access_admitted && mutability_ok && input.reference_output_dependency_count > 0u64 && input.reference_output_referent_is_non_address_byte;
                     match !ref_ok {
@@ -1346,14 +1346,14 @@ public machine handle_integer_parsing_effect(
     effect: IntegerParsingEffectInput,
     captured_bytes: @[u8],
     captured_len: u64,
-    host_parse_ok: bool,
+    host_parse_ok: bool8,
     host_parsed_value: i64,
     host_parsed_offset: u64
 ) -> IntegerParsingEffectOutcome
     requires captured_len <= captured_bytes.length
     reaches none {
-    let base_fits_i32: bool = effect.base_value >= I32_MIN_VALUE && effect.base_value <= I32_MAX_VALUE;
-    let operands_ok: bool = effect.scalar_argument_count == 1u64 && effect.scalar_argument_is_signed_32bit && base_fits_i32 && effect.result_matches_signature
+    let base_fits_i32: bool8 = effect.base_value >= I32_MIN_VALUE && effect.base_value <= I32_MAX_VALUE;
+    let operands_ok: bool8 = effect.scalar_argument_count == 1u64 && effect.scalar_argument_is_signed_32bit && base_fits_i32 && effect.result_matches_signature
         && effect.structural_argument_count == 2u64 && effect.byte_buffer_count == 0u64 && effect.storage_buffer_count == 2u64 && effect.output_buffer_is_structural
         && effect.output_buffer_argument_index == 1u64 && effect.output_buffer_structural_type_id == import_state.output_structural_type_id;
     match !operands_ok {

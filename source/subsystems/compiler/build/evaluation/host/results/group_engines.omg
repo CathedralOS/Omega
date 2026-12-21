@@ -18,7 +18,7 @@ public machine configure(
     target: u64,
     engine: u64,
     policy: u64
-) -> bool {
+) -> bool8 {
     let code: u8 = |catalog|::product_target_from_code(target);
     let choice: |settings|::DecodedEngineConfig = |settings|::decode_test_engine_config(target, code != |catalog|::TARGET_NONE, engine, policy);
     transition {

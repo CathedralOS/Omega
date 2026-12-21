@@ -44,7 +44,7 @@ machine known_op(
     ops: @[|scalar|::ScalarOperation],
     op_count: u64,
     id: u64
-) -> bool
+) -> bool8
     terminates by op_count {
     transition {
         op_count == 0 || op_count > ops.length -> false,
@@ -126,7 +126,7 @@ machine valid_arms(
     source: u64,
     first: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -149,7 +149,7 @@ machine valid_arms(
         field: u64,
         param: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -163,7 +163,7 @@ machine valid_arms(
 
 machine check_transfer(
     bindings: @mutable |policies|::Bindings,
-    jump: bool,
+    jump: bool8,
     table: @|scalar|::ScalarBlocks,
     body: @|scalar|::ScalarBodyResult,
     block_slot: u64,
@@ -173,7 +173,7 @@ machine check_transfer(
     at: u64,
     successor: |scalar|::ScalarSuccessor,
     records: |inputs|::Span
-) -> bool {
+) -> bool8 {
     let index: u64 = |scalar|::block_index(table, body, successor.target, body.block_count);
     transition {
         index >= |scalar|::MAX_BLOCKS || successor.argument_start > arguments.length || successor.argument_count > arguments.length - successor.argument_start ->
@@ -211,9 +211,9 @@ public machine check_values(
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
-    native_admission: bool,
+    native_admission: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= body.block_count
     terminates by body.block_count - index {
     transition {
@@ -228,9 +228,9 @@ public machine check_values(
                 false -> false,
                 _ -> {
                     let at: u64 = start + size;
-                    let unique: bool = |scalar|::block_index(table, body, row.id, index) == |scalar|::MAX_BLOCKS;
+                    let unique: bool8 = |scalar|::block_index(table, body, row.id, index) == |scalar|::MAX_BLOCKS;
                     mutable definitions: BlockDefinitions;
-                    let valid_rows: bool = valid_parameters(table, body, params, ops, row.first_param, row.param_count) && valid_ops(
+                    let valid_rows: bool8 = valid_parameters(table, body, params, ops, row.first_param, row.param_count) && valid_ops(
                         locals,
                         table,
                         body,
@@ -244,7 +244,7 @@ public machine check_values(
                         @mutable definitions
                     );
                     let guards: |scalar|::CrashGuards = table.guards[block_slot];
-                    let valid: bool = match row.exit {
+                    let valid: bool8 = match row.exit {
                         |scalar|::ScalarExit::ReturnStructural { .. } -> body.record_result.storage != 0,
                         |scalar|::ScalarExit::ReturnUnit { edge as _ } -> body.record_result.storage == 0 && body.result.id == 0,
                         |scalar|::ScalarExit::Return { edge as _, value } ->
@@ -314,7 +314,7 @@ machine valid_parameters(
     ops: @[|scalar|::ScalarOperation],
     first_param: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -364,7 +364,7 @@ machine valid_initializers(
     prior: u64,
     op: |scalar|::ScalarOperation,
     field: u64
-) -> bool
+) -> bool8
     requires field <= op.argument_count
     terminates by op.argument_count - field {
     let base: u64 = op.argument_start;
@@ -393,7 +393,7 @@ public machine reserved_obligation(
     body: @|scalar|::ScalarBodyResult,
     ops: @[|scalar|::ScalarOperation],
     id: u64
-) -> bool {
+) -> bool8 {
     transition {
         id == 0 -> false,
         id <= body.result_bound.count -> true,
@@ -406,7 +406,7 @@ public machine reserved_obligation(
         ops: @[|scalar|::ScalarOperation],
         id: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> false,
@@ -425,7 +425,7 @@ public machine reserved_obligation(
 // Cache definitions from this block only. A miss still searches preceding
 // blocks and parameters for conflicting IDs. Sparse IDs use the full scan.
 data BlockDefinitions {
-    operations: [bool; 4096];
+    operations: [bool8; 4096];
     results: [u64; 4096];
 }
 
@@ -435,7 +435,7 @@ machine repeated_operation(
     start: u64,
     index: u64,
     id: u64
-) -> bool {
+) -> bool8 {
     transition {
         id >= definitions.operations.length -> known_op(ops, index, id),
         _ -> definitions.operations[id] || known_op(ops, start, id)
@@ -450,7 +450,7 @@ machine repeated_result(
     start: u64,
     index: u64,
     id: u64
-) -> bool {
+) -> bool8 {
     transition {
         id == 0 || id >= definitions.results.length -> value_type(params, body.parameter_count, ops, index, id).tag != 0,
         _ -> definitions.results[id] != 0 || value_type(params, body.parameter_count, ops, start, id).tag != 0
@@ -490,7 +490,7 @@ machine valid_ops(
     remaining: u64,
     start: u64,
     definitions: @mutable BlockDefinitions
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -539,7 +539,7 @@ machine valid_element_view_write(
     locals: @|local_records|::Locals,
     op: @|scalar|::ScalarOperation,
     value_type: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     transition op.left == 0 || op.left > locals.slots.length {
         true -> false,
         false -> {

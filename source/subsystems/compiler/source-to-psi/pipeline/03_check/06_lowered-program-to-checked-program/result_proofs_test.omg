@@ -10,7 +10,7 @@ public trait ResultProofTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

@@ -18,7 +18,7 @@ use codecs/machines/scalar_block_rows.omg as block_rows;
 
 public machine returns_record(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |structural|::OP_CALL_STRUCTURAL || kind == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS
 }
 
@@ -33,9 +33,9 @@ public machine call_operands(
     records: @mutable |inputs|::Table,
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
-    entry: bool
-) -> bool {
-    let compact: bool = op.kind == |structural|::OP_CALL_STRUCTURAL;
+    entry: bool8
+) -> bool8 {
+    let compact: bool8 = op.kind == |structural|::OP_CALL_STRUCTURAL;
     let target: |block_rows|::DecodedTarget = match compact {
         true -> {
             let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -60,11 +60,11 @@ public machine call_payload(
     target: |block_rows|::DecodedTarget,
     records: @mutable |inputs|::Table,
     locals: @mutable |local_records|::Locals,
-    entry: bool
-) -> bool {
-    let compact: bool = op.kind == |structural|::OP_CALL_STRUCTURAL;
-    let record: bool = returns_record(op.kind);
-    let boundary: bool = site.boundary != 0;
+    entry: bool8
+) -> bool8 {
+    let compact: bool8 = op.kind == |structural|::OP_CALL_STRUCTURAL;
+    let record: bool8 = returns_record(op.kind);
+    let boundary: bool8 = site.boundary != 0;
     let expected: u64 = match boundary {
         true -> site.boundary,
         false -> site.callee
@@ -86,10 +86,10 @@ public machine call_evidence(
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals,
-    boundary: bool,
-    record: bool,
+    boundary: bool8,
+    record: bool8,
     crash_mask: u8
-) -> bool {
+) -> bool8 {
     transition {
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
         // BoundaryCall ends after requirement obligations. Installation
@@ -113,8 +113,8 @@ machine record_arguments(
     op: @mutable |scalar|::ScalarOperation,
     records: @mutable |inputs|::Table,
     locals: @mutable |local_records|::Locals,
-    entry: bool
-) -> bool {
+    entry: bool8
+) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     transition {
         !count.ok -> false,
@@ -136,10 +136,10 @@ public machine pass_argument(
     locals: @mutable |local_records|::Locals,
     source: @|operands|::StructuralArgument,
     input: @mutable |inputs|::Input
-) -> bool {
+) -> bool8 {
     let place: u64 = source.place;
-    let open_view: bool = place > 0 && place <= locals.slots.length && |local_records|::is_open_view(locals, place);
-    let disjoint_from_open_views: bool = locals.open_reference == 0 && !open_view && !|local_records|::open_view_aliases(
+    let open_view: bool8 = place > 0 && place <= locals.slots.length && |local_records|::is_open_view(locals, place);
+    let disjoint_from_open_views: bool8 = locals.open_reference == 0 && !open_view && !|local_records|::open_view_aliases(
         locals,
         place,
         source.access == |tags|::ACCESS_SHARED_BORROW
@@ -229,7 +229,7 @@ public machine read_record_arguments(
     locals: @mutable |local_records|::Locals,
     remaining: u64,
     prior: |inputs|::Uses
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> true,

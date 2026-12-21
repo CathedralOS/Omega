@@ -8,7 +8,7 @@ public trait DescriptorDataflowStorageResolutionTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -22,7 +22,7 @@ machine assert_true(
 
 machine accepted(
     status: |re|::ExpansionStatus
-) -> bool {
+) -> bool8 {
     match status {
         |re|::ExpansionStatus::Accepted -> true,
         _ -> false
@@ -31,7 +31,7 @@ machine accepted(
 
 machine cycle(
     status: |re|::ExpansionStatus
-) -> bool {
+) -> bool8 {
     match status {
         |re|::ExpansionStatus::Cycle -> true,
         _ -> false
@@ -40,7 +40,7 @@ machine cycle(
 
 machine full(
     status: |re|::ExpansionStatus
-) -> bool {
+) -> bool8 {
     match status {
         |re|::ExpansionStatus::Full -> true,
         _ -> false

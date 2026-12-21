@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/publication/components_wasm.rs` 1:1.
 
 public data WriteNameResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -13,8 +13,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[i] = src[i];
@@ -22,6 +21,7 @@ machine copy_bytes(
         },
         _ -> done()
     }
+
     machine done() {
     }
 }
@@ -29,7 +29,7 @@ machine copy_bytes(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         true -> loop_eq(a, b, 0u64)
@@ -39,11 +39,10 @@ public machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         requires i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {
@@ -62,7 +61,7 @@ public machine companion_wit_file_name(
 ) -> WriteNameResult {
     let wasm_ext: [u8; 5] = ".wasm";
     let wit_ext: [u8; 4] = ".wit";
-    let has_wasm: bool = wasm_file_name.length >= 5u64 && bytes_eq(@wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length], @wasm_ext[..]);
+    let has_wasm: bool8 = wasm_file_name.length >= 5u64 && bytes_eq(@wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length], @wasm_ext[..]);
     let stem_len: u64 = match has_wasm {
         true -> wasm_file_name.length - 5u64,
         _ -> wasm_file_name.length

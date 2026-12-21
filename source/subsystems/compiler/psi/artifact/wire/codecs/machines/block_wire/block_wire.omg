@@ -80,9 +80,9 @@ public data ReadU64 [copy] {
 
 public data OperationPrefix [copy] {
     operation_id: u64;
-    has_static_reach_binding: bool;
+    has_static_reach_binding: bool8;
     static_reach_binding: u32;
-    has_required_contract: bool;
+    has_required_contract: bool8;
     required_contract: u64;
     result_tag: u8;
 }
@@ -96,7 +96,7 @@ public data DecodeOperationPrefix [copy] {
 public data PairedObligationResult [copy] {
     code: u32;
     offset: u64;
-    has_obligation: bool;
+    has_obligation: bool8;
     obligation_id: u64;
 }
 
@@ -211,7 +211,7 @@ public machine read_u64_le(
 
 public machine is_assigned_operation_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     match tag == 0u8 || tag > MAX_ASSIGNED_OP_TAG {
         true -> false,
         false ->
@@ -294,7 +294,7 @@ public machine decode_operation_prefix(
 public machine select_paired_opcode(
     absent_tag: u8,
     present_tag: u8,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u8 {
     match has_obligation {
         false -> absent_tag,
@@ -305,7 +305,7 @@ public machine select_paired_opcode(
 public machine decode_paired_tail_obligation(
     buf: @[u8],
     offset: u64,
-    is_present: bool
+    is_present: bool8
 ) -> PairedObligationResult {
     match is_present {
         false -> PairedObligationResult {

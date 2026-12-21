@@ -15,12 +15,12 @@ public data Occurrence [copy] {
     alias: |rel|::SyntaxSpan;
     role: QualifierUse;
     declaration: |rel|::SyntaxSpan;
-    in_machine_body: bool;
+    in_machine_body: bool8;
 }
 
 public data RootScanRequirements [copy] {
-    needs_description_apis: bool;
-    needs_root_operand_traits: bool;
+    needs_description_apis: bool8;
+    needs_root_operand_traits: bool8;
 }
 
 public machine analyze_root_scan_requirements(
@@ -31,8 +31,8 @@ public machine analyze_root_scan_requirements(
     machine scan(
         uses: @[Occurrence],
         index: u64,
-        descriptions: bool,
-        operands: bool
+        descriptions: bool8,
+        operands: bool8
     ) -> RootScanRequirements
         requires index <= uses.length
         terminates by uses.length - index {
@@ -43,8 +43,8 @@ public machine analyze_root_scan_requirements(
                 },
             false -> {
                 let role: QualifierUse = uses[index].role;
-                let needs_descriptions: bool = descriptions || role in QualifierUse::Description;
-                let needs_operands: bool = operands || role in QualifierUse::RootOperand;
+                let needs_descriptions: bool8 = descriptions || role in QualifierUse::Description;
+                let needs_operands: bool8 = operands || role in QualifierUse::RootOperand;
                 scan(uses, index + 1, needs_descriptions, needs_operands)
             }
         }
@@ -81,7 +81,7 @@ public machine record(
     count: @mutable u64,
     offset: u64,
     alias: |rel|::SyntaxSpan
-) -> bool
+) -> bool8
     requires alias.start < alias.end {
     let used: u64 = $count;
     transition used <= uses.length {
@@ -194,7 +194,7 @@ public machine close_declaration(
 
 machine unresolved(
     role: QualifierUse
-) -> bool {
+) -> bool8 {
     match role {
         QualifierUse::RootOperand { schema } -> schema.arena_index == 0,
         _ -> false
@@ -205,14 +205,14 @@ machine unresolved(
 public machine has_unresolved_root_operand_in_range(
     uses: @[Occurrence],
     body: |rel|::SyntaxSpan
-) -> bool {
+) -> bool8 {
     scan(uses, first_at_or_after(uses, body.start, 0, uses.length), body.end)
 
     machine scan(
         uses: @[Occurrence],
         index: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires index <= uses.length
         terminates by uses.length - index {
         transition {
@@ -226,7 +226,7 @@ public machine has_unresolved_root_operand_in_range(
 public machine record_build_binder(
     uses: @mutable [Occurrence],
     body: |rel|::SyntaxSpan,
-    explicit: bool,
+    explicit: bool8,
     schema: |rel|::PageHandle
 ) {
     let role: QualifierUse = match explicit {
@@ -262,9 +262,9 @@ public machine record_build_binder(
 
 public machine resolve_file_qualifier_role(
     role: QualifierUse,
-    api_matches_reflect_import: bool,
-    has_local_build_record: bool,
-    schema_matches_local_trait: bool
+    api_matches_reflect_import: bool8,
+    has_local_build_record: bool8,
+    schema_matches_local_trait: bool8
 ) -> |imports|::FileQualifierRole {
     match role {
         QualifierUse::Product -> |imports|::FileQualifierRole::Product,
@@ -285,9 +285,9 @@ public machine resolve_file_qualifier_role(
 
 public machine file_qualifier(
     occurrence: Occurrence,
-    api_matches_reflect_import: bool,
-    has_local_build_record: bool,
-    schema_matches_local_trait: bool
+    api_matches_reflect_import: bool8,
+    has_local_build_record: bool8,
+    schema_matches_local_trait: bool8
 ) -> |imports|::FileQualifier {
     |imports|::FileQualifier {
         declaration: occurrence.declaration,

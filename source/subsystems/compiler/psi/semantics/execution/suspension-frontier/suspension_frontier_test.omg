@@ -6,7 +6,7 @@ public trait SuspensionFrontierTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -229,7 +229,7 @@ public machine test_unbounded_csr_liveness_past_64_blocks_and_multiword_loans()
     mutable pred_counts80: [u64; 80];
     mutable pred_targets80: [u64; 80];
     mutable worklist80: [u64; 80];
-    mutable in_worklist80: [bool; 80];
+    mutable in_worklist80: [bool8; 80];
 
     require_true(|sf|::compute_live_in_csr_with_scratch(
         80u64,

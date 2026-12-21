@@ -12,7 +12,7 @@ public data Test [copy] {
 }
 
 public data Group [copy] {
-    skipped: bool;
+    skipped: bool8;
     engines: |engine_plan|::Plan;
     end: u64;
 }
@@ -108,7 +108,7 @@ public machine record(
     failure: |diagnostic|::Failure
 ) -> Cursor {
     mutable result: Cursor = after;
-    let passed: bool = failure in |diagnostic|::Failure::None;
+    let passed: bool8 = failure in |diagnostic|::Failure::None;
     result.group = |counts|::record(after.group, symbol, passed);
     match passed {
         true -> {},

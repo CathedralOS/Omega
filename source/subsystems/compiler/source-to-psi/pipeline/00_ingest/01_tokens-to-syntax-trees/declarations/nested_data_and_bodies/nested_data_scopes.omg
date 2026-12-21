@@ -11,8 +11,8 @@ public data ScopedBinderRecord [copy] {
 }
 
 public data TypeReferenceCandidate [copy] {
-    in_scope: bool;
-    already_qualified: bool;
+    in_scope: bool8;
+    already_qualified: bool8;
     head_segment: |tokens|::TokenSpan;
 }
 
@@ -51,7 +51,7 @@ public machine count_shadowed_binders(
         prefix: @[ScopedBinderRecord],
         candidate: ScopedBinderRecord,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= prefix.length
         terminates by prefix.length - index {
         transition index < prefix.length {
@@ -154,9 +154,9 @@ public machine classify_data_member_summary(
 // Mirrors `declarations/items.rs::parse_declared_item` single `at_identifier()`
 // prefix classification after keyword dispatch.
 public machine classify_identifier_item_prefix(
-    starts_with_identifier: bool,
+    starts_with_identifier: bool8,
     follower_kind: u32,
-    generic_followed_by_satisfies: bool
+    generic_followed_by_satisfies: bool8
 ) -> u32 {
     match starts_with_identifier {
         false -> ITEM_PREFIX_NONE,

@@ -25,7 +25,7 @@ public data SparseAttributionEntry [copy] {
 }
 
 public data WorkAttributionLookup [copy] {
-    found: bool;
+    found: bool8;
     row: |sch|::WorkAttribution;
 }
 
@@ -97,7 +97,7 @@ public machine attr_map_len(
 
 public machine attr_map_is_empty(
     m: @WorkAttributionMap
-) -> bool {
+) -> bool8 {
     m.populated == 0u64
 }
 
@@ -324,7 +324,7 @@ machine insert_kind_slices(
                 },
                 _ -> {
                     // O(1) initial/ascending append fast-path for canonical wire streams.
-                    let can_append: bool = match sparse_len == 0u64 {
+                    let can_append: bool8 = match sparse_len == 0u64 {
                         true -> true,
                         _ -> sparse[sparse_len - 1u64].id < id
                     };
@@ -474,7 +474,7 @@ public machine attr_map_eq_slices(
     b_edges: @[|sch|::WorkAttribution],
     b_sparse_ops: @[SparseAttributionEntry],
     b_sparse_edges: @[SparseAttributionEntry]
-) -> bool {
+) -> bool8 {
     transition a_hdr.populated != b_hdr.populated || a_hdr.sparse_op_len != b_hdr.sparse_op_len || a_hdr.sparse_edge_len != b_hdr.sparse_edge_len {
         true -> false,
         _ -> {
@@ -485,10 +485,10 @@ public machine attr_map_eq_slices(
                 _ -> {
                     let op_limit: u64 = max_u64(a_hdr.op_len, b_hdr.op_len);
                     let edge_limit: u64 = max_u64(a_hdr.edge_len, b_hdr.edge_len);
-                    let d1: bool = dense_eq(a_ops, a_hdr.op_len, b_ops, b_hdr.op_len, op_limit, 0u64);
-                    let d2: bool = dense_eq(a_edges, a_hdr.edge_len, b_edges, b_hdr.edge_len, edge_limit, 0u64);
-                    let s1: bool = sparse_eq(a_sparse_ops, b_sparse_ops, a_hdr.sparse_op_len, 0u64);
-                    let s2: bool = sparse_eq(a_sparse_edges, b_sparse_edges, a_hdr.sparse_edge_len, 0u64);
+                    let d1: bool8 = dense_eq(a_ops, a_hdr.op_len, b_ops, b_hdr.op_len, op_limit, 0u64);
+                    let d2: bool8 = dense_eq(a_edges, a_hdr.edge_len, b_edges, b_hdr.edge_len, edge_limit, 0u64);
+                    let s1: bool8 = sparse_eq(a_sparse_ops, b_sparse_ops, a_hdr.sparse_op_len, 0u64);
+                    let s2: bool8 = sparse_eq(a_sparse_edges, b_sparse_edges, a_hdr.sparse_edge_len, 0u64);
                     d1 && d2 && s1 && s2
                 }
             }
@@ -502,7 +502,7 @@ public machine attr_map_eq_slices(
         y_len: u64,
         limit_len: u64,
         slot_index: u64
-    ) -> bool
+    ) -> bool8
         requires x_len <= xs.length && y_len <= ys.length && slot_index <= limit_len
         terminates by limit_len - slot_index {
         transition slot_index < limit_len {
@@ -529,7 +529,7 @@ public machine attr_map_eq_slices(
         ys: @[SparseAttributionEntry],
         limit_len: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= limit_len && limit_len <= xs.length && limit_len <= ys.length
         terminates by limit_len - entry_index {
         transition entry_index < limit_len {
@@ -548,7 +548,7 @@ public machine attr_map_eq_slices(
 public machine attr_map_eq(
     a: @WorkAttributionMap,
     b: @WorkAttributionMap
-) -> bool {
+) -> bool8 {
     attr_map_eq_slices(
         header_from_map(a),
         @a.operations[..],

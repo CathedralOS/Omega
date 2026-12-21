@@ -483,7 +483,7 @@ public machine test_rust_case_guarantee_follows_each_return()
         bytes: @[u8],
         locals: @|homes|::Locals,
         edge: |guarantees|::Witness
-    ) -> bool {
+    ) -> bool8 {
         mutable pos: |cursor|::Cursor;
         |guarantees|::proves(bytes, @mutable pos, locals, edge, 1) && pos.offset == bytes.length
     }
@@ -644,7 +644,7 @@ public machine test_mathematical_equation_preserves_both_operand_types()
     |fixtures|::require_true(read(@wire[..], @locals).relation == 0);
 
     machine expression(
-        subtract: bool
+        subtract: bool8
     ) -> |conditions|::Term {
         |conditions|::Term::Additive {
             left: |conditions|::Operand::Value { id: 1 },

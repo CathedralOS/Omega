@@ -11,7 +11,7 @@ public trait Stage07PackageReviewTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -63,7 +63,7 @@ public machine test_numeric_requirements_fallback_without_closure()
     let spans: [|rev|::MachineInvocationSpan; 1] = [|rev|::MachineInvocationSpan { machine_id: 1u64, invocation_start: 0u64, invocation_count: 0u64 }];
     let calls: [|rev|::InvocationCalleeRow; 1] = [|rev|::InvocationCalleeRow { callee_kind: |rev|::CALLEE_OTHER, boundary_id: 0u64 }];
     mutable numeric_scratch: [u64; 8];
-    mutable seen_numeric: [bool; 8];
+    mutable seen_numeric: [bool8; 8];
     mutable out_demanded: [u64; 8];
 
     // Without an exact call closure, all declared numeric boundaries are returned sorted.
@@ -150,7 +150,7 @@ public machine test_numeric_requirements_with_closure_saturation_and_missing_tab
         }
     ];
     mutable numeric_scratch: [u64; 8];
-    mutable seen_numeric: [bool; 8];
+    mutable seen_numeric: [bool8; 8];
     mutable out_demanded: [u64; 8];
 
     // Reaching only machine 1 discovers only numeric boundary 10 (deduplicated, skipping non-numeric 7).
@@ -331,7 +331,7 @@ public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
     let calls: [|rev|::InvocationCalleeRow; 1] = [|rev|::InvocationCalleeRow { callee_kind: |rev|::CALLEE_DECLARED_BOUNDARY, boundary_id: 42u64 }];
     let reached: [u64; 2] = [10u64, 20u64];
     mutable num_scratch: [u64; 4];
-    mutable seen_num: [bool; 4];
+    mutable seen_num: [bool8; 4];
     mutable out_dem: [u64; 4];
     let res_unsorted: |rev|::NumericRequirementsResult = |rev|::compute_numeric_requirements(
         1u64,

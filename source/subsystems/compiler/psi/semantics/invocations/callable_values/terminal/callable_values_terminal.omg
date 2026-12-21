@@ -47,17 +47,17 @@ public const ERR_CAPACITY: u32 = 7u32;
 public const ERR_INVALID_TARGET_KIND: u32 = 8u32;
 
 public data ImplBindingSpec [copy] {
-    boundary_present: bool;
-    machine_present: bool;
+    boundary_present: bool8;
+    machine_present: bool8;
 }
 
 public data ReachedInvocationSpec [copy] {
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
-    boundary_declared: bool;
+    boundary_declared: bool8;
     target_kind: u8;
-    ceiling_contract_present: bool;
-    ceiling_has_invocations: bool;
+    ceiling_contract_present: bool8;
+    ceiling_has_invocations: bool8;
 }
 
 public data BoundaryReachResult [copy] {
@@ -76,17 +76,17 @@ public data StoredReadRow [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data CleanupMatchSpec [copy] {
-    retained_callee_matches: bool;
-    retained_scalar_empty: bool;
-    arg_count_matches: bool;
-    all_args_match: bool;
+    retained_callee_matches: bool8;
+    retained_scalar_empty: bool8;
+    arg_count_matches: bool8;
+    all_args_match: bool8;
     actual_count: u64;
-    actual_type_matches: bool;
+    actual_type_matches: bool8;
     actual_access: u8;
 }
 
@@ -123,7 +123,7 @@ machine u64_prefix_is_nondecreasing(
     values: @[u64],
     count: u64,
     value_cursor: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires value_cursor >= 1u64 && value_cursor <= count
     terminates by count - value_cursor {
@@ -373,7 +373,7 @@ machine boundary_seen_before_loop(
     limit: u64,
     boundary_id: u64,
     scan_cursor: u64
-) -> bool
+) -> bool8
     requires scan_cursor <= limit
     requires limit <= invocations.length
     terminates by limit - scan_cursor {
@@ -419,7 +419,7 @@ machine count_unique_within_capacity(
     invocation_cursor: u64,
     capacity: u64,
     unique_count: u64
-) -> bool
+) -> bool8
     requires invocation_cursor <= invocations.length
     requires unique_count <= capacity
     terminates by invocations.length - invocation_cursor {
@@ -518,10 +518,10 @@ public machine classify_invocation_op(
 
 public machine classify_scalar_definition(
     op_kind: u8,
-    has_projected_package_field: bool,
-    result_is_callable_scalar: bool,
-    has_primary_invocation: bool,
-    has_unique_stored_read: bool
+    has_projected_package_field: bool8,
+    result_is_callable_scalar: bool8,
+    has_primary_invocation: bool8,
+    has_unique_stored_read: bool8
 ) -> u8 {
     match op_kind <= OP_OTHER {
         false -> DEF_UNSUPPORTED,
@@ -646,7 +646,7 @@ machine lower_bound_flow_loop(
 machine flow_entries_sorted_nondecreasing(
     entries: @[FlowPositionEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     match idx < entries.length {
@@ -698,7 +698,7 @@ machine u64_prefix_contains(
     count: u64,
     needle: u64,
     scan_cursor: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires scan_cursor <= count
     terminates by count - scan_cursor {

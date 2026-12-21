@@ -41,7 +41,7 @@ machine unknown(
         |selection|::Selector::Tag { value } -> value,
         |selection|::Selector::ExcludeTag { value } -> value
     };
-    let names: bool = selector in |selection|::Selector::GroupName;
+    let names: bool8 = selector in |selection|::Selector::GroupName;
     |err|::ErrorConsole::write("omega: unknown test ");
     |err|::ErrorConsole::write(
         match names {
@@ -88,7 +88,7 @@ machine available(
     text: @[u8],
     groups: @[|selection|::Group],
     tags: @[|selection|::Text],
-    names: bool,
+    names: bool8,
     previous: |selection|::Text,
     remaining: u64
 )
@@ -116,7 +116,7 @@ machine least_after(
     text: @[u8],
     groups: @[|selection|::Group],
     tags: @[|selection|::Text],
-    names: bool,
+    names: bool8,
     previous: |selection|::Text,
     best: |selection|::Text,
     end: u64
@@ -130,7 +130,7 @@ machine least_after(
                 !names && end <= tags.length -> tags[end - 1],
                 _ -> |selection|::Text { .. }
             };
-            let take: bool = before(text, previous, item) && (best.end == 0 || before(text, item, best));
+            let take: bool8 = before(text, previous, item) && (best.end == 0 || before(text, item, best));
             let candidate: |selection|::Text = match take {
                 true -> item,
                 false -> best
@@ -144,7 +144,7 @@ machine before(
     text: @[u8],
     a: |selection|::Text,
     b: |selection|::Text
-) -> bool {
+) -> bool8 {
     transition a.start <= a.end && a.end <= text.length && b.start <= b.end && b.end <= text.length {
         false -> false,
         true -> less(@text[a.start..a.end], @text[b.start..b.end], 0)
@@ -154,7 +154,7 @@ machine before(
         a: @[u8],
         b: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= a.length
         terminates by a.length - index {
         transition {

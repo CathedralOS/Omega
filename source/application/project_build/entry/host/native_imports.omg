@@ -50,7 +50,7 @@ machine byte_type(
     records: @[|catalog|::StructuralRow],
     element: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= records.length
     terminates by records.length - index {
     transition {
@@ -74,7 +74,7 @@ machine byte_type(
 machine unsigned(
     value: |values|::ScalarVal,
     width: u16
-) -> bool {
+) -> bool8 {
     value.tag == |values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == width && value.hi == 0
 }
 
@@ -85,7 +85,7 @@ machine copy(
     path: |storage|::PathKey,
     bytes: @mutable [u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= bytes.length
     terminates by bytes.length - index {
     transition index == bytes.length {
@@ -112,7 +112,7 @@ machine part(
     name: @[u8],
     bytes: @mutable [u8],
     span: |decoder|::LocatorSpan
-) -> bool {
+) -> bool8 {
     let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, payload.selected, name);
     let id: u64 = structural(field);
     transition field {

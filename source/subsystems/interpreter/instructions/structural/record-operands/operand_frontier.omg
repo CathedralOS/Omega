@@ -10,12 +10,12 @@ public const OP_STAGE_CLAIM_MISMATCH: u64 = 2u64;
 
 public data OperandFrontierRow [copy] {
     place_id: u64;
-    overlaps_arg: bool;
+    overlaps_arg: bool8;
 }
 
 public data OperandStageResult [copy] {
     status: u64;
-    transfers_custody: bool;
+    transfers_custody: bool8;
     rows_inspected: u64;
 }
 
@@ -83,9 +83,9 @@ public machine stage_constructor_operand_check(
     frontier: [OperandFrontierRow; 8],
     frontier_len: u64,
     arg_place: u64,
-    arg_path_empty: bool,
-    is_claimed: bool,
-    overlaps_prior_consumed: bool
+    arg_path_empty: bool8,
+    is_claimed: bool8,
+    overlaps_prior_consumed: bool8
 ) -> OperandStageResult {
     transition (frontier_len > MAX_OP_FRONTIER) {
         true -> OperandStageResult {
@@ -120,7 +120,7 @@ public machine stage_constructor_operand_check(
                     }
                 }
             };
-            let is_affine: bool = scan.transfers_custody;
+            let is_affine: bool8 = scan.transfers_custody;
             transition (is_claimed && overlaps_prior_consumed && !is_affine) {
                 true -> OperandStageResult {
                         status: OP_STAGE_CLAIM_MISMATCH,
@@ -270,9 +270,9 @@ public machine stage_constructor_operand_check_slice(
     frontier: @[OperandFrontierRow],
     frontier_len: u64,
     arg_place: u64,
-    arg_path_empty: bool,
-    is_claimed: bool,
-    overlaps_prior_consumed: bool
+    arg_path_empty: bool8,
+    is_claimed: bool8,
+    overlaps_prior_consumed: bool8
 ) -> OperandStageResult {
     transition (frontier_len > frontier.length) {
         true -> OperandStageResult {
@@ -306,7 +306,7 @@ public machine stage_constructor_operand_check_slice(
                     }
                 }
             };
-            let is_affine: bool = scan.transfers_custody;
+            let is_affine: bool8 = scan.transfers_custody;
             transition (is_claimed && overlaps_prior_consumed && !is_affine) {
                 true -> OperandStageResult {
                         status: OP_STAGE_CLAIM_MISMATCH,

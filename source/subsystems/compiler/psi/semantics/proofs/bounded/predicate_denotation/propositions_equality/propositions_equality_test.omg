@@ -6,7 +6,7 @@ public trait PropositionsEqualityTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -440,8 +440,8 @@ machine dirty_u8_loop(
 }
 
 machine dirty_bool_loop(
-    arr: @mutable [bool],
-    val: bool,
+    arr: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= arr.length
@@ -624,7 +624,7 @@ public machine test_propositions_equality_unbounded_slices()
     let conj_ev: u32 = |pe|::mk_atom_slice(@mutable h, @mutable terms[..], 3000u32);
     mutable ref_p_stack: [u32; 96];
     mutable ref_e_stack: [u32; 96];
-    mutable ref_visited: [bool; 1024];
+    mutable ref_visited: [bool8; 1024];
     dirty_bool_loop(@mutable ref_visited[..], true, 0u64);
 
     let refut_res: u32 = |pe|::refute_conjunction_slice(

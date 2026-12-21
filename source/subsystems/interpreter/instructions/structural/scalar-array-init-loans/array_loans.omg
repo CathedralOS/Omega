@@ -18,27 +18,27 @@ public data LoanCheckInput [copy] {
     param_access: u64;
     arg_access: u64;
     param_multiplicity: u64;
-    has_lent_collection: bool;
-    fixed_array_formal: bool;
+    has_lent_collection: bool8;
+    fixed_array_formal: bool8;
     param_whole_mask: u64;
     param_proj_mask: u64;
     value_whole_mask: u64;
     value_proj_mask: u64;
-    source_access_admits: bool;
-    collection_len_matches: bool;
-    descriptor_home_matches: bool;
+    source_access_admits: bool8;
+    collection_len_matches: bool8;
+    descriptor_home_matches: bool8;
 }
 
 machine is_subset(
     sub: u64,
     sup: u64
-) -> bool {
+) -> bool8 {
     (sub & sup) == sub
 }
 
 machine is_borrowed_access(
     access: u64
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED || access == ACCESS_MUTABLE || access == ACCESS_WRITE_ONLY
 }
 
@@ -50,8 +50,8 @@ public machine borrowed_array_memberships_match(
     param_proj: u64,
     value_whole: u64,
     value_proj: u64
-) -> bool {
-    let param_in_val: bool = is_subset(param_whole, value_whole) && is_subset(param_proj, value_proj);
+) -> bool8 {
+    let param_in_val: bool8 = is_subset(param_whole, value_whole) && is_subset(param_proj, value_proj);
     transition (!is_borrowed_access(param_access) || !param_in_val) {
         true -> false,
         false -> {
@@ -72,14 +72,14 @@ public machine prepare_scalar_array_loan_check(
     transition (input.param_access == ACCESS_OWNED || !input.has_lent_collection) {
         true -> LOAN_SKIP,
         false -> {
-            let param_memberships_ok: bool = input.fixed_array_formal || (input.param_whole_mask == 0u64 && input.param_proj_mask == 0u64);
-            let header_ok: bool = is_borrowed_access(input.param_access) && input.arg_access == input.param_access && input.param_multiplicity == MULT_UNRESTRICTED
+            let param_memberships_ok: bool8 = input.fixed_array_formal || (input.param_whole_mask == 0u64 && input.param_proj_mask == 0u64);
+            let header_ok: bool8 = is_borrowed_access(input.param_access) && input.arg_access == input.param_access && input.param_multiplicity == MULT_UNRESTRICTED
                 && param_memberships_ok;
             transition (!header_ok) {
                 true -> LOAN_MALFORMED,
                 false -> {
-                    let carrier_ok: bool = input.fixed_array_formal || (input.value_whole_mask == 0u64 && input.value_proj_mask == 0u64);
-                    let capture_ok: bool = input.source_access_admits && carrier_ok && input.collection_len_matches && input.descriptor_home_matches;
+                    let carrier_ok: bool8 = input.fixed_array_formal || (input.value_whole_mask == 0u64 && input.value_proj_mask == 0u64);
+                    let capture_ok: bool8 = input.source_access_admits && carrier_ok && input.collection_len_matches && input.descriptor_home_matches;
                     transition (!capture_ok) {
                         true -> LOAN_MALFORMED,
                         false -> {

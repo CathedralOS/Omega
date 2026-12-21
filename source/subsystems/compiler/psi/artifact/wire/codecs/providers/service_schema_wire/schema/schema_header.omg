@@ -7,7 +7,7 @@ public data Header [copy] {
     declaration: u32;
     application: u32;
     trait_name: u32;
-    has_trait_package: bool;
+    has_trait_package: bool8;
     trait_package: [u8; 32];
     receiver_count: u32;
 }
@@ -164,7 +164,7 @@ machine write(
     header: @Header,
     text: @[u8],
     identities: @[|wire|::ByteSpan],
-    include_keys: bool
+    include_keys: bool8
 ) -> |wire|::WireCursor {
     let fixed: u64 = match {
         include_keys && header.has_trait_package -> 53,

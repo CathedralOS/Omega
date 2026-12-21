@@ -185,7 +185,7 @@ public data CarryPolicyRecord [copy] {
 
 public data EvaluatedBindingProducerRecord [copy] {
     declaration: |enc|::NominalIdentityRecord;
-    has_package: bool;
+    has_package: bool8;
     package_digest: [u8; 32];
     callable_identity_start: u64;
     callable_identity_length: u64;
@@ -218,10 +218,10 @@ public data ServiceMembershipStepRecord [copy] {
 
 public data CallableContractHeader [copy] {
     contract_kind: u8;
-    has_result_case: bool;
+    has_result_case: bool8;
     result_data: |enc|::NominalIdentityRecord;
     result_case: |enc|::NominalIdentityRecord;
-    has_binding: bool;
+    has_binding: bool8;
     binding_start: u64;
     binding_length: u64;
 }
@@ -339,7 +339,7 @@ public machine encode_service_receiver(
     output_buffer: @mutable [u8],
     text_pool: @[u8],
     declaration: |enc|::NominalIdentityRecord,
-    has_application: bool,
+    has_application: bool8,
     application_start: u64,
     application_length: u64
 ) -> u8
@@ -525,7 +525,7 @@ public machine encode_synchronous_invocation(
     invocation_kind: u8,
     parameter_position: u32,
     service_declaration: |enc|::NominalIdentityRecord,
-    service_has_application: bool,
+    service_has_application: bool8,
     service_app_start: u64,
     service_app_length: u64,
     projected_steps: @[InvocationPathStepRecord]
@@ -697,8 +697,8 @@ public machine encode_service_domain_membership(
     domain_length: u64
 ) -> u8
     reaches none {
-    let has_subject_prefix: bool = subject_tag == MEMBERSHIP_SUBJECT_INPUT || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_INPUT;
-    let valid_subject: bool = has_subject_prefix || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_RESULT;
+    let has_subject_prefix: bool8 = subject_tag == MEMBERSHIP_SUBJECT_INPUT || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_INPUT;
+    let valid_subject: bool8 = has_subject_prefix || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_RESULT;
     match valid_subject {
         false -> {
             writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;

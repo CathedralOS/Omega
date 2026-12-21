@@ -221,9 +221,9 @@ machine check_preconditions(
                 let p_count: u64 = target.param_count as u64;
                 let p_id: u64 = bound.param_local as u64;
                 let p_slot: u64 = p_id -| 1u64;
-                let valid_param: bool = p_id > 0u64 && p_slot >= p_start && p_slot -| p_start < p_count;
+                let valid_param: bool8 = p_id > 0u64 && p_slot >= p_start && p_slot -| p_start < p_count;
                 let arg_idx: u64 = (base as u64) +| (p_slot -| p_start);
-                let holds: bool = match valid_param && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                let holds: bool8 = match valid_param && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
                     false -> false,
                     true ->
                         match bound.has_index {
@@ -402,7 +402,7 @@ machine check_preconditions(
         facts: @|lowered_types|::LoweredTypes,
         target: |lpir|::LoweredMachine,
         local: u32,
-        is_length: bool,
+        is_length: bool8,
         carrier: u32,
         base: u32
     ) -> u32 {
@@ -428,7 +428,7 @@ machine check_preconditions(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         value: u32,
-        is_length: bool,
+        is_length: bool8,
         carrier: u32
     ) -> u32 {
         transition value == |lpir|::VALUE_NONE {
@@ -469,7 +469,7 @@ machine check_preconditions(
         carrier: u32,
         sum_id: u64,
         local: u32
-    ) -> bool {
+    ) -> bool8 {
         transition local == |lpir|::LOCAL_NONE || sum_id == 0 || sum_id > program.insts.length || sum_id > verdict.exact_arithmetic_proved.length {
             true -> false,
             false -> {
@@ -492,13 +492,13 @@ machine check_preconditions(
         carrier: u32,
         relation: |lpir|::ParameterRelation,
         left: u32,
-        left_length: bool,
+        left_length: bool8,
         right: u32,
-        right_length: bool,
+        right_length: bool8,
         verdict: @|cverdict|::CheckedProgramVerdict
-    ) -> bool {
+    ) -> bool8 {
         let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
-        let allow_scalar_window: bool = carrier == |lowered_types|::TYPE_U64;
+        let allow_scalar_window: bool8 = carrier == |lowered_types|::TYPE_U64;
         let resolved_left: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, left, left_length, allow_scalar_window);
         let resolved_right: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(
             program,
@@ -508,9 +508,9 @@ machine check_preconditions(
             allow_scalar_window
         );
         let eff_left: u32 = resolved_left.value;
-        let eff_left_length: bool = resolved_left.is_length;
+        let eff_left_length: bool8 = resolved_left.is_length;
         let eff_right: u32 = resolved_right.value;
-        let eff_right_length: bool = resolved_right.is_length;
+        let eff_right_length: bool8 = resolved_right.is_length;
         let a: u64 = eff_left as u64;
         let b: u64 = eff_right as u64;
         let left_local: u32 = match eff_left_length {
@@ -523,7 +523,7 @@ machine check_preconditions(
         };
         let a_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_left) as u64;
         let b_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_right) as u64;
-        let same_measured_eq: bool = (!eff_left_length && eff_right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
+        let same_measured_eq: bool8 = (!eff_left_length && eff_right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
             && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[a_init - 1].arg_a, eff_right)) || (eff_left_length
             && !eff_right_length && b_init > 0 && b_init <= program.insts.length && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
             && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[b_init - 1].arg_a, eff_left)) || (!eff_left_length
@@ -535,7 +535,7 @@ machine check_preconditions(
             program.insts[a_init - 1].arg_a,
             program.insts[b_init - 1].arg_a
         ));
-        let sum_le_right: bool = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
+        let sum_le_right: bool8 = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
                 && block < workspace.dominators.length && a_init > 0 && a_init <= program.insts.length && (a_init - 1) < verdict.exact_arithmetic_proved.length
                 && verdict.exact_arithmetic_proved[a_init - 1] && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].imm_u64 == 0u64
                 && program.insts[a_init - 1].type_id == carrier {
@@ -543,9 +543,9 @@ machine check_preconditions(
             true -> {
                 let add_a: u32 = program.insts[a_init - 1].arg_a;
                 let add_b: u32 = program.insts[a_init - 1].arg_b;
-                let want_strict: bool = relation in |lpir|::ParameterRelation::Less;
+                let want_strict: bool8 = relation in |lpir|::ParameterRelation::Less;
                 // A strict entry bound leaves room for one exact step, including equality at the endpoint.
-                let successor: bool = match !want_strict && right_local != |lpir|::LOCAL_NONE {
+                let successor: bool8 = match !want_strict && right_local != |lpir|::LOCAL_NONE {
                     false -> false,
                     true -> {
                         let predecessor: u32 = successor_base(program, program.insts[a_init - 1]);
@@ -561,7 +561,7 @@ machine check_preconditions(
                         )
                     }
                 };
-                let by_guard: bool = successor || !want_strict && !eff_right_length && |guards|::sum_bounded_by(
+                let by_guard: bool8 = successor || !want_strict && !eff_right_length && |guards|::sum_bounded_by(
                     program,
                     verdict,
                     caller_machine_idx,
@@ -621,25 +621,25 @@ machine check_preconditions(
                 ))
             }
         };
-        let sub_le_right: bool = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
+        let sub_le_right: bool8 = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
                 && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_SUB && program.insts[a_init - 1].type_id == carrier {
             false -> false,
             true -> {
                 let sub_row: |lpir|::LoweredInst = program.insts[a_init - 1];
-                let sub_exact: bool = (sub_row.imm_u64 == 0u64 || sub_row.imm_u64 == 3u64) && (a_init - 1) < verdict.exact_arithmetic_proved.length
+                let sub_exact: bool8 = (sub_row.imm_u64 == 0u64 || sub_row.imm_u64 == 3u64) && (a_init - 1) < verdict.exact_arithmetic_proved.length
                     && verdict.exact_arithmetic_proved[a_init - 1];
-                let sub_sat: bool = sub_row.imm_u64 == 2u64;
+                let sub_sat: bool8 = sub_row.imm_u64 == 2u64;
                 match sub_exact || sub_sat {
                     false -> false,
                     true -> {
                         let sub_lhs: u32 = sub_row.arg_a;
                         let sub_lhs_init: u64 = |branch_bounds|::unique_immutable_init(program, sub_lhs) as u64;
-                        let sub_lhs_is_len: bool = sub_lhs_init > 0u64 && sub_lhs_init <= program.insts.length && program.insts[sub_lhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
+                        let sub_lhs_is_len: bool8 = sub_lhs_init > 0u64 && sub_lhs_init <= program.insts.length && program.insts[sub_lhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
                         let sub_lhs_local: u32 = match sub_lhs_is_len {
                             true -> |branch_bounds|::stable_collection_local(program, facts, program.insts[sub_lhs_init - 1u64].arg_a),
                             false -> |branch_bounds|::stable_local(program, sub_lhs)
                         };
-                        let lhs_le_right: bool = (!eff_right_length && !sub_lhs_is_len && (sub_lhs == eff_right || (sub_lhs_local != |lpir|::LOCAL_NONE
+                        let lhs_le_right: bool8 = (!eff_right_length && !sub_lhs_is_len && (sub_lhs == eff_right || (sub_lhs_local != |lpir|::LOCAL_NONE
                             && sub_lhs_local == right_local))) || (eff_right_length && sub_lhs_is_len && sub_lhs_local != |lpir|::LOCAL_NONE && sub_lhs_local == right_local)
                             || (sub_lhs_local != |lpir|::LOCAL_NONE && right_local != |lpir|::LOCAL_NONE && inherited_comparison(
                             program,
@@ -654,9 +654,9 @@ machine check_preconditions(
                         match relation in |lpir|::ParameterRelation::LessOrEqual {
                             true -> lhs_le_right,
                             false -> {
-                                let rhs_pos: bool = sub_exact && sub_row.arg_b > 0u32 && (sub_row.arg_b as u64) <= verdict.ranges.length && verdict.ranges[(sub_row.arg_b as u64) - 1u64].known
+                                let rhs_pos: bool8 = sub_exact && sub_row.arg_b > 0u32 && (sub_row.arg_b as u64) <= verdict.ranges.length && verdict.ranges[(sub_row.arg_b as u64) - 1u64].known
                                     && verdict.ranges[(sub_row.arg_b as u64) - 1u64].minimum >= 1i128;
-                                let lhs_lt_right: bool = sub_lhs_local != |lpir|::LOCAL_NONE && right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                                let lhs_lt_right: bool8 = sub_lhs_local != |lpir|::LOCAL_NONE && right_local != |lpir|::LOCAL_NONE && inherited_comparison(
                                     program,
                                     caller_machine_idx,
                                     carrier,
@@ -750,12 +750,12 @@ machine check_preconditions(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         block: u64,
         left: u32,
-        left_length: bool,
+        left_length: bool8,
         right: u32,
-        right_length: bool,
-        strict: bool,
+        right_length: bool8,
+        strict: bool8,
         verdict: @|cverdict|::CheckedProgramVerdict
-    ) -> bool {
+    ) -> bool8 {
         let a: |branch_bounds|::Operand = match left_length {
             true -> |branch_bounds|::Operand {
                     local: |branch_bounds|::stable_collection_local(program, facts, left),
@@ -770,7 +770,7 @@ machine check_preconditions(
                 },
             false -> |branch_bounds|::operand(program, facts, verdict, right)
         };
-        let direct: bool = match block < workspace.dominators.length && a.local != 0u32 && b.local != 0u32 {
+        let direct: bool8 = match block < workspace.dominators.length && a.local != 0u32 && b.local != 0u32 {
             false -> false,
             true -> {
                 let guard: |check_workspace|::Dominators = workspace.dominators[block];
@@ -873,8 +873,8 @@ machine check_preconditions(
                             @facts.pool,
                             |lowered_types|::reference_carrier(@facts.pool, program.locals[parameter].type_id)
                         );
-                        let param_is_collection: bool = param_kind == |lowered_types|::TY_KIND_SLICE || param_kind == |lowered_types|::TY_KIND_ARRAY;
-                        let proved: bool = match param_is_collection {
+                        let param_is_collection: bool8 = param_kind == |lowered_types|::TY_KIND_SLICE || param_kind == |lowered_types|::TY_KIND_ARRAY;
+                        let proved: bool8 = match param_is_collection {
                             true -> slot < |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(workspace.collection_lengths[slot], minimum, maximum),
                             false -> slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(verdict.ranges[slot], minimum, maximum)
                         };
@@ -896,10 +896,10 @@ public machine inherited_comparison(
     carrier: u32,
     relation: |lpir|::ParameterRelation,
     left_local: u32,
-    left_length: bool,
+    left_length: bool8,
     right_local: u32,
-    right_length: bool
-) -> bool {
+    right_length: bool8
+) -> bool8 {
     transition caller_machine_idx == 0u32 || left_local == |lpir|::LOCAL_NONE || right_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
             || program.comparison_count > program.comparisons.length {
         true -> false,
@@ -938,22 +938,22 @@ public machine inherited_comparison(
         carrier: u32,
         relation: |lpir|::ParameterRelation,
         left_local: u32,
-        left_length: bool,
+        left_length: bool8,
         right_local: u32,
-        right_length: bool,
+        right_length: bool8,
         slot_one_based: u64,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         terminates by fuel {
         transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
-                let direct_match: bool = pair.carrier == carrier && pair.left == left_local && pair.right == right_local && pair.left_length == left_length
+                let direct_match: bool8 = pair.carrier == carrier && pair.left == left_local && pair.right == right_local && pair.left_length == left_length
                     && pair.right_length == right_length;
-                let sym_eq: bool = pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local && pair.right == left_local
+                let sym_eq: bool8 = pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local && pair.right == left_local
                     && pair.left_length == right_length && pair.right_length == left_length;
-                let entails: bool = match relation {
+                let entails: bool8 = match relation {
                     |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
                     |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
                     |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
@@ -983,22 +983,22 @@ public machine inherited_comparison(
         carrier: u32,
         relation: |lpir|::ParameterRelation,
         left_local: u32,
-        left_length: bool,
+        left_length: bool8,
         right_local: u32,
-        right_length: bool,
+        right_length: bool8,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= program.comparisons.length
         terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                let direct_match: bool = pair.owner == owner && pair.carrier == carrier && pair.left == left_local && pair.right == right_local
+                let direct_match: bool8 = pair.owner == owner && pair.carrier == carrier && pair.left == left_local && pair.right == right_local
                     && pair.left_length == left_length && pair.right_length == right_length;
-                let sym_eq: bool = pair.owner == owner && pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
+                let sym_eq: bool8 = pair.owner == owner && pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
                     && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
-                let entails: bool = match relation {
+                let entails: bool8 = match relation {
                     |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
                     |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
                     |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq

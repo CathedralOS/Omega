@@ -12,7 +12,7 @@ public data TextSpan [copy] {
 }
 
 public data DeclaredTypeSignatureResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -46,7 +46,7 @@ public machine declared_type_signature(
         parameters: @[TextSpan],
         pool: @[u8],
         parameter_index: u64
-    ) -> bool
+    ) -> bool8
         requires parameter_index <= parameters.length
         terminates by parameters.length - parameter_index {
         transition parameter_index < parameters.length {
@@ -74,7 +74,7 @@ public machine service_schema_v9_init(
 
 public machine service_contract_write_package_identity(
     encoder: @mutable |dde|::DomainDigestEncoder,
-    present: bool,
+    present: bool8,
     digest: [u8; 32]
 ) {
     match present {
@@ -87,7 +87,7 @@ public machine service_contract_write_package_identity(
 }
 
 machine flag_byte(
-    flag: bool
+    flag: bool8
 ) -> u8 {
     match flag {
         true -> 1u8,
@@ -97,10 +97,10 @@ machine flag_byte(
 
 public machine service_contract_write_carry_policy(
     encoder: @mutable |dde|::DomainDigestEncoder,
-    suspension_allowed: bool,
-    cpu_any: bool,
-    host_thread_any: bool,
-    address_movable: bool
+    suspension_allowed: bool8,
+    cpu_any: bool8,
+    host_thread_any: bool8,
+    address_movable: bool8
 ) {
     |dde|::dde_byte(encoder, flag_byte(suspension_allowed));
     |dde|::dde_byte(encoder, flag_byte(cpu_any));

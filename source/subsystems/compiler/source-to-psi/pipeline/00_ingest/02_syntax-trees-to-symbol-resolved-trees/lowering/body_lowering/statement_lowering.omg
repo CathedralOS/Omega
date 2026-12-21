@@ -13,46 +13,46 @@ public const SCHEMA_NODE_GENERIC: u8 = 3u8;
 public const SCHEMA_NODE_OTHER: u8 = 4u8;
 
 public data CallDispatchInput [copy] {
-    discards_result: bool;
-    is_root_binding_candidate: bool;
-    has_build_record_owner: bool;
-    is_build_product_declaration: bool;
-    target_is_static: bool;
-    has_receiver_path: bool;
-    has_ref_struct_params: bool;
+    discards_result: bool8;
+    is_root_binding_candidate: bool8;
+    has_build_record_owner: bool8;
+    is_build_product_declaration: bool8;
+    target_is_static: bool8;
+    has_receiver_path: bool8;
+    has_ref_struct_params: bool8;
     arg_count: u32;
 }
 
 public data CallDispatchPlan [copy] {
     kind: u8;
-    scan_ref_struct_args: bool;
+    scan_ref_struct_args: bool8;
 }
 
 public data ProofOutputBindingEntry [copy] {
-    is_value_field: bool;
-    is_wildcard: bool;
+    is_value_field: bool8;
+    is_wildcard: bool8;
     binding_id: u32;
 }
 
 public data ProofOutputPlan [copy] {
-    has_runtime_value: bool;
+    has_runtime_value: bool8;
     runtime_value_binding_id: u32;
     added_evidence_count: u32;
     lowered_statement_count: u32;
 }
 
 public data TransitionHoistingPlan [copy] {
-    unconditional: bool;
-    hoist_target_operands: bool;
-    hoist_scalar_value_call_cmp: bool;
-    hoist_guard_indexed_reads: bool;
+    unconditional: bool8;
+    hoist_target_operands: bool8;
+    hoist_scalar_value_call_cmp: bool8;
+    hoist_guard_indexed_reads: bool8;
 }
 
 public data SchemaTypeNode [copy] {
     kind: u8;
     child: u32;
-    symbol_valid: bool;
-    symbol_is_trait: bool;
+    symbol_valid: bool8;
+    symbol_is_trait: bool8;
 }
 
 public machine classify_call_statement_lowering(
@@ -76,7 +76,7 @@ machine scan_evidence_names(
     index: u64,
     target_id: u32,
     source_id: u32
-) -> bool
+) -> bool8
     requires index <= evidence_name_ids.length
     terminates by evidence_name_ids.length - index {
     match index < evidence_name_ids.length {
@@ -93,11 +93,11 @@ machine scan_evidence_names(
 
 public machine detect_evidence_forwarding(
     evidence_name_ids: @[u32],
-    target_is_bare_name: bool,
+    target_is_bare_name: bool8,
     target_id: u32,
-    source_is_bare_name: bool,
+    source_is_bare_name: bool8,
     source_id: u32
-) -> bool {
+) -> bool8 {
     match evidence_name_ids.length == 0u64 || !target_is_bare_name || !source_is_bare_name {
         true -> false,
         false -> scan_evidence_names(evidence_name_ids, 0u64, target_id, source_id)
@@ -107,8 +107,8 @@ public machine detect_evidence_forwarding(
 machine classify_proof_outputs_loop(
     entries: @[ProofOutputBindingEntry],
     index: u64,
-    in_machine_body: bool,
-    has_runtime_value: bool,
+    in_machine_body: bool8,
+    has_runtime_value: bool8,
     runtime_binding_id: u32,
     evidence_count: u32
 ) -> ProofOutputPlan
@@ -129,8 +129,8 @@ machine classify_proof_outputs_loop(
         },
         true -> {
             let entry: ProofOutputBindingEntry = entries[index];
-            let captures_runtime: bool = !has_runtime_value && entry.is_value_field && !entry.is_wildcard;
-            let next_has_runtime: bool = has_runtime_value || captures_runtime;
+            let captures_runtime: bool8 = !has_runtime_value && entry.is_value_field && !entry.is_wildcard;
+            let next_has_runtime: bool8 = has_runtime_value || captures_runtime;
             let next_runtime_id: u32 = match captures_runtime {
                 true -> entry.binding_id,
                 false -> runtime_binding_id
@@ -146,20 +146,20 @@ machine classify_proof_outputs_loop(
 
 public machine classify_proof_output_bindings(
     entries: @[ProofOutputBindingEntry],
-    in_machine_body: bool
+    in_machine_body: bool8
 ) -> ProofOutputPlan {
     classify_proof_outputs_loop(entries, 0u64, in_machine_body, false, 0u32, 0u32)
 }
 
 public machine plan_transition_lowering(
-    has_preceding_transition: bool,
+    has_preceding_transition: bool8,
     pattern_count: u32,
-    guard_is_always: bool,
-    guard_hoists_operands: bool,
-    comparison_match_hoisted: bool
+    guard_is_always: bool8,
+    guard_hoists_operands: bool8,
+    comparison_match_hoisted: bool8
 ) -> TransitionHoistingPlan {
-    let unconditional: bool = !has_preceding_transition && pattern_count == 0u32 && guard_is_always;
-    let guard_is_when: bool = !guard_is_always;
+    let unconditional: bool8 = !has_preceding_transition && pattern_count == 0u32 && guard_is_always;
+    let guard_is_when: bool8 = !guard_is_always;
     TransitionHoistingPlan {
         unconditional: unconditional,
         hoist_target_operands: unconditional,
@@ -172,7 +172,7 @@ machine peel_record_schema_loop(
     nodes: @[SchemaTypeNode],
     current: u32,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
@@ -199,6 +199,6 @@ machine peel_record_schema_loop(
 public machine is_record_schema_chain(
     nodes: @[SchemaTypeNode],
     root: u32
-) -> bool {
+) -> bool8 {
     peel_record_schema_loop(nodes, root, nodes.length)
 }

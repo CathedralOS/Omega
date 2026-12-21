@@ -70,9 +70,9 @@ public data AccessReference [copy] {
     storage_kind: u8;
     ram_home_kind: u8;
     access: u8;
-    has_selected_field: bool;
-    source_has_qualifications: bool;
-    source_has_projected_qualifications: bool;
+    has_selected_field: bool8;
+    source_has_qualifications: bool8;
+    source_has_projected_qualifications: bool8;
 }
 
 public data AccessViewPlanSlot [copy] {
@@ -88,7 +88,7 @@ public data AccessViewPlanSlot [copy] {
     expected_width_bits: u16;
     accessor_kind: u8;
     observation: u8;
-    has_field_region: bool;
+    has_field_region: bool8;
 }
 
 public data AccessRamFieldRow [copy] {
@@ -99,7 +99,7 @@ public data AccessRamFieldRow [copy] {
     structural_value_type: u64;
     access_slot: u32;
     transfer_width_bits: u16;
-    codec_is_structural: bool;
+    codec_is_structural: bool8;
 }
 
 public data PrivateEntryRecord [copy] {
@@ -116,26 +116,26 @@ public data PrivateEntryScalarField [copy] {
 }
 
 public data PrivateEntryObservationResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     byte_length: u64;
     bytes: [u8; 32];
 }
 
 public data PrivateEntryObservationSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     byte_length: u64;
 }
 
 public data ProjectPresentationResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     updated: AccessReference;
 }
 
 public data AccessBoundaryDispatchResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     route: u8;
     matched_slot_index: u64;
@@ -258,8 +258,8 @@ public machine authorize_ram_transfer(
     requested_byte_offset: u64,
     requested_width_bits: u16
 ) -> u8 {
-    let valid_borrow: bool = reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW || reference.access == |origin_backings|::ACCESS_SHARED_BORROW;
-    let valid_tags: bool = accessor_kind <= ACCESSOR_SWAP && slot.observation <= OBSERVATION_OPAQUE;
+    let valid_borrow: bool8 = reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW || reference.access == |origin_backings|::ACCESS_SHARED_BORROW;
+    let valid_tags: bool8 = accessor_kind <= ACCESSOR_SWAP && slot.observation <= OBSERVATION_OPAQUE;
     transition (!valid_borrow || !valid_tags) {
         true -> PLACED_ERR_MALFORMED,
         false -> {
@@ -275,9 +275,9 @@ public machine authorize_ram_transfer(
                         true -> PLACED_ERR_MALFORMED,
                         false -> {
                             let width_bytes: u64 = (requested_width_bits / 8u16) as u64;
-                            let supported_region_width: bool = requested_width_bits == 8u16 || requested_width_bits == 16u16 || requested_width_bits == 32u16
+                            let supported_region_width: bool8 = requested_width_bits == 8u16 || requested_width_bits == 16u16 || requested_width_bits == 32u16
                                 || requested_width_bits == 64u16;
-                            let footprint_ok: bool = match slot.has_field_region {
+                            let footprint_ok: bool8 = match slot.has_field_region {
                                 true -> {
                                     supported_region_width && width_bytes != 0u64 && requested_byte_offset % width_bytes == 0u64 && requested_byte_offset >= slot.region_byte_offset
                                         && requested_byte_offset <= PLACED_U64_MAX - width_bytes && slot.region_byte_offset <= PLACED_U64_MAX - slot.region_byte_length
@@ -290,7 +290,7 @@ public machine authorize_ram_transfer(
                             transition (!footprint_ok) {
                                 true -> PLACED_ERR_ACCESS_REFERENCE,
                                 false -> {
-                                    let needs_stable: bool = accessor_kind == ACCESSOR_TAKE || accessor_kind == ACCESSOR_SWAP;
+                                    let needs_stable: bool8 = accessor_kind == ACCESSOR_TAKE || accessor_kind == ACCESSOR_SWAP;
                                     transition (needs_stable && slot.observation != OBSERVATION_STABLE) {
                                         true -> PLACED_ERR_MALFORMED,
                                         false -> PLACED_ERR_OK
@@ -311,7 +311,7 @@ machine find_private_entry_slice_loop(
     entry_index: u64,
     recipe_id: u64,
     allocation_identity: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index {
     transition (entry_index == entry_count) {
@@ -329,11 +329,11 @@ machine find_private_entry_slice_loop(
 // Mirrors `validate_access_backing` over caller slices.
 public machine validate_access_backing_slice(
     captured: AccessReference,
-    provider_descriptor_matches: bool,
-    provider_descriptor_is_live: bool,
+    provider_descriptor_matches: bool8,
+    provider_descriptor_is_live: bool8,
     frame_machine_id: u64,
-    frame_allocation_matches: bool,
-    execution_result_is_none: bool,
+    frame_allocation_matches: bool8,
+    execution_result_is_none: bool8,
     private_entries: @[PrivateEntryRecord],
     private_entry_count: u64
 ) -> u8
@@ -382,11 +382,11 @@ public machine validate_access_backing_slice(
 
 public machine validate_access_backing(
     captured: AccessReference,
-    provider_descriptor_matches: bool,
-    provider_descriptor_is_live: bool,
+    provider_descriptor_matches: bool8,
+    provider_descriptor_is_live: bool8,
     frame_machine_id: u64,
-    frame_allocation_matches: bool,
-    execution_result_is_none: bool,
+    frame_allocation_matches: bool8,
+    execution_result_is_none: bool8,
     private_entries: [PrivateEntryRecord; 4],
     private_entry_count: u64
 ) -> u8
@@ -406,16 +406,16 @@ public machine validate_access_backing(
 // Mirrors `retain_returned_access_interpretation`.
 public machine should_retain_returned_access(
     captured: AccessReference,
-    projected_already_has_placed: bool,
+    projected_already_has_placed: bool8,
     referent_type: u64,
     actual_view_identity: u64,
     actual_view_type: u64,
     projected_value_identity: u64,
     projected_value_type: u64,
-    projected_has_view_tip: bool,
-    actual_has_aggregate_view: bool,
+    projected_has_view_tip: bool8,
+    actual_has_aggregate_view: bool8,
     requested_access: u8
-) -> bool {
+) -> bool8 {
     transition (projected_already_has_placed) {
         true -> false,
         false -> {
@@ -431,7 +431,7 @@ machine has_private_entry_identity_slice_loop(
     entry_count: u64,
     entry_index: u64,
     allocation_identity: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index {
     transition (entry_index == entry_count) {
@@ -447,20 +447,20 @@ machine has_private_entry_identity_slice_loop(
 
 // Mirrors `establish_private_entry_ram` validation per recipe over caller slices.
 public machine validate_private_entry_ram_recipe_slice(
-    recipe_terminal_matches: bool,
-    recipe_machine_matches: bool,
-    establishment_found: bool,
+    recipe_terminal_matches: bool8,
+    recipe_machine_matches: bool8,
+    establishment_found: bool8,
     referent_type: u64,
     recipe_schema: u64,
-    referent_path_is_empty: bool,
-    referent_qualifications_empty: bool,
+    referent_path_is_empty: bool8,
+    referent_qualifications_empty: bool8,
     referent_identity: u64,
     existing_entries: @[PrivateEntryRecord],
     existing_entry_count: u64,
-    all_fields_scalar_and_unique: bool
+    all_fields_scalar_and_unique: bool8
 ) -> u8
     requires existing_entry_count <= existing_entries.length {
-    let valid_recipe: bool = recipe_terminal_matches && recipe_machine_matches && establishment_found && referent_type == recipe_schema && referent_path_is_empty
+    let valid_recipe: bool8 = recipe_terminal_matches && recipe_machine_matches && establishment_found && referent_type == recipe_schema && referent_path_is_empty
         && referent_qualifications_empty && !has_private_entry_identity_slice_loop(existing_entries, existing_entry_count, 0u64, referent_identity)
         && all_fields_scalar_and_unique;
     transition (valid_recipe) {
@@ -470,17 +470,17 @@ public machine validate_private_entry_ram_recipe_slice(
 }
 
 public machine validate_private_entry_ram_recipe(
-    recipe_terminal_matches: bool,
-    recipe_machine_matches: bool,
-    establishment_found: bool,
+    recipe_terminal_matches: bool8,
+    recipe_machine_matches: bool8,
+    establishment_found: bool8,
     referent_type: u64,
     recipe_schema: u64,
-    referent_path_is_empty: bool,
-    referent_qualifications_empty: bool,
+    referent_path_is_empty: bool8,
+    referent_qualifications_empty: bool8,
     referent_identity: u64,
     existing_entries: [PrivateEntryRecord; 4],
     existing_entry_count: u64,
-    all_fields_scalar_and_unique: bool
+    all_fields_scalar_and_unique: bool8
 ) -> u8
     requires existing_entry_count <= PLACED_MAX_PRIVATE_ENTRIES {
     validate_private_entry_ram_recipe_slice(
@@ -520,7 +520,7 @@ machine write_le_field_bytes_slice_loop(
     byte_width: u64,
     byte_index: u64,
     remaining_bits: u64
-) -> bool
+) -> bool8
     requires byte_offset <= buffer.length
     requires byte_width <= buffer.length - byte_offset
     requires byte_index <= byte_width
@@ -541,7 +541,7 @@ machine observe_private_entry_fields_slice_loop(
     field_index: u64,
     contents_byte_length: u64,
     buffer: @mutable [u8]
-) -> bool
+) -> bool8
     requires field_count <= fields.length && field_index <= field_count
     requires contents_byte_length <= buffer.length
     terminates by field_count - field_index {
@@ -566,7 +566,7 @@ machine validate_private_entry_fields_slice_loop(
     field_count: u64,
     field_index: u64,
     contents_byte_length: u64
-) -> bool
+) -> bool8
     requires field_count <= fields.length && field_index <= field_count
     terminates by field_count - field_index {
     transition (field_index == field_count) {
@@ -584,8 +584,8 @@ machine validate_private_entry_fields_slice_loop(
 // Mirrors `observe_private_entry_ram` normal-return gate and little-endian byte assembly into caller slices.
 // Pre-validates all fields before zeroing or writing `out_buffer` so malformed inputs stay atomic.
 public machine observe_private_entry_ram_bytes_into(
-    result_is_unit: bool,
-    call_stack_is_empty: bool,
+    result_is_unit: bool8,
+    call_stack_is_empty: bool8,
     contents_byte_length: u64,
     fields: @[PrivateEntryScalarField],
     field_count: u64,
@@ -607,7 +607,7 @@ public machine observe_private_entry_ram_bytes_into(
                     },
                 false -> {
                     zero_bytes_slice_loop(out_buffer, contents_byte_length, 0u64);
-                    let fields_ok: bool = observe_private_entry_fields_slice_loop(fields, field_count, 0u64, contents_byte_length, out_buffer);
+                    let fields_ok: bool8 = observe_private_entry_fields_slice_loop(fields, field_count, 0u64, contents_byte_length, out_buffer);
                     transition (fields_ok) {
                         true -> PrivateEntryObservationSliceResult {
                                 ok: true,
@@ -628,8 +628,8 @@ public machine observe_private_entry_ram_bytes_into(
 
 // Mirrors `observe_private_entry_ram` normal-return gate and little-endian byte assembly.
 public machine observe_private_entry_ram_bytes(
-    result_is_unit: bool,
-    call_stack_is_empty: bool,
+    result_is_unit: bool8,
+    call_stack_is_empty: bool8,
     contents_byte_length: u64,
     fields: [PrivateEntryScalarField; 8],
     field_count: u64
@@ -654,10 +654,10 @@ public machine observe_private_entry_ram_bytes(
 
 // Mirrors `capture_access_ram_home` allocation geometry and alignment validation.
 public machine validate_capture_ram_home_geometry(
-    allocation_contains_access_carrier: bool,
+    allocation_contains_access_carrier: bool8,
     tip_type: u64,
     correspondence_schema: u64,
-    region_is_scalar: bool,
+    region_is_scalar: bool8,
     region_byte_offset: u64,
     region_byte_length: u64,
     correspondence_byte_length: u64,
@@ -671,7 +671,7 @@ public machine validate_capture_ram_home_geometry(
             transition (required_base_modulus == 0u64) {
                 true -> PLACED_ERR_MALFORMED,
                 false -> {
-                    let geometry_bad: bool = tip_type != correspondence_schema || region_is_scalar || region_byte_length != correspondence_byte_length
+                    let geometry_bad: bool8 = tip_type != correspondence_schema || region_is_scalar || region_byte_length != correspondence_byte_length
                         || region_byte_offset > PLACED_U64_MAX - region_byte_length || region_byte_offset + region_byte_length > allocation_size
                         || allocation_alignment == 0u64 || allocation_alignment % required_base_modulus != 0u64 || region_byte_offset % required_base_modulus != 0u64;
                     transition (geometry_bad) {
@@ -686,22 +686,22 @@ public machine validate_capture_ram_home_geometry(
 
 // Mirrors `capture_resident_reference` policy, lifecycle, and geometry checks.
 public machine validate_capture_resident_reference(
-    has_provider_binding: bool,
-    resident_handle_nonzero: bool,
-    provider_descriptor_live: bool,
+    has_provider_binding: bool8,
+    resident_handle_nonzero: bool8,
+    provider_descriptor_live: bool8,
     source_type: u64,
     initialized_carrier: u64,
-    has_granted_qualification: bool,
-    has_resident_qualification: bool,
-    has_vacant_qualification: bool,
-    roles_match_initialized: bool,
-    lifecycle_matches: bool,
+    has_granted_qualification: bool8,
+    has_resident_qualification: bool8,
+    has_vacant_qualification: bool8,
+    roles_match_initialized: bool8,
+    lifecycle_matches: bool8,
     custody_type: u64,
     plan_schema: u64,
-    plan_layout_size_matches_compat: bool,
-    provider_geometry_matches: bool
+    plan_layout_size_matches_compat: bool8,
+    provider_geometry_matches: bool8
 ) -> u8 {
-    let valid_resident: bool = has_provider_binding && resident_handle_nonzero && provider_descriptor_live && source_type == initialized_carrier
+    let valid_resident: bool8 = has_provider_binding && resident_handle_nonzero && provider_descriptor_live && source_type == initialized_carrier
         && has_granted_qualification && has_resident_qualification && !has_vacant_qualification && roles_match_initialized && lifecycle_matches
         && custody_type == plan_schema && plan_layout_size_matches_compat && provider_geometry_matches;
     transition (valid_resident) {
@@ -713,13 +713,13 @@ public machine validate_capture_resident_reference(
 // Mirrors `establish_access_reference` result-place contract checks.
 public machine validate_establish_access_reference_result(
     result_multiplicity: u8,
-    result_has_qualifications: bool,
-    result_has_projected_qualifications: bool,
-    result_has_claims: bool,
-    result_place_occupied: bool,
-    result_has_affine_discard: bool
+    result_has_qualifications: bool8,
+    result_has_projected_qualifications: bool8,
+    result_has_claims: bool8,
+    result_place_occupied: bool8,
+    result_has_affine_discard: bool8
 ) -> u8 {
-    let valid_result: bool = result_multiplicity == |capture|::MULTIPLICITY_AFFINE && !result_has_qualifications && !result_has_projected_qualifications
+    let valid_result: bool8 = result_multiplicity == |capture|::MULTIPLICITY_AFFINE && !result_has_qualifications && !result_has_projected_qualifications
         && !result_has_claims && !result_place_occupied && !result_has_affine_discard;
     transition (valid_result) {
         true -> PLACED_ERR_OK,
@@ -819,14 +819,14 @@ machine append_projection_segments_slice_loop(
 // Mirrors `project_access_presentation` over caller slices.
 public machine project_access_presentation_slice(
     captured: AccessReference,
-    backing_valid: bool,
+    backing_valid: bool8,
     slots: @[AccessViewPlanSlot],
     slot_count: u64,
     prefix: @[|capture|::PathSegmentEntry],
     prefix_length: u64,
     presentation_type: u64,
     presentation_identity: u64,
-    resolved_tip_matches_presentation: bool
+    resolved_tip_matches_presentation: bool8
 ) -> ProjectPresentationResult
     requires slot_count <= slots.length
     requires prefix_length <= prefix.length {
@@ -891,14 +891,14 @@ public machine project_access_presentation_slice(
 
 public machine project_access_presentation(
     captured: AccessReference,
-    backing_valid: bool,
+    backing_valid: bool8,
     slots: [AccessViewPlanSlot; 8],
     slot_count: u64,
     prefix: [|capture|::PathSegmentEntry; 4],
     prefix_length: u64,
     presentation_type: u64,
     presentation_identity: u64,
-    resolved_tip_matches_presentation: bool
+    resolved_tip_matches_presentation: bool8
 ) -> ProjectPresentationResult
     requires slot_count <= PLACED_MAX_SLOTS
     requires prefix_length <= PLACED_MAX_PROJECTION {
@@ -990,14 +990,14 @@ public machine dispatch_access_boundary_slice(
     boundary_id: u64,
     structural_argument_count: u64,
     scalar_argument_count: u64,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     completion_receipt_count: u64,
-    has_captured_reference: bool,
+    has_captured_reference: bool8,
     captured: AccessReference,
-    backing_valid: bool,
+    backing_valid: bool8,
     first_argument_access: u8,
     presentation_type: u64,
-    has_first_parameter: bool,
+    has_first_parameter: bool8,
     first_parameter_type: u64,
     ram_fields: @[AccessRamFieldRow],
     ram_field_count: u64
@@ -1043,8 +1043,8 @@ public machine dispatch_access_boundary_slice(
                             },
                         false -> {
                             let slot: AccessViewPlanSlot = slots[slot_index];
-                            let structural_transfer: bool = has_structural_result || structural_argument_count > 1u64;
-                            let retains_resident_value: bool = has_captured_reference && (captured.storage_kind == ACCESS_STORAGE_RAM || captured.storage_kind == ACCESS_STORAGE_RESIDENT);
+                            let structural_transfer: bool8 = has_structural_result || structural_argument_count > 1u64;
+                            let retains_resident_value: bool8 = has_captured_reference && (captured.storage_kind == ACCESS_STORAGE_RAM || captured.storage_kind == ACCESS_STORAGE_RESIDENT);
                             transition (structural_transfer && !retains_resident_value) {
                                 true ->
                                     AccessBoundaryDispatchResult {
@@ -1069,9 +1069,9 @@ public machine dispatch_access_boundary_slice(
                                                 structural_value_type: 0u64
                                             },
                                         false -> {
-                                            let valid_accessor_kind: bool = slot.accessor_kind <= ACCESSOR_SWAP;
+                                            let valid_accessor_kind: bool8 = slot.accessor_kind <= ACCESSOR_SWAP;
                                             let required_access: u8 = accessor_required_structural_access(slot.accessor_kind);
-                                            let contract_ok: bool = valid_accessor_kind && backing_valid && first_argument_access == required_access
+                                            let contract_ok: bool8 = valid_accessor_kind && backing_valid && first_argument_access == required_access
                                                 && |origin_backings|::access_covers(captured.access, required_access) && captured.carrier == slot.carrier
                                                 && captured.has_selected_field && captured.selected_field == slot.access_slot && has_first_parameter
                                                 && presentation_type == first_parameter_type;
@@ -1117,7 +1117,7 @@ public machine dispatch_access_boundary_slice(
                                                                 true -> find_ram_field_by_slot_slice(ram_fields, ram_field_count, 0u64, slot.access_slot),
                                                                 false -> ram_field_count
                                                             };
-                                                            let is_structural_ram: bool = match ram_field_index < ram_field_count {
+                                                            let is_structural_ram: bool8 = match ram_field_index < ram_field_count {
                                                                 true -> ram_fields[ram_field_index].codec_is_structural,
                                                                 false -> false
                                                             };
@@ -1197,14 +1197,14 @@ public machine dispatch_access_boundary(
     boundary_id: u64,
     structural_argument_count: u64,
     scalar_argument_count: u64,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     completion_receipt_count: u64,
-    has_captured_reference: bool,
+    has_captured_reference: bool8,
     captured: AccessReference,
-    backing_valid: bool,
+    backing_valid: bool8,
     first_argument_access: u8,
     presentation_type: u64,
-    has_first_parameter: bool,
+    has_first_parameter: bool8,
     first_parameter_type: u64,
     ram_fields: [AccessRamFieldRow; 8],
     ram_field_count: u64

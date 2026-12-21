@@ -14,7 +14,7 @@ public trait StorageAllocationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -858,8 +858,8 @@ public machine test_borrowed_storage_compact_array_pointer_plan_path_search_and_
     mutable overlaps: [u64; 8] = zero_value::<[u64; 8]>();
     let plan_res: |bsv|::PointerOutputPlanResult = |bsv|::prepare_pointer_output_plan(plan_in, @cells[..], 5u64, @regions[..], 1u64, @mutable overlaps[..]);
     require_true(plan_res.status == |bsv|::PLAN_STATUS_OK && plan_res.selected_path_id == 55u64 && plan_res.overlap_count == 2u64);
-    let inactive_overlaps: [bool; 2] = [false, false];
-    let active_overlaps: [bool; 2] = [false, true];
+    let inactive_overlaps: [bool8; 2] = [false, false];
+    let active_overlaps: [bool8; 2] = [false, true];
     require_true(|bsv|::validate_pointer_output_plan(true, @inactive_overlaps[..], 2u64) == |bsv|::PLAN_STATUS_OK);
     require_true(|bsv|::validate_pointer_output_plan(false, @inactive_overlaps[..], 2u64) == |bsv|::PLAN_ERR_INACTIVE_SELECTED);
     require_true(|bsv|::validate_pointer_output_plan(true, @active_overlaps[..], 2u64) == |bsv|::PLAN_ERR_ACTIVE_OVERLAP);

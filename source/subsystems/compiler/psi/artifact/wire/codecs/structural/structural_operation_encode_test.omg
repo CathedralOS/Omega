@@ -20,7 +20,7 @@ public trait StructuralOperationEncodeTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -81,7 +81,7 @@ machine all_bytes_equal(
     buf: @[u8],
     value: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     transition idx < buf.length {
@@ -694,7 +694,7 @@ public machine test_array_establishment_keeps_order_and_rejects_zero_ids_before_
         a: @[u8],
         b: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= a.length
         terminates by a.length - index {
         transition {

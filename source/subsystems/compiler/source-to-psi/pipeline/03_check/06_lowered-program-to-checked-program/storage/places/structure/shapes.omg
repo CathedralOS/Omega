@@ -68,7 +68,7 @@ public data StructuralTypeDecl [copy] {
     shape_kind: u64;
     // Scalar/atomic/element/referent target type ID
     target_id: u64;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     literal_length: u64;
     fields_off: u64;
     fields_len: u64;
@@ -95,7 +95,7 @@ public data PathSegment [copy] {
 }
 
 public data ShapeValue [copy] {
-    valid: bool;
+    valid: bool8;
     refusal_code: u64;
     kind: u64;
     // type_id for TYPED/ARRAY_WINDOW, scalar_id for SCALAR, atomic_id for ATOMIC,
@@ -104,7 +104,7 @@ public data ShapeValue [copy] {
 }
 
 public data RootTypeResult [copy] {
-    valid: bool;
+    valid: bool8;
     refusal_code: u64;
     type_id: u64;
 }
@@ -129,7 +129,7 @@ public machine root_type_err(
 }
 
 public data TypeDeclLookup [copy] {
-    found: bool;
+    found: bool8;
     decl: StructuralTypeDecl;
 }
 
@@ -190,7 +190,7 @@ machine find_param_step(
 public machine resolve_root_type(
     places: @[StructuralPlaceDecl],
     params: @[StructuralParamDecl],
-    has_result: bool,
+    has_result: bool8,
     result_place: u64,
     result_type: u64,
     root_place: u64
@@ -525,7 +525,7 @@ machine resolve_shape_step(
 public machine resolve_shape(
     places: @[StructuralPlaceDecl],
     params: @[StructuralParamDecl],
-    has_result: bool,
+    has_result: bool8,
     result_place: u64,
     result_type: u64,
     types: @[StructuralTypeDecl],

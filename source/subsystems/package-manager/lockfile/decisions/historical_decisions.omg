@@ -193,7 +193,7 @@ public machine format_u64_decimal(
 public machine decision_subject_lt(
     left: PolicyDecisionRow,
     right: PolicyDecisionRow
-) -> bool {
+) -> bool8 {
     transition (left.subject_kind < right.subject_kind) {
         true -> {
             true
@@ -234,7 +234,7 @@ public machine decision_subject_lt(
 
 machine decision_row_valid(
     row: PolicyDecisionRow
-) -> bool {
+) -> bool8 {
     row.subject_kind <= SUBJ_ROW && row.disposition <= DISP_REJECT
 }
 
@@ -267,8 +267,8 @@ machine measure_decisions_slice_loop(
     transition (idx < count) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
-            let valid_row: bool = decision_row_valid(cur);
-            let prev_ok: bool = match (idx > 0u64) {
+            let valid_row: bool8 = decision_row_valid(cur);
+            let prev_ok: bool8 = match (idx > 0u64) {
                 true -> decision_subject_lt(decisions[idx - 1u64], cur),
                 false -> true
             };
@@ -298,7 +298,7 @@ machine measure_decisions_slice_loop(
 public machine canonical_text_length_in_slice(
     record_source_fp: u64,
     expected_source_fp: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     decisions: @[PolicyDecisionRow],
     decision_count: u64,
     limits: PolicyLimits
@@ -337,7 +337,7 @@ public machine canonical_text_length_in_slice(
 public machine canonical_text_length(
     record_source_fp: u64,
     expected_source_fp: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     decisions: @[PolicyDecisionRow; 16],
     decision_count: u64,
     limits: PolicyLimits
@@ -350,7 +350,7 @@ public machine capture_policy_decisions_in_slice(
     changes_candidate_fp: u64,
     changes_fp: u64,
     resolution_comparison_fp: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     supplied: @[PolicyDecisionRow],
     supplied_count: u64,
     limits: PolicyLimits
@@ -432,7 +432,7 @@ public machine capture_policy_decisions(
     changes_candidate_fp: u64,
     changes_fp: u64,
     resolution_comparison_fp: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     supplied: @[PolicyDecisionRow; 16],
     supplied_count: u64,
     limits: PolicyLimits
@@ -487,7 +487,7 @@ machine verify_recovered_order_slice_loop(
     transition (idx < count) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
-            let prev_ok: bool = match (idx > 0u64) {
+            let prev_ok: bool8 = match (idx > 0u64) {
                 true -> decision_subject_lt(decisions[idx - 1u64], cur),
                 false -> true
             };
@@ -508,7 +508,7 @@ public machine recover_decisions_framing_in_slice(
     remaining_body_bytes: u64,
     declared_count: u64,
     decisions: @[PolicyDecisionRow],
-    has_exact_end_marker: bool,
+    has_exact_end_marker: bool8,
     limits: PolicyLimits,
     maximum_owned_bytes: u64
 ) -> RecoveryOutcome {
@@ -589,7 +589,7 @@ public machine recover_decisions_framing(
     remaining_body_bytes: u64,
     declared_count: u64,
     decisions: @[PolicyDecisionRow; 16],
-    has_exact_end_marker: bool,
+    has_exact_end_marker: bool8,
     limits: PolicyLimits,
     maximum_owned_bytes: u64
 ) -> RecoveryOutcome {

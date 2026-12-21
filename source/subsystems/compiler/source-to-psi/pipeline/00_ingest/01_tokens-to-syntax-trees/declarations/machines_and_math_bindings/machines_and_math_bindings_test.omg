@@ -14,7 +14,7 @@ public trait Stage01MachinesAndMathBindingsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

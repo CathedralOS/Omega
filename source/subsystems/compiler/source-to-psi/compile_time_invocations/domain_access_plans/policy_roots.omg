@@ -8,7 +8,7 @@ machine symbol_list_contains(
     symbol_count: u64,
     target_symbol: |reflection|::SymbolKey,
     entry_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires symbol_count <= symbols.length
     requires entry_index <= symbol_count

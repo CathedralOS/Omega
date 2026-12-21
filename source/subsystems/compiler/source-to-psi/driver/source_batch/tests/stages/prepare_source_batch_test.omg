@@ -23,7 +23,7 @@ public trait PrepareSourceBatchTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -130,7 +130,7 @@ public machine test_prepare_calls_across_pages()
         page: @|prepare|::PreparedPage,
         spec: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= |prep|::MAX_PREPARED_EXPRS
         terminates by |prep|::MAX_PREPARED_EXPRS - index {
         transition index < |prep|::MAX_PREPARED_EXPRS {

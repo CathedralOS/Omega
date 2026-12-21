@@ -26,20 +26,20 @@ public data EncLimits [copy] {
 }
 
 public data EncPackageSelection [copy] {
-    is_named: bool;
+    is_named: bool8;
     name_len: u64;
     name_fill: u8;
 }
 
 public data EncNavigation [copy] {
-    is_member: bool;
+    is_member: bool8;
     path_len: u64;
     path_fill: u8;
 }
 
 public data EncDepRequest [copy] {
     tag: u8;
-    has_alias: bool;
+    has_alias: bool8;
     alias_len: u64;
     alias_fill: u8;
     primary_len: u64;
@@ -64,7 +64,7 @@ public data EncRootSelection [copy] {
 
 machine encode_optional_alias_inner(
     enc: @mutable |fs|::BoundedEncoder,
-    has_alias: bool,
+    has_alias: bool8,
     alias_len: u64,
     alias_fill: u8,
     max_id: u64
@@ -88,7 +88,7 @@ machine encode_optional_alias_inner(
 
 public machine encode_optional_alias(
     enc: @mutable |fs|::BoundedEncoder,
-    has_alias: bool,
+    has_alias: bool8,
     alias_len: u64,
     alias_fill: u8,
     max_id: u64

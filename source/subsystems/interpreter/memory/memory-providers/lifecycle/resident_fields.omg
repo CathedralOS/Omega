@@ -60,9 +60,9 @@ public data OccupancyPrepareResult [copy] {
 
 public data FieldWindowEntry [copy] {
     field_id: u64;
-    has_member_identity: bool;
+    has_member_identity: bool8;
     member_identity: u64;
-    is_bitfield: bool;
+    is_bitfield: bool8;
     offset_bytes: u64;
     bit_offset: u16;
     bit_width: u16;
@@ -70,24 +70,24 @@ public data FieldWindowEntry [copy] {
 
 public data ResidentFieldWindowRequest [copy] {
     binding: |storage|::ProviderStorageBinding;
-    lifecycle_matches: bool;
-    schema_matches: bool;
+    lifecycle_matches: bool8;
+    schema_matches: bool8;
     region_observation: u8;
-    region_supplied: bool;
-    image_field_matches: bool;
+    region_supplied: bool8;
+    image_field_matches: bool8;
     region_byte_offset: u64;
     region_byte_length: u64;
     region_transfer_width_bits: u16;
     field_type_byte_length: u64;
     selected_byte_offset: u64;
     selected_byte_length: u64;
-    selected_is_scalar: bool;
+    selected_is_scalar: bool8;
     value_layout_size: u64;
     supplied_byte_length: u64;
     accessor_kind: u8;
     source_access: u8;
-    region_projection_authorized: bool;
-    stable_supply_authorized: bool;
+    region_projection_authorized: bool8;
+    stable_supply_authorized: bool8;
 }
 
 public data ResidentFieldWindowResult [copy] {
@@ -103,10 +103,10 @@ public data ProviderScalarFieldRequest [copy] {
     accessor_kind: u8;
     source_access: u8;
     observation_model: u8;
-    lifecycle_matches: bool;
-    schema_matches: bool;
-    image_field_matches: bool;
-    has_field_supply: bool;
+    lifecycle_matches: bool8;
+    schema_matches: bool8;
+    image_field_matches: bool8;
+    has_field_supply: bool8;
     supply_kind: u8;
     supply_offset: u64;
     supply_width_bits: u16;
@@ -116,19 +116,19 @@ public data ProviderScalarFieldRequest [copy] {
     footprint_length_bytes: u64;
     field: |mat|::ScalarFieldSchema;
     content_bytes: u64;
-    little_endian: bool;
-    has_write_value: bool;
+    little_endian: bool8;
+    has_write_value: bool8;
     write_value_bits: u64;
-    write_value_valid: bool;
-    stable_supply_authorized: bool;
-    has_root_qualifications: bool;
-    overlaps_projected_qualification: bool;
-    overlaps_resident_binding: bool;
+    write_value_valid: bool8;
+    stable_supply_authorized: bool8;
+    has_root_qualifications: bool8;
+    overlaps_projected_qualification: bool8;
+    overlaps_resident_binding: bool8;
 }
 
 public data ProviderScalarFieldResult [copy] {
     status: u8;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     scalar_bits: u64;
     vacancies: FlatSegmentSpansState;
 }
@@ -138,18 +138,18 @@ public data ResidentExtractionRequest [copy] {
     vacant_domain: u64;
     resident_domain: u64;
     owner_claim_count: u64;
-    owner_claims_match_expected: bool;
+    owner_claims_match_expected: bool8;
     binding: |storage|::ProviderStorageBinding;
     observed_binding: |storage|::ProviderStorageBinding;
-    schema_matches: bool;
-    plan_matches: bool;
-    geometry_matches: bool;
+    schema_matches: bool8;
+    plan_matches: bool8;
+    geometry_matches: bool8;
     required_bytes: u64;
-    layout_size_matches: bool;
-    profile_identity_matches: bool;
+    layout_size_matches: bool8;
+    profile_identity_matches: bool8;
     receipt_count: u64;
     expected_receipt_count: u64;
-    affine_frontier_matches: bool;
+    affine_frontier_matches: bool8;
 }
 
 public data ResidentExtractionResult [copy] {
@@ -162,7 +162,7 @@ public data ResidentExtractionResult [copy] {
 machine segments_equal(
     left: PathSegment,
     right: PathSegment
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.identity == right.identity
 }
 
@@ -171,7 +171,7 @@ machine path_prefix_equal_slice_loop(
     right: @[PathSegment],
     prefix_len: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires prefix_len <= left.length
     requires prefix_len <= right.length
     requires segment_index <= prefix_len
@@ -192,7 +192,7 @@ public machine structural_paths_equal(
     left_length: u64,
     right: @[PathSegment],
     right_length: u64
-) -> bool
+) -> bool8
     requires left_length <= left.length
     requires right_length <= right.length {
     transition (left_length != right_length) {
@@ -208,7 +208,7 @@ public machine structural_paths_may_overlap(
     left_length: u64,
     right: @[PathSegment],
     right_length: u64
-) -> bool
+) -> bool8
     requires left_length <= left.length
     requires right_length <= right.length {
     let shared_len: u64 = match (left_length <= right_length) {
@@ -264,7 +264,7 @@ machine rebase_field_window_loop(
     base: u64,
     size: u64,
     output: @mutable [FieldWindowEntry],
-    publish: bool,
+    publish: bool8,
     index: u64,
     count: u64
 ) -> FieldWindowRebaseResult
@@ -454,7 +454,7 @@ machine validate_resident_window_auth(
     size: u64
 ) -> ResidentFieldWindowResult {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
-    let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
+    let valid_borrow: bool8 = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
     transition (!valid_borrow || request.accessor_kind > ACCESSOR_SWAP) {
         true -> ResidentFieldWindowResult {
                 status: RESIDENT_ERR_MALFORMED,
@@ -463,7 +463,7 @@ machine validate_resident_window_auth(
                 change: default_change
             },
         false -> {
-            let shared_mutation: bool = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
+            let shared_mutation: bool8 = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
             transition (shared_mutation || !request.region_projection_authorized || !request.stable_supply_authorized) {
                 true -> ResidentFieldWindowResult {
                         status: RESIDENT_ERR_ACCESS_REF,
@@ -570,7 +570,7 @@ machine claim_field_fragments(
     empty: @[u8],
     masks: @mutable [u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     transition (index == entries.length) {
@@ -602,17 +602,17 @@ machine validate_scalar_access(
     transition (!live_check.live) {
         true -> RESIDENT_ERR_CONTENT_MISMATCH,
         false -> {
-            let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
-            let valid_tags: bool = request.accessor_kind <= ACCESSOR_SWAP && request.content_kind <= CONTENT_BORROWED && request.observation_model <= OBSERVATION_ATOMIC;
+            let valid_borrow: bool8 = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
+            let valid_tags: bool8 = request.accessor_kind <= ACCESSOR_SWAP && request.content_kind <= CONTENT_BORROWED && request.observation_model <= OBSERVATION_ATOMIC;
             transition (!valid_borrow || !valid_tags) {
                 true -> RESIDENT_ERR_MALFORMED,
                 false -> {
-                    let shared_mutation: bool = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
+                    let shared_mutation: bool8 = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
                     transition (shared_mutation) {
                         true -> RESIDENT_ERR_ACCESS_REF,
                         false -> {
-                            let is_ownership_transfer: bool = request.accessor_kind == ACCESSOR_TAKE || request.accessor_kind == ACCESSOR_SWAP;
-                            let is_resident: bool = request.content_kind == CONTENT_RESIDENT;
+                            let is_ownership_transfer: bool8 = request.accessor_kind == ACCESSOR_TAKE || request.accessor_kind == ACCESSOR_SWAP;
+                            let is_resident: bool8 = request.content_kind == CONTENT_RESIDENT;
                             transition ((is_resident || is_ownership_transfer) && request.observation_model != OBSERVATION_STABLE) {
                                 true -> RESIDENT_ERR_UNSUPPORTED,
                                 false -> {
@@ -637,7 +637,7 @@ machine validate_scalar_access(
 
 machine needs_scalar_read(
     request: ProviderScalarFieldRequest
-) -> bool {
+) -> bool8 {
     request.accessor_kind != ACCESSOR_WRITE || request.field.width_bits % 8u64 != 0u64 || request.field.width_bits / 8u64 != request.footprint_length_bytes
 }
 
@@ -648,7 +648,7 @@ machine validate_scalar_supply(
         false -> RESIDENT_ERR_MALFORMED,
         true -> {
             let footprint_end: u64 = request.footprint_byte_offset + request.footprint_length_bytes;
-            let supplied: bool = match (request.has_field_supply) {
+            let supplied: bool8 = match (request.has_field_supply) {
                 true ->
                     (request.observation_model != OBSERVATION_STABLE || request.supply_kind == SUPPLY_KIND_STABLE) && request.supply_offset == request.footprint_byte_offset
                         && request.supply_width_bits % 8u16 == 0u16 && request.footprint_length_bytes == (request.supply_width_bits as u64) / 8u64,
@@ -660,25 +660,25 @@ machine validate_scalar_supply(
                     || footprint_end > request.content_bytes || footprint_end > request.binding.length) {
                 true -> RESIDENT_ERR_MALFORMED,
                 false -> {
-                    let is_resident: bool = request.content_kind == CONTENT_RESIDENT;
+                    let is_resident: bool8 = request.content_kind == CONTENT_RESIDENT;
                     transition (is_resident && !request.image_field_matches) {
                         true -> RESIDENT_ERR_MALFORMED,
                         false -> {
-                            let is_write_op: bool = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
-                            let args_ok: bool = match (is_write_op) {
+                            let is_write_op: bool8 = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
+                            let args_ok: bool8 = match (is_write_op) {
                                 true -> request.has_write_value && request.write_value_valid,
                                 false -> !request.has_write_value
                             };
                             transition (!args_ok) {
                                 true -> RESIDENT_ERR_MALFORMED,
                                 false -> {
-                                    let mutation_blocked: bool = request.accessor_kind != ACCESSOR_READ && is_resident && (request.has_root_qualifications
+                                    let mutation_blocked: bool8 = request.accessor_kind != ACCESSOR_READ && is_resident && (request.has_root_qualifications
                                         || request.overlaps_projected_qualification || request.overlaps_resident_binding);
                                     transition (mutation_blocked) {
                                         true -> RESIDENT_ERR_UNSUPPORTED,
                                         false -> {
-                                            let needs_read: bool = needs_scalar_read(request);
-                                            let external_rpw: bool = request.observation_model != OBSERVATION_STABLE && is_write_op && needs_read;
+                                            let needs_read: bool8 = needs_scalar_read(request);
+                                            let external_rpw: bool8 = request.observation_model != OBSERVATION_STABLE && is_write_op && needs_read;
                                             transition (external_rpw) {
                                                 true -> RESIDENT_ERR_UNSUPPORTED,
                                                 false -> {
@@ -711,7 +711,7 @@ machine stage_scalar_field_io(
     masks: @mutable [u8],
     vacancies: FlatSegmentSpansState,
     start: u64,
-    is_write_op: bool
+    is_write_op: bool8
 ) -> ProviderScalarFieldResult {
     let length: u64 = request.footprint_length_bytes;
     let field: |mat|::ScalarFieldSchema = request.field;
@@ -728,7 +728,7 @@ machine stage_scalar_field_io(
             transition (!claim_field_fragments(entries, field, length, order, @window[..], masks, 0u64)) {
                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                 false -> {
-                    let ready: bool = match (needs_scalar_read(request)) {
+                    let ready: bool8 = match (needs_scalar_read(request)) {
                         false -> true,
                         true -> |backing|::read_backing_bytes_into(header, @backing_bytes[..], start, length, window).ok
                     };
@@ -816,7 +816,7 @@ public machine execute_provider_scalar_field(
                                     || length > window.length) {
                                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                                 false -> {
-                                    let writes: bool = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
+                                    let writes: bool8 = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
                                     mutable staged: ProviderScalarFieldResult = stage_scalar_field_io(
                                         request,
                                         header,
@@ -868,7 +868,7 @@ machine check_stable_read_supply_loop(
     required_bytes: u64,
     region_index: u64,
     covered: u64
-) -> bool
+) -> bool8
     requires region_count <= regions.length
     requires region_index <= region_count
     terminates by region_count - region_index {
@@ -879,7 +879,7 @@ machine check_stable_read_supply_loop(
                 true -> false,
                 false -> {
                     let region: |prof|::ResourceRegion = regions[region_index];
-                    let readable: bool = region.stable == |prof|::STABLE_READ || region.stable == |prof|::STABLE_READ_WRITE;
+                    let readable: bool8 = region.stable == |prof|::STABLE_READ || region.stable == |prof|::STABLE_READ_WRITE;
                     transition (region.offset != covered || !readable) {
                         true -> false,
                         false -> {
@@ -905,14 +905,14 @@ machine check_stable_read_supply_loop(
 public machine check_complete_stable_read_supply(
     regions: @[|prof|::ResourceRegion],
     required_bytes: u64
-) -> bool {
+) -> bool8 {
     check_stable_read_supply_loop(regions, regions.length, required_bytes, 0u64, 0u64)
 }
 
 machine bindings_equal(
     left: |storage|::ProviderStorageBinding,
     right: |storage|::ProviderStorageBinding
-) -> bool {
+) -> bool8 {
     left.allocation_slot == right.allocation_slot && left.offset == right.offset && left.length == right.length && left.has_resident == right.has_resident
         && left.resident_slot == right.resident_slot
 }
@@ -947,7 +947,7 @@ machine complete_extraction_transfer(
         false -> {
             // A run can hold the resident qualification separately. In that
             // case its backing extent needs a spare slot for the vacant one.
-            let room: bool = extent_domain_count < extent_domains.length || |life|::domain_slice_contains(
+            let room: bool8 = extent_domain_count < extent_domains.length || |life|::domain_slice_contains(
                 @extent_domains[..],
                 extent_domain_count,
                 request.resident_domain
@@ -1006,12 +1006,12 @@ public machine execute_resident_extraction(
     request: ResidentExtractionRequest
 ) -> ResidentExtractionResult
     requires extent_domain_count <= extent_domains.length {
-    let owner_has_resident: bool = |life|::domain_slice_contains(owner_domains, owner_domains.length, request.resident_domain);
+    let owner_has_resident: bool8 = |life|::domain_slice_contains(owner_domains, owner_domains.length, request.resident_domain);
     transition (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
         true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
         false -> {
-            let has_granted: bool = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.granted_domain);
-            let has_vacant: bool = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.vacant_domain);
+            let has_granted: bool8 = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.granted_domain);
+            let has_vacant: bool8 = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.vacant_domain);
             transition (!has_granted || has_vacant) {
                 true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
                 false -> {
@@ -1032,7 +1032,7 @@ public machine execute_resident_extraction(
                                                     transition (!request.profile_identity_matches) {
                                                         true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                                         false -> {
-                                                            let supply_ok: bool = check_complete_stable_read_supply(regions, request.required_bytes);
+                                                            let supply_ok: bool8 = check_complete_stable_read_supply(regions, request.required_bytes);
                                                             transition (!supply_ok) {
                                                                 true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                                                 false ->
@@ -1087,7 +1087,7 @@ public machine flat_spans_empty(
 
 public machine flat_spans_is_empty(
     state: FlatSegmentSpansState
-) -> bool {
+) -> bool8 {
     state.span_count == 0u64
 }
 
@@ -1174,7 +1174,7 @@ public machine flat_spans_push_joined(
 }
 
 data SurvivingSpansScan [copy] {
-    valid: bool;
+    valid: bool8;
     live_segments: u64;
 }
 
@@ -1206,7 +1206,7 @@ public machine flat_spans_swap_remove(
                             }
                         },
                         false -> {
-                            let is_tail: bool = removed.len == state.segment_count - removed.start;
+                            let is_tail: bool8 = removed.len == state.segment_count - removed.start;
                             transition is_tail {
                                 true -> {
                                     spans[index] = spans[new_span_count];
@@ -1241,7 +1241,7 @@ public machine flat_spans_swap_remove(
                                                 true -> {
                                                     spans[index] = spans[new_span_count];
                                                     let live_segments: u64 = scan.live_segments;
-                                                    let should_compact: bool = live_segments <= U64_MAX_RESIDENT / 2u64 && live_segments * 2u64 < state.segment_count
+                                                    let should_compact: bool8 = live_segments <= U64_MAX_RESIDENT / 2u64 && live_segments * 2u64 < state.segment_count
                                                         && live_segments <= compact_scratch.length && live_segments <= segments.length;
                                                     transition should_compact {
                                                         false ->

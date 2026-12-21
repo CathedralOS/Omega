@@ -10,7 +10,7 @@ public trait NativeSponsorTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -146,21 +146,21 @@ public machine test_sponsor_lookup_policies_and_install_packet()
     require_true(r_ord.err == |wire|::WIRE_OK && r_ord.value == 77u64);
     let r_exp: |wire|::BytesSpanResult = |wire|::cursor_bytes(r_ord.cursor, @packet_buf[..]);
     require_true(r_exp.err == |wire|::WIRE_OK && r_exp.len == 4u64 && r_exp.start < 64u64);
-    let exp_ok: bool = match r_exp.start < 64u64 {
+    let exp_ok: bool8 = match r_exp.start < 64u64 {
         true -> packet_buf[r_exp.start] == 115u8,
         false -> false
     };
     require_true(exp_ok);
     let r_cnt: |wire|::BytesSpanResult = |wire|::cursor_bytes(r_exp.cursor, @packet_buf[..]);
     require_true(r_cnt.err == |wire|::WIRE_OK && r_cnt.len == 3u64 && r_cnt.start < 63u64);
-    let cnt_ok: bool = match r_cnt.start < 63u64 {
+    let cnt_ok: bool8 = match r_cnt.start < 63u64 {
         true -> packet_buf[r_cnt.start + 1u64] == 195u8,
         false -> false
     };
     require_true(cnt_ok);
     let r_dig: |wire|::BytesSpanResult = |wire|::cursor_bytes(r_cnt.cursor, @packet_buf[..]);
     require_true(r_dig.err == |wire|::WIRE_OK && r_dig.len == 4u64 && r_dig.start < 61u64);
-    let dig_ok: bool = match r_dig.start < 61u64 {
+    let dig_ok: bool8 = match r_dig.start < 61u64 {
         true -> packet_buf[r_dig.start + 3u64] == 4u8,
         false -> false
     };

@@ -39,7 +39,7 @@ public data PlaceTable {
 }
 
 public data ChildPosResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -260,11 +260,11 @@ public machine entry_snapshot_segment(
     segment_kind: u8,
     owner_kind: u8,
     owner_block: u64,
-    selector_is_integer: bool,
-    selector_is_machine_param: bool,
-    selector_is_block_param: bool,
+    selector_is_integer: bool8,
+    selector_is_machine_param: bool8,
+    selector_is_block_param: bool8,
     selector_block: u64
-) -> bool {
+) -> bool8 {
     match segment_kind == SEG_RUNTIME_INDEX {
         true ->
             selector_is_integer && (selector_is_machine_param || (selector_is_block_param && owner_kind == OWNER_BLOCK_PARAMETER && selector_block == owner_block)),
@@ -366,7 +366,7 @@ machine place_probe_child_slot(
                 false -> slot_index,
                 true -> {
                     let row_idx: u64 = child_id - 1u64;
-                    let is_match: bool = match row_idx < len {
+                    let is_match: bool8 = match row_idx < len {
                         false -> false,
                         true -> {
                             let row: PlaceNode = nodes[row_idx];
@@ -401,7 +401,7 @@ machine place_link_sorted_child(
         },
         false -> {
             let last_id: u64 = nodes[parent_idx].last_child;
-            let append_tail: bool = match last_id > 0u64 && last_id <= old_len {
+            let append_tail: bool8 = match last_id > 0u64 && last_id <= old_len {
                 true -> segment_cmp(nodes[last_id - 1u64].segment, segment) == 0u8,
                 false -> false
             };

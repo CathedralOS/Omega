@@ -40,9 +40,9 @@ public machine match_list_framing_mode(
 }
 
 public machine classify_range_shape(
-    has_start: bool,
-    has_end: bool,
-    end_inclusive: bool
+    has_start: bool8,
+    has_end: bool8,
+    end_inclusive: bool8
 ) -> u8 {
     |opd|::classify_range_shape(has_start, has_end, end_inclusive)
 }
@@ -60,7 +60,7 @@ public machine write_joined_path(
 
 public machine is_root_binding_candidate(
     call: |rbr|::CallCandidate
-) -> bool {
+) -> bool8 {
     |rbr|::is_root_binding_candidate(call)
 }
 
@@ -74,8 +74,8 @@ public machine validate_root_binding_declaration(
 
 public machine candidate(
     call: |expressions|::TableCallExpression,
-    target_is_bind: bool,
-    owner_is_build: bool
+    target_is_bind: bool8,
+    owner_is_build: bool8
 ) -> |rbr|::CallCandidate {
     |rbr|::candidate(call, target_is_bind, owner_is_build)
 }

@@ -85,7 +85,7 @@ public machine loc_2(
 public machine seg_equal(
     x: PathSeg,
     y: PathSeg
-) -> bool {
+) -> bool8 {
     x.kind == y.kind && x.a == y.a && x.b == y.b
 }
 
@@ -99,7 +99,7 @@ public machine seg_equal(
 public machine segs_overlap(
     x: PathSeg,
     y: PathSeg
-) -> bool {
+) -> bool8 {
     transition (seg_equal(x, y)) {
         true -> true,
         false -> {
@@ -121,8 +121,8 @@ public machine segs_overlap(
                                             x.a < y.b && y.a < x.b
                                         },
                                         false -> {
-                                            let x_idx: bool = x.kind == 1u64 || x.kind == 3u64 || x.kind == 4u64;
-                                            let y_idx: bool = y.kind == 1u64 || y.kind == 3u64 || y.kind == 4u64;
+                                            let x_idx: bool8 = x.kind == 1u64 || x.kind == 3u64 || x.kind == 4u64;
+                                            let y_idx: bool8 = y.kind == 1u64 || y.kind == 3u64 || y.kind == 4u64;
                                             (x.kind == 4u64 && y_idx) || (y.kind == 4u64 && x_idx)
                                         }
                                     }
@@ -141,7 +141,7 @@ machine loc_eq_slice_loop(
     b_segs: @[PathSeg],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= a_segs.length
     requires len <= b_segs.length
     requires idx <= len
@@ -164,7 +164,7 @@ public machine loc_equal_slices(
     b_root: u64,
     b_segs: @[PathSeg],
     b_len: u64
-) -> bool
+) -> bool8
     requires a_len <= a_segs.length
     requires b_len <= b_segs.length {
     transition (a_root == b_root && a_len == b_len) {
@@ -176,7 +176,7 @@ public machine loc_equal_slices(
 public machine loc_equal(
     a: Loc4,
     b: Loc4
-) -> bool
+) -> bool8
     requires a.len <= 4u64
     requires b.len <= 4u64 {
     loc_equal_slices(a.root, @a.segs[..], a.len, b.root, @b.segs[..], b.len)
@@ -187,7 +187,7 @@ machine loc_overlaps_slice_loop(
     b_segs: @[PathSeg],
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= a_segs.length
     requires limit <= b_segs.length
     requires idx <= limit
@@ -210,7 +210,7 @@ public machine loc_overlaps_slices(
     b_root: u64,
     b_segs: @[PathSeg],
     b_len: u64
-) -> bool
+) -> bool8
     requires a_len <= a_segs.length
     requires b_len <= b_segs.length {
     transition (a_root == b_root) {
@@ -227,7 +227,7 @@ public machine loc_overlaps_slices(
 public machine loc_overlaps(
     a: Loc4,
     b: Loc4
-) -> bool
+) -> bool8
     requires a.len <= 4u64
     requires b.len <= 4u64 {
     loc_overlaps_slices(a.root, @a.segs[..], a.len, b.root, @b.segs[..], b.len)
@@ -259,7 +259,7 @@ machine derivation_has_conflict_csr_scan(
     segs: @[PathSeg],
     target_idx: u64,
     other_idx: u64
-) -> bool
+) -> bool8
     requires len <= pairs.length
     requires target_idx < len
     requires other_idx <= len
@@ -277,7 +277,7 @@ machine derivation_has_conflict_csr_scan(
                     let b_src: @[PathSeg] = @segs[b.source_start..(b.source_start + b.source_len)];
                     let a_dst: @[PathSeg] = @segs[a.dest_start..(a.dest_start + a.dest_len)];
                     let b_dst: @[PathSeg] = @segs[b.dest_start..(b.dest_start + b.dest_len)];
-                    let identical: bool = loc_equal_slices(a.source_root, a_src, a.source_len, b.source_root, b_src, b.source_len) && loc_equal_slices(
+                    let identical: bool8 = loc_equal_slices(a.source_root, a_src, a.source_len, b.source_root, b_src, b.source_len) && loc_equal_slices(
                         a.dest_root,
                         a_dst,
                         a.dest_len,
@@ -285,7 +285,7 @@ machine derivation_has_conflict_csr_scan(
                         b_dst,
                         b.dest_len
                     );
-                    let conflicts: bool = (!identical) && loc_overlaps_slices(a.dest_root, a_dst, a.dest_len, b.dest_root, b_dst, b.dest_len);
+                    let conflicts: bool8 = (!identical) && loc_overlaps_slices(a.dest_root, a_dst, a.dest_len, b.dest_root, b_dst, b.dest_len);
                     transition (conflicts) {
                         true -> true,
                         false -> derivation_has_conflict_csr_scan(pairs, len, segs, target_idx, other_idx + 1u64)
@@ -303,7 +303,7 @@ public machine derivation_is_disjoint_csr(
     len: u64,
     segs: @[PathSeg],
     index: u64
-) -> bool
+) -> bool8
     requires len <= pairs.length
     requires index < len {
     !derivation_has_conflict_csr_scan(pairs, len, segs, index, 0u64)
@@ -314,7 +314,7 @@ machine derivation_has_conflict_slice_scan(
     len: u64,
     target_idx: u64,
     other_idx: u64
-) -> bool
+) -> bool8
     requires len <= pairs.length
     requires target_idx < len
     requires other_idx <= len
@@ -327,8 +327,8 @@ machine derivation_has_conflict_slice_scan(
             transition (a.source.len <= 4u64 && a.dest.len <= 4u64 && b.source.len <= 4u64 && b.dest.len <= 4u64) {
                 false -> true,
                 true -> {
-                    let identical: bool = loc_equal(a.source, b.source) && loc_equal(a.dest, b.dest);
-                    let conflicts: bool = (!identical) && loc_overlaps(a.dest, b.dest);
+                    let identical: bool8 = loc_equal(a.source, b.source) && loc_equal(a.dest, b.dest);
+                    let conflicts: bool8 = (!identical) && loc_overlaps(a.dest, b.dest);
                     transition (conflicts) {
                         true -> true,
                         false -> derivation_has_conflict_slice_scan(pairs, len, target_idx, other_idx + 1u64)
@@ -343,7 +343,7 @@ public machine derivation_is_disjoint_slice(
     pairs: @[DerivationPair],
     len: u64,
     index: u64
-) -> bool
+) -> bool8
     requires len <= pairs.length
     requires index < len {
     !derivation_has_conflict_slice_scan(pairs, len, index, 0u64)
@@ -353,7 +353,7 @@ public machine derivation_is_disjoint(
     pairs: [DerivationPair; 8],
     len: u64,
     index: u64
-) -> bool
+) -> bool8
     requires len <= 8u64
     requires index < len {
     derivation_is_disjoint_slice(@pairs[..], len, index)

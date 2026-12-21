@@ -17,12 +17,12 @@ public data UngrantedRestrictedBuildRequestView [copy] {
     package_digest: [u8; 32];
     purpose: u8;
     target: |ren|::TextSpan;
-    has_build_host: bool;
+    has_build_host: bool8;
     build_host: |ren|::TextSpan;
     meaning: |ren|::TextSpan;
-    has_call_path: bool;
+    has_call_path: bool8;
     call_path: |ren|::TextSpan;
-    has_request_path: bool;
+    has_request_path: bool8;
     path_root: [u8; 32];
     path_steps_start: u64;
     path_steps_len: u64;
@@ -49,14 +49,14 @@ public data DeploymentGrantSlice [copy] {
 machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0u64)
 
     machine scan(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -403,7 +403,7 @@ public machine match_unique_source_origin(
     origin_lineage: @[u8; 32],
     origin_resolution: @[u8; 32],
     origin_navigation: @[u8; 32],
-    has_expected_name: bool,
+    has_expected_name: bool8,
     expected_name: @[u8]
 ) -> OriginMatchResult {
     scan(candidates, pool, origin_lineage, origin_resolution, origin_navigation, has_expected_name, expected_name, 0u64, false, 0u64)
@@ -414,10 +414,10 @@ public machine match_unique_source_origin(
         origin_lineage: @[u8; 32],
         origin_resolution: @[u8; 32],
         origin_navigation: @[u8; 32],
-        has_expected_name: bool,
+        has_expected_name: bool8,
         expected_name: @[u8],
         i: u64,
-        found: bool,
+        found: bool8,
         found_idx: u64
     ) -> OriginMatchResult
         requires i <= candidates.length
@@ -425,7 +425,7 @@ public machine match_unique_source_origin(
         transition i < candidates.length {
             true -> {
                 let c: DeploymentOriginCandidate = candidates[i];
-                let matches_origin: bool = digest32_eq(@c.lineage_digest, origin_lineage) && digest32_eq(@c.resolution_digest, origin_resolution)
+                let matches_origin: bool8 = digest32_eq(@c.lineage_digest, origin_lineage) && digest32_eq(@c.resolution_digest, origin_resolution)
                     && digest32_eq(@c.navigation_digest, origin_navigation);
                 match !matches_origin {
                     true ->
@@ -498,7 +498,7 @@ machine sorted_rows_contains(
     rows: @[|ren|::TextSpan],
     pool: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     match rows.length == 0u64 {
         true -> false,
         _ -> {
@@ -548,7 +548,7 @@ machine sorted_rows_contains(
         needle: @[u8],
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= rows.length && span <= rows.length - lo
         terminates by span {
         transition span > 0u64 {
@@ -586,12 +586,12 @@ machine sorted_rows_contains(
 // Returns true immediately if `phase_admits` holds; otherwise requires at least one
 // deployment and that every deployment's sorted accepted restricted-build rows contain `requested_meaning`.
 public machine admits_across_deployments(
-    phase_admits: bool,
+    phase_admits: bool8,
     deployments: @[DeploymentGrantSlice],
     accepted_rows: @[|ren|::TextSpan],
     pool: @[u8],
     requested_meaning: @[u8]
-) -> bool {
+) -> bool8 {
     match phase_admits {
         true -> true,
         _ ->
@@ -607,7 +607,7 @@ public machine admits_across_deployments(
         pool: @[u8],
         requested_meaning: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= deployments.length
         terminates by deployments.length - i {
         transition i < deployments.length {

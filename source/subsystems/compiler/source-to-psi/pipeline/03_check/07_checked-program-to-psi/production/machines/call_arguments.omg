@@ -13,7 +13,7 @@ use production/machines/callbacks.omg;
 
 public data Formals [copy] {
     case Parameters(first: u64);
-    case Requirement(first: u64, declare: bool);
+    case Requirement(first: u64, declare: bool8);
 }
 
 public data Arguments [copy] {
@@ -61,11 +61,11 @@ public machine append(
     input: @mutable |codec|::CanonicalPublishInput,
     rows: Arguments,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.count
     terminates by rows.count - index {
     let source: u64 = rows.start +| index;
-    let declare: bool = match rows.formals {
+    let declare: bool8 = match rows.formals {
         Formals::Requirement { first as _, declare as fresh } -> fresh,
         Formals::Parameters { first as _ } -> false
     };
@@ -78,7 +78,7 @@ public machine append(
             let slot: u64 = value -| 1;
             let ty: u32 = parameter_type(typed, program, rows.formals, index);
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
-            let primitive: bool = |storage|::value_scalar(carrier);
+            let primitive: bool8 = |storage|::value_scalar(carrier);
             transition {
                 value == 0 || value > rows.instruction || slot >= program.insts.length || slot >= carriers.length || slot >= values.length || slot >= places.length ->
                     false,
@@ -111,9 +111,9 @@ public machine append(
 machine scalar_argument(
     carrier: |scalar|::ScalarType,
     value: u64,
-    declare: bool,
+    declare: bool8,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let at: u64 = input.arg_count;
     transition {
         value == 0 || at >= input.args.length -> false,
@@ -130,8 +130,8 @@ machine scalar_argument(
 
 machine owned_argument(
     record: |codec|::PublishedStructuralTypeSpec,
-    moved: bool
-) -> bool {
+    moved: bool8
+) -> bool8 {
     transition {
         record.owns_linear_claim || !record.descriptor_cleanup -> false,
         record.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> !moved,
@@ -147,10 +147,10 @@ machine structural_argument(
     ty: u32,
     place: |projection|::Place,
     rows: Arguments,
-    declare: bool,
-    moved: bool,
+    declare: bool8,
+    moved: bool8,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let access: u8 = match {
         |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
         |projection|::owned_call_type(@typed.pool, ty) && place.seg_count == 0 -> |tags|::ACCESS_OWNED,
@@ -214,8 +214,8 @@ public machine finish(
     let target: u64 = input.op_count;
     let index: u64 = input.struct_op_count;
     let count: u64 = input.struct_arg_count -| rows.first_struct;
-    let unit: bool = result.id == 0;
-    let boundary: bool = rows.formals in Formals::Requirement;
+    let unit: bool8 = result.id == 0;
+    let boundary: bool8 = rows.formals in Formals::Requirement;
     transition {
         id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> Emitted { .. },
         rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> Emitted { .. },
@@ -274,7 +274,7 @@ public machine finish(
 }
 
 public data Emitted [copy] {
-    ok: bool;
+    ok: bool8;
     place: u64;
 }
 
@@ -313,7 +313,7 @@ public machine direct(
                 true -> |scalar|::unit_result_type(),
                 false -> |storage|::scalar_type_for_type_id(typed, callee.return_type)
             };
-            let valid: bool = match storage_id != 0 {
+            let valid: bool8 = match storage_id != 0 {
                 true -> inst.type_id == callee.return_type,
                 false -> |scalar|::same_type(result.scalar_type, callee_carrier)
             };
@@ -339,7 +339,7 @@ public data Caller [copy] {
 public machine bind_requirements(
     input: @mutable |codec|::CanonicalPublishInput,
     callers: @[Caller]
-) -> bool {
+) -> bool8 {
     let empty_apps: [u32; 0] = [];
     let empty_sels: [|ir|::BoundaryProviderSelection; 0] = [];
     let empty_bapps: [|types|::BoundaryApplication; 0] = [];
@@ -353,7 +353,7 @@ public machine bind_requirements_with_boundaries(
     applications: @[u32],
     input: @mutable |codec|::CanonicalPublishInput,
     callers: @[Caller]
-) -> bool {
+) -> bool8 {
     transition program.boundary_provider_selection_count <= program.boundary_provider_selections.length {
         false -> false,
         true ->
@@ -377,7 +377,7 @@ machine bind_requirements_inner(
     applications: @[u32],
     input: @mutable |codec|::CanonicalPublishInput,
     callers: @[Caller]
-) -> bool {
+) -> bool8 {
     input.op_count <= input.ops.length && bodies(selections, boundary_apps, boundary_app_count, numbering, applications, input, callers, 0)
 
     machine find_provider_machine(
@@ -432,7 +432,7 @@ machine bind_requirements_inner(
         input: @mutable |codec|::CanonicalPublishInput,
         callers: @[Caller],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= callers.length
         terminates by callers.length - index {
         transition index == callers.length {
@@ -459,7 +459,7 @@ machine bind_requirements_inner(
         slot: u64,
         end: u64,
         next: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= end && end <= input.ops.length
         terminates by end - slot {
         transition slot == end {
@@ -510,7 +510,7 @@ machine bind_requirements_inner(
         op: |scalar|::ScalarOperation,
         next: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires slot < input.ops.length, count <= 18446744073709551615u64 - next {
         let row: u64 = op.constant;
         let first: u64 = input.struct_id_count;
@@ -537,7 +537,7 @@ machine bind_requirements_inner(
         output: @mutable [u64],
         first: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= output.length
         terminates by output.length - index {
         transition {

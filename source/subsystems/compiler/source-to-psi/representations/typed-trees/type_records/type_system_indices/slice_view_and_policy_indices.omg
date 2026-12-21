@@ -27,8 +27,8 @@ public data SliceViewOverflowRow [copy] {
 }
 
 public data SliceViewAccessFlags [copy] {
-    has_shared: bool;
-    has_mutable: bool;
+    has_shared: bool8;
+    has_mutable: bool8;
 }
 
 public data AliasApplicationRow [copy] {
@@ -59,14 +59,14 @@ public machine invalid_type_handle(
 
 public machine is_valid_type_handle(
     handle: TypeHandle
-) -> bool {
+) -> bool8 {
     handle.arena_index != 0u32
 }
 
 public machine type_handles_equal(
     left_handle: TypeHandle,
     right_handle: TypeHandle
-) -> bool {
+) -> bool8 {
     left_handle.arena_index == right_handle.arena_index && left_handle.generation == right_handle.generation
 }
 
@@ -135,7 +135,7 @@ public machine record_slice_view(
         false -> 2u8
     };
     let slot_index: u64 = element_handle.arena_index as u64;
-    let stored_in_dense: bool = match slot_index < slots.length {
+    let stored_in_dense: bool8 = match slot_index < slots.length {
         false -> false,
         true -> {
             let existing: SliceViewSlot = slots[slot_index];

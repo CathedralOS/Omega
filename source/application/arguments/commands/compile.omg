@@ -15,7 +15,7 @@ use {cli_options}/subcommands.omg as tokens;
 // A staged Build consumes the whole command before deciding whether
 // --help wins. Option values are literal, including a following --verbose.
 public machine parse_build(
-    bare: bool,
+    bare: bool8,
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     names: @mutable |compile|::TargetNames,
@@ -29,7 +29,7 @@ public machine parse_build(
 }
 
 machine finish_build(
-    verbose: bool,
+    verbose: bool8,
     output: @mutable [u8],
     inputs: @|capture|::Inventory,
     options: @mutable |compile|::BuildOptions
@@ -156,7 +156,7 @@ machine build_arguments(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory,
     options: @mutable |compile|::BuildOptions,
-    first_token: bool
+    first_token: bool8
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
@@ -239,7 +239,7 @@ data BuildValue [copy] {
     case Target;
     case Psi;
     case Quota;
-    case Input(optional: bool);
+    case Input(optional: bool8);
     case InputLimit;
     case Trust;
     case DisableOptimization;
@@ -259,7 +259,7 @@ data BuildValue [copy] {
 
 machine missing_build_value(
     kind: BuildValue,
-    invalid: bool
+    invalid: bool8
 ) -> |request|::Invocation {
     transition kind {
         BuildValue::Input { optional } -> |request|::Invocation::InputUsage {
@@ -342,7 +342,7 @@ machine accept_build_value(
     names: @mutable |compile|::TargetNames,
     inputs: @mutable |capture|::Inventory
 ) -> BuildStep {
-    let valid: bool = match kind {
+    let valid: bool8 = match kind {
         BuildValue::Input { .. } -> |policies|::option_value_admissible(value),
         BuildValue::Directory -> |policies|::option_value_admissible(value),
         BuildValue::Report -> |policies|::option_value_admissible(value),
@@ -463,8 +463,8 @@ machine accept_build_value(
             }
         },
         kind in BuildValue::ProgramRead || kind in BuildValue::ProgramWrite || kind in BuildValue::ProgramTimeout -> {
-            let is_timeout: bool = kind in BuildValue::ProgramTimeout;
-            let timeout_valid: bool = match is_timeout {
+            let is_timeout: bool8 = kind in BuildValue::ProgramTimeout;
+            let timeout_valid: bool8 = match is_timeout {
                 true -> |policies|::parse_positive_u64(value).found,
                 false -> true
             };
@@ -535,12 +535,12 @@ data BuildStep [copy] {
     case Value(kind: BuildValue);
     case TestSelector(kind: |filters|::Kind);
     case Program;
-    case Section(short: bool);
+    case Section(short: bool8);
     case Stop(command: |request|::Invocation);
 }
 
 machine set_build_switch(
-    flag: @mutable bool,
+    flag: @mutable bool8,
     length: u64
 ) -> BuildStep {
     transition $flag {
@@ -558,7 +558,7 @@ machine set_build_switch(
 
 machine build_value(
     kind: BuildValue,
-    duplicate: bool,
+    duplicate: bool8,
     length: u64
 ) -> BuildStep {
     match duplicate {

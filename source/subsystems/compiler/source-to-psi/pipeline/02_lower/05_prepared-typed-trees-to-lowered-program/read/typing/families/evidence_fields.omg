@@ -19,8 +19,8 @@ public const OPS_ERR_CAPACITY: u64 = 1u64;
 
 public data DataFieldRow [copy] {
     symbol: u64;
-    is_erased: bool;
-    names_indexed_data: bool;
+    is_erased: bool8;
+    names_indexed_data: bool8;
     family_record_id: u64;
 }
 
@@ -35,7 +35,7 @@ public data HolderRow [copy] {
 }
 
 public data EvidenceLookup [copy] {
-    found: bool;
+    found: bool8;
     family_record_id: u64;
 }
 
@@ -47,7 +47,7 @@ public data TypeRefOpRow [copy] {
 }
 
 public data ExprOpRow [copy] {
-    is_binary: bool;
+    is_binary: bool8;
     left_idx: u64;
     right_idx: u64;
 }
@@ -62,7 +62,7 @@ machine any_evidence_field_loop(
     start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
@@ -85,7 +85,7 @@ public machine holds_evidence(
     data_decl: |decl|::DataDeclMeta,
     tparams: @[|decl|::DataParamRow],
     fields: @[DataFieldRow]
-) -> bool {
+) -> bool8 {
     match |decl|::is_family(data_decl, tparams) {
         true -> false,
         false ->
@@ -155,7 +155,7 @@ machine find_held_loop(
 }
 
 data FoundHolder [copy] {
-    found: bool;
+    found: bool8;
     data_idx: u64;
 }
 
@@ -209,7 +209,7 @@ public machine held_evidence_lookup(
 }
 
 data PushU64Outcome [copy] {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
 }
 

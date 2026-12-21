@@ -2,7 +2,7 @@
 // structural/content_transformations/
 // Version: 0 = Entry, 1 = Current
 public data ProjectionEnd [copy] {
-    is_projection: bool;
+    is_projection: bool8;
     projection_id: u64;
     place_id: u64;
     version: u64;
@@ -86,10 +86,10 @@ public machine projection_subjects(
 //   9 = OtherMutatingOrUnsupported
 public machine forwarding_operation_admitted(
     op_kind: u64,
-    has_structural_result: bool,
-    all_args_owned: bool
-) -> bool {
-    let owned_call: bool = op_kind == 0u64 && has_structural_result && all_args_owned;
+    has_structural_result: bool8,
+    all_args_owned: bool8
+) -> bool8 {
+    let owned_call: bool8 = op_kind == 0u64 && has_structural_result && all_args_owned;
     owned_call || (op_kind >= 1u64 && op_kind <= 8u64)
 }
 
@@ -98,8 +98,8 @@ public machine forwarding_operation_admitted(
 //   4 = Crash, 5 = EliminateEmpty, 6 = Other
 public machine forwarding_terminator_admitted(
     term_kind: u64,
-    has_invoked_cleanup: bool
-) -> bool {
+    has_invoked_cleanup: bool8
+) -> bool8 {
     !has_invoked_cleanup && term_kind <= 5u64
 }
 
@@ -119,7 +119,7 @@ machine membership_ensures_contains_loop(
     result_place: u64,
     domain: u64,
     canonical_hash: u64
-) -> bool
+) -> bool8
     requires len <= facts.length
     requires idx <= len
     terminates by len - idx {
@@ -127,7 +127,7 @@ machine membership_ensures_contains_loop(
         true -> false,
         false -> {
             let f: MembershipFact = facts[idx];
-            let hit: bool = f.root == result_place && f.version == 1u64 && f.domain == domain && f.path_hash == canonical_hash;
+            let hit: bool8 = f.root == result_place && f.version == 1u64 && f.domain == domain && f.path_hash == canonical_hash;
             transition (hit) {
                 true -> true,
                 false -> membership_ensures_contains_loop(facts, len, idx + 1u64, result_place, domain, canonical_hash)
@@ -138,14 +138,14 @@ machine membership_ensures_contains_loop(
 
 // Mirrors declarations::boundary_has_result_domain (short-circuits on declared).
 public machine boundary_has_result_domain(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     result_place: u64,
-    declared_whole_or_projected: bool,
+    declared_whole_or_projected: bool8,
     facts: @[MembershipFact],
     facts_len: u64,
     domain: u64,
     canonical_hash: u64
-) -> bool
+) -> bool8
     requires facts_len <= facts.length {
     transition (!has_structural_result) {
         true -> false,
@@ -161,9 +161,9 @@ public machine boundary_has_result_domain(
 // Mirrors declarations::Header::form qualification check (Entry cannot rely on promised).
 public machine header_form_qualification_satisfied(
     version: u64,
-    declared: bool,
-    normal_promised: bool,
-    boundary_promised: bool
-) -> bool {
+    declared: bool8,
+    normal_promised: bool8,
+    boundary_promised: bool8
+) -> bool8 {
     declared || (version == 1u64 && (normal_promised || boundary_promised))
 }

@@ -3,18 +3,18 @@ public data QuotientRepCheck [copy] {
     quotient_id: u64;
     carrier_id: u64;
     quotient_declared_carrier: u64;
-    has_formation_decl: bool;
-    has_formation_relation: bool;
-    same_shape: bool;
-    same_scalar_restriction: bool;
-    same_descriptor_cleanup: bool;
-    same_owns_linear_claim: bool;
-    same_no_code_affine_cleanup: bool;
+    has_formation_decl: bool8;
+    has_formation_relation: bool8;
+    same_shape: bool8;
+    same_scalar_restriction: bool8;
+    same_descriptor_cleanup: bool8;
+    same_owns_linear_claim: bool8;
+    same_no_code_affine_cleanup: bool8;
 }
 
 public machine validate_quotient_rep_row(
     r: QuotientRepCheck
-) -> bool {
+) -> bool8 {
     r.quotient_id != r.carrier_id && r.quotient_declared_carrier == r.carrier_id && r.has_formation_decl && r.has_formation_relation && r.same_shape
         && r.same_scalar_restriction && r.same_descriptor_cleanup && r.same_owns_linear_claim && r.same_no_code_affine_cleanup
 }
@@ -23,9 +23,9 @@ public machine validate_quotient_rep_row(
 //   0 = PlainScalarOrBoundedOwnedBytes, 1 = Container,
 //   2 = TypeParameter, 3 = Opaque, 4 = AtomicCell, 5 = ReferenceOrBorrowedView
 public machine validate_quotient_carrier_node(
-    owns_linear_claim: bool,
+    owns_linear_claim: bool8,
     carrier_kind: u64,
-    has_custody_field: bool
-) -> bool {
+    has_custody_field: bool8
+) -> bool8 {
     !owns_linear_claim && carrier_kind <= 1u64 && !has_custody_field
 }

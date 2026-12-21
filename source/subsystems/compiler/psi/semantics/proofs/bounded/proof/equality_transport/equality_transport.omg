@@ -59,7 +59,7 @@ public data CtxEntry [copy] {
 }
 
 public data RewriteMemoRow [copy] {
-    valid: bool;
+    valid: bool8;
     orig: u32;
     depth: u32;
     rewritten: u32;
@@ -67,13 +67,13 @@ public data RewriteMemoRow [copy] {
 }
 
 public data RewritePair [copy] {
-    ok: bool;
+    ok: bool8;
     rewritten: u32;
     context: u32;
 }
 
 public data PickSplitResult [copy] {
-    ok: bool;
+    ok: bool8;
     atom: u32;
 }
 
@@ -119,7 +119,7 @@ machine header_to_arena(
 }
 
 machine clear_bool_prefix(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     limit: u64,
     flag_index: u64
 )
@@ -138,7 +138,7 @@ machine clear_bool_prefix(
 public machine arena_header_init(
     header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow]
-) -> bool
+) -> bool8
     reaches none {
     match terms.length < 2u64 {
         true -> {
@@ -177,14 +177,14 @@ public machine arena_init(
 )
     reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
-    let _initialized: bool = arena_header_init(@mutable header, @mutable arena.terms[..]);
+    let _initialized: bool8 = arena_header_init(@mutable header, @mutable arena.terms[..]);
     header_to_arena(arena, header);
 }
 
 machine term_rows_equal(
     left_row: TermRow,
     right_row: TermRow
-) -> bool
+) -> bool8
     reaches none {
     left_row.kind == right_row.kind && left_row.carrier == right_row.carrier && left_row.a == right_row.a && left_row.b == right_row.b && left_row.c == right_row.c
         && left_row.int_val == right_row.int_val
@@ -417,7 +417,7 @@ machine context_contains_type(
     ctx_len: u32,
     target_type: u32,
     entry_index: u32
-) -> bool
+) -> bool8
     requires entry_index <= ctx_len
     reaches none
     terminates by ctx_len - entry_index {
@@ -438,7 +438,7 @@ public machine ctx_has_two_lit_slice(
     ctx_len: u32,
     atom: u32,
     entry_index: u32
-) -> bool
+) -> bool8
     requires entry_index <= ctx_len
     reaches none
     terminates by ctx_len - entry_index {
@@ -446,7 +446,7 @@ public machine ctx_has_two_lit_slice(
         true -> false,
         _ -> {
             let entry_type: u32 = context[entry_index as u64].ty;
-            let matched: bool = match entry_type < header.term_count && (entry_type as u64) < terms.length {
+            let matched: bool8 = match entry_type < header.term_count && (entry_type as u64) < terms.length {
                 true -> {
                     let row: TermRow = terms[entry_type as u64];
                     row.kind == TK_ID && row.carrier == CARRIER_TWO && ((row.a == atom && two_literal_code_slice(header, row.b) < 2u8) || (row.b == atom
@@ -468,7 +468,7 @@ public machine ctx_has_two_lit(
     ctx_len: u32,
     atom: u32,
     entry_index: u32
-) -> bool
+) -> bool8
     requires entry_index <= ctx_len
     reaches none {
     let header: TransportArenaHeader = arena_to_header(arena);
@@ -480,7 +480,7 @@ machine first_bool_atom_stack_slice(
     terms: @[TermRow],
     stack: @mutable [u32],
     stack_depth: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     remaining_unvisited: u32
 ) -> PickSplitResult
     requires stack_depth <= stack.length && stack_depth <= 1000000000u64 && remaining_unvisited <= 1000000000u32
@@ -576,7 +576,7 @@ machine first_bool_atom_slice(
     terms: @[TermRow],
     term: u32,
     stack: @mutable [u32],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> PickSplitResult
     reaches none {
     match stack.length == 0u64 || (header.term_count as u64) > visited.length || header.term_count > 1000000000u32 {
@@ -596,7 +596,7 @@ machine find_split_atom_in_context(
     ctx_len: u32,
     entry_index: u32,
     stack: @mutable [u32],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> PickSplitResult
     requires entry_index <= ctx_len
     reaches none
@@ -610,8 +610,8 @@ machine find_split_atom_in_context(
                     let row: TermRow = terms[entry_type as u64];
                     match row.kind == TK_ID && row.carrier == CARRIER_TWO {
                         true -> {
-                            let left_is_literal: bool = two_literal_code_slice(header, row.a) < 2u8;
-                            let right_is_literal: bool = two_literal_code_slice(header, row.b) < 2u8;
+                            let left_is_literal: bool8 = two_literal_code_slice(header, row.a) < 2u8;
+                            let right_is_literal: bool8 = two_literal_code_slice(header, row.b) < 2u8;
                             match left_is_literal || right_is_literal {
                                 true -> {
                                     let expr: u32 = match left_is_literal {
@@ -685,7 +685,7 @@ public machine pick_two_split_atom_slice(
     ctx_len: u32,
     goal: u32,
     stack: @mutable [u32],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> PickSplitResult
     reaches none {
     let from_ctx: PickSplitResult = find_split_atom_in_context(header, terms, context, ctx_len, 0u32, stack, visited);
@@ -714,7 +714,7 @@ public machine pick_two_split_atom(
     reaches none {
     let header: TransportArenaHeader = arena_to_header(arena);
     mutable stack: [u32; 32];
-    mutable visited: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable visited: [bool8; 128] = zero_value::<[bool8; 128]>();
     let split_result: PickSplitResult = pick_two_split_atom_slice(@header, @arena.terms[..], context, ctx_len, goal, @mutable stack[..], @mutable visited[..]);
     split_result.atom
 }
@@ -794,7 +794,7 @@ public machine intern_unsigned(
 
 machine is_integer_literal(
     row: TermRow
-) -> bool {
+) -> bool8 {
     row.carrier == CARRIER_INT && (row.kind == TK_INT_LIT || (row.kind == TK_HIGH_UNSIGNED && row.int_val >= 0i64))
 }
 
@@ -848,8 +848,8 @@ machine closed_order_contradicts_slice(
     terms: @[TermRow],
     left: u32,
     right: u32,
-    strict: bool
-) -> bool
+    strict: bool8
+) -> bool8
     reaches none {
     let lower: u32 = closed_integer_slice(header, terms, left);
     let upper: u32 = closed_integer_slice(header, terms, right);
@@ -904,7 +904,7 @@ machine rebuild_children_slice(
 }
 
 public data RwWorkItem [copy] {
-    is_close: bool;
+    is_close: bool8;
     orig: u32;
     depth: u32;
     arity: u8;
@@ -1356,7 +1356,7 @@ machine saturating_add_u32(
 data SatState [copy] {
     ctx_len: u32;
     derived: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine push_context_if_new(
@@ -1364,7 +1364,7 @@ machine push_context_if_new(
     state: @mutable SatState,
     entry_type: u32,
     evidence: u32
-) -> bool
+) -> bool8
     reaches none {
     let entry_count: u32 = state.ctx_len;
     match entry_type == INVALID_U32 || context_contains_type(context, entry_count, entry_type, 0u32) {
@@ -1392,7 +1392,7 @@ machine unpack_hypotheses_loop(
     queue_length: u64,
     context: @mutable [CtxEntry],
     state: @mutable SatState,
-    unpacked: @mutable [bool],
+    unpacked: @mutable [bool8],
     remaining_unpacked: u32
 ) -> u8
     requires queue_length <= queue.length && queue_length <= 1000000000u64 && remaining_unpacked <= 1000000000u32
@@ -1558,7 +1558,7 @@ machine promote_comparisons_pass(
                                 true -> row.b,
                                 _ -> row.a
                             };
-                            let lit_true: bool = match left_code < 2u8 {
+                            let lit_true: bool8 = match left_code < 2u8 {
                                 true -> left_code == 1u8,
                                 _ -> right_code == 1u8
                             };
@@ -1672,7 +1672,7 @@ machine check_boolean_contradiction(
         true -> SAT_OPEN,
         _ -> {
             let entry_type: u32 = context[entry_index as u64].ty;
-            let refuted: bool = match entry_type < header.term_count && (entry_type as u64) < terms.length {
+            let refuted: bool8 = match entry_type < header.term_count && (entry_type as u64) < terms.length {
                 true -> {
                     let row: TermRow = terms[entry_type as u64];
                     row.kind == TK_ID && row.carrier == CARRIER_TWO && ((row.a == header.two_zero && row.b == header.two_one) || (row.a == header.two_one
@@ -1693,7 +1693,7 @@ machine check_order_contradiction_pair(
     terms: @[TermRow],
     context: @[CtxEntry],
     ctx_len: u32,
-    first_is_strict: bool,
+    first_is_strict: bool8,
     first_left: u32,
     first_right: u32,
     second_index: u32
@@ -1710,8 +1710,8 @@ machine check_order_contradiction_pair(
                     let second_row: TermRow = terms[second_type as u64];
                     match second_row.kind == TK_LT || second_row.kind == TK_LE {
                         true -> {
-                            let second_is_strict: bool = second_row.kind == TK_LT;
-                            let strict: bool = first_is_strict || second_is_strict;
+                            let second_is_strict: bool8 = second_row.kind == TK_LT;
+                            let strict: bool8 = first_is_strict || second_is_strict;
                             match first_right == second_row.a {
                                 true ->
                                     match strict && first_left == second_row.b {
@@ -1797,7 +1797,7 @@ public machine saturate_ctx_slice(
     hyp_len: u32,
     context: @mutable [CtxEntry],
     queue: @mutable [CtxEntry],
-    unpacked: @mutable [bool]
+    unpacked: @mutable [bool8]
 ) -> SaturateOutcome
     reaches none {
     match (hyp_len as u64) > hyps.length || (hyp_len as u64) > queue.length || hyp_len > 1000000000u32 || (header.term_count as u64) > unpacked.length
@@ -1889,7 +1889,7 @@ public machine saturate_ctx(
     reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     mutable queue: [CtxEntry; 64];
-    mutable unpacked: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable unpacked: [bool8; 128] = zero_value::<[bool8; 128]>();
     let outcome: SaturateOutcome = saturate_ctx_slice(
         @mutable header,
         @mutable arena.terms[..],
@@ -1926,7 +1926,7 @@ public machine propagate_closed_equations_csr(
     waiting_offsets: @[u64],
     waiting_equations: @[u64],
     remaining_deps: @mutable [u64],
-    is_closed: @mutable [bool],
+    is_closed: @mutable [bool8],
     queue_out: @mutable [u64]
 ) -> u64
     requires equation_count < waiting_offsets.length
@@ -1941,7 +1941,7 @@ public machine propagate_closed_equations_csr(
         equation_count: u64,
         equation_index: u64,
         remaining_deps: @[u64],
-        is_closed: @mutable [bool],
+        is_closed: @mutable [bool8],
         queue_out: @mutable [u64],
         queue_len: u64
     ) -> u64
@@ -1975,7 +1975,7 @@ public machine propagate_closed_equations_csr(
         end_pos: u64,
         cursor: u64,
         remaining_deps: @mutable [u64],
-        is_closed: @mutable [bool],
+        is_closed: @mutable [bool8],
         queue_out: @mutable [u64],
         queue_len: u64
     ) -> u64
@@ -2064,7 +2064,7 @@ public machine propagate_closed_equations_csr(
         waiting_offsets: @[u64],
         waiting_equations: @[u64],
         remaining_deps: @mutable [u64],
-        is_closed: @mutable [bool],
+        is_closed: @mutable [bool8],
         queue_out: @mutable [u64],
         queue_head: u64,
         queue_len: u64

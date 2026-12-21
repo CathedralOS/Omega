@@ -115,12 +115,12 @@ public data WaitingContract [copy] {
 // Aliases with the same parameter and result types share a pool entry.
 // Keep the original signature symbol when an alias is named on another page.
 public data CallableContract [copy] {
-    may_diverge: bool;
+    may_diverge: bool8;
     signature: u32;
-    service_reach_is_explicit: bool;
+    service_reach_is_explicit: bool8;
     // True only for the closed signature fragment with no additional
     // promises to prove when substituting a named machine.
-    plain_closed: bool;
+    plain_closed: bool8;
 }
 
 // The receiver helper returns the Build loan. Registration borrows
@@ -152,8 +152,8 @@ public data BuildSelection [copy] {
     prepare: u32;
     commit: u32;
     target: u32;
-    test_operands_valid: bool;
-    description_operands_valid: bool;
+    test_operands_valid: bool8;
+    description_operands_valid: bool8;
 }
 
 public data DomainPredicate [copy] {
@@ -188,7 +188,7 @@ public data LoweredTypes {
 public machine valid_data_application(
     facts: @LoweredTypes,
     receiver: u32
-) -> bool {
+) -> bool8 {
     let owner: u64 = type_data_a(@facts.pool, receiver) as u64;
     let first: u64 = type_data_b(@facts.pool, receiver) as u64;
     let count: u64 = type_data_c(@facts.pool, receiver) as u64;
@@ -234,7 +234,7 @@ public machine applied_field_type(
 public machine is_variant(
     facts: @LoweredTypes,
     symbol: u32
-) -> bool {
+) -> bool8 {
     symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && facts.variant_owner[(symbol - 1) as u64] != 0
 }
 
@@ -244,7 +244,7 @@ public machine case_matches_subject(
     facts: @LoweredTypes,
     variant: u32,
     subject_type: u32
-) -> bool {
+) -> bool8 {
     transition variant > 0 && (variant as u64) <= MAX_SYMBOLS {
         false -> false,
         true -> {
@@ -315,14 +315,14 @@ public machine reference_carrier(
 // The default layout of a standalone scalar is distinct from the placement of
 // a record field. An unknown target or layout policy must stay unresolved.
 public data LayoutQueryResult [copy] {
-    known: bool;
+    known: bool8;
     bytes: u64;
 }
 
 public machine primitive_layout_query(
     pool: @TypePool,
     subject: u32,
-    alignment: bool
+    alignment: bool8
 ) -> LayoutQueryResult {
     match primitive_geometry(pool, subject, false) {
         PrimitiveGeometry::Known { size, align } ->
@@ -345,7 +345,7 @@ public data PrimitiveGeometry [copy] {
 public machine primitive_geometry(
     pool: @TypePool,
     subject: u32,
-    field: bool
+    field: bool8
 ) -> PrimitiveGeometry {
     let key: u64 = subject as u64;
     transition {
@@ -434,14 +434,14 @@ public machine boolean_width(
 public machine is_boolean_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     type_id == TYPE_BOOL || boolean_width(pool, type_id) != 0
 }
 
 public machine is_int_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = type_kind(pool, type_id);
     kind == TY_KIND_INT || kind == TY_KIND_UNTYPED_INT
 }
@@ -449,7 +449,7 @@ public machine is_int_type(
 public machine is_float_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = type_kind(pool, type_id);
     kind == TY_KIND_FLOAT || kind == TY_KIND_UNTYPED_FLOAT
 }
@@ -457,7 +457,7 @@ public machine is_float_type(
 public machine is_numeric_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     is_int_type(pool, type_id) || is_float_type(pool, type_id)
 }
 
@@ -517,7 +517,7 @@ public machine applied_boundary_signature(
 public machine reference_access_forms(
     parent: u32,
     lent: u32
-) -> bool {
+) -> bool8 {
     parent <= REF_ACCESS_WRITE_ONLY && lent <= REF_ACCESS_WRITE_ONLY && |semantics|::ref_access_forms(parent as u8, lent as u8)
 }
 
@@ -525,7 +525,7 @@ public machine runtime_types_equal(
     facts: @LoweredTypes,
     expected: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     let carrier: u32 = runtime_carrier(facts, expected);
     carrier != TYPE_NONE && (actual == expected || actual == carrier)
 }
@@ -534,7 +534,7 @@ public machine runtime_types_compatible(
     facts: @LoweredTypes,
     expected: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     transition type_kind(@facts.pool, expected) == TY_KIND_POLICY_INTEGER {
         true -> runtime_types_equal(facts, expected, actual),
         false -> types_compatible(@facts.pool, expected, actual)
@@ -545,7 +545,7 @@ public machine accepts_call_argument(
     facts: @LoweredTypes,
     formal: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     runtime_types_compatible(facts, formal, actual) || lends_shared_argument(@facts.pool, formal, actual)
 }
 
@@ -555,7 +555,7 @@ machine lends_shared_argument(
     pool: @TypePool,
     formal: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     let referent: u32 = type_data_a(pool, formal);
     let access: u32 = type_data_b(pool, actual);
     transition {
@@ -574,7 +574,7 @@ public machine types_compatible(
     pool: @TypePool,
     expected: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     transition expected == TYPE_NONE || actual == TYPE_NONE {
         true -> false,
         false -> {
@@ -611,7 +611,7 @@ public machine accepts_byte_literal(
     pool: @TypePool,
     id: u32,
     length: u64
-) -> bool {
+) -> bool8 {
     let kind: u8 = type_kind(pool, id);
     let inner: u32 = type_data_a(pool, id);
     transition {
@@ -629,7 +629,7 @@ public machine accepts_byte_literal(
 public machine valid_description(
     facts: @LoweredTypes,
     row: BuildSelection
-) -> bool {
+) -> bool8 {
     let commit: u64 = row.commit as u64;
     let signature: u32 = applied_boundary_signature(facts, row.commit);
     let result: u32 = type_data_c(@facts.pool, signature);
@@ -668,6 +668,6 @@ public data RequestMember [copy] {
 // preference for the default spelling and can fall back to the last row.
 public data Declaration [copy] {
     entry_name: u32;
-    default_entry: bool;
+    default_entry: bool8;
     request: RequestMember;
 }

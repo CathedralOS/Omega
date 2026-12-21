@@ -13,7 +13,7 @@ public machine fits_byte_carrier_layout_at(
     byte_offset: u64,
     layout_size: u64,
     byte_extent: u64
-) -> bool
+) -> bool8
     reaches none {
     |bcmp|::fits_byte_carrier_layout_at(byte_offset, layout_size, byte_extent)
 }
@@ -29,7 +29,7 @@ public machine validate_byte_carrier_fields(
     fields: @[|bcmp|::ByteCarrierFieldSpec],
     field_count: u64,
     layout_size: u64
-) -> bool
+) -> bool8
     reaches none {
     |bcmp|::validate_byte_carrier_fields(fields, field_count, layout_size)
 }
@@ -108,7 +108,7 @@ public machine resident_field_has_bindings_check_csr(
     binding_segments: @[u64],
     target_identity: u64,
     target_segments: @[u64]
-) -> bool
+) -> bool8
     requires binding_identities.length == binding_offsets.length
     requires binding_identities.length == binding_lengths.length {
     |cs|::resident_field_has_bindings_check_csr(
@@ -128,7 +128,7 @@ public machine resident_field_has_bindings_check_slice(
     binding_count: u64,
     target_identity: u64,
     target_segments: @[u64]
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length {
     |cs|::resident_field_has_bindings_check_slice(owner_writes_count, bindings, binding_count, target_identity, target_segments)
 }

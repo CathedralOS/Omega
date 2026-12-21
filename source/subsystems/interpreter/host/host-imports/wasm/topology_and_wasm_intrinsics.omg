@@ -69,9 +69,9 @@ public machine validate_darwin_qos_class_self(
     qos_class: u64,
     relative_priority: i64
 ) -> i32 {
-    let class_valid: bool = qos_class == QOS_CLASS_USER_INTERACTIVE || qos_class == QOS_CLASS_USER_INITIATED || qos_class == QOS_CLASS_DEFAULT
+    let class_valid: bool8 = qos_class == QOS_CLASS_USER_INTERACTIVE || qos_class == QOS_CLASS_USER_INITIATED || qos_class == QOS_CLASS_DEFAULT
         || qos_class == QOS_CLASS_UTILITY || qos_class == QOS_CLASS_BACKGROUND || qos_class == QOS_CLASS_UNSPECIFIED;
-    let priority_valid: bool = relative_priority >= -15i64 && relative_priority <= 0i64;
+    let priority_valid: bool8 = relative_priority >= -15i64 && relative_priority <= 0i64;
     match class_valid && priority_valid {
         true -> 0i32,
         false -> POSIX_EINVAL
@@ -82,7 +82,7 @@ public machine validate_sysctl_read_only_request(
     new_pointer_address: u64,
     new_byte_length: u64,
     output_capacity_bytes: u64
-) -> bool {
+) -> bool8 {
     new_pointer_address == 0u64 && new_byte_length == 0u64 && output_capacity_bytes >= 8u64
 }
 
@@ -106,7 +106,7 @@ machine zero_bytes_loop(
 public machine encode_windows_system_info(
     output_buffer: @mutable [u8],
     logical_cpu_count: u32
-) -> bool {
+) -> bool8 {
     match output_buffer.length >= 48u64 {
         true -> {
             zero_bytes_loop(output_buffer, 48u64, 0u64);
@@ -160,18 +160,18 @@ public const FIRST_LINUX_TOPOLOGY_FD: i32 = 1073807360i32;
 public const MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES: u64 = 256u64;
 
 public data LinuxTopologySlot [copy] {
-    is_open: bool;
+    is_open: bool8;
     byte_length: u64;
     byte_offset: u64;
 }
 
 public data LinuxTopologyOpenResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     file_descriptor: i32;
 }
 
 public data LinuxTopologyReadResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     start_offset: u64;
     bytes_read: u64;
 }
@@ -181,7 +181,7 @@ machine bytes_match_at_loop(
     hay_pos: u64,
     needle: @[u8],
     needle_pos: u64
-) -> bool
+) -> bool8
     requires hay_pos <= haystack.length
     requires needle_pos <= needle.length
     terminates by needle.length - needle_pos {
@@ -202,7 +202,7 @@ machine bytes_match_at_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         false -> false,
         true -> bytes_match_at_loop(left, 0u64, right, 0u64)
@@ -213,7 +213,7 @@ machine all_ascii_digits_range_loop(
     bytes: @[u8],
     cursor: u64,
     end_pos: u64
-) -> bool
+) -> bool8
     requires end_pos <= bytes.length
     requires cursor <= end_pos
     terminates by end_pos - cursor {
@@ -234,7 +234,7 @@ machine all_ascii_digits_range_loop(
 // `/sys/devices/system/cpu/cpu<1..=5 ASCII digits>/topology/thread_siblings_list`.
 public machine is_allowed_linux_cpu_topology_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes_eq(path, "/sys/devices/system/cpu/online") {
         true -> true,
         false -> {
@@ -452,19 +452,19 @@ public data TopologyAdmitInput [copy] {
     target_profile: u8;
     locator_kind: u8;
     result_kind: u8;
-    has_primary_layout: bool;
+    has_primary_layout: bool8;
     primary_layout_bytes: u64;
-    exact_foreign_call_valid: bool;
+    exact_foreign_call_valid: bool8;
 }
 
 public data TopologyAdmitResult [copy] {
     status: u8;
     operation: u8;
-    needs_storage_arg0: bool;
+    needs_storage_arg0: bool8;
 }
 
 public data SysctlQueryResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -473,7 +473,7 @@ machine contains_substring_loop(
     needle: @[u8],
     start: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= haystack.length
     requires start <= limit
     terminates by limit - start {
@@ -491,7 +491,7 @@ machine contains_substring_loop(
 public machine identity_contains_substring(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     transition (needle.length == 0u64) {
         true -> true,
         false -> {
@@ -516,7 +516,7 @@ public machine select_topology_operation(
     elf_version: @[u8],
     decl_identity: @[u8]
 ) -> u8 {
-    let is_macos: bool = target_profile == TOPO_TARGET_MACOS_ARM64 || target_profile == TOPO_TARGET_MACOS_X64;
+    let is_macos: bool8 = target_profile == TOPO_TARGET_MACOS_ARM64 || target_profile == TOPO_TARGET_MACOS_X64;
     transition (is_macos) {
         true ->
             match locator_kind == TOPO_LOCATOR_MACHO_DYLIB && bytes_eq(library_or_object, "/usr/lib/libSystem.B.dylib") {
@@ -536,17 +536,17 @@ public machine select_topology_operation(
                     }
             },
         false -> {
-            let is_linux: bool = target_profile == TOPO_TARGET_LINUX_X64 || target_profile == TOPO_TARGET_LINUX_ARM64;
+            let is_linux: bool8 = target_profile == TOPO_TARGET_LINUX_X64 || target_profile == TOPO_TARGET_LINUX_ARM64;
             transition (is_linux) {
                 true -> {
                     transition (locator_kind != TOPO_LOCATOR_ELF_VERSIONED || !bytes_eq(library_or_object, "libc.so.6")) {
                         true -> TOPO_OP_NONE,
                         false -> {
-                            let base_ver_ok: bool = match target_profile == TOPO_TARGET_LINUX_X64 {
+                            let base_ver_ok: bool8 = match target_profile == TOPO_TARGET_LINUX_X64 {
                                 true -> bytes_eq(elf_version, "GLIBC_2.2.5"),
                                 false -> bytes_eq(elf_version, "GLIBC_2.17")
                             };
-                            let open2_ver_ok: bool = match target_profile == TOPO_TARGET_LINUX_X64 {
+                            let open2_ver_ok: bool8 = match target_profile == TOPO_TARGET_LINUX_X64 {
                                 true -> bytes_eq(elf_version, "GLIBC_2.7"),
                                 false -> bytes_eq(elf_version, "GLIBC_2.17")
                             };
@@ -575,7 +575,7 @@ public machine select_topology_operation(
                     }
                 },
                 false -> {
-                    let is_windows: bool = target_profile == TOPO_TARGET_WINDOWS_X64 || target_profile == TOPO_TARGET_WINDOWS_ARM64;
+                    let is_windows: bool8 = target_profile == TOPO_TARGET_WINDOWS_X64 || target_profile == TOPO_TARGET_WINDOWS_ARM64;
                     match is_windows && locator_kind == TOPO_LOCATOR_PE_BY_NAME && bytes_eq(library_or_object, "kernel32.dll") {
                         false -> TOPO_OP_NONE,
                         true ->
@@ -597,7 +597,7 @@ public machine select_topology_operation(
 // Mirrors `SystemTopologyImport::storage_requirements`.
 public machine topology_storage_needs_arg0(
     operation: u8
-) -> bool {
+) -> bool8 {
     operation == TOPO_OP_DARWIN_SYSCTL_BY_NAME || operation == TOPO_OP_LINUX_TOPOLOGY_OPEN || operation == TOPO_OP_LINUX_TOPOLOGY_READ || operation == TOPO_OP_WINDOWS_GET_SYSTEM_INFO
         || operation == TOPO_OP_WINDOWS_GET_LOGICAL_PROCESSOR_INFO
 }
@@ -621,7 +621,7 @@ public machine admit_topology_import(
                 needs_storage_arg0: false
             },
         false -> {
-            let contract_ok: bool = match op == TOPO_OP_DARWIN_SYSCTL_BY_NAME {
+            let contract_ok: bool8 = match op == TOPO_OP_DARWIN_SYSCTL_BY_NAME {
                 true ->
                     input.result_kind == TOPO_RESULT_I32 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U64 && scalar_params[1u64] == TOPO_SCALAR_U64
                         && structural_accesses.length == 3u64 && structural_accesses[0u64] == TOPO_ACCESS_SHARED_BORROW && structural_accesses[1u64] == TOPO_ACCESS_MUTABLE_BORROW
@@ -711,7 +711,7 @@ machine cstr_nul_loop(
 }
 
 public data CStringPrefixResult [copy] {
-    has_terminator: bool;
+    has_terminator: bool8;
     byte_length: u64;
 }
 
@@ -735,7 +735,7 @@ public machine extract_nul_terminated_c_string_prefix(
 // `topology.rs::is_allowed_darwin_cpu_topology_sysctl_key`.
 public machine is_allowed_darwin_cpu_topology_sysctl_key(
     key: @[u8]
-) -> bool {
+) -> bool8 {
     bytes_eq(key, "hw.physicalcpu") || bytes_eq(key, "hw.logicalcpu") || bytes_eq(key, "hw.perflevel0.physicalcpu") || bytes_eq(
         key,
         "hw.perflevel1.physicalcpu"
@@ -858,21 +858,21 @@ public const WASM_INTRINSIC_ERR_WORD_CELL_SHAPE: u8 = 5u8;
 public const WASM_INTRINSIC_ERR_WORD_NOT_INT: u8 = 6u8;
 
 public data WasmIntrinsicAdmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u8;
-    is_32bit: bool;
-    needs_storage_arg0: bool;
+    is_32bit: bool8;
+    needs_storage_arg0: bool8;
 }
 
 // Mirrors `WasmIntrinsicImport::admit`.
 public machine admit_wasm_intrinsic(
     identity: @[u8],
-    is_32bit: bool,
+    is_32bit: bool8,
     structural_param_count: u64,
     scalar_params: @[u8],
     result_kind: u8
 ) -> WasmIntrinsicAdmitResult {
-    let is_grow: bool = structural_param_count == 0u64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_U64 && result_kind == TOPO_RESULT_I64;
+    let is_grow: bool8 = structural_param_count == 0u64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_U64 && result_kind == TOPO_RESULT_I64;
     transition (is_grow) {
         true -> WasmIntrinsicAdmitResult {
                 ok: true,
@@ -881,7 +881,7 @@ public machine admit_wasm_intrinsic(
                 needs_storage_arg0: false
             },
         false -> {
-            let is_wait32: bool = structural_param_count == 1u64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U32 && scalar_params[1u64] == TOPO_SCALAR_I64
+            let is_wait32: bool8 = structural_param_count == 1u64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U32 && scalar_params[1u64] == TOPO_SCALAR_I64
                 && result_kind == TOPO_RESULT_I32;
             transition (is_wait32) {
                 true -> WasmIntrinsicAdmitResult {
@@ -891,7 +891,7 @@ public machine admit_wasm_intrinsic(
                         needs_storage_arg0: true
                     },
                 false -> {
-                    let is_wait64: bool = structural_param_count == 1u64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U64
+                    let is_wait64: bool8 = structural_param_count == 1u64 && scalar_params.length == 2u64 && scalar_params[0u64] == TOPO_SCALAR_U64
                         && scalar_params[1u64] == TOPO_SCALAR_I64 && result_kind == TOPO_RESULT_I32;
                     transition (is_wait64) {
                         true -> {
@@ -907,7 +907,7 @@ public machine admit_wasm_intrinsic(
                             }
                         },
                         false -> {
-                            let is_notify: bool = structural_param_count == 1u64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_U32
+                            let is_notify: bool8 = structural_param_count == 1u64 && scalar_params.length == 1u64 && scalar_params[0u64] == TOPO_SCALAR_U32
                                 && result_kind == TOPO_RESULT_I32;
                             transition (is_notify) {
                                 true -> {
@@ -940,10 +940,10 @@ public machine admit_wasm_intrinsic(
 // Mirrors `WasmIntrinsicImport::completes_locally`.
 public machine wasm_intrinsic_completes_locally(
     kind: u8,
-    has_root: bool,
-    wait32_is_immediate: bool,
-    wait64_is_immediate: bool
-) -> bool {
+    has_root: bool8,
+    wait32_is_immediate: bool8,
+    wait64_is_immediate: bool8
+) -> bool8 {
     transition (kind == WASM_INTRINSIC_MEMORY_GROW || kind == WASM_INTRINSIC_NOTIFY || kind == WASM_INTRINSIC_ATOMIC_NOTIFY) {
         true -> true,
         false ->
@@ -960,10 +960,10 @@ public machine wasm_intrinsic_completes_locally(
 
 // Mirrors `WasmIntrinsicImport::serves_contained_execution`.
 public machine wasm_intrinsic_serves_contained_execution(
-    alloc_charged: bool,
-    has_clock: bool,
-    clock_serves_contained: bool
-) -> bool {
+    alloc_charged: bool8,
+    has_clock: bool8,
+    clock_serves_contained: bool8
+) -> bool8 {
     alloc_charged && (!has_clock || clock_serves_contained)
 }
 
@@ -974,8 +974,8 @@ public machine validate_wasm_intrinsic_effect_buffers(
     storage_buffer_count: u64,
     storage_buf_kind: u8,
     structural_cell_count: u64,
-    cell_is_scalar: bool,
-    scalar_is_int: bool
+    cell_is_scalar: bool8,
+    scalar_is_int: bool8
 ) -> u8 {
     transition (byte_buffer_count != 0u64) {
         true -> WASM_INTRINSIC_ERR_BYTE_BUFFERS,

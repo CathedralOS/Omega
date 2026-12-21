@@ -25,8 +25,8 @@ public const LANDING_INTEGER: u64 = 2u64;
 
 public data ExprSlot [copy] {
     symbol: u64;
-    erased: bool;
-    borrowed: bool;
+    erased: bool8;
+    borrowed: bool8;
     value_type_id: u64;
 }
 
@@ -42,8 +42,8 @@ public data ScalarTermNode [copy] {
 }
 
 public data FormationCheckResult [copy] {
-    formed: bool;
-    used_stack: bool;
+    formed: bool8;
+    used_stack: bool8;
 }
 
 machine find_slot_rev(
@@ -68,9 +68,9 @@ machine find_slot_rev(
 // Mirrors expressions.rs::slot_of.
 public machine lookup_slot_reverse(
     slots: @[ExprSlot],
-    reserved_result_valid: bool,
-    has_resolved_symbol: bool,
-    static_app_valid: bool,
+    reserved_result_valid: bool8,
+    has_resolved_symbol: bool8,
+    static_app_valid: bool8,
     resolved_symbol: u64,
     member_count: u64,
     missing_sym_class: u64
@@ -118,12 +118,12 @@ public machine check_erased_aggregate_slot(
 
 machine is_leaf_formed(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == TERM_VALUE || kind == TERM_BOOLEAN || kind == TERM_INT_LIT || kind == TERM_FLOAT_LIT
 }
 
 data PushArgsResult [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -164,7 +164,7 @@ machine check_formed_loop(
     stack: @mutable [u64],
     sp: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length
     terminates by remaining_steps {
     match sp == 0u64 {
@@ -236,7 +236,7 @@ public machine erased_term_operands_formed(
                                                         true -> terms.length * 2u64 + 1u64,
                                                         false -> terms.length
                                                     };
-                                                    let ok: bool = check_formed_loop(terms, arg_indices, stack, pushed.sp, step_budget);
+                                                    let ok: bool8 = check_formed_loop(terms, arg_indices, stack, pushed.sp, step_budget);
                                                     FormationCheckResult { formed: ok, used_stack: true }
                                                 }
                                             }
@@ -251,8 +251,8 @@ public machine erased_term_operands_formed(
 
 // Single wholly_anonymous dispatch replacing the duplicate guard in erased_term.
 public machine classify_erased_binary_landing(
-    wholly_anonymous: bool,
-    expected_is_float: bool
+    wholly_anonymous: bool8,
+    expected_is_float: bool8
 ) -> u64 {
     match wholly_anonymous {
         false -> LANDING_NONE,

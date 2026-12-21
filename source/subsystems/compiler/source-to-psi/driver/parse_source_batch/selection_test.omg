@@ -8,7 +8,7 @@ public trait ParsedSourceSelectionTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition !ok {
@@ -51,8 +51,8 @@ machine unit(
 machine select(
     parsed: @[|loaded|::LoadedSourceRecord],
     files: @[|custody|::SourceFile],
-    all_files: bool,
-    flags: @[bool],
+    all_files: bool8,
+    flags: @[bool8],
     seen: @mutable [u64],
     names: @mutable [u8],
     order: @mutable [u64]
@@ -89,7 +89,7 @@ public machine test_file_order_uses_package_then_logical_name_then_path()
         file(4, 4, 0)
     ];
     let units: [|loaded|::LoadedSourceRecord; 5] = [unit(0, 0), unit(1, 7), unit(2, 0), unit(3, 14), unit(4, 0)];
-    let flags: [bool; 0] = [];
+    let flags: [bool8; 0] = [];
     mutable order: [u64; 5];
     mutable seen: [u64; 0] = [];
     mutable names: [u8; 25];
@@ -106,7 +106,7 @@ public machine test_only_selected_occurrences_with_matching_custody_are_returned
     crashes? Trap {
     mutable files: [|custody|::SourceFile; 3] = [file(0, 4, 1), file(1, 11, 2), file(2, 18, 1)];
     mutable units: [|loaded|::LoadedSourceRecord; 2] = [unit(0, 0), unit(2, 14)];
-    let flags: [bool; 3] = [true, false, true];
+    let flags: [bool8; 3] = [true, false, true];
     mutable order: [u64; 2];
     mutable seen: [u64; 1];
     mutable names: [u8; 10];
@@ -147,7 +147,7 @@ public machine test_only_selected_occurrences_with_matching_custody_are_returned
     machine reject(
         parsed: @[|loaded|::LoadedSourceRecord],
         admitted: @[|custody|::SourceFile],
-        selected: @[bool]
+        selected: @[bool8]
     )
         crashes? Trap {
         mutable scratch: [u64; 1];
@@ -165,7 +165,7 @@ public machine test_unsorted_ids_cross_word_boundaries_and_ties_keep_capture_ord
     mutable order: [u64; 67];
     mutable seen: [u64; 2] = [1, 7];
     mutable names: [u8; 335];
-    let flags: [bool; 0] = [];
+    let flags: [bool8; 0] = [];
     fill(@mutable files[..], @mutable units[..], 0);
     check(select(@units[..], @files[..], true, @flags[..], @mutable seen[..0], @mutable names[..], @mutable order[..]) in |batch|::SelectionStatus::Selected);
     check_order(@order[..], 0);
@@ -222,7 +222,7 @@ public machine test_stage_roots_and_primary_share_the_file_selection()
     let b: u64 = 1;
     let c: u64 = 2;
     let roots: [u64; 2] = [a, c];
-    let flags: [bool; 3] = [true, true, false];
+    let flags: [bool8; 3] = [true, true, false];
     check(|batch|::validate_stage_roots(@roots[..0], a, 3, true, @flags[..0]) in |batch|::StageRoots::Missing);
     check(|batch|::validate_stage_roots(@roots[..1], b, 3, false, @flags[..]) in |batch|::StageRoots::Selected);
     check(|batch|::validate_stage_roots(@roots[..1], c, 3, false, @flags[..]) in |batch|::StageRoots::OutsideSelection);

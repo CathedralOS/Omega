@@ -10,7 +10,7 @@ public trait AnonymousOwnerTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -30,7 +30,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length != b.length {
         true -> false,
         _ -> walk(a, b, 0u64)
@@ -40,7 +40,7 @@ machine bytes_eq(
         x: @[u8],
         y: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && idx <= x.length
         terminates by x.length - idx {
         transition idx < x.length {
@@ -245,7 +245,7 @@ machine insert_revs_reverse(
     rows: @mutable [[u8; 32]],
     count: @mutable u64,
     rem: u64
-) -> bool
+) -> bool8
     requires rem <= 1000u64
     terminates by rem {
     transition rem == 0u64 {
@@ -267,7 +267,7 @@ machine verify_revs_sorted(
     rows: @[[u8; 32]],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count && count <= 1000u64
     terminates by count - idx {
     transition idx < count {

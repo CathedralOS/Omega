@@ -32,7 +32,7 @@ public data RunDescriptor [copy] {
     base: u64;
     length: u64;
     count: u64;
-    has_binding: bool;
+    has_binding: bool8;
     binding: |storage|::ProviderStorageBinding;
 }
 
@@ -42,30 +42,30 @@ public data ResidentRunSlot [copy] {
     window_offset: u64;
     window_length: u64;
     element_count: u64;
-    has_vacancies: bool;
-    has_claims: bool;
-    has_affine: bool;
+    has_vacancies: bool8;
+    has_claims: bool8;
+    has_affine: bool8;
     initialized_by: u64;
     compatibility_tag: u64;
 }
 
 public data EmptyRunReleaseRequest [copy] {
-    has_live_loan: bool;
-    requirements_satisfied: bool;
+    has_live_loan: bool8;
+    requirements_satisfied: bool8;
     descriptor: RunDescriptor;
     claim_count: u64;
-    claims_match_storage_field: bool;
+    claims_match_storage_field: bool8;
     receipt_count: u64;
-    result_has_single_root_claim: bool;
+    result_has_single_root_claim: bool8;
 }
 
 public data SplitRunRequest [copy] {
-    has_live_loan: bool;
-    requirements_satisfied: bool;
+    has_live_loan: bool8;
+    requirements_satisfied: bool8;
     descriptor: RunDescriptor;
     cut: u64;
     claim_count: u64;
-    claims_match_storage_field: bool;
+    claims_match_storage_field: bool8;
     receipt_count: u64;
 }
 
@@ -76,15 +76,15 @@ public data SplitRunResult [copy] {
 }
 
 public data MergeRunRequest [copy] {
-    left_has_live_loan: bool;
-    right_has_live_loan: bool;
-    requirements_satisfied: bool;
+    left_has_live_loan: bool8;
+    right_has_live_loan: bool8;
+    requirements_satisfied: bool8;
     left: RunDescriptor;
     right: RunDescriptor;
     left_claim_count: u64;
-    left_claims_match_storage_field: bool;
+    left_claims_match_storage_field: bool8;
     right_claim_count: u64;
-    right_claims_match_storage_field: bool;
+    right_claims_match_storage_field: bool8;
     receipt_count: u64;
 }
 
@@ -96,29 +96,29 @@ public data MergeRunResult [copy] {
 public data RunSliceRequest [copy] {
     slice_op: u8;
     view_access: u8;
-    element_layout_representable: bool;
+    element_layout_representable: bool8;
     element_size: u64;
     descriptor: RunDescriptor;
-    all_regions_stable: bool;
+    all_regions_stable: bool8;
     loan_completion_count: u64;
 }
 
 public data RunSliceResult [copy] {
     status: u8;
-    is_empty_view: bool;
+    is_empty_view: bool8;
     byte_offset: u64;
     byte_length: u64;
 }
 
 public data ZeroedRunInitRequest [copy] {
-    has_live_loan: bool;
-    requirements_satisfied: bool;
+    has_live_loan: bool8;
+    requirements_satisfied: bool8;
     base: u64;
     length: u64;
     element_size: u64;
     element_alignment: u64;
-    is_u8_element: bool;
-    has_binding: bool;
+    is_u8_element: bool8;
+    has_binding: bool8;
     binding: |storage|::ProviderStorageBinding;
     claim_count: u64;
     receipt_count: u64;
@@ -131,11 +131,11 @@ public data ZeroedRunInitResult [copy] {
 }
 
 public data ByteRunInitRequest [copy] {
-    has_live_loan: bool;
-    requirements_satisfied: bool;
+    has_live_loan: bool8;
+    requirements_satisfied: bool8;
     base: u64;
     length: u64;
-    has_binding: bool;
+    has_binding: bool8;
     binding: |storage|::ProviderStorageBinding;
     claim_count: u64;
     receipt_count: u64;
@@ -148,17 +148,17 @@ public data ByteRunInitResult [copy] {
 
 public data RetireByteRunRequest [copy] {
     retire_op: u8;
-    has_live_loan: bool;
-    requirements_satisfied: bool;
+    has_live_loan: bool8;
+    requirements_satisfied: bool8;
     descriptor: RunDescriptor;
     claim_count: u64;
-    claims_match_storage_field: bool;
+    claims_match_storage_field: bool8;
     receipt_count: u64;
 }
 
 public data RetireByteRunResult [copy] {
     status: u8;
-    has_binding: bool;
+    has_binding: bool8;
     cleaned_binding: |storage|::ProviderStorageBinding;
 }
 
@@ -167,14 +167,14 @@ public data RelocateRunRequest [copy] {
     count: u64;
     source_binding: |storage|::ProviderStorageBinding;
     destination_binding: |storage|::ProviderStorageBinding;
-    plan_matches: bool;
-    selected_resources_valid: bool;
-    admitted_resources_valid: bool;
+    plan_matches: bool8;
+    selected_resources_valid: bool8;
+    admitted_resources_valid: bool8;
     new_compatibility_tag: u64;
     source_claim_count: u64;
-    source_claims_match_expected: bool;
+    source_claims_match_expected: bool8;
     destination_claim_count: u64;
-    destination_claims_match_expected: bool;
+    destination_claims_match_expected: bool8;
     receipt_count: u64;
 }
 
@@ -225,12 +225,12 @@ public machine empty_resident_run_slot(
 }
 
 data FreeSlotLookup [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -255,7 +255,7 @@ machine releases_slot(
     released: @[u64],
     index: u64,
     slot: u64
-) -> bool
+) -> bool8
     requires index <= released.length
     terminates by released.length - index {
     transition index == released.length {
@@ -291,7 +291,7 @@ machine run_binding_is_live(
     allocations: @[|storage|::AllocationSlotMeta],
     residents: @[ResidentRunSlot],
     binding: |storage|::ProviderStorageBinding
-) -> bool {
+) -> bool8 {
     let allocation_slot: u64 = binding.allocation_slot;
     let window_offset: u64 = binding.offset;
     let window_length: u64 = binding.length;
@@ -354,7 +354,7 @@ machine domains_included(
     subset: @[u64],
     superset: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= subset.length
     terminates by subset.length - index {
     transition index == subset.length {
@@ -374,7 +374,7 @@ machine bytes_all_zero(
     start_offset: u64,
     length: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_limit <= backing_bytes.length
     requires start_offset <= byte_limit
     requires length <= byte_limit - start_offset
@@ -406,7 +406,7 @@ public machine release_empty_run_plan(
                     transition (request.descriptor.has_binding && request.descriptor.binding.has_resident) {
                         true -> RUN_ERR_CONTENT_MISMATCH,
                         false -> {
-                            let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
+                            let claims_ok: bool8 = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
                                 && request.result_has_single_root_claim && domains_included(backing_domains, result_domains, 0u64);
                             transition (!claims_ok) {
                                 true -> RUN_ERR_CLAIM_TRANSFER,
@@ -730,7 +730,7 @@ public machine split_run_plan(
     transition (request.has_live_loan || !request.requirements_satisfied) {
         true -> fail_split(RUN_ERR_CLAIM_TRANSFER),
         false -> {
-            let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count;
+            let claims_ok: bool8 = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count;
             transition (!claims_ok) {
                 true -> fail_split(RUN_ERR_CLAIM_TRANSFER),
                 false -> {
@@ -823,9 +823,9 @@ machine merge_resident_slots(
                             transition (left_slot.kind == RUN_RESIDENT_EMPTY || left_slot.kind != right_slot.kind) {
                                 true -> fail_merge(RUN_ERR_MALFORMED),
                                 false -> {
-                                    let live_plan_mismatch: bool = left_slot.kind == RUN_RESIDENT_LIVE && (left_slot.initialized_by != right_slot.initialized_by
+                                    let live_plan_mismatch: bool8 = left_slot.kind == RUN_RESIDENT_LIVE && (left_slot.initialized_by != right_slot.initialized_by
                                         || left_slot.compatibility_tag != right_slot.compatibility_tag);
-                                    let count_mismatch: bool = left_slot.element_count != left_count || right_slot.element_count != right_count;
+                                    let count_mismatch: bool8 = left_slot.element_count != left_count || right_slot.element_count != right_count;
                                     transition (live_plan_mismatch || count_mismatch) {
                                         true -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
                                         false -> {
@@ -901,7 +901,7 @@ machine merge_both_bindings(
 ) -> MergeRunResult {
     let left_binding: |storage|::ProviderStorageBinding = left.binding;
     let right_binding: |storage|::ProviderStorageBinding = right.binding;
-    let live_ok: bool = run_binding_is_live(allocations, @residents[..], left_binding) && run_binding_is_live(allocations, @residents[..], right_binding)
+    let live_ok: bool8 = run_binding_is_live(allocations, @residents[..], left_binding) && run_binding_is_live(allocations, @residents[..], right_binding)
         && left_binding.length == left.length && right_binding.length == right.length;
     transition (!live_ok) {
         true -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
@@ -976,12 +976,12 @@ machine merge_both_bindings(
                                                     transition (left_binding.allocation_slot != right_binding.allocation_slot) {
                                                         true -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
                                                         false -> {
-                                                            let both_nonzero: bool = left_binding.length != 0u64 && right_binding.length != 0u64;
-                                                            let offset_overflow: bool = both_nonzero && left_binding.offset > U64_MAX_RUN - left_binding.length;
+                                                            let both_nonzero: bool8 = left_binding.length != 0u64 && right_binding.length != 0u64;
+                                                            let offset_overflow: bool8 = both_nonzero && left_binding.offset > U64_MAX_RUN - left_binding.length;
                                                             transition (offset_overflow) {
                                                                 true -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
                                                                 false -> {
-                                                                    let offset_mismatch: bool = both_nonzero && (left_binding.offset + left_binding.length != right_binding.offset);
+                                                                    let offset_mismatch: bool8 = both_nonzero && (left_binding.offset + left_binding.length != right_binding.offset);
                                                                     transition (offset_mismatch) {
                                                                         true -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
                                                                         false -> {
@@ -1064,12 +1064,12 @@ public machine merge_run_plan(
                         true -> {
                             let total_count: u64 = left.count + right.count;
                             let total_length: u64 = left.length + right.length;
-                            let both_nonzero: bool = left.length != 0u64 && right.length != 0u64;
-                            let base_overflow: bool = both_nonzero && left.base > U64_MAX_RUN - left.length;
+                            let both_nonzero: bool8 = left.length != 0u64 && right.length != 0u64;
+                            let base_overflow: bool8 = both_nonzero && left.base > U64_MAX_RUN - left.length;
                             transition (base_overflow) {
                                 true -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
                                 false -> {
-                                    let base_mismatch: bool = both_nonzero && (left.base + left.length != right.base);
+                                    let base_mismatch: bool8 = both_nonzero && (left.base + left.length != right.base);
                                     transition (base_mismatch) {
                                         true -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
                                         false -> {
@@ -1077,7 +1077,7 @@ public machine merge_run_plan(
                                                 false -> fail_merge(RUN_ERR_CLAIM_TRANSFER),
                                                 true -> {
                                                     let expected_receipts: u64 = request.left_claim_count + request.right_claim_count;
-                                                    let claims_ok: bool = request.left_claim_count > 0u64 && request.left_claims_match_storage_field
+                                                    let claims_ok: bool8 = request.left_claim_count > 0u64 && request.left_claims_match_storage_field
                                                         && request.right_claim_count > 0u64 && request.right_claims_match_storage_field && request.receipt_count == expected_receipts;
                                                     transition (!claims_ok) {
                                                         true -> fail_merge(RUN_ERR_CLAIM_TRANSFER),
@@ -1100,7 +1100,7 @@ public machine merge_run_plan(
                                                                 false -> {
                                                                     transition (left.has_binding && !right.has_binding) {
                                                                         true -> {
-                                                                            let left_live_ok: bool = run_binding_is_live(
+                                                                            let left_live_ok: bool8 = run_binding_is_live(
                                                                                 allocations,
                                                                                 @residents[..],
                                                                                 left.binding
@@ -1132,7 +1132,7 @@ public machine merge_run_plan(
                                                                         false -> {
                                                                             transition (!left.has_binding && right.has_binding) {
                                                                                 true -> {
-                                                                                    let right_live_ok: bool = run_binding_is_live(
+                                                                                    let right_live_ok: bool8 = run_binding_is_live(
                                                                                         allocations,
                                                                                         @residents[..],
                                                                                         right.binding
@@ -1210,7 +1210,7 @@ public machine validate_run_slice_plan(
     residents: @[ResidentRunSlot],
     request: RunSliceRequest
 ) -> RunSliceResult {
-    let access_matches: bool = match (request.slice_op == SLICE_OP_SHARED) {
+    let access_matches: bool8 = match (request.slice_op == SLICE_OP_SHARED) {
         true -> request.view_access == VIEW_ACCESS_NONE || request.view_access == VIEW_ACCESS_SHARED,
         false -> request.slice_op == SLICE_OP_MUTABLE && request.view_access == VIEW_ACCESS_MUTABLE
     };
@@ -1321,8 +1321,8 @@ public machine initialize_zeroed_run_plan(
             transition ((alignment & (alignment - 1u64)) != 0u64) {
                 true -> fail_zeroed_init(RUN_ERR_MALFORMED, backing_header),
                 false -> {
-                    let aligned: bool = (request.base & (alignment - 1u64)) == 0u64;
-                    let fits: bool = request.length >= request.element_size && aligned;
+                    let aligned: bool8 = (request.base & (alignment - 1u64)) == 0u64;
+                    let fits: bool8 = request.length >= request.element_size && aligned;
                     let count_value: u64 = match (fits) {
                         true -> 1u64,
                         false -> 0u64
@@ -1347,11 +1347,11 @@ public machine initialize_zeroed_run_plan(
                         },
                         false -> {
                             let binding: |storage|::ProviderStorageBinding = request.binding;
-                            let valid_vacant: bool = run_binding_is_live(allocations, @residents[..], binding) && !binding.has_resident && binding.length == request.length;
+                            let valid_vacant: bool8 = run_binding_is_live(allocations, @residents[..], binding) && !binding.has_resident && binding.length == request.length;
                             transition (!valid_vacant) {
                                 true -> fail_zeroed_init(RUN_ERR_CONTENT_MISMATCH, backing_header),
                                 false -> {
-                                    let needs_plain_resident: bool = fits && !request.is_u8_element;
+                                    let needs_plain_resident: bool8 = fits && !request.is_u8_element;
                                     let released: [u64; 0] = [];
                                     let free_slot: FreeSlotLookup = match (needs_plain_resident) {
                                         true -> find_free_run_slot(@residents[..], @released[..], 0u64),
@@ -1469,7 +1469,7 @@ public machine initialize_byte_run_plan(
                 },
                 false -> {
                     let binding: |storage|::ProviderStorageBinding = request.binding;
-                    let valid_vacant: bool = run_binding_is_live(allocations, residents, binding) && !binding.has_resident && binding.length == request.length;
+                    let valid_vacant: bool8 = run_binding_is_live(allocations, residents, binding) && !binding.has_resident && binding.length == request.length;
                     transition (!valid_vacant) {
                         true -> ByteRunInitResult {
                                 status: RUN_ERR_CONTENT_MISMATCH,
@@ -1563,7 +1563,7 @@ public machine retire_byte_run_plan(
                     transition (request.retire_op == RETIRE_BYTE_RUN && descriptor.count != descriptor.length) {
                         true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH),
                         false -> {
-                            let claims_ok: bool = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
+                            let claims_ok: bool8 = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
                                 && domains_included(backing_domains, result_domains, 0u64);
                             transition (!claims_ok) {
                                 true -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER),
@@ -1596,7 +1596,7 @@ public machine retire_byte_run_plan(
                                                                     transition (slot.kind == RUN_RESIDENT_EMPTY) {
                                                                         true -> fail_retire_byte_run(RUN_ERR_MALFORMED),
                                                                         false -> {
-                                                                            let blocked: bool = slot.kind == RUN_RESIDENT_LIVE && (slot.has_vacancies
+                                                                            let blocked: bool8 = slot.kind == RUN_RESIDENT_LIVE && (slot.has_vacancies
                                                                                 || slot.has_claims || slot.has_affine);
                                                                             transition (blocked) {
                                                                                 true -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH),
@@ -1745,7 +1745,7 @@ machine check_relocation_overlap_and_claims(
                 true -> {
                     let source_end: u64 = source_binding.offset + source_binding.length;
                     let destination_end: u64 = destination_binding.offset + destination_binding.length;
-                    let overlaps_same_allocation: bool = source_binding.allocation_slot == destination_binding.allocation_slot && source_binding.offset < destination_end
+                    let overlaps_same_allocation: bool8 = source_binding.allocation_slot == destination_binding.allocation_slot && source_binding.offset < destination_end
                         && destination_binding.offset < source_end;
                     transition (overlaps_same_allocation) {
                         true -> fail_relocate(RUN_STATUS_REJECTED, |life|::REJECTION_INCOMPATIBLE_SUPPLY, request, destination_backing_header),
@@ -1757,7 +1757,7 @@ machine check_relocation_overlap_and_claims(
                                         false -> fail_relocate(RUN_ERR_CLAIM_TRANSFER, 0u8, request, destination_backing_header),
                                         true -> {
                                             let expected_receipts: u64 = request.source_claim_count + request.destination_claim_count;
-                                            let claims_ok: bool = request.source_claim_count > 0u64 && request.source_claims_match_expected && request.destination_claim_count > 0u64
+                                            let claims_ok: bool8 = request.source_claim_count > 0u64 && request.source_claims_match_expected && request.destination_claim_count > 0u64
                                                 && request.destination_claims_match_expected && request.receipt_count == expected_receipts;
                                             transition (!claims_ok) {
                                                 true -> fail_relocate(RUN_ERR_CLAIM_TRANSFER, 0u8, request, destination_backing_header),
@@ -1799,7 +1799,7 @@ public machine relocate_access_run_plan(
         false -> {
             let source_binding: |storage|::ProviderStorageBinding = request.source_binding;
             let destination_binding: |storage|::ProviderStorageBinding = request.destination_binding;
-            let count_matches_custody: bool = (request.count == 0u64) == !source_binding.has_resident;
+            let count_matches_custody: bool8 = (request.count == 0u64) == !source_binding.has_resident;
             transition (!count_matches_custody || destination_binding.has_resident) {
                 true -> fail_relocate(RUN_ERR_CONTENT_MISMATCH, 0u8, request, destination_backing_header),
                 false -> {

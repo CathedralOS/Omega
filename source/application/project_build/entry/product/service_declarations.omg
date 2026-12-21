@@ -21,7 +21,7 @@ public machine capture(
     members: @[|ids|::Identifier],
     table: @mutable |ceilings|::Table,
     first: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = table.count;
     first <= count && count <= table.services.length && table.used <= table.names.length && collect(source, items, members, table, first, count)
 }
@@ -33,7 +33,7 @@ machine collect(
     table: @mutable |ceilings|::Table,
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -67,12 +67,12 @@ machine capture_file(
     index: u64,
     begin: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     let first: u64 = (item.components.start.arena_index as u64) -| 1;
     let last: u64 = first +| (item.components.count as u64);
     let alias: u64 = item.alias.source_span.span.start;
     let limit: u64 = item.alias.source_span.span.end;
-    let local: bool = item.root.kind == |ids|::IDENT_KIND_MISSING;
+    let local: bool8 = item.root.kind == |ids|::IDENT_KIND_MISSING;
     let root: u64 = match local {
         true -> 0,
         false -> item.root.source_span.span.start
@@ -116,7 +116,7 @@ machine capture_file(
 public machine reserve(
     closure: @mutable |packages|::Closure,
     files: @mutable |authored|::EntryImports
-) -> bool {
+) -> bool8 {
     let count: u64 = closure.ceilings.count;
     |packages|::readable(closure) && count <= closure.ceilings.services.length && closure.ceilings.used <= closure.ceilings.names.length && select(
         closure,
@@ -131,7 +131,7 @@ machine select(
     files: @mutable |authored|::EntryImports,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {

@@ -8,7 +8,7 @@ public trait ReviewCompareAssemblyTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {

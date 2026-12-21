@@ -12,19 +12,19 @@ data PoolWrite [copy] {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -38,8 +38,7 @@ machine copy_literal(
     requires dst <= pool.length
     requires src.length <= pool.length - dst
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx == src.length {
         true -> {},
         false -> {
@@ -56,8 +55,7 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
@@ -74,10 +72,9 @@ machine digests_equal_step(
     a: @[u8; 32],
     b: @[u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx == 32u64 {
         true -> true,
         false -> {
@@ -92,7 +89,7 @@ machine digests_equal_step(
 machine digests_equal(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     digests_equal_step(@a, @b, 0u64)
 }
 
@@ -112,7 +109,7 @@ machine make_dir_row(
 
 machine make_file_row(
     name: |ss|::NameSpan,
-    executable: bool,
+    executable: bool8,
     content: @[u8]
 ) -> |ss|::CapturedMetadataRow {
     |ss|::CapturedMetadataRow {
@@ -141,8 +138,7 @@ machine make_symlink_row(
 
 public machine test_canonicalize_commitments_and_order_independence()
     satisfies SourceSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let p_root: PoolWrite = append_literal(@mutable pool[..], 0u64, "");
     let p_a: PoolWrite = append_literal(@mutable pool[..], p_root.next_len, "a.omg");
@@ -236,8 +232,7 @@ public machine test_canonicalize_commitments_and_order_independence()
 
 public machine test_physical_modes_direct_children_required_members_and_requests()
     satisfies SourceSnapshotTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let p_root: PoolWrite = append_literal(@mutable pool[..], 0u64, "");
     let p_a: PoolWrite = append_literal(@mutable pool[..], p_root.next_len, "a.omg");

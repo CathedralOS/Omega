@@ -13,7 +13,7 @@ public data Attachment [copy] {
 
 public machine attach_native_bindings(
     selections: @[|choices|::NativeBindingSelection],
-    has_evaluation: bool,
+    has_evaluation: bool8,
     evaluation_id: u64,
     supplies: @mutable [|choices|::NativeBuildSupply],
     count: u64

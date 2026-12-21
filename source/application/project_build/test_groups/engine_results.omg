@@ -28,7 +28,7 @@ public machine judge(
     expected: @|streams|::Expectations,
     registration: u64,
     plan: |engine_plan|::Plan,
-    compare: bool,
+    compare: bool8,
     host: u8,
     psi: Psi,
     native: Native,
@@ -62,7 +62,7 @@ public machine judge(
                 Native::StageFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeStageFailed),
                 Native::Incomplete -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeIncomplete),
                 Native::Observed { status, stdout_length, stderr_length } -> {
-                    let exits: bool = match psi {
+                    let exits: bool8 = match psi {
                         Psi::Disabled -> false,
                         Psi::Ran { capture } -> capture.can_exit
                     };
@@ -106,7 +106,7 @@ public machine judge(
 machine single(
     psi: |diagnostic|::Failure,
     native: |diagnostic|::Failure,
-    compare: bool
+    compare: bool8
 ) -> |diagnostic|::Failure {
     match {
         !compare && (psi in |diagnostic|::Failure::None || native in |diagnostic|::Failure::None) -> |diagnostic|::Failure::None,
@@ -118,11 +118,11 @@ machine single(
 // successful Psi run. A missing observation never permits comparison.
 machine missing(
     plan: |engine_plan|::Plan,
-    compare: bool,
+    compare: bool8,
     psi: |diagnostic|::Failure,
     native: |diagnostic|::Failure
 ) -> |diagnostic|::Failure {
-    let unavailable: bool = native in |diagnostic|::Failure::NativeUnavailable || native in |diagnostic|::Failure::NativeUnsupported || native in |diagnostic|::Failure::NativeSpawnFailed;
+    let unavailable: bool8 = native in |diagnostic|::Failure::NativeUnavailable || native in |diagnostic|::Failure::NativeUnsupported || native in |diagnostic|::Failure::NativeSpawnFailed;
     transition {
         !plan.psi -> |diagnostic|::partial(|diagnostic|::Failure::Disabled, native, compare),
         unavailable && !compare && !plan.native_required && psi in |diagnostic|::Failure::None -> psi,

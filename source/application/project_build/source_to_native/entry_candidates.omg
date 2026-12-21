@@ -43,7 +43,7 @@ public machine append_installed_target(
     generation: u32,
     workspace: @mutable InstalledProjection,
     input: @mutable |publisher|::CanonicalPublishInput
-) -> bool
+) -> bool8
     crashes? Trap {
     transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
@@ -85,7 +85,7 @@ machine append_projection(
     types: @|typed|::TypedSyntaxSideTable,
     policy: @mutable |plans|::PolicyBody,
     input: @mutable |publisher|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let declaration: u64 = names.declaration.length;
     let application: u64 = names.application.length;
     let surface: u64 = names.service.length;
@@ -177,7 +177,7 @@ public machine project_installed_entry(
             let input: @[u8] = @bytes[..sources.byte_count];
             // Only UEFI has a target-specific helper closure without entry_shapes.omg.
             let shapes: |driver|::EntryContractSourceFile = |seed|::installed_shapes_file(sources, bytes, profile.entry_contract);
-            let complete: bool = slot.owner == |targets|::PROFILE_UEFI_X64 || shapes.is_selected;
+            let complete: bool8 = slot.owner == |targets|::PROFILE_UEFI_X64 || shapes.is_selected;
             transition file.is_selected && complete {
                 false -> |vocabulary|::Binding::Refused,
                 true -> {
@@ -271,7 +271,7 @@ machine complete_parents(
     workspace: @|frontend|::Workspace,
     surface: @mutable |projection|::LocalSurface,
     storage: @mutable |storage_parent|::Page
-) -> bool
+) -> bool8
     crashes? Trap {
     let index: u64 = workspace.file_index;
     let count: u64 = sources.file_count;
@@ -317,7 +317,7 @@ machine complete_parents(
         files: @[|driver|::EntryContractSourceFile],
         first: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= files.length
         terminates by files.length - index {
         transition {
@@ -355,7 +355,7 @@ machine retain_selected(
     storage: @|storage_parent|::Page,
     generation: u32,
     names: @mutable |identity|::Names
-) -> bool {
+) -> bool8 {
     let index: u64 = workspace.file_index;
     transition surface.selection {
         |frontend|::Selection::Selected { source_id,.. } ->

@@ -20,21 +20,21 @@ const MAX_PREDICATE_STACK_FACTS: u64 = 4294967296u64;
 const PREDICATE_UNPUSHED_WEIGHT: u64 = 65538u64;
 
 public data FormalSlot [copy] {
-    erased: bool;
-    is_record: bool;
-    is_borrowed: bool;
-    has_scalar_value: bool;
+    erased: bool8;
+    is_record: bool8;
+    is_borrowed: bool8;
+    has_scalar_value: bool8;
     scalar_value_id: u64;
 }
 
 public data DomainDef [copy] {
     domain_id: u64;
-    has_predicates: bool;
-    has_parent: bool;
+    has_predicates: bool8;
+    has_parent: bool8;
     parent_domain: u64;
     carrier_id: u64;
-    requires_result_membership: bool;
-    complete_theory: bool;
+    requires_result_membership: bool8;
+    complete_theory: bool8;
     facts_start: u64;
     facts_len: u64;
 }
@@ -42,8 +42,8 @@ public data DomainDef [copy] {
 public data DomainFact [copy] {
     kind: u64;
     target_domain: u64;
-    is_parent_fact: bool;
-    states_nothing: bool;
+    is_parent_fact: bool8;
+    states_nothing: bool8;
     fact_id: u64;
 }
 
@@ -67,7 +67,7 @@ machine formal_scalar_loop(
     slots: @[FormalSlot],
     value_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= slots.length
     terminates by slots.length - idx {
     match idx < slots.length {
@@ -87,7 +87,7 @@ machine formal_place_root_loop(
     target_root: u64,
     idx: u64,
     place_counter: u64
-) -> bool
+) -> bool8
     requires idx <= slots.length
     requires place_counter <= idx
     terminates by slots.length - idx {
@@ -112,9 +112,9 @@ machine formal_place_root_loop(
 // O(N) single-pass replacement for the O(N^2) formal_place scan in read_runtime_membership.
 public machine formal_subject_matches(
     slots: @[FormalSlot],
-    is_scalar_value: bool,
+    is_scalar_value: bool8,
     target_id: u64
-) -> bool {
+) -> bool8 {
     match is_scalar_value {
         true -> formal_scalar_loop(slots, target_id, 0u64),
         false -> formal_place_root_loop(slots, target_id, 0u64, 0u64)
@@ -126,7 +126,7 @@ machine contains_u64(
     len: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length
     requires idx <= len
     terminates by len - idx {
@@ -191,8 +191,8 @@ machine append_chain_rev(
         false -> {
             let next_pos: u64 = pos - 1u64;
             let cand: u64 = chain[next_pos];
-            let already_member: bool = contains_u64(members, members.length, cand, 0u64);
-            let already_anc: bool = contains_u64(@ancestors[..], anc_len, cand, 0u64);
+            let already_member: bool8 = contains_u64(members, members.length, cand, 0u64);
+            let already_anc: bool8 = contains_u64(@ancestors[..], anc_len, cand, 0u64);
             match already_member || already_anc {
                 true -> append_chain_rev(chain, next_pos, members, ancestors, anc_len),
                 false ->
@@ -250,12 +250,12 @@ public machine collect_ancestor_domains(
 
 machine contains_expanded(
     expanded_dom: @[u64],
-    expanded_nested: @[bool],
+    expanded_nested: @[bool8],
     len: u64,
     dom: u64,
-    nested: bool,
+    nested: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= expanded_dom.length
     requires len <= expanded_nested.length
     requires idx <= len
@@ -272,7 +272,7 @@ machine contains_expanded(
 
 public data CollectFrame [copy] {
     dom: u64;
-    nested: bool;
+    nested: bool8;
     f_idx: u64;
     f_end: u64;
 }
@@ -282,7 +282,7 @@ machine visiting_has_dom(
     sp: u64,
     dom: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires sp <= frames.length
     requires idx <= sp
     terminates by sp - idx {
@@ -302,7 +302,7 @@ machine collect_stack_loop(
     frames: @mutable [CollectFrame],
     sp: u64,
     expanded_dom: @mutable [u64],
-    expanded_nested: @mutable [bool],
+    expanded_nested: @mutable [bool8],
     exp_len: u64,
     out_facts: @mutable [u64],
     out_len: u64,
@@ -625,10 +625,10 @@ public machine collect_domain_one(
     defs: @[DomainDef],
     facts: @[DomainFact],
     dom: u64,
-    nested: bool,
+    nested: bool8,
     frames: @mutable [CollectFrame],
     expanded_dom: @mutable [u64],
-    expanded_nested: @mutable [bool],
+    expanded_nested: @mutable [bool8],
     exp_len: u64,
     out_facts: @mutable [u64],
     out_len: u64

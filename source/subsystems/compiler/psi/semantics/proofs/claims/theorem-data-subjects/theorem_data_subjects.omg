@@ -118,7 +118,7 @@ machine slices_equal_loop(
     b_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_start <= a.length
     requires len <= a.length - a_start
     requires b_start <= b.length
@@ -219,7 +219,7 @@ machine find_leaf_exact_loop(
         false -> leaf_len,
         true -> {
             let lf: RecordLeafSpec = leaves[leaf_start + offset];
-            let eq: bool = lf.path_len == query_path.length && lf.scalar_type == scalar_type && lf.path_start <= leaf_paths.length && lf.path_len <= leaf_paths.length - lf.path_start
+            let eq: bool8 = lf.path_len == query_path.length && lf.scalar_type == scalar_type && lf.path_start <= leaf_paths.length && lf.path_len <= leaf_paths.length - lf.path_start
                 && slices_equal_loop(leaf_paths, lf.path_start, query_path, 0u64, lf.path_len, 0u64);
             match eq {
                 true -> offset,
@@ -303,7 +303,7 @@ machine match_prefixed_path(
     path_len: u64,
     prefix: @[u32],
     tail: @[u32]
-) -> bool {
+) -> bool8 {
     match path_start <= leaf_paths.length && prefix.length <= leaf_paths.length - path_start {
         false -> false,
         true -> {
@@ -343,7 +343,7 @@ machine find_leaf_prefixed_loop(
         false -> leaf_len,
         true -> {
             let lf: RecordLeafSpec = leaves[leaf_start + offset];
-            let eq: bool = lf.scalar_type == scalar_type && match_prefixed_path(leaf_paths, lf.path_start, lf.path_len, prefix, tail);
+            let eq: bool8 = lf.scalar_type == scalar_type && match_prefixed_path(leaf_paths, lf.path_start, lf.path_len, prefix, tail);
             match eq {
                 true -> offset,
                 false -> find_leaf_prefixed_loop(leaves, leaf_paths, leaf_start, leaf_len, prefix, tail, scalar_type, offset + 1u64)
@@ -405,14 +405,14 @@ public machine resolve_invariant_field(
 }
 
 public data SumFieldSpec [copy] {
-    erased: bool;
+    erased: bool8;
     kind: u8;
 }
 
 machine check_sum_fields_loop(
     fields: @[SumFieldSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     match idx < fields.length {
@@ -429,10 +429,10 @@ machine check_sum_fields_loop(
 
 // 1:1 port of `sum_shape`.
 public machine validate_sum_shape(
-    is_sum: bool,
-    has_quotient_or_restriction_or_requires: bool,
+    is_sum: bool8,
+    has_quotient_or_restriction_or_requires: bool8,
     fields: @[SumFieldSpec]
-) -> bool {
+) -> bool8 {
     match is_sum && !has_quotient_or_restriction_or_requires {
         false -> false,
         true -> check_sum_fields_loop(fields, 0u64)

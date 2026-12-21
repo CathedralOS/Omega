@@ -17,20 +17,20 @@ use trapping_integer.omg as ti;
 // 1. atomic.omg
 public machine mp_ordering_valid_for_load(
     ordering: u8
-) -> bool {
+) -> bool8 {
     |at|::ordering_valid_for_load(ordering)
 }
 
 public machine mp_ordering_valid_for_store(
     ordering: u8
-) -> bool {
+) -> bool8 {
     |at|::ordering_valid_for_store(ordering)
 }
 
 // 2. float_result_policy.omg
 public machine mp_float_policy_can_trap(
     policy: |fp|::FloatResultPolicy
-) -> bool {
+) -> bool8 {
     |fp|::float_policy_can_trap(policy)
 }
 
@@ -44,6 +44,6 @@ public machine mp_register_input_count(
 // 4. trapping_integer.omg
 public machine mp_trapping_int_is_arith_set(
     op: |ti|::TrappingIntegerOperation
-) -> bool {
+) -> bool8 {
     |ti|::trapping_int_is_arith_set(op)
 }

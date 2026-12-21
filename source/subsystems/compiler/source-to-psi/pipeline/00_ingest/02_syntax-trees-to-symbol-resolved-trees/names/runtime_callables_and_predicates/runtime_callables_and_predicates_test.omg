@@ -358,7 +358,7 @@ public machine test_wired_runtime_callables_and_predicates_entrypoints()
 
     mutable exprs: [|type_predicates|::PredicateExpressionRow; 1];
     let bitmap: [u64; 1] = [0u64];
-    let has_role: bool = |ep|::runtime_callables_has_type_role(@exprs[0u64..0u64], @bitmap[..], 0u32);
+    let has_role: bool8 = |ep|::runtime_callables_has_type_role(@exprs[0u64..0u64], @bitmap[..], 0u32);
     assert_equal_u32(
         match has_role {
             true -> 1u32,

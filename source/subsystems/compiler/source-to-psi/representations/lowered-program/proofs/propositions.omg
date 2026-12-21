@@ -30,7 +30,7 @@ public data PropSpan [copy] {
 
 public data PropInputs [copy] {
     span: PropSpan;
-    complete: bool;
+    complete: bool8;
 }
 
 public data PropNode [copy] {
@@ -42,7 +42,7 @@ public data PropNode [copy] {
 public data MachinePropositionsHeader [copy] {
     body_node_len: u64;
     node_len: u64;
-    body_shared: bool;
+    body_shared: bool8;
     member_len: u64;
     input_value_len: u64;
 }
@@ -52,7 +52,7 @@ public data MachinePropositions {
     inputs: [PropInputs; 64];
     body_node_len: u64;
     node_len: u64;
-    body_shared: bool;
+    body_shared: bool8;
     members: [u64; 128];
     member_len: u64;
     input_values: [u64; 128];
@@ -60,24 +60,24 @@ public data MachinePropositions {
 }
 
 data InspectSummary [copy] {
-    complete: bool;
-    has_single: bool;
+    complete: bool8;
+    has_single: bool8;
     single_span: PropSpan;
-    needs_merge: bool;
+    needs_merge: bool8;
 }
 
 data SpanInternResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: PropSpan;
 }
 
 data CombineInputsResult [copy] {
-    ok: bool;
+    ok: bool8;
     inputs: PropInputs;
 }
 
 data PushMembersResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_sp: u64;
 }
 
@@ -89,14 +89,14 @@ public machine prop_span_empty(
 public machine prop_span_eq(
     a: PropSpan,
     b: PropSpan
-) -> bool {
+) -> bool8 {
     a.start == b.start && a.len == b.len
 }
 
 public machine prop_node_eq(
     a: PropNode,
     b: PropNode
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.a == b.a && a.b == b.b
 }
 
@@ -166,7 +166,7 @@ machine mp_slice_eq_u64(
     len: u64,
     other: @[u64],
     other_len: u64
-) -> bool {
+) -> bool8 {
     transition len == other_len && start <= buf.length && len <= buf.length - start && other_len <= other.length {
         true -> cmp(buf, start, len, other, 0u64),
         _ -> false
@@ -178,7 +178,7 @@ machine mp_slice_eq_u64(
         len: u64,
         other: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= len && start <= buf.length && len <= buf.length - start && len <= other.length
         terminates by len - i {
         transition i < len {
@@ -262,7 +262,7 @@ machine mp_insert_sorted_unique_slice(
     scratch: @mutable [u64],
     len: @mutable u64,
     val: u64
-) -> bool {
+) -> bool8 {
     let cur: u64 = $len;
     transition cur > scratch.length {
         true -> false,
@@ -294,7 +294,7 @@ machine mp_insert_sorted_unique_slice(
                                 true -> true,
                                 _ -> {
                                     let pos: u64 = locate(@scratch[..], 0u64, cur, val);
-                                    let already: bool = match pos < cur {
+                                    let already: bool8 = match pos < cur {
                                         true -> scratch[pos] == val,
                                         _ -> false
                                     };
@@ -630,7 +630,7 @@ machine mp_combine_child_inputs_slice(
                                     },
                                 _ -> {
                                     mutable slen: u64 = 0u64;
-                                    let merged_ok: bool = merge_parts(inputs, @input_values[..], parts, part_len, node_limit, scratch, @mutable slen, 0u64);
+                                    let merged_ok: bool8 = merge_parts(inputs, @input_values[..], parts, part_len, node_limit, scratch, @mutable slen, 0u64);
                                     match !merged_ok {
                                         true -> CombineInputsResult {
                                                 ok: false,
@@ -679,7 +679,7 @@ machine mp_combine_child_inputs_slice(
                 let next: InspectSummary = match child < node_limit {
                     true -> {
                         let ci: PropInputs = inputs[child];
-                        let next_complete: bool = acc.complete && ci.complete;
+                        let next_complete: bool8 = acc.complete && ci.complete;
                         match ci.span.len > 0u64 {
                             true ->
                                 match !acc.has_single {
@@ -728,13 +728,13 @@ machine mp_combine_child_inputs_slice(
         scratch: @mutable [u64],
         slen: @mutable u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= limit && limit <= parts.length && node_limit <= inputs.length
         terminates by limit - i {
         transition i < limit {
             true -> {
                 let child: u64 = parts[i];
-                let step_ok: bool = match child < node_limit {
+                let step_ok: bool8 = match child < node_limit {
                     false -> true,
                     true -> {
                         let sp: PropSpan = inputs[child].span;
@@ -760,7 +760,7 @@ machine mp_combine_child_inputs_slice(
         scratch: @mutable [u64],
         slen: @mutable u64,
         k: u64
-    ) -> bool
+    ) -> bool8
         requires k <= len && start <= input_values.length && len <= input_values.length - start
         terminates by len - k {
         transition k < len {
@@ -922,7 +922,7 @@ public machine mp_is_declaration_identity_slice(
     nodes: @[PropNode],
     node_len: u64,
     fact_id: u64
-) -> bool {
+) -> bool8 {
     let limit: u64 = match node_len <= nodes.length {
         true -> node_len,
         _ -> nodes.length
@@ -936,7 +936,7 @@ public machine mp_is_declaration_identity_slice(
 public machine mp_is_declaration_identity(
     mp: @MachinePropositions,
     fact_id: u64
-) -> bool {
+) -> bool8 {
     mp_is_declaration_identity_slice(@mp.nodes[..], mp.node_len, fact_id)
 }
 
@@ -952,7 +952,7 @@ public machine mp_conjuncts_slice(
     out_len: @mutable u64,
     stack: @mutable [u64],
     visited: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition node_len > nodes.length || root >= node_len {
         true -> false,
         _ -> {
@@ -1051,7 +1051,7 @@ public machine mp_conjuncts_slice(
         rem_unvisited: u64,
         out: @mutable [u64],
         out_len: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires limit <= nodes.length && limit <= visited.length && limit < MP_CONJUNCT_TRAVERSAL_STRIDE
         requires stack.length < MP_CONJUNCT_TRAVERSAL_STRIDE && sp_val <= stack.length && rem_unvisited < MP_CONJUNCT_TRAVERSAL_STRIDE
         terminates by MP_CONJUNCT_TRAVERSAL_STRIDE * rem_unvisited + sp_val {
@@ -1102,7 +1102,7 @@ public machine mp_conjuncts(
     root: u64,
     out: @mutable [u64],
     out_len: @mutable u64
-) -> bool {
+) -> bool8 {
     mutable stack: [u64; 32];
     mutable visited: [u8; 64];
     mp_conjuncts_slice(@mp.nodes[..], mp.node_len, @mp.members[..], root, out, out_len, @mutable stack[..], @mutable visited[..])

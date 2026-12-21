@@ -41,11 +41,11 @@ public data PureEvaluationReceipt [copy] {
     machine_sym: SymbolKey;
     requester_sym: SymbolKey;
     caller_sym: SymbolKey;
-    requested_by_constant: bool;
+    requested_by_constant: bool8;
     arguments_token: u64;
     inputs_token: u64;
-    has_execution: bool;
-    execution_inputs_ok: bool;
+    has_execution: bool8;
+    execution_inputs_ok: bool8;
     execution_total_units: u64;
     outcome: EvaluationOutcome;
     usage_schedule_marker: u32;
@@ -56,7 +56,7 @@ public data PureEvaluationReceipt [copy] {
 }
 
 public data ReachLookupResult [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     len: u64;
 }
@@ -64,13 +64,13 @@ public data ReachLookupResult [copy] {
 public machine symbol_key_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
 public machine receipt_has_complete_usage(
     rec: @PureEvaluationReceipt
-) -> bool {
+) -> bool8 {
     match rec.kind {
         ReceiptKind::CanonicalScalar -> rec.outcome in EvaluationOutcome::Returned,
         ReceiptKind::Invocation -> rec.outcome in EvaluationOutcome::Materialized
@@ -82,7 +82,7 @@ public machine receipt_require_site(
     machine_sym: SymbolKey,
     requester_sym: SymbolKey,
     caller_sym: SymbolKey,
-    requested_by_constant: bool,
+    requested_by_constant: bool8,
     arguments_token: u64,
     inputs_token: u64
 ) -> u8 {
@@ -180,7 +180,7 @@ machine hash_symbol_key(
 public data ConstantReachCursor [copy] {
     count: u64;
     pool_len: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data ReceiptCursor [copy] {
@@ -232,7 +232,7 @@ machine place_u32_slot(
     entry_index: u64,
     slot_position: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires entry_index < 4294967295u64 && slot_position < slots.length
     terminates by remaining_probes {
     transition remaining_probes == 0u64 {
@@ -312,7 +312,7 @@ machine promote_reaches_into(
     count: u64,
     slots: @mutable [u32],
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= keys.length && entry_index <= count && slots.length > 0u64
     terminates by count - entry_index {
     transition entry_index == count {
@@ -356,7 +356,7 @@ public machine accounting_constant_reach_from(
     reach_lens: @[u64],
     count: u64,
     reach_slots: @[u32],
-    promoted: bool,
+    promoted: bool8,
     symbol: SymbolKey
 ) -> ReachLookupResult
     requires count <= reach_keys.length && count <= reach_starts.length && count <= reach_lens.length {
@@ -408,7 +408,7 @@ machine record_constant_reach_span_into(
     src_pool: @[SymbolKey],
     src_start: u64,
     src_len: u64
-) -> bool
+) -> bool8
     requires cursor.count <= reach_keys.length
         && cursor.count <= reach_starts.length
         && cursor.count <= reach_lens.length
@@ -532,7 +532,7 @@ public machine accounting_record_constant_reach_into(
     cursor: @mutable ConstantReachCursor,
     symbol: SymbolKey,
     reached: @[SymbolKey]
-) -> bool
+) -> bool8
     requires cursor.count <= reach_keys.length
         && cursor.count <= reach_starts.length
         && cursor.count <= reach_lens.length
@@ -552,7 +552,7 @@ public machine accounting_push_receipt_into(
     cursor: @mutable ReceiptCursor,
     rec: PureEvaluationReceipt,
     source: @[u64]
-) -> bool
+) -> bool8
     requires cursor.count <= receipts.length
     ensures cursor.count <= receipts.length {
     transition cursor.count < receipts.length && cursor.attribution_len <= attribution.length && rec.attr_count <= attribution.length - cursor.attribution_len
@@ -593,7 +593,7 @@ public machine accounting_push_receipt_into(
 public machine accounting_has_complete_usage_from(
     receipts: @[PureEvaluationReceipt],
     count: u64
-) -> bool
+) -> bool8
     requires count <= receipts.length {
     scan(receipts, 0u64, count)
 
@@ -601,7 +601,7 @@ public machine accounting_has_complete_usage_from(
         receipts: @[PureEvaluationReceipt],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= receipts.length && i <= n
         terminates by n - i {
         transition i < n {
@@ -649,7 +649,7 @@ machine contains_occurrence_slice(
     limit: u64,
     kind: ReceiptKind,
     occ_id: u64
-) -> bool
+) -> bool8
     requires limit <= receipts.length {
     scan(receipts, 0u64, limit, kind, occ_id)
 
@@ -659,7 +659,7 @@ machine contains_occurrence_slice(
         limit: u64,
         kind: ReceiptKind,
         occ_id: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= receipts.length && i <= limit
         terminates by limit - i {
         transition i < limit {
@@ -694,7 +694,7 @@ public machine accounting_append_into(
     src_reach_count: u64,
     src_reach_pool: @[SymbolKey],
     src_reach_pool_len: u64
-) -> bool
+) -> bool8
     requires dst_receipt_cursor.count <= dst_receipts.length
         && dst_reach_cursor.count <= dst_reach_keys.length
         && dst_reach_cursor.count <= dst_reach_starts.length
@@ -743,7 +743,7 @@ public machine accounting_append_into(
         src_reach_pool_len: u64,
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires dst_cursor.count <= dst_reach_keys.length
             && dst_cursor.count <= dst_reach_starts.length
             && dst_cursor.count <= dst_reach_lens.length
@@ -809,7 +809,7 @@ public machine accounting_append_into(
         src_attribution: @[u64],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires dst_cursor.count <= dst_receipts.length && n <= src_receipts.length && i <= n
         ensures dst_cursor.count <= dst_receipts.length
         terminates by n - i {

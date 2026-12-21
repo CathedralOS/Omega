@@ -27,7 +27,7 @@ const RANKING_PHASE2_WEIGHT: u64 = 65537u64;
 const RANKING_FREE_OUT_WEIGHT: u64 = 65539u64;
 
 public data DistanceOrderPlan [copy] {
-    eval_upper_first: bool;
+    eval_upper_first: bool8;
     lower_context: u64;
     upper_context: u64;
 }
@@ -37,11 +37,11 @@ public data RankExprNode [copy] {
     value: u64;
     child0: u64;
     child1: u64;
-    call_is_plain_machine: bool;
+    call_is_plain_machine: bool8;
 }
 
 public data SubstResult [copy] {
-    ok: bool;
+    ok: bool8;
     root_id: u64;
     node_count: u64;
 }
@@ -49,7 +49,7 @@ public data SubstResult [copy] {
 public machine is_supported_rank_integer(
     width_kind: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     match width_kind == WIDTH_BITS {
         true -> bits > 0u64,
         false -> width_kind == WIDTH_PARAMETER
@@ -57,8 +57,8 @@ public machine is_supported_rank_integer(
 }
 
 public machine plan_distance_operands(
-    lower_anonymous: bool,
-    upper_anonymous: bool
+    lower_anonymous: bool8,
+    upper_anonymous: bool8
 ) -> DistanceOrderPlan {
     match lower_anonymous && !upper_anonymous {
         true -> DistanceOrderPlan {
@@ -90,7 +90,7 @@ machine match_segments_loop(
     measure_segments: @[u64],
     owner_segments: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= owner_segments.length
     requires owner_segments.length <= measure_segments.length
     terminates by owner_segments.length - idx {
@@ -107,7 +107,7 @@ machine match_segments_loop(
 public machine measure_owner_prefix_matches(
     measure_segments: @[u64],
     owner_segments: @[u64]
-) -> bool {
+) -> bool8 {
     match measure_segments.length < 2u64 {
         true -> true,
         false -> {
@@ -212,9 +212,9 @@ machine subst_loop(
                                                 false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
                                             },
                                         false -> {
-                                            let is_unary: bool = node.kind == EXPR_FIELD || node.kind == EXPR_COLLECTION_MEASURE || node.kind == EXPR_REQUALIFY
+                                            let is_unary: bool8 = node.kind == EXPR_FIELD || node.kind == EXPR_COLLECTION_MEASURE || node.kind == EXPR_REQUALIFY
                                                 || node.kind == EXPR_CAST || (node.kind == EXPR_CALL && node.call_is_plain_machine);
-                                            let is_binary: bool = node.kind == EXPR_INDEX || node.kind == EXPR_STRICT;
+                                            let is_binary: bool8 = node.kind == EXPR_INDEX || node.kind == EXPR_STRICT;
                                             match is_unary {
                                                 true ->
                                                     match free_out > 0u64 && sp < frame_node.length {

@@ -28,7 +28,7 @@ machine core_entries(
     rows: @[|member|::Entry],
     tree_rows: @mutable |selected|::Selection,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition {
@@ -70,7 +70,7 @@ machine default_build(
     workspace: @mutable |owner|::SemanticInputs,
     encoder: @mutable |dde|::DomainDigestEncoder,
     buffer: @mutable [u8]
-) -> bool {
+) -> bool8 {
     let slot: |tree|::LookupResult = |tree|::lookup_entry(rows, bytes, "defaults/build.omg");
     transition {
         !slot.found || slot.index >= rows.length -> false,
@@ -111,7 +111,7 @@ machine default_build(
 machine begin(
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -132,7 +132,7 @@ machine begin(
                 _ -> {
                     let rows: @[|tree|::TreeEntryRef] = @workspace.snapshot.rows[..workspace.snapshot.count];
                     let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(@mutable workspace.encoder, @library.bytes[..used], rows);
-                    let saved: bool = core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision(@mutable workspace.revisions, core.digest)
+                    let saved: bool8 = core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision(@mutable workspace.revisions, core.digest)
                         && default_build(
                         @library.bytes[..used],
                         rows,
@@ -154,8 +154,8 @@ machine add_members(
     selection: @mutable |selected|::Selection,
     bytes: @[u8],
     index: u64,
-    entry_mode: bool
-) -> bool
+    entry_mode: bool8
+) -> bool8
     requires index <= inputs.retained
     terminates by inputs.retained - index {
     transition {
@@ -163,7 +163,7 @@ machine add_members(
         index >= inputs.files.length || index > inputs.captured.executable.length -> false,
         _ -> {
             let file: |custody|::SourceFile = inputs.files[index];
-            let mode: bool = match index == 0 {
+            let mode: bool8 = match index == 0 {
                 true -> entry_mode,
                 false -> inputs.captured.executable[index - 1]
             };
@@ -188,7 +188,7 @@ machine seal(
     bytes: @[u8],
     workspace: @mutable Workspace,
     output: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     let n: u64 = workspace.snapshot.count;
     let revisions: u64 = workspace.revisions.count;
     mutable edges: [|owner|::ResolvedDependencyEdgeRow; 0];
@@ -214,12 +214,12 @@ machine seal(
 }
 
 public machine direct(
-    executable: bool,
+    executable: bool8,
     inputs: @|sources|::Workspace,
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace,
     output: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {

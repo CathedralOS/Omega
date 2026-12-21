@@ -21,34 +21,34 @@ public data BinderEntry [copy] {
 }
 
 public data MachineInterfaceFlags [copy] {
-    body_is_present: bool;
-    has_bodyless_signature: bool;
+    body_is_present: bool8;
+    has_bodyless_signature: bool8;
     supply_mode: u8;
-    specializes_sealed_header: bool;
-    has_attached_data_symbol: bool;
-    has_attached_data_application: bool;
-    has_generic_data_template: bool;
-    has_spelling: bool;
-    owned_data_empty: bool;
-    structural_type_equations_pending: bool;
-    service_reach_is_installation_bound: bool;
-    termination_no_guarantee: bool;
-    invokes_span_valid: bool;
-    plain_satisfies: bool;
-    plain_service_reach: bool;
-    has_proof_output_calls: bool;
-    has_evidence_forwardings: bool;
+    specializes_sealed_header: bool8;
+    has_attached_data_symbol: bool8;
+    has_attached_data_application: bool8;
+    has_generic_data_template: bool8;
+    has_spelling: bool8;
+    owned_data_empty: bool8;
+    structural_type_equations_pending: bool8;
+    service_reach_is_installation_bound: bool8;
+    termination_no_guarantee: bool8;
+    invokes_span_valid: bool8;
+    plain_satisfies: bool8;
+    plain_service_reach: bool8;
+    has_proof_output_calls: bool8;
+    has_evidence_forwardings: bool8;
 }
 
 public data RankingCustodyCheck [copy] {
-    has_witness: bool;
-    has_custody: bool;
+    has_witness: bool8;
+    has_custody: bool8;
     witness_subject_count: u64;
     custody_subject_count: u64;
     witness_view_argument_count: u64;
     custody_view_argument_count: u64;
-    witness_has_rank_range: bool;
-    custody_has_rank_range: bool;
+    witness_has_rank_range: bool8;
+    custody_has_rank_range: bool8;
 }
 
 public data SymbolRebindingPair [copy] {
@@ -57,21 +57,21 @@ public data SymbolRebindingPair [copy] {
 }
 
 public data SymbolLookupResult [copy] {
-    found: bool;
+    found: bool8;
     copied_symbol: SymbolKey;
 }
 
 machine symbol_less(
     left_key: SymbolKey,
     right_key: SymbolKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation < right_key.generation)
 }
 
 machine symbol_equal(
     left_key: SymbolKey,
     right_key: SymbolKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
 }
 
@@ -79,7 +79,7 @@ machine is_strictly_sorted_symbols_loop(
     symbols: @[SymbolKey],
     check_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires check_index <= last_index, last_index < symbols.length
     terminates by last_index - check_index {
     transition check_index < last_index {
@@ -182,7 +182,7 @@ machine has_duplicate_adjacent_symbols_loop(
     symbols: @[SymbolKey],
     check_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires check_index <= last_index, last_index < symbols.length
     terminates by last_index - check_index {
     transition check_index < last_index {
@@ -200,12 +200,12 @@ machine has_duplicate_adjacent_symbols_loop(
 public machine normalize_and_validate_unique_binders(
     binders: @mutable [SymbolKey],
     binder_count: u64
-) -> bool
+) -> bool8
     requires binder_count <= binders.length {
     match binder_count <= 1u64 {
         true -> true,
         false -> {
-            let already_strictly_sorted: bool = is_strictly_sorted_symbols_loop(binders, 0u64, binder_count - 1u64);
+            let already_strictly_sorted: bool8 = is_strictly_sorted_symbols_loop(binders, 0u64, binder_count - 1u64);
             match already_strictly_sorted {
                 true -> true,
                 false -> {
@@ -222,7 +222,7 @@ machine contains_symbol_binary_search_loop(
     low_index: u64,
     remaining_span: u64,
     target_symbol: SymbolKey
-) -> bool
+) -> bool8
     requires low_index <= sorted_symbols.length, remaining_span <= sorted_symbols.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -252,7 +252,7 @@ machine child_binders_allowed_loop(
     enclosing_count: u64,
     child_binders: @[BinderEntry],
     child_index: u64
-) -> bool
+) -> bool8
     requires enclosing_count <= enclosing_binders.length, child_index <= child_binders.length
     terminates by child_binders.length - child_index {
     transition child_index < child_binders.length {
@@ -277,7 +277,7 @@ public machine nested_child_binders_allowed(
     enclosing_binders: @[SymbolKey],
     enclosing_count: u64,
     child_binders: @[BinderEntry]
-) -> bool
+) -> bool8
     requires enclosing_count <= enclosing_binders.length {
     child_binders_allowed_loop(enclosing_binders, enclosing_count, child_binders, 0u64)
 }
@@ -286,11 +286,11 @@ public machine nested_child_binders_allowed(
 // ahead of conformance-edge, service-reach, proof-output, and forwarding scans.
 public machine machine_interface_is_copyable(
     flags: MachineInterfaceFlags
-) -> bool {
-    let sealed_header: bool = flags.has_bodyless_signature && (flags.supply_mode == SUPPLY_MODE_BOUNDARY || flags.supply_mode == SUPPLY_MODE_COMPILER_PROVIDED)
+) -> bool8 {
+    let sealed_header: bool8 = flags.has_bodyless_signature && (flags.supply_mode == SUPPLY_MODE_BOUNDARY || flags.supply_mode == SUPPLY_MODE_COMPILER_PROVIDED)
         && flags.specializes_sealed_header;
-    let attached_any: bool = flags.has_attached_data_symbol || flags.has_attached_data_application || flags.has_generic_data_template;
-    let attached_namespace_only: bool = attached_any && (sealed_header || !flags.has_spelling);
+    let attached_any: bool8 = flags.has_attached_data_symbol || flags.has_attached_data_application || flags.has_generic_data_template;
+    let attached_namespace_only: bool8 = attached_any && (sealed_header || !flags.has_spelling);
     ((flags.body_is_present && flags.supply_mode == SUPPLY_MODE_CHECKED_BODY) || sealed_header) && flags.owned_data_empty && (!flags.has_attached_data_symbol
         || attached_namespace_only) && (!flags.has_attached_data_application || attached_namespace_only) && (!flags.has_generic_data_template
         || attached_namespace_only) && !flags.structural_type_equations_pending && !flags.service_reach_is_installation_bound && (sealed_header
@@ -301,7 +301,7 @@ public machine machine_interface_is_copyable(
 // Mirrors `copied_parts` termination witness vs. ranking expression custody check.
 public machine ranking_witness_custody_matches(
     check: RankingCustodyCheck
-) -> bool {
+) -> bool8 {
     match {
         !check.has_witness && !check.has_custody -> true,
         check.has_witness && check.has_custody ->
@@ -360,7 +360,7 @@ public machine is_symbol_in_bound_operands(
     sorted_bound_parameters: @[SymbolKey],
     bound_count: u64,
     candidate_symbol: SymbolKey
-) -> bool
+) -> bool8
     requires bound_count <= sorted_bound_parameters.length {
     match {
         candidate_symbol.arena_index == 0 || bound_count == 0 -> false,
@@ -372,8 +372,8 @@ public machine is_symbol_in_bound_operands(
 // Mirrors the empty-equation early exit in `copy::reference_with_declared_lifetime`.
 public machine should_scan_declared_type_equations(
     declared_type_equation_count: u64,
-    is_elided_reference: bool
-) -> bool {
+    is_elided_reference: bool8
+) -> bool8 {
     declared_type_equation_count > 0u64 && is_elided_reference
 }
 
@@ -387,7 +387,7 @@ public const SYMBOL_KIND_OTHER: u8 = 0u8;
 
 // Mirrors `SymbolKind`-dispatched machine lookup in `copy::generate`.
 public machine classify_callable_entry_lookup(
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol_kind: u8
 ) -> u8 {
     match {

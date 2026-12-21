@@ -55,7 +55,7 @@ public const CLOCK_ADMIT_ERR_CLOSED_TYPES: u8 = 3u8;
 public const CLOCK_ADMIT_ERR_EXACT_FOREIGN_CALL: u8 = 4u8;
 
 public data ClockSelectionResult [copy] {
-    matched: bool;
+    matched: bool8;
     namespace: u8;
     implementation: u8;
 }
@@ -69,25 +69,25 @@ public data ClockValidationInput [copy] {
     scalar_param_2: u8;
     structural_param_count: u64;
     structural_access: u8;
-    structural_is_unrestricted: bool;
-    structural_has_qualifications: bool;
+    structural_is_unrestricted: bool8;
+    structural_has_qualifications: bool8;
     windows_word_carrier: u8;
     param_order_count: u64;
     param_order_0: u8;
     param_order_1: u8;
     param_order_2: u8;
     result_kind: u8;
-    timespec_layout_found: bool;
+    timespec_layout_found: bool8;
     timespec_byte_size: u64;
     timespec_alignment: u64;
-    closed_types_available: bool;
-    exact_foreign_call_admitted: bool;
+    closed_types_available: bool8;
+    exact_foreign_call_admitted: bool8;
 }
 
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_loop(left_bytes, right_bytes, 0u64)
@@ -97,7 +97,7 @@ machine bytes_equal(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
@@ -116,9 +116,9 @@ public machine select_clock_syscall(
     target_profile: u8,
     syscall_number: u64
 ) -> ClockSelectionResult {
-    let is_read_timespec: bool = (target_profile == TARGET_LINUX_X64 && syscall_number == 228u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 113u64);
-    let is_poll: bool = target_profile == TARGET_LINUX_X64 && syscall_number == 7u64;
-    let is_nanosleep: bool = (target_profile == TARGET_LINUX_X64 && syscall_number == 35u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 101u64);
+    let is_read_timespec: bool8 = (target_profile == TARGET_LINUX_X64 && syscall_number == 228u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 113u64);
+    let is_poll: bool8 = target_profile == TARGET_LINUX_X64 && syscall_number == 7u64;
+    let is_nanosleep: bool8 = (target_profile == TARGET_LINUX_X64 && syscall_number == 35u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 101u64);
     match is_read_timespec {
         true -> ClockSelectionResult {
                 matched: true,
@@ -155,7 +155,7 @@ public machine select_clock_darwin_dylib(
     install_name: @[u8],
     symbol: @[u8]
 ) -> ClockSelectionResult {
-    let darwin_target: bool = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
+    let darwin_target: bool8 = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
     let expected_dylib: [u8; 26] = "/usr/lib/libSystem.B.dylib";
     match !darwin_target || !bytes_equal(install_name, @expected_dylib[..]) {
         true -> ClockSelectionResult {
@@ -214,7 +214,7 @@ public machine select_clock_windows_pe(
     library_name: @[u8],
     export_name: @[u8]
 ) -> ClockSelectionResult {
-    let windows_target: bool = target_profile == TARGET_WINDOWS_X64 || target_profile == TARGET_WINDOWS_ARM64;
+    let windows_target: bool8 = target_profile == TARGET_WINDOWS_X64 || target_profile == TARGET_WINDOWS_ARM64;
     let expected_dll: [u8; 12] = "kernel32.dll";
     match !windows_target || !bytes_equal(library_name, @expected_dll[..]) {
         true -> ClockSelectionResult {
@@ -271,7 +271,7 @@ public machine select_clock_windows_pe(
 // Windows Sleep as serial timer waits; rejects other clock operations.
 public machine clock_impl_is_timer_wait(
     implementation: u8
-) -> bool {
+) -> bool8 {
     implementation == CLOCK_IMPL_POLL || implementation == CLOCK_IMPL_WIN_SLEEP
 }
 
@@ -279,15 +279,15 @@ public machine clock_impl_is_timer_wait(
 // access permissions (`MutableBorrow` for ReadTimespec; shared or mutable for Nanosleep).
 public machine admit_clock_timespec_loan(
     structural_param_count: u64,
-    layout_found: bool,
+    layout_found: bool8,
     implementation: u8,
     access: u8,
-    is_unrestricted: bool,
-    has_qualifications: bool,
+    is_unrestricted: bool8,
+    has_qualifications: bool8,
     byte_size: u64,
     alignment: u64
 ) -> u8 {
-    let access_valid: bool = match implementation == CLOCK_IMPL_READ_TIMESPEC {
+    let access_valid: bool8 = match implementation == CLOCK_IMPL_READ_TIMESPEC {
         true -> access == CLOCK_ACCESS_MUTABLE_BORROW,
         false ->
             match implementation == CLOCK_IMPL_NANOSLEEP {
@@ -303,7 +303,7 @@ public machine admit_clock_timespec_loan(
 
 machine windows_word_loan_valid(
     input: ClockValidationInput
-) -> bool {
+) -> bool8 {
     let expected_carrier: u8 = match input.implementation == CLOCK_IMPL_WIN_FILETIME {
         true -> CLOCK_CARRIER_U64,
         false -> CLOCK_CARRIER_I64
@@ -316,14 +316,14 @@ machine windows_word_loan_valid(
 public machine validate_clock_admission(
     input: ClockValidationInput
 ) -> u8 {
-    let selector_valid: bool = input.scalar_param_count == 1u64 && (input.scalar_param_0 == CLOCK_CARRIER_I32 || input.scalar_param_0 == CLOCK_CARRIER_U32);
-    let status_valid: bool = input.result_kind == CLOCK_RESULT_UNIT || input.result_kind == CLOCK_RESULT_I32 || (input.namespace == CLOCK_NS_LINUX
+    let selector_valid: bool8 = input.scalar_param_count == 1u64 && (input.scalar_param_0 == CLOCK_CARRIER_I32 || input.scalar_param_0 == CLOCK_CARRIER_U32);
+    let status_valid: bool8 = input.result_kind == CLOCK_RESULT_UNIT || input.result_kind == CLOCK_RESULT_I32 || (input.namespace == CLOCK_NS_LINUX
         && input.result_kind == CLOCK_RESULT_I64);
-    let is_win_word: bool = input.implementation == CLOCK_IMPL_WIN_COUNTER || input.implementation == CLOCK_IMPL_WIN_FREQUENCY || input.implementation == CLOCK_IMPL_WIN_FILETIME;
+    let is_win_word: bool8 = input.implementation == CLOCK_IMPL_WIN_COUNTER || input.implementation == CLOCK_IMPL_WIN_FREQUENCY || input.implementation == CLOCK_IMPL_WIN_FILETIME;
 
-    let shape_and_order_valid: bool = match is_win_word {
+    let shape_and_order_valid: bool8 = match is_win_word {
         true -> {
-            let result_ok: bool = match input.implementation == CLOCK_IMPL_WIN_FILETIME {
+            let result_ok: bool8 = match input.implementation == CLOCK_IMPL_WIN_FILETIME {
                 true -> input.result_kind == CLOCK_RESULT_UNIT,
                 false -> input.result_kind == CLOCK_RESULT_I32
             };
@@ -368,7 +368,7 @@ public machine validate_clock_admission(
     match !shape_and_order_valid {
         true -> CLOCK_ADMIT_ERR_SHAPE_OR_ORDER,
         false -> {
-            let needs_timespec: bool = input.implementation == CLOCK_IMPL_READ_TIMESPEC || input.implementation == CLOCK_IMPL_NANOSLEEP;
+            let needs_timespec: bool8 = input.implementation == CLOCK_IMPL_READ_TIMESPEC || input.implementation == CLOCK_IMPL_NANOSLEEP;
             let timespec_status: u8 = match needs_timespec {
                 true ->
                     admit_clock_timespec_loan(

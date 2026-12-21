@@ -58,7 +58,7 @@ public data CandidateInputsResult [copy] {
 }
 
 data SearchSlot [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -107,7 +107,7 @@ machine roster_contains(
     roster: @[OccurrenceRosterEntry],
     package_id: u32,
     purpose: u8
-) -> bool {
+) -> bool8 {
     scan(roster, package_id, purpose, 0u64)
 
     machine scan(
@@ -115,7 +115,7 @@ machine roster_contains(
         package_id: u32,
         purpose: u8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= roster.length
         terminates by roster.length - i {
         transition i < roster.length {
@@ -132,7 +132,7 @@ machine roster_contains(
 machine group_has_role(
     group: @ConsumerBindingGroup,
     role: u8
-) -> bool {
+) -> bool8 {
     transition group.binding_count > MAX_BINDINGS_PER_CONSUMER {
         true -> false,
         false -> scan(group, role, group.binding_count, 0u64)
@@ -143,7 +143,7 @@ machine group_has_role(
         role: u8,
         limit: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= MAX_BINDINGS_PER_CONSUMER && i <= limit
         terminates by limit - i {
         transition i < limit {
@@ -253,7 +253,7 @@ public machine semantic_bindings_by_consumer_into(
     custody_entries: @[|rs|::SourceCustodyEntry],
     custody_count: u64,
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     roster: @[OccurrenceRosterEntry],
     inputs: @[ConsumerScopedSemanticBindingReviewInput],
@@ -294,7 +294,7 @@ public machine semantic_bindings_by_consumer_into(
         custody_entries: @[|rs|::SourceCustodyEntry],
         custody_count: u64,
         target_profile_id: u32,
-        has_execution_profile: bool,
+        has_execution_profile: bool8,
         execution_profile_id: u32,
         roster: @[OccurrenceRosterEntry],
         inputs: @[ConsumerScopedSemanticBindingReviewInput],
@@ -327,13 +327,14 @@ public machine semantic_bindings_by_consumer_into(
                                 },
                             _ -> {
                                 let ctx: |rs|::PackageCheckedContext = inp.checked_context;
-                                let valid_purpose: bool = ctx.purpose == |rs|::PURPOSE_PRODUCT || ctx.purpose == |rs|::PURPOSE_BUILD;
-                                let target_matches: bool = match ctx.purpose == |rs|::PURPOSE_PRODUCT {
+                                let valid_purpose: bool8 = ctx.purpose == |rs|::PURPOSE_PRODUCT || ctx.purpose == |rs|::PURPOSE_BUILD;
+                                let target_matches: bool8 = match ctx.purpose == |rs|::PURPOSE_PRODUCT {
                                     true -> ctx.target_id == target_profile_id,
                                     _ -> ctx.purpose == |rs|::PURPOSE_BUILD && has_execution_profile && ctx.target_id == execution_profile_id
                                 };
-                                let exec_matches: bool = ctx.has_build_execution_profile == has_execution_profile && (!has_execution_profile || ctx.build_execution_profile_id == execution_profile_id);
-                                let context_ok: bool = valid_purpose && roster_contains(roster, consumer, ctx.purpose) && target_matches && exec_matches;
+                                let exec_matches: bool8 = ctx.has_build_execution_profile == has_execution_profile && (!has_execution_profile
+                                    || ctx.build_execution_profile_id == execution_profile_id);
+                                let context_ok: bool8 = valid_purpose && roster_contains(roster, consumer, ctx.purpose) && target_matches && exec_matches;
                                 match context_ok {
                                     false ->
                                         SemanticBindingsSliceResult {
@@ -346,7 +347,7 @@ public machine semantic_bindings_by_consumer_into(
                                         let grp_slot: SearchSlot = bsearch_consumer_group(@out_groups[..], group_count, consumer, ctx.purpose);
                                         match grp_slot.found && grp_slot.slot < group_count {
                                             true -> {
-                                                let has_role: bool = group_has_role(@out_groups[grp_slot.slot], role);
+                                                let has_role: bool8 = group_has_role(@out_groups[grp_slot.slot], role);
                                                 match has_role {
                                                     true ->
                                                         SemanticBindingsSliceResult {
@@ -442,7 +443,7 @@ public machine semantic_bindings_by_consumer_into(
 public machine semantic_bindings_by_consumer(
     closure: @|rs|::SourceCustodyClosure,
     target_profile_id: u32,
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     execution_profile_id: u32,
     roster: @[OccurrenceRosterEntry],
     inputs: @[ConsumerScopedSemanticBindingReviewInput],
@@ -540,10 +541,10 @@ public machine candidate_semantic_binding_inputs_slice(
             true -> {
                 let cand: |rs|::SemanticBindingReviewCandidate = rev.candidates[c_idx];
                 let role: u8 = cand.binding.role;
-                let valid_purpose: bool = rev.context.purpose == |rs|::PURPOSE_PRODUCT || rev.context.purpose == |rs|::PURPOSE_BUILD;
-                let valid_role: bool = role <= |rs|::ROLE_TIME_HOST_SERVICE;
-                let is_root_product: bool = rev.package_id == root_package_id && rev.context.purpose == |rs|::PURPOSE_PRODUCT;
-                let is_cohort_role: bool = role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE || role == |rs|::ROLE_TIME_HOST_SERVICE;
+                let valid_purpose: bool8 = rev.context.purpose == |rs|::PURPOSE_PRODUCT || rev.context.purpose == |rs|::PURPOSE_BUILD;
+                let valid_role: bool8 = role <= |rs|::ROLE_TIME_HOST_SERVICE;
+                let is_root_product: bool8 = rev.package_id == root_package_id && rev.context.purpose == |rs|::PURPOSE_PRODUCT;
+                let is_cohort_role: bool8 = role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE || role == |rs|::ROLE_TIME_HOST_SERVICE;
                 match !valid_purpose || !valid_role || (is_root_product && is_cohort_role && !cand.has_settled_permissions) {
                     true -> CandidateInputsResult {
                             status: BIND_ERR_INVALID_CANDIDATE,

@@ -67,7 +67,7 @@ public data Issue [copy] {
     case MultipleRequirements;
     case OperatorRealization;
     case BodylessRealization;
-    case LateRequirement(method: bool);
+    case LateRequirement(method: bool8);
     case RetiredVia;
     case RetiredCrashNone;
     case UnknownCause(name: |tokens|::TokenSpan);
@@ -102,8 +102,8 @@ data Step [copy] {
 data ClauseContext [copy] {
     first: u32;
     owner: Owner;
-    saw_blocks: bool;
-    saw_suspends: bool;
+    saw_blocks: bool8;
+    saw_suspends: bool8;
     stack_site: |input|::ParserCursor;
 }
 
@@ -188,11 +188,11 @@ machine scan(
     crashes? Trap {
     let first: u32 = context.first;
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let refinement: bool = context.owner in Owner::Refinement;
+    let refinement: bool8 = context.owner in Owner::Refinement;
     // Route register bindings and retired clobber syntax to the assembly parser.
-    let assembly: bool = context.owner in Owner::Assembly;
-    let graph: bool = assembly && |facts|::assembly_clause(source, stream, cursor);
-    let end: bool = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
+    let assembly: bool8 = context.owner in Owner::Assembly;
+    let graph: bool8 = assembly && |facts|::assembly_clause(source, stream, cursor);
+    let end: bool8 = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
     transition {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         // Callable aliases are bodyless on entry. Trait methods validate
@@ -285,7 +285,7 @@ machine scan(
                                             },
                                         false -> |spans|::PageHandleSpan { .. }
                                     };
-                                    let named: bool = !refinement && |ids|::ident_is_source_backed(label.binding);
+                                    let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
                                     transition {
                                         named && rows.count != 1 ->
                                             Result::Invalid {
@@ -342,7 +342,7 @@ machine has_selector(
     index: u64,
     end: u64,
     name: |tokens|::TokenSpan
-) -> bool
+) -> bool8
     terminates by 18446744073709551615u64 - index {
     transition index < end && index < clauses.length {
         false -> false,
@@ -361,7 +361,7 @@ machine has_selector(
 
 machine refinement_word(
     word: u32
-) -> bool {
+) -> bool8 {
     word == |effects|::CLAUSE_WORD_ENSURES || word == |effects|::CLAUSE_WORD_REACHES || word == |effects|::CLAUSE_WORD_SUSPENDS || word == |effects|::CLAUSE_WORD_BLOCKS
         || word == |effects|::CLAUSE_WORD_TERMINATES
 }
@@ -374,17 +374,17 @@ machine take_clause(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
     pending: @mutable |services|::Pending,
-    first: bool,
+    first: bool8,
     context: ClauseContext
 ) -> Step
     crashes? Trap {
     let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    let signature: bool = context.owner in Owner::Signature;
-    let refinement: bool = context.owner in Owner::Refinement;
+    let signature: bool8 = context.owner in Owner::Signature;
+    let refinement: bool8 = context.owner in Owner::Refinement;
     let word: u32 = |effects|::classify_machine_clause_word(spelling);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let question: bool = |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION;
-    let never: bool = refinement && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
+    let question: bool8 = |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION;
+    let never: bool8 = refinement && |input|::cursor_code(stream, after) == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
     let mode: u8 = match {
         never -> |semantics|::MODALITY_NEVER,
         question -> |semantics|::MODALITY_MAY,
@@ -544,7 +544,7 @@ machine retired_ranking_block(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
         false -> false,
         true -> {

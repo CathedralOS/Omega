@@ -18,7 +18,7 @@ public data CleanupDeltaState [copy] {
 }
 
 public data DeltaEditResult [copy] {
-    changed: bool;
+    changed: bool8;
     state: CleanupDeltaState;
 }
 
@@ -42,7 +42,7 @@ machine bit_for_id(
 machine mask_has(
     mask: u64,
     bit: u64
-) -> bool {
+) -> bool8 {
     transition (bit == 0u64) {
         true -> false,
         false -> {
@@ -79,7 +79,7 @@ machine mask_clear(
 public machine delta_contains(
     st: CleanupDeltaState,
     id: u64
-) -> bool
+) -> bool8
     requires id <= 62u64 {
     let bit: u64 = bit_for_id(id, 1u64);
     transition (mask_has(st.added_mask, bit)) {
@@ -164,8 +164,8 @@ public machine delta_discard(
 // Mirrors `CleanupHomes::retire` + `retiring_structural_home`:
 // a retiring place must exist in exactly one of structural or packed-array storage.
 public machine classify_home_retirement(
-    has_structural: bool,
-    has_packed_array: bool
+    has_structural: bool8,
+    has_packed_array: bool8
 ) -> u8 {
     transition (has_structural && !has_packed_array) {
         true -> RETIRE_STRUCTURAL,

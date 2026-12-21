@@ -18,7 +18,7 @@ public data Acquisition [copy] {
 public machine acquire(
     spelled: @[u8],
     entry: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -51,7 +51,7 @@ machine no_identity(
 machine create_directory(
     spelled: @[u8],
     entry: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -112,14 +112,14 @@ machine admit(
     spelled: @[u8],
     directory: @[u8],
     entry: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
     let original: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |identity|::metadata(directory), true);
-    let available: bool = !(original in |output|::ObjectIdentity::Unavailable);
+    let available: bool8 = !(original in |output|::ObjectIdentity::Unavailable);
     mutable path: [u8; 4160];
     let marker: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-occupant", windows, @mutable path[..]);
     transition {
@@ -158,7 +158,7 @@ machine reserve(
     original: |output|::ObjectIdentity,
     occupant: @[u8],
     entry: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -319,7 +319,7 @@ machine check_owner(
     occupant: @[u8],
     file: |fs|::File,
     root: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Acquisition
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -406,14 +406,14 @@ machine hold(
 public machine write_new(
     path: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
     transition blocks? create_new(path) {
         |fs|::OpenResult::Error { kind as _ } -> false,
         |fs|::OpenResult::Ok { file } -> {
-            let written: bool = blocks? write_all(file, contents, 0);
+            let written: bool8 = blocks? write_all(file, contents, 0);
             match blocks? |fs|::Filesystem::close(file) {
                 |fs|::UnitResult::Ok -> written,
                 _ -> false
@@ -426,7 +426,7 @@ public machine write_all(
     file: |fs|::File,
     contents: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates?

@@ -83,11 +83,11 @@ public const BUILD_ERR_UNKNOWN_ACTIVATION_STEP: u8 = 37u8;
 public const BUILD_ERR_FORK_CATALOGUE_FAILED: u8 = 38u8;
 
 public data PlanningServiceGrants [copy] {
-    has_query_service: bool;
-    has_dependency_service: bool;
-    has_validation_service: bool;
-    has_declared_source_service: bool;
-    has_provider_service: bool;
+    has_query_service: bool8;
+    has_dependency_service: bool8;
+    has_validation_service: bool8;
+    has_declared_source_service: bool8;
+    has_provider_service: bool8;
 }
 
 public data BuildFailureRecord [copy] {
@@ -96,8 +96,8 @@ public data BuildFailureRecord [copy] {
     diagnostic_context: u8;
     helper_accounting_steps: u64;
     source_accounting_steps: u64;
-    has_helper_accounting: bool;
-    has_source_accounting: bool;
+    has_helper_accounting: bool8;
+    has_source_accounting: bool8;
 }
 
 public data CapturedLocalSourceSummary [copy] {
@@ -110,7 +110,7 @@ public data PackageCompilationInputsSummary [copy] {
     source_inputs_digest: u64;
     identity_digest: u64;
     root_package_identity: u64;
-    has_root_package_name: bool;
+    has_root_package_name: bool8;
     root_package_name_hash: u64;
 }
 
@@ -123,7 +123,7 @@ public data BuildStageRecord [copy] {
     entry_path_hash: u64;
     configuration_digest: u64;
     dependency_validation_count: u64;
-    has_independent_composition_request: bool;
+    has_independent_composition_request: bool8;
     validation_start: u64;
     validation_count: u64;
     restricted_start: u64;
@@ -153,17 +153,17 @@ public data EvaluatedBuildSummary [copy] {
     subject_validation: u8;
     configuration_digest: u64;
     enabled_unsafe_atoms: u64;
-    has_staged_output_tree: bool;
+    has_staged_output_tree: bool8;
     staged_output_tree_digest: u64;
     preparation_count: u64;
     dependency_validation_count: u64;
     restricted_build_request_count: u64;
-    has_independent_composition_request: bool;
+    has_independent_composition_request: bool8;
 }
 
 public data SettledDependency [copy] {
     evaluated: EvaluatedBuildSummary;
-    has_live_source: bool;
+    has_live_source: bool8;
     planning_source_id: u64;
     inputs: PackageCompilationInputsSummary;
 }
@@ -171,19 +171,19 @@ public data SettledDependency [copy] {
 public data PendingProductPlan [copy] {
     evaluated: EvaluatedBuildSummary;
     planning_source_id: u64;
-    has_inputs: bool;
+    has_inputs: bool8;
     inputs_source_digest: u64;
-    handoff_only: bool;
-    isolated_catalogue: bool;
-    recheck_owed: bool;
+    handoff_only: bool8;
+    isolated_catalogue: bool8;
+    recheck_owed: bool8;
 }
 
 public data PlannedProductSummary [copy] {
     evaluated: EvaluatedBuildSummary;
     planning_source_id: u64;
-    has_inputs: bool;
+    has_inputs: bool8;
     inputs_source_digest: u64;
-    settled_recheck: bool;
+    settled_recheck: bool8;
 }
 
 public data OpenPendingOutcome [copy] {
@@ -198,44 +198,44 @@ public data OpenProductOutcome [copy] {
 
 public data ReturnedBuildSummary [copy] {
     declaration_kind: u8;
-    has_successor_source: bool;
+    has_successor_source: bool8;
     successor_entry_path_hash: u64;
     successor_capture: CapturedLocalSourceSummary;
-    has_successor_directory: bool;
+    has_successor_directory: bool8;
     successor_directories_digest: u64;
-    has_dependency_validation: bool;
+    has_dependency_validation: bool8;
     product_selection_composition: u8;
-    join_preacquired_ok: bool;
-    complete_with_sources_ok: bool;
-    complete_successor_ok: bool;
-    source_result_ok: bool;
-    observe_declaration_ok: bool;
-    settle_workspace_ok: bool;
+    join_preacquired_ok: bool8;
+    complete_with_sources_ok: bool8;
+    complete_successor_ok: bool8;
+    source_result_ok: bool8;
+    observe_declaration_ok: bool8;
+    settle_workspace_ok: bool8;
     validation_request_count: u64;
-    validation_resolution_ok: bool;
-    record_return_ok: bool;
+    validation_resolution_ok: bool8;
+    record_return_ok: bool8;
 }
 
 public data PlanningSourceSummary [copy] {
     planning_source_id: u64;
     file_import_advisory_count: u64;
     declaration_usage_advisory_count: u64;
-    timings_enabled: bool;
+    timings_enabled: bool8;
     recorded_interpret_us: u64;
-    open_product_ok: bool;
-    open_pending_ok: bool;
-    describe_product_ok: bool;
-    successor_providers_ok: bool;
+    open_product_ok: bool8;
+    open_pending_ok: bool8;
+    describe_product_ok: bool8;
+    successor_providers_ok: bool8;
 }
 
 public data PreparedBuildEvaluationSummary [copy] {
     source_completion_accounting_steps: u64;
     helper_evaluation_accounting_steps: u64;
     used_program_count: u64;
-    host_ok: bool;
-    start_ok: bool;
-    complete_activation_ok: bool;
-    requires_provider_service: bool;
+    host_ok: bool8;
+    start_ok: bool8;
+    complete_activation_ok: bool8;
+    requires_provider_service: bool8;
     host_elapsed_us: u64;
     start_elapsed_us: u64;
     provide_elapsed_us: u64;
@@ -243,7 +243,7 @@ public data PreparedBuildEvaluationSummary [copy] {
     default_subject_validation: u8;
     configuration_digest: u64;
     enabled_unsafe_atoms: u64;
-    has_staged_output_tree: bool;
+    has_staged_output_tree: bool8;
     staged_output_tree_digest: u64;
 }
 
@@ -264,7 +264,7 @@ public data PreparedSuccessor [copy] {
     directories_digest: u64;
     issuer: CapturedLocalSourceSummary;
     enabled_unsafe_atoms: u64;
-    has_source_owner: bool;
+    has_source_owner: bool8;
     source_owner_digest: u64;
     providers_digest: u64;
     capture: CapturedLocalSourceSummary;
@@ -280,14 +280,14 @@ public data SuccessorCaptureLookup [copy] {
 
 public data FinishSuccessorInput [copy] {
     libraries_digest: u64;
-    freeze_ok: bool;
+    freeze_ok: bool8;
     frozen_capture: CapturedLocalSourceSummary;
     computed_path_hash: u64;
     computed_providers_digest: u64;
-    has_source_owner: bool;
+    has_source_owner: bool8;
     source_owner_digest: u64;
     stage_dependency_validation_count: u64;
-    stage_has_independent_composition_request: bool;
+    stage_has_independent_composition_request: bool8;
     stage_validation_start: u64;
     stage_validation_count: u64;
     stage_restricted_start: u64;
@@ -313,22 +313,22 @@ public data CompleteBuildOutcome [copy] {
 public data SourceDeclarationOutcome [copy] {
     failure: BuildFailureRecord;
     capture: CapturedLocalSourceSummary;
-    is_settled: bool;
+    is_settled: bool8;
 }
 
 public data IssuedBuildRequestSummary [copy] {
-    is_dependency_request: bool;
+    is_dependency_request: bool8;
     purpose: u8;
-    has_explicit_alias: bool;
+    has_explicit_alias: bool8;
     explicit_alias_hash: u64;
 }
 
 public data PreparedDependencyAnswer [copy] {
     inputs: PackageCompilationInputsSummary;
     alias_hash: u64;
-    has_child_build_source: bool;
+    has_child_build_source: bool8;
     child_build_source_digest: u64;
-    has_generated_handoff: bool;
+    has_generated_handoff: bool8;
     generated_handoff_digest: u64;
 }
 
@@ -337,9 +337,9 @@ public data RecordedDependencySelection [copy] {
     request_ordinal: u64;
     package_identity: u64;
     inputs_digest: u64;
-    has_child_build_source: bool;
+    has_child_build_source: bool8;
     child_build_source_digest: u64;
-    has_generated_handoff: bool;
+    has_generated_handoff: bool8;
     generated_handoff_digest: u64;
 }
 
@@ -347,18 +347,18 @@ public data ActivationStepEvent [copy] {
     step_kind: u8;
     step_elapsed_us: u64;
     action_elapsed_us: u64;
-    query_answer_ok: bool;
-    provide_install_ok: bool;
-    prepare_service_ok: bool;
-    prepare_record_ok: bool;
+    query_answer_ok: bool8;
+    provide_install_ok: bool8;
+    prepare_service_ok: bool8;
+    prepare_record_ok: bool8;
     prepare_purpose: u8;
     prepare_request_ordinal: u64;
     prepared_dependency: PreparedDependencyAnswer;
 }
 
 public data RegisteredAliasLookup [copy] {
-    found: bool;
-    has_explicit_alias: bool;
+    found: bool8;
+    has_explicit_alias: bool8;
     explicit_alias_hash: u64;
 }
 
@@ -388,8 +388,8 @@ public data RecursiveStageDescriptor [copy] {
     stage: PreparedPlanningStage;
     returned_template: ReturnedBuildSummary;
     expected_issuer: CapturedLocalSourceSummary;
-    check_issuer: bool;
-    is_successor_stage: bool;
+    check_issuer: bool8;
+    is_successor_stage: bool8;
     finish_input: FinishSuccessorInput;
     step_start: u64;
     step_count: u64;
@@ -399,7 +399,7 @@ public data RecursivePlanningOutcome [copy] {
     failure: BuildFailureRecord;
     stages_completed: u64;
     final_stage: ReturnedPlanningStage;
-    has_last_successor: bool;
+    has_last_successor: bool8;
     last_successor: PreparedSuccessor;
 }
 
@@ -543,7 +543,7 @@ public machine default_services_validation_subject(
 // Mirrors `PlanningServices::declared_source` returning `Ok(None)` by default (`project_build.rs:141-146`).
 public machine default_services_has_declared_source(
     services: PlanningServiceGrants
-) -> bool {
+) -> bool8 {
     services.has_declared_source_service
 }
 
@@ -595,8 +595,7 @@ public machine empty_preparations(
 ) -> BuildPreparations
     ensures result.used_program_count == 0u64
     ensures result.stage_count == 0u64
-    ensures result.entry_count == 0u64
-{
+    ensures result.entry_count == 0u64 {
     BuildPreparations {
         file_import_advisory_count: 0u64,
         declaration_usage_advisory_count: 0u64,
@@ -637,8 +636,7 @@ public machine empty_prepared_successor(
 ) -> PreparedSuccessor
     ensures result.preparations.used_program_count == 0u64
     ensures result.preparations.stage_count == 0u64
-    ensures result.preparations.entry_count == 0u64
-{
+    ensures result.preparations.entry_count == 0u64 {
     PreparedSuccessor {
         directories_digest: 0u64,
         issuer: empty_captured_source(),
@@ -717,8 +715,7 @@ public machine empty_returned_planning_stage(
 ) -> ReturnedPlanningStage
     ensures result.preparations.used_program_count == 0u64
     ensures result.preparations.stage_count == 0u64
-    ensures result.preparations.entry_count == 0u64
-{
+    ensures result.preparations.entry_count == 0u64 {
     ReturnedPlanningStage {
         evaluation: empty_prepared_evaluation(),
         source: empty_planning_source(),
@@ -730,7 +727,7 @@ public machine empty_returned_planning_stage(
 public machine captured_source_equals(
     first_capture: CapturedLocalSourceSummary,
     second_capture: CapturedLocalSourceSummary
-) -> bool {
+) -> bool8 {
     first_capture.canonical_live_root_hash == second_capture.canonical_live_root_hash && first_capture.content_identity == second_capture.content_identity
         && first_capture.selection_identity == second_capture.selection_identity
 }
@@ -751,7 +748,7 @@ public machine settled_dependency_from_restored_bundled(
 // Mirrors `SettledDependency::has_live_source` (`project_build.rs:189-191`).
 public machine settled_dependency_has_live_source(
     settled: SettledDependency
-) -> bool {
+) -> bool8 {
     settled.has_live_source
 }
 
@@ -785,7 +782,7 @@ public machine settled_dependency_open_pending(
     settled: SettledDependency,
     candidate_inputs: PackageCompilationInputsSummary,
     check_scope: u8,
-    source_open_pending_ok: bool
+    source_open_pending_ok: bool8
 ) -> OpenPendingOutcome {
     let graph_check: BuildFailureRecord = settled_dependency_require_own_graph(settled, candidate_inputs);
     match graph_check.status != BUILD_STATUS_OK {
@@ -840,8 +837,8 @@ public machine settled_dependency_open_pending(
 public machine settled_dependency_open_product(
     settled: SettledDependency,
     candidate_inputs: PackageCompilationInputsSummary,
-    source_open_pending_ok: bool,
-    settle_recheck_ok: bool
+    source_open_pending_ok: bool8,
+    settle_recheck_ok: bool8
 ) -> OpenProductOutcome {
     let pending_outcome: OpenPendingOutcome = settled_dependency_open_pending(
         settled,
@@ -895,7 +892,7 @@ public machine settled_dependency_open_product(
 public machine settled_dependency_open_pending_for_handoff(
     settled: SettledDependency,
     candidate_inputs: PackageCompilationInputsSummary,
-    source_open_pending_ok: bool
+    source_open_pending_ok: bool8
 ) -> OpenPendingOutcome {
     let graph_check: BuildFailureRecord = settled_dependency_require_own_graph(settled, candidate_inputs);
     match graph_check.status != BUILD_STATUS_OK {
@@ -937,8 +934,8 @@ public machine settled_dependency_open_pending_for_handoff(
 public machine settled_dependency_open_pending_for_handoff_isolated(
     settled: SettledDependency,
     candidate_inputs: PackageCompilationInputsSummary,
-    fork_catalogue_ok: bool,
-    source_open_pending_ok: bool
+    fork_catalogue_ok: bool8,
+    source_open_pending_ok: bool8
 ) -> OpenPendingOutcome {
     let graph_check: BuildFailureRecord = settled_dependency_require_own_graph(settled, candidate_inputs);
     match graph_check.status != BUILD_STATUS_OK {
@@ -1006,11 +1003,10 @@ machine program_table_contains_path(
     program_count: u64,
     logical_path_hash: u64,
     program_index: u64
-) -> bool
+) -> bool8
     requires program_count <= program_table.length
     requires program_index <= program_count
-    terminates by program_count - program_index
-{
+    terminates by program_count - program_index {
     match program_index < program_count {
         true -> {
             let existing_grant: ProgramLaunchGrantSummary = program_table[program_index];
@@ -1024,7 +1020,7 @@ machine program_table_contains_path(
 }
 
 public data MergeProgramsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1041,13 +1037,12 @@ machine count_new_programs(
     requires source_index <= source_count
     requires distinct_new <= source_index
     ensures result <= source_count
-    terminates by source_count - source_index
-{
+    terminates by source_count - source_index {
     match source_index < source_count {
         true -> {
             let candidate_grant: ProgramLaunchGrantSummary = source_grants[source_index];
-            let in_existing: bool = program_table_contains_path(existing_table, existing_count, candidate_grant.logical_path_hash, 0u64);
-            let in_prior_source: bool = program_table_contains_path(source_grants, source_index, candidate_grant.logical_path_hash, 0u64);
+            let in_existing: bool8 = program_table_contains_path(existing_table, existing_count, candidate_grant.logical_path_hash, 0u64);
+            let in_prior_source: bool8 = program_table_contains_path(source_grants, source_index, candidate_grant.logical_path_hash, 0u64);
             match in_existing || in_prior_source {
                 true -> count_new_programs(existing_table, existing_count, source_grants, source_count, source_index + 1u64, distinct_new),
                 false -> count_new_programs(existing_table, existing_count, source_grants, source_count, source_index + 1u64, distinct_new + 1u64)
@@ -1062,10 +1057,9 @@ machine merge_used_programs_fits(
     existing_count: u64,
     source_grants: @[ProgramLaunchGrantSummary],
     source_count: u64
-) -> bool
+) -> bool8
     requires existing_count <= destination_table.length
-    requires source_count <= source_grants.length
-{
+    requires source_count <= source_grants.length {
     let needed: u64 = count_new_programs(destination_table, existing_count, source_grants, source_count, 0u64, 0u64);
     needed <= destination_table.length - existing_count
 }
@@ -1081,8 +1075,7 @@ public machine merge_used_programs(
 ) -> MergeProgramsResult
     requires existing_count <= destination_table.length
     requires source_count <= source_grants.length
-    ensures result.count <= destination_table.length
-{
+    ensures result.count <= destination_table.length {
     match merge_used_programs_fits(@destination_table[..], existing_count, source_grants, source_count) {
         false -> MergeProgramsResult { ok: false, count: existing_count },
         true -> merge_loop(destination_table, existing_count, source_grants, source_count, 0u64)
@@ -1099,12 +1092,11 @@ public machine merge_used_programs(
         requires incoming_count <= incoming_grants.length
         requires incoming_index <= incoming_count
         ensures result.count <= target_table.length
-        terminates by incoming_count - incoming_index
-    {
+        terminates by incoming_count - incoming_index {
         match incoming_index < incoming_count {
             true -> {
                 let candidate_grant: ProgramLaunchGrantSummary = incoming_grants[incoming_index];
-                let already_present: bool = program_table_contains_path(target_table, current_count, candidate_grant.logical_path_hash, 0u64);
+                let already_present: bool8 = program_table_contains_path(target_table, current_count, candidate_grant.logical_path_hash, 0u64);
                 match already_present {
                     true -> merge_loop(target_table, current_count, incoming_grants, incoming_count, incoming_index + 1u64),
                     false ->
@@ -1125,7 +1117,7 @@ public machine merge_used_programs(
 public machine successor_entry_matches(
     first_entry: SuccessorEntryRecord,
     second_entry: SuccessorEntryRecord
-) -> bool {
+) -> bool8 {
     first_entry.path_hash == second_entry.path_hash && first_entry.content_identity == second_entry.content_identity && first_entry.libraries_digest == second_entry.libraries_digest
         && first_entry.providers_digest == second_entry.providers_digest && first_entry.enabled_unsafe_atoms == second_entry.enabled_unsafe_atoms
 }
@@ -1135,9 +1127,8 @@ public machine preparations_has_repeated_entry(
     entries: @[SuccessorEntryRecord],
     entry_count: u64,
     candidate_entry: SuccessorEntryRecord
-) -> bool
-    requires entry_count <= entries.length
-{
+) -> bool8
+    requires entry_count <= entries.length {
     scan_entries(entries, entry_count, candidate_entry, 0u64)
 
     machine scan_entries(
@@ -1145,11 +1136,10 @@ public machine preparations_has_repeated_entry(
         recorded_count: u64,
         candidate: SuccessorEntryRecord,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires recorded_count <= recorded_entries.length
         requires entry_index <= recorded_count
-        terminates by recorded_count - entry_index
-    {
+        terminates by recorded_count - entry_index {
         match entry_index < recorded_count {
             true -> {
                 let recorded_entry: SuccessorEntryRecord = recorded_entries[entry_index];
@@ -1179,8 +1169,7 @@ public machine finish_successor(
     requires stage.preparations.entry_count <= preparation_entries.length
     ensures result.successor.preparations.used_program_count <= preparation_programs.length
     ensures result.successor.preparations.stage_count <= preparation_stages.length
-    ensures result.successor.preparations.entry_count <= preparation_entries.length
-{
+    ensures result.successor.preparations.entry_count <= preparation_entries.length {
     match !stage.returned.has_successor_source {
         true -> FinishSuccessorOutcome {
                 failure: refusal(BUILD_ERR_SUCCESSOR_MISSING_SOURCE),
@@ -1200,7 +1189,7 @@ public machine finish_successor(
                             },
                         false -> {
                             let issuer_capture: CapturedLocalSourceSummary = stage.returned.successor_capture;
-                            let freeze_failed: bool = stage.returned.has_successor_directory && !successor_input.freeze_ok;
+                            let freeze_failed: bool8 = stage.returned.has_successor_directory && !successor_input.freeze_ok;
                             match freeze_failed {
                                 true -> FinishSuccessorOutcome {
                                         failure: refusal(BUILD_ERR_SUCCESSOR_FREEZE_FAILED),
@@ -1215,8 +1204,8 @@ public machine finish_successor(
                                         true -> PACKAGE_CAPTURE_INVENTORY,
                                         false -> stage.preparations.package_capture
                                     };
-                                    let same_directory_capture: bool = captured_source_equals(next_capture, issuer_capture);
-                                    let switched_package_directory: bool = stage.returned.has_successor_directory && !same_directory_capture;
+                                    let same_directory_capture: bool8 = captured_source_equals(next_capture, issuer_capture);
+                                    let switched_package_directory: bool8 = stage.returned.has_successor_directory && !same_directory_capture;
                                     let next_retained_file_count: u64 = match switched_package_directory {
                                         true -> 0u64,
                                         false -> saturating_add_u64(stage.preparations.retained_file_count, successor_input.retained_build_file_count)
@@ -1236,7 +1225,7 @@ public machine finish_successor(
                                                 providers_digest: successor_input.computed_providers_digest,
                                                 enabled_unsafe_atoms: enabled_atoms
                                             };
-                                            let repeated: bool = preparations_has_repeated_entry(
+                                            let repeated: bool8 = preparations_has_repeated_entry(
                                                 preparation_entries,
                                                 stage.preparations.entry_count,
                                                 candidate_entry
@@ -1342,8 +1331,7 @@ public machine returned_stage_used_programs(
 ) -> MergeProgramsResult
     requires preparation_program_count <= preparation_programs.length
     requires evaluation_program_count <= evaluation_programs.length
-    ensures result.count <= combined_programs.length
-{
+    ensures result.count <= combined_programs.length {
     let prep_needed: u64 = count_new_programs(preparation_programs, 0u64, preparation_programs, preparation_program_count, 0u64, 0u64);
     let eval_needed: u64 = count_new_programs(preparation_programs, preparation_program_count, evaluation_programs, evaluation_program_count, 0u64, 0u64);
     match prep_needed > combined_programs.length || eval_needed > combined_programs.length - prep_needed {
@@ -1362,9 +1350,8 @@ public machine returned_stage_used_programs(
 public machine returned_stage_has_dependency_validation(
     stage: ReturnedPlanningStage,
     preparation_stages: @[BuildStageRecord]
-) -> bool
-    requires stage.preparations.stage_count <= preparation_stages.length
-{
+) -> bool8
+    requires stage.preparations.stage_count <= preparation_stages.length {
     match stage.returned.has_dependency_validation {
         true -> true,
         false -> scan_validation_stages(preparation_stages, stage.preparations.stage_count, 0u64)
@@ -1374,11 +1361,10 @@ public machine returned_stage_has_dependency_validation(
         stages: @[BuildStageRecord],
         stage_count: u64,
         stage_index: u64
-    ) -> bool
+    ) -> bool8
         requires stage_count <= stages.length
         requires stage_index <= stage_count
-        terminates by stage_count - stage_index
-    {
+        terminates by stage_count - stage_index {
         match stage_index < stage_count {
             true -> {
                 let stage_record: BuildStageRecord = stages[stage_index];
@@ -1396,9 +1382,8 @@ public machine returned_stage_has_dependency_validation(
 public machine returned_stage_has_independent_composition(
     stage: ReturnedPlanningStage,
     preparation_stages: @[BuildStageRecord]
-) -> bool
-    requires stage.preparations.stage_count <= preparation_stages.length
-{
+) -> bool8
+    requires stage.preparations.stage_count <= preparation_stages.length {
     match stage.returned.product_selection_composition == COMPOSITION_MODE_INDEPENDENT {
         true -> true,
         false -> scan_composition_stages(preparation_stages, stage.preparations.stage_count, 0u64)
@@ -1408,11 +1393,10 @@ public machine returned_stage_has_independent_composition(
         stages: @[BuildStageRecord],
         stage_count: u64,
         stage_index: u64
-    ) -> bool
+    ) -> bool8
         requires stage_count <= stages.length
         requires stage_index <= stage_count
-        terminates by stage_count - stage_index
-    {
+        terminates by stage_count - stage_index {
         match stage_index < stage_count {
             true -> {
                 let stage_record: BuildStageRecord = stages[stage_index];
@@ -1477,11 +1461,10 @@ machine contains_digest(
     digest_count: u64,
     target_digest: u64,
     digest_index: u64
-) -> bool
+) -> bool8
     requires digest_count <= digests.length
     requires digest_index <= digest_count
-    terminates by digest_count - digest_index
-{
+    terminates by digest_count - digest_index {
     match digest_index < digest_count {
         true ->
             match digests[digest_index] == target_digest {
@@ -1493,7 +1476,7 @@ machine contains_digest(
 }
 
 data AppendDigestsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1507,8 +1490,7 @@ machine append_unique_digests(
     requires existing_count <= destination.length
     requires range_start <= source_digests.length
     requires range_count <= source_digests.length - range_start
-    ensures result.count <= destination.length
-{
+    ensures result.count <= destination.length {
     append_loop(destination, existing_count, source_digests, range_start, range_count, 0u64)
 
     machine append_loop(
@@ -1524,12 +1506,11 @@ machine append_unique_digests(
         requires total_count <= incoming_digests.length - start_offset
         requires offset_index <= total_count
         ensures result.count <= target_digests.length
-        terminates by total_count - offset_index
-    {
+        terminates by total_count - offset_index {
         match offset_index < total_count {
             true -> {
                 let candidate_digest: u64 = incoming_digests[start_offset + offset_index];
-                let already_recorded: bool = contains_digest(target_digests, current_count, candidate_digest, 0u64);
+                let already_recorded: bool8 = contains_digest(target_digests, current_count, candidate_digest, 0u64);
                 match already_recorded {
                     true -> append_loop(target_digests, current_count, incoming_digests, start_offset, total_count, offset_index + 1u64),
                     false ->
@@ -1552,11 +1533,10 @@ machine contains_digest_range(
     cur_index: u64,
     end_index: u64,
     target_digest: u64
-) -> bool
+) -> bool8
     requires cur_index <= end_index
     requires end_index <= digests.length
-    terminates by end_index - cur_index
-{
+    terminates by end_index - cur_index {
     match cur_index < end_index {
         true ->
             match digests[cur_index] == target_digest {
@@ -1571,14 +1551,13 @@ machine earlier_stages_contain_digest(
     stages: @[BuildStageRecord],
     stage_limit: u64,
     pool: @[u64],
-    use_restricted: bool,
+    use_restricted: bool8,
     target_digest: u64,
     stage_index: u64
-) -> bool
+) -> bool8
     requires stage_limit <= stages.length
     requires stage_index <= stage_limit
-    terminates by stage_limit - stage_index
-{
+    terminates by stage_limit - stage_index {
     match stage_index < stage_limit {
         true -> {
             let rec: BuildStageRecord = stages[stage_index];
@@ -1590,7 +1569,7 @@ machine earlier_stages_contain_digest(
                 true -> rec.restricted_count,
                 false -> rec.validation_count
             };
-            let found_here: bool = match s_start <= pool.length && s_count <= pool.length - s_start {
+            let found_here: bool8 = match s_start <= pool.length && s_count <= pool.length - s_start {
                 true -> contains_digest_range(pool, s_start, s_start + s_count, target_digest),
                 false -> false
             };
@@ -1604,7 +1583,7 @@ machine earlier_stages_contain_digest(
 }
 
 data DigestFitResult [copy] {
-    ok: bool;
+    ok: bool8;
     remaining: u64;
 }
 
@@ -1612,7 +1591,7 @@ machine check_one_stage_digests_fit(
     stages: @[BuildStageRecord],
     stage_index: u64,
     pool: @[u64],
-    use_restricted: bool,
+    use_restricted: bool8,
     range_start: u64,
     range_count: u64,
     offset_index: u64,
@@ -1625,15 +1604,14 @@ machine check_one_stage_digests_fit(
     requires range_count <= pool.length - range_start
     requires offset_index <= range_count
     requires existing_count <= existing_out.length
-    terminates by range_count - offset_index
-{
+    terminates by range_count - offset_index {
     match offset_index < range_count {
         true -> {
             let cur_pos: u64 = range_start + offset_index;
             let candidate: u64 = pool[cur_pos];
-            let seen_in_out: bool = contains_digest(existing_out, existing_count, candidate, 0u64);
-            let seen_in_stage: bool = contains_digest_range(pool, range_start, cur_pos, candidate);
-            let seen_earlier: bool = earlier_stages_contain_digest(stages, stage_index, pool, use_restricted, candidate, 0u64);
+            let seen_in_out: bool8 = contains_digest(existing_out, existing_count, candidate, 0u64);
+            let seen_in_stage: bool8 = contains_digest_range(pool, range_start, cur_pos, candidate);
+            let seen_earlier: bool8 = earlier_stages_contain_digest(stages, stage_index, pool, use_restricted, candidate, 0u64);
             match seen_in_out || seen_in_stage || seen_earlier {
                 true ->
                     check_one_stage_digests_fit(
@@ -1676,16 +1654,15 @@ machine check_stages_digests_fit(
     stage_count: u64,
     stage_index: u64,
     pool: @[u64],
-    use_restricted: bool,
+    use_restricted: bool8,
     existing_out: @[u64],
     existing_count: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires stage_count <= stages.length
     requires stage_index <= stage_count
     requires existing_count <= existing_out.length
-    terminates by stage_count - stage_index
-{
+    terminates by stage_count - stage_index {
     match stage_index < stage_count {
         true -> {
             let rec: BuildStageRecord = stages[stage_index];
@@ -1744,12 +1721,11 @@ machine retain_preparations_fits(
     initial_validation_count: u64,
     product_restricted: @[u64],
     initial_restricted_count: u64
-) -> bool
+) -> bool8
     requires preparation_stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     match preparation_stage_count <= product_preparations.length - initial_preparation_count {
         false -> false,
         true ->
@@ -1799,8 +1775,7 @@ public machine retain_preparations(
     requires preparation_stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     match retain_preparations_fits(
             preparation_stages,
             preparation_stage_count,
@@ -1854,8 +1829,7 @@ public machine retain_preparations(
         requires out_preparation_count <= out_preparations.length
         requires out_validation_count <= out_validations.length
         requires out_restricted_count <= out_restricted.length
-        terminates by stage_count - stage_index
-    {
+        terminates by stage_count - stage_index {
         match stage_index < stage_count {
             true -> {
                 let stage_record: BuildStageRecord = stages[stage_index];
@@ -1942,7 +1916,7 @@ public machine retain_preparations(
 
 machine stage_evaluated_tags_valid(
     stage: ReturnedPlanningStage
-) -> bool {
+) -> bool8 {
     stage.evaluation.default_subject_validation <= SUBJECT_VALIDATION_CHECKED && stage.returned.product_selection_composition <= COMPOSITION_MODE_INDEPENDENT
 }
 
@@ -1965,7 +1939,7 @@ machine build_evaluated_from_stage(
 
 machine check_complete_activation(
     stage: ReturnedPlanningStage,
-    has_inputs: bool,
+    has_inputs: bool8,
     preparation_stages: @[BuildStageRecord],
     stage_validation_subjects: @[u64],
     stage_restricted_requests: @[u64],
@@ -1979,8 +1953,7 @@ machine check_complete_activation(
     requires stage.preparations.stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     let accounting_steps: u64 = stage.evaluation.source_completion_accounting_steps;
     let verification_error: u8 = match stage.returned.declaration_kind > BUILD_DECLARATION_WORKSPACE {
         true -> BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED,
@@ -2030,7 +2003,7 @@ machine check_complete_activation(
 // Mirrors `ReturnedPlanningStage::complete_activation` (`project_build.rs:491-525`).
 public machine complete_activation(
     stage: ReturnedPlanningStage,
-    has_inputs: bool,
+    has_inputs: bool8,
     preparation_stages: @[BuildStageRecord],
     stage_validation_subjects: @[u64],
     stage_restricted_requests: @[u64],
@@ -2044,8 +2017,7 @@ public machine complete_activation(
     requires stage.preparations.stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     let accounting_steps: u64 = stage.evaluation.source_completion_accounting_steps;
     let pre_failure: BuildFailureRecord = check_complete_activation(
         stage,
@@ -2093,7 +2065,7 @@ public machine complete_activation(
 // Mirrors `ReturnedPlanningStage::open_product` (`project_build.rs:473-479`).
 public machine returned_stage_open_product(
     stage: ReturnedPlanningStage,
-    has_inputs: bool,
+    has_inputs: bool8,
     inputs: PackageCompilationInputsSummary,
     preparation_stages: @[BuildStageRecord],
     stage_validation_subjects: @[u64],
@@ -2108,8 +2080,7 @@ public machine returned_stage_open_product(
     requires stage.preparations.stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     let pre_failure: BuildFailureRecord = check_complete_activation(
         stage,
         has_inputs,
@@ -2170,7 +2141,7 @@ public machine returned_stage_open_product(
 // Mirrors `ReturnedPlanningStage::open_pending` (`project_build.rs:483-489`).
 public machine returned_stage_open_pending(
     stage: ReturnedPlanningStage,
-    has_inputs: bool,
+    has_inputs: bool8,
     inputs: PackageCompilationInputsSummary,
     preparation_stages: @[BuildStageRecord],
     stage_validation_subjects: @[u64],
@@ -2185,8 +2156,7 @@ public machine returned_stage_open_pending(
     requires stage.preparations.stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     let pre_failure: BuildFailureRecord = check_complete_activation(
         stage,
         has_inputs,
@@ -2263,8 +2233,7 @@ public machine returned_stage_settle_dependency(
     requires stage.preparations.stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     match !stage.returned.join_preacquired_ok {
         true ->
             SettleDependencyOutcome {
@@ -2329,8 +2298,7 @@ public machine returned_stage_complete(
     requires stage.preparations.stage_count <= preparation_stages.length
     requires initial_preparation_count <= product_preparations.length
     requires initial_validation_count <= product_validations.length
-    requires initial_restricted_count <= product_restricted.length
-{
+    requires initial_restricted_count <= product_restricted.length {
     match !stage.returned.complete_with_sources_ok || !stage_evaluated_tags_valid(stage) {
         true -> CompleteBuildOutcome {
                 failure: refusal(BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED),
@@ -2371,8 +2339,7 @@ public machine find_registered_dependency_alias(
     target_purpose: u8,
     target_ordinal: u64
 ) -> RegisteredAliasLookup
-    requires issued_count <= issued_requests.length
-{
+    requires issued_count <= issued_requests.length {
     match target_purpose != DEPENDENCY_PURPOSE_PRODUCT && target_purpose != DEPENDENCY_PURPOSE_BUILD {
         true -> RegisteredAliasLookup {
                 found: false,
@@ -2392,12 +2359,11 @@ public machine find_registered_dependency_alias(
     ) -> RegisteredAliasLookup
         requires request_count <= requests.length
         requires request_index <= request_count
-        terminates by request_count - request_index
-    {
+        terminates by request_count - request_index {
         match request_index < request_count {
             true -> {
                 let issued: IssuedBuildRequestSummary = requests[request_index];
-                let matches_dependency: bool = issued.is_dependency_request && issued.purpose == purpose_filter;
+                let matches_dependency: bool8 = issued.is_dependency_request && issued.purpose == purpose_filter;
                 match matches_dependency {
                     true ->
                         match matching_seen == ordinal_target {
@@ -2440,15 +2406,14 @@ public machine run_activation_steps(
     issued_requests: @[IssuedBuildRequestSummary],
     issued_count: u64,
     services: PlanningServiceGrants,
-    describe_product_ok: bool,
-    measure: bool,
+    describe_product_ok: bool8,
+    measure: bool8,
     initial_interpret_us: u64,
     recorded_dependencies: @mutable [RecordedDependencySelection]
 ) -> ActivationRunOutcome
     requires step_start <= step_events.length
     requires step_count <= step_events.length - step_start
-    requires issued_count <= issued_requests.length
-{
+    requires issued_count <= issued_requests.length {
     step_loop(
         step_events,
         step_start,
@@ -2473,8 +2438,8 @@ public machine run_activation_steps(
         requests: @[IssuedBuildRequestSummary],
         request_count: u64,
         granted_services: PlanningServiceGrants,
-        can_describe_product: bool,
-        measure_timings: bool,
+        can_describe_product: bool8,
+        measure_timings: bool8,
         interpret_us: u64,
         current_context: u8,
         out_dependencies: @mutable [RecordedDependencySelection],
@@ -2485,8 +2450,7 @@ public machine run_activation_steps(
         requires step_index <= total_steps
         requires request_count <= requests.length
         requires recorded_count <= out_dependencies.length
-        terminates by total_steps - step_index
-    {
+        terminates by total_steps - step_index {
         match step_index < total_steps {
             true -> {
                 let event: ActivationStepEvent = events[base_offset + step_index];
@@ -2674,7 +2638,7 @@ public machine run_activation_steps(
                                                                                         },
                                                                                     false -> {
                                                                                         let dependency: PreparedDependencyAnswer = event.prepared_dependency;
-                                                                                        let alias_matches: bool = match registration.has_explicit_alias {
+                                                                                        let alias_matches: bool8 = match registration.has_explicit_alias {
                                                                                             true -> registration.explicit_alias_hash == dependency.alias_hash,
                                                                                             false ->
                                                                                                 dependency.inputs.has_root_package_name && dependency.inputs.root_package_name_hash == dependency.alias_hash
@@ -2783,9 +2747,8 @@ public machine interpret(
     requires step_start <= step_events.length
     requires step_count <= step_events.length - step_start
     requires issued_count <= issued_requests.length
-    ensures result.returned_stage.preparations.stage_count == stage.preparations.stage_count
-{
-    let measure: bool = stage.source.timings_enabled;
+    ensures result.returned_stage.preparations.stage_count == stage.preparations.stage_count {
+    let measure: bool8 = stage.source.timings_enabled;
     let source_accounting: u64 = stage.evaluation.source_completion_accounting_steps;
     let helper_accounting: u64 = stage.evaluation.helper_evaluation_accounting_steps;
 
@@ -3057,8 +3020,7 @@ public machine run_recursive_planning_chain(
     requires descriptor_count <= stage_descriptors.length
     requires issued_count <= issued_requests.length
     requires evaluation_program_count <= evaluation_programs.length
-    ensures result.final_stage.preparations.stage_count <= preparation_stages.length
-{
+    ensures result.final_stage.preparations.stage_count <= preparation_stages.length {
     chain_loop(
         stage_descriptors,
         descriptor_count,
@@ -3083,7 +3045,7 @@ public machine run_recursive_planning_chain(
         total_descriptors: u64,
         descriptor_index: u64,
         carried_preparations: BuildPreparations,
-        has_previous_successor: bool,
+        has_previous_successor: bool8,
         previous_successor: PreparedSuccessor,
         all_step_events: @[ActivationStepEvent],
         all_issued_requests: @[IssuedBuildRequestSummary],
@@ -3104,8 +3066,7 @@ public machine run_recursive_planning_chain(
         requires carried_preparations.stage_count <= prep_stages.length
         requires carried_preparations.entry_count <= prep_entries.length
         ensures result.final_stage.preparations.stage_count <= prep_stages.length
-        terminates by total_descriptors - descriptor_index
-    {
+        terminates by total_descriptors - descriptor_index {
         match descriptor_index < total_descriptors {
             true -> {
                 let descriptor: RecursiveStageDescriptor = descriptors[descriptor_index];

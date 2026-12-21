@@ -53,7 +53,7 @@ public machine retain(
     root: u64,
     receiver: u64,
     output: @mutable Executed
-) -> bool {
+) -> bool8 {
     clear(output);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.native_count;
@@ -97,7 +97,7 @@ machine preserve(
     output: @mutable Executed,
     cursor: u64,
     next: u64
-) -> bool
+) -> bool8
     requires cursor <= pairs.length
     terminates by pairs.length - cursor {
     transition {
@@ -155,7 +155,7 @@ machine collect(
     output: @mutable Executed,
     cursor: u64,
     start: u64
-) -> bool
+) -> bool8
     requires cursor <= rows.length
     terminates by rows.length - cursor {
     transition {
@@ -172,7 +172,7 @@ machine collect(
                     let locator: |requests|::Locator = bindings.locators[cursor];
                     let declaration: |sites|::Declaration = selected.declaration;
                     let next: u64 = |requests|::end_offset(locator, start);
-                    let valid: bool = match locator {
+                    let valid: bool8 = match locator {
                         |requests|::Locator::Import { value } ->
                             row.kind == |vocabulary|::EXT_BIND_FOREIGN && valid_import(selected.locator, value, pool, start),
                         |requests|::Locator::FunctionField { value, end } ->
@@ -210,7 +210,7 @@ machine valid_import(
     value: |decoder|::DecodedImportLocator,
     pool: @[u8],
     start: u64
-) -> bool {
+) -> bool8 {
     transition published {
         |native|::Locator::Import { object_length, symbol_length, version_length } -> {
             let a: |decoder|::LocatorSpan = value.part0;

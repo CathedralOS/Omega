@@ -14,7 +14,7 @@ public data IncomingEdge [copy] {
 }
 
 public data IncomingCsrBuildResult [copy] {
-    valid: bool;
+    valid: bool8;
     total_edges: u64;
 }
 
@@ -143,7 +143,7 @@ public machine build_incoming_csr_with_scratch(
         edges: @[|pr|::FlowEdgeDesc],
         counts: @mutable [u64],
         ei: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= counts.length && ei <= edges.length
         terminates by edges.length - ei {
         transition ei >= edges.length {
@@ -274,7 +274,7 @@ public machine incoming_csr_range(
 public machine bitset_test_bit(
     words: @[u64],
     index: u64
-) -> bool {
+) -> bool8 {
     let word_idx: u64 = index / 64u64;
     let bit: u64 = index % 64u64;
     match word_idx < words.length {
@@ -287,7 +287,7 @@ public machine bitset_test_bit(
 public machine bitset_set_bit(
     words: @mutable [u64],
     index: u64
-) -> bool {
+) -> bool8 {
     let word_idx: u64 = index / 64u64;
     let bit: u64 = index % 64u64;
     match word_idx < words.length {
@@ -354,7 +354,7 @@ public machine build_forward_csr(
         edges: @[|pr|::FlowEdgeDesc],
         counts: @mutable [u64],
         ei: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= counts.length && ei <= edges.length
         terminates by edges.length - ei {
         transition ei >= edges.length {
@@ -449,7 +449,7 @@ public machine compute_entry_reachable_bits(
     forward_targets: @[u64],
     reachable_bits: @mutable [u64],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let words_needed: u64 = match node_count == 0u64 {
         true -> 0u64,
         false -> ((node_count - 1u64) / 64u64) + 1u64
@@ -500,7 +500,7 @@ public machine compute_entry_reachable_bits(
         queue: @mutable [u64],
         head: u64,
         tail: u64
-    ) -> bool
+    ) -> bool8
         requires node_count < forward_offsets.length && head <= tail && tail <= queue.length
         terminates by queue.length - head {
         transition head >= tail {
@@ -541,7 +541,7 @@ public machine predecessor_edge_mask_from_incoming(
     edge_mask: @mutable [u64],
     visited_bits: @mutable [u64],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let node_words: u64 = match node_count == 0u64 {
         true -> 0u64,
         false -> ((node_count - 1u64) / 64u64) + 1u64
@@ -600,7 +600,7 @@ public machine predecessor_edge_mask_from_incoming(
         queue: @mutable [u64],
         head: u64,
         tail: u64
-    ) -> bool
+    ) -> bool8
         requires node_count < incoming_offsets.length && head <= tail && tail <= queue.length
         terminates by queue.length - head {
         transition head >= tail {
@@ -634,7 +634,7 @@ public machine predecessor_edge_mask_from_incoming(
 public machine root_in_sorted_summary(
     roots: @[u64],
     target_root: u64
-) -> bool {
+) -> bool8 {
     match roots.length <= 8u64 {
         true -> scan_linear(roots, target_root, 0u64),
         false -> scan_bsearch(roots, target_root, 0u64, roots.length)
@@ -644,7 +644,7 @@ public machine root_in_sorted_summary(
         roots: @[u64],
         target: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= roots.length
         terminates by roots.length - idx {
         transition idx >= roots.length {
@@ -662,7 +662,7 @@ public machine root_in_sorted_summary(
         target: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= roots.length && span <= roots.length - lo
         terminates by span {
         transition span == 0u64 {

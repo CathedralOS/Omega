@@ -9,14 +9,14 @@ use static_path.omg as path;
 // the operand and the extent. Only the projection rules interpret the
 // selector's carrier and decide whether the extent fits.
 public data FixedIndexChecks [copy] {
-    valid: bool;
-    nonnegative: bool;
-    below_extent: bool;
+    valid: bool8;
+    nonnegative: bool8;
+    below_extent: bool8;
 }
 
 public machine fixed_index_checks(
     index: u64,
-    signed: bool,
+    signed: bool8,
     width: u16,
     extent: u64
 ) -> FixedIndexChecks {
@@ -54,7 +54,7 @@ public data LengthOperation [copy] {
 
 machine count_type(
     ty: |integers|::OptIntegerType
-) -> bool {
+) -> bool8 {
     let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64u16);
     ty.some && |integers|::int_type_eq(ty.value, count.value)
 }
@@ -97,7 +97,7 @@ public machine preceding_collection_length(
             true -> 0,
             false -> {
                 let op: LengthOperation = operations[remaining - 1];
-                let same: bool = match op.operand {
+                let same: bool8 = match op.operand {
                     LengthOperand::View { access } ->
                         access in |capabilities|::StructuralAccess::SharedBorrow && |path|::structural_paths_select_same_location(segments, op.path, prefix),
                     LengthOperand::ByteField { field as selected } ->

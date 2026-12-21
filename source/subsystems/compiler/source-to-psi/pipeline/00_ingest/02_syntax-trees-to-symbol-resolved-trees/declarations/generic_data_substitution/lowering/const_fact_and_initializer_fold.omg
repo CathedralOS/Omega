@@ -20,7 +20,7 @@ const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
 const I64_MAX_VAL: i64 = 9223372036854775807i64;
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -75,7 +75,7 @@ machine checked_mul_i64(
                                 true -> (0i64 - b) as u64,
                                 false -> b as u64
                             };
-                            let neg: bool = (a < 0i64) != (b < 0i64);
+                            let neg: bool8 = (a < 0i64) != (b < 0i64);
                             let lim: u64 = match neg {
                                 true -> 9223372036854775808u64,
                                 false -> 9223372036854775807u64
@@ -159,7 +159,7 @@ public data ConstExprKind [copy] {
 public data ConstExprNode [copy] {
     kind: ConstExprKind;
     int_val: i64;
-    bool_val: bool;
+    bool_val: bool8;
     carrier: ConstCarrier;
     target_const: u64;
     left: u64;
@@ -170,12 +170,12 @@ public data ConstDeclRow [copy] {
     span_key: u64;
     carrier: ConstCarrier;
     root_expr: u64;
-    requires_eval: bool;
-    already_normalized: bool;
-    pending_target_observation: bool;
-    is_public: bool;
-    same_package: bool;
-    has_call_custody: bool;
+    requires_eval: bool8;
+    already_normalized: bool8;
+    pending_target_observation: bool8;
+    is_public: bool8;
+    same_package: bool8;
+    has_call_custody: bool8;
     initial_value: i64;
 }
 
@@ -195,7 +195,7 @@ public data FoldForestSummary [copy] {
 }
 
 public data FoundOrdinal [copy] {
-    found: bool;
+    found: bool8;
     ordinal: u64;
 }
 
@@ -209,7 +209,7 @@ public data EvalConstStatus [copy] {
 public data EvalConstResult [copy] {
     status: EvalConstStatus;
     value: i64;
-    stayed_anonymous: bool;
+    stayed_anonymous: bool8;
 }
 
 public data FactSubjectMode [copy] {
@@ -237,7 +237,7 @@ public data ConstFactNodeKind [copy] {
 public data ConstFactNode [copy] {
     kind: ConstFactNodeKind;
     int_val: i64;
-    bool_val: bool;
+    bool_val: bool8;
     param_id: u64;
     left: u64;
     right: u64;
@@ -252,7 +252,7 @@ public data FactEvalTag [copy] {
 public data FactEvalValue [copy] {
     tag: FactEvalTag;
     int_val: i64;
-    bool_val: bool;
+    bool_val: bool8;
 }
 
 public data DomainFactProof [copy] {
@@ -264,14 +264,14 @@ public data DomainFactProof [copy] {
 
 public data DomainSpecRow [copy] {
     domain_id: u32;
-    has_access_policy: bool;
-    is_generic_carrier: bool;
-    requires_copy_carrier: bool;
+    has_access_policy: bool8;
+    is_generic_carrier: bool8;
+    requires_copy_carrier: bool8;
     target_carrier: ConstCarrier;
     alias_start: u64;
     alias_len: u64;
     fact_root: u64;
-    has_fact: bool;
+    has_fact: bool8;
 }
 
 data DepScanResult [copy] {
@@ -282,7 +282,7 @@ data DepScanResult [copy] {
 public machine carriers_equal(
     a: ConstCarrier,
     b: ConstCarrier
-) -> bool {
+) -> bool8 {
     match a {
         ConstCarrier::FixedI64 ->
             match b {
@@ -309,7 +309,7 @@ public machine carriers_equal(
 
 public machine is_integer_carrier(
     c: ConstCarrier
-) -> bool {
+) -> bool8 {
     match c {
         ConstCarrier::FixedI64 -> true,
         ConstCarrier::FixedU64 -> true,
@@ -360,7 +360,7 @@ public machine find_forest_constant(
             match sorted_keys[first] == key {
                 false -> FoundOrdinal { found: false, ordinal: 0u64 },
                 true -> {
-                    let next_same: bool = match first + 1u64 < sorted_keys.length {
+                    let next_same: bool8 = match first + 1u64 < sorted_keys.length {
                         true -> sorted_keys[first + 1u64] == key,
                         false -> false
                     };
@@ -378,9 +378,9 @@ machine eval_const_loop(
     dest_carrier: ConstCarrier,
     const_values: @[i64],
     const_carriers: @[ConstCarrier],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
-    op_is_anon: @mutable [bool],
+    op_is_anon: @mutable [bool8],
     op_val: @mutable [i64],
     sp: u64,
     op_len: u64,
@@ -415,7 +415,7 @@ machine eval_const_loop(
                     },
                 false -> {
                     let top: u64 = sp - 1u64;
-                    let apply: bool = step_is_apply[top];
+                    let apply: bool8 = step_is_apply[top];
                     let node_idx: u64 = step_node[top];
                     match node_idx < nodes.length {
                         false -> EvalConstResult {
@@ -436,7 +436,7 @@ machine eval_const_loop(
                                                         stayed_anonymous: false
                                                     },
                                                 true -> {
-                                                    let ok_val: bool = match dest_carrier {
+                                                    let ok_val: bool8 = match dest_carrier {
                                                         ConstCarrier::FixedU64 -> node.int_val >= 0i64,
                                                         ConstCarrier::FixedI64 -> true,
                                                         ConstCarrier::UnboundedInt -> true,
@@ -476,7 +476,7 @@ machine eval_const_loop(
                                                         stayed_anonymous: false
                                                     },
                                                 true -> {
-                                                    let ok_val: bool = match dest_carrier {
+                                                    let ok_val: bool8 = match dest_carrier {
                                                         ConstCarrier::FixedU64 -> node.int_val >= 0i64,
                                                         ConstCarrier::FixedI64 -> true,
                                                         ConstCarrier::UnboundedInt -> true,
@@ -655,14 +655,14 @@ machine eval_const_loop(
                                             let l_idx: u64 = op_len - 2u64;
                                             let lv: i64 = op_val[l_idx];
                                             let rv: i64 = op_val[r_idx];
-                                            let both_anon: bool = op_is_anon[l_idx] && op_is_anon[r_idx];
+                                            let both_anon: bool8 = op_is_anon[l_idx] && op_is_anon[r_idx];
                                             let combined: CheckedI64 = match node.kind {
                                                 ConstExprKind::ExactAdd -> checked_add_i64(lv, rv),
                                                 ConstExprKind::ExactSub -> checked_sub_i64(lv, rv),
                                                 ConstExprKind::ExactMul -> checked_mul_i64(lv, rv),
                                                 _ -> CheckedI64 { ok: false, value: 0i64 }
                                             };
-                                            let ok_carrier: bool = match dest_carrier {
+                                            let ok_carrier: bool8 = match dest_carrier {
                                                 ConstCarrier::FixedU64 -> combined.ok && combined.value >= 0i64,
                                                 _ -> combined.ok
                                             };
@@ -709,9 +709,9 @@ public machine evaluate_closed_const_expr(
     dest_carrier: ConstCarrier,
     const_values: @[i64],
     const_carriers: @[ConstCarrier],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
-    op_is_anon: @mutable [bool],
+    op_is_anon: @mutable [bool8],
     op_val: @mutable [i64]
 ) -> EvalConstResult
     requires step_is_apply.length == step_node.length
@@ -744,7 +744,7 @@ public machine evaluate_closed_const_expr(
 }
 
 machine subject_mode_for_carrier(
-    is_generic: bool
+    is_generic: bool8
 ) -> FactSubjectMode {
     match is_generic {
         true -> FactSubjectMode::GenericShadowed,
@@ -874,7 +874,7 @@ machine init_forest_carriers(
 machine any_forest_demanded(
     decls: @[ConstDeclRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= decls.length
     terminates by decls.length - idx {
     match idx < decls.length {
@@ -895,9 +895,9 @@ machine settle_forest_dfs(
     resolved_carriers: @mutable [ConstCarrier],
     dfs_stack: @mutable [u64],
     scan_work: @mutable [u64],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
-    op_is_anon: @mutable [bool],
+    op_is_anon: @mutable [bool8],
     op_val: @mutable [i64],
     sp: u64,
     budget: u64
@@ -1149,7 +1149,7 @@ machine fold_state_tag(
 
 machine outcome_is_settled_ok(
     o: FoldOutcome
-) -> bool {
+) -> bool8 {
     match o {
         FoldOutcome::SettledOk -> true,
         _ -> false
@@ -1189,9 +1189,9 @@ machine visit_forest_roots(
     resolved_carriers: @mutable [ConstCarrier],
     dfs_stack: @mutable [u64],
     scan_work: @mutable [u64],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
-    op_is_anon: @mutable [bool],
+    op_is_anon: @mutable [bool8],
     op_val: @mutable [i64],
     root: u64
 ) -> FoldForestSummary
@@ -1280,9 +1280,9 @@ public machine fold_const_forest(
     resolved_carriers: @mutable [ConstCarrier],
     dfs_stack: @mutable [u64],
     scan_work: @mutable [u64],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
-    op_is_anon: @mutable [bool],
+    op_is_anon: @mutable [bool8],
     op_val: @mutable [i64]
 ) -> FoldForestSummary
     requires decls.length == folds.length
@@ -1320,13 +1320,13 @@ machine eval_fact_loop(
     nodes: @[ConstFactNode],
     subject_mode: FactSubjectMode,
     subject_int: i64,
-    param_present: @[bool],
+    param_present: @[bool8],
     param_values: @[i64],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
     val_tag: @mutable [FactEvalTag],
     val_int: @mutable [i64],
-    val_bool: @mutable [bool],
+    val_bool: @mutable [bool8],
     sp: u64,
     vp: u64,
     budget: u64
@@ -1353,7 +1353,7 @@ machine eval_fact_loop(
                     },
                 false -> {
                     let top: u64 = sp - 1u64;
-                    let apply: bool = step_is_apply[top];
+                    let apply: bool8 = step_is_apply[top];
                     let node_idx: u64 = step_node[top];
                     match node_idx < nodes.length {
                         false -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
@@ -1568,7 +1568,7 @@ machine eval_fact_loop(
                                                 true -> {
                                                     let r_idx: u64 = vp - 1u64;
                                                     let l_idx: u64 = vp - 2u64;
-                                                    let is_bool_bin: bool = match node.kind {
+                                                    let is_bool_bin: bool8 = match node.kind {
                                                         ConstFactNodeKind::And -> true,
                                                         ConstFactNodeKind::Or -> true,
                                                         _ -> false
@@ -1577,8 +1577,8 @@ machine eval_fact_loop(
                                                         true ->
                                                             match fact_eval_tag_code(val_tag[l_idx]) == 2u8 && fact_eval_tag_code(val_tag[r_idx]) == 2u8 {
                                                                 true -> {
-                                                                    let lb: bool = val_bool[l_idx];
-                                                                    let rb: bool = val_bool[r_idx];
+                                                                    let lb: bool8 = val_bool[l_idx];
+                                                                    let rb: bool8 = val_bool[r_idx];
                                                                     val_tag[l_idx] = FactEvalTag::KnownBool;
                                                                     val_bool[l_idx] = match node.kind {
                                                                         ConstFactNodeKind::And -> lb && rb,
@@ -1654,13 +1654,13 @@ public machine evaluate_const_fact_tree(
     root: u64,
     subject_mode: FactSubjectMode,
     subject_int: i64,
-    param_present: @[bool],
+    param_present: @[bool8],
     param_values: @[i64],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
     val_tag: @mutable [FactEvalTag],
     val_int: @mutable [i64],
-    val_bool: @mutable [bool]
+    val_bool: @mutable [bool8]
 ) -> FactEvalValue
     requires param_present.length == param_values.length
     requires step_is_apply.length == step_node.length
@@ -1695,7 +1695,7 @@ machine visiting_contains(
     len: u64,
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= visiting.length
     requires idx <= len
     terminates by len - idx {
@@ -1710,7 +1710,7 @@ machine visiting_contains(
 }
 
 data PushAliasesOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -1745,17 +1745,17 @@ machine eval_domains_loop(
     alias_targets: @[u64],
     fact_nodes: @[ConstFactNode],
     subject_carrier: ConstCarrier,
-    subject_is_copy: bool,
+    subject_is_copy: bool8,
     subject_int: i64,
-    param_present: @[bool],
+    param_present: @[bool8],
     param_values: @[i64],
     domain_stack: @mutable [u64],
     visiting_ids: @mutable [u32],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
     val_tag: @mutable [FactEvalTag],
     val_int: @mutable [i64],
-    val_bool: @mutable [bool],
+    val_bool: @mutable [bool8],
     sp: u64,
     visit_len: u64,
     budget: u64
@@ -1921,17 +1921,17 @@ public machine evaluate_selected_domain(
     fact_nodes: @[ConstFactNode],
     root_domain: u64,
     subject_carrier: ConstCarrier,
-    subject_is_copy: bool,
+    subject_is_copy: bool8,
     subject_int: i64,
-    param_present: @[bool],
+    param_present: @[bool8],
     param_values: @[i64],
     domain_stack: @mutable [u64],
     visiting_ids: @mutable [u32],
-    step_is_apply: @mutable [bool],
+    step_is_apply: @mutable [bool8],
     step_node: @mutable [u64],
     val_tag: @mutable [FactEvalTag],
     val_int: @mutable [i64],
-    val_bool: @mutable [bool]
+    val_bool: @mutable [bool8]
 ) -> DomainFactProof
     requires param_present.length == param_values.length
     requires step_is_apply.length == step_node.length

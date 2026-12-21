@@ -38,14 +38,14 @@ public data LiteralExpressionNode [copy] {
 // `bool` or an integer carrier (canonical const-index structural scalars).
 public machine is_structural_scalar_carrier(
     builtin_atom: u32
-) -> bool {
+) -> bool8 {
     builtin_atom == BUILTIN_ATOM_BOOL || builtin_atom == BUILTIN_ATOM_INTEGER || builtin_atom == BUILTIN_ATOM_UNBOUNDED_INTEGER || builtin_atom == BUILTIN_ATOM_ADDRESS
 }
 
 // A structural scalar or a float format (`f32` / `f64`).
 public machine is_builtin_scalar_carrier(
     builtin_atom: u32
-) -> bool {
+) -> bool8 {
     is_structural_scalar_carrier(builtin_atom) || builtin_atom == BUILTIN_ATOM_F32 || builtin_atom == BUILTIN_ATOM_F64
 }
 
@@ -76,9 +76,9 @@ public machine generic_constant_carrier_leaf(
 machine carrier_admits_primitive_literal(
     type_nodes: @[ConstantTypeNode],
     current_type_node: u32,
-    is_array_carrier: bool,
+    is_array_carrier: bool8,
     remaining_steps: u32
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     transition remaining_steps == 0u32 || (current_type_node as u64) >= type_nodes.length {
         true -> false,
@@ -97,7 +97,7 @@ machine carrier_admits_primitive_literal(
 
 data PushChildrenResult [copy] {
     depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // Iterative work-stack check that every leaf of an expression tree is a scalar
@@ -108,7 +108,7 @@ public machine is_scalar_literal_expression_tree(
     child_indices: @[u32],
     root_expression: u32,
     work_stack: @mutable [u32]
-) -> bool {
+) -> bool8 {
     mutable visited: [u64; 16];
     is_scalar_literal_expression_tree_with_visited(expressions, child_indices, root_expression, work_stack, @mutable visited[..])
 }
@@ -123,7 +123,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
     root_expression: u32,
     work_stack: @mutable [u32],
     visited: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
             || visited.length > 16384u64 {
         true -> false,
@@ -180,7 +180,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
         visited: @mutable [u64],
         visited_cap: u64,
         rem_unvisited: u64
-    ) -> bool
+    ) -> bool8
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
         requires visited.length <= 16384u64
@@ -198,7 +198,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
                     true -> false,
                     false -> {
                         let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
-                        let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
+                        let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
                         transition already_seen {
                             true -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                             false -> {
@@ -249,7 +249,7 @@ public machine is_primitive_literal_declaration(
     child_indices: @[u32],
     root_expression: u32,
     work_stack: @mutable [u32]
-) -> bool {
+) -> bool8 {
     mutable visited: [u64; 16];
     is_primitive_literal_declaration_with_visited(type_nodes, root_type_node, expressions, child_indices, root_expression, work_stack, @mutable visited[..])
 }
@@ -265,14 +265,14 @@ public machine is_primitive_literal_declaration_with_visited(
     root_expression: u32,
     work_stack: @mutable [u32],
     visited: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition (root_type_node as u64) >= type_nodes.length || (root_expression as u64) >= expressions.length {
         true -> false,
         false -> {
             let root_type: ConstantTypeNode = type_nodes[root_type_node as u64];
-            let is_array_carrier: bool = root_type.node_kind == TYPE_NODE_FIXED_ARRAY_LITERAL || root_type.node_kind == TYPE_NODE_FIXED_ARRAY_DYNAMIC;
+            let is_array_carrier: bool8 = root_type.node_kind == TYPE_NODE_FIXED_ARRAY_LITERAL || root_type.node_kind == TYPE_NODE_FIXED_ARRAY_DYNAMIC;
             let root_expression_node: LiteralExpressionNode = expressions[root_expression as u64];
-            let array_mismatch: bool = (is_array_carrier == false) && root_expression_node.node_kind == LITERAL_EXPRESSION_ARRAY;
+            let array_mismatch: bool8 = (is_array_carrier == false) && root_expression_node.node_kind == LITERAL_EXPRESSION_ARRAY;
             match array_mismatch {
                 true -> false,
                 false ->

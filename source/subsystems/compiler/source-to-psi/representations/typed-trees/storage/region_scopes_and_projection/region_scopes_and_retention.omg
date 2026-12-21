@@ -17,7 +17,7 @@ public const SYM_TRAIT: u8 = 2u8;
 public data SubstitutionEntry [copy] {
     binder: u64;
     actual_ref: u64;
-    is_type_arg: bool;
+    is_type_arg: bool8;
 }
 
 public data RegionScopeHeader [copy] {
@@ -36,7 +36,7 @@ public data FlatIdentityScope [copy] {
 }
 
 public data ParamAppLookup [copy] {
-    found: bool;
+    found: bool8;
     actual_ref: u64;
     outer_scope_idx: u64;
 }
@@ -49,7 +49,7 @@ public data ParamAppLookup [copy] {
 public machine scope_identity_needs_frames(
     trait_type_param_count: u64,
     trait_lifetime_param_count: u64
-) -> bool {
+) -> bool8 {
     trait_type_param_count > 0u64 || trait_lifetime_param_count > 0u64
 }
 
@@ -212,7 +212,7 @@ machine count_machine_prefix_loop(
 machine suffix_lifetimes_empty_loop(
     regions: @[RegionScopeHeader],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= regions.length
     terminates by regions.length - idx {
     match idx < regions.length {
@@ -233,7 +233,7 @@ public machine scope_keeps_declared_signatures(
     scope_starts: @[u64],
     total_substitutions: u64,
     trait_lifetime_param_count: u64
-) -> bool {
+) -> bool8 {
     match trait_lifetime_param_count != 0u64 {
         true -> false,
         false -> {
@@ -252,7 +252,7 @@ public machine scope_is_abstract_projection_equivalent(
     total_substitutions: u64,
     trait_type_param_count: u64,
     trait_lifetime_param_count: u64
-) -> bool {
+) -> bool8 {
     match trait_type_param_count != 0u64 || trait_lifetime_param_count != 0u64 {
         true -> false,
         false -> {

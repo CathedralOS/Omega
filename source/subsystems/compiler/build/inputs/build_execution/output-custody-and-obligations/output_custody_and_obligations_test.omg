@@ -8,11 +8,10 @@ public trait OutputCustodyAndObligationsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_output_custody_settlement_and_metadata_verification()
     satisfies OutputCustodyAndObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let obs_ok: [|oc|::ObligationRecord; 2] = [
         |oc|::ObligationRecord {
             root_id: 2u32,
@@ -159,8 +157,7 @@ public machine test_output_custody_settlement_and_metadata_verification()
 
 public machine test_obligation_path_collision_and_single_pass_completion()
     satisfies OutputCustodyAndObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "a/b" = [97, 47, 98], "a/b/c" = [97, 47, 98, 47, 99], "a/bc" = [97, 47, 98, 99]
     let p_ab: [u8; 3] = [97u8, 47u8, 98u8];
     let p_abc: [u8; 5] = [97u8, 47u8, 98u8, 47u8, 99u8];
@@ -210,8 +207,7 @@ public machine test_obligation_path_collision_and_single_pass_completion()
 
 public machine test_flat_expected_entry_table_verification()
     satisfies OutputCustodyAndObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|oc|::ExpectedEntrySlot; 4] = [
         |oc|::ExpectedEntrySlot {
             path_key: 10u64,
@@ -299,8 +295,7 @@ public machine test_flat_expected_entry_table_verification()
 
 public machine test_wired_output_custody_and_obligations_entrypoints()
     satisfies OutputCustodyAndObligationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let child: [u8; 3] = [97u8, 47u8, 98u8];
     let parent: [u8; 1] = [97u8];
     let other: [u8; 1] = [99u8];

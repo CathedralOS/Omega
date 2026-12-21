@@ -28,7 +28,7 @@ public machine float_policy_raw_result(
 
 public machine float_policy_can_trap(
     policy: FloatResultPolicy
-) -> bool {
+) -> bool8 {
     policy.kind == FLOAT_POLICY_TRAPPING
 }
 
@@ -46,7 +46,7 @@ public machine float_policy_accepts_operand_types(
     expected_float_scalar: u8,
     raw_result_scalar: u8,
     eligible_scalar: u8
-) -> bool {
+) -> bool8 {
     transition raw_result_scalar != expected_float_scalar {
         true -> false,
         false -> {

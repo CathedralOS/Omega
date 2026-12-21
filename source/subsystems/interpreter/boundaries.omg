@@ -30,17 +30,17 @@ public const HOST_C_NUMERIC_TOUPPER: u8 = 2u8;
 public const HOST_C_NUMERIC_LLDIV: u8 = 3u8;
 
 public data NumericBoundaryPlan [copy] {
-    matched: bool;
+    matched: bool8;
     realization: |num_imp|::NumericRealization;
 }
 
 public data BoundaryLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data ProviderMachineLookup [copy] {
-    found: bool;
+    found: bool8;
     machine_id: u64;
 }
 
@@ -73,7 +73,7 @@ machine slice_matches_at(
     needle: @[u8],
     start: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= haystack.length, needle.length <= haystack.length - start, i <= needle.length
     terminates by needle.length - i {
     transition i >= needle.length {
@@ -90,7 +90,7 @@ machine contains_subslice_loop(
     haystack: @[u8],
     needle: @[u8],
     pos: u64
-) -> bool
+) -> bool8
     requires needle.length <= haystack.length, pos <= haystack.length
     terminates by haystack.length - pos {
     transition pos > haystack.length - needle.length {
@@ -111,7 +111,7 @@ machine contains_subslice_loop(
 machine contains_subslice(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     transition needle.length <= haystack.length {
         false -> false,
         true -> contains_subslice_loop(haystack, needle, 0u64)

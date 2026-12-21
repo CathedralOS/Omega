@@ -14,7 +14,7 @@ public data TermNode [copy] {
 }
 
 public data FocusResult [copy] {
-    has_focus: bool;
+    has_focus: bool8;
     child: u32;
     slot: u8;
 }
@@ -43,7 +43,7 @@ public machine weak_head_focus(
 }
 
 data DirectRedex [copy] {
-    matched: bool;
+    matched: bool8;
     next_term: u32;
 }
 
@@ -82,7 +82,7 @@ machine whnf_step(
     frames: @mutable [u32],
     cap: u64,
     sp: u64,
-    focusing: bool,
+    focusing: bool8,
     current: u32,
     budget: u64,
     pot: u64

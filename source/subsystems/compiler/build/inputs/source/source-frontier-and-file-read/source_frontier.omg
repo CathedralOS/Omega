@@ -37,7 +37,7 @@ public const SHARED_BUILD_LIB_ERR_REDIRECTED: u8 = 4u8;
 public const SHARED_BUILD_LIB_ERR_AUTHENTICATE: u8 = 5u8;
 
 public data SearchIndexResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -47,11 +47,11 @@ public data SortedInsertResult [copy] {
 }
 
 public data SelectedCoreFileRow [copy] {
-    under_core_root: bool;
+    under_core_root: bool8;
     origin: u8;
     expected_core_origin: u8;
-    has_package_identity: bool;
-    bytes_match_capture: bool;
+    has_package_identity: bool8;
+    bytes_match_capture: bool8;
 }
 
 public data OperandVisitKey [copy] {
@@ -60,23 +60,22 @@ public data OperandVisitKey [copy] {
 }
 
 public data DescribedEntrySeedInput [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     origin: u8;
     resolution_stratum: u8;
     dependency_scope: u8;
-    package_root_matches: bool;
-    package_for_source_matches: bool;
-    owner_in_closure: bool;
-    has_captured_namespace: bool;
-    capture_bytes_match: bool;
+    package_root_matches: bool8;
+    package_for_source_matches: bool8;
+    owner_in_closure: bool8;
+    has_captured_namespace: bool8;
+    capture_bytes_match: bool8;
 }
 
 public machine is_strictly_ascending_u64(
     items: @[u64],
     len: u64
-) -> bool
-    requires len <= items.length
-{
+) -> bool8
+    requires len <= items.length {
     transition len <= 1u64 {
         true -> true,
         _ -> scan(items, len, 1u64)
@@ -86,10 +85,9 @@ public machine is_strictly_ascending_u64(
         xs: @[u64],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true -> {
@@ -111,8 +109,7 @@ public machine search_sorted_u64_presorted(
     target: u64
 ) -> SearchIndexResult
     requires len <= sorted.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     transition len == 0u64 {
         true -> SearchIndexResult { found: false, index: 0u64 },
         _ -> {
@@ -150,6 +147,7 @@ public machine search_sorted_u64_presorted(
             }
         }
     }
+
     machine bsearch(
         sorted: @[u64],
         len: u64,
@@ -161,8 +159,7 @@ public machine search_sorted_u64_presorted(
         requires lo <= len
         requires span <= len - lo
         ensures result.index <= len
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> SearchIndexResult { found: false, index: lo },
             _ -> {
@@ -202,8 +199,7 @@ public machine search_sorted_u64(
     target: u64
 ) -> SearchIndexResult
     requires len <= sorted.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     transition !is_strictly_ascending_u64(sorted, len) {
         true -> SearchIndexResult { found: false, index: len },
         _ -> search_sorted_u64_presorted(sorted, len, target)
@@ -215,9 +211,8 @@ public machine registered_root_contains_build_file_presorted(
     build_files_sorted: @[u64],
     len: u64,
     file_id: u64
-) -> bool
-    requires len <= build_files_sorted.length
-{
+) -> bool8
+    requires len <= build_files_sorted.length {
     let hit: SearchIndexResult = search_sorted_u64_presorted(build_files_sorted, len, file_id);
     hit.found
 }
@@ -227,9 +222,8 @@ public machine registered_root_contains_build_file(
     build_files_sorted: @[u64],
     len: u64,
     file_id: u64
-) -> bool
-    requires len <= build_files_sorted.length
-{
+) -> bool8
+    requires len <= build_files_sorted.length {
     let hit: SearchIndexResult = search_sorted_u64(build_files_sorted, len, file_id);
     hit.found
 }
@@ -241,8 +235,7 @@ public machine insert_sorted_unique_u64_presorted(
     len: u64,
     file_id: u64
 ) -> SortedInsertResult
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     let hit: SearchIndexResult = search_sorted_u64_presorted(@buf[..], len, file_id);
     transition hit.found {
         true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
@@ -253,6 +246,7 @@ public machine insert_sorted_unique_u64_presorted(
             }
         }
     }
+
     machine shift_right(
         buf: @mutable [u64],
         len: u64,
@@ -263,8 +257,7 @@ public machine insert_sorted_unique_u64_presorted(
         requires len < buf.length
         requires pos <= cur
         requires cur <= len
-        terminates by cur - pos
-    {
+        terminates by cur - pos {
         transition cur == pos {
             true -> {
                 buf[pos] = val;
@@ -285,8 +278,7 @@ public machine insert_sorted_unique_u64(
     len: u64,
     file_id: u64
 ) -> SortedInsertResult
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     transition !is_strictly_ascending_u64(@buf[..], len) {
         true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: len },
         _ -> insert_sorted_unique_u64_presorted(buf, len, file_id)
@@ -295,9 +287,9 @@ public machine insert_sorted_unique_u64(
 
 // Mirrors `frontier.rs::SourceStorage::admit_toolchain_capture` validation checks.
 public machine validate_admit_toolchain_capture(
-    capture_root_matches_core: bool,
-    has_existing_core_capture: bool,
-    existing_capture_matches: bool,
+    capture_root_matches_core: bool8,
+    has_existing_core_capture: bool8,
+    existing_capture_matches: bool8,
     selected_files: @[SelectedCoreFileRow]
 ) -> u8 {
     transition !capture_root_matches_core {
@@ -309,13 +301,13 @@ public machine validate_admit_toolchain_capture(
             }
         }
     }
+
     machine walk(
         selected_files: @[SelectedCoreFileRow],
         idx: u64
     ) -> u8
         requires idx <= selected_files.length
-        terminates by selected_files.length - idx
-    {
+        terminates by selected_files.length - idx {
         transition idx == selected_files.length {
             true -> TOOLCHAIN_ADMIT_OK,
             _ -> {
@@ -326,7 +318,7 @@ public machine validate_admit_toolchain_capture(
                         transition !row.under_core_root {
                             true -> walk(selected_files, idx + 1u64),
                             _ -> {
-                                let ok: bool = row.expected_core_origin <= ORIGIN_TOOLCHAIN && row.origin == row.expected_core_origin && !row.has_package_identity
+                                let ok: bool8 = row.expected_core_origin <= ORIGIN_TOOLCHAIN && row.origin == row.expected_core_origin && !row.has_package_identity
                                     && row.bytes_match_capture;
                                 transition !ok {
                                     true -> TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT,
@@ -369,9 +361,8 @@ machine cmp_operand_key(
 public machine is_strictly_ascending_operands(
     items: @[OperandVisitKey],
     len: u64
-) -> bool
-    requires len <= items.length
-{
+) -> bool8
+    requires len <= items.length {
     transition len <= 1u64 {
         true -> true,
         _ -> scan(items, len, 1u64)
@@ -381,10 +372,9 @@ public machine is_strictly_ascending_operands(
         xs: @[OperandVisitKey],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true -> {
@@ -403,9 +393,9 @@ public machine search_sorted_operand_presorted(
     target: OperandVisitKey
 ) -> SearchIndexResult
     requires len <= sorted.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     bsearch(sorted, len, target, 0u64, len)
+
     machine bsearch(
         sorted: @[OperandVisitKey],
         len: u64,
@@ -417,8 +407,7 @@ public machine search_sorted_operand_presorted(
         requires lo <= len
         requires span <= len - lo
         ensures result.index <= len
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> SearchIndexResult { found: false, index: lo },
             _ -> {
@@ -458,8 +447,7 @@ public machine insert_visited_operand_presorted(
     len: u64,
     key: OperandVisitKey
 ) -> SortedInsertResult
-    requires len <= visited.length
-{
+    requires len <= visited.length {
     transition len == 0u64 {
         true -> {
             transition visited.length == 0u64 {
@@ -502,6 +490,7 @@ public machine insert_visited_operand_presorted(
             }
         }
     }
+
     machine shift_right(
         buf: @mutable [OperandVisitKey],
         len: u64,
@@ -512,8 +501,7 @@ public machine insert_visited_operand_presorted(
         requires len < buf.length
         requires pos <= cur
         requires cur <= len
-        terminates by cur - pos
-    {
+        terminates by cur - pos {
         transition cur == pos {
             true -> {
                 buf[pos] = val;
@@ -534,8 +522,7 @@ public machine insert_visited_operand(
     len: u64,
     key: OperandVisitKey
 ) -> SortedInsertResult
-    requires len <= visited.length
-{
+    requires len <= visited.length {
     transition !is_strictly_ascending_operands(@visited[..], len) {
         true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: len },
         _ -> insert_visited_operand_presorted(visited, len, key)
@@ -545,7 +532,7 @@ public machine insert_visited_operand(
 // Mirrors `checkpoint.rs::seed_described_entries` admission predicate.
 public machine should_seed_described_entry(
     input: DescribedEntrySeedInput
-) -> bool {
+) -> bool8 {
     input.has_owner && input.origin == ORIGIN_USER && input.resolution_stratum == STRATUM_BASE && input.dependency_scope == SCOPE_PRODUCT && input.package_root_matches
         && input.package_for_source_matches && input.owner_in_closure && input.has_captured_namespace && input.capture_bytes_match
 }
@@ -557,11 +544,11 @@ public data SharedBuildLibraryCache [copy] {
 
 public data SharedBuildLibraryRequest [copy] {
     requested_root_id: u64;
-    overlaps_declared_package_root: bool;
-    slot_occupied: bool;
-    slot_matches_root_and_kind: bool;
-    fresh_capture_ok: bool;
-    canonical_matches_requested: bool;
+    overlaps_declared_package_root: bool8;
+    slot_occupied: bool8;
+    slot_matches_root_and_kind: bool8;
+    fresh_capture_ok: bool8;
+    canonical_matches_requested: bool8;
 }
 
 public machine shared_build_library_cache_empty(

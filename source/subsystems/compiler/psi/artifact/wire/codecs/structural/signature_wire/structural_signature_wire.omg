@@ -140,7 +140,7 @@ public data DecodeOriginRoot [copy] {
 public data OptionalAccessDecoded [copy] {
     code: u32;
     offset: u64;
-    has_access: bool;
+    has_access: bool8;
     access_tag: u8;
 }
 
@@ -246,31 +246,31 @@ public machine read_u64_le(
 
 public machine is_valid_activation_op(
     op: u8
-) -> bool {
+) -> bool8 {
     op == TAG_ACT_PARK || (op >= TAG_ACT_PREPARE && op <= TAG_ACT_STEP_SPLIT_PROGRESS)
 }
 
 public machine is_valid_run_partition_op(
     op: u8
-) -> bool {
+) -> bool8 {
     op == TAG_RUN_PARTITION_SPLIT || op == TAG_RUN_PARTITION_MERGE
 }
 
 public machine is_valid_run_slice_op(
     op: u8
-) -> bool {
+) -> bool8 {
     op == TAG_RUN_SLICE_SHARED || op == TAG_RUN_SLICE_MUTABLE
 }
 
 public machine is_valid_byte_run_op(
     op: u8
-) -> bool {
+) -> bool8 {
     op <= TAG_BYTE_RUN_RETIRE_PLAIN_RUN
 }
 
 public machine is_unit_execution_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= TAG_EXEC_STATIC_INTERRUPT_FINISH_COMPLETION || tag == TAG_EXEC_NUMERIC_PRIMITIVE || tag == TAG_EXEC_LAYOUT_TARGET_FACTS || tag == TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME
 }
 
@@ -611,8 +611,8 @@ public machine decode_origin_root(
 public machine encode_optional_numeric_intrinsic_flag(
     buf: @mutable [u8],
     offset: u64,
-    has_meaning: bool,
-    encoding_supported: bool
+    has_meaning: bool8,
+    encoding_supported: bool8
 ) -> WireCursor {
     match has_meaning {
         false -> write_u8(buf, offset, 0u8),

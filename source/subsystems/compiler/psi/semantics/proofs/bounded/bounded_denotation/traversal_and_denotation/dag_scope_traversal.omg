@@ -18,15 +18,15 @@ public data ProofDagNode [copy] {
 }
 
 public data TraversalResult [copy] {
-    ok: bool;
+    ok: bool8;
     nodes_checked: u64;
     cache_hits: u64;
-    used_leaf_fast_path: bool;
+    used_leaf_fast_path: bool8;
 }
 
 machine is_leaf_rule(
     rule: ProofRuleKind
-) -> bool {
+) -> bool8 {
     match rule {
         ProofRuleKind::LeafPrimitive -> true,
         ProofRuleKind::LeafAssumption -> true,
@@ -35,7 +35,7 @@ machine is_leaf_rule(
 }
 
 machine is_verified_in(
-    visited_flag: @[bool],
+    visited_flag: @[bool8],
     visited_scope: @[u64],
     node_id: u64,
     active_scope: u64
@@ -65,14 +65,14 @@ machine run_traversal(
     nodes: @[ProofDagNode],
     ambient_count: u64,
     visited_scope: @mutable [u64],
-    visited_flag: @mutable [bool],
+    visited_flag: @mutable [bool8],
     work_node: @mutable [u64],
     work_kind: @mutable [u8],
     work_len: u64,
     scope_stack: @mutable [u64],
     scope_len: u64,
     next_scope: u64,
-    local_flags: @mutable [bool],
+    local_flags: @mutable [bool8],
     local_len: u64,
     checked: u64,
     hits: u64,
@@ -277,13 +277,13 @@ machine run_traversal(
                                                     },
                                                 false -> {
                                                     let node: ProofDagNode = nodes[nid];
-                                                    let child_used_local: bool = local_flags[local_len - 1u64];
-                                                    let self_local: bool = match node.rule {
+                                                    let child_used_local: bool8 = local_flags[local_len - 1u64];
+                                                    let self_local: bool8 = match node.rule {
                                                         ProofRuleKind::LeafAssumption -> node.assumption_index >= ambient_count,
                                                         ProofRuleKind::ImplicationIntro -> true,
                                                         _ -> false
                                                     };
-                                                    let node_uses_local: bool = child_used_local || self_local;
+                                                    let node_uses_local: bool8 = child_used_local || self_local;
                                                     local_flags[local_len - 2u64] = local_flags[local_len - 2u64] || node_uses_local;
                                                     visited_flag[nid] = true;
                                                     visited_scope[nid] = match node_uses_local {
@@ -327,11 +327,11 @@ public machine check_proof_dag_with_budget(
     root: u64,
     ambient_count: u64,
     visited_scope: @mutable [u64],
-    visited_flag: @mutable [bool],
+    visited_flag: @mutable [bool8],
     work_node: @mutable [u64],
     work_kind: @mutable [u8],
     scope_stack: @mutable [u64],
-    local_flags: @mutable [bool],
+    local_flags: @mutable [bool8],
     max_expansions: u64
 ) -> TraversalResult {
     match root >= nodes.length || max_expansions > MAX_TRAVERSAL_EXPANSIONS {
@@ -392,11 +392,11 @@ public machine check_proof_dag(
     root: u64,
     ambient_count: u64,
     visited_scope: @mutable [u64],
-    visited_flag: @mutable [bool],
+    visited_flag: @mutable [bool8],
     work_node: @mutable [u64],
     work_kind: @mutable [u8],
     scope_stack: @mutable [u64],
-    local_flags: @mutable [bool]
+    local_flags: @mutable [bool8]
 ) -> TraversalResult {
     let budget: u64 = match nodes.length <= 64u64 {
         true -> 256u64,

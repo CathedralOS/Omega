@@ -42,24 +42,24 @@ public data TreeEntryRef [copy] {
     path_start: u64;
     path_len: u64;
     kind: u8;
-    executable: bool;
+    executable: bool8;
     payload_start: u64;
     payload_len: u64;
 }
 
 public data CommitmentResult [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
     commitment: BuildStagedOutputTreeCommitment;
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 data EntryHashStep [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
     path_bytes: u64;
     distinct_count: u64;
@@ -159,8 +159,7 @@ public machine cmp_bytes(
     ) -> i8
         requires byte_index <= x.length
         requires byte_index <= y.length
-        terminates by x.length - byte_index
-    {
+        terminates by x.length - byte_index {
         transition byte_index < x.length && byte_index < y.length {
             true ->
                 match x[byte_index] < y[byte_index] {
@@ -187,17 +186,16 @@ public machine cmp_bytes(
 machine digest_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0)
 
     machine scan(
         x: @[u8; 32],
         y: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32 {
             true ->
                 match x[byte_index] == y[byte_index] {
@@ -221,8 +219,7 @@ machine rfind_slash(
     ) -> u64
         requires byte_index <= bytes.length
         requires last <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 let next_last: u64 = match bytes[byte_index] == 47u8 {
@@ -239,7 +236,7 @@ machine rfind_slash(
 machine entries_are_strictly_sorted(
     entries: @[TreeEntryRef],
     paths: @[u8]
-) -> bool {
+) -> bool8 {
     transition entries.length == 0 {
         true -> true,
         _ -> {
@@ -255,11 +252,10 @@ machine entries_are_strictly_sorted(
         es: @[TreeEntryRef],
         ps: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1
         requires idx <= es.length
-        terminates by es.length - idx
-    {
+        terminates by es.length - idx {
         transition idx < es.length {
             false -> true,
             true -> {
@@ -360,8 +356,7 @@ machine lookup_sorted_prefix(
     ) -> LookupResult
         requires lo <= hi
         requires hi <= es.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -415,10 +410,9 @@ machine distinct_contains(
     count: u64,
     digest: @[u8; 32],
     length: u64
-) -> bool
+) -> bool8
     requires count <= digests.length
-    requires count <= lens.length
-{
+    requires count <= lens.length {
     scan(digests, lens, count, digest, length, 0)
 
     machine scan(
@@ -428,12 +422,11 @@ machine distinct_contains(
         d: @[u8; 32],
         len: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires n <= ds.length
         requires n <= ls.length
         requires entry_index <= n
-        terminates by n - entry_index
-    {
+        terminates by n - entry_index {
         transition entry_index < n {
             true ->
                 match ls[entry_index] == len && digest_eq(@ds[entry_index], d) {
@@ -450,8 +443,7 @@ machine clear_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -470,9 +462,9 @@ machine digest_slot_hash(
 }
 
 data SlotProbeResult [copy] {
-    found: bool;
+    found: bool8;
     empty_slot: u64;
-    has_empty: bool;
+    has_empty: bool8;
 }
 
 machine probe_distinct_slot(
@@ -490,8 +482,7 @@ machine probe_distinct_slot(
     requires slots.length > 0u64
     requires slot_pos < slots.length
     ensures !result.has_empty || result.empty_slot < slots.length
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> SlotProbeResult { found: false, empty_slot: 0u64, has_empty: false },
         false -> {
@@ -500,7 +491,7 @@ machine probe_distinct_slot(
                 true -> SlotProbeResult { found: false, empty_slot: slot_pos, has_empty: true },
                 false -> {
                     let idx: u64 = encoded - 1u64;
-                    let hit: bool = idx < count && lens[idx] == length && digest_eq(@digests[idx], digest);
+                    let hit: bool8 = idx < count && lens[idx] == length && digest_eq(@digests[idx], digest);
                     match hit {
                         true -> SlotProbeResult { found: true, empty_slot: slot_pos, has_empty: false },
                         false -> {
@@ -527,8 +518,7 @@ machine fail_hash_step(
     status: u8,
     distinct_count: u64
 ) -> EntryHashStep
-    ensures result.distinct_count <= distinct_count
-{
+    ensures result.distinct_count <= distinct_count {
     EntryHashStep {
         ok: false,
         status: status,
@@ -544,7 +534,7 @@ machine checked_retained_commitment_core(
     payloads: @[u8],
     scratch_digests: @mutable [[u8; 32]],
     scratch_lens: @mutable [u64],
-    use_slots: bool,
+    use_slots: bool8,
     scratch_slots: @mutable [u64]
 ) -> CommitmentResult {
     match entries.length > MAX_STAGED_OUTPUT_ENTRIES {
@@ -575,7 +565,7 @@ machine checked_retained_commitment_core(
         enc: @mutable |de|::DomainDigestEncoder,
         s_digests: @mutable [[u8; 32]],
         s_lens: @mutable [u64],
-        use_idx: bool,
+        use_idx: bool8,
         s_slots: @mutable [u64],
         entry_index: u64,
         total_path_bytes: u64,
@@ -592,15 +582,14 @@ machine checked_retained_commitment_core(
         requires last_parent_start <= ps.length
         requires last_parent_len <= ps.length - last_parent_start
         requires last_parent_start <= U64_MAX - last_parent_len
-        terminates by es.length - entry_index
-    {
+        terminates by es.length - entry_index {
         transition entry_index < es.length {
             true -> {
                 let e: TreeEntryRef = es[entry_index];
                 match e.path_start <= ps.length && e.path_len <= ps.length - e.path_start && e.path_start <= U64_MAX - e.path_len {
                     true -> {
                         let path: @[u8] = @ps[e.path_start..e.path_start + e.path_len];
-                        let ordered: bool = match entry_index > 0 {
+                        let ordered: bool8 = match entry_index > 0 {
                             true -> {
                                 let prev: TreeEntryRef = es[entry_index - 1];
                                 match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
@@ -618,7 +607,7 @@ machine checked_retained_commitment_core(
                                         match pb1.ok {
                                             true -> {
                                                 let sep: u64 = rfind_slash(path);
-                                                let parent_ok: bool = match sep < path.length {
+                                                let parent_ok: bool8 = match sep < path.length {
                                                     true -> {
                                                         let parent: @[u8] = @path[0..sep];
                                                         match last_parent_len > 0 && last_parent_len == sep && cmp_bytes(
@@ -741,9 +730,8 @@ machine checked_retained_commitment_core(
         ps: @[u8],
         entry_index: u64,
         parent: @[u8]
-    ) -> bool
-        requires entry_index < es.length
-    {
+    ) -> bool8
+        requires entry_index < es.length {
         let res: LookupResult = lookup_sorted_prefix(@es[0..entry_index], ps, parent);
         match res.found && res.index < entry_index {
             true -> es[res.index].kind == ENTRY_DIRECTORY,
@@ -757,7 +745,7 @@ machine checked_retained_commitment_core(
         enc: @mutable |de|::DomainDigestEncoder,
         s_digests: @mutable [[u8; 32]],
         s_lens: @mutable [u64],
-        use_idx: bool,
+        use_idx: bool8,
         s_slots: @mutable [u64],
         entry_index: u64,
         entry_count: u64,
@@ -774,8 +762,7 @@ machine checked_retained_commitment_core(
         requires e.path_start <= ps.length
         requires e.path_len <= ps.length - e.path_start
         requires e.path_start <= U64_MAX - e.path_len
-        ensures result.distinct_count <= entry_index + 1
-    {
+        ensures result.distinct_count <= entry_index + 1 {
         let path: @[u8] = @ps[e.path_start..e.path_start + e.path_len];
         |de|::dde_bytes(enc, path);
         match e.kind {

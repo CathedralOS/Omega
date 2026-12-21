@@ -11,11 +11,10 @@ public trait BuildEvaluationHostProductQueriesTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine require_true(
 
 public machine test_product_query_roles_and_record_field_validation()
     satisfies BuildEvaluationHostProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|product_queries|::answer_role_matches(|product_queries|::QUERY_OPERATION_SCHEMA, |product_queries|::DESCRIPTION_ROLE_SCHEMA));
     require_true(!|product_queries|::answer_role_matches(|product_queries|::QUERY_OPERATION_SCHEMA, |product_queries|::DESCRIPTION_ROLE_PROVIDER));
     require_true(|product_queries|::value_query_expected_arity(|product_queries|::QUERY_OPERATION_ENTRY) == 3u64);
@@ -128,8 +126,7 @@ public machine test_product_query_roles_and_record_field_validation()
 
 public machine test_original_test_group_loan_authentication()
     satisfies BuildEvaluationHostProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted_keys: [u64; 3] = [10u64, 20u64, 30u64];
     let ok: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
         true,
@@ -271,8 +268,7 @@ machine field(
 
 public machine test_parameter_description_uses_checked_field_ids()
     satisfies BuildEvaluationHostProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let names: @[u8] = "source_revision declaration_position qualified_type parameter_identity requirement_application requirement_identity";
     mutable fields: [|contents|::Field; 6] = [
         field(90, 0, 15, |product_queries|::VALUE_SHAPE_BYTES),
@@ -320,8 +316,7 @@ public machine test_parameter_description_uses_checked_field_ids()
 
 public machine test_field_description_uses_checked_field_ids()
     satisfies BuildEvaluationHostProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let names: @[u8] = "source_revision stable_number is_erased has_stable_number declaration_position qualified_type name owner_application owner_identity case_identity member_identity";
     mutable fields: [|contents|::Field; 11] = [
         field(90, 0, 15, |product_queries|::VALUE_SHAPE_BYTES),
@@ -382,8 +377,7 @@ public machine test_field_description_uses_checked_field_ids()
 
 public machine test_case_description_uses_checked_field_ids()
     satisfies BuildEvaluationHostProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let names: @[u8] = "stable_number has_stable_number declaration_position name owner_application owner_identity member_identity";
     mutable fields: [|contents|::Field; 7] = [
         field(90, 0, 13, |product_queries|::VALUE_SHAPE_WORD),
@@ -436,8 +430,7 @@ public machine test_case_description_uses_checked_field_ids()
 
 public machine test_wired_all_product_queries_entrypoints()
     satisfies BuildEvaluationHostProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_fields: [|contents|::Field; 0] = [];
     mutable rec: |records|::CaseInfoDescription;
     mutable agg: |contents|::Aggregate;

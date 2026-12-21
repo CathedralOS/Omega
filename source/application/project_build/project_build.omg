@@ -123,7 +123,7 @@ public data SourceCheck [copy] {
 
 public data Project {
     bound: |bound|::Workspace;
-    loaded: bool;
+    loaded: bool8;
     product: |subject|::Subject;
     children: |bundled|::Workspace;
     child: ChildWorkspace;
@@ -189,7 +189,7 @@ machine report_fs_error(
 }
 
 public data SourceCommand [copy] {
-    case Build(verbose: bool);
+    case Build(verbose: bool8);
     case Run;
 }
 
@@ -204,7 +204,7 @@ machine source_error(
     reaches |process|::StandardError {
     mutable message: [u8; 10240];
     let length: u64 = |diagnostics|::join_message(@mutable message[..], prefix, path, position, separator, reason);
-    let verbose: bool = match command {
+    let verbose: bool8 = match command {
         SourceCommand::Run -> {
             |err|::ErrorConsole::write("Psi compile FAILED:");
             false
@@ -223,7 +223,7 @@ public machine report_page_allocation(
     command: SourceCommand,
     path: @[u8],
     pages: u64
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     mutable number: [u8; 20];
     let digits: u64 = |src|::append_u64_decimal(@mutable number[..], 0, pages);
@@ -300,7 +300,7 @@ public machine parse_source(
     source_bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText,
     roots: @mutable |planner|::EntryDeclarations
-) -> bool
+) -> bool8
     reaches |process|::StandardError
     crashes? Trap {
     transition |src|::validate_source_encoding(source_bytes) {
@@ -359,7 +359,7 @@ public machine parse_initial_source(
     inventory: @|capture|::Inventory,
     parsed: @mutable |syntax|::ParsedText,
     roots: @mutable |planner|::EntryDeclarations
-) -> bool
+) -> bool8
     reaches |process|::StandardError
     crashes? Trap {
     transition {
@@ -385,12 +385,12 @@ public machine load(
     prefix: @[u8],
     manifest_path: @[u8],
     display_path: @[u8],
-    verbose: bool,
-    checking: bool,
+    verbose: bool8,
+    checking: bool8,
     project: @mutable Project,
     workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -413,10 +413,10 @@ public machine load(
         },
         |input|::Result::Loaded { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-            let ok: bool = match length <= storage.length {
+            let ok: bool8 = match length <= storage.length {
                 true -> {
                     let source: @[u8] = @storage[..length];
-                    let parsed: bool = parse_initial_source(
+                    let parsed: bool8 = parse_initial_source(
                         SourceCommand::Build { verbose: verbose },
                         manifest_path,
                         source,
@@ -491,7 +491,7 @@ public machine retain_build(
     inventory: @|capture|::Inventory,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -510,7 +510,7 @@ public machine retain_build(
 
 public machine accepted(
     result: SourceCheck
-) -> bool {
+) -> bool8 {
     match result {
         SourceCheck::Finished { outcome,.. } -> outcome in |frontend|::ParseThroughCheckResult::Complete,
         _ -> false
@@ -1146,7 +1146,7 @@ machine report_imported_resolution(
     workspace: @|frontend|::Stage06Workspace,
     id: u64,
     refusal: |symbols|::ResolveRefusal
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let used: u64 = inputs.prepared.byte_count;
     let reason: @[u8] = resolve_refusal_label(refusal.kind);
@@ -1161,7 +1161,7 @@ machine report_imported_resolution(
                 body.start > used || body.len > used - body.start -> failure(reason),
                 _ -> {
                     let entry: |custody|::SourceFile = inputs.files[0];
-                    let local: bool = file.origin == |custody|::SOURCE_ORIGIN_USER && file.has_package_identity == entry.has_package_identity
+                    let local: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER && file.has_package_identity == entry.has_package_identity
                         && (!file.has_package_identity || |provenance|::package_key_eq(file.package_identity, entry.package_identity));
                     let root: @[u8] = match local {
                         true -> prefix,
@@ -1201,9 +1201,9 @@ machine report_standalone_failure(
     workspace: @|frontend|::Stage06Workspace,
     path: @[u8],
     prefix: @[u8],
-    verbose: bool,
+    verbose: bool8,
     reason: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     transition project.source_check {
         SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(SourceCommand::Build { verbose: verbose }, path, pages),
@@ -1221,7 +1221,7 @@ machine report_check_failure(
     package_name: @[u8],
     workspace: @|frontend|::Stage06Workspace,
     fallback: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     transition check {
         SourceCheck::Finished { outcome, position } ->
@@ -1297,7 +1297,7 @@ machine report_check_failure(
         workspace: @|frontend|::Stage06Workspace,
         refusal: |verdict|::CheckRefusal,
         fallback: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardError {
         let caller: @[u8] = |diagnostics|::machine_name(workspace, refusal.machine_index);
         let callee: @[u8] = |diagnostics|::machine_name(workspace, refusal.related_id);
@@ -1318,7 +1318,7 @@ machine report_check_failure(
 
 machine failure(
     reason: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     |err|::ErrorConsole::write_line(reason);
     false
@@ -1459,7 +1459,7 @@ machine follow(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable unsupported: bool = false;
+    mutable unsupported: bool8 = false;
     let length: u64 = match outcome {
         BuildInputResult::Activation { result,.. } ->
             match result {
@@ -1484,7 +1484,7 @@ machine follow(
         length > runtime.product_text.length -> BuildInputResult::Capacity,
         child.library_count != 0 -> BuildInputResult::SuccessorRefused { reason: |successor|::Selection::NeedsJoin, length: length },
         _ -> {
-            let nested: bool = inputs.successor_name.len != 0;
+            let nested: bool8 = inputs.successor_name.len != 0;
             let next: Continuation = match pending == 0 {
                 true -> Continuation::Joined { count: 0 },
                 false ->
@@ -1531,8 +1531,8 @@ machine follow(
                                         inputs,
                                         root_slabs
                                     );
-                                    let imported: bool = pending != 0 && inputs.requests.package_count != 0;
-                                    let retain_library: bool = pending != 0 && !imported && retained in |batch|::BatchResult::Complete;
+                                    let imported: bool8 = pending != 0 && inputs.requests.package_count != 0;
+                                    let retain_library: bool8 = pending != 0 && !imported && retained in |batch|::BatchResult::Complete;
                                     let result: BuildInputResult = match {
                                         retain_library && (count != 1 || nested || !|applied|::uses_default_proof_limit(@child.plan) || !supply_library(@runtime.dependencies.host, library, child)) ->
                                             BuildInputResult::LibraryFailure { reason: Libraries::NeedsLibrary },
@@ -1718,7 +1718,7 @@ machine evaluate_stage<'library, 'plan, 'candidates>(
                             transition prepare_selected(entry, inputs, slabs, frontend_workspace, publication, artifact) {
                                 BuildCompilation::Refused { reason } -> reason,
                                 BuildCompilation::Published { machine_id, written, fingerprint } -> {
-                                    let nested: bool = inputs.child || inputs.successor_name.len != 0;
+                                    let nested: bool8 = inputs.child || inputs.successor_name.len != 0;
                                     BuildInputResult::Activation {
                                         machine_id: machine_id,
                                         written: written,
@@ -1983,7 +1983,7 @@ public machine report_build_input_error(
         _ -> @inputs.successors.pool[selected.start..selected.start + selected.len]
     };
     let location: BuildLocation = build_location(outcome);
-    let installed: bool = match location {
+    let installed: bool8 = match location {
         BuildLocation::File { source_id,.. } -> source_id < inputs.files.length && |custody|::source_origin_is_toolchain(inputs.files[source_id].origin),
         _ -> false
     };
@@ -2041,7 +2041,7 @@ machine report_successor(
 )
     reaches |process|::StandardError {
     let host: u8 = |hosted|::HostTarget::profile();
-    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    let windows: bool8 = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     let parts: |paths|::StagedEntry = |paths|::staged_entry(root_path, windows);
     transition {
         length == 0 || length > product_text.length || parts.name_start > root_path.length -> source_error(command, "", current, "", ": ", reason),
@@ -2141,7 +2141,7 @@ machine build_lowering_error(
 
 machine build_input_error(
     outcome: BuildInputResult,
-    installed: bool
+    installed: bool8
 ) -> @[u8] {
     transition outcome {
         BuildInputResult::ChildFailure -> "dependency Build failed",
@@ -2276,11 +2276,11 @@ public machine report_test_notes(
     outcome: TestGroupOutcome,
     groups: @|registrations|::Executed,
     target: u8,
-    compare: bool,
+    compare: bool8,
     prefix: @[u8]
 )
     reaches |process|::StandardError {
-    let empty: bool = match outcome {
+    let empty: bool8 = match outcome {
         TestGroupOutcome::Empty -> true,
         TestGroupOutcome::Disabled -> true,
         TestGroupOutcome::Completed { totals,.. } -> totals.executed == 0,
@@ -2305,7 +2305,7 @@ public machine report_test_notes(
 // activation must not inspect a package or reuse another receiver's rows.
 machine needs_children(
     outcome: BuildInputResult
-) -> bool {
+) -> bool8 {
     match outcome {
         BuildInputResult::Activation { result,.. } ->
             match result {
@@ -2342,7 +2342,7 @@ machine fail_child(
     command: SourceCommand,
     path: @[u8],
     reason: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     source_error(command, "", path, "", ": ", reason);
     false
@@ -2351,7 +2351,7 @@ machine fail_child(
 // Match DeclaredBuildSource::require_dependency before joining the alias.
 machine refuse_non_package(
     command: SourceCommand
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     source_error(command, "", "", "", "", "Build provider dependency must declare a package");
     false
@@ -2380,7 +2380,7 @@ machine supply_library(
     host: @|requests|::Host,
     library: @|bundled|::Workspace,
     child: @mutable ChildWorkspace
-) -> bool {
+) -> bool8 {
     transition {
         !library.opened || host.registrations.count != 1 || child.candidates.pending != 1 -> false,
         host.roots.issued != 0 || host.roots.consumed != 0 || host.roots.committed != 0 || host.roots.service_count != 0 || host.roots.provider_count != 0 ->
@@ -3095,7 +3095,7 @@ machine visit_children_with_workspace(
     slots: @mutable [|frontend|::Stage06Workspace],
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -3120,7 +3120,7 @@ machine visit_children(
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -3186,7 +3186,7 @@ machine visit_children(
                 child_slabs,
                 slot
             );
-            let accepted: bool = match selected {
+            let accepted: bool8 = match selected {
                 |acquisition|::Result::Reused { result } -> {
                     match depth == 0 {
                         true -> clear_slot(child, slot),
@@ -3288,7 +3288,7 @@ machine evaluate_and_accept_child(
     child_workspace: @mutable |frontend|::Stage06Workspace,
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap
@@ -3327,7 +3327,7 @@ machine retry_bundled_child_with_capacity(
     child_workspace: @mutable |frontend|::Stage06Workspace,
     fallback_slabs: @|page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap
@@ -3368,7 +3368,7 @@ machine retry_bundled_child_with_capacity(
                             )
                         },
                         false -> {
-                            let accepted: bool = accept_child(command, path, target, host, outcome, child, child_workspace, @scaled);
+                            let accepted: bool8 = accept_child(command, path, target, host, outcome, child, child_workspace, @scaled);
                             |page_slabs|::release(move owned_pages);
                             accepted
                         }
@@ -3388,7 +3388,7 @@ machine accept_child(
     child: @mutable ChildWorkspace,
     child_workspace: @|frontend|::Stage06Workspace,
     child_slabs: @|page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let depth: u64 = child.scopes.depth;
     let slot: u64 = child.candidates.pending;
@@ -3492,7 +3492,7 @@ machine finish_child(
     outstanding: u64,
     length: u64,
     child: @mutable ChildWorkspace
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let depth: u64 = child.scopes.depth;
     let issuer: @|requests|::Host = match depth == 0 {
@@ -3553,8 +3553,8 @@ machine enclosing_depth(
 
     machine is_sep(
         byte: u8,
-        windows: bool
-    ) -> bool {
+        windows: bool8
+    ) -> bool8 {
         byte == 47 || (windows && byte == 92)
     }
 
@@ -3562,7 +3562,7 @@ machine enclosing_depth(
         path: @[u8],
         index: u64,
         depth: u64,
-        windows: bool
+        windows: bool8
     ) -> u64
         requires index > 0 && index <= path.length && depth < index
         terminates by path.length - index {
@@ -3588,7 +3588,7 @@ machine acquire_children(
     child: @mutable ChildWorkspace,
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -3625,11 +3625,11 @@ machine acquire_children(
             child.inventory.issue = |capture|::Issue::None;
             |scope|::reset(@mutable child.scopes, @mutable child.query.inputs.packages);
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
-            let complete: bool = match |page_slabs|::allocate_stage06() {
+            let complete: bool8 = match |page_slabs|::allocate_stage06() {
                 |page_slabs|::Stage06Allocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
                 |page_slabs|::Stage06Allocation::Ready { storage as owned } -> {
                     mutable storage: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned;
-                    let visited: bool = blocks? visit_children_with_workspace(
+                    let visited: bool8 = blocks? visit_children_with_workspace(
                         command,
                         path,
                         target,
@@ -3689,7 +3689,7 @@ machine continue_build(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let complete: bool = blocks? acquire_children(command, path, outcome, inputs, runtime, children, target, root, child, child_slabs, query_slabs);
+    let complete: bool8 = blocks? acquire_children(command, path, outcome, inputs, runtime, children, target, root, child, child_slabs, query_slabs);
     transition complete {
         false -> Continuation::Reported,
         true -> {
@@ -3723,13 +3723,13 @@ machine check_named_product_pending(
     child_slabs: @mutable |page_slabs|::PageSlabs,
     slots: @mutable [|frontend|::Stage06Workspace],
     command: SourceCommand,
-    check_only: bool,
+    check_only: bool8,
     inventory: @|capture|::Inventory,
     end: u64,
     prefix: u64,
     span: |custody|::TextSpan,
     name: |planner|::ManifestTextSpan
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -3802,10 +3802,10 @@ machine check_named_product_pending(
 machine check_named_product(
     project: @mutable Project,
     child_slabs: @mutable |page_slabs|::PageSlabs,
-    check_only: bool,
-    verbose: bool,
+    check_only: bool8,
+    verbose: bool8,
     inventory: @|capture|::Inventory
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -3827,7 +3827,7 @@ machine check_named_product(
                 |page_slabs|::Stage06Allocation::Failed -> failure("omega: virtual memory allocation failed"),
                 |page_slabs|::Stage06Allocation::Ready { storage as owned } -> {
                     mutable storage: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned;
-                    let ok: bool = blocks? check_named_product_pending(
+                    let ok: bool8 = blocks? check_named_product_pending(
                         project,
                         child_slabs,
                         |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable storage),
@@ -3913,7 +3913,7 @@ machine report_binding_failure(
     inputs: @|build_sources|::Workspace,
     prefix: @[u8],
     product: @|bound|::Workspace
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let index: u64 = product.unknown;
     transition {
@@ -3940,7 +3940,7 @@ machine report_member_check(
     prefix: @[u8],
     product: @|bound|::Workspace,
     outcome: |frontend|::ParseThroughCheckResult
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
     let file: |custody|::TextSpan = captured.source;
@@ -3985,7 +3985,7 @@ machine report_entry_shape(
     prefix: @[u8],
     product: @|bound|::Workspace,
     slot_name: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let problem: |local|::ArityMismatch = product.mismatch;
     let first: u64 = problem.name.start;
@@ -4054,14 +4054,14 @@ machine supplied_application(
     root_path: @[u8],
     successor_path: @[u8],
     target: u8,
-    registered: bool,
+    registered: bool8,
     outcome: BuildInputResult,
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|build_sources|::Workspace,
     library: @|bundled|::Workspace,
     child: @ChildWorkspace,
     plan: @|planner|::ValidatedBuildPlan
-) -> bool {
+) -> bool8 {
     let length: u64 = returned_name_length(outcome);
     let name: |planner|::ManifestTextSpan = plan.product_name;
     let size: u64 = plan.normalized_pool_len;
@@ -4115,7 +4115,7 @@ public machine prepare_application(
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |bound|::Workspace
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
     blocks?
     terminates?
@@ -4139,7 +4139,7 @@ public machine prepare_application(
             },
         _ -> |local|::Admission::NotApplication
     };
-    let accepted: bool = admission in |local|::Admission::Accepted;
+    let accepted: bool8 = admission in |local|::Admission::Accepted;
     let logical_path: @[u8] = match accepted {
         true -> |bound|::author(inputs, root_path),
         false -> ""
@@ -4207,8 +4207,8 @@ public machine prepare_application(
             };
             // Only a closed ordinary registration graph may supply
             // dependency roots during the selected Product's capture.
-            let registered: bool = closure_status in |packages|::Status::Closed && |packages|::readable(@child.query.inputs.packages) && execution.dependencies.query_serial == 0;
-            let frozen_successor: bool = child.library_count != 0 && !registered;
+            let registered: bool8 = closure_status in |packages|::Status::Closed && |packages|::readable(@child.query.inputs.packages) && execution.dependencies.query_serial == 0;
+            let frozen_successor: bool8 = child.library_count != 0 && !registered;
             let planned: |local|::PlanResult = match registered {
                 true -> |local|::after_packages(@child.query.inputs.packages, @execution.dependencies.host, @product.planning.providers, target),
                 false -> manifest
@@ -4259,7 +4259,7 @@ public machine prepare_application(
                     };
                     let prior_natives: u64 = child.selections.native_count;
                     let prior_text: u64 = child.selections.used;
-                    let natives_ok: bool = |child_selections|::capture_root_natives(
+                    let natives_ok: bool8 = |child_selections|::capture_root_natives(
                         author.package_identity,
                         target,
                         inputs,
@@ -4268,7 +4268,7 @@ public machine prepare_application(
                         @execution.dependencies.native,
                         @mutable child.selections
                     );
-                    let ready: bool = match {
+                    let ready: bool8 = match {
                         !natives_ok -> fail_child(command, root_display, "invalid native binding declaration"),
                         stage.is_successor ->
                             blocks? finish_application(
@@ -4345,10 +4345,10 @@ machine admit_reach(
     command: SourceCommand,
     path: @[u8],
     packages: @|packages|::Closure,
-    registered: bool,
+    registered: bool8,
     product: @|bound|::Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let result: |reach|::Result = |reach|::check(
         packages,
@@ -4483,7 +4483,7 @@ machine frozen_entries(
     files: @[|custody|::SourceFile],
     pool: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
     terminates by files.length - index {
     transition {
@@ -4502,7 +4502,7 @@ machine prepare_bound_member<'stage, 'library>(
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
-    frozen: bool,
+    frozen: bool8,
     origin: |build_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace
 ) -> |bound|::Preparation
@@ -4800,7 +4800,7 @@ machine finish_application<'stage, 'library>(
     command: SourceCommand,
     display_path: @[u8],
     planned: |local|::PlanResult,
-    check_only: bool,
+    check_only: bool8,
     inputs: @|build_sources|::Workspace,
     parsed: @|syntax|::ParsedText,
     inventory: @|capture|::Inventory,
@@ -4809,10 +4809,10 @@ machine finish_application<'stage, 'library>(
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
-    frozen: bool,
+    frozen: bool8,
     origin: |build_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -4827,7 +4827,7 @@ machine finish_application<'stage, 'library>(
             let end: u64 = |local|::slot_error(@product.planning, @product.selected, @mutable message[..], @mutable repeated);
             // Admission resolves the member before rejecting a
             // duplicate. Arity is checked only after all rows bind.
-            let diagnosed: bool = match product.selected.count != 0 {
+            let diagnosed: bool8 = match product.selected.count != 0 {
                 false -> false,
                 true -> {
                     let prepared: |bound|::Preparation = blocks? prepare_bound_member(
@@ -4946,7 +4946,7 @@ machine select_closed_product(
     request: |planner|::BuildPlanRequest,
     target: u8,
     subject: @mutable |subject|::Subject
-) -> bool {
+) -> bool8 {
     let span: |custody|::TextSpan = inputs.files[0].path;
     let used: u64 = inputs.prepared.byte_count;
     let size: u64 = inputs.source_length;
@@ -4996,11 +4996,11 @@ machine prepare_registered_test_product(
     execution: @|activation|::InterpreterWorkspace,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    frozen: bool,
+    frozen: bool8,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |bound|::Workspace
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -5135,7 +5135,7 @@ machine prepare_test_run(
     execution: @mutable |activation|::InterpreterWorkspace,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
-    frozen: bool,
+    frozen: bool8,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |bound|::Workspace
@@ -5145,7 +5145,7 @@ machine prepare_test_run(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable selected: [bool; 512];
+    mutable selected: [bool8; 512];
     let start: TestStart = match outcome {
         BuildInputResult::Activation { result,.. } -> {
             match result {
@@ -5182,7 +5182,7 @@ machine prepare_test_run(
             TestStart::Complete { result: TestGroupOutcome::Failed }
         }
     };
-    let compare: bool = match route {
+    let compare: bool8 = match route {
         |preflight|::Route::Psi -> false,
         |preflight|::Route::Build { compare as enabled,.. } -> enabled
     };
@@ -5363,7 +5363,7 @@ public machine run_registered_test_groups(
     root: @[u8],
     target: u8,
     work_budget: u64,
-    frozen: bool,
+    frozen: bool8,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |bound|::Workspace
@@ -5414,7 +5414,7 @@ public machine run_registered_test_groups(
 // The Build command always has an emission workspace. The requested mode
 // determines whether agreement is mandatory for each selected test.
 machine build_registered_test_groups(
-    compare: bool,
+    compare: bool8,
     command: SourceCommand,
     display_path: @[u8],
     outcome: BuildInputResult,
@@ -5428,7 +5428,7 @@ machine build_registered_test_groups(
     root: @[u8],
     target: u8,
     work_budget: u64,
-    frozen: bool,
+    frozen: bool8,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |bound|::Workspace
@@ -5490,7 +5490,7 @@ public machine plan_target(
     inventory: @|capture|::Inventory,
     directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -5567,7 +5567,7 @@ public machine plan_target(
                 },
                 _ -> started
             };
-            let selected: bool = match outcome {
+            let selected: bool8 = match outcome {
                 BuildInputResult::Activation { result,.. } ->
                     project.child.library_count == 0 && |installed|::closed_local_check(@project.execution.dependencies) && project.execution.dependencies.host.site_count == 0
                         && project.execution.dependencies.host.roots.committed == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
@@ -5641,7 +5641,7 @@ public machine plan_target(
                                     mutable app_request: |planner|::BuildPlanRequest = plan_request;
                                     app_request.run_tests = false;
                                     app_request.compare_tests = false;
-                                    let ready: bool = blocks? prepare_application(
+                                    let ready: bool8 = blocks? prepare_application(
                                         SourceCommand::Build { verbose: request.verbose },
                                         display_path,
                                         logical_path,
@@ -5667,7 +5667,7 @@ public machine plan_target(
                                         app_request.check_only -> true,
                                         _ -> {
                                             let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
-                                            let published: bool = blocks? emit_source(
+                                            let published: bool8 = blocks? emit_source(
                                                 project,
                                                 workspace,
                                                 emission,
@@ -5695,7 +5695,7 @@ public machine plan_target(
                     }
                 },
                 _ -> {
-                    let ready: bool = blocks? prepare_application(
+                    let ready: bool8 = blocks? prepare_application(
                         SourceCommand::Build { verbose: request.verbose },
                         display_path,
                         logical_path,
@@ -5768,7 +5768,7 @@ public machine plan_target(
             transition check_error.length != 0 {
                 true -> report_standalone_failure(project, workspace, manifest_path, prefix, request.verbose, check_error),
                 false -> {
-                    let published: bool = blocks? emit_source(
+                    let published: bool8 = blocks? emit_source(
                         project,
                         workspace,
                         emission,
@@ -5793,8 +5793,8 @@ machine emit_source(
     emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
-    portable: bool
-) -> bool
+    portable: bool8
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -5804,7 +5804,7 @@ machine emit_source(
         |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
         |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
             mutable policy_storage: |run|::Run<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> in |run|::Run::Live<|entry_candidates|::InstalledProjection in |page_slabs|::InstalledPolicySlabMemory, |entry_candidates|::InstalledProjection> = move owned_policy;
-            let ok: bool = blocks? emit_source_with_policy(
+            let ok: bool8 = blocks? emit_source_with_policy(
                 project,
                 workspace,
                 emission,
@@ -5826,8 +5826,8 @@ machine emit_source_with_policy(
     policies: @mutable [|entry_candidates|::InstalledProjection],
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
-    portable: bool
-) -> bool
+    portable: bool8
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -5855,7 +5855,7 @@ machine emit_application(
     emission: @mutable |executable|::Workspace,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     slot: |targets|::EntrySlotInfo,
-    portable: bool,
+    portable: bool8,
     image: @mutable [u8]
 ) -> |executable|::Outcome
     crashes? Trap {
@@ -5880,11 +5880,11 @@ public machine compile_saved(
     workspace: @|frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
-    batch: bool,
+    batch: bool8,
     artifact: @[u8],
     ids: @mutable [|semantic|::IdentitySlot],
     manifest: [u8; 32]
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -5916,7 +5916,7 @@ machine emit_native_source(
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     size: u64
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -5942,7 +5942,7 @@ machine emit_native_source(
                     blocks? emit_native_source(project, workspace, emission, installed_policy, directory, slot, next_size)
                 },
                 false -> {
-                    let ok: bool = blocks? publish_product(
+                    let ok: bool8 = blocks? publish_product(
                         product,
                         project,
                         emission,
@@ -5981,9 +5981,9 @@ machine emit_native_saved(
     directory: @|output|::Directory,
     artifact: @[u8],
     ids: @mutable [|semantic|::IdentitySlot],
-    batch: bool,
+    batch: bool8,
     size: u64
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -6008,7 +6008,7 @@ machine emit_native_saved(
                     blocks? emit_native_saved(project, emission, directory, artifact, ids, batch, next_size)
                 },
                 false -> {
-                    let ok: bool = blocks? publish_product(
+                    let ok: bool8 = blocks? publish_product(
                         product,
                         project,
                         emission,
@@ -6030,10 +6030,10 @@ machine publish_product(
     project: @mutable Project,
     emission: @|executable|::Workspace,
     directory: @|output|::Directory,
-    from_saved: bool,
-    batch: bool,
+    from_saved: bool8,
+    batch: bool8,
     image: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
@@ -6089,7 +6089,7 @@ public machine save_portable(
     project: @Project,
     rows: @[|output|::Directory],
     psi: |compile|::PsiOutput
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
@@ -6130,7 +6130,7 @@ machine report_manifests(
 machine quota_error(
     length: u64,
     limit: u64
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     mutable message: [u8; 160];
     let a: u64 = |src|::append_bytes(@mutable message[..], 0, "  error: Psi artifact requires ");
@@ -6172,7 +6172,7 @@ public machine report_check_refusal(
     check: SourceCheck,
     display_path: @[u8],
     workspace: @|frontend|::Stage06Workspace,
-    verbose: bool
+    verbose: bool8
 )
     reaches |process|::StandardError {
     let fallback: @[u8] = "could not check the selected source";

@@ -6,7 +6,7 @@ use reference_views.omg;
 
 public machine reference_views_validate_accessor_structural_read(
     op_kind: u8,
-    is_copyable: bool
+    is_copyable: bool8
 ) -> u8 {
     |entry_values|::validate_accessor_structural_read(op_kind, is_copyable)
 }
@@ -40,6 +40,6 @@ public machine reference_views_descriptor_declared_access(
 public machine reference_views_descriptor_geometry_matches(
     source: |reference_views|::ViewShapeSpec,
     dest: |reference_views|::ViewShapeSpec
-) -> bool {
+) -> bool8 {
     |reference_views|::descriptor_geometry_matches(source, dest)
 }

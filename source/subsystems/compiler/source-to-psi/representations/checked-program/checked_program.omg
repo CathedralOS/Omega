@@ -29,7 +29,7 @@ public data CheckedFormMetrics [copy] {
 
 public data CheckedProgramHeader [copy] {
     seal_count: u64;
-    has_optimization: bool;
+    has_optimization: bool8;
     metrics: CheckedFormMetrics;
 }
 
@@ -94,7 +94,7 @@ public machine checked_publication_obligation_count(
 // require their portable publication record.
 public machine publish_invocation_status_for_purpose(
     purpose: u8,
-    has_optimization: bool
+    has_optimization: bool8
 ) -> u8
     reaches none {
     match purpose == PUB_PURPOSE_PROGRAM {
@@ -108,7 +108,7 @@ public machine publish_invocation_status_for_purpose(
 }
 
 public machine publish_invocation_status(
-    has_optimization: bool
+    has_optimization: bool8
 ) -> u8
     reaches none {
     publish_invocation_status_for_purpose(PUB_PURPOSE_PROGRAM, has_optimization)
@@ -135,7 +135,7 @@ public data ClauseValueView [copy] {
 
 public machine clause_value_is_portable(
     v: ClauseValueView
-) -> bool
+) -> bool8
     reaches none {
     match v.carrier {
         1u8 -> v.operand == OPERAND_INPUT || v.operand == OPERAND_APP_SELECTED,
@@ -147,14 +147,14 @@ public machine clause_value_is_portable(
 
 public machine declaration_identity_is_portable(
     values: @[ClauseValueView]
-) -> bool
+) -> bool8
     reaches none {
     check(values, 0u64)
 
     machine check(
         values: @[ClauseValueView],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= values.length
         reaches none
         terminates by values.length - idx {
@@ -198,7 +198,7 @@ public data PropositionVisit [copy] {
 }
 
 public data GuaranteeFilterResult [copy] {
-    ok: bool;
+    ok: bool8;
     kept: u64;
 }
 
@@ -340,7 +340,7 @@ machine inspect(
     }
 
     machine done(
-        portable: bool
+        portable: bool8
     ) -> ReviewStep
         reaches none {
         let result_state: u8 = match portable {
@@ -383,11 +383,11 @@ public data ValueParamEntry [copy] {
 public data RigidValueEntry [copy] {
     machine_id: u32;
     value_id: u32;
-    has_rigid: bool;
+    has_rigid: bool8;
 }
 
 public data ElaborationPublicationFacts [copy] {
-    has_installation_bound_refinement: bool;
+    has_installation_bound_refinement: bool8;
     requirements_len: u64;
     static_reach_parameters_len: u64;
     static_reach_applications_len: u64;
@@ -398,19 +398,19 @@ public data ElaborationPublicationFacts [copy] {
     generic_storage_len: u64;
     nominal_calls_len: u64;
     nominal_types_len: u64;
-    has_type_parameter_shape: bool;
-    has_undeclared: bool;
+    has_type_parameter_shape: bool8;
+    has_undeclared: bool8;
     first_undeclared_machine: u32;
-    activation_storage_valid: bool;
+    activation_storage_valid: bool8;
 }
 
 public data ValidationResult [copy] {
     status: u8;
     static_value_machine_count: u64;
-    has_first_static: bool;
+    has_first_static: bool8;
     first_static_machine: u32;
     rigid_value_count: u64;
-    has_first_rigid: bool;
+    has_first_rigid: bool8;
     first_rigid_machine: u32;
     first_rigid_value: u32;
     undeclared_machine: u32;
@@ -418,13 +418,13 @@ public data ValidationResult [copy] {
 
 data StaticScan [copy] {
     count: u64;
-    has_first: bool;
+    has_first: bool8;
     first_machine: u32;
 }
 
 data RigidScan [copy] {
     count: u64;
-    has_first: bool;
+    has_first: bool8;
     first_machine: u32;
     first_value: u32;
 }
@@ -466,7 +466,7 @@ public machine validate_elaboration_for_publication(
         false -> {
             let static_summary: StaticScan = scan_static(value_parameters, 0u64, 0u64, false, 0u32);
             let rigid_summary: RigidScan = scan_rigid(values, 0u64, 0u64, false, 0u32, 0u32);
-            let has_generic: bool = facts.requirements_len > 0u64 || facts.static_reach_parameters_len > 0u64 || facts.static_reach_applications_len > 0u64
+            let has_generic: bool8 = facts.requirements_len > 0u64 || facts.static_reach_parameters_len > 0u64 || facts.static_reach_applications_len > 0u64
                 || facts.static_reach_summaries_len > 0u64 || facts.generic_callable_declarations_len > 0u64 || facts.check_form_envelopes_len > 0u64
                 || facts.generic_binders_len > 0u64 || facts.generic_storage_len > 0u64 || facts.nominal_calls_len > 0u64 || facts.nominal_types_len > 0u64
                 || facts.has_type_parameter_shape || static_summary.count > 0u64 || rigid_summary.count > 0u64;
@@ -522,7 +522,7 @@ public machine validate_elaboration_for_publication(
         params: @[ValueParamEntry],
         idx: u64,
         count: u64,
-        has_first: bool,
+        has_first: bool8,
         first_m: u32
     ) -> StaticScan
         requires idx <= params.length && count <= idx
@@ -548,7 +548,7 @@ public machine validate_elaboration_for_publication(
         vals: @[RigidValueEntry],
         idx: u64,
         count: u64,
-        has_first: bool,
+        has_first: bool8,
         first_m: u32,
         first_v: u32
     ) -> RigidScan

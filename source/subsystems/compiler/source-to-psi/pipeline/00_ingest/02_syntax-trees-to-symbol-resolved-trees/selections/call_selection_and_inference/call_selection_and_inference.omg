@@ -21,10 +21,10 @@ public machine call_declaration_source(
 }
 
 public machine classify_static_selection_operand(
-    symbol_valid: bool,
-    has_application: bool,
-    has_evidence_projection: bool,
-    has_type_ref: bool
+    symbol_valid: bool8,
+    has_application: bool8,
+    has_evidence_projection: bool8,
+    has_type_ref: bool8
 ) -> u8 {
     |callable_inference_fast_paths|::classify_static_selection_operand(symbol_valid, has_application, has_evidence_projection, has_type_ref)
 }

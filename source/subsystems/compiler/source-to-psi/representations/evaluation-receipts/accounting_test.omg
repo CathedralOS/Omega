@@ -8,7 +8,7 @@ public trait EvaluationReceiptsTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -62,9 +62,9 @@ machine make_receipt(
     kind: |acc|::ReceiptKind,
     occ_id: u64,
     outcome: |acc|::EvaluationOutcome,
-    has_exec: bool,
+    has_exec: bool8,
     work_units: u64,
-    req_const: bool
+    req_const: bool8
 ) -> |acc|::PureEvaluationReceipt {
     |acc|::PureEvaluationReceipt {
         kind: kind,

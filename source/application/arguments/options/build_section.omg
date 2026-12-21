@@ -16,7 +16,7 @@ public data Step [copy] {
 }
 
 public data Issue [copy] {
-    case BeforeRoot(short: bool);
+    case BeforeRoot(short: bool8);
     case Saved;
     case InvalidUtf8;
     case Nul;
@@ -27,7 +27,7 @@ public data Issue [copy] {
 // A rejected token must leave both live prefixes unchanged.
 public machine take(
     token: @[u8],
-    stop_at_guest: bool,
+    stop_at_guest: bool8,
     cursor: @mutable Cursor,
     spans: @mutable [|views|::FieldSpan],
     pool: @mutable [u8]

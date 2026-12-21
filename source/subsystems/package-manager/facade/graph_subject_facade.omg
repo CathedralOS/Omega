@@ -160,7 +160,7 @@ public machine catalog_observer_navigation_kind(
 
 public machine catalog_observer_is_member(
     observer: CatalogObserverRecord
-) -> bool
+) -> bool8
     reaches none {
     observer.observer_kind == CATALOG_OBSERVER_MEMBER
 }
@@ -198,7 +198,7 @@ public machine subject_budget_charge(
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left_bytes.length != right_bytes.length {
         true -> false,
@@ -209,7 +209,7 @@ machine bytes_equal(
         left_slice: @[u8],
         right_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
         terminates by left_slice.length - byte_index
         reaches none {
@@ -227,7 +227,7 @@ machine bytes_equal(
 machine bytes_strictly_less(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left_bytes.length < right_bytes.length {
         true -> compare_prefix(left_bytes, right_bytes, left_bytes.length, 0u64),
@@ -239,7 +239,7 @@ machine bytes_strictly_less(
         right_slice: @[u8],
         prefix_length: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix_length <= left_slice.length && prefix_length <= right_slice.length && byte_index <= prefix_length
         terminates by prefix_length - byte_index
         reaches none {
@@ -314,7 +314,7 @@ public machine validate_ordered_ceiling_services(
                         match charge_status != SUBJECT_OK {
                             true -> charge_status,
                             false -> {
-                                let order_ok: bool = match entry_index == 0u64 {
+                                let order_ok: bool8 = match entry_index == 0u64 {
                                     true -> true,
                                     false -> {
                                         let previous_range: TextValueRange = ranges[entry_index - 1u64];
@@ -345,14 +345,14 @@ public machine validate_ordered_ceiling_services(
 
 machine is_ascii_identifier_start(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 65u8 && byte_value <= 90u8) || byte_value == 95u8
 }
 
 machine is_ascii_identifier_continue(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     is_ascii_identifier_start(byte_value) || (byte_value >= 48u8 && byte_value <= 57u8)
 }
@@ -545,7 +545,7 @@ public machine validate_text_hex_string(
             true -> SUBJECT_OK,
             false -> {
                 let current_byte: u8 = bytes[byte_index];
-                let is_lower_hex: bool = (current_byte >= 48u8 && current_byte <= 57u8) || (current_byte >= 97u8 && current_byte <= 102u8);
+                let is_lower_hex: bool8 = (current_byte >= 48u8 && current_byte <= 57u8) || (current_byte >= 97u8 && current_byte <= 102u8);
                 match is_lower_hex {
                     false -> SUBJECT_ERR_INVALID_HEX,
                     true -> check_hex_loop(bytes, byte_index + 1u64)

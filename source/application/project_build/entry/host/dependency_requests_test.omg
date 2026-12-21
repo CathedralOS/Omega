@@ -25,7 +25,7 @@ public trait DependencyRequestTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

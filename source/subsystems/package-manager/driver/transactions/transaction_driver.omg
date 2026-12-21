@@ -59,24 +59,24 @@ public const TX_ERR_RESUME_MISMATCH: u8 = 9u8;
 public const TX_ERR_REVIEW_MISSING: u8 = 10u8;
 
 public data TargetListOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
     count: u64;
 }
 
 public data AcceptDecisionsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     accepted_count: u64;
     written: u64;
 }
 
 public data ProposalBuildOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
 public data LockEncodeOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -87,7 +87,7 @@ public data JournalPrepareOutcome [copy] {
 }
 
 public data PathWriteOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -146,15 +146,15 @@ public machine target_short_name(
 
 public machine admit_command(
     command: u8,
-    has_build_inputs: bool,
+    has_build_inputs: bool8,
     requested_target_count: u64,
-    has_recovered_publication: bool,
+    has_recovered_publication: bool8,
     recovered_kind: u8,
-    has_pending_proposal: bool,
+    has_pending_proposal: bool8,
     pending_proposal_kind: u8,
-    before_build_changed: bool,
-    before_lock_changed: bool,
-    original_content_changed: bool
+    before_build_changed: bool8,
+    before_lock_changed: bool8,
+    original_content_changed: bool8
 ) -> u8 {
     let input: |tx_life|::CommandAdmissionInput = |tx_life|::CommandAdmissionInput {
         command: command,
@@ -183,7 +183,7 @@ public machine review_blocked_footer(
 }
 
 public machine discard_report(
-    had_pending_proposal: bool
+    had_pending_proposal: bool8
 ) -> @[u8] {
     |txe|::tx_discard_review_report(had_pending_proposal)
 }
@@ -208,7 +208,7 @@ public machine format_review_document_rel_path(
         true -> PathWriteOutcome { ok: false, written: 0u64 },
         false -> {
             mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-            let prefix_ok: bool = |review_render|::writer_push(@mutable writer, output, "build/package-manager/") == |review_render|::RENDER_OK;
+            let prefix_ok: bool8 = |review_render|::writer_push(@mutable writer, output, "build/package-manager/") == |review_render|::RENDER_OK;
             transition !prefix_ok || writer.len != 22u64 {
                 true -> PathWriteOutcome { ok: false, written: 0u64 },
                 false -> {
@@ -259,7 +259,7 @@ machine collect_mask_targets_loop(
     transition candidate_id > MAX_LOCK_TARGET_ID {
         true -> count,
         false -> {
-            let present: bool = |pm_driver|::lock_accepts_target(summary, candidate_id);
+            let present: bool8 = |pm_driver|::lock_accepts_target(summary, candidate_id);
             transition present && count < out_targets.length {
                 true -> {
                     out_targets[count] = candidate_id;
@@ -272,7 +272,7 @@ machine collect_mask_targets_loop(
 }
 
 public machine extract_accepted_target_ids(
-    has_lock: bool,
+    has_lock: bool8,
     lock_bytes: @[u8],
     out_targets: @mutable [u64]
 ) -> u64
@@ -291,9 +291,9 @@ public machine extract_accepted_target_ids(
 
 public machine resolve_transaction_targets_with_scratch(
     requested_ids: @[u64],
-    has_lock: bool,
+    has_lock: bool8,
     lock_bytes: @[u8],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target_id: u64,
     accepted_ids_scratch: @mutable [u64],
     out_targets: @mutable [u64]
@@ -330,9 +330,9 @@ public machine resolve_transaction_targets_with_scratch(
 
 public machine resolve_transaction_targets(
     requested_ids: @[u64],
-    has_lock: bool,
+    has_lock: bool8,
     lock_bytes: @[u8],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target_id: u64,
     out_targets: @mutable [u64]
 ) -> TargetListOutcome
@@ -361,7 +361,7 @@ machine find_lf(
 machine starts_with(
     text: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     transition text.length >= prefix.length {
         false -> false,
         true -> |review_render|::bytes_eq(@text[0u64..prefix.length], prefix)
@@ -433,7 +433,7 @@ machine encode_minimal_source_closure(
         true -> 0u64,
         false -> {
             mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-            let ok: bool = |review_render|::writer_push(@mutable writer, output, "omega-source-closure 8\ntarget \"") == |review_render|::RENDER_OK
+            let ok: bool8 = |review_render|::writer_push(@mutable writer, output, "omega-source-closure 8\ntarget \"") == |review_render|::RENDER_OK
                 && |review_render|::writer_push(@mutable writer, output, identity) == |review_render|::RENDER_OK && |review_render|::writer_push(
                 @mutable writer,
                 output,
@@ -453,7 +453,7 @@ public machine build_canonical_proposal(
     command_kind: u8,
     before_build: @[u8],
     proposed_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     target_ids: @[u64],
     output: @mutable [u8]
@@ -517,23 +517,23 @@ public machine build_canonical_proposal(
 // `decision root-role pending` (or `accept`).
 public machine render_policy_review_document(
     source_digest: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline_digest: @[u8; 32],
     comparison_digest: @[u8; 32],
-    accepted: bool,
+    accepted: bool8,
     output: @mutable [u8]
 ) -> u64
     ensures result <= output.length {
     let src_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $source_digest });
     let cmp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $comparison_digest });
     mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-    let header_ok: bool = |review_render|::writer_push(@mutable writer, output, "omega-policy-decisions 2\nsource ") == |review_render|::RENDER_OK
+    let header_ok: bool8 = |review_render|::writer_push(@mutable writer, output, "omega-policy-decisions 2\nsource ") == |review_render|::RENDER_OK
         && |review_render|::writer_push(@mutable writer, output, @src_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
         @mutable writer,
         output,
         "\nbaseline "
     ) == |review_render|::RENDER_OK;
-    let baseline_ok: bool = match header_ok {
+    let baseline_ok: bool8 = match header_ok {
         false -> false,
         true ->
             match has_baseline {
@@ -552,7 +552,7 @@ public machine render_policy_review_document(
         true -> "decision root-role accept\nend\n",
         false -> "decision root-role pending\nend\n"
     };
-    let tail_ok: bool = baseline_ok && |review_render|::writer_push(@mutable writer, output, "comparison ") == |review_render|::RENDER_OK && |review_render|::writer_push(
+    let tail_ok: bool8 = baseline_ok && |review_render|::writer_push(@mutable writer, output, "comparison ") == |review_render|::RENDER_OK && |review_render|::writer_push(
         @mutable writer,
         output,
         @cmp_hex.bytes[..]
@@ -595,7 +595,7 @@ machine review_line(
 machine has_decision_value(
     body: @[u8],
     value: @[u8]
-) -> bool
+) -> bool8
     ensures !result || value.length <= body.length {
     let prefix: @[u8] = "decision ";
     transition body.length > prefix.length && body.length - prefix.length > value.length {
@@ -610,7 +610,7 @@ machine has_decision_value(
 public const ROOT_REVIEW_BYTES: u64 = 290u64;
 
 public data ReviewRecovery [copy] {
-    ok: bool;
+    ok: bool8;
     outcome: u64;
     edited_bytes: u64;
 }
@@ -643,10 +643,10 @@ machine verify_root_review(
 // bytes to persist only when the explicit edit also verifies as accepted.
 public machine recover_root_review(
     source_digest: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline_digest: @[u8; 32],
     document: @[u8],
-    accept_all: bool,
+    accept_all: bool8,
     edited: @mutable [u8]
 ) -> ReviewRecovery
     ensures result.edited_bytes <= edited.length {
@@ -702,8 +702,8 @@ machine accept_pending_loop(
             let line: ReviewLine = review_line(document, cursor);
             let pending: @[u8] = " pending";
             let body: @[u8] = @document[cursor..line.body_end];
-            let edit: bool = has_decision_value(body, pending);
-            let written: bool = match edit {
+            let edit: bool8 = has_decision_value(body, pending);
+            let written: bool8 = match edit {
                 false -> |review_render|::writer_push(writer, output, @document[cursor..line.next_cursor]) == |review_render|::RENDER_OK,
                 true -> {
                     let subject_end: u64 = body.length - pending.length;
@@ -754,7 +754,7 @@ machine encode_compilation_section(
             let compiler_hash: |blake3|::Hash = |blake3|::hash("omega-hosted-compiler-v1");
             let compiler_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@compiler_hash);
             mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-            let ok: bool = |review_render|::writer_push(@mutable writer, output, "compiler ") == |review_render|::RENDER_OK && |review_render|::writer_push(
+            let ok: bool8 = |review_render|::writer_push(@mutable writer, output, "compiler ") == |review_render|::RENDER_OK && |review_render|::writer_push(
                 @mutable writer,
                 output,
                 @compiler_hex.bytes[..]
@@ -780,13 +780,13 @@ machine build_lock_targets_loop(
     target_ids: @[u64],
     target_cursor: u64,
     package_digest: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline_digest: @[u8; 32],
     pool: @mutable [u8],
     pool_writer: @mutable |review_render|::TextWriter,
     targets_out: @mutable [|lfw|::LockTargetWireRecord],
     occs_out: @mutable [|lfw|::LockOccurrenceWireRecord]
-) -> bool
+) -> bool8
     requires target_ids.length <= targets_out.length
     requires target_ids.length <= occs_out.length
     requires target_cursor <= target_ids.length
@@ -806,13 +806,13 @@ machine build_lock_targets_loop(
                 true -> false,
                 false -> {
                     let src_off: u64 = pool_writer.len;
-                    let src_ok: bool = |review_render|::writer_push(pool_writer, pool, @src_buf[0u64..src_len]) == |review_render|::RENDER_OK;
+                    let src_ok: bool8 = |review_render|::writer_push(pool_writer, pool, @src_buf[0u64..src_len]) == |review_render|::RENDER_OK;
                     let acc_off: u64 = pool_writer.len;
-                    let acc_ok: bool = src_ok && |review_render|::writer_push(pool_writer, pool, acc_bytes) == |review_render|::RENDER_OK;
+                    let acc_ok: bool8 = src_ok && |review_render|::writer_push(pool_writer, pool, acc_bytes) == |review_render|::RENDER_OK;
                     let cmp_off: u64 = pool_writer.len;
-                    let cmp_ok: bool = acc_ok && |review_render|::writer_push(pool_writer, pool, @cmp_buf[0u64..cmp_len]) == |review_render|::RENDER_OK;
+                    let cmp_ok: bool8 = acc_ok && |review_render|::writer_push(pool_writer, pool, @cmp_buf[0u64..cmp_len]) == |review_render|::RENDER_OK;
                     let dec_off: u64 = pool_writer.len;
-                    let dec_ok: bool = cmp_ok && |review_render|::writer_push(pool_writer, pool, @dec_buf[0u64..dec_len]) == |review_render|::RENDER_OK;
+                    let dec_ok: bool8 = cmp_ok && |review_render|::writer_push(pool_writer, pool, @dec_buf[0u64..dec_len]) == |review_render|::RENDER_OK;
                     transition !dec_ok {
                         true -> false,
                         false -> {
@@ -859,7 +859,7 @@ machine build_lock_targets_loop(
 public machine encode_published_lock_v4_with_scratch(
     target_ids: @[u64],
     proposed_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     pool_scratch: @mutable [u8],
     targets_scratch: @mutable [|lfw|::LockTargetWireRecord],
@@ -876,7 +876,7 @@ public machine encode_published_lock_v4_with_scratch(
                 false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
             };
             mutable pool_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-            let built: bool = build_lock_targets_loop(
+            let built: bool8 = build_lock_targets_loop(
                 target_ids,
                 0u64,
                 @pkg_hash.bytes,
@@ -927,7 +927,7 @@ public machine encode_published_lock_v4_with_scratch(
 public machine encode_published_lock_v4(
     target_ids: @[u64],
     proposed_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     output: @mutable [u8]
 ) -> LockEncodeOutcome
@@ -966,7 +966,7 @@ machine fill_receipts_loop(
 }
 
 machine fill_review_rows_loop(
-    review_present: @[bool],
+    review_present: @[bool8],
     review_bytes: @[u64],
     review_outcomes: @[u64],
     row_count: u64,
@@ -998,15 +998,15 @@ machine fill_review_rows_loop(
 public machine plan_and_encode_publication_from_outcomes_with_slices(
     command_kind: u8,
     target_ids: @[u64],
-    review_present: @[bool],
+    review_present: @[bool8],
     review_bytes: @[u64],
     review_outcomes: @[u64],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     proposal_bytes: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -1054,15 +1054,15 @@ public machine plan_and_encode_publication_from_outcomes_with_slices(
 public machine plan_and_encode_publication_from_outcomes(
     command_kind: u8,
     target_ids: @[u64],
-    review_present: @[bool; 8],
+    review_present: @[bool8; 8],
     review_bytes: @[u64; 8],
     review_outcomes: @[u64; 8],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     proposal_bytes: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -1105,11 +1105,11 @@ public machine plan_and_encode_publication_journal_with_slices(
     target_ids: @[u64],
     review_rows: @[|txn_state|::TargetReviewRow],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     proposal_bytes: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -1248,11 +1248,11 @@ public machine plan_and_encode_publication_journal(
     target_ids: @[u64],
     review_rows: @[|txn_state|::TargetReviewRow; 8],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     proposal_bytes: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,

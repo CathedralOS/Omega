@@ -60,13 +60,13 @@ machine edge_cleanup(
     pos: @mutable |cursor|::Cursor,
     locals: @mutable |local_records|::Locals,
     successor: |scalar|::ScalarSuccessor,
-    jump: bool
-) -> bool {
+    jump: bool8
+) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     transition {
         !count.ok || successor.edge == 0 -> false,
         _ -> {
-            let straight: bool = jump && !locals.closed;
+            let straight: bool8 = jump && !locals.closed;
             let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, jump);
             locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
             transition {
@@ -89,7 +89,7 @@ machine edge_cleanup(
 // validates the arity, types and visibility of the incoming definitions.
 public machine passes_arguments(
     exit: |scalar|::ScalarExit
-) -> bool {
+) -> bool8 {
     match exit {
         |scalar|::ScalarExit::Jump { successor } -> successor.argument_count != 0,
         |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.argument_count != 0 || when_false.argument_count != 0,
@@ -130,7 +130,7 @@ machine edge_arguments(
     locals: @mutable |local_records|::Locals,
     records: @mutable |inputs|::Table,
     span: @mutable |inputs|::Span
-) -> bool {
+) -> bool8 {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     transition {
         !n.ok || n.value > 64 || |local_records|::has_open_views(locals) -> false,
@@ -156,7 +156,7 @@ public machine read_arguments(
     arguments: @mutable [u64],
     arg_index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -181,7 +181,7 @@ public machine ordered_homes(
     slot: u64,
     expected: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || slot >= |scalar|::MAX_BLOCKS -> false,
@@ -209,7 +209,7 @@ machine block_formals(
     layout: @mutable |scalar|::FieldLayout,
     records: @mutable |inputs|::Table,
     span: @mutable |inputs|::Span
-) -> bool {
+) -> bool8 {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     n.ok && n.value <= 64 && |signatures|::read_record_formals(bytes, pos, records, span, n.value as u64) && bind(block, locals, layout, records, span, 0)
 
@@ -220,7 +220,7 @@ machine block_formals(
         records: @mutable |inputs|::Table,
         span: @mutable |inputs|::Span,
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position <= 64
         terminates by 64 - position {
         let slot: u64 = (span.first as u64) +| position;
@@ -269,7 +269,7 @@ public machine read_blocks(
     arguments: @mutable [u64],
     table: @mutable |scalar|::ScalarBlocks,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     let entry: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     body.entry_block = entry.value;
@@ -292,7 +292,7 @@ public machine read_blocks(
         table: @mutable |scalar|::ScalarBlocks,
         body: @mutable |scalar|::ScalarBodyResult,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let index: u64 = table.count;
         transition {
@@ -324,7 +324,7 @@ public machine read_blocks(
                         transition count.ok && end >= start && end <= ops.length {
                             false -> false,
                             _ -> {
-                                let ok: bool = |operation_rows|::read_operations(
+                                let ok: bool8 = |operation_rows|::read_operations(
                                     qualifications,
                                     locals,
                                     bytes,
@@ -396,7 +396,7 @@ public machine read_blocks(
         pos: @mutable |cursor|::Cursor,
         table: @mutable |scalar|::ScalarBlocks,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let index: u64 = table.param_count;
         transition {
@@ -439,7 +439,7 @@ machine read_crash_exit(
     body: @mutable |scalar|::ScalarBodyResult,
     row: @mutable |scalar|::ScalarBlock,
     guards: @mutable |scalar|::CrashGuards
-) -> bool {
+) -> bool8 {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
@@ -464,7 +464,7 @@ machine read_crash_exit(
         pos: @mutable |cursor|::Cursor,
         guards: @mutable |scalar|::CrashGuards,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= guards.count
         terminates by guards.count - index {
         transition index < guards.count {
@@ -503,7 +503,7 @@ machine read_exit(
     dispatches: @mutable |cases|::Table,
     records: @mutable |inputs|::Table,
     transfers: @mutable |inputs|::BlockInputs
-) -> bool {
+) -> bool8 {
     let offset: u64 = pos.offset;
     let index: u64 = body.site_count;
     transition {
@@ -534,7 +534,7 @@ machine read_external_completion_exit(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     row: @mutable |scalar|::ScalarBlock
-) -> bool {
+) -> bool8 {
     let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
     let head: |terminator|::TerminatorHead = decoded.head;
     pos.offset = decoded.offset;
@@ -570,7 +570,7 @@ machine read_invoke(
     site: |scalar|::CallSite,
     ops: @mutable [|scalar|::ScalarOperation],
     end: u64
-) -> bool {
+) -> bool8 {
     let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
     let head: |terminator|::TerminatorHead = decoded.head;
     pos.offset = decoded.offset;
@@ -617,7 +617,7 @@ machine read_ordinary_exit(
     row: @mutable |scalar|::ScalarBlock,
     records: @mutable |inputs|::Table,
     transfers: @mutable |inputs|::BlockInputs
-) -> bool {
+) -> bool8 {
     let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
     let head: |terminator|::TerminatorHead = decoded.head;
     pos.offset = decoded.offset;
@@ -694,7 +694,7 @@ machine read_ordinary_exit(
             locals.closed = true;
             |local_records|::refine_cases(locals, subject, tag, test.expected);
             let yes: |scalar|::ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.taken);
-            let ok: bool = edge_cleanup(bytes, pos, locals, yes, false);
+            let ok: bool8 = edge_cleanup(bytes, pos, locals, yes, false);
             locals.roots = incoming;
             locals.retire = retire;
             locals.excluded = excluded;
@@ -715,7 +715,7 @@ public machine fresh_case_test(
     test: u64,
     first: u64,
     end: u64
-) -> bool
+) -> bool8
     terminates by end {
     transition {
         test < first || test >= end || end > ops.length -> false,

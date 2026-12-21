@@ -8,8 +8,8 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {wire}/codec_bytes.omg as cb;
 
 public data Scan [copy] {
-    ok: bool;
-    exhausted: bool;
+    ok: bool8;
+    exhausted: bool8;
     count: u64;
     end: u64;
 }

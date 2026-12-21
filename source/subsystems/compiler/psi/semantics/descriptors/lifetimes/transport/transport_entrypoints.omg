@@ -23,7 +23,7 @@ public machine transport_loc_table_lookup_slices(
     hashes: @[u64],
     len: u64,
     buckets: @[u64],
-    table_active: bool,
+    table_active: bool8,
     key: |fio|::TransportLocKey
 ) -> |fio|::LocLookupResult {
     |fio|::loc_table_lookup_slices(locs, hashes, len, buckets, table_active, key)
@@ -34,7 +34,7 @@ public machine transport_loc_table_intern_slices(
     hashes: @mutable [u64],
     len: u64,
     buckets: @mutable [u64],
-    table_active: bool,
+    table_active: bool8,
     key: |fio|::TransportLocKey
 ) -> |fio|::LocInternSliceResult {
     |fio|::loc_table_intern_slices(locs, hashes, len, buckets, table_active, key)
@@ -71,7 +71,7 @@ public machine transport_residence_capture_contains_slices(
     entries: @[|fio|::ResidenceCaptureKey],
     len: u64,
     key: |fio|::ResidenceCaptureKey
-) -> bool {
+) -> bool8 {
     |fio|::residence_capture_contains_slices(entries, len, key)
 }
 
@@ -82,6 +82,6 @@ public machine transport_loc_set_empty(
 
 public machine transport_loc_set_is_empty(
     set: |lsa|::LocSet128
-) -> bool {
+) -> bool8 {
     |lsa|::loc_set_is_empty(set)
 }

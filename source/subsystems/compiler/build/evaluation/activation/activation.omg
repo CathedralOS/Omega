@@ -33,9 +33,9 @@ public machine act_initial_values(
 public machine act_advance_activation_state(
     current_state: u8,
     interpreter_status: u8,
-    has_awaiting_provider: bool,
-    has_awaiting_preparation: bool,
-    has_awaiting_query: bool
+    has_awaiting_provider: bool8,
+    has_awaiting_preparation: bool8,
+    has_awaiting_query: bool8
 ) -> |act_lc|::ActivationStepTransition {
     |act_lc|::advance_activation_state(current_state, interpreter_status, has_awaiting_provider, has_awaiting_preparation, has_awaiting_query)
 }
@@ -46,14 +46,13 @@ public machine act_executable_selection_in_artifact_only(
     product_selections: @[|act_prep|::ProductSelectionSummary],
     selection_count: u64
 ) -> u8
-    requires selection_count <= product_selections.length
-{
+    requires selection_count <= product_selections.length {
     |act_prep|::executable_selection_in_artifact_only(root_binding_count, native_binding_count, product_selections, selection_count)
 }
 
 public machine act_product_variant_has_named_identity(
     product_variant: u8
-) -> bool {
+) -> bool8 {
     |act_proj|::product_variant_has_named_identity(product_variant)
 }
 
@@ -68,15 +67,15 @@ public machine act_default_proof_policy_override(
 
 public machine act_validate_source_join_completion(
     declaration_kind: u8,
-    has_dependency_requests: bool,
+    has_dependency_requests: bool8,
     supplied_library_count: u64,
-    has_source_join: bool,
+    has_source_join: bool8,
     joined_source_inputs_digest: u64,
-    has_completion_inputs: bool,
+    has_completion_inputs: bool8,
     completion_source_inputs_digest: u64,
     completion_package_count: u64,
-    completion_has_direct_dependencies: bool,
-    initially_unbound: bool
+    completion_has_direct_dependencies: bool8,
+    initially_unbound: bool8
 ) -> u8 {
     |act_sj|::validate_source_join_completion(
         declaration_kind,

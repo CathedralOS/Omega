@@ -30,25 +30,25 @@ public data PositionalPatternResult [copy] {
     status: u8;
     // First semantic token after the pattern on success, refusal site otherwise.
     next_pos: u64;
-    has_rest: bool;
+    has_rest: bool8;
     row_len: u64;
 }
 
 machine is_opener_code(
     code: u8
-) -> bool {
+) -> bool8 {
     code == |delimiters|::LEFT_PAREN || code == |delimiters|::LEFT_BRACKET || code == |delimiters|::LEFT_BRACE
 }
 
 machine is_closer_code(
     code: u8
-) -> bool {
+) -> bool8 {
     code == |delimiters|::RIGHT_PAREN || code == |delimiters|::RIGHT_BRACKET || code == |delimiters|::RIGHT_BRACE
 }
 
 machine is_arm_follow_code(
     code: u8
-) -> bool {
+) -> bool8 {
     code == PUNCT_ARROW || code == |delimiters|::COMMA || code == |delimiters|::RIGHT_PAREN || code == KW_IF
 }
 
@@ -63,7 +63,7 @@ data GroupContents [copy] {
 // may stop just before the arrow, even when the backing stream continues.
 public machine starts_positional_arm(
     kinds: @[u8]
-) -> bool {
+) -> bool8 {
     let opening: u64 = |cm|::next_semantic(kinds, 0u64);
     transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
         true -> scan(kinds, opening + 1u64, 0u64, GroupContents::Empty),
@@ -75,7 +75,7 @@ public machine starts_positional_arm(
         index: u64,
         depth: u64,
         contents: GroupContents
-    ) -> bool
+    ) -> bool8
         requires index <= kinds.length && depth <= index
         terminates by kinds.length - index {
         transition index < kinds.length {
@@ -205,9 +205,9 @@ public machine parse_positional_pattern(
                     code != |cm|::KIND_IDENTIFIER || first >= limit || limit > source.length -> refuse(POS_ERR_INVALID_COMPONENT, position),
                     _ -> {
                         let spelling: @[u8] = @source[first..limit];
-                        let waived: bool = |keywords|::lexeme_equals(spelling, "_");
-                        let comma: bool = following < kinds.length && kinds[following] == |delimiters|::COMMA;
-                        let close: bool = following < kinds.length && kinds[following] == |delimiters|::RIGHT_PAREN;
+                        let waived: bool8 = |keywords|::lexeme_equals(spelling, "_");
+                        let comma: bool8 = following < kinds.length && kinds[following] == |delimiters|::COMMA;
+                        let close: bool8 = following < kinds.length && kinds[following] == |delimiters|::RIGHT_PAREN;
                         transition {
                             |keywords|::lexeme_equals(spelling, "true") || |keywords|::lexeme_equals(spelling, "false") ->
                                 refuse(POS_ERR_INVALID_COMPONENT, position),
@@ -262,7 +262,7 @@ public machine parse_positional_pattern(
     machine finish(
         next: u64,
         count: u64,
-        has_rest: bool
+        has_rest: bool8
     ) -> PositionalPatternResult {
         PositionalPatternResult {
             status: POS_OK,

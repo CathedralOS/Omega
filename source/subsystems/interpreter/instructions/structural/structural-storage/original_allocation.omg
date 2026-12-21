@@ -15,7 +15,7 @@ public data FrameAllocationRow [copy] {
     path_len: u64;
     seg0: u64;
     seg1: u64;
-    is_owned: bool;
+    is_owned: bool8;
 }
 
 public data OriginalAllocationResult [copy] {
@@ -34,12 +34,12 @@ machine find_allocation_loop(
     target_len: u64,
     target_seg0: u64,
     target_seg1: u64,
-    has_best: bool,
+    has_best: bool8,
     best_depth: u64,
     best_machine: u64,
     best_place: u64,
     best_path_len: u64,
-    competing: bool
+    competing: bool8
 ) -> OriginalAllocationResult
     requires row_len <= rows.length
     requires idx <= row_len
@@ -77,7 +77,7 @@ machine find_allocation_loop(
         },
         false -> {
             let row: FrameAllocationRow = rows[idx];
-            let matches: bool = row.is_owned && row.opaque_identity == target_id && |ss|::path_is_prefix(
+            let matches: bool8 = row.is_owned && row.opaque_identity == target_id && |ss|::path_is_prefix(
                 row.path_len,
                 row.seg0,
                 row.seg1,
@@ -121,7 +121,7 @@ machine find_allocation_loop(
                                 false
                             ),
                         false -> {
-                            let next_comp: bool = competing || row.path_len == best_path_len;
+                            let next_comp: bool8 = competing || row.path_len == best_path_len;
                             find_allocation_loop(
                                 rows,
                                 row_len,

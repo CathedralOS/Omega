@@ -98,15 +98,15 @@ public machine read_range(
 
 public machine valid_endpoints(
     bounds: IntegerRange
-) -> bool {
+) -> bool8 {
     admits(bounds.integer_type, bounds.minimum) && admits(bounds.integer_type, bounds.maximum) && less_or_equal(bounds.minimum, bounds.maximum)
 }
 
 public machine admits(
     integer_type: |places|::ScalarTypeWire,
     value: IntegerValue
-) -> bool {
-    let is_signed_value: bool = value.sign_tag == 1u8;
+) -> bool8 {
+    let is_signed_value: bool8 = value.sign_tag == 1u8;
     let width_bits: u16 = integer_type.width_bits;
     transition {
         integer_type.tag != |places|::SCALAR_INTEGER -> false,
@@ -121,7 +121,7 @@ public machine admits(
                 true -> width_bits - 1u16,
                 false -> width_bits
             };
-            let is_negative: bool = is_signed_value && value.high >= SIGN_BIT_U64;
+            let is_negative: bool8 = is_signed_value && value.high >= SIGN_BIT_U64;
             let folded_high: u64 = match is_negative {
                 true -> ~value.high,
                 false -> value.high
@@ -141,7 +141,7 @@ public machine admits(
 machine less_or_equal(
     left: IntegerValue,
     right: IntegerValue
-) -> bool {
+) -> bool8 {
     transition {
         left.sign_tag != right.sign_tag -> false,
         left.sign_tag != 1u8 && left.sign_tag != 2u8 -> false,

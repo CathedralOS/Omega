@@ -21,14 +21,14 @@ public data DecodeOutcome [copy] {
 data ReadFlagOutcome [copy] {
     status: u8;
     bad_tag: u8;
-    value: bool;
+    value: bool8;
     next_cursor: u64;
 }
 
 data ReadOptU64Outcome [copy] {
     status: u8;
     bad_tag: u8;
-    present: bool;
+    present: bool8;
     value: u64;
     next_cursor: u64;
 }
@@ -277,7 +277,7 @@ machine read_string_table_step(
                                             },
                                         false -> {
                                             let entry: |model|::TextSlice = |model|::TextSlice { offset: text_start as u32, length: len_out.value };
-                                            let strictly_greater: bool = index == 0u64 || |model|::compare_text_slices(
+                                            let strictly_greater: bool8 = index == 0u64 || |model|::compare_text_slices(
                                                 input,
                                                 strings_out[index - 1u64],
                                                 input,
@@ -309,7 +309,7 @@ machine read_string_table_step(
 machine identity_strictly_less(
     left: |wire|::WireIdentityEntry,
     right: |wire|::WireIdentityEntry
-) -> bool {
+) -> bool8 {
     match left.kind != right.kind {
         true -> left.kind < right.kind,
         _ ->
@@ -359,7 +359,7 @@ machine read_identity_table_step(
                                 next_cursor: kind_out.next_cursor
                             },
                         false -> {
-                            let valid_kind: bool = kind_out.value == |wire|::IDENTITY_KIND_RECORD || kind_out.value == |wire|::IDENTITY_KIND_MACHINE;
+                            let valid_kind: bool8 = kind_out.value == |wire|::IDENTITY_KIND_RECORD || kind_out.value == |wire|::IDENTITY_KIND_MACHINE;
                             transition !valid_kind || id_out.value == 0u64 {
                                 true -> TableReadOutcome {
                                         status: |wire|::WIRE_ERR_INVALID_TABLE,
@@ -390,7 +390,7 @@ machine read_identity_table_step(
                                                         name_string_index: ref_out.value,
                                                         name_slice: strings[s_idx]
                                                     };
-                                                    let strictly_greater: bool = index == 0u64 || identity_strictly_less(identities_out[index - 1u64], entry);
+                                                    let strictly_greater: bool8 = index == 0u64 || identity_strictly_less(identities_out[index - 1u64], entry);
                                                     transition !strictly_greater {
                                                         true ->
                                                             TableReadOutcome {
@@ -456,7 +456,7 @@ machine copy_table_text(
     text_used: u32,
     remaining_text: u64,
     next_cursor: u64,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> CopyTextOutcome {
     let byte_len: u64 = raw_slice.length as u64;
     transition byte_len > remaining_text {
@@ -511,7 +511,7 @@ machine read_text_ref(
     text_pool_out: @mutable [u8],
     text_used: u32,
     remaining_text: u64,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> CopyTextOutcome
     requires end_limit <= input.length
     requires string_count <= strings.length {
@@ -552,7 +552,7 @@ machine read_identity_ref(
     text_pool_out: @mutable [u8],
     text_used: u32,
     remaining_text: u64,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> ReadIdentityRefOutcome
     requires end_limit <= input.length
     requires identity_count <= identities.length {
@@ -623,7 +623,7 @@ data DecodeFieldsLoopOutcome [copy] {
     text_used: u32;
     remaining_text: u64;
     fields_used: u32;
-    scan_ok: bool;
+    scan_ok: bool8;
     scan_end: u32;
     scan_storage: u32;
 }
@@ -637,7 +637,7 @@ machine decode_padding_fields_step(
     index: u64,
     count: u64,
     record_size: u32,
-    scan_ok: bool,
+    scan_ok: bool8,
     scan_end: u32,
     scan_storage: u32,
     text_pool_out: @mutable [u8],
@@ -645,7 +645,7 @@ machine decode_padding_fields_step(
     remaining_text: u64,
     padding_fields_out: @mutable [|model|::Field],
     fields_used: u32,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> DecodeFieldsLoopOutcome
     requires end_limit <= input.length
     requires string_count <= strings.length
@@ -737,7 +737,7 @@ machine decode_padding_fields_step(
                                     };
                                     let next_end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(off_out.value, size_out.value);
                                     let next_storage: |ordering|::CheckedU32 = |ordering|::checked_add_u32(scan_storage, size_out.value);
-                                    let step_ok: bool = scan_ok && next_end.ok && align_out.value != 0u32 && off_out.value >= scan_end && next_end.value <= record_size
+                                    let step_ok: bool8 = scan_ok && next_end.ok && align_out.value != 0u32 && off_out.value >= scan_end && next_end.value <= record_size
                                         && next_storage.ok;
                                     let upd_end: u32 = match step_ok {
                                         true -> next_end.value,
@@ -790,7 +790,7 @@ machine decode_u32_list_step(
     count: u64,
     orders_out: @mutable [u32],
     orders_used: u32,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> DecodeOrdersOutcome
     requires end_limit <= input.length
     requires index <= count
@@ -846,7 +846,7 @@ machine decode_sparse_fields_step(
     remaining_text: u64,
     sparse_fields_out: @mutable [|model|::TextSlice],
     fields_used: u32,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> DecodeFieldsLoopOutcome
     requires end_limit <= input.length
     requires string_count <= strings.length
@@ -938,7 +938,7 @@ machine wire_order_contains_ordinal(
     frame_end: u64,
     remaining: u64,
     target_ordinal: u32
-) -> bool
+) -> bool8
     requires frame_end <= input.length
     requires byte_cursor <= frame_end
     terminates by remaining {
@@ -966,7 +966,7 @@ machine verify_wire_permutation_step(
     frame_end: u64,
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires frame_end <= input.length
     requires orders_wire_start <= frame_end
     requires byte_cursor <= frame_end
@@ -994,7 +994,7 @@ machine validate_finding_dry(
     config: |model|::Config,
     input: @[u8],
     frame_end: u64,
-    padding_scan_ok: bool,
+    padding_scan_ok: bool8,
     padding_scan_end: u32,
     padding_scan_storage: u32,
     padding_orders_wire_start: u64
@@ -1003,7 +1003,7 @@ machine validate_finding_dry(
     transition !|model|::rule_selected(finding.rule, config) {
         true -> |wire|::WIRE_ERR_INVALID_CONFIG,
         false -> {
-            let evidence_valid: bool = match finding.rule == |model|::RULE_PADDING {
+            let evidence_valid: bool8 = match finding.rule == |model|::RULE_PADDING {
                 true -> {
                     let order_count: u64 = finding.padding.order_count as u64;
                     match padding_scan_ok && finding.padding.fields_count == finding.padding.order_count && padding_orders_wire_start <= frame_end {
@@ -1025,7 +1025,7 @@ machine validate_finding_dry(
                             }
                     }
             };
-            let bad_location: bool = finding.has_location && (finding.location.line == 0u32 || finding.location.column == 0u32);
+            let bad_location: bool8 = finding.has_location && (finding.location.line == 0u32 || finding.location.column == 0u32);
             transition !evidence_valid || finding.subject_id == 0u64 || bad_location {
                 true -> |wire|::WIRE_ERR_INVALID_EVIDENCE,
                 false -> |wire|::WIRE_OK
@@ -1044,7 +1044,7 @@ data DecodeFindingOutcome [copy] {
     padding_fields_used: u32;
     padding_orders_used: u32;
     sparse_fields_used: u32;
-    padding_scan_ok: bool;
+    padding_scan_ok: bool8;
     padding_scan_end: u32;
     padding_scan_storage: u32;
     padding_orders_wire_start: u64;
@@ -1105,7 +1105,7 @@ machine decode_single_finding(
     padding_orders_used: u32,
     sparse_fields_out: @mutable [|model|::TextSlice],
     sparse_fields_used: u32,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> DecodeFindingOutcome
     requires frame_end <= input.length
     requires string_count <= strings.length
@@ -1932,7 +1932,7 @@ machine decode_findings_loop(
     sparse_fields_out: @mutable [|model|::TextSlice],
     sparse_fields_used: u32,
     header_template: |model|::ReportHeader,
-    write_outputs: bool
+    write_outputs: bool8
 ) -> DecodeOutcome
     requires end_limit <= input.length
     requires string_count <= strings.length
@@ -2078,7 +2078,7 @@ machine decode_report_body(
     padding_fields_out: @mutable [|model|::Field],
     padding_orders_out: @mutable [u32],
     sparse_fields_out: @mutable [|model|::TextSlice],
-    write_outputs: bool
+    write_outputs: bool8
 ) -> DecodeOutcome
     requires input_length <= input.length
     requires string_count <= strings.length

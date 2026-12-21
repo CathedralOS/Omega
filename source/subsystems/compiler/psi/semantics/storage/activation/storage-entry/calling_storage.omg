@@ -38,20 +38,20 @@ data StorageQuery [copy] {
 public data CallingTypeRow [copy] {
     type_id: u64;
     shape: u8;
-    has_opaque_carrier: bool;
+    has_opaque_carrier: bool8;
     opaque_carrier_id: u64;
-    has_extent_app: bool;
+    has_extent_app: bool8;
     extent_app_id: u64;
     element_type_id: u64;
     fields_start: u64;
     fields_len: u64;
-    has_private_cb_demands: bool;
+    has_private_cb_demands: bool8;
 }
 
 public data CallingFieldRow [copy] {
-    is_erased: bool;
-    has_stored_scalar: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    has_stored_scalar: bool8;
+    is_structural: bool8;
     child_type_id: u64;
 }
 
@@ -129,13 +129,13 @@ machine find_type_slot_unique(
 machine types_sorted_by_id_loop(
     types: @[CallingTypeRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= types.length
     terminates by types.length - idx {
     transition (idx == types.length) {
         true -> true,
         false -> {
-            let ordered: bool = match idx == 0u64 {
+            let ordered: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> types[idx - 1u64].type_id < types[idx].type_id
             };
@@ -182,7 +182,7 @@ machine bsearch_type_row_loop(
 
 machine find_type_slot(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     identity: u64
 ) -> u64 {
     transition {
@@ -203,7 +203,7 @@ data StorageChild [copy] {
 
 machine storage_child(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     marks: @[u8],
     identity: u64,
     next_field: u64
@@ -220,7 +220,7 @@ machine storage_child(
 
 machine next_record_child(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     marks: @[u8],
     fields: @[CallingFieldRow],
     position: u64,
@@ -234,7 +234,7 @@ machine next_record_child(
         false -> {
             let field: CallingFieldRow = fields[position];
             let next: u64 = position + 1u64;
-            let callbacks: bool = match query {
+            let callbacks: bool8 = match query {
                 StorageQuery::Callbacks -> true,
                 StorageQuery::Extents -> false
             };
@@ -256,7 +256,7 @@ machine next_record_child(
 
 machine record_child(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     marks: @[u8],
     fields: @[CallingFieldRow],
     row: CallingTypeRow,
@@ -274,7 +274,7 @@ machine record_child(
 
 machine next_extent_child(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     marks: @[u8],
     fields: @[CallingFieldRow],
     row: CallingTypeRow,
@@ -305,7 +305,7 @@ machine next_extent_child(
 machine record_extent_application(
     applications: @mutable [u64],
     count: u64,
-    emit: bool,
+    emit: bool8,
     application_id: u64
 ) -> u64
     requires count <= applications.length
@@ -323,7 +323,7 @@ machine record_extent_application(
 // Siblings share the parent's frame even when a field repeats a completed type.
 machine walk_extents(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     fields: @[CallingFieldRow],
     marks: @mutable [u8],
     frames: @mutable [StorageCursor],
@@ -349,7 +349,7 @@ machine walk_extents(
                 true -> {
                     let row: CallingTypeRow = types[slot];
                     let child: StorageChild = next_extent_child(types, sorted, @marks[..], fields, row, frame.next_field);
-                    let emit: bool = frame.next_field == 0u64 && !row.has_opaque_carrier && row.shape == CS_SHAPE_FIXED_ARRAY && row.has_extent_app;
+                    let emit: bool8 = frame.next_field == 0u64 && !row.has_opaque_carrier && row.shape == CS_SHAPE_FIXED_ARRAY && row.has_extent_app;
                     transition {
                         child.status != CS_OK -> ExtentDepsResult { status: child.status, count: count },
                         emit && row.extent_app_id == 0u64 -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, .. },
@@ -378,7 +378,7 @@ machine walk_extents(
 
 machine walk_roots(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     fields: @[CallingFieldRow],
     roots: @[u64],
     position: u64,
@@ -418,7 +418,7 @@ machine is_sorted_u64(
     values: @[u64],
     value_count: u64,
     value_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires value_index >= 1u64 && value_index <= value_count
     terminates by value_count - value_index {
@@ -592,7 +592,7 @@ public machine collect_foreign_extent_dependencies(
         types.length > MAX_WALK_ROWS || marks.length < types.length || frames.length == 0u64 -> ExtentDepsResult { status: CS_ERR_CAPACITY, .. },
         _ -> {
             clear_calling_marks_step(marks, 0u64, types.length);
-            let sorted: bool = types_sorted_by_id_loop(types, 0u64);
+            let sorted: bool8 = types_sorted_by_id_loop(types, 0u64);
             let result: ExtentDepsResult = walk_roots(types, sorted, fields, roots, 0u64, marks, frames, staged_apps, 0u64);
             let count: u64 = result.count;
             transition {
@@ -627,7 +627,7 @@ public machine collect_foreign_extent_dependencies(
 // field range contributes work only when a reachable record scans it.
 machine walk_callbacks(
     types: @[CallingTypeRow],
-    sorted: bool,
+    sorted: bool8,
     fields: @[CallingFieldRow],
     marks: @mutable [u8],
     frames: @mutable [StorageCursor],
@@ -682,7 +682,7 @@ public machine callback_storage_has_slots(
     transition types.length > MAX_WALK_ROWS || marks.length < types.length {
         true -> CB_ERR_CAPACITY,
         false -> {
-            let sorted: bool = types_sorted_by_id_loop(types, 0u64);
+            let sorted: bool8 = types_sorted_by_id_loop(types, 0u64);
             let slot: u64 = find_type_slot(types, sorted, root_type_id);
             transition {
                 slot >= types.length -> CB_ERR_MISSING_DECL,

@@ -20,7 +20,7 @@ public data DeploymentGrantSlice [copy] {
 public machine digest32_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     requires a.length == 32u64 && b.length == 32u64 {
     |ren|::bytes_eq(a, b)
 }
@@ -38,7 +38,7 @@ public machine verify_compiler_identity(
 
 // Mirrors `review_package_change_reusing` target-match gate.
 public machine check_review_target_match(
-    has_accepted: bool,
+    has_accepted: bool8,
     accepted_target: u8,
     requested_target: u8
 ) -> u8 {
@@ -58,8 +58,8 @@ public machine validate_propose_lock_target(
     current_compiler: [u8; 32],
     resolution_comparison: [u8; 32],
     changes_fingerprint: [u8; 32],
-    all_required_accepted: bool,
-    custody_verified: bool
+    all_required_accepted: bool8,
+    custody_verified: bool8
 ) -> u8 {
     match verify_compiler_identity(expected_compiler, current_compiler) != CHANGE_OK {
         true -> CHANGE_ERR_COMPILER_IDENTITY_CHANGED,
@@ -126,7 +126,7 @@ machine sorted_rows_contain(
     target: @[u8],
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     terminates by span {
     transition span > 0u64 {
         false -> false,
@@ -171,7 +171,7 @@ machine sorted_rows_contains_range(
     pool: @[u8],
     rows: @[|ren|::TextSpan],
     target: @[u8]
-) -> bool {
+) -> bool8 {
     match rows.length == 0u64 {
         true -> false,
         _ -> {
@@ -221,13 +221,13 @@ machine sorted_rows_contains_range(
 // Otherwise every participating deployment must contain its projected request meaning
 // in its sorted accepted restricted-build rows, and at least one deployment must participate.
 public machine occurrence_build_grants_admits(
-    phase_admits: bool,
+    phase_admits: bool8,
     deployments: @[DeploymentGrantSlice],
     accepted_pool: @[u8],
     accepted_rows: @[|ren|::TextSpan],
     request_pool: @[u8],
     projected_requests: @[|ren|::TextSpan]
-) -> bool {
+) -> bool8 {
     match phase_admits {
         true -> true,
         _ ->
@@ -244,7 +244,7 @@ public machine occurrence_build_grants_admits(
         req_pool: @[u8],
         reqs: @[|ren|::TextSpan],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires deps.length == reqs.length && i <= deps.length
         terminates by deps.length - i {
         transition i < deps.length {

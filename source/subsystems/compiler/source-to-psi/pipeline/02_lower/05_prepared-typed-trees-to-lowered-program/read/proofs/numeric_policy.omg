@@ -8,7 +8,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 public machine policy_bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> step(left, right, 0u64)
@@ -18,7 +18,7 @@ public machine policy_bytes_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition {
@@ -73,7 +73,7 @@ public machine establishes_entry(
     typed: @|tside|::TypedSyntaxSideTable,
     domain: u32,
     instance: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (domain as u64) -| 1;
     let kind: u8 = |tside|::type_kind(@typed.pool, instance);
     transition {

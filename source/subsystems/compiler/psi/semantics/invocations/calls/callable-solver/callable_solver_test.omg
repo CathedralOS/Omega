@@ -6,7 +6,7 @@ public trait CallableSolverTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -337,7 +337,7 @@ public machine test_reverse_dependent_query_worklist_and_bottom_escalation()
         |cs|::empty_possibilities(),
         |cs|::empty_possibilities()
     ];
-    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
     let leftover: u64 = |cs|::solve_query_dependents_worklist(
@@ -526,7 +526,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         inputs_mask: 0u64,
         ceilings_mask: 0u64
     };
-    mutable in_worklist: [bool; 5];
+    mutable in_worklist: [bool8; 5];
     mutable worklist: [u32; 5];
 
     let solved: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
@@ -558,7 +558,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         inputs_mask: 0u64,
         ceilings_mask: 0u64
     };
-    mutable big_in_wl: [bool; 300];
+    mutable big_in_wl: [bool8; 300];
     mutable big_wl: [u32; 300];
 
     let big_intrusive: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
@@ -584,7 +584,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         inputs_mask: 0u64,
         ceilings_mask: 0u64
     };
-    mutable big_csr_in_wl: [bool; 300];
+    mutable big_csr_in_wl: [bool8; 300];
     mutable big_csr_wl: [u32; 300];
     let big_csr_leftover: u64 = |cs|::solve_query_dependents_worklist(
         300u64,
@@ -625,7 +625,7 @@ public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
         inputs_mask: 0u64,
         ceilings_mask: 0u64
     };
-    mutable corrupt_in_wl: [bool; 2];
+    mutable corrupt_in_wl: [bool8; 2];
     mutable corrupt_wl: [u32; 2];
     let corrupt_solve: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
         2u64,

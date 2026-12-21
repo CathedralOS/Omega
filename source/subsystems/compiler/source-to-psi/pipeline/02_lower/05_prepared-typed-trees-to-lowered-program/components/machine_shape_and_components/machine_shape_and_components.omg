@@ -10,26 +10,26 @@ use components.omg as cp;
 use shape.omg as sh;
 
 public machine is_unapplied_map_body(
-    has_owner: bool,
+    has_owner: bool8,
     owner: |cp|::ConformanceMapRow
-) -> bool {
+) -> bool8 {
     |cp|::is_unapplied_map_body(has_owner, owner)
 }
 
 public machine shares_enclosing_map(
-    rigid_mode: bool,
-    caller_has_owner: bool,
+    rigid_mode: bool8,
+    caller_has_owner: bool8,
     caller_owner: |cp|::ConformanceMapRow,
-    member_has_owner: bool,
+    member_has_owner: bool8,
     member_owner: |cp|::ConformanceMapRow
-) -> bool {
+) -> bool8 {
     |cp|::shares_enclosing_map(rigid_mode, caller_has_owner, caller_owner, member_has_owner, member_owner)
 }
 
 public machine select_served_refusal(
     rows: @[|sh|::DeferredRefusalRow],
     decl_symbol: u64,
-    has_alternative: bool
+    has_alternative: bool8
 ) -> |sh|::ServedResult {
     |sh|::select_served_refusal(rows, decl_symbol, has_alternative)
 }

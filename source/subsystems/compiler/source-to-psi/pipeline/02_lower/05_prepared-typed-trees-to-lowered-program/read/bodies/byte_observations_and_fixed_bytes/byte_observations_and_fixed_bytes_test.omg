@@ -8,7 +8,7 @@ public trait Stage05ByteObservationsAndFixedBytesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -28,7 +28,7 @@ machine check_edge_1_loop(
     predicate: u64,
     edges: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     match idx < edges.length {
@@ -36,8 +36,8 @@ machine check_edge_1_loop(
         true -> {
             mutable buf: [u64; 1];
             buf[0u64] = edges[idx];
-            let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 1u64);
-            let want: bool = |fb|::oracle_holds_for(predicate, @buf[..], 1u64);
+            let got: bool8 = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 1u64);
+            let want: bool8 = |fb|::oracle_holds_for(predicate, @buf[..], 1u64);
             match got == want {
                 false -> false,
                 true -> check_edge_1_loop(nodes, node_count, children, root, predicate, edges, idx + 1u64)
@@ -55,7 +55,7 @@ machine check_edge_2_inner(
     edges: @[u64],
     b0: u64,
     j: u64
-) -> bool
+) -> bool8
     requires j <= edges.length
     terminates by edges.length - j {
     match j < edges.length {
@@ -64,8 +64,8 @@ machine check_edge_2_inner(
             mutable buf: [u64; 2];
             buf[0u64] = b0;
             buf[1u64] = edges[j];
-            let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 2u64);
-            let want: bool = |fb|::oracle_holds_for(predicate, @buf[..], 2u64);
+            let got: bool8 = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 2u64);
+            let want: bool8 = |fb|::oracle_holds_for(predicate, @buf[..], 2u64);
             match got == want {
                 false -> false,
                 true -> check_edge_2_inner(nodes, node_count, children, root, predicate, edges, b0, j + 1u64)
@@ -82,7 +82,7 @@ machine check_edge_2_outer(
     predicate: u64,
     edges: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires i <= edges.length
     terminates by edges.length - i {
     match i < edges.length {
@@ -103,15 +103,15 @@ machine verify_seq_3(
     b0: u64,
     b1: u64,
     b2: u64,
-    expected: bool
+    expected: bool8
 )
     crashes? Trap {
     mutable buf: [u64; 3];
     buf[0u64] = b0;
     buf[1u64] = b1;
     buf[2u64] = b2;
-    let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 3u64);
-    let want: bool = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 3u64);
+    let got: bool8 = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 3u64);
+    let want: bool8 = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 3u64);
     assert_true(want == expected);
     assert_true(got == want);
 }
@@ -125,7 +125,7 @@ machine verify_seq_4(
     b1: u64,
     b2: u64,
     b3: u64,
-    expected: bool
+    expected: bool8
 )
     crashes? Trap {
     mutable buf: [u64; 4];
@@ -133,8 +133,8 @@ machine verify_seq_4(
     buf[1u64] = b1;
     buf[2u64] = b2;
     buf[3u64] = b3;
-    let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 4u64);
-    let want: bool = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 4u64);
+    let got: bool8 = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 4u64);
+    let want: bool8 = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 4u64);
     assert_true(want == expected);
     assert_true(got == want);
 }
@@ -666,12 +666,12 @@ public machine test_eval_prop_into_beyond_512_nodes()
     assert_true(!|fb|::eval_prop(@nodes[..], 600u64, @children[..], 599u64, @ok_bytes[..], 1u64));
 
     // Caller-sized 600-slot scratch evaluates both true and false twins accurately.
-    mutable vals_600: [bool; 600];
+    mutable vals_600: [bool8; 600];
     assert_true(|entry|::eval_prop_into(@nodes[..], 600u64, @children[..], 599u64, @ok_bytes[..], 1u64, @mutable vals_600[..]));
     assert_true(!|entry|::eval_prop_into(@nodes[..], 600u64, @children[..], 599u64, @bad_bytes[..], 1u64, @mutable vals_600[..]));
 
     // Negative twin: undersized scratch (512 < 600) fails closed to false.
-    mutable vals_512: [bool; 512];
+    mutable vals_512: [bool8; 512];
     assert_true(!|fb|::eval_prop_into(@nodes[..], 600u64, @children[..], 599u64, @ok_bytes[..], 1u64, @mutable vals_512[..]));
 
     machine fill_and_chain(

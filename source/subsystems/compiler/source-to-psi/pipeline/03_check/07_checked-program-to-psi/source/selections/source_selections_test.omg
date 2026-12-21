@@ -8,7 +8,7 @@ public trait Stage07SourceSelectionsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -186,7 +186,7 @@ public machine test_entry_custody_and_numeric_review_inventory()
         |source_publication|::CallingPolicyRequestInput { declaration_ok: true, declaration_id: 4u32 },
         |source_publication|::CallingPolicyRequestInput { declaration_ok: true, declaration_id: 9u32 }
     ];
-    mutable seen_entries: [bool; 8];
+    mutable seen_entries: [bool8; 8];
     mutable out_entry_custody: [|source_publication|::IssuedEntryCustodyRow; 4];
     mutable out_calling_ids: [u32; 4];
     let issued: |source_publication|::IssuedEntryMetadataSummary = |source_publication|::issue_entry_custody(
@@ -211,13 +211,13 @@ public machine test_entry_custody_and_numeric_review_inventory()
         |source_publication|::NumericBoundaryRow { boundary_id: 2u32, is_numeric_primitive: false },
         |source_publication|::NumericBoundaryRow { boundary_id: 4u32, is_numeric_primitive: true }
     ];
-    let reached_machines: [bool; 4] = [false, true, false, false];
+    let reached_machines: [bool8; 4] = [false, true, false, false];
     let machine_calls: [|source_publication|::MachineBoundaryCallRow; 3] = [
         |source_publication|::MachineBoundaryCallRow { machine_id: 1u32, boundary_id: 1u32 },
         |source_publication|::MachineBoundaryCallRow { machine_id: 1u32, boundary_id: 2u32 },
         |source_publication|::MachineBoundaryCallRow { machine_id: 2u32, boundary_id: 4u32 }
     ];
-    mutable numeric_bitmap: [bool; 8];
+    mutable numeric_bitmap: [bool8; 8];
     mutable demanded_boundaries: [u32; 4];
     let exact_count: u64 = |source_publication|::compute_numeric_review_requirements(
         @boundaries[..],

@@ -30,7 +30,7 @@ machine check_machines(
     check_requirement_ceilings(program, facts, @workspace, 0u64, machine_count, verdict);
     loop_machines(program, facts, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
     mutable waits: |waiting_guarantees|::Waiting;
-    let needed: bool = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, @mutable waits, false);
+    let needed: bool8 = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, @mutable waits, false);
     |call_progress|::check(@mutable workspace.calls, program, facts, machine_count, needed, verdict);
     match needed && |cverdict|::is_ok(verdict) {
         true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, @mutable waits, verdict),
@@ -62,7 +62,7 @@ machine check_requirement_ceilings(
                 true -> {
                     let ceiling: |lpir|::RequirementCrashCeiling = |lpir|::lookup_requirement_crash_ceiling(program, req_sym);
                     let req_id: u64 = req_sym as u64;
-                    let boundary: bool = req_id > 0 && req_id <= facts.boundary_owner.length && facts.boundary_owner[req_id - 1] != 0;
+                    let boundary: bool8 = req_id > 0 && req_id <= facts.boundary_owner.length && facts.boundary_owner[req_id - 1] != 0;
                     let allowed: u8 = match ceiling.member == req_sym {
                         true -> ceiling.allowed_crashes,
                         false ->
@@ -228,7 +228,7 @@ machine loop_machines(
             };
             // Check before reusing the workspace. A later machine must never
             // clear an earlier machine's evidence before its verdict.
-            let has_sync_ops: bool = workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps;
+            let has_sync_ops: bool8 = workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps;
             match has_sync_ops && |cverdict|::is_ok(verdict) {
                 true -> {
                     let failure: u8 = |deadlock_graph|::finish_machine(@mutable workspace.deadlock);

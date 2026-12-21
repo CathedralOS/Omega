@@ -126,11 +126,11 @@ public const LIBC_RESULT_ERR_EXHAUSTED: u8 = 3u8;
 public const NO_FLAGS_WITHOUT_MODE: u64 = 18446744073709551615u64;
 
 public data FilesystemContextPolicy [copy] {
-    supplied: bool;
-    standard_streams_only: bool;
-    mapped: bool;
-    rooted: bool;
-    is_private: bool;
+    supplied: bool8;
+    standard_streams_only: bool8;
+    mapped: bool8;
+    rooted: bool8;
+    is_private: bool8;
 }
 
 public data GuestDescriptorSlot [copy] {
@@ -144,13 +144,13 @@ public data GuestDescriptorTableState [copy] {
 }
 
 public data GuestDescriptorAcquireResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     guest_descriptor: i64;
     table_state: GuestDescriptorTableState;
 }
 
 public data GuestDescriptorLookupResult [copy] {
-    found: bool;
+    found: bool8;
     state: u8;
     native_descriptor: i64;
 }
@@ -166,8 +166,8 @@ public data FormalParameter [copy] {
 }
 
 public data ScalarParameterInfo [copy] {
-    is_integer: bool;
-    has_known_width: bool;
+    is_integer: bool8;
+    has_known_width: bool8;
     sign: u8;
     bits: u16;
 }
@@ -175,28 +175,28 @@ public data ScalarParameterInfo [copy] {
 public data StructuralParameterInfo [copy] {
     shape: u8;
     access: u8;
-    has_view_ceiling: bool;
+    has_view_ceiling: bool8;
     view_ceiling: u8;
     element_sign: u8;
     element_bits: u16;
     element_count: u64;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     record_words: u64;
     record_alignment: u16;
-    layout_matches: bool;
+    layout_matches: bool8;
 }
 
 public data LibcCandidateSelection [copy] {
-    matched: bool;
+    matched: bool8;
     call_kind: u8;
     descriptor_effect: u8;
     descriptor_scalar_index: u64;
-    allows_current_directory: bool;
+    allows_current_directory: bool8;
     path_argument_mask: u64;
     flags_without_mode_index: u64;
     expected_scalar_count: u64;
     expected_structural_count: u64;
-    result_is_unsigned: bool;
+    result_is_unsigned: bool8;
     result_bits: u16;
 }
 
@@ -205,7 +205,7 @@ public data LibcFilesystemCallState [copy] {
     call_kind: u8;
     descriptor_effect: u8;
     descriptor_scalar_index: u64;
-    allows_current_directory: bool;
+    allows_current_directory: bool8;
     namespace_admission_status: u8;
     path_argument_mask: u64;
     flags_without_mode_index: u64;
@@ -215,12 +215,12 @@ public data LibcArgumentTranslation [copy] {
     status: u8;
     translated_index: u64;
     translated_descriptor: i64;
-    has_translation: bool;
+    has_translation: bool8;
 }
 
 public data LibcResultTranslation [copy] {
     status: u8;
-    result_is_unsigned: bool;
+    result_is_unsigned: bool8;
     signed_result: i64;
     unsigned_result: u64;
     table_state: GuestDescriptorTableState;
@@ -229,7 +229,7 @@ public data LibcResultTranslation [copy] {
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_bytes_loop(left_bytes, right_bytes, 0u64)
@@ -239,7 +239,7 @@ machine bytes_equal(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
@@ -256,7 +256,7 @@ machine bytes_equal(
 machine bytes_equal_after_underscore(
     prefixed_symbol: @[u8],
     expected_unprefixed: @[u8]
-) -> bool {
+) -> bool8 {
     match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
         false -> false,
         true ->
@@ -270,7 +270,7 @@ machine bytes_equal_after_underscore(
         full_symbol: @[u8],
         expected_tail: @[u8],
         tail_index: u64
-    ) -> bool
+    ) -> bool8
         requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
         terminates by expected_tail.length - tail_index {
         transition tail_index < expected_tail.length {
@@ -287,7 +287,7 @@ machine bytes_equal_after_underscore(
 // Mirrors `FilesystemContext::new` delegation policy flags.
 public machine new_filesystem_context_policy(
     delegation_kind: u8,
-    host_directory_opened: bool
+    host_directory_opened: bool8
 ) -> FilesystemContextPolicy {
     match delegation_kind == DELEGATION_UNPROVIDED {
         true -> FilesystemContextPolicy {
@@ -363,14 +363,14 @@ public machine new_filesystem_context_policy(
 // Mirrors `FilesystemContext::confined`.
 public machine is_context_confined(
     policy: FilesystemContextPolicy
-) -> bool {
+) -> bool8 {
     policy.standard_streams_only || policy.is_private || policy.mapped
 }
 
 // Mirrors `FilesystemContext::is_mapped`.
 public machine is_context_mapped(
     policy: FilesystemContextPolicy
-) -> bool {
+) -> bool8 {
     policy.mapped
 }
 
@@ -380,8 +380,8 @@ public machine is_context_mapped(
 public machine has_posix_errno_cell(
     policy: FilesystemContextPolicy,
     host_profile: u8
-) -> bool {
-    let is_posix_host: bool = host_profile == TARGET_LINUX_X64 || host_profile == TARGET_LINUX_ARM64 || host_profile == TARGET_MACOS_ARM64 || host_profile == TARGET_MACOS_X64;
+) -> bool8 {
+    let is_posix_host: bool8 = host_profile == TARGET_LINUX_X64 || host_profile == TARGET_LINUX_ARM64 || host_profile == TARGET_MACOS_ARM64 || host_profile == TARGET_MACOS_X64;
     policy.is_private || (policy.mapped && is_posix_host)
 }
 
@@ -402,12 +402,12 @@ public machine check_process_namespace(
 // Mirrors `FilesystemContext::admit_service_ids`. Every requested additional
 // service must be recognized as a canonical toolchain core filesystem service.
 public machine admit_core_filesystem_services(
-    service_is_canonical_filesystem: @[bool]
+    service_is_canonical_filesystem: @[bool8]
 ) -> u8 {
     scan_services(service_is_canonical_filesystem, 0u64)
 
     machine scan_services(
-        flags: @[bool],
+        flags: @[bool8],
         service_index: u64
     ) -> u8
         requires service_index <= flags.length
@@ -622,7 +622,7 @@ public machine matches_glibc_realpath(
     object_name: @[u8],
     symbol_name: @[u8],
     version_name: @[u8]
-) -> bool {
+) -> bool8 {
     let expected_object: [u8; 9] = "libc.so.6";
     let expected_symbol: [u8; 8] = "realpath";
     match !bytes_equal(object_name, @expected_object[..]) || !bytes_equal(symbol_name, @expected_symbol[..]) {
@@ -649,7 +649,7 @@ public machine matches_glibc_realpath(
 public machine scalar_matches_formal(
     scalar_info: ScalarParameterInfo,
     expected: FormalParameter
-) -> bool {
+) -> bool8 {
     match !scalar_info.is_integer || !scalar_info.has_known_width {
         true -> false,
         false ->
@@ -668,7 +668,7 @@ public machine scalar_matches_formal(
 public machine structural_matches_formal(
     structural_info: StructuralParameterInfo,
     expected: FormalParameter
-) -> bool {
+) -> bool8 {
     match structural_info.access != expected.access {
         true -> false,
         false ->
@@ -716,7 +716,7 @@ public machine matches_formal_parameters(
     scalar_parameters: @[ScalarParameterInfo],
     structural_parameters: @[StructuralParameterInfo],
     expected_formals: @[FormalParameter]
-) -> bool {
+) -> bool8 {
     match parameter_order.length != expected_formals.length {
         true -> false,
         false -> walk_parameters(parameter_order, scalar_parameters, structural_parameters, expected_formals, 0u64, 0u64, 0u64)
@@ -730,7 +730,7 @@ public machine matches_formal_parameters(
         param_index: u64,
         scalar_cursor: u64,
         structural_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires order.length == expected.length
         requires param_index <= order.length
         requires scalar_cursor <= scalars.length
@@ -782,10 +782,10 @@ public machine matches_formal_signature(
     scalar_parameters: @[ScalarParameterInfo],
     structural_parameters: @[StructuralParameterInfo],
     expected_formals: @[FormalParameter],
-    result_is_scalar: bool,
+    result_is_scalar: bool8,
     result_scalar: ScalarParameterInfo,
     expected_result: FormalParameter
-) -> bool {
+) -> bool8 {
     result_is_scalar && scalar_matches_formal(result_scalar, expected_result) && matches_formal_parameters(
         parameter_order,
         scalar_parameters,
@@ -822,8 +822,8 @@ public machine compute_path_argument_mask(
                         scan_formals(formals, formal_index + 1u64, structural_index + 1u64, next_mask)
                     },
                     false -> {
-                        let is_other_structural: bool = current.kind == FORMAL_KIND_BYTE_VIEW || current.kind == FORMAL_KIND_UNSIGNED_WINDOW || current.kind == FORMAL_KIND_INTEGER_REFERENCE
-                            || current.kind == FORMAL_KIND_INTEGER_RECORD || current.kind == FORMAL_KIND_SIGNED_RECORD_ARRAY;
+                        let is_other_structural: bool8 = current.kind == FORMAL_KIND_BYTE_VIEW || current.kind == FORMAL_KIND_UNSIGNED_WINDOW
+                            || current.kind == FORMAL_KIND_INTEGER_REFERENCE || current.kind == FORMAL_KIND_INTEGER_RECORD || current.kind == FORMAL_KIND_SIGNED_RECORD_ARRAY;
                         let next_structural: u64 = match is_other_structural {
                             true -> structural_index + 1u64,
                             false -> structural_index
@@ -856,12 +856,12 @@ machine no_libc_candidate(
 machine make_libc_candidate(
     call_kind: u8,
     descriptor_effect: u8,
-    allows_current_directory: bool,
+    allows_current_directory: bool8,
     path_argument_mask: u64,
     flags_without_mode_index: u64,
     expected_scalar_count: u64,
     expected_structural_count: u64,
-    result_is_unsigned: bool,
+    result_is_unsigned: bool8,
     result_bits: u16
 ) -> LibcCandidateSelection {
     LibcCandidateSelection {
@@ -888,13 +888,13 @@ public machine select_libc_filesystem_candidate(
     object_or_install_name: @[u8],
     symbol_name: @[u8],
     version_name: @[u8],
-    is_darwin_descriptor_io: bool
+    is_darwin_descriptor_io: bool8
 ) -> LibcCandidateSelection {
     match policy.is_private || policy.mapped || target_profile != host_profile {
         true -> no_libc_candidate(),
         false -> {
-            let is_linux: bool = target_profile == TARGET_LINUX_X64 || target_profile == TARGET_LINUX_ARM64;
-            let is_darwin: bool = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
+            let is_linux: bool8 = target_profile == TARGET_LINUX_X64 || target_profile == TARGET_LINUX_ARM64;
+            let is_darwin: bool8 = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
             match is_linux {
                 true ->
                     match matches_glibc_realpath(target_profile, object_or_install_name, symbol_name, version_name) {
@@ -1344,7 +1344,7 @@ public machine admit_libc_filesystem_call(
     policy: FilesystemContextPolicy,
     selection: LibcCandidateSelection,
     service_admission_status: u8,
-    signature_matches: bool
+    signature_matches: bool8
 ) -> LibcFilesystemCallState {
     match !selection.matched {
         true ->
@@ -1418,7 +1418,7 @@ public machine admit_libc_filesystem_call(
 public machine is_libc_path_argument(
     call_state: LibcFilesystemCallState,
     argument_index: u64
-) -> bool {
+) -> bool8 {
     match argument_index < 64u64 {
         true -> ((call_state.path_argument_mask >> argument_index) & 1u64) != 0u64,
         false -> false
@@ -1430,7 +1430,7 @@ public machine validate_libc_path(
     call_state: LibcFilesystemCallState,
     argument_index: u64,
     captured_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match is_libc_path_argument(call_state, argument_index) {
         false -> true,
         true -> contains_nul_byte(captured_bytes, 0u64)
@@ -1439,7 +1439,7 @@ public machine validate_libc_path(
     machine contains_nul_byte(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
@@ -1456,16 +1456,16 @@ public machine validate_libc_path(
 // Mirrors `LibcFilesystemCall::descriptor_io`.
 public machine is_libc_descriptor_io(
     call_state: LibcFilesystemCallState
-) -> bool {
+) -> bool8 {
     call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO
 }
 
 // Mirrors `LibcFilesystemCall::modeled_stream`.
 public machine is_libc_modeled_stream(
     call_state: LibcFilesystemCallState,
-    has_first_signed_argument: bool,
+    has_first_signed_argument: bool8,
     first_signed_argument: i64
-) -> bool {
+) -> bool8 {
     call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO && has_first_signed_argument && first_signed_argument >= 0i64 && first_signed_argument <= 2i64
 }
 
@@ -1536,7 +1536,7 @@ public machine translate_libc_arguments(
                     true -> state.descriptor_scalar_index, false -> 0u64
                 }
                 ;
-                let allows_cwd: bool = state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT || (state.descriptor_effect == DESCRIPTOR_EFFECT_USE
+                let allows_cwd: bool8 = state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT || (state.descriptor_effect == DESCRIPTOR_EFFECT_USE
                     && state.allows_current_directory);
                 match descriptor_index < arguments.length {
                     false ->
@@ -1622,9 +1622,9 @@ public machine translate_libc_result(
     call_state: LibcFilesystemCallState,
     slots: @mutable [GuestDescriptorSlot],
     table_state: GuestDescriptorTableState,
-    has_closed_guest_argument: bool,
+    has_closed_guest_argument: bool8,
     closed_guest_argument: i64,
-    result_is_unsigned: bool,
+    result_is_unsigned: bool8,
     signed_result: i64,
     unsigned_result: u64
 ) -> LibcResultTranslation
@@ -1702,7 +1702,7 @@ public machine translate_libc_result(
                                         table_state: table_state
                                     },
                                 false -> {
-                                    let acquires: bool = call_state.descriptor_effect == DESCRIPTOR_EFFECT_ACQUIRE || call_state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT
+                                    let acquires: bool8 = call_state.descriptor_effect == DESCRIPTOR_EFFECT_ACQUIRE || call_state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT
                                         || call_state.descriptor_effect == DESCRIPTOR_EFFECT_DUPLICATE;
                                     match !acquires {
                                         true ->

@@ -32,6 +32,6 @@ public machine type_equations_distinct_constructors(
     actual: u32,
     pattern: u32,
     types: @[|tsm|::TypeNode]
-) -> bool {
+) -> bool8 {
     |tsm|::distinct_constructors(actual, pattern, types)
 }

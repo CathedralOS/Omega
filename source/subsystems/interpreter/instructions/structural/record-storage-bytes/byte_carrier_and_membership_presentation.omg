@@ -28,10 +28,10 @@ const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 public data ByteCarrierFieldSpec [copy] {
     bit_width: u64;
     byte_offset: u64;
-    is_erased: bool;
+    is_erased: bool8;
     carrier_kind: u8;
-    has_known_bit_width: bool;
-    logical_matches_stored: bool;
+    has_known_bit_width: bool8;
+    logical_matches_stored: bool8;
 }
 
 public data SortedArrayTypeRow [copy] {
@@ -39,7 +39,7 @@ public data SortedArrayTypeRow [copy] {
     element_type_id: u64;
     literal_length: u64;
     shape_kind: u8;
-    has_literal_length: bool;
+    has_literal_length: bool8;
 }
 
 public data DomainTheoryRow [copy] {
@@ -55,7 +55,7 @@ public data MembershipPresentationResult [copy] {
 }
 
 public data ArrayLeafPathResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     dimension_count: u64;
     total_leaf_count: u64;
 }
@@ -65,7 +65,7 @@ public machine fits_byte_carrier_layout_at(
     byte_offset: u64,
     layout_size: u64,
     byte_extent: u64
-) -> bool
+) -> bool8
     reaches none {
     |carriers|::byte_carrier_fits_at(layout_size, byte_offset, byte_extent)
 }
@@ -86,7 +86,7 @@ machine validate_byte_carrier_fields_loop(
     field_index: u64,
     field_count: u64,
     layout_size: u64
-) -> bool
+) -> bool8
     requires field_count <= fields.length
     requires field_index <= field_count
     reaches none
@@ -96,7 +96,7 @@ machine validate_byte_carrier_fields_loop(
         false -> {
             let field_spec: ByteCarrierFieldSpec = fields[field_index];
             let byte_size: u64 = leaf_scalar_carrier_byte_size(field_spec);
-            let field_ok: bool = (byte_size > 0u64) && field_spec.logical_matches_stored && fits_byte_carrier_layout_at(
+            let field_ok: bool8 = (byte_size > 0u64) && field_spec.logical_matches_stored && fits_byte_carrier_layout_at(
                 field_spec.byte_offset,
                 byte_size,
                 layout_size
@@ -114,7 +114,7 @@ public machine validate_byte_carrier_fields(
     fields: @[ByteCarrierFieldSpec],
     field_count: u64,
     layout_size: u64
-) -> bool
+) -> bool8
     reaches none {
     match field_count > fields.length {
         true -> false,
@@ -164,7 +164,7 @@ machine binary_search_sorted_type(
 }
 
 data CheckedMulResult [copy] {
-    overflowed: bool;
+    overflowed: bool8;
     value: u64;
 }
 
@@ -178,7 +178,7 @@ machine checked_mul_loop(
     match right == 0u64 {
         true -> CheckedMulResult { overflowed: false, value: accumulator },
         false -> {
-            let is_odd: bool = (right % 2u64) == 1u64;
+            let is_odd: bool8 = (right % 2u64) == 1u64;
             match is_odd && left >(U64_MAX_VALUE - accumulator) {
                 true -> CheckedMulResult { overflowed: true, value: 0u64 },
                 false -> {
@@ -209,9 +209,9 @@ machine walk_array_dimensions_loop(
     current_type_id: u64,
     remaining_steps: u64,
     dimension_count: u64,
-    is_empty: bool,
+    is_empty: bool8,
     leaf_product: u64,
-    product_overflowed: bool,
+    product_overflowed: bool8,
     dimensions_out: @mutable [u64]
 ) -> ArrayLeafPathResult
     requires row_count <= rows.length
@@ -244,7 +244,7 @@ machine walk_array_dimensions_loop(
                                     },
                                 false -> {
                                     dimensions_out[dimension_count] = row.literal_length;
-                                    let next_empty: bool = is_empty || (row.literal_length == 0u64);
+                                    let next_empty: bool8 = is_empty || (row.literal_length == 0u64);
                                     let mul_res: CheckedMulResult = match product_overflowed {
                                         true -> CheckedMulResult { overflowed: true, value: 0u64 },
                                         false -> checked_mul_loop(leaf_product, row.literal_length, 0u64)
@@ -304,7 +304,7 @@ machine decompose_ordinal_reverse_loop(
     remaining_count: u64,
     remaining_ordinal: u64,
     coordinates_out: @mutable [u64]
-) -> bool
+) -> bool8
     requires remaining_count <= dimensions.length
     requires remaining_count <= coordinates_out.length
     reaches none
@@ -361,7 +361,7 @@ public machine resolve_scalar_array_leaf_coordinates(
                         total_leaf_count: walked.total_leaf_count
                     },
                 false -> {
-                    let decomposed: bool = decompose_ordinal_reverse_loop(@dimensions_scratch[..], walked.dimension_count, ordinal, coordinates_out);
+                    let decomposed: bool8 = decompose_ordinal_reverse_loop(@dimensions_scratch[..], walked.dimension_count, ordinal, coordinates_out);
                     ArrayLeafPathResult {
                         is_valid: decomposed,
                         dimension_count: walked.dimension_count,
@@ -418,7 +418,7 @@ machine find_unique_destination_domain(
             },
         false -> {
             let row: DomainTheoryRow = domains[domain_index];
-            let matches_row: bool = (row.carrier_type_id == destination_carrier_id) && (row.semantic_domain_id == semantic_domain_id) && (row.theory_fingerprint == theory_fingerprint);
+            let matches_row: bool8 = (row.carrier_type_id == destination_carrier_id) && (row.semantic_domain_id == semantic_domain_id) && (row.theory_fingerprint == theory_fingerprint);
             match matches_row {
                 false ->
                     find_unique_destination_domain(
@@ -460,7 +460,7 @@ public machine present_structural_domain_membership(
     domain_count: u64,
     source_domain_id: u64,
     destination_carrier_id: u64,
-    presentation_unchanged: bool
+    presentation_unchanged: bool8
 ) -> MembershipPresentationResult
     reaches none {
     match domain_count > domains.length {

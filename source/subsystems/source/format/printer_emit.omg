@@ -8,7 +8,7 @@ use format/scan.omg as scan_mod;
 public data OutBuf [copy] {
     len: u64;
     line_start: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // --- Low-level output buffer helpers ----------------------------------------
@@ -37,7 +37,7 @@ public machine last_byte(
 public machine ends_with_double_nl(
     output_bytes: @[u8],
     out_buffer: @OutBuf
-) -> bool {
+) -> bool8 {
     transition out_buffer.len >= 2 && out_buffer.len <= output_bytes.length {
         true -> {
             let remaining_count: u64 = out_buffer.len;
@@ -238,14 +238,14 @@ public machine emit_leading_comments_and_blank(
     rules: |rules_mod|::FormatRules,
     token_index: u64,
     indent: u64,
-    allow_leading_blank: bool,
+    allow_leading_blank: bool8,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
     transition token_index < tokens.length {
         true -> {
             let token_record: |stream|::CodeToken = tokens[token_index];
-            let tok_blank: bool = (token_record.flags & |stream|::FLAG_BLANK_BEFORE) != 0;
+            let tok_blank: bool8 = (token_record.flags & |stream|::FLAG_BLANK_BEFORE) != 0;
             transition token_record.leading_len > 0 {
                 true -> {
                     emit_leading_comment_loop(
@@ -284,7 +284,7 @@ public machine emit_leading_comments_and_blank(
         item_count: u64,
         comment_index: u64,
         indent: u64,
-        allow_leading_blank: bool,
+        allow_leading_blank: bool8,
         output_bytes: @mutable [u8],
         out_buffer: @mutable OutBuf
     )
@@ -348,7 +348,7 @@ public machine emit_inline_comments_before(
         transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
             true -> {
                 let lb: u8 = last_byte(output_bytes, out_buffer);
-                let need_sp: bool = out_buffer.len > 0 && lb != 32 && lb != 10 && lb != 40 && lb != 91;
+                let need_sp: bool8 = out_buffer.len > 0 && lb != 32 && lb != 10 && lb != 40 && lb != 91;
                 match need_sp {
                     true -> push_byte(output_bytes, out_buffer, 32),
                     _ -> {}
@@ -448,7 +448,7 @@ public machine emit_token_text(
 public machine has_trailing(
     tokens: @[|stream|::CodeToken],
     token_index: u64
-) -> bool {
+) -> bool8 {
     transition token_index < tokens.length {
         true -> {
             tokens[token_index].trailing_idx != 0
@@ -460,7 +460,7 @@ public machine has_trailing(
 public machine has_leading(
     tokens: @[|stream|::CodeToken],
     token_index: u64
-) -> bool {
+) -> bool8 {
     transition token_index < tokens.length {
         true -> {
             tokens[token_index].leading_len > 0
@@ -472,7 +472,7 @@ public machine has_leading(
 public machine has_inline(
     tokens: @[|stream|::CodeToken],
     token_index: u64
-) -> bool {
+) -> bool8 {
     transition token_index < tokens.length {
         true -> {
             tokens[token_index].inline_len > 0
@@ -491,18 +491,18 @@ public machine emit_gap(
     previous_token_plus_one: u64,
     current_index: u64,
     indent: u64,
-    is_first: bool,
+    is_first: bool8,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    let broke0: bool = match previous_token_plus_one > 0 && has_trailing(tokens, previous_token_plus_one - 1) {
+    let broke0: bool8 = match previous_token_plus_one > 0 && has_trailing(tokens, previous_token_plus_one - 1) {
         true -> {
             emit_trailing_comment(source_bytes, tokens, comments, previous_token_plus_one - 1, output_bytes, out_buffer);
             true
         },
         _ -> false
     };
-    let broke: bool = match !is_first && has_leading(tokens, current_index) {
+    let broke: bool8 = match !is_first && has_leading(tokens, current_index) {
         true -> {
             emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, current_index, indent, false, output_bytes, out_buffer);
             true
@@ -527,7 +527,7 @@ public machine emit_token_in_expr(
     token_index: u64,
     previous_token_plus_one: u64,
     indent: u64,
-    is_first: bool,
+    is_first: bool8,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
@@ -718,7 +718,7 @@ public machine emit_list_item_comma_and_trailing(
     item_start: u64,
     item_end: u64,
     comma1: u64,
-    is_last: bool,
+    is_last: bool8,
     indent: u64,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
@@ -726,9 +726,9 @@ public machine emit_list_item_comma_and_trailing(
     transition comma1 > 0 {
         true -> {
             let c_idx: u64 = comma1 - 1;
-            let keep_comma: bool = !is_last || rules.trailing_comma != |rules_mod|::TRAILING_COMMA_NEVER;
-            let item_has_tr: bool = item_end > item_start && has_trailing(tokens, item_end - 1);
-            let comma_has_ld: bool = has_leading(tokens, c_idx);
+            let keep_comma: bool8 = !is_last || rules.trailing_comma != |rules_mod|::TRAILING_COMMA_NEVER;
+            let item_has_tr: bool8 = item_end > item_start && has_trailing(tokens, item_end - 1);
+            let comma_has_ld: bool8 = has_leading(tokens, c_idx);
             match item_has_tr {
                 true -> emit_trailing_comment(source_bytes, tokens, comments, item_end - 1, output_bytes, out_buffer),
                 _ -> {}
@@ -747,8 +747,8 @@ public machine emit_list_item_comma_and_trailing(
                     emit_trailing_comment(source_bytes, tokens, comments, c_idx, output_bytes, out_buffer);
                 },
                 _ -> {
-                    let has_inl: bool = has_inline(tokens, c_idx);
-                    let has_tr: bool = has_trailing(tokens, c_idx);
+                    let has_inl: bool8 = has_inline(tokens, c_idx);
+                    let has_tr: bool8 = has_trailing(tokens, c_idx);
                     match (item_has_tr || comma_has_ld) && (has_inl || has_tr) {
                         true -> start_line(output_bytes, out_buffer, indent),
                         _ -> {}
@@ -886,7 +886,7 @@ public machine redundant_import_alias_start(
         let stem_idx: u64 = semi - 5;
         let prev_stem: u64 = semi - 6;
         let s_omg: [u8; 3] = "omg";
-        let ok_shape: bool = tokens[semi].kind == |stream|::FK_SEMI && tokens[alias_idx].kind == |stream|::FK_IDENT && tokens[as_idx].kind == |stream|::FK_KW_AS
+        let ok_shape: bool8 = tokens[semi].kind == |stream|::FK_SEMI && tokens[alias_idx].kind == |stream|::FK_IDENT && tokens[as_idx].kind == |stream|::FK_KW_AS
             && tokens[omg_idx].kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(
             source_bytes,
             tokens[omg_idx].start as u64,
@@ -894,7 +894,7 @@ public machine redundant_import_alias_start(
             @s_omg[..]
         ) && tokens[dot_idx].kind == |stream|::FK_DOT && tokens[stem_idx].kind == |stream|::FK_IDENT && (tokens[prev_stem].kind == |stream|::FK_KW_USE
             || tokens[prev_stem].kind == |stream|::FK_SLASH);
-        let same_name: bool = ok_shape && |stream|::spans_eq(
+        let same_name: bool8 = ok_shape && |stream|::spans_eq(
             source_bytes,
             tokens[stem_idx].start as u64,
             tokens[stem_idx].len as u64,
@@ -947,7 +947,7 @@ public machine format_use_item(
         cont_ind: u64,
         cursor_index: u64,
         prev_emitted1: u64,
-        broke_in: bool,
+        broke_in: bool8,
         output_bytes: @mutable [u8],
         out_buffer: @mutable OutBuf
     )
@@ -955,15 +955,15 @@ public machine format_use_item(
         terminates by item_end - cursor_index {
         transition cursor_index < item_end && !out_buffer.overflow {
             true -> {
-                let skipped: bool = skip_as1 > 0 && (cursor_index == skip_as1 - 1 || cursor_index == skip_as1);
-                let b1: bool = match cursor_index > start && has_trailing(tokens, cursor_index - 1) {
+                let skipped: bool8 = skip_as1 > 0 && (cursor_index == skip_as1 - 1 || cursor_index == skip_as1);
+                let b1: bool8 = match cursor_index > start && has_trailing(tokens, cursor_index - 1) {
                     true -> {
                         emit_trailing_comment(source_bytes, tokens, comments, cursor_index - 1, output_bytes, out_buffer);
                         true
                     },
                     _ -> broke_in
                 };
-                let b2: bool = match cursor_index > start && has_leading(tokens, cursor_index) {
+                let b2: bool8 = match cursor_index > start && has_leading(tokens, cursor_index) {
                     true -> {
                         emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, cursor_index, cont_ind, false, output_bytes, out_buffer);
                         true
@@ -972,7 +972,7 @@ public machine format_use_item(
                 };
                 transition skipped {
                     true -> {
-                        let third_byte: bool = match has_inline(tokens, cursor_index) {
+                        let third_byte: bool8 = match has_inline(tokens, cursor_index) {
                             true -> {
                                 match b2 {
                                     true -> start_line(output_bytes, out_buffer, cont_ind),
@@ -1000,13 +1000,13 @@ public machine format_use_item(
                         )
                     },
                     _ -> {
-                        let third_byte: bool = match cursor_index == start {
+                        let third_byte: bool8 = match cursor_index == start {
                             true -> {
                                 emit_token_text(source_bytes, tokens, comments, cursor_index, output_bytes, out_buffer);
                                 b2
                             },
                             _ -> {
-                                let nb: bool = match b2 {
+                                let nb: bool8 = match b2 {
                                     true -> {
                                         start_line(output_bytes, out_buffer, cont_ind);
                                         false
@@ -1069,7 +1069,7 @@ public machine format_clause(
     out_buffer: @mutable OutBuf
 ) {
     let flat_w: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, start, end);
-    let has_c: bool = |scan_mod|::range_has_internal_comments(tokens, start, end);
+    let has_c: bool8 = |scan_mod|::range_has_internal_comments(tokens, start, end);
     transition !has_c && indent <= rules.max_width && flat_w <= rules.max_width - indent {
         true -> format_inline_tokens(source_bytes, tokens, token_count, comments, generic_close, rules, start, end, indent, output_bytes, out_buffer),
         _ -> {
@@ -1121,7 +1121,7 @@ public machine format_clause(
         transition token_index < end && !out_buffer.overflow {
             true -> {
                 let token_kind: u8 = |scan_mod|::tok_kind(tokens, token_index);
-                let at_top: bool = paren == 0 && bracket == 0 && brace == 0;
+                let at_top: bool8 = paren == 0 && bracket == 0 && brace == 0;
                 transition at_top && token_index > start && (token_kind == |stream|::FK_AMP2 || token_kind == |stream|::FK_PIPE2) {
                     true -> {
                         match previous_token_plus_one > 0 {
@@ -1308,16 +1308,16 @@ public machine emit_header_delimiter(
     rules: |rules_mod|::FormatRules,
     delimiter: u64,
     indent: u64,
-    break_before_brace: bool,
+    break_before_brace: bool8,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    let leading_comments: bool = has_leading(tokens, delimiter);
+    let leading_comments: bool8 = has_leading(tokens, delimiter);
     match leading_comments {
         true -> emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, delimiter, indent, false, output_bytes, out_buffer),
         false -> {}
     };
-    let follows_comment: bool = delimiter > 0 && has_trailing(tokens, delimiter - 1);
+    let follows_comment: bool8 = delimiter > 0 && has_trailing(tokens, delimiter - 1);
     match {
         leading_comments || follows_comment || break_before_brace -> start_line(output_bytes, out_buffer, indent),
         |scan_mod|::tok_kind(tokens, delimiter) == |stream|::FK_LBRACE -> push_byte(output_bytes, out_buffer, 32),
@@ -1339,7 +1339,7 @@ public machine format_machine_params(
     lparen: u64,
     rparen: u64,
     indent: u64,
-    has_return: bool,
+    has_return: bool8,
     scratch: @mutable [|scan_mod|::ListItem],
     scratch_top: @mutable u64,
     output_bytes: @mutable [u8],
@@ -1353,7 +1353,7 @@ public machine format_machine_params(
         },
         _ -> {}
     };
-    let has_int: bool = has_trailing(tokens, lparen) || has_leading(tokens, rparen) || has_inline(tokens, rparen);
+    let has_int: bool8 = has_trailing(tokens, lparen) || has_leading(tokens, rparen) || has_inline(tokens, rparen);
     transition items.len == 0 && !has_int {
         true -> {
             $scratch_top = saved_top;
@@ -1419,7 +1419,7 @@ public machine format_machine_params(
                 let current_item: |scan_mod|::ListItem = scratch[base + token_index];
                 let ps: u64 = current_item.start as u64;
                 let pe: u64 = current_item.end as u64;
-                let is_last: bool = token_index + 1 == item_count;
+                let is_last: bool8 = token_index + 1 == item_count;
                 emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, ps, item_ind, token_index > 0, output_bytes, out_buffer);
                 start_line(output_bytes, out_buffer, item_ind);
                 format_inline_tokens(source_bytes, tokens, token_count, comments, generic_close, rules, ps, pe, item_ind, output_bytes, out_buffer);
@@ -1506,7 +1506,7 @@ public machine range_has_ident(
     from_index: u64,
     to_index: u64,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     transition from_index < to_index {
         true -> scan_range_for_ident_loop(source_bytes, tokens, from_index, to_index, name),
         _ -> false
@@ -1518,7 +1518,7 @@ public machine range_has_ident(
         cursor_index: u64,
         to_index: u64,
         name: @[u8]
-    ) -> bool
+    ) -> bool8
         requires cursor_index <= to_index
         terminates by to_index - cursor_index {
         transition cursor_index < to_index {
@@ -1535,7 +1535,7 @@ public machine range_has_ident(
 public machine first_item_has_comma(
     scratch: @[|scan_mod|::ListItem],
     base: u64
-) -> bool {
+) -> bool8 {
     transition base < scratch.length {
         true -> {
             scratch[base].comma != 0

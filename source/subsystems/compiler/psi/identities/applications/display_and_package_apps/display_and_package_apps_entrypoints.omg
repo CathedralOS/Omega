@@ -13,6 +13,6 @@ public machine display_and_package_apps_application_uses_witness(
     root_idx: u64,
     witness_atom_id: u32,
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |pam|::application_uses_witness(nodes, arg_indices, root_idx, witness_atom_id, stack)
 }

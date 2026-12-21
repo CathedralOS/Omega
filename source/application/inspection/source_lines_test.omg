@@ -8,7 +8,7 @@ public trait SourceLineTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

@@ -67,7 +67,7 @@ public data DomainPolicyRecord [copy] {
     handle_index: u32;
     domain_symbol: |reflection|::SymbolKey;
     issuance_kind: u8;
-    has_access_policy: bool;
+    has_access_policy: bool8;
     policy_implementation: |reflection|::SymbolKey;
     policy_root_node: u32;
     judgment: u8;
@@ -84,16 +84,16 @@ public data DemandRecord [copy] {
     domain_symbol: |reflection|::SymbolKey;
     roots_start: u64;
     roots_count: u64;
-    has_planned_call: bool;
+    has_planned_call: bool8;
 }
 
 public data CallableSiteInventoryState [copy] {
-    targets_loaded: bool;
+    targets_loaded: bool8;
     target_count: u64;
     site_count: u64;
     next_expression_index: u64;
     description_count: u64;
-    has_described_round: bool;
+    has_described_round: bool8;
     described_round: u64;
     scan_count: u64;
 }
@@ -119,18 +119,18 @@ public data DomainCallPlan [copy] {
 }
 
 public data DomainCallExecutionInput [copy] {
-    demand_entry_ok: bool;
-    has_selected_member: bool;
+    demand_entry_ok: bool8;
+    has_selected_member: bool8;
     selected_conformance_symbol: |reflection|::SymbolKey;
     realization_machine_symbol: |reflection|::SymbolKey;
-    plan_machine_exists_in_typed: bool;
-    receiver_operand_ok: bool;
+    plan_machine_exists_in_typed: bool8;
+    receiver_operand_ok: bool8;
     receiver_selection_identity: |reflection|::ByteSpan;
-    invoke_recorded_ok: bool;
+    invoke_recorded_ok: bool8;
     emitted_receipt_count: u64;
-    receipt_is_invocation: bool;
+    receipt_is_invocation: bool8;
     receipt_requester: |reflection|::SymbolKey;
-    receipt_has_emitted_site: bool;
+    receipt_has_emitted_site: bool8;
     receipt_envelope: |returned_plan|::PlanReceiptEnvelope;
 }
 
@@ -157,7 +157,7 @@ public data BuildDemandsOutcome [copy] {
 
 // Mirrors `DemandedValues::waits_for_itself` for `AccessPlans`.
 public machine access_plans_waits_for_itself(
-) -> bool
+) -> bool8
     reaches none {
     false
 }
@@ -556,9 +556,9 @@ public machine plan_domain_call(
     data_definitions: @[|reflection|::DataDefinitionSummary],
     conformances: @[ConformanceSummary],
     subject_input: |reflection|::SubjectSchemaInput,
-    policy_identity_ok: bool,
+    policy_identity_ok: bool8,
     expected_selection_identity: |reflection|::ByteSpan,
-    plan_selected_ok: bool,
+    plan_selected_ok: bool8,
     nodes: @mutable [|reflection|::ValueNode],
     node_count: u64,
     fields: @mutable [|reflection|::NamedFieldSlot],
@@ -669,7 +669,7 @@ machine checked_routes_contains_loop(
     route_count: u64,
     target_route: |reflection|::DomainEstablishmentRoute,
     entry_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires route_count <= checked_routes.length
     requires entry_index <= route_count

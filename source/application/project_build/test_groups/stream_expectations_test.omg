@@ -13,7 +13,7 @@ public trait StreamExpectationTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -170,7 +170,7 @@ public machine both_engines_keep_independent_differences()
 
 machine termination_pair(
     event: |engine|::RunEvent,
-    can_exit: bool,
+    can_exit: bool8,
     kind: u8,
     status: i32,
     psi_bytes: @[u8],

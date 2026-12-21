@@ -41,7 +41,7 @@ public data PublicInterfaceTypeNode [copy] {
 }
 
 public data PublicInterfaceSymbolCustody [copy] {
-    has_source: bool;
+    has_source: bool8;
     package_id: u32;
 }
 
@@ -68,7 +68,7 @@ machine clamp_u64_to_u32(
 machine member_comes_before(
     left: DataMemberEntryRow,
     right: DataMemberEntryRow
-) -> bool {
+) -> bool8 {
     match left.owner_symbol != right.owner_symbol {
         true -> left.owner_symbol < right.owner_symbol,
         false ->
@@ -195,7 +195,7 @@ public machine reject_member_collisions(
             false -> {
                 let previous: DataMemberEntryRow = table[current_index - 1u64];
                 let current: DataMemberEntryRow = table[current_index];
-                let collides: bool = previous.owner_symbol == current.owner_symbol && previous.member_name_hash == current.member_name_hash;
+                let collides: bool8 = previous.owner_symbol == current.owner_symbol && previous.member_name_hash == current.member_name_hash;
                 let next_count: u64 = match collides {
                     true -> {
                         match collision_count < output.length {
@@ -225,7 +225,7 @@ public machine reject_member_collisions(
 
 public data PrivateExposureResult [copy] {
     count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 const PRIVATE_LOOKUP_ABSENT: u8 = 0u8;
@@ -235,7 +235,7 @@ const PRIVATE_LOOKUP_OOB: u8 = 2u8;
 machine bitmap_has_any_bit(
     bitmap: @[u64],
     word_index: u64
-) -> bool
+) -> bool8
     requires word_index <= bitmap.length
     terminates by bitmap.length - word_index {
     transition word_index == bitmap.length {
@@ -273,12 +273,12 @@ machine bitmap_lookup_symbol(
 
 data ExposureStepResult [copy] {
     count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data PushArgumentsResult [copy] {
     depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // Mirrors public_interfaces.rs::reject_private_types_in_public_signatures using a
@@ -322,7 +322,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
     visited: @mutable [u64],
     exposures_out: @mutable [PrivateExposureDiagnostic]
 ) -> PrivateExposureResult {
-    let has_private_declarations: bool = bitmap_has_any_bit(private_symbol_bitmap, 0u64);
+    let has_private_declarations: bool8 = bitmap_has_any_bit(private_symbol_bitmap, 0u64);
     transition !has_private_declarations {
         true -> PrivateExposureResult { count: 0u32, overflow: false },
         false ->
@@ -347,7 +347,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
                 transition custody_slot >= custody_table.length {
                     true -> ExposureStepResult { count: exposure_count, overflow: true },
                     false -> {
-                        let same_package: bool = custody_table[custody_slot].has_source && custody_table[custody_slot].package_id == owner_package_id;
+                        let same_package: bool8 = custody_table[custody_slot].has_source && custody_table[custody_slot].package_id == owner_package_id;
                         match !same_package {
                             true -> ExposureStepResult { count: exposure_count, overflow: false },
                             false ->
@@ -455,7 +455,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
                             true -> ExposureStepResult { count: exposure_count, overflow: true },
                             false -> {
                                 let bit_mask: u64 = 1u64 << (node_slot & 63u64);
-                                let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
+                                let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
                                 transition already_seen {
                                     true ->
                                         walk_type_stack(
@@ -495,7 +495,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
                                                 let push_res: PushArgumentsResult = match node.node_kind == INTERFACE_TYPE_GENERIC {
                                                     true -> push_arguments(arguments, node.argument_start as u64, node.argument_count as u64, stack, top_slot),
                                                     false -> {
-                                                        let has_single_child: bool = node.node_kind == INTERFACE_TYPE_REFERENCE || node.node_kind == INTERFACE_TYPE_FIXED_ARRAY
+                                                        let has_single_child: bool8 = node.node_kind == INTERFACE_TYPE_REFERENCE || node.node_kind == INTERFACE_TYPE_FIXED_ARRAY
                                                             || node.node_kind == INTERFACE_TYPE_SLICE || node.node_kind == INTERFACE_TYPE_CONSTRAINED
                                                             || node.node_kind == INTERFACE_TYPE_ALIAS_USE;
                                                         match has_single_child && node.primary_child_node != NAMESPACE_ABSENT {

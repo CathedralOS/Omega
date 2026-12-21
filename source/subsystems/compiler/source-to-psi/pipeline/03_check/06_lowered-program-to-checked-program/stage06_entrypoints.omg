@@ -59,7 +59,7 @@ use waiting_guarantees.omg as s6_waiting;
 public machine stage06_calls_block_exists(
     block_count: u64,
     query_block_id: u64
-) -> bool {
+) -> bool8 {
     |s6_calls|::arrival_block_exists_in_dense_table(block_count, query_block_id)
 }
 
@@ -68,7 +68,7 @@ public machine stage06_discharge_interval_dominates(
     outer_end: u64,
     inner_start: u64,
     inner_end: u64
-) -> bool {
+) -> bool8 {
     let outer: |s6_discharge|::DominanceInterval = |s6_discharge|::DominanceInterval { start: outer_start, end: outer_end, idom_slot: 0u64 };
     let inner: |s6_discharge|::DominanceInterval = |s6_discharge|::DominanceInterval { start: inner_start, end: inner_end, idom_slot: 0u64 };
     |s6_discharge|::interval_dominates(outer, inner)
@@ -76,22 +76,22 @@ public machine stage06_discharge_interval_dominates(
 
 public machine stage06_obligations_depth_ok(
     depth: u64
-) -> bool {
+) -> bool8 {
     |s6_obligations|::formation_check_expression_depth(depth) == 0u64
 }
 
 public machine stage06_proof_equality_summands_within(
-    ok: bool,
+    ok: bool8,
     count: u64,
     limit: u64
-) -> bool {
+) -> bool8 {
     let summary: |s6_eq|::SummandCountResult = |s6_eq|::SummandCountResult { ok: ok, count: count };
     |s6_eq|::summands_within_budget(summary, limit)
 }
 
 public machine stage06_proof_floats_is_nan(
     bits: u64
-) -> bool {
+) -> bool8 {
     |s6_floats|::is_f64_nan(bits)
 }
 
@@ -117,14 +117,14 @@ public machine stage06_proof_known_parent_slot(
 
 public machine stage06_proof_laws_cause_is_incomplete(
     cause: u8
-) -> bool {
+) -> bool8 {
     |s6_laws|::cause_is_incomplete(cause)
 }
 
 public machine stage06_proof_ordering_checked_add_present(
     left_value: i64,
     right_value: i64
-) -> bool {
+) -> bool8 {
     let sum: |s6_ordering|::OptI64 = |s6_ordering|::checked_add_i64(left_value, right_value);
     sum.present
 }
@@ -137,7 +137,7 @@ public machine stage06_proof_reuse_hash_address(
 
 public machine stage06_proof_search_leaf_hashable(
     leaf_kind: u64
-) -> bool {
+) -> bool8 {
     let leaf: |s6_search|::ScalarLeaf = |s6_search|::ScalarLeaf {
         kind: leaf_kind,
         is_integer: true,
@@ -150,17 +150,17 @@ public machine stage06_proof_search_leaf_hashable(
 public machine stage06_publication_uniform_arg_state(
     initial_state: u8,
     initial_value: u64,
-    has_arg: bool,
+    has_arg: bool8,
     incoming_value: u64
 ) -> u8 {
     |s6_pub|::verdict_merge_uniform_arg_state(initial_state, initial_value, has_arg, incoming_value)
 }
 
 public machine stage06_reports_threshold_enabled(
-    env_valid: bool,
+    env_valid: bool8,
     env_ms: u64,
     timings_active_count: u64
-) -> bool {
+) -> bool8 {
     let config: |s6_reports|::ThresholdConfig = |s6_reports|::effective_threshold_ms(env_valid, env_ms, timings_active_count);
     config.enabled
 }
@@ -168,7 +168,7 @@ public machine stage06_reports_threshold_enabled(
 public machine stage06_storage_views_covers(
     available_access: u64,
     requested_access: u64
-) -> bool {
+) -> bool8 {
     |s6_storage|::places_views_access_covers(available_access, requested_access)
 }
 
@@ -310,7 +310,7 @@ public machine stage06_effects_join_gs(
 public machine stage06_effects_validate_gs_regime(
     block_count: u64,
     entry_idx: u64,
-    enters_with_user_gs: bool,
+    enters_with_user_gs: bool8,
     blocks: @[|s6_eff_gs|::GsBlock],
     ops: @[|s6_eff_gs|::GsOp],
     succs: @[u32],
@@ -329,9 +329,9 @@ public machine stage06_effects_has_reachable_normal_return(
     entry_idx: u64,
     blocks: @[|s6_eff_op|::OpEffectBlock],
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
@@ -345,7 +345,7 @@ public machine stage06_effects_validate_service_row(
     decls: @[|s6_eff_op|::ServiceDeclRow],
     decl_count: u64,
     parent_ids: @[u64],
-    check_parents: bool
+    check_parents: bool8
 ) -> u8
     requires row_len <= row.length
     requires decl_count <= decls.length
@@ -367,7 +367,7 @@ public machine stage06_bitmask_empty(
 public machine stage06_bitmask_is_empty(
     set: @|s6_bitmask|::InlineBitmaskSet,
     spill: @[u64]
-) -> bool {
+) -> bool8 {
     |s6_bitmask|::bitmask_is_empty(set, spill)
 }
 
@@ -376,7 +376,7 @@ public machine stage06_call_progress_permits_requirement(
     facts: @|lowered_types|::LoweredTypes,
     caller: u32,
     application: u32
-) -> bool {
+) -> bool8 {
     |s6_call_progress|::permits_requirement(program, facts, caller, application)
 }
 
@@ -423,7 +423,7 @@ public machine stage06_call_progress_tarjan_scc_csr(
 
 public machine stage06_check_lowered_is_admitted(
     verdict: @|cverdict|::CheckedProgramVerdict
-) -> bool {
+) -> bool8 {
     |s6_check_lowered|::is_admitted(verdict)
 }
 
@@ -459,14 +459,14 @@ public machine stage06_entry_guards_payload_equal(
     verdict: @|cverdict|::CheckedProgramVerdict,
     first: u32,
     second: u32
-) -> bool {
+) -> bool8 {
     |s6_entry_guards|::payload_equal(program, facts, verdict, first, second)
 }
 
 public machine stage06_field_restoration_unsigned_carrier(
     pool: @|lowered_types|::TypePool,
     carrier: u32
-) -> bool {
+) -> bool8 {
     |s6_field_rest|::unsigned_carrier(pool, carrier)
 }
 
@@ -485,8 +485,8 @@ public machine stage06_waiting_guarantees_seed(
     slot: u64,
     count: u64,
     waits: @mutable |s6_waiting|::Waiting,
-    needed: bool
-) -> bool
+    needed: bool8
+) -> bool8
     requires slot <= count && count <= |lpir|::MAX_LOWERED_MACHINES {
     |s6_waiting|::seed(program, facts, slot, count, waits, needed)
 }
@@ -503,15 +503,15 @@ public machine stage06_control_flow_joins_dom_dominates(
     outer_exit: u64,
     inner_enter: u64,
     inner_exit: u64
-) -> bool {
+) -> bool8 {
     |s6_cf_entry|::joins_dom_dominates(outer_enter, outer_exit, inner_enter, inner_exit)
 }
 
 public machine stage06_control_flow_joins_propagate_exact(
     formal_place: u64,
-    source_exact: bool,
-    edge_exact: bool
-) -> bool {
+    source_exact: bool8,
+    edge_exact: bool8
+) -> bool8 {
     |s6_cf_entry|::joins_propagate_formal_view_root_exact(formal_place, source_exact, edge_exact)
 }
 
@@ -535,13 +535,13 @@ public machine stage06_effects_compose_crash_goal_parts(
 }
 
 public machine stage06_arithmetic_zero_is_zero(
-) -> bool {
+) -> bool8 {
     |s6_arith_entry|::arithmetic_exact_is_zero(|s6_arith_entry|::arithmetic_exact_zero())
 }
 
 public machine stage06_arithmetic_carrier_is_computational(
     carrier_kind: u8
-) -> bool {
+) -> bool8 {
     |s6_arith_entry|::arithmetic_carrier_is_computational(carrier_kind)
 }
 
@@ -611,7 +611,7 @@ public machine stage06_laws_refusal_kind_for_cause(
 
 public machine stage06_ordering_carrier_min_present(
     carrier: u64
-) -> bool {
+) -> bool8 {
     let bound: |s6_ordering|::OptI64 = |s6_ord_entry|::ordering_carrier_min_i64(carrier);
     bound.present
 }
@@ -624,7 +624,7 @@ public machine stage06_reuse_hash_via_facade(
 
 public machine stage06_search_is_contiguous_low_bit_mask(
     mask: u64
-) -> bool {
+) -> bool8 {
     |s6_search_entry|::search_is_contiguous_low_bit_mask(mask)
 }
 
@@ -636,14 +636,14 @@ public machine stage06_reports_watch_poll_interval(
 
 public machine stage06_loans_access_is_exclusive(
     ref_access: u64
-) -> bool {
+) -> bool8 {
     |s6_loans_entry|::loans_access_is_exclusive(ref_access)
 }
 
 public machine stage06_reaching_current_extent(
     producer_owner_block: u64,
-    crossed_entries: @[bool]
-) -> bool {
+    crossed_entries: @[bool8]
+) -> bool8 {
     |s6_reach_entry|::reaching_current_extent(producer_owner_block, crossed_entries)
 }
 
@@ -657,28 +657,28 @@ public machine stage06_verdict_checks_reference_end_reason(
 public machine stage06_classify_pointwise_byte_element_write(
     predicate_kind: u64,
     byte_value: u64,
-    has_sibling_ascii_requirement: bool,
-    has_overlapping_open_ascii_window: bool
+    has_sibling_ascii_requirement: bool8,
+    has_overlapping_open_ascii_window: bool8
 ) -> u8
     reaches none {
     |s6_storage|::storage_classify_pointwise_byte_element_write(predicate_kind, byte_value, has_sibling_ascii_requirement, has_overlapping_open_ascii_window)
 }
 
 public machine stage06_classify_sum_case_vacancy_equalization(
-    has_active_case: bool,
-    vacancy_matches_active_case: bool
+    has_active_case: bool8,
+    vacancy_matches_active_case: bool8
 ) -> u8
     reaches none {
     |s6_storage|::storage_classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
 }
 
 public machine stage06_multi_case_sum_is_fully_vacated(
-    has_regions: bool,
+    has_regions: bool8,
     max_residuals: u64,
-    emit_cleanup: bool,
-    all_declared_cases_have_payloads: bool,
+    emit_cleanup: bool8,
+    all_declared_cases_have_payloads: bool8,
     remaining_residual_count: u64
-) -> bool
+) -> bool8
     reaches none {
     |s6_storage|::storage_multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
 }

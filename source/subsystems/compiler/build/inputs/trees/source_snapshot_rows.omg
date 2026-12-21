@@ -24,13 +24,13 @@ public const SNAPSHOT_CONTENT_BYTE_LIMIT: u64 = 536870912u64;
 public data SnapshotMetadataRow [copy] {
     path: |nmt|::PathSpan;
     kind: u8;
-    executable: bool;
+    executable: bool8;
     logical_byte_length: u64;
     digest_tag: u64;
 }
 
 public data CeilingChargeResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
     status: u8;
 }
@@ -44,7 +44,7 @@ public data AppendRowResult [copy] {
 
 public data CanonicalizeRowsResult [copy] {
     status: u8;
-    fast_path: bool;
+    fast_path: bool8;
     duplicate_index: u64;
 }
 
@@ -62,8 +62,7 @@ machine compare_row_paths_at(
     requires b_len <= pool.length - b_start
     requires offset <= a_len
     requires offset <= b_len
-    terminates by a_len - offset
-{
+    terminates by a_len - offset {
     match offset < a_len && offset < b_len {
         true -> {
             let ba: u8 = pool[a_start + offset];
@@ -124,8 +123,7 @@ public machine append_capture_row(
     content_limit: u64,
     row: SnapshotMetadataRow
 ) -> AppendRowResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match row.kind > SNAP_ROW_SYMLINK {
         true -> AppendRowResult {
                 status: CANON_ERR_INVALID_ROW,
@@ -195,9 +193,8 @@ public machine rows_strictly_sorted(
     pool: @[u8],
     rows: @[SnapshotMetadataRow],
     len: u64
-) -> bool
-    requires len <= rows.length
-{
+) -> bool8
+    requires len <= rows.length {
     match len <= 1u64 {
         true -> true,
         false -> scan(pool, rows, len, 0u64)
@@ -208,12 +205,11 @@ public machine rows_strictly_sorted(
         rs: @[SnapshotMetadataRow],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= rs.length
         requires n >= 2u64
         requires idx <= n - 1u64
-        terminates by n - idx
-    {
+        terminates by n - idx {
         match idx < n - 1u64 {
             true -> {
                 let a_start: u64 = rs[idx].path.start;
@@ -238,9 +234,8 @@ machine row_path_greater(
     pool: @[u8],
     left_row: SnapshotMetadataRow,
     right_row: SnapshotMetadataRow
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     let a_start: u64 = left_row.path.start;
     let a_len: u64 = left_row.path.len;
     let b_start: u64 = right_row.path.start;
@@ -260,8 +255,7 @@ machine sift_down_rows(
     reaches none
     requires heap_size <= rows.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -300,8 +294,7 @@ machine build_rows_heap(
     reaches none
     requires heap_size <= rows.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -319,8 +312,7 @@ machine extract_rows_heap(
 )
     reaches none
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -340,8 +332,7 @@ machine sort_rows_heapsort(
     row_count: u64
 )
     reaches none
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -361,8 +352,7 @@ machine find_first_duplicate(
     requires len <= rows.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         true -> {
             let a_start: u64 = rows[idx].path.start;
@@ -387,11 +377,10 @@ machine rows_valid_spans_and_kinds(
     rows: @[SnapshotMetadataRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true -> {
@@ -412,8 +401,7 @@ public machine canonicalize_capture_rows(
     rows: @mutable [SnapshotMetadataRow],
     len: u64
 ) -> CanonicalizeRowsResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len > 1073741824u64 {
         true -> CanonicalizeRowsResult {
                 status: CANON_ERR_CAPACITY,
@@ -457,11 +445,10 @@ public machine contains_required_member(
     rows: @[SnapshotMetadataRow],
     len: u64,
     target: |nmt|::PathSpan
-) -> bool
+) -> bool8
     requires len <= rows.length
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start
-{
+    requires target.len <= pool.length - target.start {
     match len == 0u64 || !rows_strictly_sorted(pool, rows, len) {
         true -> false,
         false -> {
@@ -515,13 +502,12 @@ public machine contains_required_member(
         tl: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires ts <= p.length
         requires tl <= p.length - ts
         requires lo <= rs.length
         requires span <= rs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {

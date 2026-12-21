@@ -20,16 +20,16 @@ use predicates/predicate.omg as bs_pred;
 
 public data ByteSequenceViewMeta [copy] {
     backing_id: u64;
-    has_namespace: bool;
+    has_namespace: bool8;
     exposure_namespace: u64;
     backing_len: u64;
     window_start: u64;
     window_end: u64;
     ref_count: u64;
-    has_descriptor_home: bool;
+    has_descriptor_home: bool8;
     home_identity: u64;
     home_type: u64;
-    has_original_array: bool;
+    has_original_array: bool8;
     array_offset: u64;
     array_len: u64;
 }
@@ -41,13 +41,13 @@ public data SubsliceResult [copy] {
 
 public data ReplaceByteResult [copy] {
     status: u8;
-    copied_on_write: bool;
+    copied_on_write: bool8;
     view: ByteSequenceViewMeta;
     ledger: |st|::BudgetLedger;
 }
 
 public data AddressCoordinateResult [copy] {
-    valid: bool;
+    valid: bool8;
     namespace_id: u64;
     byte_index: u64;
 }
@@ -66,7 +66,7 @@ public machine view_len(
 public machine view_shares_backing(
     left: ByteSequenceViewMeta,
     right: ByteSequenceViewMeta
-) -> bool {
+) -> bool8 {
     left.backing_id == right.backing_id
 }
 
@@ -75,8 +75,8 @@ public machine view_matches_descriptor_home(
     view: ByteSequenceViewMeta,
     value_identity: u64,
     value_type: u64,
-    value_path_empty: bool
-) -> bool {
+    value_path_empty: bool8
+) -> bool8 {
     transition (view.has_descriptor_home) {
         true -> {
             view.home_identity == value_identity && view.home_type == value_type
@@ -87,7 +87,7 @@ public machine view_matches_descriptor_home(
 
 public machine view_window_is_valid(
     view: ByteSequenceViewMeta
-) -> bool {
+) -> bool8 {
     view.window_start <= view.window_end && view.window_end <= view.backing_len
 }
 
@@ -158,7 +158,7 @@ public machine view_subslice(
 }
 
 machine next_array_offset(
-    has_orig: bool,
+    has_orig: bool8,
     array_offset: u64,
     start: u64
 ) -> u64 {
@@ -171,7 +171,7 @@ machine next_array_offset(
 }
 
 machine next_array_len(
-    has_orig: bool,
+    has_orig: bool8,
     start: u64,
     end: u64
 ) -> u64 {
@@ -322,16 +322,16 @@ public machine bs_sequences_equal(
     left_length: u64,
     right_bytes: @[u8],
     right_length: u64
-) -> bool {
+) -> bool8 {
     |bs_eq|::byte_sequences_are_equal(left_bytes, left_length, right_bytes, right_length)
 }
 
 public machine bs_field_buffer_new(
     parent_place_id: u64,
     field_id: u64,
-    has_capacity: bool,
+    has_capacity: bool8,
     capacity_bytes: u64,
-    is_writable: bool
+    is_writable: bool8
 ) -> |bs_fis|::StructuralByteFieldBuffer {
     |bs_fis|::structural_byte_field_buffer_new(parent_place_id, field_id, has_capacity, capacity_bytes, is_writable)
 }
@@ -340,9 +340,9 @@ public machine bs_field_header_new(
     parent_place_id: u64,
     field_id: u64,
     byte_length: u64,
-    has_capacity: bool,
+    has_capacity: bool8,
     capacity_bytes: u64,
-    is_writable: bool
+    is_writable: bool8
 ) -> |bs_fis|::StructuralByteFieldHeader {
     |bs_fis|::structural_byte_field_header_new(parent_place_id, field_id, byte_length, has_capacity, capacity_bytes, is_writable)
 }
@@ -386,7 +386,7 @@ public machine bs_readable_field_capacity(
 public machine bs_bytes_are_valid_utf8(
     bytes: @[u8],
     byte_length: u64
-) -> bool {
+) -> bool8 {
     |bs_pred|::bytes_are_valid_utf8(bytes, byte_length)
 }
 
@@ -394,7 +394,7 @@ public machine bs_validate_cells_window(
     cells: @[|bs_rd|::ScalarByteCell],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     |bs_rd|::validate_cells_window(cells, start, end)
 }
 
@@ -443,8 +443,8 @@ public machine bs_storage_replace_into(
 }
 
 public machine bs_write_width_for_bits(
-    is_unsigned: bool,
-    is_address: bool,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u64
 ) -> u64
     ensures result <= 8u64 {
@@ -456,7 +456,7 @@ public machine bs_encode_le_lanes_into(
     byte_index: u64,
     width: u64,
     raw_value: u64
-) -> bool {
+) -> bool8 {
     |bs_wr|::encode_le_lanes_into(buf, byte_index, width, raw_value)
 }
 
@@ -467,6 +467,6 @@ public machine bs_apply_le_byte_write_into(
     byte_index: u64,
     width: u64,
     raw_value: u64
-) -> bool {
+) -> bool8 {
     |bs_wr|::apply_le_byte_write_into(buf, current_length, claimed_length, byte_index, width, raw_value)
 }

@@ -51,7 +51,7 @@ public data ConsumptionCommitmentResult [copy] {
 }
 
 public data SourceIdLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -115,8 +115,7 @@ machine cmp_bytes(
         idx: u64
     ) -> i8
         requires idx <= lim && lim <= x.length && lim <= y.length
-        terminates by lim - idx
-    {
+        terminates by lim - idx {
         transition idx < lim {
             true -> {
                 let xb: u8 = x[idx];
@@ -158,9 +157,9 @@ machine cmp_u64(
 }
 
 machine cmp_opt_bytes(
-    a_some: bool,
+    a_some: bool8,
     a: @[u8],
-    b_some: bool,
+    b_some: bool8,
     b: @[u8]
 ) -> i8 {
     match a_some {
@@ -186,8 +185,7 @@ machine cmp_segment_lists(
     b_len: u64
 ) -> i8
     requires a_start <= segs.length && a_len <= segs.length - a_start
-    requires b_start <= segs.length && b_len <= segs.length - b_start
-{
+    requires b_start <= segs.length && b_len <= segs.length - b_start {
     let min_len: u64 = match a_len < b_len {
         true -> a_len,
         _ -> b_len
@@ -207,8 +205,7 @@ machine cmp_segment_lists(
         requires a_start <= segs.length && a_len <= segs.length - a_start
         requires b_start <= segs.length && b_len <= segs.length - b_start
         requires idx <= lim && lim <= a_len && lim <= b_len
-        terminates by lim - idx
-    {
+        terminates by lim - idx {
         transition idx < lim {
             true -> {
                 let sa: |sp|::SegmentSpan = segs[a_start + idx];
@@ -262,8 +259,8 @@ public machine compare_source_coordinates(
             transition cp != 0i8 {
                 true -> cp,
                 _ -> {
-                    let a_ns_oob: bool = a.has_namespace && (a.ns_start > pool.length || a.ns_len > pool.length - a.ns_start);
-                    let b_ns_oob: bool = b.has_namespace && (b.ns_start > pool.length || b.ns_len > pool.length - b.ns_start);
+                    let a_ns_oob: bool8 = a.has_namespace && (a.ns_start > pool.length || a.ns_len > pool.length - a.ns_start);
+                    let b_ns_oob: bool8 = b.has_namespace && (b.ns_start > pool.length || b.ns_len > pool.length - b.ns_start);
                     transition a_ns_oob || b_ns_oob {
                         true -> CMP_ERR_OOB,
                         _ -> {
@@ -302,7 +299,7 @@ public machine same_source_coordinate(
     b: |sp|::ConsumedSourceUnitRow,
     pool: @[u8],
     segments: @[|sp|::SegmentSpan]
-) -> bool {
+) -> bool8 {
     compare_source_coordinates(a, b, pool, segments) == 0i8
 }
 
@@ -364,9 +361,9 @@ public machine derive_source_consumption_commitment(
                             |dde|::dde_raw(enc, @root_package[..]);
                             |dde|::dde_byte(enc, root_role);
                             |dde|::dde_u64(enc, packages.length);
-                            let packages_ok: bool = hash_packages(enc, pool, packages, build_entries, 0u64);
+                            let packages_ok: bool8 = hash_packages(enc, pool, packages, build_entries, 0u64);
                             |dde|::dde_u64(enc, dependencies.length);
-                            let deps_ok: bool = packages_ok && hash_deps(enc, dependencies, pool, 0u64);
+                            let deps_ok: bool8 = packages_ok && hash_deps(enc, dependencies, pool, 0u64);
                             transition !deps_ok {
                                 true -> {
                                     res.status = CONSUMPTION_ERR_INVALID_SPAN;
@@ -374,7 +371,7 @@ public machine derive_source_consumption_commitment(
                                 },
                                 _ -> {
                                     |dde|::dde_u64(enc, consumed_units.length);
-                                    let units_ok: bool = hash_units(enc, consumed_units, pool, segments, 0u64);
+                                    let units_ok: bool8 = hash_units(enc, consumed_units, pool, segments, 0u64);
                                     match units_ok {
                                         true -> {
                                             res.status = CONSUMPTION_OK;
@@ -402,8 +399,7 @@ public machine derive_source_consumption_commitment(
         idx: u64
     ) -> u8
         requires idx <= units.length
-        terminates by units.length - idx
-    {
+        terminates by units.length - idx {
         transition idx < units.length {
             true -> {
                 transition !|sp|::validate_consumed_source_unit(units[idx], pool, segs) {
@@ -443,10 +439,9 @@ public machine derive_source_consumption_commitment(
         rows: @[PackageEntryDigestRow],
         build_entries: @[|entries|::PackageBuildEntryRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: PackageEntryDigestRow = rows[idx];
@@ -465,10 +460,9 @@ public machine derive_source_consumption_commitment(
         rows: @[DependencyEdgeRow],
         pool: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: DependencyEdgeRow = rows[idx];
@@ -492,10 +486,9 @@ public machine derive_source_consumption_commitment(
         pool: @[u8],
         segs: @[|sp|::SegmentSpan],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= units.length
-        terminates by units.length - idx
-    {
+        terminates by units.length - idx {
         transition idx < units.length {
             true -> {
                 let u: |sp|::ConsumedSourceUnitRow = units[idx];
@@ -519,7 +512,7 @@ public machine derive_source_consumption_commitment(
 // Validates that a final checked source matches its generated-source custody entry
 // (`source_consumption.rs::validate_generated_source_join`).
 public machine validate_generated_source_join(
-    is_user_origin: bool,
+    is_user_origin: bool8,
     source_bytes: @[u8],
     generated_bytes: @[u8],
     logical_rel_path: @[u8],
@@ -591,8 +584,7 @@ public machine lookup_sorted_generated_source_id(
         len: u64
     ) -> SourceIdLookupResult
         requires lo <= ids.length && len <= ids.length - lo
-        terminates by len
-    {
+        terminates by len {
         transition len > 0u64 {
             true -> {
                 let half: u64 = len / 2u64;
@@ -624,6 +616,6 @@ public machine lookup_sorted_generated_source_id(
 
 public machine is_valid_unit_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     |sp|::is_valid_unit_kind(kind)
 }

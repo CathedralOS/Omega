@@ -14,14 +14,14 @@ public const REGION_ERR_PARTITION_OVERFLOW: u64 = 3u64;
 
 public data ChildSlot [copy] {
     segment: u64;
-    available: bool;
+    available: bool8;
 }
 
 public data RegionHeader [copy] {
     mode: u64;
     partition_count: u64;
-    base: bool;
-    whole: bool;
+    base: bool8;
+    whole: bool8;
     unavailable_children: u64;
     child_len: u64;
 }
@@ -29,15 +29,15 @@ public data RegionHeader [copy] {
 public data RegionFlat [copy] {
     mode: u64;
     partition_count: u64;
-    base: bool;
-    whole: bool;
+    base: bool8;
+    whole: bool8;
     unavailable_children: u64;
     child_len: u64;
     children: [ChildSlot; 8];
 }
 
 public machine region_header_new(
-    available: bool
+    available: bool8
 ) -> RegionHeader {
     RegionHeader {
         mode: 0u64,
@@ -63,19 +63,19 @@ public machine region_header_new_initializing(
 
 public machine region_available_root_header(
     h: RegionHeader
-) -> bool {
+) -> bool8 {
     h.whole
 }
 
 public machine region_tag_available_root_header(
     h: RegionHeader
-) -> bool {
+) -> bool8 {
     h.mode == 0u64 && h.base
 }
 
 public machine region_moved_whole_root_header(
     h: RegionHeader
-) -> bool {
+) -> bool8 {
     (!h.base) && h.child_len == 0u64
 }
 
@@ -110,7 +110,7 @@ machine header_to_region(
 }
 
 public machine region_new(
-    available: bool
+    available: bool8
 ) -> RegionFlat
     ensures result.child_len <= 8u64 {
     let z: ChildSlot = ChildSlot { segment: 0u64, available: true };
@@ -172,19 +172,19 @@ machine find_child_slice_loop(
 
 public machine region_available_root(
     r: RegionFlat
-) -> bool {
+) -> bool8 {
     r.whole
 }
 
 public machine region_tag_available_root(
     r: RegionFlat
-) -> bool {
+) -> bool8 {
     r.mode == 0u64 && r.base
 }
 
 public machine region_moved_whole_root(
     r: RegionFlat
-) -> bool {
+) -> bool8 {
     (!r.base) && r.child_len == 0u64
 }
 
@@ -194,7 +194,7 @@ public machine region_available_child_slice(
     h: RegionHeader,
     children: @[ChildSlot],
     seg: u64
-) -> bool {
+) -> bool8 {
     transition (h.child_len > children.length) {
         true -> false,
         false -> {
@@ -210,7 +210,7 @@ public machine region_available_child_slice(
 public machine region_available_child(
     r: RegionFlat,
     seg: u64
-) -> bool
+) -> bool8
     requires r.child_len <= 8u64 {
     region_available_child_slice(region_to_header(r), @r.children[..], seg)
 }
@@ -244,7 +244,7 @@ machine refresh_region_header(
     requires h.child_len <= children.length
     ensures h.child_len <= children.length {
     let unavail: u64 = count_unavail_children_slice_loop(children, h.child_len, 0u64, 0u64);
-    let promotes: bool = h.mode == 1u64 && h.base && unavail == 0u64;
+    let promotes: bool8 = h.mode == 1u64 && h.base && unavail == 0u64;
     transition (promotes) {
         true -> {
             h.mode = 0u64;
@@ -282,7 +282,7 @@ public machine region_set_child_slice(
     h: @mutable RegionHeader,
     children: @mutable [ChildSlot],
     seg: u64,
-    available: bool
+    available: bool8
 ) -> u64
     ensures h.child_len <= children.length || result == REGION_ERR_CORRUPT_LEN {
     transition (h.child_len > children.length) {
@@ -330,7 +330,7 @@ public machine region_set_child_slice(
 public machine region_set_child(
     r: RegionFlat,
     seg: u64,
-    available: bool
+    available: bool8
 ) -> RegionFlat
     requires r.child_len <= 8u64
     ensures result.child_len <= 8u64 {
@@ -497,10 +497,10 @@ public machine region_intersection(
 machine check_other_active_matches_loop(
     kept_mine: @[u64],
     other_active: @[u64],
-    other_live_flags: @[bool],
+    other_live_flags: @[bool8],
     o_idx: u64,
     m_idx: u64
-) -> bool
+) -> bool8
     requires o_idx <= other_active.length
     requires other_active.length == other_live_flags.length
     requires m_idx <= kept_mine.length
@@ -526,8 +526,8 @@ machine check_other_active_matches_loop(
 public machine active_orders_agree(
     kept_mine: @[u64],
     other_active: @[u64],
-    other_live_flags: @[bool]
-) -> bool {
+    other_live_flags: @[bool8]
+) -> bool8 {
     transition (other_active.length == other_live_flags.length) {
         false -> false,
         true -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, 0u64, 0u64)
@@ -537,10 +537,10 @@ public machine active_orders_agree(
 // Mirrors `Root::can_dispose_remaining_fields`:
 // shape_kind: 0=Record, 1=Sum, 2=Mixed, 3=Other
 public machine can_dispose_remaining_fields(
-    is_linear: bool,
-    owns_linear_claim: bool,
-    has_nominal_cleanup: bool,
+    is_linear: bool8,
+    owns_linear_claim: bool8,
+    has_nominal_cleanup: bool8,
     shape_kind: u64
-) -> bool {
+) -> bool8 {
     (!is_linear) && (!owns_linear_claim) && (!has_nominal_cleanup) && shape_kind <= 2u64
 }

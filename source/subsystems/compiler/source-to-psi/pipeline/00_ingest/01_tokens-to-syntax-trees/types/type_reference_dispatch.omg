@@ -91,7 +91,7 @@ public machine classify_static_argument_path_head_followup(
 
 public machine requires_named_post_check(
     code: u8
-) -> bool {
+) -> bool8 {
     code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS
 }
 
@@ -100,6 +100,6 @@ public machine requires_named_post_check(
 public machine requires_generic_argument_span(
     completion_kind: u32,
     argument_count: u64
-) -> bool {
+) -> bool8 {
     completion_kind == GENERIC_COMPLETION_GENERIC && argument_count > 0u64
 }

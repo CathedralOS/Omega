@@ -12,7 +12,7 @@ use codecs/proofs/proposition_table.omg as prop;
 machine same_value(
     scalar: @[u8],
     math: @[u8]
-) -> bool {
+) -> bool8 {
     mutable s: |wire|::WireReader = |wire|::WireReader { offset: 5 };
     mutable m: |wire|::WireReader = |wire|::WireReader { offset: 5 };
     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable s, scalar);
@@ -26,7 +26,7 @@ machine same_value(
 machine same_literal(
     scalar: @[u8],
     math: @[u8]
-) -> bool {
+) -> bool8 {
     mutable s: |wire|::WireReader = |wire|::WireReader { offset: 5 };
     mutable m: |wire|::WireReader = |wire|::WireReader { offset: 5 };
     let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable s, scalar);
@@ -35,7 +35,7 @@ machine same_literal(
     let sign: |wire|::ReadBoolResult = |wire|::read_bool(@mutable m, math);
     let low: |wire|::ReadU64Result = |wire|::read_u64(@mutable m, math);
     let high: |wire|::ReadU64Result = |wire|::read_u64(@mutable m, math);
-    let negative: bool = literal.sign_tag == 1 && (literal.high >> 63) != 0;
+    let negative: bool8 = literal.sign_tag == 1 && (literal.high >> 63) != 0;
     transition {
         ty.status != |codec|::CODEC_OK || status != |codec|::CODEC_OK || sign.status != |codec|::CODEC_OK || low.status != |codec|::CODEC_OK || high.status != |codec|::CODEC_OK ->
             false,
@@ -53,9 +53,9 @@ machine same_literal(
 machine endpoint_matches(
     fixed: @[u8],
     math: @[u8],
-    allow_lowering: bool,
-    address: bool
-) -> bool {
+    allow_lowering: bool8,
+    address: bool8
+) -> bool8 {
     mutable s: |wire|::WireReader;
     let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable s, fixed);
     mutable m: |wire|::WireReader;
@@ -63,7 +63,7 @@ machine endpoint_matches(
     transition {
         fixed.length < 5 || math.length < 5 || rows.value != 1 -> false,
         math[4] == 7 -> {
-            let atom: bool = n.value == 1 && (fixed[4] == 1 || fixed[4] == 3);
+            let atom: bool8 = n.value == 1 && (fixed[4] == 1 || fixed[4] == 3);
             !address && (!atom || allow_lowering) && |views|::view_bytes_equal(math, |views|::FieldSpan { offset: 5, length: math.length - 5 }, fixed)
         },
         n.value != 1 -> false,
@@ -81,8 +81,8 @@ public machine matches_order(
     first: |prop|::Statement,
     last: |prop|::Statement,
     math: |prop|::Statement,
-    allow_lowering: bool
-) -> bool {
+    allow_lowering: bool8
+) -> bool8 {
     let x: |prop|::Operands = first.operands;
     let y: |prop|::Operands = last.operands;
     let m: |prop|::Operands = math.operands;

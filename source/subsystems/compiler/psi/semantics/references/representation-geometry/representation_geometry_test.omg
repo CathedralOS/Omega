@@ -7,7 +7,7 @@ public trait RepresentationGeometryTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -132,11 +132,11 @@ public machine test_view_sources_targets_and_bit_totality()
         }
     ];
     mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 4] = [false, false, false, false];
     let r_ok: |rg|::TotalCheckResult = |rg|::all_bit_patterns_are_valid(@types[..], @fields_ok[..], 0u64, @mutable pending[..], @mutable visited[..], 16u64);
     require_true(r_ok.status == |rg|::ERR_OK && r_ok.is_total);
 
-    mutable visited2: [bool; 4] = [false, false, false, false];
+    mutable visited2: [bool8; 4] = [false, false, false, false];
     let r_qual: |rg|::TotalCheckResult = |rg|::all_bit_patterns_are_valid(
         @types[..],
         @fields_qual[..],
@@ -159,7 +159,7 @@ public machine test_repeated_fields_schedule_one_child_and_check_each_qualificat
     mutable fields: [|rg|::FieldRow; 130];
     repeated_fields(@mutable fields[..], 0);
     mutable pending: [u64; 2];
-    mutable visited: [bool; 3];
+    mutable visited: [bool8; 3];
     check(@types[..], @fields[..], @mutable pending[..], @mutable visited[..], |rg|::ERR_OK, true);
     // Reuse the same scratch. A repeated type does not erase a field's own qualification.
     fields[129].has_nonzero_qual = true;
@@ -204,9 +204,9 @@ public machine test_repeated_fields_schedule_one_child_and_check_each_qualificat
         types: @[|rg|::TypeRow],
         fields: @[|rg|::FieldRow],
         pending: @mutable [u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         status: u64,
-        total: bool
+        total: bool8
     )
         requires pending.length > 0u64
         crashes? Trap {
@@ -242,9 +242,9 @@ public machine test_repeated_fields_do_not_hide_an_incompatible_layout()
     fields[3].id = 4;
     fields[3].child_type = 2;
     mutable pending: [u64; 3];
-    mutable outer: [bool; 3];
-    mutable visited_outer: [bool; 3];
-    mutable visited_inner: [bool; 3];
+    mutable outer: [bool8; 3];
+    mutable visited_outer: [bool8; 3];
+    mutable visited_inner: [bool8; 3];
     let mismatch: |rg|::LayoutScanResult = |rg|::collect_view_layouts(
         @types[..],
         @fields[..],
@@ -315,9 +315,9 @@ public machine test_layout_scan_rejects_incomplete_work()
     )
         crashes? Trap {
         mutable pending: [u64; 2];
-        mutable outer: [bool; 2];
-        mutable visited_outer: [bool; 4];
-        mutable visited_inner: [bool; 4];
+        mutable outer: [bool8; 2];
+        mutable visited_outer: [bool8; 4];
+        mutable visited_inner: [bool8; 4];
         let scan: |rg|::LayoutScanResult = |rg|::collect_view_layouts(
             types,
             fields,
@@ -377,9 +377,9 @@ public machine test_view_layouts()
     ];
     let fields: [|rg|::FieldRow; 1] = [|rg|::FieldRow { id: 1u64, is_erased: false, kind: |rg|::FIELD_STRUCTURAL, child_type: 2u64, has_nonzero_qual: false }];
     mutable p_ty: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable p_out: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable v_out: [bool; 3] = [false, false, false];
-    mutable v_in: [bool; 3] = [false, false, false];
+    mutable p_out: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    mutable v_out: [bool8; 3] = [false, false, false];
+    mutable v_in: [bool8; 3] = [false, false, false];
     let ls_ok: |rg|::LayoutScanResult = |rg|::collect_view_layouts(
         @types[..],
         @fields[..],
@@ -394,8 +394,8 @@ public machine test_view_layouts()
     require_true(ls_ok.status == |rg|::ERR_OK && ls_ok.has_inputs && ls_ok.inputs_hash == 777u64 && ls_ok.app_count == 3u64);
 
     // Mismatched outer layouts (0: 777 vs 2: 888) rejected.
-    mutable v_out2: [bool; 3] = [false, false, false];
-    mutable v_in2: [bool; 3] = [false, false, false];
+    mutable v_out2: [bool8; 3] = [false, false, false];
+    mutable v_in2: [bool8; 3] = [false, false, false];
     let ls_bad: |rg|::LayoutScanResult = |rg|::collect_view_layouts(
         @types[..],
         @fields[..],
@@ -577,7 +577,7 @@ public machine test_pass1_structural_layout_properties_positive_and_negative_twi
     mutable out_flags: [u32; 13];
     mutable out_size: [u64; 13];
     mutable out_align: [u64; 13];
-    mutable out_has_geom: [bool; 13];
+    mutable out_has_geom: [bool8; 13];
     mutable visit_state: [u8; 13];
     mutable interval_starts: [u64; 8];
     mutable interval_ends: [u64; 8];

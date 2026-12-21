@@ -10,7 +10,7 @@ public trait GroupCatalogTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -111,7 +111,7 @@ public machine test_selection_preserves_ordinals_and_validates_before_writing()
         |selection|::Selector::ExcludeTag { value: tags[1] },
         |selection|::Selector::Tag { value: |selection|::Text { start: 20, end: 27 } }
     ];
-    mutable selected: [bool; 2];
+    mutable selected: [bool8; 2];
     check(|selection|::select_all(text, @groups[..], @tags[..], @filters[..1], @mutable selected[..]) in |selection|::Selection::Selected);
     check(!selected[0] && selected[1]);
     check(|selection|::select_all(text, @groups[..], @tags[..], @filters[..], @mutable selected[..1]) in |selection|::Selection::InvalidRegistration);

@@ -25,7 +25,7 @@ machine supplies_services(
     contract: @|contracts|::MachineContractSummary,
     boundaries: @[|calling|::BoundaryMachineRow],
     calls: @[Site]
-) -> bool {
+) -> bool8 {
     let reach: u64 = contract.published_service_ceiling_count;
     let entries: u64 = contract.published_synchronous_entry_count;
     let start: u64 = contract.published_service_ceiling_start;
@@ -46,7 +46,7 @@ machine supplies_services(
         boundaries: @[|calling|::BoundaryMachineRow],
         calls: @[Site],
         expected: u64
-    ) -> bool {
+    ) -> bool8 {
         let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8);
         count.status == |codec|::CODEC_OK && count.value == expected && services(reader, bytes, boundaries, calls, expected, 0)
     }
@@ -58,7 +58,7 @@ machine supplies_services(
         calls: @[Site],
         remaining: u64,
         prior: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -78,7 +78,7 @@ machine supplies_services(
         calls: @[Site],
         service: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= calls.length
         terminates by calls.length - index {
         transition index == calls.length {
@@ -101,16 +101,16 @@ machine supplies_services(
 // Arguments occupy the first scalar_count and structural_count entries in
 // the current VM's argument buffers. The destination stays unbound until resume.
 public data Pending [copy] {
-    available: bool;
+    available: bool8;
     serial: u64;
     receiver_root: u64;
     site: Site;
     scalar_count: u64;
     structural_count: u64;
     result_tag: u8;
-    aggregate: bool;
+    aggregate: bool8;
     // A fresh mutable carrier has a matching root release in this block.
-    scoped_reference: bool;
+    scoped_reference: bool8;
     result_scalar: u64;
     result_place: u64;
     result_type: u64;
@@ -147,7 +147,7 @@ public data Response [copy] {
 machine answers(
     call: Pending,
     response: Response
-) -> bool {
+) -> bool8 {
     match response {
         Response::ScopedReference { serial, result_type } ->
             call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0
@@ -202,15 +202,15 @@ machine binding(
 machine selected(
     calls: @[Site],
     site: Site
-) -> bool {
+) -> bool8 {
     site.machine_id != 0 && site.operation_id != 0 && site.boundary_id != 0 && scan(calls, site, 0, false)
 
     machine scan(
         calls: @[Site],
         site: Site,
         index: u64,
-        found: bool
-    ) -> bool
+        found: bool8
+    ) -> bool8
         requires index <= calls.length
         terminates by calls.length - index {
         transition index == calls.length {
@@ -230,14 +230,14 @@ machine selected(
 machine zero_count(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8]
-) -> bool {
+) -> bool8 {
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     count.status == |codec|::CODEC_OK && count.value == 0
 }
 
 machine is_unsigned_word(
     ty: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_UNSIGNED && ty.width_bits == 64 && ty.contract_id == 0
 }
 
@@ -248,7 +248,7 @@ machine accepts_result(
     row: |calling|::BoundaryMachineRow,
     result_tag: u8,
     type_id: u64
-) -> bool {
+) -> bool8 {
     result_matches(semantic, row, result_tag, type_id, |tags|::MULTIPLICITY_UNRESTRICTED, false)
 }
 
@@ -260,8 +260,8 @@ machine result_matches(
     result_tag: u8,
     type_id: u64,
     multiplicity: u8,
-    scoped_reference: bool
-) -> bool {
+    scoped_reference: bool8
+) -> bool8 {
     transition {
         multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
         scoped_reference && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,

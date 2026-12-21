@@ -34,17 +34,17 @@ public machine resolve_source_view(
 }
 
 public machine element_view_record_matches(
-    existing_shape_matches: bool,
+    existing_shape_matches: bool8,
     existing_multiplicity: u8,
     requested_access: u8
-) -> bool
+) -> bool8
     reaches none {
     |source_views|::element_view_record_matches(existing_shape_matches, existing_multiplicity, requested_access)
 }
 
 public machine classify_generic_record_arg_identity(
-    cached_identity_is_generic_or_named: bool,
-    canonical_substituted_or_structured: bool
+    cached_identity_is_generic_or_named: bool8,
+    canonical_substituted_or_structured: bool8
 ) -> u8
     reaches none {
     |source_views|::classify_generic_record_arg_identity(cached_identity_is_generic_or_named, canonical_substituted_or_structured)

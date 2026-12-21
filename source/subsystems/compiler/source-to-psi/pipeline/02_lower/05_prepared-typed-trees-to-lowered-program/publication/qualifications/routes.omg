@@ -35,7 +35,7 @@ public data IssuerEntry [copy] {
 
 public data EstablishmentRoutesOutcome [copy] {
     status: u64;
-    is_unrestricted: bool;
+    is_unrestricted: bool8;
     route_count: u64;
     issuer_count: u64;
 }
@@ -43,7 +43,7 @@ public data EstablishmentRoutesOutcome [copy] {
 public machine route_lt(
     left: EstablishmentRouteRow,
     right: EstablishmentRouteRow
-) -> bool {
+) -> bool8 {
     match left.kind < right.kind {
         true -> true,
         false ->
@@ -65,7 +65,7 @@ public machine route_lt(
 public machine route_eq(
     left: EstablishmentRouteRow,
     right: EstablishmentRouteRow
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.declaration_id == right.declaration_id && left.callable_identity_id == right.callable_identity_id
 }
 
@@ -161,7 +161,7 @@ machine has_duplicate_route_loop(
     routes: @[EstablishmentRouteRow],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= routes.length
     requires pos <= count
     terminates by count - pos {
@@ -180,7 +180,7 @@ machine write_remap_slot(
     orig: u64,
     new_pos: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= remap.length {
     match orig < count {
         false -> false,
@@ -196,7 +196,7 @@ machine build_inverse_remap_loop(
     remap: @mutable [u64],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= routes.length
     requires count <= remap.length
     requires pos <= count
@@ -218,7 +218,7 @@ machine remap_one_issuer(
     remap: @[u64],
     issuer_idx: u64,
     route_count: u64
-) -> bool
+) -> bool8
     requires issuer_idx < issuers.length
     requires route_count <= remap.length {
     let entry: IssuerEntry = issuers[issuer_idx];
@@ -239,7 +239,7 @@ machine remap_issuers_loop(
     issuer_count: u64,
     route_count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires issuer_count <= issuers.length
     requires route_count <= remap.length
     requires pos <= issuer_count
@@ -309,7 +309,7 @@ public machine finalize_establishment_routes(
                                                 issuer_count: 0u64
                                             },
                                         false -> {
-                                            let built: bool = build_inverse_remap_loop(routes, remap_scratch, route_count, 0u64);
+                                            let built: bool8 = build_inverse_remap_loop(routes, remap_scratch, route_count, 0u64);
                                             match built {
                                                 false ->
                                                     EstablishmentRoutesOutcome {
@@ -319,7 +319,7 @@ public machine finalize_establishment_routes(
                                                         issuer_count: 0u64
                                                     },
                                                 true -> {
-                                                    let mapped: bool = remap_issuers_loop(issuers, remap_scratch, issuer_count, route_count, 0u64);
+                                                    let mapped: bool8 = remap_issuers_loop(issuers, remap_scratch, issuer_count, route_count, 0u64);
                                                     match mapped {
                                                         false ->
                                                             EstablishmentRoutesOutcome {
@@ -351,10 +351,10 @@ public machine finalize_establishment_routes(
 // classifies an `Issuance::Only` route as a checked/boundary requirement, a boundary/bodyless
 // machine (`RouteKind::Boundary`), or an ordinary exact machine (`RouteKind::Exact`).
 public machine classify_issuer_route_kind(
-    is_requirement: bool,
-    is_boundary_requirement: bool,
-    is_boundary_machine: bool,
-    is_bodyless_machine: bool
+    is_requirement: bool8,
+    is_boundary_requirement: bool8,
+    is_boundary_machine: bool8,
+    is_bodyless_machine: bool8
 ) -> u64 {
     match is_requirement {
         true ->
@@ -374,7 +374,7 @@ public machine classify_issuer_route_kind(
 // provider-selected issuer; `RouteKind::Exact` and `RouteKind::Boundary` fail closed.
 public machine issuer_route_permits_bound_provider(
     route_kind: u64
-) -> bool {
+) -> bool8 {
     route_kind == ROUTE_KIND_CHECKED_REQUIREMENT || route_kind == ROUTE_KIND_BOUNDARY_REQUIREMENT
 }
 
@@ -473,10 +473,10 @@ public machine rewrite_boundary_requirement_identity(
 // preserve pre-existing structured `named-callable(...)` keys on unspecialized
 // native boundary declarations unless the requirement key is itself structured.
 public machine should_rewrite_ordinary_native_callable(
-    has_specialization: bool,
-    requirement_is_named_callable: bool,
-    declaration_is_named_callable: bool
-) -> bool {
+    has_specialization: bool8,
+    requirement_is_named_callable: bool8,
+    declaration_is_named_callable: bool8
+) -> bool8 {
     !has_specialization && (requirement_is_named_callable || !declaration_is_named_callable)
 }
 
@@ -515,13 +515,13 @@ public data ServiceQualificationQuestionRow [copy] {
 public data ServiceMethodSignatureRow [copy] {
     short_name_id: u64;
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
 }
 
 machine receiver_rows_equal(
     left: ServiceQualificationReceiverRow,
     right: ServiceQualificationReceiverRow
-) -> bool {
+) -> bool8 {
     left.trait_package_id == right.trait_package_id && left.trait_name_id == right.trait_name_id && left.application_id == right.application_id
         && left.arguments_digest == right.arguments_digest && left.lifetimes_digest == right.lifetimes_digest && left.requirements_digest == right.requirements_digest
 }
@@ -565,7 +565,7 @@ machine receiver_collision_inner(
     receiver_count: u64,
     left_index: u64,
     right_index: u64
-) -> bool
+) -> bool8
     requires receiver_count <= receivers.length && left_index < receiver_count && right_index <= receiver_count
     terminates by receiver_count - right_index {
     match right_index == receiver_count {
@@ -582,7 +582,7 @@ machine receiver_collision_outer(
     receivers: @[ServiceQualificationReceiverRow],
     receiver_count: u64,
     left_index: u64
-) -> bool
+) -> bool8
     requires receiver_count <= receivers.length && left_index <= receiver_count
     terminates by receiver_count - left_index {
     match left_index == receiver_count {
@@ -616,7 +616,7 @@ machine renamed_declarations_contains(
     renamed_count: u64,
     declaration_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires renamed_count <= renamed_declarations.length && scan_index <= renamed_count
     terminates by renamed_count - scan_index {
     match scan_index == renamed_count {
@@ -727,7 +727,7 @@ machine rename_questions_loop(
         true -> {},
         false -> {
             let row: ServiceQualificationQuestionRow = questions[question_index];
-            let owns_service: bool = row.provider_owning_service_id == service_id || renamed_declarations_contains(
+            let owns_service: bool8 = row.provider_owning_service_id == service_id || renamed_declarations_contains(
                 renamed_declarations,
                 renamed_count,
                 row.provider_owner_declaration_id,
@@ -792,7 +792,7 @@ machine find_matching_method(
     left_method: ServiceMethodSignatureRow,
     right_methods: @[ServiceMethodSignatureRow],
     right_index: u64
-) -> bool
+) -> bool8
     requires right_index <= right_methods.length
     terminates by right_methods.length - right_index {
     match right_index == right_methods.length {
@@ -811,7 +811,7 @@ machine all_methods_match(
     left_methods: @[ServiceMethodSignatureRow],
     right_methods: @[ServiceMethodSignatureRow],
     left_index: u64
-) -> bool
+) -> bool8
     requires left_index <= left_methods.length
     terminates by left_methods.length - left_index {
     match left_index == left_methods.length {
@@ -827,10 +827,10 @@ machine all_methods_match(
 // Mirrors `#24467` `qualified_same_trait` check when a native service schema was
 // renamed to its qualified identity.
 public machine service_schemas_qualified_same_trait(
-    schema_was_renamed: bool,
+    schema_was_renamed: bool8,
     left_methods: @[ServiceMethodSignatureRow],
     right_methods: @[ServiceMethodSignatureRow]
-) -> bool {
+) -> bool8 {
     schema_was_renamed && left_methods.length == right_methods.length && all_methods_match(left_methods, right_methods, 0u64)
 }
 
@@ -848,19 +848,19 @@ public data CallableAliasContractSummary [copy] {
 }
 
 public machine should_lower_explicit_callable_signature(
-    is_machine_type: bool,
-    has_explicit_signature: bool,
-    is_finite_family: bool
-) -> bool {
+    is_machine_type: bool8,
+    has_explicit_signature: bool8,
+    is_finite_family: bool8
+) -> bool8 {
     is_machine_type && has_explicit_signature && !is_finite_family
 }
 
 public machine merge_colliding_callable_alias_contract(
-    expected_has_package_witness: bool,
+    expected_has_package_witness: bool8,
     expression_contract: CallableAliasContractSummary,
     expected_contract: CallableAliasContractSummary
 ) -> CallableAliasContractSummary {
-    let ceilings_differ: bool = expression_contract.operational_id != expected_contract.operational_id || expression_contract.reaches_id != expected_contract.reaches_id
+    let ceilings_differ: bool8 = expression_contract.operational_id != expected_contract.operational_id || expression_contract.reaches_id != expected_contract.reaches_id
         || expression_contract.invokes_id != expected_contract.invokes_id || expression_contract.crashes_id != expected_contract.crashes_id || expression_contract.termination_id != expected_contract.termination_id
         || expression_contract.envelope_invocations_id != expected_contract.envelope_invocations_id;
     match expected_has_package_witness && ceilings_differ {
@@ -885,10 +885,10 @@ public machine merge_colliding_callable_alias_contract(
 // primitive scalar homes absent from `records` still receive mirrored scalar
 // domains matching their carrier so borrowed primitive locals resolve cleanly.
 public machine should_mirror_primitive_home_domain(
-    home_in_records: bool,
-    home_is_scalar: bool,
-    domain_carrier_matches: bool
-) -> bool {
+    home_in_records: bool8,
+    home_is_scalar: bool8,
+    domain_carrier_matches: bool8
+) -> bool8 {
     !home_in_records && home_is_scalar && domain_carrier_matches
 }
 
@@ -904,7 +904,7 @@ public data OuterGenericFrameSpan [copy] {
 }
 
 public data OuterFrameParamLookup [copy] {
-    found: bool;
+    found: bool8;
     frame_index: u64;
     spec_index: u64;
 }
@@ -991,7 +991,7 @@ public machine lookup_param_in_outer_frames(
 // Mirrors `#24497` `type_lowering.rs`: after lowering a nested type argument in
 // the matched outer frame's parameter scope, restore the inner parameter scope.
 public machine select_nested_arg_parameter_scope(
-    has_matched_outer_frame: bool,
+    has_matched_outer_frame: bool8,
     outer_frame_scope_id: u64,
     inner_scope_id: u64
 ) -> u64 {
@@ -1053,8 +1053,8 @@ public const APPLIED_DOMAIN_UNSUPPORTED: u8 = 2u8;
 // an ordinary parent contributes a contract to its boundary child; only
 // signatures declared directly on a boundary require slot dispatch.
 public machine requires_boundary_slot_dispatch(
-    signature_declared_on_boundary: bool
-) -> bool
+    signature_declared_on_boundary: bool8
+) -> bool8
     reaches none {
     signature_declared_on_boundary
 }
@@ -1064,12 +1064,12 @@ public machine requires_boundary_slot_dispatch(
 // domain instance with facts on a record carrier; fails closed on owner, arity,
 // or non-raw argument mismatches.
 public machine classify_applied_domain_predicate_lowering(
-    has_application_index: bool,
-    definition_has_facts: bool,
-    carrier_is_record: bool,
-    owner_matches: bool,
-    arg_count_matches: bool,
-    all_args_raw: bool
+    has_application_index: bool8,
+    definition_has_facts: bool8,
+    carrier_is_record: bool8,
+    owner_matches: bool8,
+    arg_count_matches: bool8,
+    all_args_raw: bool8
 ) -> u8
     reaches none {
     match !has_application_index || !definition_has_facts || !carrier_is_record {
@@ -1087,12 +1087,12 @@ public machine classify_applied_domain_predicate_lowering(
 // preserving the carrier, requalify the reference descriptor before capturing
 // the call argument.
 public machine should_requalify_borrowed_domain_removal_call_arg(
-    is_borrow_without_window: bool,
-    backing_is_record: bool,
-    same_carrier: bool,
-    domains_differ: bool,
-    argument_is_cast: bool
-) -> bool
+    is_borrow_without_window: bool8,
+    backing_is_record: bool8,
+    same_carrier: bool8,
+    domains_differ: bool8,
+    argument_is_cast: bool8
+) -> bool8
     reaches none {
     is_borrow_without_window && backing_is_record && same_carrier && domains_differ && argument_is_cast
 }
@@ -1105,7 +1105,7 @@ public machine schema_has_package_owner(
     declaration_owners: @[u64],
     application: u64,
     package_id: u64
-) -> bool {
+) -> bool8 {
     match schemas.length == declaration_owners.length && package_id != 0u64 && application != 0u64 {
         true -> lookup(schemas, declaration_owners, application, package_id, 0u64),
         false -> false
@@ -1117,7 +1117,7 @@ public machine schema_has_package_owner(
         application: u64,
         package_id: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires schemas.length == owners.length && index <= schemas.length
         terminates by schemas.length - index {
         transition index < schemas.length {

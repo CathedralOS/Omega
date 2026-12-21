@@ -58,7 +58,7 @@ public data DispatchMachineLayout [copy] {
     direct_field_symbol: u32;
     direct_row_contract: u32;
     arm_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine copy_u32_slice(
@@ -209,7 +209,7 @@ machine contains_lifetime(
     lifetimes: @[u32],
     lifetime: u32,
     position: u64
-) -> bool
+) -> bool8
     requires position <= lifetimes.length
     terminates by lifetimes.length - position {
     transition position < lifetimes.length {
@@ -229,7 +229,7 @@ machine declared_lifetimes_fit(
     declared: @[u32],
     position: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires position <= declared.length
     terminates by declared.length - position {
     transition position < declared.length {
@@ -247,7 +247,7 @@ machine declared_lifetimes_fit(
 }
 
 data LifetimeMergeResult [copy] {
-    complete: bool;
+    complete: bool8;
     count: u64;
 }
 
@@ -405,8 +405,8 @@ public machine plan_dispatch_machine_layout(
     let ordinary_start: u64 = 1u64 + family_parameter_symbols.length;
     let parameter_count: u64 = ordinary_start + ordinary_parameter_symbols.length;
     let row_count: u64 = row_contracts.length;
-    let parameters_fit: bool = parameter_count <= 4294967295u64 && parameter_count <= parameters_out.length && parameter_count <= remaps_out.length;
-    let arms_fit: bool = row_count <= 1u64 || row_count <= arms_out.length;
+    let parameters_fit: bool8 = parameter_count <= 4294967295u64 && parameter_count <= parameters_out.length && parameter_count <= remaps_out.length;
+    let arms_fit: bool8 = row_count <= 1u64 || row_count <= arms_out.length;
     let lifetimes: LifetimeMergeResult = match parameters_fit && arms_fit {
         true -> merge_dispatch_lifetimes(free_lifetimes, declared_lifetimes, lifetimes_out),
         false -> LifetimeMergeResult { .. }
@@ -469,12 +469,12 @@ public machine plan_dispatch_machine_layout(
 public data IdentityPoolSummary [copy] {
     unique_records: u64;
     reused_hits: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data DispatchLifetimeMergePlan [copy] {
-    reuses_declared_directly: bool;
-    needs_dedup_scan: bool;
+    reuses_declared_directly: bool8;
+    needs_dedup_scan: bool8;
 }
 
 // Mirrors `ensure_dispatch_machine` lifetime-parameter fast path: when a family
@@ -484,7 +484,7 @@ public machine plan_dispatch_lifetime_merge(
     free_lifetime_count: u64,
     declared_lifetime_count: u64
 ) -> DispatchLifetimeMergePlan {
-    let reuse: bool = free_lifetime_count == 0u64;
+    let reuse: bool8 = free_lifetime_count == 0u64;
     DispatchLifetimeMergePlan {
         reuses_declared_directly: reuse,
         needs_dedup_scan: !reuse && (declared_lifetime_count > 0u64)
@@ -494,10 +494,10 @@ public machine plan_dispatch_lifetime_merge(
 // Mirrors Phase 2 zero-clone `MachineValue` eligibility check before copying
 // requirement bindings out of an expression node.
 public machine can_rewrite_machine_value_entry(
-    is_machine_value: bool,
-    has_callable_contract: bool,
-    is_lowered_family: bool
-) -> bool {
+    is_machine_value: bool8,
+    has_callable_contract: bool8,
+    is_lowered_family: bool8
+) -> bool8 {
     is_machine_value && has_callable_contract && is_lowered_family
 }
 

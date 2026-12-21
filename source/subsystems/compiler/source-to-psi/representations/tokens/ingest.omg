@@ -3,9 +3,9 @@ public data TokenCursor [copy] {
     pos: u64;
     end: u64;
     tokens_yielded: u32;
-    err: bool;
+    err: bool8;
     err_pos: u64;
-    has_peek: bool;
+    has_peek: bool8;
     peek_kind: u16;
     peek_start: u64;
     peek_len: u64;

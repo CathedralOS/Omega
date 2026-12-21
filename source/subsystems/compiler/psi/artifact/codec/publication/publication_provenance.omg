@@ -56,7 +56,7 @@ machine publish_provenance(
     input: @|canon|::CanonicalPublishInput,
     graph: @|canon|::PublishedCalls,
     metadata: @mutable |pub_entry|::PublishedEntryMetadata
-) -> bool
+) -> bool8
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
     transition {
         input.candidate_count > |candidates|::CAPACITY -> false,
@@ -98,7 +98,7 @@ machine populate_provenance(
     input: @|canon|::CanonicalPublishInput,
     metadata: @mutable |pub_entry|::PublishedEntryMetadata,
     machine_index: u64
-) -> bool
+) -> bool8
     requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
     terminates by input.machine_count - machine_index {
     transition machine_index == input.machine_count {
@@ -110,7 +110,7 @@ machine populate_provenance(
                     let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
                     mutable empty_span: |source_text|::SourceSpan;
                     let first: u64 = display_start(name, name.length);
-                    let added: bool = first < name.length && |provenance|::prov_name(@mutable metadata.provenance, spec.id, @name[first..], false, empty_span);
+                    let added: bool8 = first < name.length && |provenance|::prov_name(@mutable metadata.provenance, spec.id, @name[first..], false, empty_span);
                     transition added {
                         true -> populate_provenance(input, metadata, machine_index + 1u64),
                         _ -> false

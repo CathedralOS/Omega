@@ -76,7 +76,7 @@ public const OP_ERRNO: u16 = 50;
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> scan(a, b, 0),
         _ -> false
@@ -86,11 +86,10 @@ public machine bytes_eq(
         x: @[u8],
         y: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length
         requires byte_index <= x.length
-        terminates by x.length - byte_index
-    {
+        terminates by x.length - byte_index {
         transition byte_index < x.length {
             true ->
                 match x[byte_index] == y[byte_index] {
@@ -520,14 +519,14 @@ public machine fs_auth_operation_from_canonical_name(
 
 public machine fs_auth_grant_root_identity_is_valid(
     value: u32
-) -> bool {
+) -> bool8 {
     |gr|::grant_root_identity_is_valid(value)
 }
 
 public machine fs_auth_metadata_path_is_canonical(
     relative: @[u8],
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     |md|::canonical_filesystem_metadata_path_is_canonical(relative, allow_empty)
 }
 

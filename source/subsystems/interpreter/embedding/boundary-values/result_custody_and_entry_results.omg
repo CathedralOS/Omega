@@ -114,7 +114,7 @@ public machine add_custody_payload_bytes(
 }
 
 data SortedSetProbe [copy] {
-    found: bool;
+    found: bool8;
     insert_index: u64;
 }
 
@@ -272,7 +272,7 @@ public machine record_provider_allocation_custody(
     totals: CustodyTotals,
     sorted_allocations: @mutable [u64],
     allocation_handle: u64,
-    allocation_is_live: bool
+    allocation_is_live: bool8
 ) -> CustodyTotals {
     match totals.status == CUSTODY_STATUS_OK {
         false -> totals,
@@ -430,7 +430,7 @@ public machine record_resident_slot_custody(
 public data ByteBindingRow [copy] {
     backing_identity: u64;
     retained_payload_bytes: u64;
-    has_retained_backing: bool;
+    has_retained_backing: bool8;
 }
 
 machine measure_byte_binding_rows_single_pass_loop(
@@ -478,7 +478,7 @@ machine prior_byte_row_has_backing(
     stop_index: u64,
     check_index: u64,
     backing_identity: u64
-) -> bool
+) -> bool8
     requires stop_index <= rows.length
     requires check_index <= stop_index
     terminates by stop_index - check_index {
@@ -527,7 +527,7 @@ machine preflight_byte_binding_rows_loop(
                     ),
                 false -> {
                     let probe: SortedSetProbe = probe_sorted_u64_for_insert(sorted_backings, initial_backing_count, row.backing_identity);
-                    let already_seen: bool = probe.found || prior_byte_row_has_backing(rows, row_index, 0u64, row.backing_identity);
+                    let already_seen: bool8 = probe.found || prior_byte_row_has_backing(rows, row_index, 0u64, row.backing_identity);
                     match already_seen {
                         true ->
                             preflight_byte_binding_rows_loop(
@@ -641,12 +641,12 @@ public data EntryResultCarrier [copy] {
 public data EntryResultSlot [copy] {
     value_id: u32;
     expected_carrier_tag: u32;
-    is_observed: bool;
+    is_observed: bool8;
     observed_value_word: u64;
 }
 
 data EntrySlotProbe [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
 }
 
@@ -784,7 +784,7 @@ machine insert_requested_entries_loop(
     request_index: u64,
     sorted_slots: @mutable [EntryResultSlot],
     slot_count: u64,
-    allow_same_carrier_duplicate: bool
+    allow_same_carrier_duplicate: bool8
 ) -> EntryTableBuildResult
     requires request_count <= requests.length
     requires request_index <= request_count
@@ -861,7 +861,7 @@ machine match_machine_operations_single_pass_loop(
     operation_index: u64,
     sorted_slots: @[EntryResultSlot],
     slot_count: u64,
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     matched_count: u64
 ) -> u64
     requires operation_count <= machine_scalar_operations.length
@@ -891,7 +891,7 @@ machine match_machine_operations_single_pass_loop(
                             ),
                         true -> {
                             let slot: EntryResultSlot = sorted_slots[probe.slot_index];
-                            let already_matched: bool = matched_flags[probe.slot_index];
+                            let already_matched: bool8 = matched_flags[probe.slot_index];
                             match !already_matched && slot.expected_carrier_tag == operation.scalar_carrier_tag {
                                 true -> {
                                     matched_flags[probe.slot_index] = true;
@@ -924,7 +924,7 @@ machine match_machine_operations_single_pass_loop(
 }
 
 machine clear_matched_flags_loop(
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     slot_count: u64,
     flag_index: u64
 )
@@ -941,8 +941,8 @@ machine clear_matched_flags_loop(
 }
 
 public machine build_entry_result_table_single_pass(
-    entry_storage_open: bool,
-    already_installed: bool,
+    entry_storage_open: bool8,
+    already_installed: bool8,
     requested_machine_id: u32,
     current_machine_id: u32,
     call_stack_depth: u64,
@@ -953,7 +953,7 @@ public machine build_entry_result_table_single_pass(
     machine_scalar_operations: @[EntryResultCarrier],
     operation_count: u64,
     sorted_slots: @mutable [EntryResultSlot],
-    matched_flags: @mutable [bool]
+    matched_flags: @mutable [bool8]
 ) -> EntryTableBuildResult
     requires explicit_request_count <= explicit_requests.length
     requires scalar_check_count <= scalar_check_requests.length
@@ -1100,8 +1100,8 @@ public data ObservedEntryResultQuery [copy] {
 }
 
 public machine query_observed_entry_result(
-    has_normal_result: bool,
-    has_failure: bool,
+    has_normal_result: bool8,
+    has_failure: bool8,
     observed_machine_id: u32,
     requested_machine_id: u32,
     sorted_slots: @[EntryResultSlot],

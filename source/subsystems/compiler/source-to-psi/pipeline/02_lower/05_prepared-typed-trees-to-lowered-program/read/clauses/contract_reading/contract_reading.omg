@@ -11,16 +11,16 @@ use reading.omg as rd;
 
 public machine needs_call_argument_formation(
     term_kind: u64
-) -> bool {
+) -> bool8 {
     |ct|::needs_call_argument_formation(term_kind)
 }
 
 public machine require_result_owner(
     scope_owner: u64,
     owner: u64,
-    has_template: bool,
+    has_template: bool8,
     template_owner: u64,
-    scope_owner_valid: bool
+    scope_owner_valid: bool8
 ) -> u64 {
     |ct|::require_result_owner(scope_owner, owner, has_template, template_owner, scope_owner_valid)
 }
@@ -70,7 +70,7 @@ public machine check_foundation_type_clause(
     constructor: u64,
     expected_sort: u64,
     arg_count: u64,
-    has_const_expr: bool
+    has_const_expr: bool8
 ) -> |rd|::FoundationCheckResult {
     |rd|::check_foundation_type_clause(constructor, expected_sort, arg_count, has_const_expr)
 }

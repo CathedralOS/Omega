@@ -43,12 +43,12 @@ public const CORR_ERR_VALUE_MISMATCH: u8 = 2u8;
 public const CORR_ERR_SNAPSHOT_KIND: u8 = 3u8;
 
 public data TerminalProofCallSpec [copy] {
-    has_runtime_call: bool;
+    has_runtime_call: bool8;
     runtime_site_kind: u8;
-    runtime_result_is_no_normal: bool;
+    runtime_result_is_no_normal: bool8;
     output_count: u64;
     matching_edge_count: u64;
-    edge_target_matches: bool;
+    edge_target_matches: bool8;
 }
 
 // 1:1 port of the top validation loop in `terminal_inputs::validate`.
@@ -58,7 +58,7 @@ public machine validate_terminal_proof_output_call(
     match spec.has_runtime_call && spec.runtime_site_kind == SITE_EXTERNAL_COMPLETION {
         true -> TERM_CALL_ERR_EXTERNAL,
         false -> {
-            let is_edge: bool = spec.has_runtime_call && spec.runtime_site_kind == SITE_INVOKE_NO_NORMAL;
+            let is_edge: bool8 = spec.has_runtime_call && spec.runtime_site_kind == SITE_INVOKE_NO_NORMAL;
             match spec.runtime_result_is_no_normal || is_edge {
                 false -> TERM_CALL_OK,
                 true -> {
@@ -128,7 +128,7 @@ machine validate_subjects_loop(
 
 // 1:1 port of `validate_subject_rosters` for one lane.
 public machine validate_subject_roster(
-    interface_matches: bool,
+    interface_matches: bool8,
     application_arg_count: u64,
     lane_kind: u8,
     scalar_param_count: u64,
@@ -144,12 +144,12 @@ public machine validate_subject_roster(
 // 1:1 port of the runtime result role check in `validate_runtime_evidence_inputs_in`.
 public machine validate_runtime_result_role(
     call_role: u8,
-    has_runtime_result: bool,
+    has_runtime_result: bool8,
     runtime_result_role: u8,
     runtime_result_type_id: u32,
     op_result_role: u8,
     op_result_type_id: u32
-) -> bool {
+) -> bool8 {
     match !has_runtime_result || call_role != runtime_result_role || call_role != op_result_role {
         true -> false,
         false -> {
@@ -177,14 +177,14 @@ public data CallOutputSpec [copy] {
     output_position: u32;
     field_hash: u64;
     callee_proposition: u32;
-    same_head_ok: bool;
-    has_forwarded_input: bool;
+    same_head_ok: bool8;
+    has_forwarded_input: bool8;
     forwarded_input_idx: u32;
-    has_callee_output: bool;
+    has_callee_output: bool8;
     callee_output_term: u32;
-    has_receiving_term: bool;
-    receiving_prop_matches: bool;
-    receiving_iface_matches: bool;
+    has_receiving_term: bool8;
+    receiving_prop_matches: bool8;
+    receiving_iface_matches: bool8;
 }
 
 machine validate_outputs_loop(
@@ -192,7 +192,7 @@ machine validate_outputs_loop(
     ensures_lanes: @[OutputLaneSpec],
     requires_lanes: @[OutputLaneSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires outputs.length == ensures_lanes.length
     requires idx <= outputs.length
     terminates by outputs.length - idx {
@@ -201,12 +201,12 @@ machine validate_outputs_loop(
         true -> {
             let o: CallOutputSpec = outputs[idx];
             let lane: OutputLaneSpec = ensures_lanes[idx];
-            let header_ok: bool = (lane.position as u64) == idx && o.output_position == lane.position && o.field_hash == lane.field_hash && o.callee_proposition == lane.proposition_id
+            let header_ok: bool8 = (lane.position as u64) == idx && o.output_position == lane.position && o.field_hash == lane.field_hash && o.callee_proposition == lane.proposition_id
                 && o.same_head_ok;
             match header_ok {
                 false -> false,
                 true -> {
-                    let producer_ok: bool = match o.has_forwarded_input {
+                    let producer_ok: bool8 = match o.has_forwarded_input {
                         true -> {
                             let fi: u64 = o.forwarded_input_idx as u64;
                             match fi < requires_lanes.length {
@@ -220,7 +220,7 @@ machine validate_outputs_loop(
                         },
                         false -> o.has_callee_output && o.callee_output_term == lane.term_id
                     };
-                    let recv_ok: bool = !o.has_receiving_term || (o.receiving_prop_matches && o.receiving_iface_matches);
+                    let recv_ok: bool8 = !o.has_receiving_term || (o.receiving_prop_matches && o.receiving_iface_matches);
                     match producer_ok && recv_ok {
                         false -> false,
                         true -> validate_outputs_loop(outputs, ensures_lanes, requires_lanes, idx + 1u64)
@@ -236,7 +236,7 @@ public machine validate_output_roster(
     outputs: @[CallOutputSpec],
     ensures_lanes: @[OutputLaneSpec],
     requires_lanes: @[OutputLaneSpec]
-) -> bool {
+) -> bool8 {
     match outputs.length == ensures_lanes.length {
         false -> false,
         true -> validate_outputs_loop(outputs, ensures_lanes, requires_lanes, 0u64)
@@ -246,9 +246,9 @@ public machine validate_output_roster(
 public data ObservedArgValue [copy] {
     kind: u8;
     closed_hash: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry_hash: u64;
-    has_value: bool;
+    has_value: bool8;
     value_hash: u64;
 }
 
@@ -283,8 +283,8 @@ machine match_arg_values_loop(
                             }
                         },
                         1u8 -> {
-                            let entry_eq: bool = s.has_entry && t.has_entry && s.entry_hash == t.entry_hash;
-                            let value_eq: bool = s.has_value && t.has_value && s.value_hash == t.value_hash;
+                            let entry_eq: bool8 = s.has_entry && t.has_entry && s.entry_hash == t.entry_hash;
+                            let value_eq: bool8 = s.has_value && t.has_value && s.value_hash == t.value_hash;
                             match !entry_eq && !value_eq {
                                 true -> CorrespondenceResult { status: CORR_ERR_VALUE_MISMATCH, needs_capture_count: 0u64 },
                                 false -> {
@@ -320,7 +320,7 @@ public machine validate_guarded_use_cardinality(
     direct_uses: u64,
     runtime_uses: u64,
     expected_use_count: u32
-) -> bool {
+) -> bool8 {
     match direct_uses <= 18446744073709551615u64 - runtime_uses {
         false -> false,
         true -> (direct_uses + runtime_uses) == (expected_use_count as u64)
@@ -329,14 +329,14 @@ public machine validate_guarded_use_cardinality(
 
 public machine validate_producer_output_scope(
     producer_count: u64,
-    duplicate_output_in_call: bool,
-    has_static_dispatch: bool,
-    prop_matches: bool,
+    duplicate_output_in_call: bool8,
+    has_static_dispatch: bool8,
+    prop_matches: bool8,
     producer_ordinal: u64,
     consumer_ordinal: u64,
-    has_runtime_call: bool,
-    target_matches: bool
-) -> bool {
+    has_runtime_call: bool8,
+    target_matches: bool8
+) -> bool8 {
     producer_count == 1u64 && !duplicate_output_in_call && !has_static_dispatch && prop_matches && producer_ordinal < consumer_ordinal && has_runtime_call
         && target_matches
 }

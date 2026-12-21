@@ -33,7 +33,7 @@ public machine with_build_settings_bufs<const Test: BuildSettingsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -53,7 +53,7 @@ machine assert_true(
 machine slice_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length != right.length {
         true -> false,
         _ -> walk(left, right, 0u64)
@@ -63,7 +63,7 @@ machine slice_eq(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= left.length && left.length == right.length
         terminates by left.length - byte_index {
         transition byte_index < left.length {
@@ -307,7 +307,7 @@ public machine test_optimization_rollback_and_display(
             true -> {
                 let one_tag: [u8; 1] = [tag];
                 let req_one: |req|::OptimizationRollback = |req|::rollback_from_tags(@one_tag[..]).rollback;
-                let portable: bool = !|cat|::phase_is_post_terminal(|cat|::opt_execution_phase(tag));
+                let portable: bool8 = !|cat|::phase_is_post_terminal(|cat|::opt_execution_phase(tag));
                 assert_true(|osel|::opt_selections_contains(all_psi_rb.requested_disabled, tag) == portable);
                 let psi_res: |req|::RollbackScopeValidationResult = |req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_PSI, req_one);
                 assert_true((psi_res.status == |req|::ROLLBACK_SCOPE_OK) == portable);

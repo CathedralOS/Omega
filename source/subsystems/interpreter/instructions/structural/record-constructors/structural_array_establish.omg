@@ -14,7 +14,7 @@ public const ARR_MALFORMED: u64 = 1u64;
 
 public data ArrayElementInput [copy] {
     place_id: u64;
-    is_owned: bool;
+    is_owned: bool8;
     element_type: u64;
     whole_qual_mask: u64;
     proj_qual_mask: u64;
@@ -42,11 +42,11 @@ machine sat_inc_8(
 }
 
 public machine validate_immutable_seq_header(
-    has_quals_or_claims: bool,
-    dest_in_use: bool,
-    elem_owns_linear_claim: bool,
-    elem_no_code_affine_cleanup: bool,
-    elem_descriptor_cleanup: bool
+    has_quals_or_claims: bool8,
+    dest_in_use: bool8,
+    elem_owns_linear_claim: bool8,
+    elem_no_code_affine_cleanup: bool8,
+    elem_descriptor_cleanup: bool8
 ) -> u64 {
     transition (has_quals_or_claims || dest_in_use || elem_owns_linear_claim || !elem_no_code_affine_cleanup || !elem_descriptor_cleanup) {
         true -> ARR_MALFORMED,
@@ -113,7 +113,7 @@ machine validate_elems_loop(
             },
         false -> {
             let e: ArrayElementInput = elems[idx];
-            let whole_ok: bool = (required_whole_mask & e.whole_qual_mask) == required_whole_mask;
+            let whole_ok: bool8 = (required_whole_mask & e.whole_qual_mask) == required_whole_mask;
             transition (!e.is_owned || e.place_id == dest_place || e.element_type != expected_element_type || !whole_ok) {
                 true -> ArrayEstablishOutcome {
                         status: ARR_MALFORMED,
@@ -138,7 +138,7 @@ machine validate_elems_loop(
                             ),
                         false -> {
                             let next_lookups: u64 = sat_inc_8(case_lookups);
-                            let excused_inactive: bool = (missing_proj & e.inactive_proj_mask) == missing_proj;
+                            let excused_inactive: bool8 = (missing_proj & e.inactive_proj_mask) == missing_proj;
                             transition (!excused_inactive) {
                                 true ->
                                     ArrayEstablishOutcome {
@@ -196,7 +196,7 @@ machine validate_elements_slice_loop(
             },
         false -> {
             let element: ArrayElementInput = elements[element_index];
-            let whole_ok: bool = (required_whole_mask & element.whole_qual_mask) == required_whole_mask;
+            let whole_ok: bool8 = (required_whole_mask & element.whole_qual_mask) == required_whole_mask;
             transition (!element.is_owned || element.place_id == dest_place || element.element_type != expected_element_type || !whole_ok) {
                 true -> ArrayEstablishOutcome {
                         status: ARR_MALFORMED,
@@ -221,7 +221,7 @@ machine validate_elements_slice_loop(
                             ),
                         false -> {
                             let next_lookups: u64 = case_lookups + 1u64;
-                            let excused_inactive: bool = (missing_proj & element.inactive_proj_mask) == missing_proj;
+                            let excused_inactive: bool8 = (missing_proj & element.inactive_proj_mask) == missing_proj;
                             transition (!excused_inactive) {
                                 true ->
                                     ArrayEstablishOutcome {

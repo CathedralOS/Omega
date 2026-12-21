@@ -9,7 +9,7 @@ public trait SuspensionLoansTests {
 machine wrote(
     output: |sl|::LoanWrite,
     expected: u64
-) -> bool {
+) -> bool8 {
     match output {
         |sl|::LoanWrite::Written { count } -> count == expected,
         |sl|::LoanWrite::Refused -> false
@@ -17,7 +17,7 @@ machine wrote(
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -136,7 +136,7 @@ public machine test_argument_classification_and_backing_roots()
         |sl|::SurvivingEntry { pos: 2u64, loc: 60u64, birth_idx: 2u64 }
     ];
     mutable roots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable visited: [bool; 4];
+    mutable visited: [bool8; 4];
     mutable stack: [u64; 4];
     let rcount: |sl|::LoanWrite = |sl|::retain_backing_roots(
         @births[..],
@@ -226,7 +226,7 @@ public machine test_birth_emission_common_backing_and_joins()
     };
     mutable loans: [|sl|::LoanRecord; 8] = [z, z, z, z, z, z, z, z];
     mutable bhandles: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable bemitted: [bool; 6] = [false, false, false, false, false, false];
+    mutable bemitted: [bool8; 6] = [false, false, false, false, false, false];
 
     mutable parents: [u64; 6];
     let lcount: |sl|::LoanWrite = |sl|::materialize_all_births(
@@ -290,7 +290,7 @@ public machine test_birth_emission_common_backing_and_joins()
     ];
     mutable ooo_loans: [|sl|::LoanRecord; 4] = [z, z, z, z];
     mutable ooo_handles: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable ooo_emitted: [bool; 3] = [false, false, false];
+    mutable ooo_emitted: [bool8; 3] = [false, false, false];
     let ooo_n: |sl|::LoanWrite = |sl|::materialize_all_births(
         @ooo_births[..],
         @ooo_surv[..],
@@ -340,7 +340,7 @@ public machine test_birth_emission_common_backing_and_joins()
     ];
     mutable hop_loans: [|sl|::LoanRecord; 4] = [z, z, z, z];
     mutable hop_handles: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable hop_emitted: [bool; 4] = [false, false, false, false];
+    mutable hop_emitted: [bool8; 4] = [false, false, false, false];
     let hop_n: |sl|::LoanWrite = |sl|::materialize_all_births(
         @hop_births[..],
         @hop_surv[..],
@@ -375,7 +375,7 @@ public machine test_birth_emission_common_backing_and_joins()
     require_true((tiny_n in |sl|::LoanWrite::Refused) && !ooo_emitted[0u64] && !ooo_emitted[1u64]);
 
     // Too-small out_roots buffer in retain_backing_roots fails closed.
-    mutable visited: [bool; 3];
+    mutable visited: [bool8; 3];
     mutable stack: [u64; 3];
     mutable one_root: [u64; 1] = [0u64];
     require_true(|sl|::retain_backing_roots(@ooo_births[..], @ooo_surv[..], 1u64, 10u64, @mutable one_root[..], @mutable visited[..], @mutable stack[..]) in |sl|::LoanWrite::Refused);
@@ -434,7 +434,7 @@ public machine test_empty_graph_and_invalid_survivor_are_distinct()
     let surviving: [|sl|::SurvivingEntry; 1] = [|sl|::SurvivingEntry { pos: 1, loc: 5, birth_idx: 0 }];
     mutable roots: [u64; 1];
     mutable stack: [u64; 1];
-    mutable flags: [bool; 1];
+    mutable flags: [bool8; 1];
     mutable loans: [|sl|::LoanRecord; 1];
     require_true(wrote(|sl|::retain_backing_roots(@births[..], @surviving[..0], 1, 5, @mutable roots[..], @mutable flags[..], @mutable stack[..]), 0));
     require_true(|sl|::retain_backing_roots(@births[..], @surviving[..], 1, 5, @mutable roots[..], @mutable flags[..], @mutable stack[..]) in |sl|::LoanWrite::Refused);
@@ -517,7 +517,7 @@ public machine test_unbounded_suspension_loans_past_16_births()
 
     // 1. retain_backing_roots collects all 20 backing roots through the 24-birth graph.
     mutable out_roots20: [u64; 20];
-    mutable visited24: [bool; 24];
+    mutable visited24: [bool8; 24];
     mutable stack24: [u64; 24];
     let rcount: |sl|::LoanWrite = |sl|::retain_backing_roots(
         @births24[..],
@@ -531,14 +531,14 @@ public machine test_unbounded_suspension_loans_past_16_births()
     require_true(wrote(rcount, 20u64));
 
     // Negative twin: undersized visited or stack scratch (23 < 24) fails closed.
-    mutable visited23: [bool; 23];
+    mutable visited23: [bool8; 23];
     mutable stack23: [u64; 23];
     require_true(|sl|::retain_backing_roots(@births24[..], @surv23[..], 4u64, 80u64, @mutable out_roots20[..], @mutable visited23[..], @mutable stack24[..]) in |sl|::LoanWrite::Refused);
     require_true(|sl|::retain_backing_roots(@births24[..], @surv23[..], 4u64, 80u64, @mutable out_roots20[..], @mutable visited24[..], @mutable stack23[..]) in |sl|::LoanWrite::Refused);
     // 2. materialize_all_births materializes all 24 births including a 20-supplier join.
     mutable loans24: [|sl|::LoanRecord; 24];
     mutable handles24: [u64; 24];
-    mutable emitted24: [bool; 24];
+    mutable emitted24: [bool8; 24];
     mutable parent_scratch24: [u64; 24];
     let emitted_n: |sl|::LoanWrite = |sl|::materialize_all_births(
         @births24[..],

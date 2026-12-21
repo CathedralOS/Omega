@@ -12,20 +12,20 @@ public data DomainDeclRow [copy] {
     domain_id: u64;
     carrier_id: u64;
     semantic_id: u64;
-    complete_predicate_theory: bool;
-    has_required_memberships: bool;
-    has_establishment_routes: bool;
-    has_content_projection: bool;
+    complete_predicate_theory: bool8;
+    has_required_memberships: bool8;
+    has_establishment_routes: bool8;
+    has_content_projection: bool8;
     byte_pred_mask: u8;
     // Closed scalar refinement interval [min_val, max_val] when present.
-    has_scalar_refinement: bool;
+    has_scalar_refinement: bool8;
     scalar_carrier: u64;
     ref_min: u64;
     ref_max: u64;
     // Prerequisite semantic domain range for closure checks.
     prereq_start: u64;
     prereq_len: u64;
-    prereqs_present: bool;
+    prereqs_present: bool8;
 }
 
 public data ScalarRestrictionRow [copy] {
@@ -45,7 +45,7 @@ public data IntrinsicPlanRow [copy] {
 public data PrepareResult [copy] {
     plan_len: u64;
     entail_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data StoreByteRestriction [copy] {
@@ -55,7 +55,7 @@ public data StoreByteRestriction [copy] {
 }
 
 public data ClosureResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -64,7 +64,7 @@ public data ClosureResult [copy] {
 machine domains_sorted_by_id_loop(
     domains: @[DomainDeclRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= domains.length
     terminates by domains.length - idx {
     transition idx < domains.length {
@@ -80,17 +80,17 @@ machine domains_sorted_by_id_loop(
 machine domain_id_unique_at(
     domains: @[DomainDeclRow],
     idx: u64,
-    domains_id_sorted: bool
-) -> bool
+    domains_id_sorted: bool8
+) -> bool8
     requires idx < domains.length {
     let target_id: u64 = domains[idx].domain_id;
     match domains_id_sorted {
         true -> {
-            let prev_diff: bool = match idx > 0u64 {
+            let prev_diff: bool8 = match idx > 0u64 {
                 true -> domains[idx - 1u64].domain_id != target_id,
                 false -> true
             };
-            let next_diff: bool = match idx + 1u64 < domains.length {
+            let next_diff: bool8 = match idx + 1u64 < domains.length {
                 true -> domains[idx + 1u64].domain_id != target_id,
                 false -> true
             };
@@ -125,13 +125,13 @@ public machine interval_entails(
     actual_max: u64,
     req_min: u64,
     req_max: u64
-) -> bool {
+) -> bool8 {
     actual_min <= actual_max && actual_min >= req_min && actual_max <= req_max
 }
 
 data CollectEntailResult [copy] {
     entail_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine collect_entailing_restrictions_loop(
@@ -150,7 +150,7 @@ machine collect_entailing_restrictions_loop(
         false -> CollectEntailResult { entail_len: entail_len, overflow: false },
         true -> {
             let r: ScalarRestrictionRow = restrictions[idx];
-            let matches: bool = r.scalar_carrier == scalar_carrier && interval_entails(r.min_val, r.max_val, req_min, req_max);
+            let matches: bool8 = r.scalar_carrier == scalar_carrier && interval_entails(r.min_val, r.max_val, req_min, req_max);
             match matches {
                 false -> collect_entailing_restrictions_loop(restrictions, idx + 1u64, scalar_carrier, req_min, req_max, entail_out, entail_len),
                 true ->
@@ -169,7 +169,7 @@ machine collect_entailing_restrictions_loop(
 machine prepare_intrinsic_loop(
     domains: @[DomainDeclRow],
     restrictions: @[ScalarRestrictionRow],
-    domains_id_sorted: bool,
+    domains_id_sorted: bool8,
     idx: u64,
     plan_out: @mutable [IntrinsicPlanRow],
     plan_len: u64,
@@ -183,7 +183,7 @@ machine prepare_intrinsic_loop(
         false -> PrepareResult { plan_len: plan_len, entail_len: entail_len, overflow: false },
         true -> {
             let d: DomainDeclRow = domains[idx];
-            let eligible: bool = d.complete_predicate_theory && !d.has_required_memberships && !d.has_establishment_routes && !d.has_content_projection
+            let eligible: bool8 = d.complete_predicate_theory && !d.has_required_memberships && !d.has_establishment_routes && !d.has_content_projection
                 && d.byte_pred_mask == 0u8 && d.has_scalar_refinement && domain_id_unique_at(domains, idx, domains_id_sorted);
             match eligible {
                 false -> prepare_intrinsic_loop(domains, restrictions, domains_id_sorted, idx + 1u64, plan_out, plan_len, entail_out, entail_len),
@@ -243,7 +243,7 @@ public machine prepare_intrinsic_memberships(
     entail_out: @mutable [u64]
 ) -> PrepareResult
     ensures result.plan_len <= plan_out.length {
-    let domains_id_sorted: bool = domains_sorted_by_id_loop(domains, 0u64);
+    let domains_id_sorted: bool8 = domains_sorted_by_id_loop(domains, 0u64);
     prepare_intrinsic_loop(domains, restrictions, domains_id_sorted, 0u64, plan_out, 0u64, entail_out, 0u64)
 }
 
@@ -252,7 +252,7 @@ machine u64_range_contains(
     idx: u64,
     end: u64,
     target: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= buf.length
     terminates by end - idx {
     match idx < end {
@@ -290,7 +290,7 @@ public machine intrinsic_entails(
     path_carrier: u64,
     restriction_id: u64,
     membership_id: u64
-) -> bool
+) -> bool8
     requires plan_len <= plan.length {
     let pos: u64 = find_plan_row_loop(plan, plan_len, 0u64, membership_id);
     match pos < plan_len {
@@ -308,12 +308,12 @@ public machine intrinsic_entails(
 // --- Primitive store byte-predicate narrowing (primitive_store_restriction) ---
 
 public machine narrow_byte_store_restriction(
-    has_existing_scalar: bool,
+    has_existing_scalar: bool8,
     enclosing: |predicates|::ByteSequencePredicateSet
 ) -> StoreByteRestriction {
     // UTF-8 alone imposes no ASCII bound on individual bytes.
-    let ascii: bool = (enclosing.bits & |predicates|::BP_ASCII_ONLY) != 0u8;
-    let nonzero: bool = (enclosing.bits & |predicates|::BP_NO_NUL) != 0u8;
+    let ascii: bool8 = (enclosing.bits & |predicates|::BP_ASCII_ONLY) != 0u8;
+    let nonzero: bool8 = (enclosing.bits & |predicates|::BP_NO_NUL) != 0u8;
     match !ascii && !nonzero {
         true ->
             match has_existing_scalar {
@@ -374,7 +374,7 @@ machine clear_u64_loop(
 machine domains_sorted_by_carrier_semantic_loop(
     domains: @[DomainDeclRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= domains.length
     terminates by domains.length - idx {
     transition idx < domains.length {
@@ -411,11 +411,11 @@ machine bsearch_unique_domain_by_semantic_loop(
             let d: DomainDeclRow = domains[mid];
             match d.carrier_id == carrier_id && d.semantic_id == semantic_id {
                 true -> {
-                    let prev_dup: bool = match mid > 0u64 {
+                    let prev_dup: bool8 = match mid > 0u64 {
                         true -> domains[mid - 1u64].carrier_id == carrier_id && domains[mid - 1u64].semantic_id == semantic_id,
                         false -> false
                     };
-                    let next_dup: bool = match mid + 1u64 < domains.length {
+                    let next_dup: bool8 = match mid + 1u64 < domains.length {
                         true -> domains[mid + 1u64].carrier_id == carrier_id && domains[mid + 1u64].semantic_id == semantic_id,
                         false -> false
                     };
@@ -442,7 +442,7 @@ machine find_unique_domain_by_semantic(
     domains: @[DomainDeclRow],
     carrier_id: u64,
     semantic_id: u64,
-    domains_sem_sorted: bool
+    domains_sem_sorted: bool8
 ) -> u64 {
     match domains_sem_sorted {
         true -> bsearch_unique_domain_by_semantic_loop(domains, carrier_id, semantic_id, 0u64, domains.length),
@@ -480,9 +480,9 @@ machine prereqs_strictly_sorted_loop(
     prereqs: @[u64],
     idx: u64,
     end: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= prereqs.length
     terminates by end - idx {
     transition idx < end {
@@ -498,7 +498,7 @@ machine prereqs_strictly_sorted_loop(
 }
 
 data PushPrereqsResult [copy] {
-    ok: bool;
+    ok: bool8;
     stack_len: u64;
 }
 
@@ -507,7 +507,7 @@ machine push_prereqs_rev_loop(
     start: u64,
     end: u64,
     pending_sem: @mutable [u64],
-    pending_done: @mutable [bool],
+    pending_done: @mutable [bool8],
     stack_len: u64
 ) -> PushPrereqsResult
     requires start <= end && end <= prereqs.length && pending_sem.length == pending_done.length && stack_len <= pending_sem.length
@@ -532,11 +532,11 @@ machine push_prereqs_rev_loop(
 machine required_domains_dfs_loop(
     domains: @[DomainDeclRow],
     prereqs: @[u64],
-    domains_sem_sorted: bool,
+    domains_sem_sorted: bool8,
     carrier_id: u64,
     slot_state: @mutable [u64],
     pending_sem: @mutable [u64],
-    pending_done: @mutable [bool],
+    pending_done: @mutable [bool8],
     stack_len: u64,
     out_slots: @mutable [u64],
     out_len: u64,
@@ -553,7 +553,7 @@ machine required_domains_dfs_loop(
                 true -> {
                     let top: u64 = stack_len - 1u64;
                     let sem: u64 = pending_sem[top];
-                    let completed: bool = pending_done[top];
+                    let completed: bool8 = pending_done[top];
                     let slot: u64 = find_unique_domain_by_semantic(domains, carrier_id, sem, domains_sem_sorted);
                     match slot < domains.length && slot < slot_state.length {
                         false -> ClosureResult { ok: false, count: 0u64 },
@@ -666,7 +666,7 @@ public machine required_domains_closure(
     root_slot: u64,
     slot_state: @mutable [u64],
     pending_sem: @mutable [u64],
-    pending_done: @mutable [bool],
+    pending_done: @mutable [bool8],
     out_slots: @mutable [u64],
     fuel: u64
 ) -> ClosureResult
@@ -674,7 +674,7 @@ public machine required_domains_closure(
     match root_slot < domains.length && pending_sem.length > 0u64 && out_slots.length > 0u64 {
         false -> ClosureResult { ok: false, count: 0u64 },
         true -> {
-            let domains_sem_sorted: bool = domains_sorted_by_carrier_semantic_loop(domains, 0u64);
+            let domains_sem_sorted: bool8 = domains_sorted_by_carrier_semantic_loop(domains, 0u64);
             let root: DomainDeclRow = domains[root_slot];
             // Zero-prerequisite fast-path mirroring scalar::required_domains.
             match root.prereqs_present && root.prereq_len == 0u64 {

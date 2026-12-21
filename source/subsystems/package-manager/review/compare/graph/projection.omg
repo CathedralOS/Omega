@@ -49,7 +49,7 @@ public data CandidateProjectionResult [copy] {
 
 data SkipLessResult [copy] {
     next_ri: u64;
-    has_unexpected: bool;
+    has_unexpected: bool8;
     unexpected_idx: u64;
 }
 
@@ -81,7 +81,7 @@ machine review_idx_lt(
     reviews: @[CandidateReviewHeader],
     a_idx: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     match a_idx < reviews.length && b_idx < reviews.length {
         true -> {
             let c: i8 = review_key_cmp(@reviews[a_idx], @reviews[b_idx]);
@@ -201,7 +201,7 @@ machine custody_idx_lt(
     custodies: @[CustodyHeader],
     a_idx: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     match a_idx < custodies.length && b_idx < custodies.length {
         true -> {
             let c: i8 = |rep|::digest32_cmp(@custodies[a_idx].key_digest, @custodies[b_idx].key_digest);
@@ -341,7 +341,7 @@ machine roster_key_cmp(
 machine is_roster_sorted(
     roster: @[RosterOccurrence],
     i: u64
-) -> bool
+) -> bool8
     requires i <= roster.length
     terminates by roster.length - i {
     transition i < roster.length && i > 0u64 {
@@ -360,7 +360,7 @@ machine roster_contains_bsearch(
     purpose: u8,
     low_index: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires low_index <= roster.length && remaining_span <= roster.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -395,10 +395,10 @@ machine roster_contains_bsearch(
 
 machine roster_contains(
     roster: @[RosterOccurrence],
-    roster_sorted: bool,
+    roster_sorted: bool8,
     key: @[u8; 32],
     purpose: u8
-) -> bool {
+) -> bool8 {
     match roster_sorted {
         true -> roster_contains_bsearch(roster, key, purpose, 0u64, roster.length),
         _ -> scan(roster, key, purpose, 0u64)
@@ -409,7 +409,7 @@ machine roster_contains(
         key: @[u8; 32],
         purpose: u8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= roster.length
         terminates by roster.length - i {
         transition i < roster.length {
@@ -426,7 +426,7 @@ machine roster_contains(
 machine build_profile_eq(
     a: @|mrg|::CheckedContextSummary,
     b: @|mrg|::CheckedContextSummary
-) -> bool {
+) -> bool8 {
     a.has_build_profile == b.has_build_profile && (!a.has_build_profile || |mrg|::bytes_cmp_bounded(
         @a.build_profile[..],
         a.build_profile_len,
@@ -507,7 +507,7 @@ public machine validate_candidate_reviews_unbounded(
                                                 },
                                                 _ -> |mrg|::empty_context()
                                             };
-                                            let roster_sorted: bool = roster.length <= 1u64 || is_roster_sorted(roster, 1u64);
+                                            let roster_sorted: bool8 = roster.length <= 1u64 || is_roster_sorted(roster, 1u64);
                                             let check_res: CandidateProjectionResult = validate_each_review(
                                                 reviews,
                                                 out_order,
@@ -570,7 +570,7 @@ public machine validate_candidate_reviews_unbounded(
         reviews: @[CandidateReviewHeader],
         order: @[u64],
         roster: @[RosterOccurrence],
-        roster_sorted: bool,
+        roster_sorted: bool8,
         product_target: @[u8],
         first_ctx: @|mrg|::CheckedContextSummary,
         budget: @mutable |lim|::Budget,
@@ -607,7 +607,7 @@ public machine validate_candidate_reviews_unbounded(
                                                     offending_index: r_idx
                                                 },
                                             _ -> {
-                                                let target_ok: bool = match rev.context.purpose == |mrg|::PURPOSE_PRODUCT {
+                                                let target_ok: bool8 = match rev.context.purpose == |mrg|::PURPOSE_PRODUCT {
                                                     true ->
                                                         |mrg|::bytes_cmp_bounded(
                                                             @rev.context.target [..],
@@ -623,7 +623,7 @@ public machine validate_candidate_reviews_unbounded(
                                                             first_ctx.build_profile_len
                                                         ) == 0i8
                                                 };
-                                                let policy_target_ok: bool = |mrg|::bytes_cmp_bounded(
+                                                let policy_target_ok: bool8 = |mrg|::bytes_cmp_bounded(
                                                     @rev.policy_target[..],
                                                     rev.policy_target_len,
                                                     @rev.context.target [..],
@@ -676,7 +676,7 @@ public machine validate_candidate_reviews_unbounded(
         rev_ord: @[u64],
         cust_key: @[u8; 32],
         ri: u64,
-        has_unexp: bool,
+        has_unexp: bool8,
         unexp_idx: u64
     ) -> SkipLessResult
         requires reviews.length <= rev_ord.length && ri <= reviews.length
@@ -741,7 +741,7 @@ public machine validate_candidate_reviews_unbounded(
         cust_ord: @[u64],
         ci: u64,
         ri: u64,
-        has_unexp: bool,
+        has_unexp: bool8,
         unexp_idx: u64
     ) -> CandidateProjectionResult
         requires reviews.length <= rev_ord.length && custodies.length <= cust_ord.length && ci <= custodies.length && ri <= reviews.length

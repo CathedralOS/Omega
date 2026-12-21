@@ -15,16 +15,16 @@ public data BuildSourceCustody [copy] {
     source_file_count: u64;
     build_execution_profile: u64;
     base_commitment_digest: u64;
-    has_build_execution_profile: bool;
-    has_base_commitment: bool;
+    has_build_execution_profile: bool8;
+    has_base_commitment: bool8;
 }
 
 public data CheckedSourceCustody [copy] {
     owner_token: [u8; 32];
     build: BuildSourceCustody;
-    has_package_purpose: bool;
+    has_package_purpose: bool8;
     package_purpose: u8;
-    has_package_subject: bool;
+    has_package_subject: bool8;
     package_root: u64;
     closure_digest: u64;
     consumption_commitment_digest: u64;
@@ -37,7 +37,7 @@ public data SemanticBindingRow [copy] {
 }
 
 public data SemanticBindingLookup [copy] {
-    found: bool;
+    found: bool8;
     binding_id: u64;
 }
 
@@ -49,14 +49,14 @@ public data HandoffBuildResult [copy] {
     consumption_commitment_digest: u64;
     status: u8;
     purpose: u8;
-    has_build_execution_profile: bool;
+    has_build_execution_profile: bool8;
 }
 
 // Mirrors `BuildSourceCustody::seal_source_free`.
 public machine seal_source_custody(
     build: BuildSourceCustody,
     owner_token: [u8; 32],
-    has_package_inputs: bool,
+    has_package_inputs: bool8,
     package_purpose: u8,
     package_root: u64,
     closure_digest: u64,
@@ -105,16 +105,16 @@ public machine custody_find_semantic_binding(
     role: u8
 ) -> SemanticBindingLookup {
     walk(bindings, role, 0u64, false, 0u64)
+
     machine walk(
         bindings: @[SemanticBindingRow],
         role: u8,
         idx: u64,
-        matched: bool,
+        matched: bool8,
         matched_binding_id: u64
     ) -> SemanticBindingLookup
         requires idx <= bindings.length
-        terminates by bindings.length - idx
-    {
+        terminates by bindings.length - idx {
         transition idx == bindings.length {
             true -> SemanticBindingLookup { found: matched, binding_id: matched_binding_id },
             _ -> {
@@ -136,7 +136,7 @@ public machine custody_find_semantic_binding(
 // Mirrors `CheckedSourceCustody::package_build_handoff`.
 public machine custody_build_handoff(
     custody: CheckedSourceCustody,
-    has_selected_target: bool,
+    has_selected_target: bool8,
     selected_target: u64
 ) -> HandoffBuildResult {
     transition !custody.has_package_subject {

@@ -16,7 +16,7 @@ public machine alpha_tape_file_name(
 public machine check_alpha_tape_staging(
     tape_len: u64,
     component_count: u64,
-    executable_mode: bool
+    executable_mode: bool8
 ) -> u8 {
     match component_count > 0u64 {
         true -> |out_mod|::OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED,
@@ -36,7 +36,7 @@ public machine check_alpha_tape_staging(
 // failing closed if the output buffer is too small.
 public machine alpha_tape_output_path(
     build_dir: @[u8],
-    windows: bool,
+    windows: bool8,
     out: @mutable [u8]
 ) -> |cw|::WriteNameResult {
     let fname: [u8; 18] = alpha_tape_file_name();
@@ -52,7 +52,7 @@ public machine alpha_tape_output_path(
         false -> {
             let dir_len: u64 = build_dir.length;
             let last: u8 = build_dir[dir_len - 1u64];
-            let has_sep: bool = last == 47u8 || (windows && last == 92u8);
+            let has_sep: bool8 = last == 47u8 || (windows && last == 92u8);
             match has_sep {
                 true ->
                     match dir_len <= out.length {
@@ -98,8 +98,7 @@ public machine alpha_tape_output_path(
     )
         requires src.length <= dst.length
         requires i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];

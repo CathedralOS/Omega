@@ -8,17 +8,17 @@ const LIMIT: u64 = |types|::MAX_TYPES * 2u64;
 
 data Pending {
     ids: [u32; LIMIT];
-    inputs: [bool; LIMIT];
-    seen: [bool; LIMIT];
+    inputs: [bool8; LIMIT];
+    seen: [bool8; LIMIT];
     count: u64;
-    recursive_result: bool;
+    recursive_result: bool8;
 }
 
 machine enqueue(
     pending: @mutable Pending,
     subject: u32,
-    input: bool
-) -> bool {
+    input: bool8
+) -> bool8 {
     let key: u64 = ((subject as u64) -| 1u64) * 2u64 + (
         match input {
             true -> 1u64,
@@ -45,8 +45,8 @@ machine arguments(
     pending: @mutable Pending,
     first: u64,
     remaining: u64,
-    input: bool
-) -> bool
+    input: bool8
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -58,7 +58,7 @@ machine arguments(
 
 machine leaf(
     kind: u8
-) -> bool {
+) -> bool8 {
     match kind {
         |types|::TY_KIND_DATA -> true,
         |types|::TY_KIND_UNIT -> true,
@@ -85,7 +85,7 @@ machine visit(
     pending: @mutable Pending,
     owner: u32,
     subject: u32,
-    input: bool
+    input: bool8
 ) -> u8 {
     let kind: u8 = |types|::type_kind(pool, subject);
     let first: u32 = |types|::type_data_a(pool, subject);
@@ -94,7 +94,7 @@ machine visit(
     transition {
         input && first == owner && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) -> |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
         _ -> {
-            let valid: bool = match kind {
+            let valid: bool8 = match kind {
                 |types|::TY_KIND_MACHINE -> {
                     match third != 0 && |types|::type_kind(pool, third) == |types|::TY_KIND_DATA && |types|::type_data_a(pool, third) == owner {
                         true -> {
@@ -122,7 +122,7 @@ machine visit(
 
 public data Occurrences [copy] {
     refusal: u8;
-    recursive_result: bool;
+    recursive_result: bool8;
 }
 
 public machine occurrences(
@@ -144,7 +144,7 @@ machine inspect(
     mutable pending: Pending;
     pending.count = 0;
     pending.recursive_result = false;
-    pending.seen = zero_value::<[bool; LIMIT]>();
+    pending.seen = zero_value::<[bool8; LIMIT]>();
     transition enqueue(@mutable pending, field_type, false) {
         true -> walk(pool, @mutable pending, owner, 0),
         false -> Occurrences { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. }
@@ -166,7 +166,7 @@ machine inspect(
             slot >= LIMIT -> Occurrences { refusal: |ir|::LOWER_REFUSAL_CAPACITY, .. },
             _ -> {
                 let subject: u32 = pending.ids[slot];
-                let input: bool = pending.inputs[slot];
+                let input: bool8 = pending.inputs[slot];
                 let refusal: u8 = visit(pool, pending, owner, subject, input);
                 transition refusal == |ir|::LOWER_REFUSAL_NONE {
                     true -> walk(pool, pending, owner, slot + 1u64),

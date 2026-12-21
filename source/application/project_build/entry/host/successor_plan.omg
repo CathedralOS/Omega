@@ -22,7 +22,7 @@ public data Result [copy] {
 machine completed(
     host: @|requests|::Host,
     result: |receiver|::Invocation
-) -> bool {
+) -> bool8 {
     transition result {
         |receiver|::Invocation::Completed { receiver_type, root_id, destination,.. } -> {
             let owner: |tickets|::Owner = host.roots.owner;

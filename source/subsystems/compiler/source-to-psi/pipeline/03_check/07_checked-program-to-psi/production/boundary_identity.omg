@@ -62,7 +62,7 @@ public machine encode_service(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
     key: @[u8; 32]
-) -> bool {
+) -> bool8 {
     package_application(input, first, key, true)
 }
 
@@ -112,14 +112,14 @@ public machine encode_storage(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
     key: @[u8; 32]
-) -> bool {
+) -> bool8 {
     package_application(input, first, key, false)
 }
 
 public machine encode_toolchain_storage(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64
-) -> bool {
+) -> bool8 {
     let end: u64 = input.name_len;
     transition {
         first >= end || end > input.name_pool.length -> false,
@@ -143,7 +143,7 @@ public machine encode_toolchain_storage(
 public machine encode_local_storage(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64
-) -> bool {
+) -> bool8 {
     let end: u64 = input.name_len;
     transition {
         first >= end || end > input.name_pool.length -> false,
@@ -168,8 +168,8 @@ machine package_application(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
     key: @[u8; 32],
-    service: bool
-) -> bool {
+    service: bool8
+) -> bool8 {
     let end: u64 = input.name_len;
     transition {
         first >= end || end > input.name_pool.length -> false,
@@ -241,7 +241,7 @@ public machine encode_requirement(
 
 machine parameters(
     value: @mutable Text,
-    targeted: bool,
+    targeted: bool8,
     operand: @[u8]
 ) {
     value.writer = |encoding|::start();
@@ -258,11 +258,11 @@ machine parameters(
 machine encode(
     owner: @[u8],
     path: @[u8],
-    targeted: bool,
+    targeted: bool8,
     coordinate: @[u8],
     access: u8,
     result: @mutable Text
-) -> bool {
+) -> bool8 {
     // The structural parameter names its referent. The applied type
     // argument includes the access granted by the formal as well.
     mutable operand: Text;

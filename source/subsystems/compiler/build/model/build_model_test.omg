@@ -33,17 +33,15 @@ public trait BuildModelTests {
 public data BuildModelTestFn = machine(bufs: @mutable BuildModelTestBufs) crashes? Trap;
 
 public machine with_build_model_bufs<const Test: BuildModelTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: BuildModelTestBufs;
     Test(@mutable bufs);
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -53,8 +51,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -72,8 +69,7 @@ machine make_fill32(
         byte_index: u64
     )
         requires out.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             true -> {
                 out[byte_index] = b;
@@ -99,8 +95,7 @@ machine make_limits(
 machine measured_usage(
     bufs: @mutable BuildModelTestBufs
 ) -> |c|::BuildEvaluationUsage
-    crashes? Trap
-{
+    crashes? Trap {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
     require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, |c|::measurement_current(), 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
@@ -119,8 +114,7 @@ public machine test_non_current_measurement_and_atomic_combined_site(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
     let other_sched: |c|::EvaluationMeasurementIdentity = |c|::EvaluationMeasurementIdentity { work_schedule: 1u32, storage_schedule: 2u32 };
     require_true(|acc|::sponsor_new(1u64, lim, other_sched, @mutable bufs.sponsor_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
@@ -148,8 +142,7 @@ public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
     require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 10u64, |c|::measurement_current(), 10u64, @mutable bufs.inv_a) == |c|::ACC_OK);
@@ -200,8 +193,7 @@ public machine test_cached_pure_usage_charge_peaks_refusal_and_overflow(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
     require_true(|c|::usage_validate(@usage) == |c|::USAGE_OK);
 
@@ -241,8 +233,7 @@ public machine test_native_receipt_matches_terminal_psi_identity(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
     let measurement: |c|::EvaluationMeasurementIdentity = |c|::measurement_current();
     require_true(|acc|::sponsor_new(1u64, lim, measurement, @mutable bufs.sponsor_a) == |c|::ACC_OK);
@@ -343,8 +334,7 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
     bufs.eval_a.vocabulary_marker = 1u16;
     bufs.eval_a.program_fingerprint = make_fill32(9u8);
@@ -395,8 +385,7 @@ public machine test_build_time_value_retained_cells_and_payload_bytes(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact mirror of `values.rs::structured_values_keep_their_cells_and_payload_bytes_through_storage`:
     // Case("Settings", [Array([Text([0, 0xff]), UndeterminedNaN, LayoutTarget("example")])])
     // => 5 cells, 9 text bytes (2 + 0 + 7).
@@ -482,8 +471,7 @@ public machine test_admitted_invocation_receipt_and_pending_conditions(
     _bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let receipt: |adm|::AdmittedEvaluationReceipt = |adm|::AdmittedEvaluationReceipt {
         artifact_id: 100u64,
         has_target: true,
@@ -512,8 +500,7 @@ public machine test_declaration_selection_custody_and_supplier_mediation(
     _bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Package 1 (decl 1) calls Package 3 (decl 2) via supplier Package 2:
     // Allowed authority edges (4 sorted rows exercising head, interior, tail, and gaps):
     // (1 -> 2), (2 -> 3), (4 -> 5), (6 -> 7), NOT direct (1 -> 3).
@@ -654,8 +641,7 @@ public machine test_behavior_exclusions_author_to_published_conversion(
     _bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let span_a: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 10u32, end_byte: 42u32 };
     let span_b: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 50u32, end_byte: 88u32 };
     let span_c: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 2u32, start_byte: 4u32, end_byte: 30u32 };
@@ -735,8 +721,7 @@ public machine test_sponsored_and_unsponsored_work_meters(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
     require_true(|acc|::sponsor_new(10u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 11u64, |c|::measurement_current(), 12u64, @mutable bufs.inv_a) == |c|::ACC_OK);
@@ -786,8 +771,7 @@ public machine test_wired_all_build_model_entrypoints(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let meas: |c|::EvaluationMeasurementIdentity = |bm_ep|::bm_measurement_current();
     let lim: |c|::BuildEvaluationSponsorLimits = |c|::BuildEvaluationSponsorLimits {
         work_budget: 100u64,
@@ -848,8 +832,7 @@ machine fill_unbounded_preparations(
     idx: u64
 )
     requires idx <= dst.length && dst.length <= 64u64
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition idx < dst.length {
         true -> {
             let scope: u8 = match idx % 2u64 == 0u64 {
@@ -878,8 +861,7 @@ machine fill_unbounded_value_tree(
     idx: u64
 )
     requires nodes.length == 80u64 && children.length == 79u64 && idx >= 1u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         true -> {
             children[idx - 1u64] = idx as u32;
@@ -922,8 +904,7 @@ public machine test_unbounded_receipts_and_value_tree_slices(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 dependency preparations (> MAX_PREPARATIONS = 32) hashed via unbounded slice entrypoint.
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
     let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
@@ -1011,8 +992,7 @@ machine fill_identity_bytes(
     idx: u64
 )
     requires start <= buf.length && count <= buf.length - start && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[start + idx] = (65u64 + (idx % 26u64)) as u8;
@@ -1026,8 +1006,7 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 200-byte service identity (> MAX_SERVICE_IDENTITY_LEN = 128) stored in flat pool.
     mutable pool: [u8; 400];
     fill_identity_bytes(@mutable pool[..], 0u64, 200u64, 0u64);

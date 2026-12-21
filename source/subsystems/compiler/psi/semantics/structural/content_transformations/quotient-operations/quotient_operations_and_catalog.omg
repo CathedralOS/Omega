@@ -33,8 +33,8 @@ public data QuotientRepresentationRow [copy] {
 
 public data CallStructuralArg [copy] {
     place: u64;
-    path_empty: bool;
-    access_owned: bool;
+    path_empty: bool8;
+    access_owned: bool8;
 }
 
 public data QuotientOperationRow [copy] {
@@ -53,14 +53,14 @@ public data BlockTerminatorRow [copy] {
     tag: u64;
     source_place: u64;
     return_value: u64;
-    returned_claims_empty: bool;
+    returned_claims_empty: bool8;
     uses_place_a: u64;
     uses_place_b: u64;
 }
 
 // ValidationOutcome: ok == true means Valid; ok == false means Rejected(code)
 public data ValidationOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
 }
 
@@ -145,7 +145,7 @@ public machine quotient_copy_adaptation(
                 false -> |origins|::none_u64(),
                 true -> {
                     let row: QuotientAdaptationRow = adaptations[row_opt.value];
-                    let endpoints_ok: bool = row.source_place == copy_op.source_place && row.result_place == copy_op.result_place && row.source_type == src_ty.value
+                    let endpoints_ok: bool8 = row.source_place == copy_op.source_place && row.result_place == copy_op.result_place && row.source_type == src_ty.value
                         && row.result_type == copy_op.result_structural_type && copy_op.result_unrestricted && copy_op.result_clean;
                     transition (endpoints_ok) {
                         false -> |origins|::none_u64(),
@@ -287,7 +287,7 @@ machine escapes_through_ops_loop(
     call_op_id: u64,
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     transition (idx >= ops.length) {
@@ -311,7 +311,7 @@ machine escapes_through_terms_loop(
     terms: @[BlockTerminatorRow],
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= terms.length
     terminates by terms.length - idx {
     transition (idx >= terms.length) {
@@ -347,7 +347,7 @@ machine validate_inputs_loop(
         false -> {
             let actual: CallStructuralArg = call_args[pos];
             let formal: |origins|::StructuralParam = rep_params[pos];
-            let mode_ok: bool = actual.path_empty && actual.access_owned == formal.access_owned && formal.unrestricted && formal.clean;
+            let mode_ok: bool8 = actual.path_empty && actual.access_owned == formal.access_owned && formal.unrestricted && formal.clean;
             transition (mode_ok) {
                 false -> outcome_rejected(4u64),
                 true -> {
@@ -389,7 +389,7 @@ machine validate_inputs_loop(
                                                         true -> outcome_rejected(13u64),
                                                         false -> {
                                                             let rep: QuotientRepresentationRow = representations[adapt.representation_idx];
-                                                            let types_ok: bool = adapt.source_type == rep.quotient_type && adapt.result_type == formal.structural_type
+                                                            let types_ok: bool8 = adapt.source_type == rep.quotient_type && adapt.result_type == formal.structural_type
                                                                 && adapt.result_type == rep.carrier_type;
                                                             transition (types_ok) {
                                                                 false -> outcome_rejected(14u64),
@@ -517,7 +517,7 @@ machine validate_returns_loop(
     adaptations: @[QuotientAdaptationRow],
     slots: @mutable [|origins|::OriginSlot],
     idx: u64,
-    saw_return: bool
+    saw_return: bool8
 ) -> ValidationOutcome
     requires idx <= public_terms.length
     terminates by public_terms.length - idx {
@@ -610,7 +610,7 @@ public machine validate_quotient_operation(
                             transition (inp.ok) {
                                 false -> inp,
                                 true -> {
-                                    let decl_ok: bool = row.result_relation.kind == 0u64 || (row.public_result_decl_type == row.result_relation.public_type
+                                    let decl_ok: bool8 = row.result_relation.kind == 0u64 || (row.public_result_decl_type == row.result_relation.public_type
                                         && row.rep_result_decl_type == row.result_relation.representative_type);
                                     transition (decl_ok) {
                                         false -> outcome_rejected(19u64),
@@ -646,7 +646,7 @@ machine has_duplicate_call_pair_inner(
     operations: @[QuotientOperationRow],
     idx: u64,
     prior: u64
-) -> bool
+) -> bool8
     requires idx < operations.length
     requires prior <= idx
     terminates by idx - prior {
@@ -664,7 +664,7 @@ machine has_duplicate_call_pair_inner(
 machine has_duplicate_call_pair_loop(
     operations: @[QuotientOperationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= operations.length
     terminates by operations.length - idx {
     transition (idx >= operations.length) {
@@ -680,7 +680,7 @@ machine has_duplicate_call_pair_loop(
 
 public machine has_duplicate_quotient_call_correspondence(
     operations: @[QuotientOperationRow]
-) -> bool {
+) -> bool8 {
     has_duplicate_call_pair_loop(operations, 0u64)
 }
 
@@ -711,7 +711,7 @@ machine op_source_clean_loop(
     ops: @[|origins|::ProducingOp],
     source_place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     transition (idx >= ops.length) {
@@ -731,7 +731,7 @@ public machine adaptation_source_is_clean(
     params: @[|origins|::StructuralParam],
     ops: @[|origins|::ProducingOp],
     source_place: u64
-) -> bool {
+) -> bool8 {
     let from_param: |origins|::MaybeU64 = param_source_clean_loop(params, source_place, 0u64);
     transition (from_param.present) {
         true -> {

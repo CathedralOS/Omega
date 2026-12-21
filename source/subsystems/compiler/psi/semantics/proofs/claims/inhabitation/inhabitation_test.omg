@@ -6,7 +6,7 @@ public trait InhabitationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -64,13 +64,13 @@ machine check_reverse_link_chain(
     fields[3].child_type_id = 6u64;
 
     mutable sparse_ids: [u64; 1];
-    mutable type_empty: [bool; 6];
+    mutable type_empty: [bool8; 6];
     mutable type_cases_left: [u32; 6];
     mutable type_first_case: [u32; 6];
     mutable type_first_link: [u32; 6];
-    mutable excluded: [bool; 1];
+    mutable excluded: [bool8; 1];
     mutable pending_case_owner: [u32; 1];
-    mutable link_is_case: [bool; 5];
+    mutable link_is_case: [bool8; 5];
     mutable link_dependent: [u32; 5];
     mutable link_next: [u32; 5];
     mutable queue: [u32; 6];
@@ -138,14 +138,14 @@ public machine test_excluded_cases_skip_links_and_validate_children()
     fields[2] = fields[1];
     fields[2].child_type_id = 3u64;
     mutable sparse_ids: [u64; 1];
-    mutable type_empty: [bool; 3];
+    mutable type_empty: [bool8; 3];
     mutable type_cases_left: [u32; 3];
     mutable type_first_case: [u32; 3];
     mutable type_first_link: [u32; 3];
-    mutable excluded: [bool; 3];
+    mutable excluded: [bool8; 3];
     excluded[0] = true;
     mutable pending_case_owner: [u32; 3];
-    mutable link_is_case: [bool; 3];
+    mutable link_is_case: [bool8; 3];
     mutable link_dependent: [u32; 3];
     mutable link_next: [u32; 3];
     mutable queue: [u32; 3];
@@ -203,15 +203,15 @@ public machine test_exclusion_seeds_span_cases_and_preserve_the_next_owner()
     contracts[2].shape_kind = |inh|::SHAPE_SUM;
     mutable fields: [|inh|::OwnedFieldEdge; 1];
     mutable sparse_ids: [u64; 1];
-    mutable type_empty: [bool; 3];
+    mutable type_empty: [bool8; 3];
     mutable type_cases_left: [u32; 3];
     mutable type_first_case: [u32; 3];
     mutable type_first_link: [u32; 3];
-    mutable excluded: [bool; 66];
+    mutable excluded: [bool8; 66];
     seed_all(@mutable excluded[..], 0u64);
     excluded[63] = false;
     mutable pending_case_owner: [u32; 66];
-    mutable link_is_case: [bool; 3];
+    mutable link_is_case: [bool8; 3];
     mutable link_dependent: [u32; 3];
     mutable link_next: [u32; 3];
     mutable queue: [u32; 3];
@@ -267,13 +267,13 @@ public machine test_repeated_fields_exclude_a_case_once()
     fields[3].child_type_id = 4u64;
 
     mutable sparse_ids: [u64; 1];
-    mutable type_empty: [bool; 4];
+    mutable type_empty: [bool8; 4];
     mutable type_cases_left: [u32; 4];
     mutable type_first_case: [u32; 4];
     mutable type_first_link: [u32; 4];
-    mutable excluded: [bool; 3];
+    mutable excluded: [bool8; 3];
     mutable pending_case_owner: [u32; 3];
-    mutable link_is_case: [bool; 4];
+    mutable link_is_case: [bool8; 4];
     mutable link_dependent: [u32; 4];
     mutable link_next: [u32; 4];
     mutable queue: [u32; 4];
@@ -326,7 +326,7 @@ public machine test_sparse_id_search_preserves_row_positions()
 }
 
 machine seed_all(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     index: u64
 )
     requires index <= flags.length
@@ -401,14 +401,14 @@ public machine test_exclusions_propagate_across_a_large_graph()
     rows[80].type_id = 81u64;
     rows[80].requires_false = true;
     rows[81].type_id = 82u64;
-    mutable excluded: [bool; 300];
+    mutable excluded: [bool8; 300];
     mutable sparse: [u64; 0];
-    mutable empty: [bool; 82];
+    mutable empty: [bool8; 82];
     mutable left: [u32; 82];
     mutable first: [u32; 82];
     mutable heads: [u32; 82];
     mutable owners: [u32; 300];
-    mutable cases: [bool; 379];
+    mutable cases: [bool8; 379];
     mutable links: [u32; 379];
     mutable next: [u32; 379];
     mutable queue: [u32; 82];
@@ -475,9 +475,9 @@ public machine test_exclusions_propagate_across_a_large_graph()
 data Family [copy] {
     rows: [|inh|::TypeContractRow; 2];
     fields: [|inh|::OwnedFieldEdge; 2];
-    excluded: [bool; 2];
+    excluded: [bool8; 2];
     ids: [u64; 2];
-    empty: [bool; 2];
+    empty: [bool8; 2];
     left: [u32; 2];
     first: [u32; 2];
     owners: [u32; 2];
@@ -488,7 +488,7 @@ machine evaluate(
 ) -> |inh|::InhabitationMeta
     ensures result.type_count <= 2u64 && result.case_count <= 2u64 {
     mutable heads: [u32; 2];
-    mutable cases: [bool; 2];
+    mutable cases: [bool8; 2];
     mutable links: [u32; 2];
     mutable next: [u32; 2];
     mutable queue: [u32; 2];

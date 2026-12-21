@@ -8,7 +8,7 @@ public trait Stage05StoragePatternsAndRecordParamsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -91,12 +91,12 @@ public machine test_record_literal_fast_paths_and_omissions()
     mutable f_syms: [u64; 4];
     f_syms[0] = 10u64;
     f_syms[1] = 11u64;
-    mutable f_zero: [bool; 4];
+    mutable f_zero: [bool8; 4];
     f_zero[0] = true;
     f_zero[1] = false;
     mutable e_syms: [u64; 4];
-    mutable e_det: [bool; 4];
-    mutable a_val: [bool; 4];
+    mutable e_det: [bool8; 4];
+    mutable a_val: [bool8; 4];
     a_val[0] = true;
     a_val[1] = true;
     mutable a_syms: [u64; 4];

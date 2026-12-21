@@ -29,32 +29,32 @@ public machine combine_batch_outcomes(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     |sub|::bytes_equal(left, right)
 }
 
 public machine is_trimmed_non_empty(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |sub|::is_trimmed_non_empty(bytes)
 }
 
 public machine trusted_artifact_digest_valid(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |val|::trusted_artifact_digest_valid(bytes)
 }
 
 public machine validate_run_flag_combinations(
-    has_psi_work_budget: bool,
-    has_allow_effects: bool,
-    has_target: bool,
-    has_tests: bool,
-    has_contained: bool,
-    has_sandbox: bool,
-    has_case_file: bool,
-    has_case_stdin: bool,
-    is_saved_program: bool
+    has_psi_work_budget: bool8,
+    has_allow_effects: bool8,
+    has_target: bool8,
+    has_tests: bool8,
+    has_contained: bool8,
+    has_sandbox: bool8,
+    has_case_file: bool8,
+    has_case_stdin: bool8,
+    is_saved_program: bool8
 ) -> |val|::RunFlagValidation {
     |val|::validate_run_flag_combinations(
         has_psi_work_budget,

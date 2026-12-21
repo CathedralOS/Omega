@@ -46,7 +46,7 @@ public data ProofTermFieldEntry [copy] {
 public data ProofTermEntry [copy] {
     kind: u8;
     formal_scope: u8;
-    has_case_id: bool;
+    has_case_id: bool8;
     position: u32;
     scalar_node: u16;
     type_id: ByteSliceSpan;
@@ -72,7 +72,7 @@ public data ProofTermArena {
 }
 
 public data ProofBuildResult [copy] {
-    some: bool;
+    some: bool8;
     term_index: u16;
 }
 
@@ -90,7 +90,7 @@ public data ProofWorkScratch {
     visited_value_len: u64;
     expr_scratch: |expression_ops|::ExprWorkScratch;
     walk_scratch: |value_ids|::WalkScratch;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -267,7 +267,7 @@ public machine proof_arena_push_construction_into(
     out_fields: @mutable [ProofTermFieldEntry],
     field_len: @mutable u64,
     type_id: ByteSliceSpan,
-    has_case_id: bool,
+    has_case_id: bool8,
     case_id: ByteSliceSpan,
     fields: @[ProofTermFieldEntry]
 ) -> ProofBuildResult {
@@ -319,7 +319,7 @@ public machine proof_arena_push_construction_into(
 public machine proof_arena_push_construction(
     arena: @mutable ProofTermArena,
     type_id: ByteSliceSpan,
-    has_case_id: bool,
+    has_case_id: bool8,
     case_id: ByteSliceSpan,
     fields: @[ProofTermFieldEntry]
 ) -> ProofBuildResult {
@@ -843,7 +843,7 @@ public machine proof_term_arena_validate(
 
 machine push_proof_idx_slice(
     index_stack: @mutable [u16],
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     stack_len: u64,
     term_index: u16
 ) -> u64
@@ -880,7 +880,7 @@ public machine proof_term_visit_value_ids_into(
     walk_values: @mutable [u64],
     walk_scalars: @mutable [u16],
     walk_maths: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     $visited_value_len = 0u64;
     $overflowed = false;
@@ -935,7 +935,7 @@ public machine proof_term_visit_value_ids_into(
         walk_values: @mutable [u64],
         walk_scalars: @mutable [u16],
         walk_maths: @mutable [u16],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) {
         mutable counts: |value_ids|::WalkScratchCounts = |value_ids|::WalkScratchCounts {
             visited_value_len: 0u64,
@@ -972,7 +972,7 @@ public machine proof_term_visit_value_ids_into(
         src_values: @[u64],
         visited_values: @mutable [u64],
         visited_value_len: @mutable u64,
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         offset: u64,
         limit: u64
     )
@@ -1018,7 +1018,7 @@ public machine proof_term_visit_value_ids_into(
         walk_values: @mutable [u64],
         walk_scalars: @mutable [u16],
         walk_maths: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u64
@@ -1091,7 +1091,7 @@ public machine proof_term_visit_value_ids_into(
         walk_values: @mutable [u64],
         walk_scalars: @mutable [u16],
         walk_maths: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u64
@@ -1280,7 +1280,7 @@ public machine proof_term_visit_value_ids_into(
         walk_values: @mutable [u64],
         walk_scalars: @mutable [u16],
         walk_maths: @mutable [u16],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) {
         match start <= arguments.length && count <= arguments.length - start {
             false -> done(),
@@ -1327,7 +1327,7 @@ public machine proof_term_visit_value_ids_into(
         walk_values: @mutable [u64],
         walk_scalars: @mutable [u16],
         walk_maths: @mutable [u16],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     )
         requires position <= end && end <= arguments.length
         terminates by end - position {
@@ -1387,7 +1387,7 @@ public machine proof_term_visit_value_ids_into(
         start: u64,
         remaining: u64,
         index_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length
@@ -1414,7 +1414,7 @@ public machine proof_term_visit_value_ids_into(
         start: u64,
         remaining: u64,
         index_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length
@@ -1483,7 +1483,7 @@ public machine proof_term_arena_visit_value_ids(
 
 machine push_proof_step_slice(
     steps: @mutable [ProofWorkStep],
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     stack_len: u64,
     step: ProofWorkStep
 ) -> u64
@@ -1523,7 +1523,7 @@ public machine proof_term_cmp_into(
     step_budget: u64,
     steps: @mutable [ProofWorkStep],
     expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     $overflowed = false;
     match steps.length == 0u64 {
@@ -1579,7 +1579,7 @@ public machine proof_term_cmp_into(
         right_scalars: @|scalar_terms|::FullScalarArena,
         steps: @mutable [ProofWorkStep],
         expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u8
@@ -1680,7 +1680,7 @@ public machine proof_term_cmp_into(
         right_idx: u64,
         steps: @mutable [ProofWorkStep],
         expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -1986,7 +1986,7 @@ public machine proof_term_cmp_into(
         right_entry: ProofTermEntry,
         steps: @mutable [ProofWorkStep],
         expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -2070,7 +2070,7 @@ public machine proof_term_cmp_into(
         right_start: u64,
         remaining: u64,
         steps: @mutable [ProofWorkStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
@@ -2112,7 +2112,7 @@ public machine proof_term_cmp_into(
         right_start: u64,
         remaining: u64,
         steps: @mutable [ProofWorkStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
@@ -2421,8 +2421,8 @@ public machine proof_term_eq_into(
     step_budget: u64,
     steps: @mutable [ProofWorkStep],
     expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     proof_term_cmp_into(
         left_entries,
         left_elements,
@@ -2455,7 +2455,7 @@ public machine proof_term_arena_eq(
     right_scalars: @|scalar_terms|::FullScalarArena,
     right_root: u16,
     scratch: @mutable ProofWorkScratch
-) -> bool {
+) -> bool8 {
     proof_term_arena_cmp(left_arena, left_scalars, left_root, right_arena, right_scalars, right_root, scratch) == |expression_ops|::EXPR_CMP_EQ
 }
 
@@ -2472,7 +2472,7 @@ public machine proof_term_hash_into(
     step_budget: u64,
     index_stack: @mutable [u16],
     expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
     match index_stack.length == 0u64 {
@@ -2511,7 +2511,7 @@ public machine proof_term_hash_into(
         scalars: @|scalar_terms|::FullScalarArena,
         index_stack: @mutable [u16],
         expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u64
@@ -2573,7 +2573,7 @@ public machine proof_term_hash_into(
         entry_idx: u64,
         index_stack: @mutable [u16],
         expr_scratch: @mutable |expression_ops|::ExprWorkScratch,
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u64
@@ -2837,7 +2837,7 @@ public machine proof_term_hash_into(
         start: u64,
         remaining: u64,
         index_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length
@@ -2864,7 +2864,7 @@ public machine proof_term_hash_into(
         start: u64,
         remaining: u64,
         index_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= index_stack.length

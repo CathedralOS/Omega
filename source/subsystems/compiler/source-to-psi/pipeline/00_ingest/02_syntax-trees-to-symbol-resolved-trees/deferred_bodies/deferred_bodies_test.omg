@@ -21,8 +21,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -108,7 +108,7 @@ public machine test_deferred_scope_and_conformance_inclusion()
     assert_equal_bool(|db|::machine_matches_deferred_scope(|db|::SCOPE_SELECTED_FILES, true, true, false), false);
 
     // Demanded trait without selected provider and without type params is included.
-    let included_default: bool = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
+    let included_default: bool8 = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
         in_subject: false,
         is_selected_provider: false,
         is_demanded_type: false,
@@ -121,7 +121,7 @@ public machine test_deferred_scope_and_conformance_inclusion()
     assert_equal_bool(included_default, true);
 
     // Same trait once a selected provider exists is excluded unless explicitly selected.
-    let excluded_shadowed: bool = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
+    let excluded_shadowed: bool8 = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
         in_subject: false,
         is_selected_provider: false,
         is_demanded_type: false,
@@ -134,7 +134,7 @@ public machine test_deferred_scope_and_conformance_inclusion()
     assert_equal_bool(excluded_shadowed, false);
 
     // CallingPolicy is always included.
-    let calling_policy: bool = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
+    let calling_policy: bool8 = |db|::should_include_conformance_in_demand(|db|::ConformanceInclusionInput {
         in_subject: false,
         is_selected_provider: false,
         is_demanded_type: false,

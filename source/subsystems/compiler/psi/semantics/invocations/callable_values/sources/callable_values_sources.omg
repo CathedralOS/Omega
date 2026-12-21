@@ -57,7 +57,7 @@ public data ScalarSourceDispatch [copy] {
 
 // Mirrors `CallableValueView::sources` scalar branch.
 public machine classify_scalar_source(
-    scalar_type_matches_contract: bool,
+    scalar_type_matches_contract: bool8,
     def_kind: u8
 ) -> ScalarSourceDispatch {
     match !scalar_type_matches_contract {
@@ -91,10 +91,10 @@ public machine classify_scalar_source(
 }
 
 public data IncomingEdgeSpec [copy] {
-    feasible: bool;
-    matches_target: bool;
+    feasible: bool8;
+    matches_target: bool8;
     binding_count: u64;
-    actual_is_value: bool;
+    actual_is_value: bool8;
     actual_contract_id: u64;
     actual_value_id: u64;
 }
@@ -174,8 +174,8 @@ public data WildcardDecision [copy] {
 public machine classify_wildcard_storage(
     container_shape: u8,
     array_literal_len: u64,
-    has_array_literal: bool,
-    at_entry: bool,
+    has_array_literal: bool8,
+    at_entry: bool8,
     view_origins: @[u8]
 ) -> WildcardDecision {
     match container_shape == SHAPE_FIXED_ARRAY && has_array_literal && array_literal_len <= MAX_FIXED_ARRAY_EXPAND {
@@ -199,7 +199,7 @@ public machine classify_wildcard_storage(
 machine inspect_view_origins_loop(
     origins: @[u8],
     idx: u64,
-    stays_on_container: bool,
+    stays_on_container: bool8,
     redirect_count: u64,
     ceiling_count: u64
 ) -> WildcardDecision
@@ -236,19 +236,19 @@ machine inspect_view_origins_loop(
 }
 
 public data PredecessorTransferSpec [copy] {
-    binding_matched: bool;
-    binding_unresolved: bool;
-    param_contains_location: bool;
+    binding_matched: bool8;
+    binding_unresolved: bool8;
+    param_contains_location: bool8;
     overlapping_write_count: u64;
-    single_write_exact: bool;
-    single_write_is_value: bool;
-    single_write_contract_ok: bool;
-    unresolved_address: bool;
-    producer_has_any_writes: bool;
-    is_structural_result_invocation: bool;
+    single_write_exact: bool8;
+    single_write_is_value: bool8;
+    single_write_contract_ok: bool8;
+    unresolved_address: bool8;
+    producer_has_any_writes: bool8;
+    is_structural_result_invocation: bool8;
     derivation_copy_count: u64;
-    invalidated: bool;
-    written_arg_available: bool;
+    invalidated: bool8;
+    written_arg_available: bool8;
 }
 
 public data PredecessorSourceDecision [copy] {
@@ -311,19 +311,19 @@ public machine resolve_predecessor_storage_source(
 
 // Mirrors `CallableValueView::written_argument` admissibility checks (checking normal_exits first).
 public machine written_argument_admissible(
-    has_normal_exits: bool,
-    sole_mutable_arg: bool,
-    callee_has_formal0_mutable: bool,
-    writes_matching_callable_field: bool
-) -> bool {
+    has_normal_exits: bool8,
+    sole_mutable_arg: bool8,
+    callee_has_formal0_mutable: bool8,
+    writes_matching_callable_field: bool8
+) -> bool8 {
     has_normal_exits && sole_mutable_arg && callee_has_formal0_mutable && writes_matching_callable_field
 }
 
 // Mirrors `CallableValueView::result_queries` contract & return validation.
 public machine validate_result_queries(
-    has_projection: bool,
-    scalar_result_matches: bool,
-    has_structural_result: bool,
+    has_projection: bool8,
+    scalar_result_matches: bool8,
+    has_structural_result: bool8,
     return_types: @[u64],
     expected_structural_type: u64
 ) -> u32 {

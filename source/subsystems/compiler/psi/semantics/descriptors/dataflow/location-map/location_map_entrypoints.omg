@@ -58,14 +58,14 @@ public machine intersect_sorted_pages(
 public machine roots_are_strictly_sorted(
     roots: [u64; 8],
     len: u64
-) -> bool
+) -> bool8
     requires len <= 8u64 {
     |smr|::roots_are_strictly_sorted(roots, len)
 }
 
 public machine roots_are_strictly_sorted_slice(
     roots: @[u64]
-) -> bool {
+) -> bool8 {
     |smr|::roots_are_strictly_sorted_slice(roots)
 }
 

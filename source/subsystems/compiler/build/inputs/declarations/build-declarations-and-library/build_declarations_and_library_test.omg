@@ -9,19 +9,19 @@ public trait BuildDeclarationsAndLibraryTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -30,8 +30,7 @@ machine require_true(
 // `build_declaration.rs::ProjectName` / `WorkspaceMemberPath`, and `entry.rs::StageRoots`.
 public machine test_declarations_and_entry_validation()
     satisfies BuildDeclarationsAndLibraryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Canonical tags (unknown kind/purpose returns 255u8 instead of forging valid tags).
     require_true(|bd|::build_declaration_canonical_tag(0u8) == |bd|::BUILD_DECL_PACKAGE);
     require_true(|bd|::build_declaration_canonical_tag(1u8) == |bd|::BUILD_DECL_APPLICATION);
@@ -198,8 +197,7 @@ public machine test_declarations_and_entry_validation()
 // Mirrors `build_prelude.rs` and `supplied_library.rs`.
 public machine test_build_prelude_and_supplied_library()
     satisfies BuildDeclarationsAndLibraryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build prelude injection + scoped BuildPlan alias when another file defines BuildPlan.
     let roots_alias: [|bl|::SourceRootSummary; 2] = [
         |bl|::SourceRootSummary {
@@ -372,8 +370,7 @@ public machine test_build_prelude_and_supplied_library()
 // Mirrors all 4 unit tests in `toolchain_library.rs::tests`.
 public machine test_toolchain_library_discovery_and_once_select()
     satisfies BuildDeclarationsAndLibraryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Root selection: explicit relative refused, explicit absolute accepted, installed/manifest preferred over dev.
     require_true(
         match |toolchain|::select_root(|toolchain|::RootCandidates { has_explicit: true, has_installation: true, has_development: true,.. }) {
@@ -419,12 +416,12 @@ public machine test_toolchain_library_discovery_and_once_select()
     );
 
     // Development root recovery prefers recorded with core/, then walks ancestors, else falls back to recorded.
-    let anc: [bool; 3] = [false, true, false];
+    let anc: [bool8; 3] = [false, true, false];
     let r1: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, true, @anc[..]);
     require_true(r1.kind == |toolchain|::DEV_ROOT_RECORDED);
     let r2: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, false, @anc[..]);
     require_true(r2.kind == |toolchain|::DEV_ROOT_ANCESTOR && r2.ancestor_index == 1u64);
-    let no_anc: [bool; 2] = [false, false];
+    let no_anc: [bool8; 2] = [false, false];
     let r3: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(true, false, @no_anc[..]);
     require_true(r3.kind == |toolchain|::DEV_ROOT_RECORDED);
     let r4: |toolchain|::DevRootRecovery = |toolchain|::toolchain_recover_development_root(false, false, @no_anc[..]);
@@ -455,8 +452,7 @@ public machine test_toolchain_library_discovery_and_once_select()
 
 public machine test_wired_build_declarations_and_library_entrypoints()
     satisfies BuildDeclarationsAndLibraryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::build_declaration_canonical_tag(|bd|::BUILD_DECL_PACKAGE) == |bd|::BUILD_DECL_PACKAGE);
     require_true(|entrypoints|::build_declaration_canonical_tag(99u8) == 255u8);
 
@@ -466,7 +462,7 @@ public machine test_wired_build_declarations_and_library_entrypoints()
     let prelude_no: |bl|::BuildPreludeDecision = |entrypoints|::prepare_build_prelude(@empty_roots[..], true, 7u64);
     require_true(prelude_yes.inject && !prelude_no.inject);
 
-    let anc: [bool; 1] = [false];
+    let anc: [bool8; 1] = [false];
     let rec_ok: |toolchain|::DevRootRecovery = |entrypoints|::toolchain_recover_development_root(true, true, @anc[..]);
     let rec_miss: |toolchain|::DevRootRecovery = |entrypoints|::toolchain_recover_development_root(false, false, @anc[..]);
     require_true(rec_ok.kind != rec_miss.kind);

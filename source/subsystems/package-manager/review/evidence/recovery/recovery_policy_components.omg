@@ -43,7 +43,7 @@ public data DecodedProviderBindingSummary [copy] {
     status: u8;
     binding_kind: u8;
     numeric_argument: i64;
-    has_optional_payload: bool;
+    has_optional_payload: bool8;
     primary_text_start: u64;
     primary_text_length: u64;
     secondary_text_start: u64;
@@ -66,7 +66,7 @@ public data DecodedCarryPolicy [copy] {
 public data DecodedProviderGrantSelector [copy] {
     status: u8;
     selector_kind: u8;
-    has_application: bool;
+    has_application: bool8;
     application_start: u64;
     application_length: u64;
 }

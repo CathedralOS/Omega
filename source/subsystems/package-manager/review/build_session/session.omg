@@ -23,12 +23,12 @@ public const SESSION_ERR_STAGING_CREATE: u8 = 4u8;
 public const SESSION_ERR_CLEANUP: u8 = 5u8;
 
 public data SourceBindingSlot [copy] {
-    bound: bool;
+    bound: bool8;
     binding_id: u64;
 }
 
 public data PackageSourceBindings [copy] {
-    collect_timings: bool;
+    collect_timings: bool8;
     slot_count: u64;
     slots: [SourceBindingSlot; 64];
 }
@@ -48,8 +48,8 @@ public data PackageBuildSession [copy] {
     limits: PackageBuildSessionLimits;
     filesystem_attempts_used: u64;
     next_occurrence: u64;
-    active: bool;
-    disposed: bool;
+    active: bool8;
+    disposed: bool8;
 }
 
 public data ReserveOccurrenceResult [copy] {
@@ -102,7 +102,7 @@ public machine source_bindings_slice_size_for(
     slots: @mutable [SourceBindingSlot],
     current_count: u64,
     package_count: u64
-) -> bool {
+) -> bool8 {
     match package_count > slots.length {
         true -> false,
         _ -> {
@@ -120,7 +120,7 @@ public machine source_bindings_slice_set(
     active_count: u64,
     position: u64,
     binding_id: u64
-) -> bool {
+) -> bool8 {
     match active_count <= slots.length && position < active_count {
         true -> {
             slots[position] = SourceBindingSlot { bound: true, binding_id: binding_id };
@@ -146,7 +146,7 @@ public machine source_bindings_slice_get(
 public machine source_bindings_size_for(
     bindings: @mutable PackageSourceBindings,
     package_count: u64
-) -> bool {
+) -> bool8 {
     match source_bindings_slice_size_for(@mutable bindings.slots[..], bindings.slot_count, package_count) {
         true -> {
             bindings.slot_count = package_count;
@@ -160,7 +160,7 @@ public machine source_bindings_set(
     bindings: @mutable PackageSourceBindings,
     position: u64,
     binding_id: u64
-) -> bool {
+) -> bool8 {
     source_bindings_slice_set(@mutable bindings.slots[..], bindings.slot_count, position, binding_id)
 }
 
@@ -197,7 +197,7 @@ public machine session_require_open(
 // untouched if host directory creation fails (`host_create_ok == false`).
 public machine session_reserve_occurrence(
     session: @mutable PackageBuildSession,
-    host_create_ok: bool
+    host_create_ok: bool8
 ) -> ReserveOccurrenceResult {
     match !session.active {
         true -> ReserveOccurrenceResult { status: SESSION_ERR_CLOSED, occurrence_sequence: 0u64 },
@@ -232,7 +232,7 @@ public machine session_reserve_occurrence(
 // Mirrors `build_session.rs::close`: idempotent when already closed.
 public machine session_close(
     session: @mutable PackageBuildSession,
-    host_cleanup_ok: bool
+    host_cleanup_ok: bool8
 ) -> u8 {
     match !session.active {
         true -> SESSION_OK,
@@ -254,7 +254,7 @@ public machine session_close(
 public machine session_dispose_preserving_primary(
     session: @mutable PackageBuildSession,
     primary_status: u8,
-    host_cleanup_ok: bool
+    host_cleanup_ok: bool8
 ) -> u8 {
     let cleanup: u8 = session_close(session, host_cleanup_ok);
     match primary_status != 0u8 {

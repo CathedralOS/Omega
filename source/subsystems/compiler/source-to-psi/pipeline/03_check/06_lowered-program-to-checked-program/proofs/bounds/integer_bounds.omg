@@ -34,14 +34,14 @@ public machine within(
     range: |checks|::Interval,
     minimum: i128,
     maximum: i128
-) -> bool {
+) -> bool8 {
     range.known && range.minimum >= minimum && range.minimum <= range.maximum && range.maximum <= maximum
 }
 
 public machine within_extent(
     range: |checks|::Interval,
     extent: u64
-) -> bool {
+) -> bool8 {
     range.known && range.minimum >= 0 && range.minimum <= range.maximum && range.maximum < (extent as i128)
 }
 
@@ -106,7 +106,7 @@ public machine exact(
     second: |checks|::Interval,
     order: |branch_bounds|::Order,
     width: u32,
-    signed: bool
+    signed: bool8
 ) -> |checks|::Interval {
     let carrier: |proof|::IntegerCarrierSpec = match signed {
         true -> |proof|::carrier_signed(width as u64),
@@ -142,7 +142,7 @@ public machine policy_arithmetic(
     second: |checks|::Interval,
     order: |branch_bounds|::Order,
     width: u32,
-    signed: bool
+    signed: bool8
 ) -> |checks|::Interval {
     let carrier: |proof|::IntegerCarrierSpec = match signed {
         true -> |proof|::carrier_signed(width as u64),
@@ -188,7 +188,7 @@ public machine shift_image(
     first: |checks|::Interval,
     count: |checks|::Interval,
     width: u32,
-    signed: bool
+    signed: bool8
 ) -> |checks|::Interval {
     let carrier: |proof|::IntegerCarrierSpec = match signed {
         true -> |proof|::carrier_signed(width as u64),
@@ -204,7 +204,7 @@ public machine shift_image(
                 op == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
                 _ -> |proof|::interval_empty()
             };
-            let fits: bool = match op == |ir|::OP_SHL {
+            let fits: bool8 = match op == |ir|::OP_SHL {
                 true -> |proof|::carrier_admits_interval(carrier, image),
                 false -> image.valid
             };
@@ -226,7 +226,7 @@ public machine policy_shift_image(
     first: |checks|::Interval,
     count: |checks|::Interval,
     width: u32,
-    signed: bool
+    signed: bool8
 ) -> |checks|::Interval {
     let carrier: |proof|::IntegerCarrierSpec = match signed {
         true -> |proof|::carrier_signed(width as u64),
@@ -263,7 +263,7 @@ public machine trapping_normal_arithmetic(
     second: |checks|::Interval,
     order: |branch_bounds|::Order,
     width: u32,
-    signed: bool
+    signed: bool8
 ) -> |checks|::Interval {
     let carrier: |proof|::IntegerCarrierSpec = match signed {
         true -> |proof|::carrier_signed(width as u64),
@@ -342,7 +342,7 @@ machine magnitude_part(
     operation: u8,
     numerator: |checks|::Interval,
     denominator: |checks|::Interval,
-    reverse: bool
+    reverse: bool8
 ) -> |checks|::Interval {
     let part: |checks|::Interval = magnitude_image(operation, numerator, denominator);
     match reverse {
@@ -378,12 +378,12 @@ public machine division(
             }
         },
         _ -> {
-            let negative: bool = divisor.maximum < 0;
+            let negative: bool8 = divisor.maximum < 0;
             let magnitude: |checks|::Interval = match negative {
                 true -> reflected(divisor),
                 false -> divisor
             };
-            let reverse: bool = negative && operation == |ir|::OP_DIV;
+            let reverse: bool8 = negative && operation == |ir|::OP_DIV;
             transition {
                 dividend.minimum >= 0 -> magnitude_part(operation, dividend, magnitude, reverse),
                 dividend.maximum <= 0 -> magnitude_part(operation, reflected(dividend), magnitude, !reverse),

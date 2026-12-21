@@ -18,7 +18,7 @@ data LocationOrder [copy] {
 machine valid_location(
     key: LocationKey,
     segments: @[u64]
-) -> bool {
+) -> bool8 {
     key.root != 0u64 && key.start <= key.end && key.end <= segments.length
 }
 
@@ -64,7 +64,7 @@ machine out_of_order(
     previous: LocationKey,
     current: LocationKey,
     segments: @[u64]
-) -> bool {
+) -> bool8 {
     let order: LocationOrder = compare_locations(previous, current, segments);
     order == LocationOrder::After || order == LocationOrder::Descendant || order == LocationOrder::Invalid
 }
@@ -73,7 +73,7 @@ machine preflight_sorted_locations(
     rows: @[LocationKey],
     segments: @[u64],
     position: u64
-) -> bool
+) -> bool8
     requires position <= rows.length
     terminates by rows.length - position {
     transition position == rows.length {
@@ -93,7 +93,7 @@ machine locations_strictly_before_and_valid(
     rows: @[LocationKey],
     segments: @[u64],
     position: u64
-) -> bool
+) -> bool8
     requires position <= rows.length
     terminates by rows.length - position {
     transition position == rows.length {
@@ -161,8 +161,8 @@ public machine location_covered(
     rows: @[LocationKey],
     segments: @[u64],
     target: LocationKey,
-    include_descendants: bool
-) -> bool {
+    include_descendants: bool8
+) -> bool8 {
     transition valid_location(target, segments) && locations_strictly_before_and_valid(rows, segments, 0u64) {
         false -> false,
         true -> search(rows, segments, target, include_descendants, 0u64, rows.length)
@@ -172,10 +172,10 @@ public machine location_covered(
         rows: @[LocationKey],
         segments: @[u64],
         target: LocationKey,
-        include_descendants: bool,
+        include_descendants: bool8,
         start: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires start <= rows.length
         requires count <= rows.length - start
         terminates by count {
@@ -209,7 +209,7 @@ public machine should_build_step_index(
     defs_count: u64,
     derivs_count: u64,
     auth_count: u64
-) -> bool {
+) -> bool8 {
     obs_count >= 8u64 || defs_count >= 8u64 || derivs_count >= 8u64 || auth_count >= 8u64
 }
 
@@ -217,17 +217,17 @@ public machine should_build_step_index(
 // descriptor with SharedBorrow (1) or MutableBorrow (2) access.
 public machine borrowed_successor_valid(
     matching_edge_count: u64,
-    binds_descriptor: bool,
+    binds_descriptor: bool8,
     binding_access: u64
-) -> bool {
+) -> bool8 {
     matching_edge_count == 1u64 && binds_descriptor && (binding_access == 1u64 || binding_access == 2u64)
 }
 
 // Mirrors is_fresh_definition.
 public machine is_fresh_definition(
-    birth_is_live: bool,
-    def_contains_descriptor: bool
-) -> bool {
+    birth_is_live: bool8,
+    def_contains_descriptor: bool8
+) -> bool8 {
     !birth_is_live && def_contains_descriptor
 }
 
@@ -236,16 +236,17 @@ public machine is_fresh_definition(
 public machine final_view_reborrow_eligible(
     derivation_count: u64,
     view_reborrow_access: u64,
-    child_matches_result: bool,
-    source_overlaps_result: bool,
-    defs_contains_result: bool,
-    birth_demanded_only_source: bool,
-    previous_escaped: bool,
-    previous_live_at_birth: bool,
-    previous_live_is_empty: bool
-) -> bool {
-    let valid_access: bool = view_reborrow_access == 1u64 || view_reborrow_access == 2u64;
-    let shape_ok: bool = derivation_count == 1u64 && valid_access && child_matches_result && !source_overlaps_result && defs_contains_result && birth_demanded_only_source;
-    let prev_ok: bool = !previous_escaped && !previous_live_at_birth && (view_reborrow_access == 1u64 || previous_live_is_empty);
+    child_matches_result: bool8,
+    source_overlaps_result: bool8,
+    defs_contains_result: bool8,
+    birth_demanded_only_source: bool8,
+    previous_escaped: bool8,
+    previous_live_at_birth: bool8,
+    previous_live_is_empty: bool8
+) -> bool8 {
+    let valid_access: bool8 = view_reborrow_access == 1u64 || view_reborrow_access == 2u64;
+    let shape_ok: bool8 = derivation_count == 1u64 && valid_access && child_matches_result && !source_overlaps_result && defs_contains_result
+        && birth_demanded_only_source;
+    let prev_ok: bool8 = !previous_escaped && !previous_live_at_birth && (view_reborrow_access == 1u64 || previous_live_is_empty);
     shape_ok && prev_ok
 }

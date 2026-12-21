@@ -63,7 +63,7 @@ public machine walk_storage_path(
     nodes: @[|smp|::StorageExpressionNode],
     subjects: @[|smp|::CaptureBinding],
     start_expression_index: u64,
-    resolve_captures: bool
+    resolve_captures: bool8
 ) -> |smp|::StoragePathWalkResult {
     |smp|::walk_storage_path(nodes, subjects, start_expression_index, resolve_captures)
 }
@@ -71,7 +71,7 @@ public machine walk_storage_path(
 public machine names_storage(
     nodes: @[|smp|::StorageExpressionNode],
     start_expression_index: u64
-) -> bool {
+) -> bool8 {
     |smp|::names_storage(nodes, start_expression_index)
 }
 
@@ -124,7 +124,7 @@ public machine primitive_carrier_record_min_slices(
     slots: @mutable [u32],
     scalar_key: u64,
     carrier_type_id: u64
-) -> bool {
+) -> bool8 {
     |smp|::primitive_carrier_record_min_slices(state, entries, slots, scalar_key, carrier_type_id)
 }
 

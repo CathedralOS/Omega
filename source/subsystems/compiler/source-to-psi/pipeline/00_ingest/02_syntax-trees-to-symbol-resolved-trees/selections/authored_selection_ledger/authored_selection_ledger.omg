@@ -76,13 +76,13 @@ public machine authored_selection_finalize_normalized_static_operands_indexed(
 
 public machine authored_selection_should_record_call_candidate(
     input: |srg|::CallCandidateFilterInput
-) -> bool {
+) -> bool8 {
     |srg|::should_record_authored_call_candidate(input)
 }
 
 public machine authored_selection_validate_conformance_reference(
-    has_authored_span: bool,
-    realization_symbol_valid: bool
-) -> bool {
+    has_authored_span: bool8,
+    realization_symbol_valid: bool8
+) -> bool8 {
     |ss|::validate_conformance_reference_selection(has_authored_span, realization_symbol_valid)
 }

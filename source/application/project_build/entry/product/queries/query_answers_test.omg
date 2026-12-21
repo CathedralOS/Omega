@@ -16,7 +16,7 @@ public trait QueryAnswerTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -143,7 +143,7 @@ machine equal(
     payload: @[u8],
     part: |records|::ByteSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     part.start <= payload.length && part.len <= payload.length - part.start && |bytes|::bytes_equal(@payload[part.start..part.start + part.len], expected)
 }
 

@@ -15,31 +15,31 @@ public const ER_MAX_POSITIONS: u64 = 16u64;
 public const ER_MAX_STEPS: u64 = 128u64;
 
 public data EntryReachWork [copy] {
-    visited: [bool; 16];
+    visited: [bool8; 16];
     queue: [u64; 16];
     head: u64;
     tail: u64;
 }
 
 public data EntryReachOutcome [copy] {
-    valid: bool;
-    reaches: bool;
+    valid: bool8;
+    reaches: bool8;
 }
 
 public data PendingHomesRemoveResult [copy] {
-    valid: bool;
-    removed: bool;
-    empty: bool;
+    valid: bool8;
+    removed: bool8;
+    empty: bool8;
     new_len: u64;
 }
 
 data ScanIncomingStep [copy] {
-    hit_entry: bool;
+    hit_entry: bool8;
     tail: u64;
 }
 
 machine clear_visited_prefix(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -61,8 +61,8 @@ machine scan_incoming_edges_slice(
     dst: u64,
     entry: u64,
     pos_count: u64,
-    known: @[bool],
-    visited: @mutable [bool],
+    known: @[bool8],
+    visited: @mutable [bool8],
     queue: @mutable [u64],
     tail: u64
 ) -> ScanIncomingStep
@@ -107,8 +107,8 @@ machine bfs_reaches_entry_slice(
     edges: @[|pr|::FlowEdgeDesc],
     entry: u64,
     pos_count: u64,
-    known: @[bool],
-    visited: @mutable [bool],
+    known: @[bool8],
+    visited: @mutable [bool8],
     queue: @mutable [u64],
     head: u64,
     tail: u64
@@ -138,7 +138,7 @@ machine all_edges_in_bounds(
     edges: @[|pr|::FlowEdgeDesc],
     pos_count: u64,
     edge_idx: u64
-) -> bool
+) -> bool8
     requires edge_idx <= edges.length
     reaches none
     terminates by edges.length - edge_idx {
@@ -162,8 +162,8 @@ public machine reaches_entry_dense_with_scratch(
     pos_count: u64,
     entry: u64,
     query: u64,
-    known: @mutable [bool],
-    visited_scratch: @mutable [bool],
+    known: @mutable [bool8],
+    visited_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> EntryReachOutcome
     reaches none {
@@ -210,13 +210,13 @@ public machine reaches_entry_dense(
     pos_count: u64,
     entry: u64,
     query: u64,
-    known: @mutable [bool]
+    known: @mutable [bool8]
 ) -> EntryReachOutcome
     reaches none {
     match pos_count > ER_MAX_POSITIONS {
         true -> EntryReachOutcome { valid: false, reaches: false },
         false -> {
-            mutable visited: [bool; 16];
+            mutable visited: [bool8; 16];
             mutable queue: [u64; 16];
             reaches_entry_dense_with_scratch(edges, pos_count, entry, query, known, @mutable visited[..], @mutable queue[..])
         }
@@ -260,7 +260,7 @@ machine home_lower_bound(
 machine home_is_strictly_ascending(
     xs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= xs.length
     reaches none
     terminates by xs.length - idx {
@@ -335,7 +335,7 @@ public machine pending_homes_remove_slice(
 public machine pending_homes_remove(
     pending: @mutable PendingHomes,
     capture_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = pending.len;
     match len <= ER_MAX_POSITIONS {

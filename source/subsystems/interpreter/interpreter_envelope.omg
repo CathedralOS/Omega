@@ -56,10 +56,10 @@ public data InterpreterEnvelopeResult [copy] {
 }
 
 public data InterpreterClosureSpec [copy] {
-    atomic_ordering_legal: bool;
+    atomic_ordering_legal: bool8;
     timespec_nanoseconds: i64;
     container_width_bits: u64;
-    stage_has_live_loan: bool;
+    stage_has_live_loan: bool8;
     retained_target_code: u8;
 }
 
@@ -95,7 +95,7 @@ public machine admit_interpreter_closure(
         0u64
     );
     let eq_bytes: [u8; 2] = [65u8, 66u8];
-    let phase1_ok: bool = task_size.valid && atomic_res.status == |interp_sub_01|::ATOMIC_OK && atomic_res.result_value == 42u64 && |interp_sub_02|::access_covers(
+    let phase1_ok: bool8 = task_size.valid && atomic_res.status == |interp_sub_01|::ATOMIC_OK && atomic_res.result_value == 42u64 && |interp_sub_02|::access_covers(
         0u64,
         0u64
     ) && |interp_sub_03|::byte_sequences_are_equal(@eq_bytes[..], 2u64, @eq_bytes[..], 2u64) && |interp_sub_04|::call_access_covers(
@@ -134,7 +134,7 @@ public machine admit_interpreter_closure(
             );
             let logical_path: [u8; 5] = [47u8, 109u8, 97u8, 105u8, 110u8];
             let non_cg_name: [u8; 4] = [110u8, 111u8, 110u8, 101u8];
-            let phase2_ok: bool = adapter_status == |interp_sub_09|::ADAPTER_CONTRACT_OK && |interp_sub_10|::check_adapter_scalar_arguments(
+            let phase2_ok: bool8 = adapter_status == |interp_sub_09|::ADAPTER_CONTRACT_OK && |interp_sub_10|::check_adapter_scalar_arguments(
                 @scalar_types[..],
                 @scalar_types[..]
             ) && |interp_sub_11|::validate_private_entry_ram_recipes(@empty_ram_recipes[..], 0u64) == |interp_sub_11|::CAP_OK && prov_table.component_count == 0u64
@@ -160,9 +160,9 @@ public machine admit_interpreter_closure(
                         byte_offset: 0u64,
                         byte_length: 8u64
                     };
-                    let std_fds: [bool; 3] = [true, true, true];
+                    let std_fds: [bool8; 3] = [true, true, true];
                     let num_f64: |interp_sub_26|::NumericScalar = |interp_sub_26|::scalar_f64(0u64);
-                    let phase3_ok: bool = |interp_sub_18|::path_eq(|interp_sub_18|::empty_path(), |interp_sub_18|::empty_path()) && |interp_sub_19|::split_path_last(split_path) == 1u64
+                    let phase3_ok: bool8 = |interp_sub_18|::path_eq(|interp_sub_18|::empty_path(), |interp_sub_18|::empty_path()) && |interp_sub_19|::split_path_last(split_path) == 1u64
                         && crange.ok && crange.end > crange.start && |interp_sub_21|::activation_ledger_is_empty(@ledger) && |interp_sub_22|::ranges_overlap(
                         0u64,
                         8u64,
@@ -216,7 +216,7 @@ public machine admit_interpreter_closure(
                                 0u64
                             );
                             let overlap_res: |interp_sub_35|::BitOverlapResult = |interp_sub_35|::compute_bit_interval_overlap(0u64, 16u64, 8u64, 24u64);
-                            let phase4_ok: bool = !home_lookup.found && stage_res.status == |interp_sub_28|::STAGE_OK && claim_res.status == |interp_sub_29|::CLAIM_OK
+                            let phase4_ok: bool8 = !home_lookup.found && stage_res.status == |interp_sub_28|::STAGE_OK && claim_res.status == |interp_sub_29|::CLAIM_OK
                                 && |interp_sub_30|::fits_byte_carrier_layout_at(0u64, 16u64, 32u64) && !cov.malformed && cov.covered && |interp_sub_32|::ordering_valid_for_load(|interp_sub_32|::ORD_RECEIVE)
                                 && |interp_sub_33|::layout_fits_at(16u64, 0u64, 32u64) && vacant_res == |interp_sub_34|::VACANT_LOCAL_OK && overlap_res.overlaps;
 
@@ -250,7 +250,7 @@ public machine admit_interpreter_closure(
                                     let timeout_res: |interp_sub_39|::TimeoutPolicyResult = |interp_sub_39|::validate_sponsor_timeout_nanos(1000000u64);
                                     let alloc_status: u8 = |interp_sub_41|::validate_allocation_word_envelope(true, 8u64, 8u64, true);
                                     let darwin_open: i32 = |interp_sub_42|::validate_darwin_open_request(0u32, false);
-                                    let phase5_ok: bool = |interp_sub_36|::verify_homes_disjoint(@lin_places[..], @struct_places[..]) && cr0_read.status == |interp_sub_37|::PROC_OK
+                                    let phase5_ok: bool8 = |interp_sub_36|::verify_homes_disjoint(@lin_places[..], @struct_places[..]) && cr0_read.status == |interp_sub_37|::PROC_OK
                                         && stack_res.err == |interp_sub_38|::ELF_ARGS_OK && timeout_res.valid && |interp_sub_40|::is_valid_target_code(spec.retained_target_code)
                                         && alloc_status == |interp_sub_41|::ALLOC_ADMIT_OK && darwin_open == |interp_sub_42|::DARWIN_OK;
 
@@ -272,7 +272,7 @@ public machine admit_interpreter_closure(
 }
 
 public machine validate_interpreter_envelope(
-    enabled: bool
+    enabled: bool8
 ) -> InterpreterEnvelopeResult {
     transition !enabled {
         true -> InterpreterEnvelopeResult {
@@ -285,7 +285,7 @@ public machine validate_interpreter_envelope(
 
 public machine interpreter_translate_linux_kernel_status(
     raw_status: i64,
-    has_errno: bool,
+    has_errno: bool8,
     raw_errno: i32
 ) -> |interp_sub_42|::KernelStatusResult {
     |interp_sub_42|::translate_linux_kernel_status(raw_status, has_errno, raw_errno)
@@ -293,7 +293,7 @@ public machine interpreter_translate_linux_kernel_status(
 
 public machine interpreter_validate_darwin_open_request(
     flags: u32,
-    mount_writable: bool
+    mount_writable: bool8
 ) -> i32 {
     |interp_sub_42|::validate_darwin_open_request(flags, mount_writable)
 }

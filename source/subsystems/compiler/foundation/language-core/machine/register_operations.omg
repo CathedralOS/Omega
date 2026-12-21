@@ -6,7 +6,7 @@ use language-core/machine/scratch_registers.omg as sr;
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -17,7 +17,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, byte_index <= a.length
         reaches none
         terminates by a.length - byte_index {
@@ -80,7 +80,7 @@ public const SYSREG_CR4: u8 = 13u8;
 public const SYSREG_COUNT: u64 = 14u64;
 
 public data SysRegResult [copy] {
-    found: bool;
+    found: bool8;
     catalog_id: u8;
 }
 
@@ -96,7 +96,7 @@ public machine sysreg_from_catalog_id(
 
 public machine sysreg_is_writable(
     id: u8
-) -> bool
+) -> bool8
     reaches none {
     id <= SYSREG_CR4 && id != SYSREG_ESR_EL1 && id != SYSREG_FAR_EL1 && id != SYSREG_CR2
 }
@@ -309,7 +309,7 @@ public data AsmRegisterOperation [copy] {
 }
 
 public data AsmRegisterOpResult [copy] {
-    found: bool;
+    found: bool8;
     op: AsmRegisterOperation;
 }
 
@@ -331,7 +331,7 @@ public machine regop_with_sub(
 public machine regop_same(
     a: AsmRegisterOperation,
     b: AsmRegisterOperation
-) -> bool
+) -> bool8
     reaches none {
     a.kind == b.kind && a.sub == b.sub
 }
@@ -613,7 +613,7 @@ public machine regop_from_intrinsic_name(
 
 public machine regop_requires_service_authority(
     op: AsmRegisterOperation
-) -> bool
+) -> bool8
     reaches none {
     match op.kind {
         3u8 -> false,
@@ -629,7 +629,7 @@ public machine regop_requires_service_authority(
 }
 
 public data CarrierResult [copy] {
-    found: bool;
+    found: bool8;
     carrier: u8;
 }
 
@@ -707,7 +707,7 @@ public machine regop_target_applicability(
 
 public machine regop_is_admitted(
     op: AsmRegisterOperation
-) -> bool
+) -> bool8
     reaches none {
     // Some subcodes alias another catalog entry when packed. Require the exact operation.
     let decoded: AsmRegisterOpResult = regop_from_catalog_tag(regop_catalog_tag(op));
@@ -733,7 +733,7 @@ public machine hw_entry_frame_bytes(
 
 public machine hw_entry_enters_with_user_gs(
     entry: u8
-) -> bool
+) -> bool8
     reaches none {
     entry == HW_ENTRY_SYSCALL
 }
@@ -753,21 +753,21 @@ public const X86_MXCSR_CONTROL_MASK: u32 = 0xffffffc0u32;
 
 public machine is_valid_x86_cr3_root(
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     (value & X86_CR3_PAGE_ALIGNMENT_MASK) == 0u64 && value <= X86_CR3_MAX_PHYSICAL_ADDRESS
 }
 
 public machine is_canonical_x86_address(
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     value <= X86_CANONICAL_LOW_MAX || value >= X86_CANONICAL_HIGH_MIN
 }
 
 public machine is_safe_x86_trap_rflags(
     rflags: u64
-) -> bool
+) -> bool8
     reaches none {
     (rflags & 2u64) == 2u64 && (rflags & ~X86_SAFE_TRAP_RFLAGS_MASK) == 0u64
 }
@@ -775,7 +775,7 @@ public machine is_safe_x86_trap_rflags(
 public machine is_valid_x86_iret_selectors(
     cs: u64,
     ss: u64
-) -> bool
+) -> bool8
     reaches none {
     transition cs > 0xffffu64 || ss > 0xffffu64 || (cs & 4u64) != 0u64 || (ss & 4u64) != 0u64 || (cs & 0xfff8u64) == 0u64 {
         true -> false,
@@ -789,7 +789,7 @@ public machine is_valid_x86_iret_selectors(
 
 public machine is_valid_x86_star_msr(
     star: u64
-) -> bool
+) -> bool8
     reaches none {
     let kernel_cs: u64 = (star >> 32u64) & 0xffffu64;
     let sysret_base: u64 = (star >> 48u64) & 0xffffu64;
@@ -798,14 +798,14 @@ public machine is_valid_x86_star_msr(
 
 public machine is_valid_x86_lstar_msr(
     lstar: u64
-) -> bool
+) -> bool8
     reaches none {
     lstar != 0u64 && is_canonical_x86_address(lstar)
 }
 
 public machine is_canonical_fxsave_control_state(
     bytes: @[u8]
-) -> bool
+) -> bool8
     requires bytes.length >= 28u64
     reaches none {
     let fcw: u16 = (bytes[0] as u16) | ((bytes[1] as u16) << 8u16);

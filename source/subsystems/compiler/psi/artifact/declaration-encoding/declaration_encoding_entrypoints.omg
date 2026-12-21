@@ -36,7 +36,7 @@ public machine decl_decode_accessor_kind(
 
 public machine decl_codec_error_is_resource_refusal(
     code: u8
-) -> bool {
+) -> bool8 {
     |de_err|::codec_error_is_resource_refusal(code)
 }
 
@@ -47,8 +47,8 @@ public machine decl_decode_structural_access_tag(
 }
 
 public machine decl_writer_is_checking_identity(
-    checking: bool
-) -> bool {
+    checking: bool8
+) -> bool8 {
     let w: |de_wire|::WireWriter = match checking {
         true -> |de_wire|::writer_checking_identity(),
         false -> |de_wire|::writer_new()
@@ -58,13 +58,13 @@ public machine decl_writer_is_checking_identity(
 
 public machine decl_is_valid_utf8_slice(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |de_wire|::is_valid_utf8_slice(bytes)
 }
 
 public machine decl_crash_routes_are_canonical(
     tbl: @|de_cr|::CrashRouteTable
-) -> bool {
+) -> bool8 {
     |de_cr|::crash_routes_are_canonical(tbl)
 }
 
@@ -146,9 +146,9 @@ public machine decl_read_leaf_tag(
 }
 
 public machine decl_valid_closed_width(
-    address: bool,
+    address: bool8,
     bits: u16
-) -> bool {
+) -> bool8 {
     |de_it|::valid_closed_width(address, bits)
 }
 

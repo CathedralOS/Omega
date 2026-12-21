@@ -11,15 +11,15 @@ public machine canonicalize_equality_pair(
 }
 
 public machine bitwise_not_admitted(
-    is_integer_scalar: bool,
-    is_address: bool,
+    is_integer_scalar: bool8,
+    is_address: bool8,
     domain_count: u32
-) -> bool {
+) -> bool8 {
     |policy|::bitwise_not_admitted(is_integer_scalar, is_address, domain_count)
 }
 
 public machine is_valid_family(
     family: u8
-) -> bool {
+) -> bool8 {
     |unserved|::is_valid_family(family)
 }

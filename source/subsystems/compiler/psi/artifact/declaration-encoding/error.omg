@@ -30,7 +30,7 @@ public const CODEC_ERR_INVALID_OPERATION_EVIDENCE: u8 = 24u8;
 
 public machine codec_error_is_resource_refusal(
     code: u8
-) -> bool {
+) -> bool8 {
     code == CODEC_ERR_INPUT_TOO_LARGE || code == CODEC_ERR_LOAD_WORK_EXHAUSTED
 }
 
@@ -38,6 +38,6 @@ public machine codec_error_is_resource_refusal(
 // `CanonicalTerminalArtifactError::Publication` rather than a generic semantic error.
 public machine codec_error_is_publication_refusal(
     code: u8
-) -> bool {
+) -> bool8 {
     code == CODEC_ERR_INVALID_OPERATION_EVIDENCE
 }

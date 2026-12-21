@@ -21,7 +21,7 @@ public machine index(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     tokens: @[|rw_tokens|::CodeToken],
-    allow_effect_edits: bool,
+    allow_effect_edits: bool8,
     nodes: @mutable [|rw_analysis|::MachineEffectNode],
     table: @mutable Table,
     cursor: u64
@@ -36,9 +36,9 @@ public machine index(
             match header.symbol != 0 && header.root < table.items.length && header.slot < nodes.length && nodes[header.slot].rewritable {
                 true -> {
                     table.items[header.root] = header;
-                    let editable: bool = allow_effect_edits && !header.has_type_parameters && header.clauses.count != 0;
-                    nodes[header.slot].may_suspend = retained(header.suspend_modality, editable);
-                    nodes[header.slot].may_block = retained(header.block_modality, editable);
+                    let editable: bool8 = allow_effect_edits && !header.has_type_parameters && header.clauses.count != 0;
+                    nodes[header.slot].may_suspend = retained(header.suspend_modality, editable) == true;
+                    nodes[header.slot].may_block = retained(header.block_modality, editable) == true;
                 },
                 false -> {}
             };
@@ -49,8 +49,8 @@ public machine index(
 
 machine retained(
     modality: u8,
-    editable: bool
-) -> bool {
+    editable: bool8
+) -> bool8 {
     modality != |semantics|::MODALITY_NEVER && !(editable && modality == |semantics|::MODALITY_MAY)
 }
 
@@ -75,7 +75,7 @@ machine unique_machine_slot(
         false -> {
             let symbol: u32 = program.machines[slot].sym_id;
             let symbol_slot: u64 = (symbol as u64) -| 1u64;
-            let matched: bool = symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE
+            let matched: bool8 = symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE
                 && |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], name_bytes);
             transition matched {
                 true -> unique_machine_slot(resolved, program, name_bytes, slot + 1u64, machine_count, slot, match_count +| 1u64),
@@ -90,7 +90,7 @@ machine unique_machine_slot(
 machine ordinary_body(
     statements: @|flow|::StatementTable,
     body: |spans|::PageHandleSpan
-) -> bool {
+) -> bool8 {
     let first: u64 = body.start.arena_index as u64;
     transition {
         body.count == 0 -> true,
@@ -111,7 +111,7 @@ public data Header [copy] {
     symbol: u32;
     suspend_modality: u8;
     block_modality: u8;
-    has_type_parameters: bool;
+    has_type_parameters: bool8;
 }
 
 // A unique short name alone cannot identify a declaration. Bind the checked

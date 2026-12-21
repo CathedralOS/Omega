@@ -16,7 +16,7 @@ public data StructuralParamSummary [copy] {
 }
 
 public data StructuralParamLookup [copy] {
-    found: bool;
+    found: bool8;
     structural_type: u64;
     access: u8;
 }
@@ -28,7 +28,7 @@ machine paths_equal_step(
     right_start: u64,
     segment_index: u64,
     length: u64
-) -> bool
+) -> bool8
     requires left_start <= segments.length
     requires length <= segments.length - left_start
     requires right_start <= right.length
@@ -51,7 +51,7 @@ machine region_matches_path(
     segments: @[u64],
     target_path: @[u64],
     target_len: u64
-) -> bool
+) -> bool8
     requires target_len <= target_path.length {
     transition row.path_len != target_len {
         true -> false,

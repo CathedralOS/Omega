@@ -84,7 +84,7 @@ public machine capture(
     scratch: @mutable |query|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     queue: @mutable Queue
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -99,7 +99,7 @@ public machine capture(
         _ -> {
             let owner: |tickets|::Owner = execution.dependencies.native.owner;
             let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
-            let ready: bool = match result {
+            let ready: bool8 = match result {
                 |receiver|::Invocation::Completed { destination,.. } ->
                     match destination {
                         |returned|::Destination::Named { variant, length } ->
@@ -112,7 +112,7 @@ public machine capture(
                                         |page_slabs|::Stage03Allocation::Failed -> false,
                                         |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
                                             mutable storage: |run|::Run<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> in |run|::Run::Live<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> = move owned;
-                                            let checked_all: bool = check_pages_with_product(
+                                            let checked_all: bool8 = check_pages_with_product(
                                                 slot,
                                                 variant,
                                                 @execution.product_text[..length],
@@ -165,7 +165,7 @@ machine visit(
     queue: @mutable Queue,
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires cursor <= count {
     let typed_pages: @[|typing|::TypedPage] = @input_slabs.typed_pages[..];
     let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
@@ -182,7 +182,7 @@ machine visit_loop(
     queue: @mutable Queue,
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires cursor <= count
     terminates by count - cursor {
     transition {
@@ -255,7 +255,7 @@ machine select_page(
 machine author(
     build: @|frontend|::Stage06Workspace,
     row: |sites|::Selection
-) -> bool {
+) -> bool8 {
     let id: u64 = row.site.machine_id;
     transition {
         id == 0 || id >(build.lowered.machine_count as u64) || id > build.lowered.machines.length -> false,
@@ -343,7 +343,7 @@ machine pin(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue
-) -> bool
+) -> bool8
     crashes? Trap {
     let joined: |pages|::Pages = |pages|::join(
         library,
@@ -415,7 +415,7 @@ machine check_pages_with_product(
     slots: @mutable [|frontend|::Stage03Workspace],
     queue: @mutable Queue,
     limit: u64
-) -> bool
+) -> bool8
     crashes? Trap {
     transition slots.length > 0 {
         false -> false,
@@ -441,7 +441,7 @@ machine check_pages(
     queue: @mutable Queue,
     index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index
     crashes? Trap {
@@ -501,7 +501,7 @@ machine verify_group(
     queue: @mutable Queue,
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires cursor <= count
     terminates by count - cursor
     crashes? Trap {
@@ -542,7 +542,7 @@ machine verify_group(
 // An unsupported Build closure cannot supply a package commitment.
 machine absorb(
     scratch: @mutable |query|::Workspace
-) -> bool {
+) -> bool8 {
     let count: u64 = scratch.inputs.prepared.file_count;
     let used: u64 = scratch.inputs.prepared.byte_count;
     transition {

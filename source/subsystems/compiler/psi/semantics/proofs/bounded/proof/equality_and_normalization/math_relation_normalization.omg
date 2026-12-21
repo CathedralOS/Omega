@@ -18,7 +18,7 @@ public data RelationRow [copy] {
     domain: RelationDomain;
     op: RelationOp;
     carrier_id: u16;
-    is_computational: bool;
+    is_computational: bool8;
     left_id: i64;
     right_id: i64;
 }
@@ -26,7 +26,7 @@ public data RelationRow [copy] {
 machine domains_equal(
     a: RelationDomain,
     b: RelationDomain
-) -> bool {
+) -> bool8 {
     match a {
         RelationDomain::Fixed ->
             match b {
@@ -49,7 +49,7 @@ machine domains_equal(
 machine ops_equal(
     a: RelationOp,
     b: RelationOp
-) -> bool {
+) -> bool8 {
     match a {
         RelationOp::Equal ->
             match b {
@@ -72,14 +72,14 @@ machine ops_equal(
 machine rows_equal(
     a: RelationRow,
     b: RelationRow
-) -> bool {
+) -> bool8 {
     domains_equal(a.domain, b.domain) && ops_equal(a.op, b.op) && a.carrier_id == b.carrier_id && a.is_computational == b.is_computational && a.left_id == b.left_id
         && a.right_id == b.right_id
 }
 
 machine is_fixed(
     d: RelationDomain
-) -> bool {
+) -> bool8 {
     match d {
         RelationDomain::Fixed -> true,
         _ -> false
@@ -88,7 +88,7 @@ machine is_fixed(
 
 machine is_math(
     d: RelationDomain
-) -> bool {
+) -> bool8 {
     match d {
         RelationDomain::Math -> true,
         _ -> false
@@ -98,7 +98,7 @@ machine is_math(
 machine lifted_fixed_matches_math(
     fixed_row: RelationRow,
     math_row: RelationRow
-) -> bool {
+) -> bool8 {
     match !fixed_row.is_computational || !ops_equal(fixed_row.op, math_row.op) {
         true -> false,
         false ->
@@ -122,7 +122,7 @@ machine lifted_fixed_matches_math(
 public machine propositions_match_normalized(
     retained: RelationRow,
     requested: RelationRow
-) -> bool {
+) -> bool8 {
     match rows_equal(retained, requested) {
         true -> true,
         false ->

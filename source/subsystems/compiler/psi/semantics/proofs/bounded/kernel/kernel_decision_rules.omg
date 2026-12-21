@@ -47,7 +47,7 @@ public data AdditiveCmp [copy] {
 }
 
 public data BoundEndpoint [copy] {
-    present: bool;
+    present: bool8;
     value: i64;
 }
 
@@ -66,7 +66,7 @@ machine width_mask_u64(
 
 machine sign_bias_u64(
     width: u16,
-    signed: bool
+    signed: bool8
 ) -> u64
     requires width >= 1u16 && width <= 64u16 {
     match signed {
@@ -84,7 +84,7 @@ machine sign_bias_u64(
 public machine decide_bitwise_relation_into(
     rel: u8,
     width: u16,
-    signed: bool,
+    signed: bool8,
     num_atoms: u8,
     tape: @[BitwiseOp],
     left_slot: u8,
@@ -110,13 +110,13 @@ public machine decide_bitwise_relation_into(
         tape: @[BitwiseOp],
         num_atoms: u8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= tape.length
         terminates by tape.length - i {
         transition i < tape.length {
             true -> {
                 let op: BitwiseOp = tape[i];
-                let ok: bool = match op.kind {
+                let ok: bool8 = match op.kind {
                     0u8 -> op.a < num_atoms,
                     1u8 -> true,
                     2u8 -> (op.a as u64) < i,
@@ -280,7 +280,7 @@ public machine decide_bitwise_relation_into(
 public machine decide_bitwise_relation(
     rel: u8,
     width: u16,
-    signed: bool,
+    signed: bool8,
     num_atoms: u8,
     tape: @[BitwiseOp],
     left_slot: u8,
@@ -301,14 +301,14 @@ public machine decide_bitwise_relation(
 // Mirrors `kernel/additive_comparison/additive_comparison.rs::establishes` 1:1.
 public machine decide_additive_dfa_into(
     width: u16,
-    signed: bool,
+    signed: bool8,
     num_atoms: u8,
     state_bits: u8,
     terms: @[AdditiveOp],
     cmps: @[AdditiveCmp],
     required_mask: u16,
     goal_bit: u16,
-    vals: @mutable [bool]
+    vals: @mutable [bool8]
 ) -> u8 {
     match width < 1u16 || width > 64u16 || num_atoms > 6u8 || state_bits == 0u8 || state_bits > 10u8 {
         true -> KERNEL_DECIDE_LIMIT,
@@ -317,7 +317,7 @@ public machine decide_additive_dfa_into(
                 true -> KERNEL_DECIDE_LIMIT,
                 _ -> {
                     let state_mask: u16 = ((1u32 << (state_bits as u32)) - 1u32) as u16;
-                    let masks_ok: bool = (required_mask & state_mask) == required_mask && goal_bit != 0u16 && (goal_bit & state_mask) == goal_bit;
+                    let masks_ok: bool8 = (required_mask & state_mask) == required_mask && goal_bit != 0u16 && (goal_bit & state_mask) == goal_bit;
                     match !masks_ok || !terms_valid(terms, num_atoms, state_mask, 0u64) || !cmps_valid(cmps, terms.length, state_mask, 0u64) {
                         true -> KERNEL_DECIDE_LIMIT,
                         _ -> {
@@ -357,13 +357,13 @@ public machine decide_additive_dfa_into(
         num_atoms: u8,
         state_mask: u16,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= terms.length
         terminates by terms.length - i {
         transition i < terms.length {
             true -> {
                 let op: AdditiveOp = terms[i];
-                let ok: bool = match op.kind {
+                let ok: bool8 = match op.kind {
                     0u8 -> op.a < num_atoms,
                     1u8 -> true,
                     2u8 -> (op.a as u64) < i && (op.b as u64) < i && op.carry_bit != 0u16 && (op.carry_bit & state_mask) == op.carry_bit,
@@ -384,13 +384,13 @@ public machine decide_additive_dfa_into(
         terms_len: u64,
         state_mask: u16,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= cmps.length
         terminates by cmps.length - i {
         transition i < cmps.length {
             true -> {
                 let c: AdditiveCmp = cmps[i];
-                let ok: bool = c.rel <= REL_LE && (c.left as u64) < terms_len && (c.right as u64) < terms_len && c.state_bit != 0u16 && (c.state_bit & state_mask) == c.state_bit;
+                let ok: bool8 = c.rel <= REL_LE && (c.left as u64) < terms_len && (c.right as u64) < terms_len && c.state_bit != 0u16 && (c.state_bit & state_mask) == c.state_bit;
                 match ok {
                     true -> cmps_valid(cmps, terms_len, state_mask, i + 1u64),
                     _ -> false
@@ -431,7 +431,7 @@ public machine decide_additive_dfa_into(
     }
 
     machine zero_bool(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         len: u64,
         i: u64
     )
@@ -468,12 +468,12 @@ public machine decide_additive_dfa_into(
 
     machine eval_step(
         pos: u16,
-        sign_bit: bool,
+        sign_bit: bool8,
         row: u64,
         before: u16,
         terms: @[AdditiveOp],
         cmps: @[AdditiveCmp],
-        vals: @mutable [bool]
+        vals: @mutable [bool8]
     ) -> u16
         requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length {
         let after_terms: u16 = eval_terms(pos, row, before, terms, vals, 0u64, 0u16);
@@ -484,7 +484,7 @@ public machine decide_additive_dfa_into(
             row: u64,
             before: u16,
             terms: @[AdditiveOp],
-            vals: @mutable [bool],
+            vals: @mutable [bool8],
             i: u64,
             after: u16
         ) -> u16
@@ -516,14 +516,14 @@ public machine decide_additive_dfa_into(
                                 true -> op.b as u64,
                                 _ -> 0u64
                             };
-                            let a: bool = vals[ai];
-                            let b: bool = vals[bi];
-                            let c: bool = (before & op.carry_bit) != 0u16;
-                            let ci: bool = match op.kind == ADD_WRAP_ADD {
+                            let a: bool8 = vals[ai];
+                            let b: bool8 = vals[bi];
+                            let c: bool8 = (before & op.carry_bit) != 0u16;
+                            let ci: bool8 = match op.kind == ADD_WRAP_ADD {
                                 true -> a,
                                 _ -> !a
                             };
-                            let next_carry: bool = (ci && b) || ((ci != b) && c);
+                            let next_carry: bool8 = (ci && b) || ((ci != b) && c);
                             let next_after: u16 = match next_carry {
                                 true -> after | op.carry_bit,
                                 _ -> after
@@ -538,11 +538,11 @@ public machine decide_additive_dfa_into(
         }
 
         machine eval_cmps(
-            sign_bit: bool,
+            sign_bit: bool8,
             before: u16,
             cmps: @[AdditiveCmp],
             terms_len: u64,
-            vals: @[bool],
+            vals: @[bool8],
             i: u64,
             after: u16
         ) -> u16
@@ -559,10 +559,10 @@ public machine decide_additive_dfa_into(
                         true -> cmp.right as u64,
                         _ -> 0u64
                     };
-                    let a: bool = vals[li] != sign_bit;
-                    let b: bool = vals[ri] != sign_bit;
-                    let prev: bool = (before & cmp.state_bit) != 0u16;
-                    let yes: bool = match cmp.rel == REL_EQ {
+                    let a: bool8 = vals[li] != sign_bit;
+                    let b: bool8 = vals[ri] != sign_bit;
+                    let prev: bool8 = (before & cmp.state_bit) != 0u16;
+                    let yes: bool8 = match cmp.rel == REL_EQ {
                         true -> prev && (a == b),
                         _ ->
                             match a == b {
@@ -583,7 +583,7 @@ public machine decide_additive_dfa_into(
 
     machine expand_rows(
         pos: u16,
-        sign_bit: bool,
+        sign_bit: bool8,
         before: u16,
         rows: u64,
         row: u64,
@@ -592,7 +592,7 @@ public machine decide_additive_dfa_into(
         next_states: @mutable [u16],
         next_len: u64,
         seen_bits: @mutable [u64],
-        vals: @mutable [bool]
+        vals: @mutable [bool8]
     ) -> u64
         requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
         requires next_states.length == 1024u64 && seen_bits.length == 16u64
@@ -624,7 +624,7 @@ public machine decide_additive_dfa_into(
 
     machine expand_layer(
         pos: u16,
-        sign_bit: bool,
+        sign_bit: bool8,
         rows: u64,
         terms: @[AdditiveOp],
         cmps: @[AdditiveCmp],
@@ -634,7 +634,7 @@ public machine decide_additive_dfa_into(
         next_states: @mutable [u16],
         next_len: u64,
         seen_bits: @mutable [u64],
-        vals: @mutable [bool]
+        vals: @mutable [bool8]
     ) -> u64
         requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
         requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
@@ -695,7 +695,7 @@ public machine decide_additive_dfa_into(
 
     machine run_positions(
         width: u16,
-        signed: bool,
+        signed: bool8,
         rows: u64,
         terms: @[AdditiveOp],
         cmps: @[AdditiveCmp],
@@ -705,7 +705,7 @@ public machine decide_additive_dfa_into(
         cur_len: u64,
         next_states: @mutable [u16],
         seen_bits: @mutable [u64],
-        vals: @mutable [bool],
+        vals: @mutable [bool8],
         pos: u16
     ) -> u8
         requires width >= 1u16 && width <= 64u16 && pos <= width && rows <= 64u64
@@ -715,7 +715,7 @@ public machine decide_additive_dfa_into(
         terminates by width - pos {
         transition pos < width {
             true -> {
-                let sign_bit: bool = (pos + 1u16 == width) && signed;
+                let sign_bit: bool8 = (pos + 1u16 == width) && signed;
                 let nlen: u64 = expand_layer(pos, sign_bit, rows, terms, cmps, cur_states, cur_len, 0u64, next_states, 0u64, seen_bits, vals);
                 copy_and_clear(next_states, cur_states, seen_bits, nlen, 0u64);
                 run_positions(width, signed, rows, terms, cmps, required_mask, goal_bit, cur_states, nlen, next_states, seen_bits, vals, pos + 1u16)
@@ -728,7 +728,7 @@ public machine decide_additive_dfa_into(
 // Convenience wrapper with a 64-term stack scratch buffer.
 public machine decide_additive_dfa(
     width: u16,
-    signed: bool,
+    signed: bool8,
     num_atoms: u8,
     state_bits: u8,
     terms: @[AdditiveOp],
@@ -739,7 +739,7 @@ public machine decide_additive_dfa(
     match terms.length > 64u64 {
         true -> KERNEL_DECIDE_LIMIT,
         _ -> {
-            mutable vals: [bool; 64];
+            mutable vals: [bool8; 64];
             decide_additive_dfa_into(width, signed, num_atoms, state_bits, terms, cmps, required_mask, goal_bit, @mutable vals[..])
         }
     }
@@ -762,9 +762,9 @@ machine abs_minus_one_i64(
 public machine decide_unconditional_remainder_bound(
     divisor: i64,
     bound: i64,
-    term_on_left: bool,
-    strict: bool
-) -> bool {
+    term_on_left: bool8,
+    strict: bool8
+) -> bool8 {
     match divisor == 0i64 || divisor <= -9223372036854775807i64 {
         true -> false,
         _ -> {
@@ -791,14 +791,14 @@ public machine decide_unconditional_remainder_bound(
 // plus remainder sign bounds and same-quotient-bucket monotonicity window.
 // Mirrors `kernel/quotient_remainder.rs::quotient_or_remainder_implication` 1:1.
 public machine decide_quotient_or_remainder_implication(
-    is_quotient: bool,
+    is_quotient: bool8,
     divisor: i64,
     lower: BoundEndpoint,
     upper: BoundEndpoint,
     bound: i64,
-    term_on_left: bool,
-    strict: bool
-) -> bool {
+    term_on_left: bool8,
+    strict: bool8
+) -> bool8 {
     match divisor == 0i64 || divisor <= -9223372036854775807i64 {
         true -> false,
         _ ->
@@ -807,7 +807,7 @@ public machine decide_quotient_or_remainder_implication(
                 _ ->
                     match is_quotient {
                         true -> {
-                            let positive: bool = divisor > 0i64;
+                            let positive: bool8 = divisor > 0i64;
                             let ep: BoundEndpoint = match term_on_left {
                                 true ->
                                     match positive {
@@ -850,7 +850,7 @@ public machine decide_quotient_or_remainder_implication(
                                             let q_lo: i64 = lower.value / divisor;
                                             let r_lo: i64 = lower.value % divisor;
                                             let q_hi: i64 = upper.value / divisor;
-                                            let same_sign: bool = (lower.value >= 0i64 && upper.value >= 0i64) || (lower.value <= 0i64 && upper.value <= 0i64);
+                                            let same_sign: bool8 = (lower.value >= 0i64 && upper.value >= 0i64) || (lower.value <= 0i64 && upper.value <= 0i64);
                                             match same_sign && q_lo == q_hi {
                                                 true -> r_lo,
                                                 _ ->
@@ -875,7 +875,7 @@ public machine decide_quotient_or_remainder_implication(
                                             let q_lo: i64 = lower.value / divisor;
                                             let q_hi: i64 = upper.value / divisor;
                                             let r_hi: i64 = upper.value % divisor;
-                                            let same_sign: bool = (lower.value >= 0i64 && upper.value >= 0i64) || (lower.value <= 0i64 && upper.value <= 0i64);
+                                            let same_sign: bool8 = (lower.value >= 0i64 && upper.value >= 0i64) || (lower.value <= 0i64 && upper.value <= 0i64);
                                             match same_sign && q_lo == q_hi {
                                                 true -> r_hi,
                                                 _ ->
@@ -933,16 +933,16 @@ public data IntMathTermNode [copy] {
 }
 
 public data QuotientReconstruction [copy] {
-    matched: bool;
+    matched: bool8;
     dividend: u16;
     divisor: u16;
-    dividend_first: bool;
-    remainder_first: bool;
-    divisor_first: bool;
+    dividend_first: bool8;
+    remainder_first: bool8;
+    divisor_first: bool8;
 }
 
 data ClosedEvalResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -963,7 +963,7 @@ machine imt_equal(
     a: u16,
     b: u16,
     max_steps: u64
-) -> bool {
+) -> bool8 {
     mutable stack_a: [u16; 32];
     mutable stack_b: [u16; 32];
     stack_a[0u64] = a;
@@ -976,7 +976,7 @@ machine imt_equal(
         sb: @mutable [u16],
         sp: u64,
         steps_left: u64
-    ) -> bool
+    ) -> bool8
         requires sa.length == 32u64 && sb.length == 32u64
         requires sp <= 32u64
         terminates by steps_left {
@@ -1091,7 +1091,7 @@ machine checked_mul_i64(
             match a == 0i64 || b == 0i64 {
                 true -> ClosedEvalResult { ok: true, value: 0i64 },
                 false -> {
-                    let neg: bool = (a < 0i64) != (b < 0i64);
+                    let neg: bool8 = (a < 0i64) != (b < 0i64);
                     let abs_a_i: i64 = match a < 0i64 {
                         true -> 0i64 - a,
                         false -> a
@@ -1142,7 +1142,7 @@ machine eval_closed_imt(
         fstages: @mutable [u8],
         flhs: @mutable [i64],
         sp: u64,
-        has_child_val: bool,
+        has_child_val: bool8,
         child_val: i64,
         steps_left: u64
     ) -> ClosedEvalResult
@@ -1249,8 +1249,8 @@ machine try_match_product_and_remainder(
     dividend: u16,
     product: u16,
     remainder: u16,
-    dividend_first: bool,
-    remainder_first: bool
+    dividend_first: bool8,
+    remainder_first: bool8
 ) -> QuotientReconstruction {
     let pi: u64 = product as u64;
     let ri: u64 = remainder as u64;
@@ -1265,7 +1265,7 @@ machine try_match_product_and_remainder(
                     let divisor: u16 = rem_node.right;
                     let fi: u64 = prod_node.left as u64;
                     let si: u64 = prod_node.right as u64;
-                    let match_quot_first: bool = match fi < nodes.length {
+                    let match_quot_first: bool8 = match fi < nodes.length {
                         false -> false,
                         true -> {
                             let qn: IntMathTermNode = nodes[fi];
@@ -1284,7 +1284,7 @@ machine try_match_product_and_remainder(
                                 divisor_first: false
                             },
                         false -> {
-                            let match_div_first: bool = match si < nodes.length {
+                            let match_div_first: bool8 = match si < nodes.length {
                                 false -> false,
                                 true -> {
                                     let qn: IntMathTermNode = nodes[si];
@@ -1316,7 +1316,7 @@ machine try_match_reconstruction_side(
     nodes: @[IntMathTermNode],
     dividend: u16,
     expression: u16,
-    dividend_first: bool
+    dividend_first: bool8
 ) -> QuotientReconstruction {
     let ei: u64 = expression as u64;
     match ei < nodes.length {
@@ -1364,7 +1364,7 @@ public machine decide_quotient_reconstruction(
     nodes: @[IntMathTermNode],
     left_root: u16,
     right_root: u16
-) -> bool {
+) -> bool8 {
     let parts: QuotientReconstruction = match_quotient_reconstruction_parts(nodes, left_root, right_root);
     match parts.matched {
         false -> false,

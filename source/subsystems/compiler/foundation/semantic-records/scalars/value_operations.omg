@@ -57,7 +57,7 @@ public data PropWorkScratch {
     comm_frames: [CommutativeFrame; 16];
     expr_scratch: |expression_ops|::ExprWorkScratch;
     math_scratch: |expression_ops|::ExprWorkScratch;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -67,7 +67,7 @@ public data PropWorkScratch {
 // Mirrors `is_atomic_proposition` in `propositions/value_operations.rs`.
 public machine full_prop_is_atomic(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind != |value_ids|::FULL_PROP_CONJUNCTION && kind != |value_ids|::FULL_PROP_DISJUNCTION && kind != |value_ids|::FULL_PROP_IMPLICATION && kind != |value_ids|::FULL_PROP_IS_MERE
         && kind != |value_ids|::FULL_PROP_SQUASH && kind != |value_ids|::FULL_PROP_BOXED && kind != |value_ids|::FULL_PROP_UNIVERSAL
 }
@@ -172,7 +172,7 @@ machine clamp_u64(
 
 machine push_prop_step_slice(
     steps: @mutable [PropWorkStep],
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     stack_len: u64,
     step: PropWorkStep
 ) -> u64
@@ -215,7 +215,7 @@ public machine full_prop_cmp_into(
     steps: @mutable [PropWorkStep],
     math_steps: @mutable [|expression_ops|::ExprPairStep],
     scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     $overflowed = false;
     match steps.length == 0u64 {
@@ -279,7 +279,7 @@ public machine full_prop_cmp_into(
         steps: @mutable [PropWorkStep],
         math_steps: @mutable [|expression_ops|::ExprPairStep],
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u8
@@ -392,7 +392,7 @@ public machine full_prop_cmp_into(
         steps: @mutable [PropWorkStep],
         math_steps: @mutable [|expression_ops|::ExprPairStep],
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -515,7 +515,7 @@ public machine full_prop_cmp_into(
         steps: @mutable [PropWorkStep],
         math_steps: @mutable [|expression_ops|::ExprPairStep],
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -687,7 +687,7 @@ public machine full_prop_cmp_into(
         right_start: u64,
         remaining: u64,
         steps: @mutable [PropWorkStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
@@ -741,7 +741,7 @@ public machine full_prop_cmp_into(
         sub_step_budget: u64,
         math_steps: @mutable [|expression_ops|::ExprPairStep],
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u8
         requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length {
         match kind <= 11u8 {
@@ -808,9 +808,9 @@ public machine full_prop_cmp_into(
         right_a: u16,
         sub_step_budget: u64,
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u8 {
-        mutable sub_ovf: bool = false;
+        mutable sub_ovf: bool8 = false;
         let ord: u8 = |expression_ops|::scalar_term_cmp_into(
             left_scalar_nodes,
             left_scalar_projections,
@@ -854,7 +854,7 @@ public machine full_prop_cmp_into(
         right_b: u16,
         sub_step_budget: u64,
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u8 {
         let first_ord: u8 = cmp_scalar_one(
             left_scalar_nodes,
@@ -916,9 +916,9 @@ public machine full_prop_cmp_into(
         sub_step_budget: u64,
         math_steps: @mutable [|expression_ops|::ExprPairStep],
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u8 {
-        mutable sub_ovf: bool = false;
+        mutable sub_ovf: bool8 = false;
         let first_ord: u8 = |expression_ops|::integer_math_cmp_into(
             left_math_nodes,
             left_scalar_nodes,
@@ -1001,7 +1001,7 @@ public machine full_prop_cmp_into(
         sub_step_budget: u64,
         math_steps: @mutable [|expression_ops|::ExprPairStep],
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u8
         requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length {
         match kind {
@@ -1226,7 +1226,7 @@ public machine full_prop_cmp_into(
         kind: u8,
         sub_step_budget: u64,
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u8
         requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length {
         match kind {
@@ -1429,8 +1429,8 @@ public machine full_prop_eq_into(
     steps: @mutable [PropWorkStep],
     math_steps: @mutable [|expression_ops|::ExprPairStep],
     scalar_steps: @mutable [|expression_ops|::ExprPairStep],
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     full_prop_cmp_into(
         left_prop_nodes,
         left_prop_children,
@@ -1468,7 +1468,7 @@ public machine full_prop_eq(
     right_scalars: @|scalar_terms|::FullScalarArena,
     right_root: u16,
     scratch: @mutable PropWorkScratch
-) -> bool {
+) -> bool8 {
     full_prop_cmp(left_props, left_maths, left_scalars, left_root, right_props, right_maths, right_scalars, right_root, scratch) == |expression_ops|::EXPR_CMP_EQ
 }
 
@@ -1478,7 +1478,7 @@ public machine full_prop_eq(
 
 machine push_prop_hash_slice(
     hash_stack: @mutable [u16],
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     stack_len: u64,
     prop_node: u16
 ) -> u64
@@ -1510,7 +1510,7 @@ public machine full_prop_hash_into_slice(
     hash_stack: @mutable [u16],
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
     match hash_stack.length == 0u64 {
@@ -1555,7 +1555,7 @@ public machine full_prop_hash_into_slice(
         hash_stack: @mutable [u16],
         math_hash_stack: @mutable [u16],
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u64
@@ -1626,7 +1626,7 @@ public machine full_prop_hash_into_slice(
         hash_stack: @mutable [u16],
         math_hash_stack: @mutable [u16],
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u64
@@ -1710,7 +1710,7 @@ public machine full_prop_hash_into_slice(
         hash_stack: @mutable [u16],
         math_hash_stack: @mutable [u16],
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u64
@@ -1802,7 +1802,7 @@ public machine full_prop_hash_into_slice(
         start: u64,
         remaining: u64,
         hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
@@ -1834,9 +1834,9 @@ public machine full_prop_hash_into_slice(
         node: u16,
         sub_step_budget: u64,
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u64 {
-        mutable sub_ovf: bool = false;
+        mutable sub_ovf: bool8 = false;
         let out: u64 = |expression_ops|::scalar_term_hash_into_slice(
             state,
             scalar_nodes,
@@ -1869,7 +1869,7 @@ public machine full_prop_hash_into_slice(
         right_node: u16,
         sub_step_budget: u64,
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u64 {
         let after_left: u64 = hash_scalar_one(
             state,
@@ -1910,9 +1910,9 @@ public machine full_prop_hash_into_slice(
         sub_step_budget: u64,
         math_hash_stack: @mutable [u16],
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u64 {
-        mutable sub_ovf: bool = false;
+        mutable sub_ovf: bool8 = false;
         let after_left: u64 = |expression_ops|::integer_math_hash_into_slice(
             state,
             math_nodes,
@@ -1970,7 +1970,7 @@ public machine full_prop_hash_into_slice(
         sub_step_budget: u64,
         math_hash_stack: @mutable [u16],
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool
+        overflowed: @mutable bool8
     ) -> u64
         requires prop_idx < prop_nodes.length {
         match kind {
@@ -2224,7 +2224,7 @@ public machine full_prop_hash_slice(
     hash_stack: @mutable [u16],
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     full_prop_hash_into_slice(
         |expression_ops|::HASH_OFFSET_BASIS,
@@ -2582,7 +2582,7 @@ public machine full_prop_validate_node_slice(
         match left_node < math_nodes.length && right_node < math_nodes.length {
             false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                mutable ovf: bool = false;
+                mutable ovf: bool8 = false;
                 let ord: u8 = |expression_ops|::integer_math_cmp_into(
                     math_nodes,
                     scalar_nodes,
@@ -2655,7 +2655,7 @@ public machine full_prop_validate_node_slice(
                         match |scalar_terms|::ieee_float_cmp_is_symmetric(prop_nodes[prop_index].float_cmp_kind) {
                             false -> FULL_PROP_OK,
                             true -> {
-                                mutable ovf: bool = false;
+                                mutable ovf: bool8 = false;
                                 let ord: u8 = |expression_ops|::scalar_term_cmp_into(
                                     scalar_nodes,
                                     scalar_projections,
@@ -2696,7 +2696,7 @@ public machine full_prop_validate_node_slice(
             true -> {
                 let source_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[source_node]);
                 let target_ty: |integer_types|::IntegerType = prop_nodes[prop_index].target_int_type;
-                let target_fixed: bool = target_ty.carrier == |scalars|::INT_CARRIER_FIXED && !target_ty.width.is_param && target_ty.width.bits >= 1u16
+                let target_fixed: bool8 = target_ty.carrier == |scalars|::INT_CARRIER_FIXED && !target_ty.width.is_param && target_ty.width.bits >= 1u16
                     && target_ty.width.bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
                 match source_ty.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT && target_fixed {
                     true -> FULL_PROP_OK,
@@ -2714,7 +2714,7 @@ public machine full_prop_validate_node_slice(
             false -> FULL_PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 let source_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[source_node]);
-                let source_fixed: bool = source_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && source_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
+                let source_fixed: bool8 = source_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && source_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
                     && source_ty.int_bits >= 1u16 && source_ty.int_bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
                 match source_fixed {
                     true -> FULL_PROP_OK,
@@ -2775,9 +2775,9 @@ public machine full_prop_validate_node_slice(
             true -> {
                 let first_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[first_node]);
                 let second_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[second_node]);
-                let first_ok: bool = first_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && first_ty.int_carrier == |scalars|::INT_CARRIER_FIXED && first_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED
-                    && first_ty.int_bits == first_bits;
-                let second_ok: bool = second_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && second_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
+                let first_ok: bool8 = first_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && first_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
+                    && first_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED && first_ty.int_bits == first_bits;
+                let second_ok: bool8 = second_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && second_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
                     && second_ty.int_sign == |integer_carrier|::SIGN_UNSIGNED && second_ty.int_bits == second_bits;
                 match first_ok && second_ok {
                     true -> FULL_PROP_OK,
@@ -2971,7 +2971,7 @@ public machine full_prop_same_commutative_into(
     steps: @mutable [PropWorkStep],
     math_steps: @mutable [|expression_ops|::ExprPairStep],
     scalar_steps: @mutable [|expression_ops|::ExprPairStep]
-) -> bool {
+) -> bool8 {
     let clamped_budget: u64 = clamp_u64(step_budget, MAX_COMM_STEP_BUDGET);
     enter_pair(
         prop_nodes,
@@ -3011,7 +3011,7 @@ public machine full_prop_same_commutative_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         frame_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires frame_len <= comm_frames.length && remaining_steps <= MAX_COMM_STEP_BUDGET
         terminates by remaining_steps * 4u64 + 3u64 {
         match remaining_steps == 0u64 {
@@ -3104,7 +3104,7 @@ public machine full_prop_same_commutative_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         frame_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires left_idx < prop_nodes.length
             && right_idx < prop_nodes.length
             && left_idx <= 65535u64
@@ -3142,8 +3142,8 @@ public machine full_prop_same_commutative_into(
                         let left_b: u16 = prop_nodes[left_idx].right_node;
                         let right_a: u16 = prop_nodes[right_idx].left_node;
                         let right_b: u16 = prop_nodes[right_idx].right_node;
-                        mutable ovf: bool = false;
-                        let direct: bool = |expression_ops|::scalar_term_eq_into(
+                        mutable ovf: bool8 = false;
+                        let direct: bool8 = |expression_ops|::scalar_term_eq_into(
                             scalar_nodes,
                             scalar_projections,
                             scalar_path_segments,
@@ -3176,7 +3176,7 @@ public machine full_prop_same_commutative_into(
                             scalar_steps,
                             @mutable ovf
                         );
-                        let matched: bool = match direct {
+                        let matched: bool8 = match direct {
                             true -> true,
                             false ->
                                 |expression_ops|::scalar_term_eq_into(
@@ -3255,8 +3255,8 @@ public machine full_prop_same_commutative_into(
                                     remaining_steps
                                 ),
                             false -> {
-                                mutable ovf: bool = false;
-                                let matched: bool = full_prop_eq_into(
+                                mutable ovf: bool8 = false;
+                                let matched: bool8 = full_prop_eq_into(
                                     prop_nodes,
                                     prop_children,
                                     math_nodes,
@@ -3323,7 +3323,7 @@ public machine full_prop_same_commutative_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         frame_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires left_idx < prop_nodes.length
             && right_idx < prop_nodes.length
             && left_idx <= 65535u64
@@ -3383,8 +3383,8 @@ public machine full_prop_same_commutative_into(
                     false ->
                         match frame_len >= comm_frames.length || left_start >= prop_children.length || right_start >= prop_children.length {
                             true -> {
-                                mutable ovf: bool = false;
-                                let fallback: bool = full_prop_eq_into(
+                                mutable ovf: bool8 = false;
+                                let fallback: bool8 = full_prop_eq_into(
                                     prop_nodes,
                                     prop_children,
                                     math_nodes,
@@ -3473,7 +3473,7 @@ public machine full_prop_same_commutative_into(
         scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
         scalar_arguments: @[u16],
         scalar_limbs: @[u64],
-        child_matched: bool,
+        child_matched: bool8,
         sub_step_budget: u64,
         comm_frames: @mutable [CommutativeFrame],
         steps: @mutable [PropWorkStep],
@@ -3481,7 +3481,7 @@ public machine full_prop_same_commutative_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         frame_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires frame_len <= comm_frames.length && remaining_steps <= MAX_COMM_STEP_BUDGET
         terminates by remaining_steps * 4u64 + 3u64 {
         match frame_len == 0u64 {
@@ -3550,7 +3550,7 @@ public machine full_prop_same_commutative_into(
         scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
         scalar_arguments: @[u16],
         scalar_limbs: @[u64],
-        child_matched: bool,
+        child_matched: bool8,
         frame: CommutativeFrame,
         top: u64,
         sub_step_budget: u64,
@@ -3560,7 +3560,7 @@ public machine full_prop_same_commutative_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         frame_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= MAX_COMM_STEP_BUDGET
         terminates by remaining_steps * 4u64 + 2u64 {
         let right_start: u64 = frame.right_start as u64;
@@ -3610,7 +3610,7 @@ public machine full_prop_same_commutative_into(
                             true -> right_end - right_start,
                             false -> 0u64
                         };
-                        let all_masked: bool = right_count > 0u64 && right_count <= 64u64 && next_mask == (18446744073709551615u64 >>(64u64 - right_count));
+                        let all_masked: bool8 = right_count > 0u64 && right_count <= 64u64 && next_mask == (18446744073709551615u64 >>(64u64 - right_count));
                         match all_masked {
                             true ->
                                 resume_frame(
@@ -3720,7 +3720,7 @@ public machine full_prop_same_commutative_into(
         scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
         scalar_arguments: @[u16],
         scalar_limbs: @[u64],
-        child_matched: bool,
+        child_matched: bool8,
         frame: CommutativeFrame,
         top: u64,
         sub_step_budget: u64,
@@ -3730,7 +3730,7 @@ public machine full_prop_same_commutative_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         frame_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires top < frame_len && frame_len <= comm_frames.length && remaining_steps >= 1u64 && remaining_steps <= MAX_COMM_STEP_BUDGET
         terminates by remaining_steps * 4u64 + 2u64 {
         let right_start: u64 = frame.right_start as u64;
@@ -3835,7 +3835,7 @@ public machine full_prop_same_commutative_into(
         scalar_steps: @mutable [|expression_ops|::ExprPairStep],
         frame_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires top < frame_len
             && frame_len <= comm_frames.length
             && left_start <= 65535u64
@@ -3908,7 +3908,7 @@ public machine full_prop_same_commutative_into(
                     true -> position - right_start,
                     false -> 64u64
                 };
-                let already_matched: bool = offset < 64u64 && ((mask >> offset) & 1u64) != 0u64;
+                let already_matched: bool8 = offset < 64u64 && ((mask >> offset) & 1u64) != 0u64;
                 match already_matched {
                     true -> skip_masked_right(position + 1u64, right_start, right_end, mask),
                     false -> position
@@ -3925,7 +3925,7 @@ public machine full_prop_same_commutative(
     left_root: u16,
     right_root: u16,
     scratch: @mutable PropWorkScratch
-) -> bool {
+) -> bool8 {
     let pn: u64 = clamp_u64(props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
     let pc: u64 = clamp_u64(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
     let mn: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);

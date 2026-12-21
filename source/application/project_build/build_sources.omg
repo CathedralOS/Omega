@@ -39,7 +39,7 @@ const FILE_CAPACITY: u64 = 1 + |prelude|::FILE_CAPACITY;
 
 public data Reservations {
     requests: |authored|::EntryImports;
-    entries: [bool; |authored|::LOCAL_PATH_CAPACITY];
+    entries: [bool8; |authored|::LOCAL_PATH_CAPACITY];
 }
 
 // The frozen snapshot spans the successor and all its local imports.
@@ -72,7 +72,7 @@ public data Workspace {
     // Only a registered Product capture can read this snapshot. Ordinary
     // source and Build callers never inherit the previous target's grants.
     packages: |packages|::Closure;
-    child: bool;
+    child: bool8;
     selected: |execution|::BuildMachineSelectResult;
     entered_machine: |execution|::TypedMachineCandidate;
     entered_kind: u8;
@@ -114,7 +114,7 @@ machine copy_into(
 // lookup or test capture on its own has no such source of package files.
 public data Access<'library> [copy] {
     case Local;
-    case Application(registered: bool, library: |bundled|::View<'library>);
+    case Application(registered: bool8, library: |bundled|::View<'library>);
 }
 
 // The selected entry is Product source zero. Other bound files follow
@@ -127,7 +127,7 @@ public data Entries<'stage> [copy] {
 public data Origin<'stage, 'library> [copy] {
     case Build;
     case Product;
-    case Bound(inputs: @'stage Workspace, entries: Entries<'stage>, frozen: bool, access: Access<'library>, author: |custody|::SourceFile);
+    case Bound(inputs: @'stage Workspace, entries: Entries<'stage>, frozen: bool8, access: Access<'library>, author: |custody|::SourceFile);
 }
 
 public machine with_entries<'stage, 'library>(
@@ -152,8 +152,8 @@ public machine with_entries<'stage, 'library>(
 machine reserve_entries<'stage, 'library>(
     origin: Origin<'stage, 'library>,
     requests: @mutable |authored|::EntryImports,
-    implementations: @mutable [bool]
-) -> bool {
+    implementations: @mutable [bool8]
+) -> bool8 {
     match origin {
         Origin::Bound { entries,.. } ->
             match entries {
@@ -169,9 +169,9 @@ machine reserve_files(
     bytes: @[u8],
     primary: u64,
     requests: @mutable |authored|::EntryImports,
-    implementations: @mutable [bool],
+    implementations: @mutable [bool8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
     terminates by files.length - index {
     transition {
@@ -200,7 +200,7 @@ machine reserve_files(
 
 machine has_packages<'stage, 'library>(
     origin: Origin<'stage, 'library>
-) -> bool {
+) -> bool8 {
     match origin {
         Origin::Bound { access, frozen,.. } ->
             match access {
@@ -270,7 +270,7 @@ public machine retain_with_extra<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let product: bool = !(origin in Origin::Build);
+    let product: bool8 = !(origin in Origin::Build);
     workspace.child = false;
     workspace.successors.reservations = Reservations {
         requests: |authored|::EntryImports { capture_only: true, .. },
@@ -338,9 +338,9 @@ public machine retain_with_extra<'stage, 'library>(
     machine reserve_extra_members(
         extras: @ExtraMembers,
         files: @mutable |authored|::EntryImports,
-        implementations: @mutable [bool],
+        implementations: @mutable [bool8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= extras.count
         terminates by extras.count - index {
         transition {
@@ -375,7 +375,7 @@ public machine capture_services(
     roots: @|parser|::ParsedRootItems,
     graph: @mutable |packages|::Closure,
     first: u64
-) -> bool {
+) -> bool8 {
     let length: u64 = inputs.source_length;
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
@@ -437,7 +437,7 @@ public machine read<'stage, 'library>(
     pool: @mutable [u8],
     captured: @mutable |local|::Captured,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= imports.local_count
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -456,7 +456,7 @@ public machine read<'stage, 'library>(
                 _ -> {
                     let name: @[u8] = @imports.paths[first..end];
                     let owner: u64 = imports.owners[slot];
-                    let stored: bool = match origin {
+                    let stored: bool8 = match origin {
                         Origin::Bound { inputs, frozen, access, entries,.. } ->
                             match owner == 0 {
                                 true ->
@@ -515,14 +515,14 @@ public machine read<'stage, 'library>(
 // filesystem, including a reservation that recorded an unavailable file.
 machine bound_file(
     inputs: @Workspace,
-    frozen: bool,
+    frozen: bool8,
     name: @[u8],
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     pool: @mutable [u8],
     files: @mutable |local|::Captured,
     slot: u64
-) -> bool
+) -> bool8
     requires slot < files.files.length && files.used <= pool.length
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -552,7 +552,7 @@ machine reuse_member(
     pool: @mutable [u8],
     files: @mutable |local|::Captured,
     output: u64
-) -> bool {
+) -> bool8 {
     let first: u64 = file.path.start;
     let body: u64 = file.source.start;
     let end: u64 = body +| file.source.len;
@@ -603,7 +603,7 @@ machine admit_pages<'stage, 'library>(
 
 machine preserve_root(
     workspace: @mutable Workspace
-) -> bool {
+) -> bool8 {
     let extent: u64 = workspace.prepared.byte_count;
     let size: u64 = workspace.source_length;
     let used: u64 = workspace.captured.used;
@@ -653,7 +653,7 @@ public machine entered_stages(
     first: |entered|::Evidence,
     last: |entered|::Evidence,
     inputs: @Workspace
-) -> bool {
+) -> bool8 {
     let length: u64 = inputs.original.length;
     let size: u64 = inputs.source_length;
     let before: u64 = inputs.original.extent;
@@ -679,7 +679,7 @@ public machine frozen_product(
     inputs: @Workspace,
     file: |custody|::SourceFile,
     pool: @[u8]
-) -> bool {
+) -> bool8 {
     let path: |custody|::TextSpan = file.path;
     let count: u64 = inputs.successors.reservations.requests.local_count;
     let used: u64 = inputs.successors.captured.used;
@@ -708,7 +708,7 @@ public machine restart_root(
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
-) -> bool
+) -> bool8
     crashes? Trap {
     let size: u64 = workspace.original.length;
     let used: u64 = workspace.original.used;
@@ -879,7 +879,7 @@ machine store_captured(
     pool: @mutable [u8],
     output: @mutable |local|::Captured,
     slot: u64
-) -> bool {
+) -> bool8 {
     let used: u64 = frozen.captured.used;
     transition captured(path, frozen) {
         |successor|::Selection::Selected { source } ->
@@ -970,7 +970,7 @@ public machine load_retained<'source, 'catalog>(
     pool: @mutable [u8],
     captured: @mutable |local|::Captured,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= requests.local_count
     terminates by requests.local_count - slot {
     transition {
@@ -982,7 +982,7 @@ public machine load_retained<'source, 'catalog>(
                 requests.used > requests.paths.length || span.start > requests.used || span.len > requests.used - span.start -> false,
                 _ -> {
                     let path: @[u8] = @requests.paths[span.start..span.start + span.len];
-                    let stored: bool = match origin {
+                    let stored: bool8 = match origin {
                         Retained::Local -> store_captured(frozen, path, pool, captured, slot),
                         Retained::Bundled { bytes, entries } ->
                             match |member|::file(bytes, entries, path) {
@@ -1013,7 +1013,7 @@ public machine scan_pages<'stage, 'library>(
     slabs: @|page_slabs|::PageSlabs,
     index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires index <= end {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     scan_pages_loop(origin, workspace, additional, index, end)
@@ -1025,7 +1025,7 @@ machine scan_pages_loop<'stage, 'library>(
     additional: @[|batch|::ParsedSource],
     index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires index <= end
     terminates by end - index {
     mutable restored: |batch|::ParsedSource;
@@ -1056,10 +1056,10 @@ public machine page_imports<'stage, 'library>(
     graph: @|packages|::Closure,
     imports: @mutable |authored|::EntryImports,
     index: u64
-) -> bool
+) -> bool8
     requires index <= |authored|::IMPORT_CAPACITY
     terminates by |authored|::IMPORT_CAPACITY - index {
-    let product: bool = !(origin in Origin::Build);
+    let product: bool8 = !(origin in Origin::Build);
     let roots: @|parser|::ParsedRootItems = @page.roots;
     transition |source_declarations|::page_import(page, source_id, generation, index, product, imports.capture_only) {
         |source_declarations|::Import::End -> true,
@@ -1074,7 +1074,7 @@ public machine page_imports<'stage, 'library>(
             transition {
                 index >= |authored|::IMPORT_CAPACITY || index >= roots.imports.length || begin >= end || end > roots.members.length -> false,
                 _ -> {
-                    let selected: bool = match {
+                    let selected: bool8 = match {
                         !product -> |authored|::request(source, source_id, generation, roots.imports[index].root, @roots.members[begin..end], index, imports),
                         has_packages(origin) ->
                             |packages|::readable(graph) && graph.count <= graph.packages.length && graph.length <= graph.edges.length && graph.used <= graph.aliases.length
@@ -1112,7 +1112,7 @@ machine scan_literals(
     generation: u32,
     future: @mutable Reservations,
     index: u64
-) -> bool
+) -> bool8
     requires index <= |values|::EXPRESSION_CAPACITY
     terminates by |values|::EXPRESSION_CAPACITY - index {
     let used: u64 = parsed.tokens.decoded_byte_len;
@@ -1122,7 +1122,7 @@ machine scan_literals(
         _ -> {
             let decoded: @[u8] = @parsed.tokens.decoded_bytes[..used];
             let literal: |entry|::SuccessorLiteral = |entry|::successor_literal(source, decoded, @parsed.roots.tables.expressions, generation, index);
-            let ok: bool = match literal {
+            let ok: bool8 = match literal {
                 |entry|::SuccessorLiteral::Absent -> true,
                 |entry|::SuccessorLiteral::Present { start, end } -> {
                     match end >= 4 && start < end - 4 && end <= decoded.length {
@@ -1154,7 +1154,7 @@ machine capture_successors(
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace,
     slot: u64
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -1189,7 +1189,7 @@ machine capture_successors(
                         |local|::Stored::Absent { length as size } -> size,
                         _ -> 0
                     };
-                    let ok: bool = match result {
+                    let ok: bool8 = match result {
                         |local|::Stored::Capacity -> false,
                         |local|::Stored::Present -> scan_successor(@workspace.packages, @mutable workspace.successors, @mutable workspace.successor_page, slot),
                         _ -> {
@@ -1248,7 +1248,7 @@ machine scan_successor(
     future: @mutable Successors,
     page: @mutable |syntax|::ParsedText,
     slot: u64
-) -> bool
+) -> bool8
     crashes? Trap {
     transition slot < future.captured.files.length {
         false -> false,
@@ -1428,7 +1428,7 @@ machine prepare_product<'stage, 'library>(
             // suffix is new, including imports of other core declarations.
             mutable prepared: |prelude|::PreparedSources;
             let graph: @|packages|::Closure = @workspace.packages;
-            let assembled: bool = match {
+            let assembled: bool8 = match {
                 count == 1 && origin in Origin::Bound && !has_packages(origin) ->
                     |local_sources|::assemble_member(@workspace.requests, @mutable workspace.files[..], @mutable workspace.pool[..], used, @mutable prepared),
                 author.has_package_identity ->
@@ -1577,7 +1577,7 @@ public machine resolve_selected(
     inputs: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    declarations_only: bool
+    declarations_only: bool8
 ) -> |resolver|::ModuleResult {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let length: u64 = inputs.source_length;
@@ -1665,7 +1665,7 @@ public machine type_selected(
     slabs: @mutable |page_slabs|::PageSlabs,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |types|::TypedSyntaxSideTable,
-    declarations_only: bool
+    declarations_only: bool8
 ) -> |typing|::ModuleResult {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];

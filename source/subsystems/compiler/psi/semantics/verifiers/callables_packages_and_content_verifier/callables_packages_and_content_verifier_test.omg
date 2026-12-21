@@ -46,7 +46,7 @@ public machine with_verifier_test_scratch<const Test: VerifierTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -398,11 +398,11 @@ machine check_envelope_reach_tables(
     mutable sites: [|callable_reachable|::CallSiteDesc; 39];
     init_reachable_call_chain(@mutable sites[..], 39u64, 0u64);
     mutable sel_masks: [u64; 39];
-    mutable unres_flags: [bool; 39];
+    mutable unres_flags: [bool8; 39];
     mutable f_desc: [u64; 40];
     mutable f_inputs: [u64; 40];
-    mutable f_active: [bool; 40];
-    mutable f_ceiling: [bool; 40];
+    mutable f_active: [bool8; 40];
+    mutable f_ceiling: [bool8; 40];
 
     let expected_40: u64 = (1u64 << 40u64) - 1u64;
     let cfg: |callables_verifier|::CallableEnvelopeAndReachScalarConfig = |callables_verifier|::CallableEnvelopeAndReachScalarConfig {
@@ -441,7 +441,7 @@ machine check_envelope_reach_tables(
         @mutable f_active[..],
         @mutable f_ceiling[..]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -724,7 +724,7 @@ machine check_refinement_solver_tables(
         @empty_cases[..],
         @base.solver_contract_path[0u64..1u64]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -812,7 +812,7 @@ machine check_caller_and_boundary_tables(
         @mutable req_closure[..],
         @mutable deliv_closure[..]
     );
-    let caller_adm: bool = match caller_ok {
+    let caller_adm: bool8 = match caller_ok {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -906,7 +906,7 @@ machine check_caller_and_boundary_tables(
         @base.result_provider_anchors[0u64..1u64],
         @base.result_provider_origins[0u64..1u64]
     );
-    let bound_adm: bool = match bound_ok {
+    let bound_adm: bool8 = match bound_ok {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -1117,13 +1117,13 @@ public machine test_catalog_construction_paths_tables(
 
     mutable bindings: [|package_catalog|::TypePair; 20];
     mutable projected: [|package_catalog|::ProjectedOrigin; 36];
-    mutable active_pub: [bool; 4];
+    mutable active_pub: [bool8; 4];
     mutable fp_work: [|package_field_paths|::WorkFrame; 8];
     mutable fp_pairs: [|package_field_paths|::PathPair; 8];
     mutable fp_pool: [|package_field_paths|::PathSeg; 16];
     let array_quals: [|package_field_paths|::ProjectedQual; 1] = [|package_field_paths|::ProjectedQual { starts_with_fixed_index: false, fixed_index: 0u64, domain_bit: 68u64 }];
-    mutable common_dom: [bool; 70];
-    mutable index_dom: [bool; 70];
+    mutable common_dom: [bool8; 70];
+    mutable index_dom: [bool8; 70];
 
     let cfg: |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig = |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig {
         construction_schema_witness_count: base.construction_schema_witness_count,
@@ -1163,7 +1163,7 @@ public machine test_catalog_construction_paths_tables(
         @mutable common_dom[..],
         @mutable index_dom[..]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -1340,7 +1340,7 @@ public machine test_opening_restoration_owned_tables(
         a: 4u64,
         b: 4u64
     };
-    mutable seen: [bool; 36];
+    mutable seen: [bool8; 36];
 
     let cfg: |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig = |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig {
         opening_projection: base.opening_projection,
@@ -1381,7 +1381,7 @@ public machine test_opening_restoration_owned_tables(
         @links[..],
         @mutable seen[..]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -1435,7 +1435,7 @@ public machine test_witnesses_and_supply_tables(
 
     mutable owned_nodes: [|supply_owned|::OwnedOriginNode; 20];
     init_supply_owned_chain(@mutable owned_nodes[..], 20u64, 0u64);
-    mutable owned_seen: [bool; 20];
+    mutable owned_seen: [bool8; 20];
 
     let empty_conf: [|supply_issuance|::ConformanceRow; 0] = [];
     let empty_cand: [|supply_issuance|::ProviderCandidateRow; 0] = [];
@@ -1479,7 +1479,7 @@ public machine test_witnesses_and_supply_tables(
         @owned_nodes[..],
         @mutable owned_seen[..]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -1755,7 +1755,7 @@ public machine test_membership_tables(
         @base.validation_roster[0u64..2u64],
         @base.validation_domains[0u64..2u64]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -1829,7 +1829,7 @@ public machine test_content_quotients_tables(
     mutable op_nodes: [|quotient_opacity|::QuotientTypeNode; 20];
     mutable op_edges: [u64; 19];
     init_quotient_opacity_chain(@mutable op_nodes[..], @mutable op_edges[..], 20u64, 0u64);
-    mutable op_visited: [bool; 20];
+    mutable op_visited: [bool8; 20];
     mutable op_stack: [u64; 20];
 
     let empty_derived: [|content_shape|::PathMembership; 0] = [];
@@ -1869,7 +1869,7 @@ public machine test_content_quotients_tables(
         @empty_derived[..],
         @base.shape_declared_memberships[0u64..1u64]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };
@@ -2001,7 +2001,7 @@ public machine test_closed_predicates_reach_tables(
         @deps[..],
         @occ_present[..]
     );
-    let ok_adm: bool = match ok_res {
+    let ok_adm: bool8 = match ok_res {
         |refusals|::Verification::Admitted -> true,
         _ -> false
     };

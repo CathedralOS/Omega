@@ -33,7 +33,7 @@ public machine project(
     answer: |contents|::Description,
     payload: @[u8],
     output: @mutable Reply
-) -> bool {
+) -> bool8 {
     output.serial = 0;
     output.count = 0;
     output.structural_type = 0;
@@ -84,7 +84,7 @@ machine copy_fields(
     cells: @[|contents|::Cell],
     fields: @mutable [|aggregate|::Field],
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -147,7 +147,7 @@ machine read_fields(
     layout: @mutable [|contents|::Field],
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     mutable field: |fields|::FieldDeclaration;
     transition {

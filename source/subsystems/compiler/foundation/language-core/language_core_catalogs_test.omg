@@ -20,7 +20,7 @@ public trait LanguageCoreCatalogsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     reaches none {
@@ -35,7 +35,7 @@ machine require_true(
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
@@ -46,7 +46,7 @@ machine bytes_equal(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
         reaches none
         terminates by left_bytes.length - byte_index {
@@ -65,7 +65,7 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
     walk_aarch64_features(0u64);
 
     // Pin legacy digest tags and special source-case spelling (`Fma3` -> `"Fma"`).
-    let legacy_ok: bool = |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_AVX) == 1u8 && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_FMA3) == 2u8
+    let legacy_ok: bool8 = |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_AVX) == 1u8 && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_FMA3) == 2u8
         && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_SSE2) == 3u8 && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_AVX512_VNNI) == 19u8
         && bytes_equal(|cpu_features|::x86_feature_source_case(|cpu_features|::X86_FEATURE_FMA3), "Fma") && bytes_equal(
         |cpu_features|::x86_feature_name(|cpu_features|::X86_FEATURE_FMA3),
@@ -104,7 +104,7 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
                 let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_X86_64, source_case);
                 let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_X86_64, feature_name);
 
-                let feature_ok: bool = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && (feature_tag as u64) <= |cpu_features|::X86_FEATURE_COUNT
+                let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && (feature_tag as u64) <= |cpu_features|::X86_FEATURE_COUNT
                     && feature_bit != 0u32 && from_tag.found && from_tag.feature == feature_code && from_case.found && from_case.feature == feature_code
                     && from_name.found && from_name.feature == feature_code && tags.architecture_tag == 0u8 && tags.feature_tag == feature_tag
                     && roundtrip.found && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_X86_64 && roundtrip.value.feature == feature_code
@@ -142,7 +142,7 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
                 let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_AARCH64, source_case);
                 let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_AARCH64, feature_name);
 
-                let feature_ok: bool = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && feature_tag <= 5u8 && feature_bit != 0u32
+                let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && feature_tag <= 5u8 && feature_bit != 0u32
                     && from_tag.found && from_tag.feature == feature_code && from_case.found && from_case.feature == feature_code && from_name.found
                     && from_name.feature == feature_code && tags.architecture_tag == 1u8 && tags.feature_tag == feature_tag && roundtrip.found
                     && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_AARCH64 && roundtrip.value.feature == feature_code && by_case.found
@@ -192,7 +192,7 @@ public machine test_cpu_feature_sets_implications_and_policies()
     ));
     let without_fma: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_without(avx2_fma, |cpu_features|::X86_FEATURE_FMA3);
 
-    let x86_ok: bool = |cpu_features|::x86_feature_set_is_empty(empty_x86) && |cpu_features|::x86_feature_set_is_empty(|cpu_features|::x86_feature_set_with_implied(empty_x86))
+    let x86_ok: bool8 = |cpu_features|::x86_feature_set_is_empty(empty_x86) && |cpu_features|::x86_feature_set_is_empty(|cpu_features|::x86_feature_set_with_implied(empty_x86))
         && |cpu_features|::x86_feature_set_contains(|cpu_features|::x86_feature_set_baseline_x86_64(), |cpu_features|::X86_FEATURE_SSE2) && |cpu_features|::x86_feature_set_contains(
         avx512bw_closed,
         |cpu_features|::X86_FEATURE_AVX512F
@@ -235,7 +235,7 @@ public machine test_cpu_feature_sets_implications_and_policies()
     let sve_only: |cpu_features|::Aarch64FeatureSet = |cpu_features|::aarch64_feature_set_from_feature(|cpu_features|::AARCH64_FEATURE_SVE);
     let missing_sve: |cpu_features|::Aarch64FeatureSet = |cpu_features|::aarch64_feature_set_missing_for(macos_arm, sve_only);
 
-    let arm_ok: bool = |cpu_features|::aarch64_feature_set_is_empty(empty_arm) && |cpu_features|::aarch64_feature_set_is_empty(|cpu_features|::aarch64_feature_set_with_implied(empty_arm))
+    let arm_ok: bool8 = |cpu_features|::aarch64_feature_set_is_empty(empty_arm) && |cpu_features|::aarch64_feature_set_is_empty(|cpu_features|::aarch64_feature_set_with_implied(empty_arm))
         && |cpu_features|::aarch64_feature_set_contains(|cpu_features|::aarch64_feature_set_with_implied(dotprod_only), |cpu_features|::AARCH64_FEATURE_NEON)
         && |cpu_features|::aarch64_feature_set_count(macos_arm) == 4u64 && |cpu_features|::aarch64_feature_set_satisfies(macos_arm, dotprod_only)
         && !|cpu_features|::aarch64_feature_set_satisfies(macos_arm, sve_only) && |cpu_features|::aarch64_feature_set_contains(
@@ -265,7 +265,7 @@ public machine test_cpu_feature_sets_implications_and_policies()
     let sup_sse4_1_rt: |cpu_features|::CpuFeatureSupportResult = |cpu_features|::target_cpu_policies_supports(x86_policies, sse4_1_feat, true, runtime_x86);
     let sup_cross: |cpu_features|::CpuFeatureSupportResult = |cpu_features|::cpu_feature_set_supports(runtime_x86, neon_feat);
 
-    let policy_ok: bool = pol_sse2.found && pol_sse2.policy == |cpu_features|::CPU_POLICY_GUARANTEED && pol_avx2.found && pol_avx2.policy == |cpu_features|::CPU_POLICY_DISABLED
+    let policy_ok: bool8 = pol_sse2.found && pol_sse2.policy == |cpu_features|::CPU_POLICY_GUARANTEED && pol_avx2.found && pol_avx2.policy == |cpu_features|::CPU_POLICY_DISABLED
         && pol_sse4_1.found && pol_sse4_1.policy == |cpu_features|::CPU_POLICY_RUNTIME && !pol_cross.found && sup_sse2.resolved && sup_sse2.supported
         && sup_avx2.resolved && !sup_avx2.supported && !sup_sse4_1_no_rt.resolved && sup_sse4_1_rt.resolved && sup_sse4_1_rt.supported && !sup_cross.resolved;
 
@@ -282,7 +282,7 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
     let high_quads: |packed_intrinsics|::InterleavedLanesResult = |packed_intrinsics|::packed_integer_interleaved_lanes(|packed_intrinsics|::PACKED_UNPACK_HIGH_QUADWORDS);
     let non_interleave: |packed_intrinsics|::InterleavedLanesResult = |packed_intrinsics|::packed_integer_interleaved_lanes(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X8);
 
-    let lanes_ok: bool = low_words.found && low_words.lanes[0] == 0u8 && low_words.lanes[1] == 8u8 && low_words.lanes[7] == 11u8 && high_quads.found
+    let lanes_ok: bool8 = low_words.found && low_words.lanes[0] == 0u8 && low_words.lanes[1] == 8u8 && low_words.lanes[7] == 11u8 && high_quads.found
         && high_quads.lanes[0] == 4u8 && high_quads.lanes[4] == 12u8 && high_quads.lanes[7] == 15u8 && !non_interleave.found;
 
     // Spot-check every distinct SIMD feature tier from `cpu_features/simd.rs`.
@@ -302,7 +302,7 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
     let invalid_ordinal: u64 = |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT;
     let req_invalid: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(invalid_ordinal as u16);
 
-    let tiers_ok: bool = immediate_total == 24u64 && |cpu_features|::x86_feature_set_contains(req_f16c.x86_64, |cpu_features|::X86_FEATURE_F16C)
+    let tiers_ok: bool8 = immediate_total == 24u64 && |cpu_features|::x86_feature_set_contains(req_f16c.x86_64, |cpu_features|::X86_FEATURE_F16C)
         && |cpu_features|::aarch64_feature_set_contains(req_f16c.aarch64, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::x86_feature_set_contains(
         req_usdot16.x86_64,
         |cpu_features|::X86_FEATURE_AVX
@@ -363,7 +363,7 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
                 let requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(primitive_id);
                 let asm_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic);
 
-                let primitive_ok: bool = |packed_intrinsics|::packed_integer_is_valid(primitive_id) && mnemonic.length > 0u64 && roundtrip.found
+                let primitive_ok: bool8 = |packed_intrinsics|::packed_integer_is_valid(primitive_id) && mnemonic.length > 0u64 && roundtrip.found
                     && roundtrip.primitive == primitive_id && input_count >= 1u64 && input_count <= 3u64 && immediate_count <= 1u64 && classified.found
                     && classified.primitive == primitive_id && classified.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && classified.intrinsic.sub == |sealed_intrinsics|::CP_PACKED_INTEGER
                     && !wrong_file.found && !|cpu_features|::x86_feature_set_is_empty(requirement.x86_64) && !|cpu_features|::aarch64_feature_set_is_empty(requirement.aarch64)
@@ -392,7 +392,7 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
     let view_ecx: |inline_asm|::AsmRegisterViewResult = |inline_asm|::asm_register_view_from_scratch_slot(2u64);
     let view_esi: |inline_asm|::AsmRegisterViewResult = |inline_asm|::asm_register_view_from_scratch_slot(4u64);
     let view_w28: |inline_asm|::AsmRegisterViewResult = |inline_asm|::asm_register_view_from_scratch_slot(50u64);
-    let parents_ok: bool = view_ebx.found && |inline_asm|::asm_register_view_parent(view_ebx.view).index == 3u8 && view_ecx.found && |inline_asm|::asm_register_view_parent(view_ecx.view).index == 1u8
+    let parents_ok: bool8 = view_ebx.found && |inline_asm|::asm_register_view_parent(view_ebx.view).index == 3u8 && view_ecx.found && |inline_asm|::asm_register_view_parent(view_ecx.view).index == 1u8
         && view_esi.found && |inline_asm|::asm_register_view_parent(view_esi.view).index == 6u8 && view_w28.found && |inline_asm|::asm_register_view_parent(view_w28.view).wire_class == |native_arch|::REG_CLASS_AARCH64_X
         && |inline_asm|::asm_register_view_parent(view_w28.view).index == 28u8 && bytes_equal(|inline_asm|::asm_register_view_name(view_w28.view), "w28")
         && !|inline_asm|::asm_register_view_from_scratch_slot(14u64).found && !|inline_asm|::asm_register_view_from_scratch_slot(51u64).found;
@@ -406,7 +406,7 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
         |inline_asm|::ASM_TARGET_ANY,
         |scratch_regs|::ASM_TARGET_AARCH64
     );
-    let targets_ok: bool = !inter_x86_arm.found && inter_any_arm.found && inter_any_arm.target == |scratch_regs|::ASM_TARGET_AARCH64 && bytes_equal(
+    let targets_ok: bool8 = !inter_x86_arm.found && inter_any_arm.found && inter_any_arm.target == |scratch_regs|::ASM_TARGET_AARCH64 && bytes_equal(
         |inline_asm|::asm_target_architecture_name(|inline_asm|::ASM_TARGET_ANY),
         "any"
     ) && bytes_equal(|inline_asm|::asm_target_architecture_name(|scratch_regs|::ASM_TARGET_X86_64), "x86_64") && bytes_equal(
@@ -428,12 +428,12 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
     let env_res: |inline_asm|::X86FlagsEnvironmentResult = |inline_asm|::x86_flags_env_new(host_image);
     let env_all_arith: |inline_asm|::X86FlagsEnvironment = |inline_asm|::x86_flags_env_restore_arithmetic_bits(env_res.environment, ~0u64);
     let env_zero_arith: |inline_asm|::X86FlagsEnvironment = |inline_asm|::x86_flags_env_restore_arithmetic_bits(env_all_arith, 0u64);
-    let flags_ok: bool = env_res.valid && |inline_asm|::x86_flags_env_snapshot(env_res.environment) == host_image && !|inline_asm|::x86_flags_env_new(host_image & ~2u64).valid
+    let flags_ok: bool8 = env_res.valid && |inline_asm|::x86_flags_env_snapshot(env_res.environment) == host_image && !|inline_asm|::x86_flags_env_new(host_image & ~2u64).valid
         && !|inline_asm|::x86_flags_env_new(host_image | 8u64).valid && !|inline_asm|::x86_flags_env_new(host_image | (1u64 << 22u64)).valid && |inline_asm|::x86_flags_env_snapshot(env_all_arith) == ((host_image & ~0x8d5u64) | 0x8d5u64)
         && |inline_asm|::x86_flags_env_snapshot(env_zero_arith) == (host_image & ~0x8d5u64);
 
     // Hardware entry, privilege exit, GDT, FXSAVE, fence option, and canonical user address helpers.
-    let helpers_ok: bool = |inline_asm|::is_canonical_x86_user_address(0x0000000000401000u64) && !|inline_asm|::is_canonical_x86_user_address(0xffff800000000000u64)
+    let helpers_ok: bool8 = |inline_asm|::is_canonical_x86_user_address(0x0000000000401000u64) && !|inline_asm|::is_canonical_x86_user_address(0xffff800000000000u64)
         && |inline_asm|::asm_hw_entry_from_wire_tag(1u8).found && |inline_asm|::asm_hw_entry_from_wire_tag(3u8).found && !|inline_asm|::asm_hw_entry_from_wire_tag(4u8).found
         && |inline_asm|::asm_hw_entry_idt_frame_words(|register_ops|::HW_ENTRY_IDT_NO_ERROR).value == 5u64 && |inline_asm|::asm_hw_entry_idt_frame_words(|register_ops|::HW_ENTRY_IDT_ERROR).value == 6u64
         && !|inline_asm|::asm_hw_entry_idt_frame_words(|register_ops|::HW_ENTRY_SYSCALL).found && |inline_asm|::asm_gdt_op_writes_operand(|register_ops|::GDT_STORE)
@@ -460,8 +460,8 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
             true -> {},
             _ -> {
                 let lookup: |inline_asm|::AsmRegisterViewResult = |inline_asm|::asm_register_view_from_scratch_slot(scratch_slot);
-                let expected_modeled: bool = scratch_slot < |scratch_regs|::ASM_ZERO_FLAG_SLOT || scratch_slot >= |scratch_regs|::ASM_ARM_REGISTER_START;
-                let slot_ok: bool = match expected_modeled {
+                let expected_modeled: bool8 = scratch_slot < |scratch_regs|::ASM_ZERO_FLAG_SLOT || scratch_slot >= |scratch_regs|::ASM_ARM_REGISTER_START;
+                let slot_ok: bool8 = match expected_modeled {
                     true -> {
                         let expected_target: u8 = match scratch_slot < |scratch_regs|::ASM_ZERO_FLAG_SLOT {
                             true -> |scratch_regs|::ASM_TARGET_X86_64,
@@ -491,7 +491,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     let eret: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("eret");
     let lidt: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("lidt");
 
-    let avail_ok: bool = hlt.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && hlt.contract.availability == |inline_asm|::ASM_AVAIL_USER_CHECKED
+    let avail_ok: bool8 = hlt.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && hlt.contract.availability == |inline_asm|::ASM_AVAIL_USER_CHECKED
         && hlt.contract.required_authority == |inline_asm|::ASM_AUTHORITY_MACHINE_OWNER && iretq.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT
         && iretq.contract.shape == |inline_asm|::ASM_SHAPE_PRIVILEGE_EXIT && iretq.contract.required_authority == |inline_asm|::ASM_AUTHORITY_MACHINE_AND_INTERRUPT_CONTROL
         && |inline_asm|::asm_contract_operand_count(iretq.contract) == 5u64 && sysret.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && sysretq.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT
@@ -531,7 +531,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     let sti_op: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("sti");
     let wbinvd_op: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("wbinvd");
 
-    let contracts_ok: bool = port_out.contract.required_authority == |inline_asm|::ASM_AUTHORITY_PORT_IO && bytes_equal(
+    let contracts_ok: bool8 = port_out.contract.required_authority == |inline_asm|::ASM_AUTHORITY_PORT_IO && bytes_equal(
         |inline_asm|::asm_contract_operand_role(port_out.contract, 0u64),
         "port"
     ) && bytes_equal(|inline_asm|::asm_contract_operand_target_register(port_out.contract, 0u64), "dx") && |inline_asm|::asm_contract_operand_maximum_literal(
@@ -556,11 +556,11 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     walk_control_registers(0u64);
     walk_aarch64_sysregs(0u64);
 
-    let read_only_regs_ok: bool = |inline_asm|::asm_catalog_entry("write_cr2").entry_kind == |inline_asm|::ASM_CATALOG_NONE && |inline_asm|::asm_catalog_entry("write_esr_el1").entry_kind == |inline_asm|::ASM_CATALOG_NONE
+    let read_only_regs_ok: bool8 = |inline_asm|::asm_catalog_entry("write_cr2").entry_kind == |inline_asm|::ASM_CATALOG_NONE && |inline_asm|::asm_catalog_entry("write_esr_el1").entry_kind == |inline_asm|::ASM_CATALOG_NONE
         && |inline_asm|::asm_catalog_entry("write_far_el1").entry_kind == |inline_asm|::ASM_CATALOG_NONE;
 
     // Intrinsic mnemonic mapping checks.
-    let intrinsics_ok: bool = bytes_equal(|inline_asm|::asm_intrinsic_mnemonic("asm#hlt"), "hlt") && bytes_equal(
+    let intrinsics_ok: bool8 = bytes_equal(|inline_asm|::asm_intrinsic_mnemonic("asm#hlt"), "hlt") && bytes_equal(
         |inline_asm|::asm_intrinsic_mnemonic("asm#port_out"),
         "out"
     ) && bytes_equal(|inline_asm|::asm_intrinsic_mnemonic("asm#port_in"), "in") && bytes_equal(|inline_asm|::asm_intrinsic_mnemonic("asm#port_out16"), "outw")
@@ -600,7 +600,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
                 ));
                 let read_mnemonic: @[u8] = |inline_asm|::asm_control_reg_read_mnemonic(register_id);
                 let read_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(read_mnemonic);
-                let read_ok: bool = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ
+                let read_ok: bool8 = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ
                     && read_entry.contract.shape_payload == (register_id as u16) && read_entry.contract.target == |scratch_regs|::ASM_TARGET_X86_64
                     && bytes_equal(
                     |inline_asm|::asm_contract_operand_target_register(read_entry.contract, 0u64),
@@ -608,7 +608,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
                 ) && |inline_asm|::asm_contract_clobber_count(read_entry.contract) == 2u64;
 
                 let write_mnemonic: @[u8] = |inline_asm|::asm_control_reg_write_mnemonic(register_id);
-                let write_ok: bool = match write_mnemonic.length > 0u64 {
+                let write_ok: bool8 = match write_mnemonic.length > 0u64 {
                     true -> {
                         let write_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(write_mnemonic);
                         write_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && write_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE
@@ -635,13 +635,13 @@ public machine test_inline_assembly_contracts_and_intrinsics()
                 let catalog_id: u8 = register_index as u8;
                 let read_mnemonic: @[u8] = |inline_asm|::asm_sysreg_read_mnemonic(catalog_id);
                 let read_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(read_mnemonic);
-                let read_ok: bool = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ
+                let read_ok: bool8 = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ
                     && read_entry.contract.shape_payload == (catalog_id as u16) && read_entry.contract.target == |scratch_regs|::ASM_TARGET_AARCH64
                     && bytes_equal(|inline_asm|::asm_contract_operand_target_register(read_entry.contract, 0u64), |inline_asm|::asm_sysreg_name(catalog_id))
                     && bytes_equal(|inline_asm|::asm_contract_clobber_at(read_entry.contract, 0u64), "x9");
 
                 let write_mnemonic: @[u8] = |inline_asm|::asm_sysreg_write_mnemonic(catalog_id);
-                let write_ok: bool = match write_mnemonic.length > 0u64 {
+                let write_ok: bool8 = match write_mnemonic.length > 0u64 {
                     true -> {
                         let write_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(write_mnemonic);
                         write_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && write_entry.contract.shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE
@@ -660,7 +660,7 @@ public machine test_inline_assembly_contracts_and_intrinsics()
 public machine test_inline_assembly_refusal_classes()
     satisfies LanguageCoreCatalogsTests::run
     crashes? Trap {
-    let hidden_exits_ok: bool = is_refused("retq", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused(
+    let hidden_exits_ok: bool8 = is_refused("retq", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused(
         "call",
         |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT
     ) && is_refused("br", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused("blr", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused(
@@ -670,7 +670,7 @@ public machine test_inline_assembly_refusal_classes()
         && is_refused("loopne", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused("int3", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT)
         && is_refused("je", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused("jnc", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT);
 
-    let unmodeled_mem_ok: bool = is_refused("ldp", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS) && is_refused(
+    let unmodeled_mem_ok: bool8 = is_refused("ldp", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS) && is_refused(
         "stp",
         |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS
     ) && is_refused("push", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS) && is_refused("pop", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS)
@@ -685,7 +685,7 @@ public machine test_inline_assembly_refusal_classes()
     ) && is_refused("xsaveopt", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS) && is_refused("movsb", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS)
         && is_refused("outsd", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS) && is_refused("sidt", |inline_asm|::ASM_REFUSAL_UNMODELED_MEMORY_ACCESS);
 
-    let unknown_ok: bool = |inline_asm|::asm_catalog_entry("db").entry_kind == |inline_asm|::ASM_CATALOG_NONE && |inline_asm|::asm_catalog_entry("svc").entry_kind == |inline_asm|::ASM_CATALOG_NONE
+    let unknown_ok: bool8 = |inline_asm|::asm_catalog_entry("db").entry_kind == |inline_asm|::ASM_CATALOG_NONE && |inline_asm|::asm_catalog_entry("svc").entry_kind == |inline_asm|::ASM_CATALOG_NONE
         && |inline_asm|::asm_catalog_entry("hvc").entry_kind == |inline_asm|::ASM_CATALOG_NONE && |inline_asm|::asm_catalog_entry("smc").entry_kind == |inline_asm|::ASM_CATALOG_NONE
         && |inline_asm|::asm_catalog_entry("brk").entry_kind == |inline_asm|::ASM_CATALOG_NONE && |inline_asm|::asm_catalog_entry("lea").entry_kind == |inline_asm|::ASM_CATALOG_NONE
         && |inline_asm|::asm_catalog_entry("dsb").entry_kind == |inline_asm|::ASM_CATALOG_NONE;
@@ -695,7 +695,7 @@ public machine test_inline_assembly_refusal_classes()
     machine is_refused(
         mnemonic: @[u8],
         expected_refusal: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         let entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic);
         entry.entry_kind == |inline_asm|::ASM_CATALOG_REFUSED && entry.refusal == expected_refusal

@@ -3,7 +3,7 @@
 // liveness BFS for projected runtime callables.
 
 data OriginPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -11,7 +11,7 @@ machine seed_origin_worklist_step(
     node_index: u64,
     node_count: u64,
     node_origin_masks: @[u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> OriginPushResult
@@ -49,7 +49,7 @@ machine propagate_origin_edges_step(
     source_mask: u64,
     edge_targets: @[u32],
     node_origin_masks: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> OriginPushResult
@@ -132,7 +132,7 @@ machine origin_graph_worklist_loop(
     edge_offsets: @[u32],
     edge_targets: @[u32],
     node_origin_masks: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires node_count <= 4294967295u64
@@ -198,7 +198,7 @@ public machine propagate_origin_graph_worklist(
     edge_offsets: @[u32],
     edge_targets: @[u32],
     node_origin_masks: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires node_count <= 4294967295u64
@@ -222,7 +222,7 @@ public data BackwardLiveProgress [copy] {
 }
 
 data BackwardStepProgress [copy] {
-    ok: bool;
+    ok: bool8;
     stack_length: u64;
     live_count: u64;
 }
@@ -687,14 +687,14 @@ public machine collect_backward_live_positions_bfs(
 }
 
 public data SortedOriginMergeResult [copy] {
-    changed: bool;
+    changed: bool8;
     merged_count: u64;
 }
 
 data SubsetScanResult [copy] {
     destination_index: u64;
     source_index: u64;
-    has_missing: bool;
+    has_missing: bool8;
 }
 
 machine find_first_missing_source_position(

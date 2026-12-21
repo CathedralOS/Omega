@@ -18,7 +18,7 @@ public data ScalarOrigin [copy] {
 
 public data ScalarConstants [copy] {
     count: u64;
-    invalid: bool;
+    invalid: bool8;
 }
 
 public data ScalarConstant [copy] {
@@ -29,11 +29,11 @@ public data ScalarConstant [copy] {
     // unknown but leaves the continuation intact until completion.
     parent: u64;
     state: u8;
-    second_pending: bool;
+    second_pending: bool8;
 }
 
 public data ConstantResolution [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -143,7 +143,7 @@ machine evaluate(
 data Step [copy] {
     active: u64;
     visit: u64;
-    complete: bool;
+    complete: bool8;
 }
 
 machine resume_parent(
@@ -175,7 +175,7 @@ machine visit_value(
         _ -> {
             let position: u64 = step.visit - 1;
             let origin: ScalarOrigin = rows[position].origin;
-            let binary: bool = origin.kind == INCOMING || origin.kind == WRAPPING_ADD;
+            let binary: bool8 = origin.kind == INCOMING || origin.kind == WRAPPING_ADD;
             transition {
                 rows[position].state == ACTIVE -> {
                     rows[position].state = UNKNOWN;

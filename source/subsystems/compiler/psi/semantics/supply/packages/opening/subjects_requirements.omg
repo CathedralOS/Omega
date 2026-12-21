@@ -3,7 +3,7 @@
 public data ObservationPoint [copy] {
     home_id: u64;
     pos_id: u64;
-    unchanged_with_same_home: bool;
+    unchanged_with_same_home: bool8;
 }
 
 public data ClauseFieldRef [copy] {
@@ -16,7 +16,7 @@ public data ClauseFieldRef [copy] {
 public machine observations_same_value(
     a: ObservationPoint,
     b: ObservationPoint
-) -> bool {
+) -> bool8 {
     transition a.home_id != b.home_id {
         true -> false,
         false -> {
@@ -34,7 +34,7 @@ machine right_matches_left_loop(
     left_item: ObservationPoint,
     right: @[ObservationPoint],
     ridx: u64
-) -> bool
+) -> bool8
     requires ridx <= right.length
     terminates by right.length - ridx {
     transition ridx < right.length {
@@ -52,7 +52,7 @@ machine related_pairs_loop(
     left: @[ObservationPoint],
     lidx: u64,
     right: @[ObservationPoint]
-) -> bool
+) -> bool8
     requires lidx <= left.length
     terminates by left.length - lidx {
     transition lidx < left.length {
@@ -70,8 +70,8 @@ machine related_pairs_loop(
 public machine observations_related(
     left: @[ObservationPoint],
     right: @[ObservationPoint],
-    requires_copy: bool
-) -> bool {
+    requires_copy: bool8
+) -> bool8 {
     transition left.length == 0u64 || right.length == 0u64 {
         true -> false,
         false -> {
@@ -87,7 +87,7 @@ machine field_ids_identical_loop(
     fields: @[u64],
     supplied: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires fields.length == supplied.length
     requires idx <= fields.length
     terminates by fields.length - idx {
@@ -106,7 +106,7 @@ machine clauses_equal_direct_loop(
     public_clauses: @[ClauseFieldRef],
     actual_clauses: @[ClauseFieldRef],
     idx: u64
-) -> bool
+) -> bool8
     requires public_clauses.length == actual_clauses.length
     requires idx <= public_clauses.length
     terminates by public_clauses.length - idx {
@@ -143,7 +143,7 @@ machine find_field_index_loop(
 }
 
 data MappedClauseResult [copy] {
-    ok: bool;
+    ok: bool8;
     clause: ClauseFieldRef;
 }
 
@@ -180,7 +180,7 @@ machine rebind_clause(
 }
 
 machine clear_used_loop(
-    used: @mutable [bool],
+    used: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -198,10 +198,10 @@ machine clear_used_loop(
 
 machine consume_matching_actual_loop(
     actual: @[ClauseFieldRef],
-    used: @mutable [bool],
+    used: @mutable [bool8],
     idx: u64,
     target: ClauseFieldRef
-) -> bool
+) -> bool8
     requires actual.length <= used.length
     requires idx <= actual.length
     terminates by actual.length - idx {
@@ -226,8 +226,8 @@ machine match_rebound_clauses_loop(
     actual_clauses: @[ClauseFieldRef],
     fields: @[u64],
     supplied: @[u64],
-    used: @mutable [bool]
-) -> bool
+    used: @mutable [bool8]
+) -> bool8
     requires idx <= public_clauses.length
     requires actual_clauses.length <= used.length
     terminates by public_clauses.length - idx {
@@ -254,8 +254,8 @@ public machine requirements_same_with_rebind(
     actual_clauses: @[ClauseFieldRef],
     fields: @[u64],
     supplied: @[u64],
-    used_scratch: @mutable [bool]
-) -> bool
+    used_scratch: @mutable [bool8]
+) -> bool8
     requires actual_clauses.length <= used_scratch.length {
     transition public_clauses.length != actual_clauses.length {
         true -> false,
@@ -263,7 +263,7 @@ public machine requirements_same_with_rebind(
             transition public_clauses.length == 0u64 {
                 true -> true,
                 false -> {
-                    let same_field_ids: bool = fields.length == supplied.length && field_ids_identical_loop(fields, supplied, 0u64);
+                    let same_field_ids: bool8 = fields.length == supplied.length && field_ids_identical_loop(fields, supplied, 0u64);
                     transition same_field_ids {
                         true -> clauses_equal_direct_loop(public_clauses, actual_clauses, 0u64),
                         false -> {

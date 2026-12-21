@@ -23,17 +23,17 @@ public data TypeDeclRow [copy] {
     type_id: u64;
     shape_kind: u64;
     ref_or_elem_access: u64;
-    has_ref_or_elem_access: bool;
+    has_ref_or_elem_access: bool8;
     target_type: u64;
-    array_has_literal_len: bool;
+    array_has_literal_len: bool8;
     array_literal_len: u64;
     child_a: u64;
     child_b: u64;
 }
 
 public data ProjectedQualRow [copy] {
-    starts_with_referent: bool;
-    is_element_membership: bool;
+    starts_with_referent: bool8;
+    is_element_membership: bool8;
 }
 
 // Validation codes:
@@ -43,7 +43,7 @@ public data ProjectedQualRow [copy] {
 //   3 = IntroducesValueCustody
 //   4 = InvalidDeclaredQualifications
 public data LocalCheckResult [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
 }
 
@@ -80,7 +80,7 @@ machine find_unique_type_loop(
 machine all_referent_projected_loop(
     proj: @[ProjectedQualRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= proj.length
     terminates by proj.length - idx {
     transition (idx >= proj.length) {
@@ -97,7 +97,7 @@ machine all_referent_projected_loop(
 machine all_element_projected_loop(
     proj: @[ProjectedQualRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= proj.length
     terminates by proj.length - idx {
     transition (idx >= proj.length) {
@@ -115,8 +115,8 @@ machine all_element_projected_loop(
 public machine validate_vacant_structural_local(
     decls: @[TypeDeclRow],
     structural_type: u64,
-    has_claims_or_establishments: bool,
-    whole_quals_non_empty: bool,
+    has_claims_or_establishments: bool8,
+    whole_quals_non_empty: bool8,
     projected: @[ProjectedQualRow]
 ) -> LocalCheckResult {
     let lu: TypeLookup = find_unique_type_loop(decls, structural_type, 0u64, 0u64, 0u64);
@@ -133,9 +133,9 @@ public machine validate_vacant_structural_local(
                                 false -> LocalCheckResult { ok: false, code: 1u64 },
                                 true -> {
                                     let d: TypeDeclRow = decls[lu.idx];
-                                    let is_byte_view: bool = d.shape_kind == 5u64;
-                                    let is_record_like: bool = d.shape_kind == 0u64 || d.shape_kind == 1u64;
-                                    let declares_contents: bool = is_record_like || (d.shape_kind == 2u64 && all_referent_projected_loop(projected, 0u64))
+                                    let is_byte_view: bool8 = d.shape_kind == 5u64;
+                                    let is_record_like: bool8 = d.shape_kind == 0u64 || d.shape_kind == 1u64;
+                                    let declares_contents: bool8 = is_record_like || (d.shape_kind == 2u64 && all_referent_projected_loop(projected, 0u64))
                                         || ((d.shape_kind == 3u64 || d.shape_kind == 4u64) && all_element_projected_loop(projected, 0u64)) || (d.shape_kind >= 5u64
                                         && projected.length == 0u64);
                                     transition ((!declares_contents) || (whole_quals_non_empty && (!is_byte_view) && (!is_record_like))) {
@@ -227,7 +227,7 @@ machine schedule_sum_type(
     declarations: @[TypeDeclRow],
     identity: u64,
     work: @mutable SumWork
-) -> bool {
+) -> bool8 {
     let prefix: u64 = work.dense_prefix;
     let found: TypeLookup = match prefix <= declarations.length {
         true -> resolve_sum_type(declarations, identity, work, prefix),
@@ -266,10 +266,10 @@ machine schedule_sum_children(
     declarations: @[TypeDeclRow],
     row: TypeDeclRow,
     work: @mutable SumWork
-) -> bool {
+) -> bool8 {
     transition {
         row.shape_kind == 0u64 -> {
-            let resolved: bool = match row.child_a == 0u64 {
+            let resolved: bool8 = match row.child_a == 0u64 {
                 true -> true,
                 false -> schedule_sum_type(declarations, row.child_a, work)
             };
@@ -289,7 +289,7 @@ machine type_may_reach_sum_loop(
     declarations: @[TypeDeclRow],
     work: @mutable SumWork,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let active: u64 = work.active_words;
     transition {
@@ -309,7 +309,7 @@ machine type_may_reach_sum_loop(
             transition slot < declarations.length {
                 false -> true,
                 true -> {
-                    let resolved: bool = schedule_sum_children(declarations, declarations[slot], work);
+                    let resolved: bool8 = schedule_sum_children(declarations, declarations[slot], work);
                     transition resolved {
                         true -> type_may_reach_sum_loop(declarations, work, remaining - 1u64),
                         false -> true
@@ -324,9 +324,9 @@ machine type_may_reach_sum_loop(
 public machine type_may_reach_sum(
     decls: @[TypeDeclRow],
     root: u64
-) -> bool {
+) -> bool8 {
     mutable work: SumWork = SumWork { .. };
-    let resolved: bool = schedule_sum_type(decls, root, @mutable work);
+    let resolved: bool8 = schedule_sum_type(decls, root, @mutable work);
     transition resolved {
         false -> true,
         true -> type_may_reach_sum_loop(decls, @mutable work, decls.length)
@@ -334,12 +334,12 @@ public machine type_may_reach_sum(
 }
 
 data SumScheduleResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_top: u64;
 }
 
 machine clear_seen_slice_loop(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     idx: u64,
     len: u64
 )
@@ -378,7 +378,7 @@ machine schedule_sum_type_slice(
     declarations: @[TypeDeclRow],
     identity: u64,
     dense_prefix: @mutable u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64],
     stack_top: u64
 ) -> SumScheduleResult
@@ -414,7 +414,7 @@ machine schedule_sum_children_slice(
     declarations: @[TypeDeclRow],
     row: TypeDeclRow,
     dense_prefix: @mutable u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64],
     stack_top: u64
 ) -> SumScheduleResult
@@ -443,11 +443,11 @@ machine schedule_sum_children_slice(
 machine type_may_reach_sum_slice_loop(
     declarations: @[TypeDeclRow],
     dense_prefix: @mutable u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64],
     stack_top: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires declarations.length <= seen.length && declarations.length <= worklist.length
     requires stack_top <= worklist.length
     terminates by remaining {
@@ -476,9 +476,9 @@ machine type_may_reach_sum_slice_loop(
 public machine type_may_reach_sum_slice(
     decls: @[TypeDeclRow],
     root: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition decls.length == 0u64 || seen.length < decls.length || worklist.length < decls.length {
         true -> true,
         false -> {
@@ -495,7 +495,7 @@ public machine type_may_reach_sum_slice(
 
 // CarriedWritableSummary: finite == false mirrors `None` (recursive / unbounded array).
 public data CarriedWritableSummary [copy] {
-    finite: bool;
+    finite: bool8;
     exact_count: u64;
     element_view_count: u64;
 }
@@ -505,13 +505,13 @@ public data CarriedWritableSummary [copy] {
 // A nested empty array cuts off that obligation, but still checks its element.
 public data WritableScale [copy] {
     copies: u64;
-    invalid: bool;
+    invalid: bool8;
 }
 
 machine scale_elements(
     scale: WritableScale,
     length: u64,
-    literal: bool
+    literal: bool8
 ) -> WritableScale {
     transition {
         !literal || length > 4096u64 -> WritableScale { invalid: true, .. },
@@ -542,7 +542,7 @@ machine on_writable_branch_slice(
     frames: @[WritableFrame],
     identity: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires depth <= frames.length
     terminates by depth {
     transition {
@@ -556,14 +556,14 @@ machine on_writable_branch_slice(
 // descent, while absent record fields need no work.
 machine carried_walk_slice_loop(
     declarations: @[TypeDeclRow],
-    upgrade: bool,
+    upgrade: bool8,
     frames: @mutable [WritableFrame],
     counts: @mutable WritableSliceCounts,
     identity: u64,
     scale: WritableScale,
     depth: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires depth <= frames.length
     terminates by remaining {
     transition {
@@ -586,12 +586,12 @@ machine carried_walk_slice_loop(
                 false -> false,
                 true -> {
                     let row: TypeDeclRow = declarations[found.idx];
-                    let record: bool = row.shape_kind == 0u64 || row.shape_kind == 1u64;
-                    let follow: bool = row.shape_kind == 2u64 && (row.ref_or_elem_access == 1u64 || (upgrade && row.ref_or_elem_access == 2u64));
-                    let exact: bool = follow || (row.shape_kind == 2u64 && row.ref_or_elem_access == 3u64);
-                    let view: bool = row.shape_kind == 4u64 && row.has_ref_or_elem_access && (upgrade || row.ref_or_elem_access == 1u64);
-                    let array: bool = row.shape_kind == 3u64;
-                    let target_required: bool = array || view || follow;
+                    let record: bool8 = row.shape_kind == 0u64 || row.shape_kind == 1u64;
+                    let follow: bool8 = row.shape_kind == 2u64 && (row.ref_or_elem_access == 1u64 || (upgrade && row.ref_or_elem_access == 2u64));
+                    let exact: bool8 = follow || (row.shape_kind == 2u64 && row.ref_or_elem_access == 3u64);
+                    let view: bool8 = row.shape_kind == 4u64 && row.has_ref_or_elem_access && (upgrade || row.ref_or_elem_access == 1u64);
+                    let array: bool8 = row.shape_kind == 3u64;
+                    let target_required: bool8 = array || view || follow;
                     let limit: u64 = 18446744073709551615u64 - scale.copies;
                     transition {
                         target_required && row.target_type == 0u64 -> false,
@@ -616,7 +616,7 @@ machine carried_walk_slice_loop(
                                 _ -> 0u64
                             };
                             // Two fields of the same type contribute twice, with one descent.
-                            let repeated: bool = record && child != 0u64 && child == row.child_b;
+                            let repeated: bool8 = record && child != 0u64 && child == row.child_b;
                             let sibling: u64 = match record && !repeated {
                                 true -> row.child_b,
                                 false -> 0u64
@@ -643,17 +643,17 @@ public machine carried_writable_referents_slice(
     decls: @[TypeDeclRow],
     structural_type: u64,
     access: u64,
-    upgrade: bool,
+    upgrade: bool8,
     frames: @mutable [WritableFrame]
 ) -> CarriedWritableSummary {
-    let grants_walk: bool = access == 0u64 || access == 1u64 || (upgrade && access == 2u64);
+    let grants_walk: bool8 = access == 0u64 || access == 1u64 || (upgrade && access == 2u64);
     transition {
         !grants_walk -> CarriedWritableSummary { finite: true, .. },
         structural_type == 0u64 -> CarriedWritableSummary { .. },
         _ -> {
             mutable counts: WritableSliceCounts = WritableSliceCounts { .. };
             let scale: WritableScale = WritableScale { copies: 1u64, .. };
-            let finite: bool = carried_walk_slice_loop(decls, upgrade, frames, @mutable counts, structural_type, scale, 0u64, 18446744073709551615u64);
+            let finite: bool8 = carried_walk_slice_loop(decls, upgrade, frames, @mutable counts, structural_type, scale, 0u64, 18446744073709551615u64);
             transition finite {
                 false -> CarriedWritableSummary { .. },
                 true -> CarriedWritableSummary {
@@ -671,7 +671,7 @@ public machine carried_writable_referents(
     decls: @[TypeDeclRow],
     structural_type: u64,
     access: u64,
-    upgrade: bool
+    upgrade: bool8
 ) -> CarriedWritableSummary {
     mutable frames: [WritableFrame; 65] = zero_value::<[WritableFrame; 65]>();
     carried_writable_referents_slice(decls, structural_type, access, upgrade, @mutable frames[..])

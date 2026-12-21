@@ -78,7 +78,7 @@ machine write_acceptance_row(
 public machine init_comparison_context(
     enc: @mutable |dde|::DomainDigestEncoder,
     policy_row_version: u16,
-    has_accepted: bool,
+    has_accepted: bool8,
     accepted_source_bytes: @[u8],
     candidate_source_bytes: @[u8]
 ) {
@@ -179,9 +179,9 @@ public machine package_change_fingerprint(
     enc: @mutable |dde|::DomainDigestEncoder,
     context_fp: @[u8; 32],
     package_digest: @[u8; 32],
-    source_changed: bool,
-    source_association_changed: bool,
-    audit_recommended: bool
+    source_changed: bool8,
+    source_association_changed: bool8,
+    audit_recommended: bool8
 ) -> [u8; 32] {
     mutable empty_domain: [u8; 0];
     |dde|::dde_init(enc, @empty_domain[..]);

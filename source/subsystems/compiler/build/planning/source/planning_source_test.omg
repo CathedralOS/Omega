@@ -10,11 +10,10 @@ public trait BuildPlanningSourceTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_build_recheck_slot_transitions()
     satisfies BuildPlanningSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let join_waiting: |build_recheck|::RecheckSlotTransition = |build_recheck|::recheck_slot_join(|build_recheck|::RECHECK_SLOT_WAITING);
     require_true(join_waiting.next_state == |build_recheck|::RECHECK_SLOT_SPENT && join_waiting.action == |build_recheck|::RECHECK_ACTION_RUN_INLINE);
 
@@ -45,8 +43,7 @@ public machine test_build_recheck_slot_transitions()
 
 public machine test_product_query_dependencies_and_frontiers()
     satisfies BuildPlanningSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requests: [|product_queries|::IssuedProductDependencySummary; 3] = [
         |product_queries|::IssuedProductDependencySummary {
             is_product_dependency: true,
@@ -122,8 +119,7 @@ public machine test_product_query_dependencies_and_frontiers()
 
 public machine test_source_orchestration_and_successor_providers()
     satisfies BuildPlanningSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rebind package inputs validation (`source.rs:136-157`)
     require_true(|source_and_successors|::validate_rebind_package_inputs(1u64, true, true) == |source_and_successors|::REBIND_ERR_HAS_SUPPLIERS);
     require_true(|source_and_successors|::validate_rebind_package_inputs(0u64, false, true) == |source_and_successors|::REBIND_ERR_NO_EXISTING_INPUTS);
@@ -350,8 +346,7 @@ public machine test_source_orchestration_and_successor_providers()
 
 public machine test_split_project_stage_assembly_and_isolated_handoff_open()
     satisfies BuildPlanningSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two-phase assemble_in_project + finish_assembled_in_project matches
     // prepare_in_project identically on the side-table fast path (#19902).
     let assembled: |source_and_successors|::AssembleStageOutcome = |source_and_successors|::assemble_planning_stage_in_project(
@@ -442,7 +437,7 @@ machine rejoin_constant(
     stage: |build_recheck|::RejoinedSubject,
     original: |admission|::ConstantReadRow,
     current: |admission|::ConstantReadRow,
-    folded: bool
+    folded: bool8
 ) -> |build_recheck|::CheckedBuildRecheck {
     let family: [|admission|::ConstDeclFamilyRow; 1] = [|admission|::ConstDeclFamilyRow { path_key: 2, span_start: 3, span_end: 7, symbol_index: 5, symbol_gen: 1 }];
     let reads: [|admission|::ConstantReadRow; 1] = [original];
@@ -454,8 +449,7 @@ machine rejoin_constant(
 
 public machine test_product_recheck_settles_only_matching_subject_and_values()
     satisfies BuildPlanningSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry: u8 = |admission|::SUBJECT_VAL_ENTRY_ONLY;
     let pending: u8 = |admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK;
     let checked: u8 = |admission|::SUBJECT_VAL_CHECKED;
@@ -506,8 +500,7 @@ public machine test_product_recheck_settles_only_matching_subject_and_values()
 
 public machine test_wired_planning_source_entrypoints()
     satisfies BuildPlanningSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let claim_ok: |build_recheck|::RecheckSlotTransition = |entrypoints|::recheck_slot_claim_for_worker(|build_recheck|::RECHECK_SLOT_WAITING);
     let claim_busy: |build_recheck|::RecheckSlotTransition = |entrypoints|::recheck_slot_claim_for_worker(|build_recheck|::RECHECK_SLOT_RUNNING);
     require_true(claim_ok.next_state == |build_recheck|::RECHECK_SLOT_RUNNING && claim_ok.action == |build_recheck|::RECHECK_ACTION_RUN_INLINE);

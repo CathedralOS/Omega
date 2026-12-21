@@ -23,7 +23,7 @@ machine row_index(
 
 machine shared(
     access: u8
-) -> bool {
+) -> bool8 {
     access == 0 || access == |tags|::ACCESS_SHARED_BORROW
 }
 
@@ -45,7 +45,7 @@ machine readable_bytes(
     semantic: @[u8],
     rows: @[|catalog|::StructuralRow],
     type_id: u64
-) -> bool {
+) -> bool8 {
     let element: u64 = row_index(rows, type_id, 0);
     transition {
         element >= rows.length -> false,
@@ -74,7 +74,7 @@ machine descriptors(
     end: u64,
     used: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= spans.length
     terminates by spans.length - index {
     transition {
@@ -105,12 +105,12 @@ public machine stage_byte_sequence_field(
     semantic: @[u8],
     rows: @[|catalog|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    zeroed: @[bool],
+    zeroed: @[bool8],
     argument_index: u32,
     field_id: u64,
     spans: @[|views|::FieldSpan],
     backing: @[u8]
-) -> bool {
+) -> bool8 {
     let position: u64 = argument_index as u64;
     let index: u64 = |st|::staged_field_index(vm, zeroed, position, |st|::empty_path(), field_id);
     transition {
@@ -136,7 +136,7 @@ machine stage_byte_sequence(
     field: |st|::PathKey,
     spans: @[|views|::FieldSpan],
     backing: @[u8]
-) -> bool {
+) -> bool8 {
     let count: u64 = vm.byte_field_count;
     let start: u64 = vm.byte_arena_used;
     let last_root: u64 = vm.next_root_id;

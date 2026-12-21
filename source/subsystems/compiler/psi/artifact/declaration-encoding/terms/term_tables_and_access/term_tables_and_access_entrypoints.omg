@@ -3,7 +3,7 @@ use postorder_term_table.omg as ptt;
 
 public machine term_tables_validate_region_permissions(
     atomic_bits: u16
-) -> bool {
+) -> bool8 {
     |avp|::validate_region_permissions(atomic_bits)
 }
 

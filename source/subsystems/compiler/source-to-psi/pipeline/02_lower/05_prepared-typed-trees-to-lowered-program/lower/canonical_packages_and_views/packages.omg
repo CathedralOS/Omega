@@ -31,13 +31,13 @@ public data PackageState [copy] {
     value_count: u64;
     openings: [PackageOpeningRow; 8];
     opening_count: u64;
-    slot_present: [bool; 8];
+    slot_present: [bool8; 8];
     slot_handles: [u64; 8];
     slot_openings: [u64; 8];
     sites: [PackageSiteRow; 16];
     site_count: u64;
     descriptors: [u64; 16];
-    descriptor_present: [bool; 16];
+    descriptor_present: [bool8; 16];
     descriptor_len: u64;
     rows_constructed: u64;
 }
@@ -175,7 +175,7 @@ machine push_site(
     event_kind: u64,
     opening_id: u64,
     field_id: u64
-) -> bool {
+) -> bool8 {
     let idx: u64 = state.site_count;
     match idx < 16u64 {
         false -> false,
@@ -218,7 +218,7 @@ public machine package_projection_site(
     record_id: u64,
     field_id: u64,
     operation_id: u64,
-    has_descriptor: bool,
+    has_descriptor: bool8,
     descriptor_val: u64
 ) -> u64 {
     let res: OpeningOutcome = package_opening(state, source, subject_id, record_id);
@@ -253,7 +253,7 @@ public machine package_invocation_site(
     state: @mutable PackageState,
     descriptor_val: u64,
     operation_id: u64
-) -> bool {
+) -> bool8 {
     match (descriptor_val > 0u64) && (descriptor_val <= state.descriptor_len) && (descriptor_val <= 16u64) {
         false -> false,
         true -> {
@@ -289,14 +289,14 @@ public data FieldOpeningRecord [copy] {
 }
 
 public data FieldOpeningLookup [copy] {
-    found: bool;
+    found: bool8;
     opening_handle_id: u64;
     witness_hash: u64;
 }
 
 public data FieldOpeningTable [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_field_opening_table(
@@ -307,14 +307,14 @@ public machine new_field_opening_table(
 machine field_opening_keys_equal(
     left_key: FieldOpeningKey,
     right_key: FieldOpeningKey
-) -> bool {
+) -> bool8 {
     left_key.member_id == right_key.member_id && left_key.expression_arena_index == right_key.expression_arena_index && left_key.expression_generation == right_key.expression_generation
 }
 
 machine field_opening_values_equal(
     left_record: FieldOpeningRecord,
     right_record: FieldOpeningRecord
-) -> bool {
+) -> bool8 {
     left_record.opening_handle_id == right_record.opening_handle_id && left_record.witness_hash == right_record.witness_hash
 }
 
@@ -352,7 +352,7 @@ machine place_field_opening_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -466,7 +466,7 @@ machine find_field_opening_open_step(
 }
 
 data FieldOpeningInsertOutcome [copy] {
-    consistent: bool;
+    consistent: bool8;
     next_count: u64;
 }
 
@@ -534,7 +534,7 @@ public machine record_consistent_field_opening(
     entries: @mutable [FieldOpeningRecord],
     slots: @mutable [u64],
     incoming: FieldOpeningRecord
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,

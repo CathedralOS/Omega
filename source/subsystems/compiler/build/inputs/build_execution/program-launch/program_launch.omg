@@ -21,7 +21,7 @@ public const EXPECT_BYTES: u8 = 2u8;
 
 machine segment_valid(
     seg: @[u8]
-) -> bool {
+) -> bool8 {
     transition (seg.length == 0u64) {
         true -> false,
         false -> {
@@ -46,10 +46,9 @@ machine scan_tail_segments(
     bytes: @[u8],
     cursor: u64,
     seg_start: u64
-) -> bool
+) -> bool8
     requires seg_start <= cursor && cursor <= bytes.length
-    terminates by bytes.length - cursor
-{
+    terminates by bytes.length - cursor {
     transition (cursor >= bytes.length) {
         true -> segment_valid(@bytes[seg_start..cursor]),
         false -> {
@@ -74,7 +73,7 @@ machine scan_tail_segments(
 
 public machine validate_logical_program_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     transition (path.length < 2u64) {
         true -> false,
         false -> {
@@ -88,7 +87,7 @@ public machine validate_logical_program_path(
 
 public machine validate_logical_directory_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     transition (path.length == 0u64) {
         true -> false,
         false -> {
@@ -113,7 +112,7 @@ public data RemapRule [copy] {
 }
 
 public data RemapResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -121,10 +120,9 @@ machine bytes_eq_loop(
     a: @[u8],
     b: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index
-{
+    terminates by a.length - byte_index {
     transition (a.length != b.length) {
         true -> false,
         false -> {
@@ -148,8 +146,7 @@ machine copy_bytes_loop(
     byte_index: u64
 )
     requires byte_index <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition (byte_index == src.length) {
         true -> {},
         false -> {
@@ -160,8 +157,8 @@ machine copy_bytes_loop(
 }
 
 data BestRemap [copy] {
-    valid: bool;
-    matched: bool;
+    valid: bool8;
+    matched: bool8;
     best_from_len: u64;
     best_to_start: u64;
     best_to_end: u64;
@@ -174,9 +171,8 @@ machine match_remap_rule(
     rule: RemapRule,
     best: BestRemap
 ) -> BestRemap
-    requires path.length <= 1048576u64
-{
-    let is_root_from: bool = from_bytes.length == 1u64 && from_bytes[0u64] == 47u8;
+    requires path.length <= 1048576u64 {
+    let is_root_from: bool8 = from_bytes.length == 1u64 && from_bytes[0u64] == 47u8;
     transition (is_root_from) {
         true -> {
             transition (path.length >= 2u64 && path[0u64] == 47u8 && (!best.matched || from_bytes.length > best.best_from_len)) {
@@ -224,8 +220,7 @@ machine find_best_remap_loop(
     best: BestRemap
 ) -> BestRemap
     requires rule_index <= rules.length && path.length <= 1048576u64
-    terminates by rules.length - rule_index
-{
+    terminates by rules.length - rule_index {
     transition (rule_index == rules.length) {
         true -> best,
         false -> {
@@ -269,12 +264,11 @@ machine write_prefixed_path(
     out: @mutable [u8]
 ) -> RemapResult
     requires out.length <= 1048576u64
-    ensures result.out_len <= out.length
-{
+    ensures result.out_len <= out.length {
     transition (validate_logical_directory_path(prefix) && suffix.length >= 1u64 && scan_tail_segments(suffix, 0u64, 0u64)) {
         false -> RemapResult { ok: false, out_len: 0u64 },
         true -> {
-            let is_root_to: bool = prefix.length == 1u64 && prefix[0u64] == 47u8;
+            let is_root_to: bool8 = prefix.length == 1u64 && prefix[0u64] == 47u8;
             transition (is_root_to) {
                 true -> {
                     transition (1u64 <= out.length) {
@@ -322,8 +316,7 @@ public machine remap_logical_program_path(
     out: @mutable [u8]
 ) -> RemapResult
     requires path.length <= 1048576u64 && out.length <= 1048576u64
-    ensures result.out_len <= out.length
-{
+    ensures result.out_len <= out.length {
     transition (validate_logical_program_path(path)) {
         false -> RemapResult { ok: false, out_len: 0u64 },
         true -> {
@@ -374,7 +367,7 @@ public data LaunchGrantRow [copy] {
 }
 
 public data TableLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -390,8 +383,7 @@ machine cmp_bytes(
     byte_index: u64
 ) -> i32
     requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index
-{
+    terminates by a.length - byte_index {
     transition (byte_index == a.length || byte_index == b.length) {
         true -> {
             transition (a.length < b.length) {
@@ -428,8 +420,7 @@ machine bsearch_grants(
     path: @[u8]
 ) -> TableLookup
     requires lo <= hi && hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo >= hi) {
         true -> TableLookup { found: false, index: lo },
         false -> {
@@ -471,8 +462,7 @@ machine lookup_grant(
     count: u64,
     path: @[u8]
 ) -> TableLookup
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition (count == 0u64) {
         true -> TableLookup { found: false, index: 0u64 },
         false -> {
@@ -530,8 +520,7 @@ machine shift_grants_right(
     stop_index: u64
 )
     requires stop_index <= dst_index && dst_index < rows.length
-    terminates by dst_index - stop_index
-{
+    terminates by dst_index - stop_index {
     transition (dst_index == stop_index) {
         true -> {},
         false -> {
@@ -548,10 +537,9 @@ machine grants_table_valid(
     pool: @[u8],
     pool_limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && pool_limit <= pool.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -591,8 +579,7 @@ public machine insert_launch_grant(
     timeout_ms: u64
 ) -> TableMutation
     requires count <= rows.length && pool_used <= pool.length
-    ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
-{
+    ensures result.new_count <= rows.length && result.new_pool_used <= pool.length {
     transition (validate_logical_program_path(path)) {
         false -> TableMutation {
                 status: LAUNCH_ERR_INVALID_PATH,
@@ -654,10 +641,9 @@ machine same_grants_loop(
     right_pool: @[u8],
     grant_index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires grant_index <= count && count <= left.length && count <= right.length
-    terminates by count - grant_index
-{
+    terminates by count - grant_index {
     transition (grant_index == count) {
         true -> true,
         false -> {
@@ -686,9 +672,8 @@ public machine same_launch_grants(
     right: @[LaunchGrantRow],
     right_count: u64,
     right_pool: @[u8]
-) -> bool
-    requires left_count <= left.length && right_count <= right.length
-{
+) -> bool8
+    requires left_count <= left.length && right_count <= right.length {
     transition (left_count != right_count || !grants_table_valid(left, left_count, left_pool, left_pool.length, 0u64) || !grants_table_valid(
             right,
             right_count,
@@ -713,8 +698,7 @@ public machine upsert_fixture_file(
     byte_size: u64
 ) -> TableMutation
     requires count <= rows.length && pool_used <= pool.length
-    ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
-{
+    ensures result.new_count <= rows.length && result.new_pool_used <= pool.length {
     transition (grants_table_valid(@rows[..], count, @pool[..], pool_used, 0u64)) {
         false -> TableMutation {
                 status: LAUNCH_ERR_INVALID_TABLE,

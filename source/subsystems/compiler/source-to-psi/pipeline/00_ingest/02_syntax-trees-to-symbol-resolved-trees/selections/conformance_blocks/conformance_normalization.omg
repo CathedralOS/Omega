@@ -48,11 +48,11 @@ public data NormalizedRowKey [copy] {
 // is guaranteed complete so shape filtering can reuse it without re-running
 // source-span symbol lookups (which truncate 3+ overloads to Ambiguous{a,b}).
 public machine realizations_are_complete_for_shape_filter(
-    has_provisional_ordinal: bool,
-    has_valid_machine_symbol: bool,
-    has_authored_source_span: bool,
+    has_provisional_ordinal: bool8,
+    has_valid_machine_symbol: bool8,
+    has_authored_source_span: bool8,
     realization_count: u64
-) -> bool {
+) -> bool8 {
     realization_count <= 1u64 || has_provisional_ordinal || has_valid_machine_symbol || !has_authored_source_span
 }
 
@@ -62,7 +62,7 @@ machine candidates_span_multiple_traits_loop(
     first_trait: u32,
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining == 0u64 || index >= candidates.length {
         true -> false,
@@ -173,7 +173,7 @@ machine match_candidates_by_shape_loop(
 public machine select_conformance_row_match(
     candidates: @[CandidateSlot],
     realizations: @[RealizationCandidate],
-    declaring_trait_is_unqualified: bool
+    declaring_trait_is_unqualified: bool8
 ) -> OverloadMatchSummary {
     match candidates.length == 0u64 {
         true -> OverloadMatchSummary {
@@ -196,7 +196,7 @@ public machine select_conformance_row_match(
                     match shaped.matched_count == 1u32 {
                         true -> shaped,
                         false -> {
-                            let multi_trait: bool = declaring_trait_is_unqualified && candidates_span_multiple_traits_loop(
+                            let multi_trait: bool8 = declaring_trait_is_unqualified && candidates_span_multiple_traits_loop(
                                 candidates,
                                 candidates[0u64].declaring_trait_id,
                                 1u64,
@@ -232,7 +232,7 @@ machine row_table_contains_loop(
     requirement_id: u32,
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining == 0u64 || index >= rows.length {
         true -> false,
@@ -254,7 +254,7 @@ public machine classify_row_insertion(
     requirement_id: u32,
     row_source: u8
 ) -> u8 {
-    let already_filled: bool = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
+    let already_filled: bool8 = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
     match already_filled {
         false -> ROW_INSERT_OK,
         true ->
@@ -271,9 +271,9 @@ public machine classify_missing_requirement(
     existing_rows: @[NormalizedRowKey],
     declaring_trait_id: u32,
     requirement_id: u32,
-    requirement_is_default: bool
+    requirement_is_default: bool8
 ) -> u8 {
-    let already_filled: bool = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
+    let already_filled: bool8 = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
     match already_filled {
         true -> MISSING_REQ_PRESENT,
         false ->
@@ -288,7 +288,7 @@ public machine classify_missing_requirement(
 public machine should_run_named_implementation_value_binding(
     conformance_count: u64,
     work_len: u64
-) -> bool {
+) -> bool8 {
     conformance_count > 0u64 && work_len > 0u64
 }
 
@@ -296,10 +296,10 @@ public machine should_run_named_implementation_value_binding(
 // machine walks when no conformance has rows or no work is queued.
 public machine should_retarget_named_implementation_calls(
     implementation_row_count: u64,
-    headers_rewalked: bool,
+    headers_rewalked: bool8,
     work_len: u64,
-    has_new_contracts: bool
-) -> bool {
+    has_new_contracts: bool8
+) -> bool8 {
     implementation_row_count > 0u64 && (headers_rewalked || work_len > 0u64 || has_new_contracts)
 }
 
@@ -307,7 +307,7 @@ machine closure_contains_trait_step(
     closure_traits: @[u32],
     trait_id: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= closure_traits.length
     terminates by closure_traits.length - index {
     match index >= closure_traits.length {
@@ -325,7 +325,7 @@ machine any_qualifier_in_closure_step(
     len: u64,
     closure_traits: @[u32],
     index: u64
-) -> bool
+) -> bool8
     requires len <= qualifiers.length
     requires index <= len
     terminates by len - index {
@@ -389,13 +389,13 @@ public machine filter_inherited_qualifiers_in_place(
 }
 
 machine overload_param_meta_step(
-    expected_is_const: @[bool],
+    expected_is_const: @[bool8],
     expected_relevance: @[u8],
-    supplied_is_const: @[bool],
+    supplied_is_const: @[bool8],
     supplied_relevance: @[u8],
     len: u64,
     index: u64
-) -> bool
+) -> bool8
     requires len <= expected_is_const.length
     requires len <= expected_relevance.length
     requires len <= supplied_is_const.length
@@ -415,11 +415,11 @@ machine overload_param_meta_step(
 // Precheck gating zero-clone `same_type_refs_in_binders` overload disambiguation:
 // verifies parameter count, `is_const`, and `relevance` before borrowing refs.
 public machine signature_overload_precheck_matches(
-    expected_is_const: @[bool],
+    expected_is_const: @[bool8],
     expected_relevance: @[u8],
-    supplied_is_const: @[bool],
+    supplied_is_const: @[bool8],
     supplied_relevance: @[u8]
-) -> bool {
+) -> bool8 {
     let len: u64 = expected_is_const.length;
     match len == expected_relevance.length && len == supplied_is_const.length && len == supplied_relevance.length {
         false -> false,

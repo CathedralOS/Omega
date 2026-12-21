@@ -20,7 +20,7 @@ public machine is_strict_predicate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|side|::TypedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let strict: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_STRICT);
     let id: u64 = symbol as u64;
     transition {
@@ -49,7 +49,7 @@ public machine is_core_sort(
     typed: @|side|::TypedSyntaxSideTable,
     sort: u32,
     core_id: u8
-) -> bool {
+) -> bool8 {
     let target: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(core_id);
     target.found && resolved.first_fixed_core != 0 && |side|::type_kind(@typed.pool, sort) == |side|::TY_KIND_MATHEMATICAL_SORT && (|side|::type_data_a(
         @typed.pool,
@@ -61,7 +61,7 @@ public machine is_strict_sort(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|side|::TypedSyntaxSideTable,
     sort: u32
-) -> bool {
+) -> bool8 {
     is_core_sort(resolved, typed, sort, |builtin|::CORE_STRICT)
 }
 
@@ -69,7 +69,7 @@ public machine is_type_sort(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|side|::TypedSyntaxSideTable,
     sort: u32
-) -> bool {
+) -> bool8 {
     is_core_sort(resolved, typed, sort, |builtin|::CORE_TYPE)
 }
 
@@ -158,7 +158,7 @@ machine sort_zero(
     machine level_zero(
         tables: @|trees|::SyntaxTreeTables,
         slot: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             slot >= tables.type_references.nodes.length || slot >= tables.type_references.count -> false,
             _ ->
@@ -189,7 +189,7 @@ data IntegerContext [copy] {
 
 machine comparison(
     op: |exprs|::BinaryOperator
-) -> bool {
+) -> bool8 {
     op in |exprs|::BinaryOperator::Less || op in |exprs|::BinaryOperator::LessOrEqual || op in |exprs|::BinaryOperator::Greater || op in |exprs|::BinaryOperator::GreaterOrEqual
         || op in |exprs|::BinaryOperator::Equal || op in |exprs|::BinaryOperator::NotEqual
 }
@@ -201,7 +201,7 @@ public machine check_predicate(
     term: |rel|::PageHandle,
     result: u32,
     typed: @mutable |side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     mutable work: [u32; |side|::MAX_EXPR_TYPES];
     check_predicate_with_scratch(tables, resolved, owner, term, result, typed, @mutable work[..], tables.expressions.nodes.length)
 }
@@ -215,7 +215,7 @@ public machine check_predicate_with_scratch(
     typed: @mutable |side|::TypedSyntaxSideTable,
     work: @mutable [u32],
     fuel: u64
-) -> bool {
+) -> bool8 {
     transition work.length == 0u64 {
         true -> false,
         false -> {
@@ -234,7 +234,7 @@ machine check_predicate_work(
     work: @mutable [u32],
     top: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires top <= work.length
     terminates by fuel {
     transition {
@@ -315,7 +315,7 @@ machine check_predicate_call(
     callee: u32,
     call: |exprs|::TableCallExpression,
     typed: @mutable |side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let callee_slot: u64 = slot_of(callee);
     transition {
         callee_slot >= resolved.type_parameters.length || callee_slot >= resolved.data_lifetime_count.length -> false,
@@ -334,7 +334,7 @@ machine check_predicate_call(
         args: |rel|::PageHandleSpan,
         offset: u32,
         typed: @mutable |side|::TypedSyntaxSideTable
-    ) -> bool
+    ) -> bool8
         requires offset <= args.count
         terminates by args.count - offset {
         let formal: u32 = |symbols|::find_child_by_decl_and_kind(resolved, callee, offset, |symbols|::KIND_PARAMETER);
@@ -390,7 +390,7 @@ machine operands(
     owner: u32,
     expression: |exprs|::TableBinaryExpression,
     typed: @mutable |side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let embed_fn: u32 = |symbols|::find_direct_child_in_namespace(
         resolved,
         |symbols|::ROOT_SYMBOL,
@@ -430,7 +430,7 @@ machine walk(
     work: @mutable [u32],
     top: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires top <= work.length
     terminates by fuel {
     transition {
@@ -473,7 +473,7 @@ machine visit_integer(
         |exprs|::ExpressionNode::Integer { .. } -> top - 1,
         |exprs|::ExpressionNode::Name { application,.. } -> {
             let sym_slot: u64 = slot_of(symbol);
-            let is_int_param: bool = symbol > 0 && symbol <= resolved.symbol_count && sym_slot < resolved.symbol_parent.length && sym_slot < resolved.symbol_kind.length
+            let is_int_param: bool8 = symbol > 0 && symbol <= resolved.symbol_count && sym_slot < resolved.symbol_parent.length && sym_slot < resolved.symbol_kind.length
                 && sym_slot < typed.sym_types.length && resolved.symbol_parent[sym_slot] == context.owner && (resolved.symbol_kind[sym_slot] == |symbols|::KIND_PARAMETER
                 || resolved.symbol_kind[sym_slot] == |symbols|::KIND_GENERIC_PARAM) && |side|::type_kind(@typed.pool, typed.sym_types[sym_slot]) == |side|::TY_KIND_INT;
             match ((context.bound != 0 && symbol == context.bound) || is_int_param) && !|exprs|::has_application(application) && application.member.arena_index == 0 {
@@ -506,7 +506,7 @@ machine embedded_parameter(
     owner: u32,
     call: |exprs|::TableCallExpression,
     typed: @mutable |side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let arg: u64 = slot_of(call.arguments.start.arena_index);
     transition {
         call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
@@ -557,7 +557,7 @@ public machine check_identity_term(
     term: |rel|::PageHandle,
     result: u32,
     typed: @mutable |side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
     let root: u64 = slot_of(term.arena_index);
     transition {
@@ -645,7 +645,7 @@ public machine check_identity_term(
                 |side|::TYPE_NONE,
             _ -> {
                 let kind: u8 = resolved.symbol_kind[sym_slot];
-                let plain_data: bool = kind == |symbols|::KIND_DATA && sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length
+                let plain_data: bool8 = kind == |symbols|::KIND_DATA && sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length
                     && resolved.data_lifetime_count[sym_slot] == 0 && resolved.type_parameters[sym_slot].count == 0;
                 match tables.expressions.static_arguments[static_slot] {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
@@ -710,7 +710,7 @@ public machine check_identity_term(
         typed: @|side|::TypedSyntaxSideTable,
         actual: u32,
         expected: u32
-    ) -> bool {
+    ) -> bool8 {
         actual != |side|::TYPE_NONE && (expected == |side|::TYPE_NONE || actual == expected)
     }
 
@@ -816,7 +816,7 @@ public machine check_identity_term(
         work: @mutable [ValueWorkItem],
         top: u64,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= |symbols|::MAX_SYMBOLS && top <= work.length && work.length <= 64u64
         terminates by fuel {
         transition {

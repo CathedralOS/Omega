@@ -50,7 +50,7 @@ machine join_already_visited(
     left_place: u32,
     right_place: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= visited.length
     terminates by visited.length - scan_index {
     transition scan_index >= visited_count || scan_index >= visited.length {
@@ -75,7 +75,7 @@ public machine copy_history_places_related(
     right_place: u32,
     work_stack: @mutable [HistoryWorkItem],
     visited_joins: @mutable [VisitedJoinRow]
-) -> bool {
+) -> bool8 {
     match left_place == right_place {
         true -> true,
         false ->
@@ -104,7 +104,7 @@ public machine copy_history_places_related(
         visited_joins: @mutable [VisitedJoinRow],
         visited_count: u64,
         remaining_steps: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> true,
@@ -232,18 +232,18 @@ public machine copy_history_places_related(
 
 // Decide whether an active package opening survives a storage write or call.
 public machine opening_survives_invalidation(
-    is_spared_by_reborrow: bool,
-    has_written_place: bool,
-    write_replaces_subject: bool,
-    write_replaces_index_binding: bool
-) -> bool {
+    is_spared_by_reborrow: bool8,
+    has_written_place: bool8,
+    write_replaces_subject: bool8,
+    write_replaces_index_binding: bool8
+) -> bool8 {
     is_spared_by_reborrow || (has_written_place && (write_replaces_subject == false) && (write_replaces_index_binding == false))
 }
 
 // Scan sorted named-opening rows for conflicting witness lists on the same owner.
 public machine has_conflicting_named_openings(
     sorted_rows: @[SortedNamedOpeningRow]
-) -> bool {
+) -> bool8 {
     transition sorted_rows.length <= 1u64 {
         true -> false,
         false -> scan_adjacent(sorted_rows, 1u64)
@@ -252,7 +252,7 @@ public machine has_conflicting_named_openings(
     machine scan_adjacent(
         sorted_rows: @[SortedNamedOpeningRow],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index >= 1u64 && row_index <= sorted_rows.length
         terminates by sorted_rows.length - row_index {
         transition row_index >= sorted_rows.length {

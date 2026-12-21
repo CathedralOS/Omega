@@ -41,8 +41,8 @@ public machine bit_u64(
 /// 1:1 port of `suspension_call` / `call_may_suspend`.
 public machine call_may_suspend_from_contract(
     call_kind: u32,
-    has_contract: bool,
-    contract_suspends: bool
+    has_contract: bool8,
+    contract_suspends: bool8
 ) -> u32 {
     match call_kind == CALL_NONE || !has_contract {
         true -> SUSP_UNKNOWN,
@@ -59,11 +59,11 @@ public machine call_may_suspend_from_contract(
 /// logical OR across their suspension bits; returns `SUSP_UNKNOWN` if any
 /// possibility is missing its contract, or falls back to `fallback_susp`.
 public machine narrow_callable_may_suspend(
-    has_possibilities: bool,
-    all_contracts_present: bool,
-    any_descriptor_suspends: bool,
-    any_input_suspends: bool,
-    any_ceiling_suspends: bool,
+    has_possibilities: bool8,
+    all_contracts_present: bool8,
+    any_descriptor_suspends: bool8,
+    any_input_suspends: bool8,
+    any_ceiling_suspends: bool8,
     fallback_susp: u32
 ) -> u32 {
     match !has_possibilities {
@@ -83,7 +83,7 @@ public machine narrow_callable_may_suspend(
 /// 1:1 port of `loans_of`.
 public machine loans_of(
     access: u32,
-    has_borrows: bool
+    has_borrows: bool8
 ) -> u32 {
     match access == ACCESS_OWNED && !has_borrows {
         true -> LOANS_VIEW_FREE,
@@ -96,8 +96,8 @@ public machine loans_of(
 public machine call_needs_loans(
     live_mask: u64,
     borrow_bearing_roots_mask: u64,
-    any_arg_non_owned_or_borrows: bool
-) -> bool {
+    any_arg_non_owned_or_borrows: bool8
+) -> bool8 {
     ((live_mask & borrow_bearing_roots_mask) != 0u64) || any_arg_non_owned_or_borrows
 }
 
@@ -163,7 +163,7 @@ public machine compute_live_in(
             mutable pred_masks: [u64; 64];
             build_pred_masks(num_blocks, succ_masks, 0u64, @mutable pred_masks[..]);
             mutable worklist: [u64; 64];
-            mutable in_worklist: [bool; 64];
+            mutable in_worklist: [bool8; 64];
             let initial_len: u64 = seed_worklist(num_blocks, succ_masks, 0u64, @mutable worklist[..], @mutable in_worklist[..], 0u64);
             let step_budget: u64 = num_blocks * 65u64;
             drain_worklist(
@@ -202,7 +202,7 @@ public machine compute_live_in(
         num_blocks: u64,
         succ_masks: @[u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires num_blocks <= succ_masks.length && block_index <= num_blocks
         terminates by num_blocks - block_index {
         transition block_index < num_blocks {
@@ -260,7 +260,7 @@ public machine compute_live_in(
         succ_masks: @[u64],
         block_index: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
         requires num_blocks <= MAX_BLOCKS
@@ -291,7 +291,7 @@ public machine compute_live_in(
         pred_mask: u64,
         pred_index: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
         requires num_blocks <= MAX_BLOCKS && num_blocks <= in_worklist.length && pred_index <= num_blocks && worklist_len <= worklist.length
@@ -341,7 +341,7 @@ public machine compute_live_in(
         succ_masks: @[u64],
         pred_masks: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64,
         remaining_steps: u64,
         live_in: @mutable [u64]
@@ -423,8 +423,8 @@ public machine compute_live_after_call(
 public machine call_needs_loans_words(
     live_words: @[u64],
     borrow_bearing_roots_words: @[u64],
-    any_arg_non_owned_or_borrows: bool
-) -> bool {
+    any_arg_non_owned_or_borrows: bool8
+) -> bool8 {
     match any_arg_non_owned_or_borrows || live_words.length != borrow_bearing_roots_words.length {
         true -> true,
         _ -> scan(live_words, borrow_bearing_roots_words, 0u64)
@@ -434,7 +434,7 @@ public machine call_needs_loans_words(
         live_words: @[u64],
         borrow_words: @[u64],
         word_index: u64
-    ) -> bool
+    ) -> bool8
         requires live_words.length == borrow_words.length && word_index <= live_words.length
         terminates by live_words.length - word_index {
         transition word_index < live_words.length {
@@ -449,7 +449,7 @@ public machine call_needs_loans_words(
 }
 
 data EdgeCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -470,8 +470,8 @@ public machine compute_live_in_csr_with_scratch(
     pred_counts: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
-) -> bool {
+    in_worklist: @mutable [bool8]
+) -> bool8 {
     match num_blocks > 1073741824u64 || num_blocks > block_uses.length || num_blocks > block_defs.length || num_blocks > succ_starts.length || num_blocks > succ_counts.length
             || num_blocks > live_in.length || num_blocks > pred_starts.length || num_blocks > pred_counts.length || num_blocks > worklist.length
             || num_blocks > in_worklist.length {
@@ -485,11 +485,11 @@ public machine compute_live_in_csr_with_scratch(
                     match counted.total == 0u64 {
                         true -> true,
                         _ -> {
-                            let prefix_ok: bool = build_pred_starts(num_blocks, pred_counts, pred_starts, 0u64, 0u64, pred_targets.length);
+                            let prefix_ok: bool8 = build_pred_starts(num_blocks, pred_counts, pred_starts, 0u64, 0u64, pred_targets.length);
                             match !prefix_ok {
                                 true -> false,
                                 _ -> {
-                                    let scatter_ok: bool = scatter_preds(
+                                    let scatter_ok: bool8 = scatter_preds(
                                         num_blocks,
                                         succ_starts,
                                         succ_counts,
@@ -536,7 +536,7 @@ public machine compute_live_in_csr_with_scratch(
         block_uses: @[u64],
         live_in: @mutable [u64],
         pred_counts: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         block_index: u64
     )
         requires num_blocks <= block_uses.length
@@ -629,7 +629,7 @@ public machine compute_live_in_csr_with_scratch(
         block_index: u64,
         cursor: u64,
         cap: u64
-    ) -> bool
+    ) -> bool8
         requires num_blocks <= pred_counts.length && num_blocks <= pred_starts.length && block_index <= num_blocks && cursor <= cap
         terminates by num_blocks - block_index {
         transition block_index < num_blocks {
@@ -658,7 +658,7 @@ public machine compute_live_in_csr_with_scratch(
         pred_counts: @mutable [u64],
         pred_targets: @mutable [u64],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires start <= succ_targets.length
             && count <= succ_targets.length - start
             && num_blocks <= pred_starts.length
@@ -714,7 +714,7 @@ public machine compute_live_in_csr_with_scratch(
         pred_counts: @mutable [u64],
         pred_targets: @mutable [u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires num_blocks <= succ_starts.length
             && num_blocks <= succ_counts.length
             && num_blocks <= pred_starts.length
@@ -744,7 +744,7 @@ public machine compute_live_in_csr_with_scratch(
         succ_counts: @[u64],
         block_index: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
         requires num_blocks <= succ_counts.length && num_blocks <= in_worklist.length && block_index <= num_blocks && worklist_len <= worklist.length
@@ -797,7 +797,7 @@ public machine compute_live_in_csr_with_scratch(
         count: u64,
         offset: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
         requires num_blocks <= in_worklist.length
@@ -835,7 +835,7 @@ public machine compute_live_in_csr_with_scratch(
         pred_counts: @[u64],
         pred_targets: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64,
         remaining_steps: u64,
         live_in: @mutable [u64]

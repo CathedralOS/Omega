@@ -23,7 +23,7 @@ public trait FnvTableTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

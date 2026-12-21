@@ -37,10 +37,10 @@ public data CleanupActionRow [copy] {
 
 public data TransferSpec [copy] {
     op_kind: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_type: u64;
     current_carrier: u64;
-    moved_owner_carries: bool;
+    moved_owner_carries: bool8;
     // Bitmask of domains declared on the result (0..31).
     result_domain_mask: u64;
     // Bitmask of domains supplied by the current source (0..31).
@@ -54,16 +54,16 @@ public data TransferSpec [copy] {
 }
 
 public data VerifyClaimsOutcome [copy] {
-    plan_ok: bool;
-    claims_ok: bool;
-    plan_collapsed_to_copyable: bool;
-    retried_without_claims: bool;
+    plan_ok: bool8;
+    claims_ok: bool8;
+    plan_collapsed_to_copyable: bool8;
+    retried_without_claims: bool8;
 }
 
 machine action_agrees(
     actual: CleanupActionRow,
     expected: CleanupActionRow
-) -> bool {
+) -> bool8 {
     actual.kind == expected.kind && actual.place == expected.place && actual.structural_type == expected.structural_type && actual.cleanup_machine == expected.cleanup_machine
         && (actual.kind == ACTION_INVOKE_OWNED || actual.aux_tag == expected.aux_tag)
 }
@@ -105,7 +105,7 @@ public machine verify_edge_schedule(
             _ -> {
                 let action: CleanupActionRow = actions[index];
                 let root: u64 = 1u64 << action.place;
-                let retirement: bool = action.kind == ACTION_RETIRE_HOME && (copyable_roots_mask & root) != 0u64;
+                let retirement: bool8 = action.kind == ACTION_RETIRE_HOME && (copyable_roots_mask & root) != 0u64;
                 transition {
                     (affine_roots_mask & root) == 0u64 && !retirement -> SCHED_ERR_UNOWNED_DISPOSAL,
                     _ -> {
@@ -155,12 +155,12 @@ public machine verify_edge_schedule(
 }
 
 public machine route_verify_with_claims(
-    has_owned_cleanup: bool,
-    walk_with_claims_ok: bool,
-    walk_without_claims_ok: bool,
-    has_unavailable: bool,
-    has_claims_plan: bool,
-    stops_without_claims: bool
+    has_owned_cleanup: bool8,
+    walk_with_claims_ok: bool8,
+    walk_without_claims_ok: bool8,
+    has_unavailable: bool8,
+    has_claims_plan: bool8,
+    stops_without_claims: bool8
 ) -> VerifyClaimsOutcome {
     transition (!walk_with_claims_ok) {
         true -> {
@@ -184,8 +184,8 @@ public machine route_verify_with_claims(
             }
         },
         false -> {
-            let claims_ok: bool = !has_unavailable && has_claims_plan;
-            let collapsed: bool = stops_without_claims && !has_owned_cleanup;
+            let claims_ok: bool8 = !has_unavailable && has_claims_plan;
+            let collapsed: bool8 = stops_without_claims && !has_owned_cleanup;
             VerifyClaimsOutcome {
                 plan_ok: true,
                 claims_ok: claims_ok,
@@ -199,7 +199,7 @@ public machine route_verify_with_claims(
 public machine validate_transfer_source_memberships(
     spec: TransferSpec
 ) -> u64 {
-    let moving: bool = spec.op_kind == OP_MOVE_STRUCTURAL;
+    let moving: bool8 = spec.op_kind == OP_MOVE_STRUCTURAL;
     let requested: u64 = spec.result_domain_mask;
     transition {
         !spec.has_structural_result -> XFER_OK,

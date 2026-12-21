@@ -20,13 +20,13 @@ public const DOM_STRUCTURAL: u8 = 1u8;
 public data MembershipRow [copy] {
     formal_id: u64;
     domain_id: u64;
-    is_scalar_value: bool;
+    is_scalar_value: bool8;
     domain_kind: u8;
-    has_case_projection: bool;
+    has_case_projection: bool8;
 }
 
 public data FormalBindingResult [copy] {
-    ok: bool;
+    ok: bool8;
     param_kind: u8;
     param_index: u64;
     actual_id: u64;
@@ -38,7 +38,7 @@ public data ArgPathSeg [copy] {
 }
 
 public data SelectedSpan [copy] {
-    found: bool;
+    found: bool8;
     param_index: u64;
     split_pos: u64;
     array_len: u64;
@@ -63,18 +63,18 @@ public data DeclaredScalarDomain [copy] {
 }
 
 public data ExpandAlternativesResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data DomainSupplyResult [copy] {
-    ok: bool;
-    supplies: bool;
+    ok: bool8;
+    supplies: bool8;
 }
 
 public data InputEntailmentResult [copy] {
-    ok: bool;
-    entails: bool;
+    ok: bool8;
+    entails: bool8;
 }
 
 /// 1:1 port of `inputs::formal_binding`: matches a membership row against
@@ -83,7 +83,7 @@ public machine bind_formal_input(
     formal_values: @[u64],
     formal_places: @[u64],
     row: MembershipRow,
-    has_args: bool,
+    has_args: bool8,
     actual_values: @[u64],
     actual_places: @[u64]
 ) -> FormalBindingResult {
@@ -161,7 +161,7 @@ public machine selected_alternative_span_with_limit(
     formal_places: @[u64],
     row: MembershipRow,
     arg_path: @[ArgPathSeg],
-    is_fixed_array: bool,
+    is_fixed_array: bool8,
     array_len: u64,
     max_alternatives: u64
 ) -> SelectedSpan {
@@ -234,7 +234,7 @@ public machine selected_alternative_span(
     formal_places: @[u64],
     row: MembershipRow,
     arg_path: @[ArgPathSeg],
-    is_fixed_array: bool,
+    is_fixed_array: bool8,
     array_len: u64
 ) -> SelectedSpan {
     selected_alternative_span_with_limit(formal_places, row, arg_path, is_fixed_array, array_len, MAX_SELECTED_ALTERNATIVES)
@@ -294,8 +294,8 @@ public machine expand_selected_alternatives(
 }
 
 data DomainExpandStep [copy] {
-    ok: bool;
-    found: bool;
+    ok: bool8;
+    found: bool8;
     tail: u64;
 }
 
@@ -327,7 +327,7 @@ public machine domain_supplies_into(
         len: u64,
         target: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length
         requires idx <= len
         terminates by len - idx {
@@ -640,7 +640,7 @@ public machine check_input_entailment(
     provided: @[ProvidedFact],
     domain_edges: @[DomainEdge],
     declared_scalars: @[DeclaredScalarDomain]
-) -> bool {
+) -> bool8 {
     mutable visited: [u64; 64] = zero_value::<[u64; 64]>();
     let res: InputEntailmentResult = check_input_entailment_into(
         req_values,

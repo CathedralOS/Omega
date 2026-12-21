@@ -17,7 +17,7 @@ public machine proj_runtime_index_selects(
 // 2. primitive_place.omg
 public machine proj_fixed_index_checks(
     index: u64,
-    signed: bool,
+    signed: bool8,
     width: u16,
     extent: u64
 ) -> |place|::FixedIndexChecks {
@@ -28,14 +28,14 @@ public machine proj_fixed_index_checks(
 public machine proj_byte_carrier_geometry_matches(
     field: |rfs|::ByteCarrierSpec,
     declared: |rfs|::ByteCarrierSpec
-) -> bool {
+) -> bool8 {
     |rfs|::byte_carrier_geometry_matches(field, declared)
 }
 
 // 4. structural_window.omg
 public machine proj_structural_window_selects_child(
     path: @[|sp|::PathSegment],
-    has_extra_field: bool
-) -> bool {
+    has_extra_field: bool8
+) -> bool8 {
     |sw|::structural_window_selects_child(path, has_extra_field)
 }

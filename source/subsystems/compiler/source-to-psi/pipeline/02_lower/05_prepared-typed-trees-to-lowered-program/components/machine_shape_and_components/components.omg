@@ -25,20 +25,20 @@ public data MachineComponentRow [copy] {
     machine_id: u64;
     symbol: u64;
     state_symbol: u64;
-    is_public: bool;
-    is_fixed_boundary: bool;
-    is_subject: bool;
-    is_witness_subject: bool;
-    parent_scope_incomplete: bool;
-    parent_owner_complete: bool;
-    contracts_span_valid: bool;
-    has_authored_requires: bool;
-    has_owned_conformance: bool;
+    is_public: bool8;
+    is_fixed_boundary: bool8;
+    is_subject: bool8;
+    is_witness_subject: bool8;
+    parent_scope_incomplete: bool8;
+    parent_owner_complete: bool8;
+    contracts_span_valid: bool8;
+    has_authored_requires: bool8;
+    has_owned_conformance: bool8;
     satisfies_count: u64;
-    is_template: bool;
-    body_is_present: bool;
-    body_complete: bool;
-    referenced_outside: bool;
+    is_template: bool8;
+    body_is_present: bool8;
+    body_complete: bool8;
+    referenced_outside: bool8;
 }
 
 public data PrivateContractsResult [copy] {
@@ -53,26 +53,26 @@ public data OutcomesResult [copy] {
 }
 
 public machine is_unapplied_map_body(
-    has_owner: bool,
+    has_owner: bool8,
     owner: ConformanceMapRow
-) -> bool {
+) -> bool8 {
     has_owner && (owner.type_param_count > 0u64 || owner.lifetime_param_count > 0u64)
 }
 
 public machine is_unapplied_type_map_body(
-    has_owner: bool,
+    has_owner: bool8,
     owner: ConformanceMapRow
-) -> bool {
+) -> bool8 {
     has_owner && owner.type_param_count > 0u64
 }
 
 public machine shares_enclosing_map(
-    rigid_mode: bool,
-    caller_has_owner: bool,
+    rigid_mode: bool8,
+    caller_has_owner: bool8,
     caller_owner: ConformanceMapRow,
-    member_has_owner: bool,
+    member_has_owner: bool8,
     member_owner: ConformanceMapRow
-) -> bool {
+) -> bool8 {
     rigid_mode && caller_has_owner && member_has_owner && caller_owner.type_param_count > 0u64 && caller_owner.owner_symbol == member_owner.owner_symbol
 }
 
@@ -99,7 +99,7 @@ machine build_math_scope_range_loop(
     params: @[|sh|::TypeParamRow],
     cur: u64,
     end: u64,
-    in_named_law: bool,
+    in_named_law: bool8,
     out_scope: @mutable [RigidScopeEntry],
     scope_count: u64,
     math_binders: @mutable [u64],
@@ -119,7 +119,7 @@ machine build_math_scope_range_loop(
             },
         false -> {
             let p: |sh|::TypeParamRow = params[cur];
-            let is_carrier: bool = p.kind == |sh|::PARAM_TYPE || (in_named_law && p.kind == |sh|::PARAM_VALUE && p.is_math_sort);
+            let is_carrier: bool8 = p.kind == |sh|::PARAM_TYPE || (in_named_law && p.kind == |sh|::PARAM_VALUE && p.is_math_sort);
             match !is_carrier {
                 true -> build_math_scope_range_loop(params, cur + 1u64, end, in_named_law, out_scope, scope_count, math_binders, binder_count),
                 false -> {
@@ -220,11 +220,11 @@ public machine build_generic_scope(
     params: @[|sh|::TypeParamRow],
     own_start: u64,
     own_len: u64,
-    has_enclosing: bool,
+    has_enclosing: bool8,
     enc_start: u64,
     enc_len: u64,
-    mathematical_mode: bool,
-    in_named_law: bool,
+    mathematical_mode: bool8,
+    in_named_law: bool8,
     out_scope: @mutable [RigidScopeEntry],
     math_binders: @mutable [u64],
     initial_binder_count: u64
@@ -232,8 +232,8 @@ public machine build_generic_scope(
     requires initial_binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
     ensures result.binder_count <= math_binders.length {
-    let own_bad: bool = own_start > params.length || own_len > params.length - own_start;
-    let enc_bad: bool = has_enclosing && (enc_start > params.length || enc_len > params.length - enc_start);
+    let own_bad: bool8 = own_start > params.length || own_len > params.length - own_start;
+    let enc_bad: bool8 = has_enclosing && (enc_start > params.length || enc_len > params.length - enc_start);
     match own_bad || enc_bad {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_FOREIGN,
@@ -349,12 +349,12 @@ public machine build_generic_scope(
 machine select_private_loop(
     rows: @[MachineComponentRow],
     idx: u64,
-    is_witness_scope: bool,
+    is_witness_scope: bool8,
     out_private: @mutable [u64],
     priv_count: u64,
     out_helpers: @mutable [u64],
     helper_count: u64,
-    any_invalid_target: bool
+    any_invalid_target: bool8
 ) -> PrivateContractsResult
     requires idx <= rows.length
     requires priv_count <= out_private.length
@@ -381,8 +381,8 @@ machine select_private_loop(
             match row.is_fixed_boundary {
                 true -> select_private_loop(rows, idx + 1u64, is_witness_scope, out_private, priv_count, out_helpers, helper_count, any_invalid_target),
                 false -> {
-                    let is_subj: bool = row.is_subject || (is_witness_scope && row.is_witness_subject);
-                    let skip_non_subj: bool = !is_subj && (row.parent_scope_incomplete || !row.parent_owner_complete);
+                    let is_subj: bool8 = row.is_subject || (is_witness_scope && row.is_witness_subject);
+                    let skip_non_subj: bool8 = !is_subj && (row.parent_scope_incomplete || !row.parent_owner_complete);
                     match skip_non_subj {
                         true -> select_private_loop(rows, idx + 1u64, is_witness_scope, out_private, priv_count, out_helpers, helper_count, any_invalid_target),
                         false ->
@@ -393,7 +393,7 @@ machine select_private_loop(
                                         helper_count: 0u64
                                     },
                                 false -> {
-                                    let is_candidate: bool = !row.is_public && !row.has_owned_conformance && row.satisfies_count == 0u64;
+                                    let is_candidate: bool8 = !row.is_public && !row.has_owned_conformance && row.satisfies_count == 0u64;
                                     match !is_candidate {
                                         true ->
                                             select_private_loop(
@@ -407,8 +407,8 @@ machine select_private_loop(
                                                 any_invalid_target
                                             ),
                                         false -> {
-                                            let next_invalid: bool = any_invalid_target || row.symbol == 0u64 || row.state_symbol == 0u64;
-                                            let keep: bool = is_witness_scope || !row.referenced_outside;
+                                            let next_invalid: bool8 = any_invalid_target || row.symbol == 0u64 || row.state_symbol == 0u64;
+                                            let keep: bool8 = is_witness_scope || !row.referenced_outside;
                                             match !keep {
                                                 true ->
                                                     select_private_loop(
@@ -481,7 +481,7 @@ machine select_private_loop(
 
 public machine select_private_input_contracts(
     rows: @[MachineComponentRow],
-    is_witness_scope: bool,
+    is_witness_scope: bool8,
     out_private: @mutable [u64],
     out_helpers: @mutable [u64]
 ) -> PrivateContractsResult
@@ -495,7 +495,7 @@ public machine select_private_input_contracts(
 machine select_outcomes_loop(
     rows: @[MachineComponentRow],
     idx: u64,
-    is_witness_scope: bool,
+    is_witness_scope: bool8,
     out_outcomes: @mutable [u64],
     count: u64
 ) -> OutcomesResult
@@ -510,9 +510,9 @@ machine select_outcomes_loop(
             match row.is_fixed_boundary {
                 true -> select_outcomes_loop(rows, idx + 1u64, is_witness_scope, out_outcomes, count),
                 false -> {
-                    let local_subject: bool = row.is_subject || (is_witness_scope && row.is_witness_subject);
-                    let dep_helper: bool = !local_subject && !row.is_public && row.body_is_present && row.body_complete;
-                    let eligible: bool = (local_subject || dep_helper) && row.satisfies_count == 0u64 && !row.is_template && !row.has_owned_conformance
+                    let local_subject: bool8 = row.is_subject || (is_witness_scope && row.is_witness_subject);
+                    let dep_helper: bool8 = !local_subject && !row.is_public && row.body_is_present && row.body_complete;
+                    let eligible: bool8 = (local_subject || dep_helper) && row.satisfies_count == 0u64 && !row.is_template && !row.has_owned_conformance
                         && (row.is_subject || dep_helper || is_witness_scope);
                     match !eligible {
                         true -> select_outcomes_loop(rows, idx + 1u64, is_witness_scope, out_outcomes, count),
@@ -533,7 +533,7 @@ machine select_outcomes_loop(
 
 public machine select_local_outcome_bodies(
     rows: @[MachineComponentRow],
-    is_witness_scope: bool,
+    is_witness_scope: bool8,
     out_outcomes: @mutable [u64]
 ) -> OutcomesResult
     ensures result.outcome_count <= out_outcomes.length {

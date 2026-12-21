@@ -22,8 +22,8 @@ public const NO_HYPOTHESIS: u64 = 18446744073709551615u64;
 
 public data NamedLawInput [copy] {
     machine_id: u64;
-    has_entry_state: bool;
-    has_separate_requirement: bool;
+    has_entry_state: bool8;
+    has_separate_requirement: bool8;
     type_param_count: u64;
     state_param_count: u64;
     script_kind: u64;
@@ -31,7 +31,7 @@ public data NamedLawInput [copy] {
     script_case_count: u64;
     script_mutual_count: u64;
     script_citation_count: u64;
-    script_has_split: bool;
+    script_has_split: bool8;
 }
 
 public data NamedLawHeaderPlan [copy] {
@@ -140,7 +140,7 @@ machine mark_recursive_fields_loop(
         true -> rec_count,
         false -> {
             let kind: u64 = field_kinds[field_start + pos];
-            let is_rec: bool = kind == FIELD_RECURSIVE;
+            let is_rec: bool8 = kind == FIELD_RECURSIVE;
             let slot_value: u64 = match is_rec {
                 true -> rec_count,
                 false -> NO_HYPOTHESIS
@@ -325,7 +325,7 @@ machine build_named_cases_loop(
 
 public machine build_named_cases(
     domain_count: u64,
-    has_data_definition: bool,
+    has_data_definition: bool8,
     sum_first_decl: u64,
     case_descs: @[GenericCaseDesc],
     field_kinds: @[u64],

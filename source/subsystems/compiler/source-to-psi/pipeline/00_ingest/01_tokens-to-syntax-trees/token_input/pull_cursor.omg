@@ -19,12 +19,12 @@ public data ParserPullRing [copy] {
     source_owner: |owner|::RetainedSourceHandle;
     source_id: u32;
     depth: u16;
-    constant_position: bool;
+    constant_position: bool8;
     slots: [PullRingSlot; PARSER_PULL_RING_CAPACITY];
     head: u64;
     buffered_count: u64;
     end_byte: u32;
-    reached_eof: bool;
+    reached_eof: bool8;
 }
 
 public machine pull_ring_init(
@@ -62,7 +62,7 @@ public machine pull_ring_push(
     kind: u8,
     start_byte: u32,
     byte_length: u32
-) -> bool {
+) -> bool8 {
     transition ring.buffered_count < PARSER_PULL_RING_CAPACITY {
         true -> {
             let write_slot: u64 = (ring.head +% ring.buffered_count) & PARSER_PULL_RING_MASK;
@@ -115,7 +115,7 @@ public machine pull_ring_advance(
 
 public machine pull_ring_is_eof(
     ring: @ParserPullRing
-) -> bool {
+) -> bool8 {
     let head_slot: PullRingSlot = pull_ring_peek(ring, 0u64);
     head_slot.kind == |cm|::TAG_INVALID
 }
@@ -133,7 +133,7 @@ public machine pull_ring_source_span(
 
 public machine pull_ring_deepen(
     ring: @mutable ParserPullRing
-) -> bool {
+) -> bool8 {
     transition ring.depth < |ti|::PARSER_MAX_NESTING_DEPTH {
         true -> {
             ring.depth = ring.depth + 1u16;

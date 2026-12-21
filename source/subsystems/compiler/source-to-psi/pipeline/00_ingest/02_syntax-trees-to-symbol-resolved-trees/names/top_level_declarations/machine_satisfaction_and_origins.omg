@@ -18,7 +18,7 @@ public const TEMPLATE_LOOKUP_AMBIGUOUS: u32 = 2u32;
 public data MachineSatisfactionClassification [copy] {
     outcome: u32;
     selected_symbol: u32;
-    target_is_trait: bool;
+    target_is_trait: bool8;
 }
 
 public data MachineTemplateSpanRow [copy] {
@@ -37,13 +37,13 @@ public data TemplateOriginLookupResult [copy] {
 // declaration is refused unless it is a bodyless toolchain primitive or a
 // `::provider_defaults` policy declaration.
 public machine is_data_owned_machine_refused(
-    has_attached_data: bool,
-    source_is_selected: bool,
-    body_is_present: bool,
-    is_toolchain_origin: bool,
-    is_provider_defaults: bool
-) -> bool {
-    let toolchain_bodyless: bool = (body_is_present == false) && is_toolchain_origin;
+    has_attached_data: bool8,
+    source_is_selected: bool8,
+    body_is_present: bool8,
+    is_toolchain_origin: bool8,
+    is_provider_defaults: bool8
+) -> bool8 {
+    let toolchain_bodyless: bool8 = (body_is_present == false) && is_toolchain_origin;
     has_attached_data && source_is_selected && (toolchain_bodyless == false) && (is_provider_defaults == false)
 }
 
@@ -51,14 +51,14 @@ public machine is_data_owned_machine_refused(
 // precedence between top-level boundary requirement families, exact top-level
 // requirements, transparent refinement refusals, operator targets, and trait states.
 public machine classify_machine_satisfaction_target(
-    has_requirement_segment: bool,
-    is_requirement_family: bool,
+    has_requirement_segment: bool8,
+    is_requirement_family: bool8,
     exact_machine_symbol: u32,
-    exact_machine_is_top_level_requirement: bool,
+    exact_machine_is_top_level_requirement: bool8,
     resolved_trait_symbol: u32,
-    trait_is_transparent_refinement: bool,
-    names_operator: bool,
-    trait_has_matching_state: bool
+    trait_is_transparent_refinement: bool8,
+    names_operator: bool8,
+    trait_has_matching_state: bool8
 ) -> MachineSatisfactionClassification {
     match has_requirement_segment {
         false -> MachineSatisfactionClassification {
@@ -125,7 +125,7 @@ machine span_key_less(
     source_id: u32,
     span_start: u32,
     span_end: u32
-) -> bool {
+) -> bool8 {
     match row.source_id != source_id {
         true -> row.source_id < source_id,
         false ->
@@ -141,7 +141,7 @@ machine span_key_equal(
     source_id: u32,
     span_start: u32,
     span_end: u32
-) -> bool {
+) -> bool8 {
     row.source_id == source_id && row.span_start == span_start && row.span_end == span_end
 }
 
@@ -168,7 +168,7 @@ public machine lookup_unique_generic_data_template(
                     },
                 true -> {
                     let second_index: u64 = first_index + 1u64;
-                    let has_duplicate: bool = match second_index < templates.length {
+                    let has_duplicate: bool8 = match second_index < templates.length {
                         true -> span_key_equal(templates[second_index], source_id, span_start, span_end),
                         false -> false
                     };
@@ -222,14 +222,14 @@ public machine lookup_unique_generic_data_template(
 }
 
 public data SatisfactionWorkPlan [copy] {
-    probe_requirement_family: bool;
-    assign_arguments: bool;
-    assign_trait_extra_slots: bool;
+    probe_requirement_family: bool8;
+    assign_arguments: bool8;
+    assign_trait_extra_slots: bool8;
 }
 
 public data InPlaceOriginBinding [copy] {
-    updated: bool;
-    emit_defect: bool;
+    updated: bool8;
+    emit_defect: bool8;
     template_symbol: u32;
     closed_owner: u32;
 }
@@ -241,12 +241,12 @@ public data InPlaceOriginBinding [copy] {
     a `satisfies` clause carries zero arguments.
 */
 public machine plan_machine_satisfaction_work(
-    has_requirement: bool,
-    has_top_level_requirements: bool,
+    has_requirement: bool8,
+    has_top_level_requirements: bool8,
     arg_count: u64,
-    target_is_trait: bool
+    target_is_trait: bool8
 ) -> SatisfactionWorkPlan {
-    let has_args: bool = arg_count > 0u64;
+    let has_args: bool8 = arg_count > 0u64;
     SatisfactionWorkPlan {
         probe_requirement_family: has_requirement && has_top_level_requirements,
         assign_arguments: has_args,
@@ -259,9 +259,9 @@ public machine plan_machine_satisfaction_work(
     non-generic owners contribute no type parameters.
 */
 public machine should_merge_owner_type_parameters(
-    has_owner: bool,
+    has_owner: bool8,
     owner_type_param_count: u64
-) -> bool {
+) -> bool8 {
     has_owner && owner_type_param_count > 0u64
 }
 
@@ -272,7 +272,7 @@ public machine should_merge_owner_type_parameters(
 */
 public machine bind_generic_data_origin_in_place(
     templates: @[MachineTemplateSpanRow],
-    is_source_backed: bool,
+    is_source_backed: bool8,
     source_id: u32,
     span_start: u32,
     span_end: u32,

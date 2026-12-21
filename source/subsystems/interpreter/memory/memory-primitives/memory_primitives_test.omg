@@ -12,7 +12,7 @@ public trait InterpreterMemoryPrimitivesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -731,7 +731,7 @@ public machine test_guest_scalar_codec_and_array_ranges()
     let z_u32: |gm|::GuestScalarDecodeResult = |gm|::zero_scalar_for_type(u32_ty);
     assert_true(z_u32.ok);
     mutable cells: [|gm|::GuestScalarValue; 3] = [z_u32.value, z_u32.value, z_u32.value];
-    mutable init_flags: [bool; 3] = [false, false, false];
+    mutable init_flags: [bool8; 3] = [false, false, false];
     // Write 4 bytes starting at byte offset 2 (spans upper 2 bytes of elem 0 and lower 2 bytes of elem 1).
     let payload: [u8; 4] = [17u8, 34u8, 51u8, 68u8];
     assert_true(|gm|::write_scalar_array_range_bytes(@mutable cells[..], @mutable init_flags[..], 0u64, 3u64, u32_ty, 8u64, 2u64, @payload[..]));

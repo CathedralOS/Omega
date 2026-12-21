@@ -8,27 +8,26 @@ public trait PackageBundledRecordTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_package_input_errors_catalog()
     satisfies PackageBundledRecordTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pe|::error_code_is_valid(|pe|::ERR_INVALID_DEPENDENCY_ACQUISITION));
     require_true(|pe|::error_code_is_valid(|pe|::ERR_DUPLICATE_SEMANTIC_BINDING_ROLE));
     require_true(!|pe|::error_code_is_valid(|pe|::PACKAGE_INPUT_ERROR_COUNT));
@@ -48,8 +47,7 @@ public machine test_package_input_errors_catalog()
 
 public machine test_bundled_record_codec_and_sorted_map_restoration()
     satisfies PackageBundledRecordTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Tag validators accept only canonical variants.
     let tags: [u8; 4] = [0u8, 1u8, 2u8, 9u8];
     let o0: |br|::TagDecodeOutcome = |br|::decode_option_tag(@tags[..], 0u64);
@@ -142,8 +140,7 @@ public machine test_bundled_record_codec_and_sorted_map_restoration()
 
 public machine test_atomic_map_restoration_and_buffer_bounds()
     satisfies PackageBundledRecordTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Atomic strict map restoration: duplicate or capacity error leaves `out` untouched.
     let sentinel_s: |br|::StrictMapEntry = |br|::StrictMapEntry { key: 777u64, value: 888u64 };
     mutable s_out: [|br|::StrictMapEntry; 2] = [sentinel_s, sentinel_s];
@@ -208,8 +205,7 @@ public machine test_atomic_map_restoration_and_buffer_bounds()
 
 public machine test_wired_package_bundled_record_entrypoints()
     satisfies PackageBundledRecordTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_buf: [u8; 1] = [|br|::OPTION_SOME];
     let bad_buf: [u8; 1] = [9u8];
     let dec_ok: |br|::TagDecodeOutcome = |entrypoints|::decode_option_tag(@ok_buf[..], 0u64);

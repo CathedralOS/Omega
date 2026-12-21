@@ -47,14 +47,14 @@ public const TAG_INVALID: u8 = 255u8;
 // These views are decoded on demand. The token stream stores only the code.
 public data IntegerLiteralKind [copy] {
     base: u8;
-    empty_digits: bool;
-    has_suffix: bool;
+    empty_digits: bool8;
+    has_suffix: bool8;
 }
 
 public data FloatLiteralKind [copy] {
-    has_exponent: bool;
-    empty_exponent: bool;
-    has_suffix: bool;
+    has_exponent: bool8;
+    empty_exponent: bool8;
+    has_suffix: bool8;
 }
 
 public data NumericLiteralKind [copy] {
@@ -88,7 +88,7 @@ public machine same_spelling(
     source: @[u8],
     left: TokenSpan,
     right: TokenSpan
-) -> bool {
+) -> bool8 {
     let left_start: u64 = left.start as u64;
     let left_end: u64 = left.end as u64;
     let right_start: u64 = right.start as u64;
@@ -104,7 +104,7 @@ public machine same_spelling(
         left_limit: u64,
         right_index: u64,
         right_limit: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= left_limit && left_limit <= bytes.length, right_index <= right_limit && right_limit <= bytes.length
         terminates by left_limit - left_index {
         transition left_index < left_limit && right_index < right_limit {
@@ -124,7 +124,7 @@ public machine contains_spelling(
     source: @[u8],
     names: @[TokenSpan],
     candidate: TokenSpan
-) -> bool {
+) -> bool8 {
     scan(source, names, candidate, 0u64)
 
     machine scan(
@@ -132,7 +132,7 @@ public machine contains_spelling(
         names: @[TokenSpan],
         candidate: TokenSpan,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= names.length
         terminates by names.length - index {
         transition index < names.length {
@@ -155,7 +155,7 @@ public data DecodedLiteralEntry [copy] {
 }
 
 public data LiteralBytesSlice [copy] {
-    found: bool;
+    found: bool8;
     byte_start: u32;
     byte_end: u32;
 }
@@ -163,7 +163,7 @@ public data LiteralBytesSlice [copy] {
 public data CompactTokenStream {
     token_len: u64;
     source_len: u32;
-    finished: bool;
+    finished: bool8;
     kinds: [u8; COMPACT_MAX_TOKENS];
     starts: [u32; COMPACT_MAX_STARTS];
     decoded_len: u64;
@@ -176,13 +176,13 @@ public data CompactTokenStream {
 
 public machine compact_is_trivia(
     code: u8
-) -> bool {
+) -> bool8 {
     code >= KIND_WHITESPACE && code <= KIND_COMMENT_BLOCK
 }
 
 public machine compact_is_keyword(
     code: u8
-) -> bool {
+) -> bool8 {
     code >= KEYWORD_BASE && code < PUNCT_BASE
 }
 
@@ -225,26 +225,26 @@ public machine following(
 
 public machine compact_is_identifier_for_parser(
     code: u8
-) -> bool {
+) -> bool8 {
     code == KIND_IDENTIFIER || (compact_is_keyword(code) && code != KEYWORD_BASE + |keywords|::KW_SELF_VALUE)
 }
 
 // Boolean keywords can occur in paths. In value position they are literals.
 public machine compact_is_boolean_literal(
     code: u8
-) -> bool {
+) -> bool8 {
     code == KEYWORD_BASE + |keywords|::KW_TRUE || code == KEYWORD_BASE + |keywords|::KW_FALSE
 }
 
 public machine compact_is_punctuation(
     code: u8
-) -> bool {
+) -> bool8 {
     code >= PUNCT_BASE && code < INT_BASE
 }
 
 public machine compact_is_numeric(
     code: u8
-) -> bool {
+) -> bool8 {
     code >= INT_BASE && code < COMPACT_KIND_COUNT
 }
 
@@ -270,8 +270,8 @@ public machine compact_encode_punctuation(
 
 public machine compact_encode_int(
     base: u8,
-    empty_digits: bool,
-    has_suffix: bool
+    empty_digits: bool8,
+    has_suffix: bool8
 ) -> u8 {
     match base < 4u8 {
         false -> TAG_INVALID,
@@ -290,9 +290,9 @@ public machine compact_encode_int(
 }
 
 public machine compact_encode_float(
-    has_exponent: bool,
-    empty_exponent: bool,
-    has_suffix: bool
+    has_exponent: bool8,
+    empty_exponent: bool8,
+    has_suffix: bool8
 ) -> u8 {
     let exponent_bit: u8 = match has_exponent {
         true -> 4u8,
@@ -400,7 +400,7 @@ public machine stream_push_raw(
     stream: @mutable CompactTokenStream,
     kind_code: u8,
     start: u32
-) -> bool {
+) -> bool8 {
     let token_count: u64 = stream.token_len;
     match !stream.finished && token_count < COMPACT_MAX_TOKENS && kind_code < COMPACT_KIND_COUNT && kind_code != KIND_STRING_LITERAL {
         true -> {
@@ -420,7 +420,7 @@ public machine stream_finish_string_literal(
     stream: @mutable CompactTokenStream,
     start: u32,
     byte_length: u64
-) -> bool {
+) -> bool8 {
     let token_count: u64 = stream.token_len;
     let decoded_count: u64 = stream.decoded_len;
     let decoded_byte_count: u64 = stream.decoded_byte_len;

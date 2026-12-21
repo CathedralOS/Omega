@@ -38,7 +38,7 @@ public data AuthoredFieldStorageSpec [copy] {
     byte_offset: u64;
     stored_scalar_tag: u32;
     storage_form: u8;
-    has_stored_scalar: bool;
+    has_stored_scalar: bool8;
 }
 
 public data NativeWordFieldGeometry [copy] {
@@ -52,31 +52,31 @@ public data NativeWordFieldGeometry [copy] {
 public data AddressOccurrenceSlot [copy] {
     application_commitment: u64;
     host_number: u32;
-    is_occupied: bool;
+    is_occupied: bool8;
     multiplicity: u8;
 }
 
 public data MintOccurrenceResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     opaque_identity: u64;
     next_length: u64;
 }
 
 public data AddressLookupResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     host_number: u32;
 }
 
 public data OrdinalDecodeResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     ordinal: u64;
 }
 
 public machine classify_c_word_scalar(
     scalar_kind: u8,
-    has_known_width: bool,
+    has_known_width: bool8,
     bit_width: u16,
-    is_address: bool
+    is_address: bool8
 ) -> u8 {
     match scalar_kind == SCALAR_KIND_INTEGER {
         true ->
@@ -96,7 +96,7 @@ public machine has_c_scalar_storage(
     storage_spec: AuthoredFieldStorageSpec,
     expected_byte_offset: u64,
     expected_scalar_tag: u32
-) -> bool {
+) -> bool8 {
     match storage_spec.storage_form == STORAGE_FORM_NONE {
         true -> true,
         false ->
@@ -115,7 +115,7 @@ public machine has_c_scalar_storage(
 machine validate_c_word_fields_loop(
     field_geometries: @[NativeWordFieldGeometry],
     field_index: u64
-) -> bool
+) -> bool8
     requires field_index <= field_geometries.length
     terminates by field_geometries.length - field_index {
     match field_index < field_geometries.length {
@@ -124,7 +124,7 @@ machine validate_c_word_fields_loop(
             match field_index <= 8191u64 {
                 true -> {
                     let expected_offset: u64 = field_index * 8u64;
-                    let field_valid: bool = entry.byte_offset == expected_offset && entry.expected_class != WORD_CLASS_INVALID && entry.leaf_class == entry.expected_class
+                    let field_valid: bool8 = entry.byte_offset == expected_offset && entry.expected_class != WORD_CLASS_INVALID && entry.leaf_class == entry.expected_class
                         && entry.leaf_byte_size == 8u16 && entry.leaf_alignment == 8u16;
                     match field_valid {
                         true -> validate_c_word_fields_loop(field_geometries, field_index + 1u64),
@@ -142,7 +142,7 @@ public machine validate_c_word_record_geometry(
     field_geometries: @[NativeWordFieldGeometry],
     record_byte_size: u64,
     record_alignment: u16
-) -> bool {
+) -> bool8 {
     match field_geometries.length <= 8191u64 && record_alignment == 8u16 {
         true ->
             match record_byte_size == field_geometries.length * 8u64 {
@@ -160,15 +160,15 @@ public machine validate_strtol_reference_output(
     endpoint_access: u8,
     declared_output_access: u8,
     dependency_count: u64,
-    referent_is_integer: bool,
+    referent_is_integer: bool8,
     referent_bit_width: u16,
-    referent_is_address: bool
-) -> bool {
-    let input_valid: bool = input_access == ACCESS_SHARED_BORROW || input_access == ACCESS_MUTABLE_BORROW;
-    let output_valid: bool = output_access == ACCESS_MUTABLE_BORROW;
-    let endpoint_access_admitted: bool = endpoint_access == ACCESS_SHARED_BORROW || endpoint_access == ACCESS_MUTABLE_BORROW || endpoint_access == ACCESS_WRITE_ONLY_BORROW;
-    let mutability_compatible: bool = endpoint_access == ACCESS_SHARED_BORROW || input_access == ACCESS_MUTABLE_BORROW;
-    let referent_valid: bool = referent_is_integer && referent_bit_width == 8u16 && !referent_is_address;
+    referent_is_address: bool8
+) -> bool8 {
+    let input_valid: bool8 = input_access == ACCESS_SHARED_BORROW || input_access == ACCESS_MUTABLE_BORROW;
+    let output_valid: bool8 = output_access == ACCESS_MUTABLE_BORROW;
+    let endpoint_access_admitted: bool8 = endpoint_access == ACCESS_SHARED_BORROW || endpoint_access == ACCESS_MUTABLE_BORROW || endpoint_access == ACCESS_WRITE_ONLY_BORROW;
+    let mutability_compatible: bool8 = endpoint_access == ACCESS_SHARED_BORROW || input_access == ACCESS_MUTABLE_BORROW;
+    let referent_valid: bool8 = referent_is_integer && referent_bit_width == 8u16 && !referent_is_address;
     input_valid && output_valid && destination_parameter_index == 1u64 && endpoint_access == declared_output_access && endpoint_access_admitted
         && mutability_compatible && dependency_count > 0u64 && referent_valid
 }
@@ -176,7 +176,7 @@ public machine validate_strtol_reference_output(
 public machine can_mint_address_occurrence(
     active_length: u64,
     slot_capacity: u64
-) -> bool {
+) -> bool8 {
     active_length < slot_capacity && active_length < MAXIMUM_ADDRESS_OCCURRENCES && active_length < MAX_U64_VALUE
 }
 
@@ -189,7 +189,7 @@ public machine mint_opaque_address_occurrence(
 ) -> MintOccurrenceResult
     requires active_length <= slots.length
     ensures result.next_length <= slots.length {
-    let valid_multiplicity: bool = multiplicity == MULTIPLICITY_UNRESTRICTED || multiplicity == MULTIPLICITY_AFFINE || multiplicity == MULTIPLICITY_LINEAR;
+    let valid_multiplicity: bool8 = multiplicity == MULTIPLICITY_UNRESTRICTED || multiplicity == MULTIPLICITY_AFFINE || multiplicity == MULTIPLICITY_LINEAR;
     match valid_multiplicity && active_length < slots.length && active_length < MAXIMUM_ADDRESS_OCCURRENCES && active_length < MAX_U64_VALUE {
         true -> {
             let opaque_identity: u64 = MAX_U64_VALUE - active_length;

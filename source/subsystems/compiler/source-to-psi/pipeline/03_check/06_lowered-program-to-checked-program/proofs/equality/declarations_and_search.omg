@@ -169,7 +169,7 @@ public const ORDER_GREATER: u8 = 2u8;
 public data BudgetLimitInfo [copy] {
     kind: u8;
     expansion_limit: u64;
-    summands_known: bool;
+    summands_known: bool8;
     summands_count: u64;
 }
 
@@ -181,9 +181,9 @@ public data UnprovedCauseInfo [copy] {
 
 public data ScalarTypeSpec [copy] {
     kind: u8;
-    is_signed: bool;
+    is_signed: bool8;
     bit_width: u64;
-    is_address: bool;
+    is_address: bool8;
 }
 
 public data FieldCarrierSpec [copy] {
@@ -195,7 +195,7 @@ public data FieldCarrierSpec [copy] {
 }
 
 public data SupplierId [copy] {
-    has_supplier: bool;
+    has_supplier: bool8;
     arena_index: u64;
     generation: u64;
 }
@@ -231,8 +231,8 @@ public data ProductFieldSpec [copy] {
 
 public data ProductRecordSpec [copy] {
     record_type_id: u64;
-    has_quotient_carrier: bool;
-    has_scalar_restriction: bool;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
     field_start: u64;
     field_count: u64;
 }
@@ -252,7 +252,7 @@ public data FieldPathResult [copy] {
 public data ClauseValueSpec [copy] {
     operand_kind: u8;
     root_or_value_id: u64;
-    path_is_empty: bool;
+    path_is_empty: bool8;
     carrier: FieldCarrierSpec;
     resolved_term: u64;
 }
@@ -279,18 +279,18 @@ public data IdentityTableLawSpec [copy] {
     operation_supplier: SupplierId;
     inner_operation_term: u64;
     inner_operation_supplier: SupplierId;
-    left_nested_first: bool;
-    from_left: bool;
-    product_first: bool;
+    left_nested_first: bool8;
+    from_left: bool8;
+    product_first: bool8;
 }
 
 public data OperationLicense [copy] {
     operation: u64;
     carrier: u64;
-    has_associates: bool;
+    has_associates: bool8;
     associates_law: u64;
-    left_nested_first: bool;
-    has_commutes: bool;
+    left_nested_first: bool8;
+    has_commutes: bool8;
     commutes_law: u64;
 }
 
@@ -336,7 +336,7 @@ public data EqualityRule [copy] {
 }
 
 public data RewriteMatch [copy] {
-    found: bool;
+    found: bool8;
     rule_index: u64;
     slot_count: u64;
 }
@@ -349,7 +349,7 @@ public data TypedSubterm [copy] {
 public data QuantifiedCitation [copy] {
     proof_handle: u64;
     domain_type: u64;
-    codomain_is_pi: bool;
+    codomain_is_pi: bool8;
     codomain_domain_type: u64;
 }
 
@@ -391,11 +391,11 @@ public data FiniteSumSpec [copy] {
     carrier: u64;
     case_count: u64;
     case_start: u64;
-    has_reconstruction: bool;
+    has_reconstruction: bool8;
 }
 
 public data FiniteSumBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     sum: FiniteSumSpec;
     next_case_count: u64;
     next_node_count: u64;
@@ -408,7 +408,7 @@ public data IdentityProveResult [copy] {
     proof_steps_used: u64;
     next_node_count: u64;
     unproved_field_depth: u64;
-    used_quotient_soundness: bool;
+    used_quotient_soundness: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -564,7 +564,7 @@ public machine classify_declaration_refusal(
 public machine scalar_types_equal(
     left_type: ScalarTypeSpec,
     right_type: ScalarTypeSpec
-) -> bool {
+) -> bool8 {
     left_type.kind == right_type.kind && left_type.is_signed == right_type.is_signed && left_type.bit_width == right_type.bit_width && left_type.is_address == right_type.is_address
 }
 
@@ -573,7 +573,7 @@ public machine is_bridged_integer(
     comparison_integer: ScalarTypeSpec,
     left_type: ScalarTypeSpec,
     right_type: ScalarTypeSpec
-) -> bool {
+) -> bool8 {
     comparison_integer.kind == SCALAR_KIND_INTEGER && !comparison_integer.is_address && scalar_types_equal(left_type, comparison_integer) && scalar_types_equal(
         right_type,
         comparison_integer
@@ -583,7 +583,7 @@ public machine is_bridged_integer(
 public machine field_carriers_equal(
     left_carrier: FieldCarrierSpec,
     right_carrier: FieldCarrierSpec
-) -> bool {
+) -> bool8 {
     left_carrier.kind == right_carrier.kind && scalar_types_equal(left_carrier.scalar_type, right_carrier.scalar_type) && left_carrier.structural_type_id == right_carrier.structural_type_id
         && left_carrier.field_id == right_carrier.field_id && left_carrier.erased_identity == right_carrier.erased_identity
 }
@@ -591,14 +591,14 @@ public machine field_carriers_equal(
 public machine suppliers_equal(
     left_supplier: SupplierId,
     right_supplier: SupplierId
-) -> bool {
+) -> bool8 {
     left_supplier.has_supplier == right_supplier.has_supplier && left_supplier.arena_index == right_supplier.arena_index && left_supplier.generation == right_supplier.generation
 }
 
 machine named_keys_equal(
     left_key: NamedKey,
     right_key: NamedKey
-) -> bool {
+) -> bool8 {
     left_key.kind == right_key.kind && left_key.primary_id == right_key.primary_id && left_key.secondary_id == right_key.secondary_id && left_key.path_hash == right_key.path_hash
         && suppliers_equal(left_key.supplier, right_key.supplier) && field_carriers_equal(left_key.carrier, right_key.carrier)
 }
@@ -636,7 +636,7 @@ machine supplier_list_contains_step(
     supplier_count: u64,
     supplier_index: u64,
     target_supplier: SupplierId
-) -> bool
+) -> bool8
     requires supplier_count <= suppliers.length
     requires supplier_index <= supplier_count
     terminates by supplier_count - supplier_index {
@@ -656,7 +656,7 @@ public machine declare_named_entry(
     node_count: u64,
     entries: @mutable [DeclarationEntry],
     entry_count: u64,
-    has_supplier_table: bool,
+    has_supplier_table: bool8,
     suppliers: @[SupplierId],
     supplier_count: u64,
     key: NamedKey,
@@ -708,7 +708,7 @@ public machine declare_named_entry(
                         next_node_count: node_count
                     },
                 false -> {
-                    let blocked_operation: bool = has_supplier_table && key.kind == NAMED_OPERATION && key.supplier.has_supplier && supplier_list_contains_step(
+                    let blocked_operation: bool8 = has_supplier_table && key.kind == NAMED_OPERATION && key.supplier.has_supplier && supplier_list_contains_step(
                         suppliers,
                         supplier_count,
                         0u64,
@@ -873,7 +873,7 @@ public machine apply_arguments(
 
 public machine is_product_record(
     record: ProductRecordSpec
-) -> bool {
+) -> bool8 {
     !record.has_quotient_carrier && !record.has_scalar_restriction && record.field_count > 0u64
 }
 
@@ -882,7 +882,7 @@ machine check_record_cycle_step(
     declaring_count: u64,
     declaring_index: u64,
     record_type_id: u64
-) -> bool
+) -> bool8
     requires declaring_count <= declaring.length
     requires declaring_index <= declaring_count
     terminates by declaring_count - declaring_index {
@@ -900,7 +900,7 @@ public machine check_record_cycle(
     declaring: @[u64],
     declaring_count: u64,
     record_type_id: u64
-) -> bool
+) -> bool8
     requires declaring_count <= declaring.length {
     check_record_cycle_step(declaring, declaring_count, 0u64, record_type_id)
 }
@@ -1278,10 +1278,10 @@ machine find_law_binder_step(
 }
 
 machine verify_all_binders_bound_step(
-    bound_flags: @[bool],
+    bound_flags: @[bool8],
     binder_count: u64,
     binder_index: u64
-) -> bool
+) -> bool8
     requires binder_count <= bound_flags.length
     requires binder_index <= binder_count
     terminates by binder_count - binder_index {
@@ -1304,7 +1304,7 @@ machine bind_law_citation_values_step(
     value_index: u64,
     binders: @[LawBinderSpec],
     binder_count: u64,
-    bound_flags: @mutable [bool],
+    bound_flags: @mutable [bool8],
     bound_terms: @mutable [u64]
 ) -> u8
     requires node_count <= nodes.length
@@ -1323,9 +1323,9 @@ machine bind_law_citation_values_step(
             match field_carriers_equal(formal_value.carrier, supplied_value.carrier) {
                 false -> DECL_ERR_CITATION_CHANGED_TYPE,
                 true -> {
-                    let is_structural_binder: bool = formal_value.operand_kind == OPERAND_INPUT && supplied_value.operand_kind == OPERAND_INPUT
+                    let is_structural_binder: bool8 = formal_value.operand_kind == OPERAND_INPUT && supplied_value.operand_kind == OPERAND_INPUT
                         && formal_value.path_is_empty;
-                    let is_scalar_binder: bool = formal_value.operand_kind == OPERAND_SCALAR_VALUE && supplied_value.operand_kind == OPERAND_SCALAR_VALUE;
+                    let is_scalar_binder: bool8 = formal_value.operand_kind == OPERAND_SCALAR_VALUE && supplied_value.operand_kind == OPERAND_SCALAR_VALUE;
                     match is_structural_binder || is_scalar_binder {
                         true -> {
                             let binder_kind: u8 = match is_structural_binder {
@@ -1407,7 +1407,7 @@ machine bind_law_citation_values_step(
 }
 
 machine zero_bool_prefix_step(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -1427,7 +1427,7 @@ machine zero_bool_prefix_step(
 public machine validate_and_instantiate_law_citation_slice(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    has_scalar_identities: bool,
+    has_scalar_identities: bool8,
     original_left: u64,
     original_right: u64,
     actual_left: u64,
@@ -1440,7 +1440,7 @@ public machine validate_and_instantiate_law_citation_slice(
     binder_count: u64,
     law_handle: u64,
     instantiated_arguments_out: @mutable [u64],
-    bound_flags: @mutable [bool]
+    bound_flags: @mutable [bool8]
 ) -> LawCitationResult
     requires node_count <= nodes.length
     requires original_value_count <= original_values.length
@@ -1542,7 +1542,7 @@ public machine validate_and_instantiate_law_citation_slice(
 public machine validate_and_instantiate_law_citation(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
-    has_scalar_identities: bool,
+    has_scalar_identities: bool8,
     original_left: u64,
     original_right: u64,
     actual_left: u64,
@@ -1562,7 +1562,7 @@ public machine validate_and_instantiate_law_citation(
     requires binder_count <= binders.length
     requires binder_count <= instantiated_arguments_out.length
     ensures result.next_node_count <= nodes.length {
-    mutable bound_flags: [bool; 32];
+    mutable bound_flags: [bool8; 32];
     validate_and_instantiate_law_citation_slice(
         nodes,
         node_count,
@@ -1806,7 +1806,7 @@ machine classify_identity_table_laws_step(
                         false ->
                             match current_law.shape == OPERAND_LAW_DISTRIBUTES {
                                 true -> {
-                                    let matching_suppliers: bool = suppliers_equal(current_law.operation_supplier, current_law.supplier) && suppliers_equal(
+                                    let matching_suppliers: bool8 = suppliers_equal(current_law.operation_supplier, current_law.supplier) && suppliers_equal(
                                         current_law.inner_operation_supplier,
                                         current_law.supplier
                                     );
@@ -1935,13 +1935,13 @@ public machine classify_identity_table_laws(
 
 public machine is_scalar_value_or_literal(
     term_kind: u8
-) -> bool {
+) -> bool8 {
     term_kind == SCALAR_TERM_VALUE || term_kind == SCALAR_TERM_BOOLEAN || term_kind == SCALAR_TERM_INTEGER_LITERAL || term_kind == SCALAR_TERM_FLOAT_LITERAL
 }
 
 public machine is_realized_scalar_term(
     summary: ScalarTermSummary
-) -> bool {
+) -> bool8 {
     match is_scalar_value_or_literal(summary.kind) {
         true -> true,
         false ->
@@ -1952,13 +1952,13 @@ public machine is_realized_scalar_term(
 
 // 1:1 with `equality.rs:515-520`.
 public machine is_callee_premise_fresh(
-    is_congruence: bool,
-    is_formal: bool,
-    is_selected_borrow: bool,
-    has_invocation_operation: bool,
-    borrowed_payload_current: bool,
-    unmodified_since_invocation: bool
-) -> bool {
+    is_congruence: bool8,
+    is_formal: bool8,
+    is_selected_borrow: bool8,
+    has_invocation_operation: bool8,
+    borrowed_payload_current: bool8,
+    unmodified_since_invocation: bool8
+) -> bool8 {
     match is_selected_borrow && has_invocation_operation {
         true -> borrowed_payload_current,
         false -> (!is_congruence && is_formal) || (has_invocation_operation && unmodified_since_invocation)
@@ -1969,17 +1969,17 @@ public machine is_callee_premise_fresh(
 public machine should_admit_copy_axiom(
     left: ScalarTermSummary,
     right: ScalarTermSummary,
-    left_named_in_entries: bool,
-    right_named_in_entries: bool
-) -> bool {
+    left_named_in_entries: bool8,
+    right_named_in_entries: bool8
+) -> bool8 {
     match !scalar_types_equal(left.scalar_type, right.scalar_type) || !is_scalar_value_or_literal(left.kind) || !is_scalar_value_or_literal(right.kind) {
         true -> false,
         false ->
             match left.scalar_type.kind == SCALAR_KIND_IEEE_FLOAT {
                 true -> true,
                 false -> {
-                    let left_missing: bool = left.kind == SCALAR_TERM_VALUE && !left_named_in_entries;
-                    let right_missing: bool = right.kind == SCALAR_TERM_VALUE && !right_named_in_entries;
+                    let left_missing: bool8 = left.kind == SCALAR_TERM_VALUE && !left_named_in_entries;
+                    let right_missing: bool8 = right.kind == SCALAR_TERM_VALUE && !right_named_in_entries;
                     !left_missing && !right_missing
                 }
             }
@@ -1991,7 +1991,7 @@ machine u64_list_contains_step(
     value_count: u64,
     value_index: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires value_index <= value_count
     terminates by value_count - value_index {
@@ -2029,7 +2029,7 @@ machine admit_realized_scalar_pass_step(
     premises: @[ScalarEqualityPremise],
     premise_count: u64,
     premise_index: u64,
-    used_flags: @mutable [bool],
+    used_flags: @mutable [bool8],
     connected_terms: @mutable [u64],
     connected_count: u64,
     admitted_rows_out: @mutable [u64],
@@ -2050,7 +2050,7 @@ machine admit_realized_scalar_pass_step(
             },
         true -> {
             let premise: ScalarEqualityPremise = premises[premise_index];
-            let is_realized_guarantee: bool = scalar_types_equal(premise.left.scalar_type, premise.right.scalar_type) && is_realized_scalar_term(premise.left)
+            let is_realized_guarantee: bool8 = scalar_types_equal(premise.left.scalar_type, premise.right.scalar_type) && is_realized_scalar_term(premise.left)
                 && is_realized_scalar_term(premise.right) && (premise.justification_kind == JUSTIFICATION_REALIZATION_GUARANTEE || premise.justification_kind == JUSTIFICATION_CALLEE_GUARANTEE);
             match is_realized_guarantee {
                 false ->
@@ -2067,7 +2067,7 @@ machine admit_realized_scalar_pass_step(
                 true -> {
                     used_flags[premise_index] = true;
                     let next_admitted: u64 = maybe_record_row(admitted_rows_out, admitted_count, premise.row_id);
-                    let touches_connected: bool = u64_list_contains_step(@connected_terms[..], connected_count, 0u64, premise.left.term_id) || u64_list_contains_step(
+                    let touches_connected: bool8 = u64_list_contains_step(@connected_terms[..], connected_count, 0u64, premise.left.term_id) || u64_list_contains_step(
                         @connected_terms[..],
                         connected_count,
                         0u64,
@@ -2125,7 +2125,7 @@ machine append_pair_unique_u64(
 }
 
 machine maybe_append_pair_unique_u64(
-    should_append: bool,
+    should_append: bool8,
     values: @mutable [u64],
     value_count: u64,
     first_value: u64,
@@ -2140,7 +2140,7 @@ machine maybe_append_pair_unique_u64(
 }
 
 data ClosureSweepResult [copy] {
-    progressed: bool;
+    progressed: bool8;
     admitted_count: u64;
     connected_count: u64;
 }
@@ -2149,12 +2149,12 @@ machine scalar_closure_sweep_step(
     premises: @[ScalarEqualityPremise],
     premise_count: u64,
     premise_index: u64,
-    used_flags: @mutable [bool],
+    used_flags: @mutable [bool8],
     connected_terms: @mutable [u64],
     connected_count: u64,
     admitted_rows_out: @mutable [u64],
     admitted_count: u64,
-    progressed: bool
+    progressed: bool8
 ) -> ClosureSweepResult
     requires premise_count <= premises.length
     requires premise_count <= used_flags.length
@@ -2186,7 +2186,7 @@ machine scalar_closure_sweep_step(
                     ),
                 false -> {
                     let premise: ScalarEqualityPremise = premises[premise_index];
-                    let compatible_and_connected: bool = scalar_types_equal(premise.left.scalar_type, premise.right.scalar_type) && (u64_list_contains_step(
+                    let compatible_and_connected: bool8 = scalar_types_equal(premise.left.scalar_type, premise.right.scalar_type) && (u64_list_contains_step(
                         @connected_terms[..],
                         connected_count,
                         0u64,
@@ -2230,7 +2230,7 @@ machine scalar_closure_sweep_step(
 machine scalar_closure_fixpoint_step(
     premises: @[ScalarEqualityPremise],
     premise_count: u64,
-    used_flags: @mutable [bool],
+    used_flags: @mutable [bool8],
     connected_terms: @mutable [u64],
     connected_count: u64,
     admitted_rows_out: @mutable [u64],
@@ -2287,7 +2287,7 @@ public machine collect_connected_scalar_equalities_slice(
     connected_terms: @mutable [u64],
     initial_connected_count: u64,
     admitted_rows_out: @mutable [u64],
-    used_flags: @mutable [bool]
+    used_flags: @mutable [bool8]
 ) -> ScalarClosureResult
     requires premise_count <= premises.length
     requires initial_connected_count <= connected_terms.length {
@@ -2332,7 +2332,7 @@ public machine collect_connected_scalar_equalities(
 ) -> ScalarClosureResult
     requires premise_count <= premises.length
     requires initial_connected_count <= connected_terms.length {
-    mutable used_flags: [bool; 64];
+    mutable used_flags: [bool8; 64];
     collect_connected_scalar_equalities_slice(premises, premise_count, connected_terms, initial_connected_count, admitted_rows_out, @mutable used_flags[..])
 }
 
@@ -2346,7 +2346,7 @@ public machine occurs_proper_subterm(
     node_count: u64,
     needle: u64,
     term: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     match term < node_count {
         false -> false,
@@ -2520,7 +2520,7 @@ public machine is_larger_term_slice(
     left_term: u64,
     right_term: u64,
     stack: @mutable [OrderPair]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     let left_size: u64 = |abstraction|::term_size(nodes, node_count, left_term);
     let right_size: u64 = |abstraction|::term_size(nodes, node_count, right_term);
@@ -2540,7 +2540,7 @@ public machine is_larger_term(
     node_count: u64,
     left_term: u64,
     right_term: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     mutable stack: [OrderPair; 64];
     is_larger_term_slice(nodes, node_count, left_term, right_term, @mutable stack[..])
@@ -2936,7 +2936,7 @@ machine collect_slot_path_step(
     slot_count: u64,
     slot_index: u64,
     path_out: @mutable [SurroundingFrame]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires slot_count <= slots.length
     requires slot_count <= path_out.length
@@ -2988,7 +2988,7 @@ public machine apply_slot_rewrite_slice(
                         next_len: node_count
                     },
                 true -> {
-                    let path_valid: bool = collect_slot_path_step(@nodes[..], node_count, root_term, slots, slot_count, 0u64, path);
+                    let path_valid: bool8 = collect_slot_path_step(@nodes[..], node_count, root_term, slots, slot_count, 0u64, path);
                     match path_valid {
                         false -> |abstraction|::ArenaWriteResult {
                                 ok: false,
@@ -3428,10 +3428,10 @@ machine append_usable_rule_if_non_embedding(
 }
 
 data LookupReachedResult [copy] {
-    found: bool;
+    found: bool8;
     matched_index: u64;
     remaining_steps: u64;
-    budget_exhausted: bool;
+    budget_exhausted: bool8;
 }
 
 machine lookup_reached_step(
@@ -3481,7 +3481,7 @@ machine lookup_reached_step(
 machine waiting_entry_less(
     left_entry: WaitingEntry,
     right_entry: WaitingEntry
-) -> bool {
+) -> bool8 {
     match left_entry.term_size < right_entry.term_size {
         true -> true,
         false ->
@@ -3815,7 +3815,7 @@ machine record_rewritten_term(
                         true -> base_depth + 1u64,
                         false -> base_depth
                     };
-                    let direct_close: bool = side == 0u8 && |abstraction|::structurally_equal_shifted(@nodes[..], node_count, rewritten_term, right_term, 0u64);
+                    let direct_close: bool8 = side == 0u8 && |abstraction|::structurally_equal_shifted(@nodes[..], node_count, rewritten_term, right_term, 0u64);
                     match direct_close {
                         true ->
                             FrontierExpandResult {
@@ -3839,7 +3839,7 @@ machine record_rewritten_term(
                                 rewritten_term
                             );
                             let after_canon_len: u64 = canonical_check.next_len;
-                            let ac_closed: bool = side == 0u8 && license_count > 0u64 && canonical_check.ok && |abstraction|::structurally_equal_shifted(
+                            let ac_closed: bool8 = side == 0u8 && license_count > 0u64 && canonical_check.ok && |abstraction|::structurally_equal_shifted(
                                 @nodes[..],
                                 after_canon_len,
                                 canonical_check.handle,
@@ -4635,7 +4635,7 @@ public machine search_equality_bounded_slice(
                 operands_buffer
             );
             let after_canon_len: u64 = canon_left.next_len;
-            let closed_by_ac: bool = license_count > 0u64 && canon_right.ok && canon_left.ok && |abstraction|::structurally_equal_shifted(
+            let closed_by_ac: bool8 = license_count > 0u64 && canon_right.ok && canon_left.ok && |abstraction|::structurally_equal_shifted(
                 @nodes[..],
                 after_canon_len,
                 canon_left.handle,
@@ -5035,7 +5035,7 @@ machine partition_overlapping_rules_step(
         false -> PartitionRulesResult { kept_count: kept_count, queue_tail: queue_tail },
         true -> {
             let known: EqualityRule = rules[scan_index];
-            let overlaps: bool = |abstraction|::structurally_equal_shifted(nodes, node_count, known.from_term, new_rule.from_term, 0u64) || occurs_proper_subterm(
+            let overlaps: bool8 = |abstraction|::structurally_equal_shifted(nodes, node_count, known.from_term, new_rule.from_term, 0u64) || occurs_proper_subterm(
                 nodes,
                 node_count,
                 new_rule.from_term,
@@ -5209,7 +5209,7 @@ machine completion_loop_step(
                                                 operands_buffer
                                             ),
                                         false -> {
-                                            let orient_reversed: bool = is_larger_term_slice(
+                                            let orient_reversed: bool8 = is_larger_term_slice(
                                                 @nodes[..],
                                                 after_settle_len,
                                                 settled_right.met_term,
@@ -5283,7 +5283,7 @@ machine orient_equality_rule(
     left_term: u64,
     right_term: u64,
     proof_id: u64,
-    reversed: bool
+    reversed: bool8
 ) -> EqualityRule {
     match reversed {
         true -> EqualityRule {
@@ -5520,7 +5520,7 @@ machine attempt_mentions_any_outer_step(
     right_term: u64,
     citations: @[EqualityRule],
     citation_count: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires distribution_count <= distributions.length
     requires entry_end <= entries.length
@@ -5548,13 +5548,13 @@ machine attempt_mentions_any_outer_step(
                     ),
                 true -> {
                     let outer_operator: u64 = distributions[law_index].outer_op;
-                    let mentioned_in_goal: bool = |abstraction|::mentions(nodes, node_count, outer_operator, left_term) || |abstraction|::mentions(
+                    let mentioned_in_goal: bool8 = |abstraction|::mentions(nodes, node_count, outer_operator, left_term) || |abstraction|::mentions(
                         nodes,
                         node_count,
                         outer_operator,
                         right_term
                     );
-                    let mentioned_in_citations: bool = citations_mention_operator_step(nodes, node_count, citations, citation_count, 0u64, outer_operator);
+                    let mentioned_in_citations: bool8 = citations_mention_operator_step(nodes, node_count, citations, citation_count, 0u64, outer_operator);
                     match mentioned_in_goal || mentioned_in_citations {
                         true -> true,
                         false ->
@@ -5585,7 +5585,7 @@ machine citations_mention_operator_step(
     citation_count: u64,
     citation_index: u64,
     operator_term: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires citation_index <= citation_count
@@ -5715,7 +5715,7 @@ machine should_skip_expansion_attempt(
     right_term: u64,
     citations: @[EqualityRule],
     citation_count: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires distribution_count <= distributions.length
     requires citation_count <= citations.length {
@@ -5789,7 +5789,7 @@ machine prove_licensed_attempts_step(
     index_expansion_terms: u64,
     allowance: u64,
     remaining_steps: u64,
-    had_budget_exhaustion: bool,
+    had_budget_exhaustion: bool8,
     exhausted_limit: BudgetLimitInfo
 ) -> EqualitySearchResult
     requires node_count <= nodes.length
@@ -5825,7 +5825,7 @@ machine prove_licensed_attempts_step(
         true -> {
             let entry_start: u64 = offsets[attempt_index];
             let entry_end: u64 = offsets[attempt_index + 1u64];
-            let skip_attempt: bool = should_skip_expansion_attempt(
+            let skip_attempt: bool8 = should_skip_expansion_attempt(
                 @nodes[..],
                 node_count,
                 distributions,
@@ -6199,7 +6199,7 @@ machine rule_list_contains_step(
     rule_index: u64,
     candidate_from: u64,
     candidate_to: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires rule_count <= rules.length
     requires rule_index <= rule_count
@@ -6246,7 +6246,7 @@ machine append_unique_equality_rule(
 }
 
 machine maybe_append_unique_equality_rule(
-    should_append: bool,
+    should_append: bool8,
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
     rules_out: @mutable [EqualityRule],
@@ -6448,7 +6448,7 @@ machine build_finite_sum_cases_step(
     case_offset: u64,
     cases_out: @mutable [FiniteSumCaseSpec],
     case_start: u64,
-    all_payload_free: bool
+    all_payload_free: bool8
 ) -> FiniteSumBuildResult
     requires node_count <= nodes.length
     requires case_count <= case_ids.length
@@ -7129,7 +7129,7 @@ machine product_stack_contains_record_step(
     stack_count: u64,
     scan_index: u64,
     record_index: u64
-) -> bool
+) -> bool8
     requires stack_count <= stack.length
     requires scan_index <= stack_count
     terminates by stack_count - scan_index {
@@ -7763,7 +7763,7 @@ public machine prove_identity_with_quotient_fallback(
     boolean_carrier: u64,
     goal_left_term: u64,
     goal_right_term: u64,
-    has_quotient_soundness: bool,
+    has_quotient_soundness: bool8,
     related_carrier: FieldCarrierSpec,
     related_carrier_term: u64,
     related_left_term: u64,
@@ -7893,7 +7893,7 @@ public machine insert_declaration_entry_bucket(
     key_hash: u64,
     buckets: @mutable [u32],
     hashes: @mutable [u64]
-) -> bool
+) -> bool8
     requires buckets.length > 0u64 && buckets.length <= 1048576u64 && entry_index < hashes.length && entry_index < 1048576u64 {
     hashes[entry_index] = key_hash;
     let start_bucket: u64 = key_hash % buckets.length;
@@ -7904,7 +7904,7 @@ public machine insert_declaration_entry_bucket(
         bucket_index: u64,
         remaining_steps: u64,
         buckets: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires buckets.length > 0u64 && buckets.length <= 1048576u64 && bucket_index < buckets.length && remaining_steps <= buckets.length
         terminates by remaining_steps {
         transition remaining_steps > 0u64 {
@@ -7967,7 +7967,7 @@ public machine find_declaration_entry_indexed(
                     true -> NO_INDEX,
                     false -> {
                         let entry_index: u64 = slot as u64;
-                        let matched: bool = match entry_index < entry_count && entry_index < hashes.length && entry_index < entries.length {
+                        let matched: bool8 = match entry_index < entry_count && entry_index < hashes.length && entry_index < entries.length {
                             false -> false,
                             true -> hashes[entry_index] == key_hash && named_keys_equal(entries[entry_index].key, key)
                         };
@@ -8003,11 +8003,11 @@ public data RecordDeclarationEntry [copy] {
 
 public data RecordDeclarationTableState [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data RecordDeclarationLookup [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
     declaration_handle: u64;
 }
@@ -8048,7 +8048,7 @@ machine place_record_decl_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -8192,7 +8192,7 @@ public machine record_declaration_insert(
     slots: @mutable [u64],
     record_id: u64,
     declaration_handle: u64
-) -> bool {
+) -> bool8 {
     let snap: RecordDeclarationTableState = RecordDeclarationTableState {
         entry_count: table.entry_count,
         using_open_slots: table.using_open_slots

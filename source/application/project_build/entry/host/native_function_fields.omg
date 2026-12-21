@@ -26,7 +26,7 @@ data Record [copy] {
 data Member [copy] {
     span: |source|::ByteSpan;
     word: u64;
-    flag: bool;
+    flag: bool8;
 }
 
 data Description {
@@ -94,7 +94,7 @@ machine arity(
     records: @[|catalog|::StructuralRow],
     owner: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     let index: u64 = |results|::find(records, owner, 0);
     owner != 0 && index < records.length && records[index].field_count == count
 }
@@ -126,7 +126,7 @@ machine child(
 }
 
 machine name(
-    parameter: bool,
+    parameter: bool8,
     slot: u64
 ) -> @[u8] {
     transition parameter {
@@ -165,12 +165,12 @@ machine describe(
     vm: @|storage|::InterpreterState,
     root: u64,
     owner: Record,
-    parameter: bool,
+    parameter: bool8,
     output: @mutable [u8],
     result: @mutable Description,
     slot: u64,
     count: u64
-) -> bool
+) -> bool8
     requires slot <= count
     terminates by count - slot {
     transition {
@@ -208,7 +208,7 @@ machine observe(
     output: @mutable [u8],
     result: @mutable Description,
     slot: u64
-) -> bool {
+) -> bool8 {
     transition {
         slot >= result.members.length -> false,
         kind == |queries|::VALUE_SHAPE_BYTES -> {
@@ -220,7 +220,7 @@ machine observe(
                 binding.access != |tags|::ACCESS_SHARED_BORROW && binding.access != |tags|::ACCESS_OWNED -> false,
                 start > output.length || binding.len > output.length - start -> false,
                 _ -> {
-                    let ok: bool = match {
+                    let ok: bool8 = match {
                         binding.kind == |storage|::PLACE_BYTES_SEMANTIC -> copy(semantic, binding, output, start),
                         binding.kind == |storage|::PLACE_BYTES_ARENA && vm.byte_arena_used <= vm.byte_arena.length ->
                             copy(@vm.byte_arena[..vm.byte_arena_used], binding, output, start),
@@ -261,7 +261,7 @@ machine copy(
     binding: |storage|::PlaceBinding,
     output: @mutable [u8],
     start: u64
-) -> bool {
+) -> bool8 {
     let offset: u64 = binding.offset;
     let length: u64 = binding.len;
     offset <= backing.length && length <= backing.length - offset && |bytes|::write_bytes(output, start, @backing[offset..offset + length]).ok
@@ -272,7 +272,7 @@ public machine retained(
     value: |source|::FunctionFieldBinding,
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     let spans: [|source|::ByteSpan; 12] = [
         value.table.requirement_identity,
         value.table.requirement_application,
@@ -295,7 +295,7 @@ machine packed(
     start: u64,
     end: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= spans.length
     terminates by spans.length - index {
     transition {

@@ -26,7 +26,7 @@ public data AcceptedPermissionRow [copy] {
 }
 
 public data AcceptedEntryResult [copy] {
-    valid: bool;
+    valid: bool8;
     entry: AcceptedPermissionRow;
 }
 
@@ -47,7 +47,7 @@ public data CompareRowsResult [copy] {
 machine text_range_valid(
     range: |pr|::TextRange,
     pool_len: u64
-) -> bool
+) -> bool8
     reaches none {
     range.start <= MAX_POOL_LEN && range.len <= MAX_POOL_LEN && range.start <= pool_len && range.len <= pool_len - range.start
 }
@@ -207,7 +207,7 @@ public machine compare_permission_rows(
                 first_unaccepted_row_idx: 0u64
             },
         false -> {
-            let acc_sorted: bool = match accepted_rows.length <= 1u64 {
+            let acc_sorted: bool8 = match accepted_rows.length <= 1u64 {
                 true -> true,
                 false -> is_rows_sorted(accepted_rows, accepted_text_pool, 1u64)
             };
@@ -279,7 +279,7 @@ public machine compare_permission_rows(
                                                                         first_unaccepted_row_idx: 0u64
                                                                     },
                                                                 false -> {
-                                                                    let cand_sorted: bool = is_rows_sorted(@scratch_cand[0..count], candidate_text_pool, 1u64);
+                                                                    let cand_sorted: bool8 = is_rows_sorted(@scratch_cand[0..count], candidate_text_pool, 1u64);
                                                                     match acc_sorted && cand_sorted {
                                                                         true ->
                                                                             CompareRowsResult {
@@ -366,7 +366,7 @@ public machine compare_permission_rows(
         rows: @[AcceptedPermissionRow],
         pool_len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         reaches none
         terminates by rows.length - i {
@@ -385,15 +385,15 @@ public machine compare_permission_rows(
         key_pool_len: u64,
         text_pool_len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= cands.length
         reaches none
         terminates by cands.length - i {
         transition i < cands.length {
             true -> {
                 let row: |pr|::PackagePolicyRow = cands[i];
-                let kind_ok: bool = row.kind <= |pr|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION;
-                let spans_ok: bool = !|pr|::row_kind_requires_runtime_consent(row.kind) || (text_range_valid(row.key_bytes, key_pool_len) && text_range_valid(
+                let kind_ok: bool8 = row.kind <= |pr|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION;
+                let spans_ok: bool8 = !|pr|::row_kind_requires_runtime_consent(row.kind) || (text_range_valid(row.key_bytes, key_pool_len) && text_range_valid(
                     row.canonical_text,
                     text_pool_len
                 ));
@@ -410,7 +410,7 @@ public machine compare_permission_rows(
         rows: @[AcceptedPermissionRow],
         pool: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= rows.length
         reaches none
         terminates by rows.length - i {
@@ -431,7 +431,7 @@ public machine compare_permission_rows(
         cand_pool: @[u8],
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by span {
         transition span > 0u64 {
@@ -477,7 +477,7 @@ public machine compare_permission_rows(
         cand: AcceptedPermissionRow,
         cand_pool: @[u8],
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= accepted.length
         reaches none
         terminates by accepted.length - pos {
@@ -494,7 +494,7 @@ public machine compare_permission_rows(
     machine collect_consent_rows(
         accepted: @[AcceptedPermissionRow],
         acc_pool: @[u8],
-        acc_sorted: bool,
+        acc_sorted: bool8,
         cands: @[|pr|::PackagePolicyRow],
         key_pool: @[u8],
         cand_pool: @[u8],
@@ -538,7 +538,7 @@ public machine compare_permission_rows(
                                     false -> {
                                         let entry: AcceptedPermissionRow = entry_res.entry;
                                         out[written] = entry;
-                                        let found: bool = match row.kind == |pr|::ROW_KIND_COMPONENT_ASSUMPTION {
+                                        let found: bool8 = match row.kind == |pr|::ROW_KIND_COMPONENT_ASSUMPTION {
                                             false -> true,
                                             true ->
                                                 match acc_sorted {
@@ -680,7 +680,7 @@ public machine compare_permission_rows(
         b: @[AcceptedPermissionRow],
         pool_b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         reaches none
         terminates by a.length - i {
@@ -696,8 +696,8 @@ public machine compare_permission_rows(
 }
 
 data CollectResult [copy] {
-    invalid_span: bool;
-    overflow: bool;
+    invalid_span: bool8;
+    overflow: bool8;
     written: u64;
     unaccepted_components: u64;
     first_unaccepted_idx: u64;

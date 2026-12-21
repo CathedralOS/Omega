@@ -12,7 +12,7 @@ public trait GenericDataSubstitutionTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -351,9 +351,9 @@ public machine test_closed_const_expr_eval_and_anonymous_gating()
     let const_vals: [i64; 1] = [7i64];
     let const_carriers: [|gdc|::ConstCarrier; 1] = [|gdc|::ConstCarrier::FixedI64];
 
-    mutable step_apply: [bool; 16];
+    mutable step_apply: [bool8; 16];
     mutable step_node: [u64; 16];
-    mutable op_anon: [bool; 16];
+    mutable op_anon: [bool8; 16];
     mutable op_val: [i64; 16];
 
     let anon_res: |gdc|::EvalConstResult = |gdc|::evaluate_closed_const_expr(
@@ -525,9 +525,9 @@ public machine test_fold_const_forest_dependency_cycle_and_private()
     ];
     mutable dfs_stack: [u64; 8];
     mutable scan_work: [u64; 8];
-    mutable step_apply: [bool; 16];
+    mutable step_apply: [bool8; 16];
     mutable step_node: [u64; 16];
-    mutable op_anon: [bool; 16];
+    mutable op_anon: [bool8; 16];
     mutable op_val: [i64; 16];
 
     let summary: |gdc|::FoldForestSummary = |gdc|::fold_const_forest(
@@ -683,7 +683,7 @@ public machine test_const_fact_and_domain_alias_evaluation()
             right: 1u64
         }
     ];
-    let param_present: [bool; 1] = [true];
+    let param_present: [bool8; 1] = [true];
     let param_values: [i64; 1] = [10i64];
 
     // Domains:
@@ -753,7 +753,7 @@ public machine test_const_fact_and_domain_alias_evaluation()
 
     mutable dom_stack: [u64; 8];
     mutable visiting: [u32; 8];
-    mutable step_apply: [bool; 16];
+    mutable step_apply: [bool8; 16];
     mutable step_node: [u64; 16];
     mutable val_tag: [|gdc|::FactEvalTag; 16] = [
         |gdc|::FactEvalTag::Undecided,
@@ -774,7 +774,7 @@ public machine test_const_fact_and_domain_alias_evaluation()
         |gdc|::FactEvalTag::Undecided
     ];
     mutable val_int: [i64; 16];
-    mutable val_bool: [bool; 16];
+    mutable val_bool: [bool8; 16];
 
     // 5 satisfies PositiveBelowN (0 < 5 < 10)
     assert_true(
@@ -968,7 +968,7 @@ public machine test_constructor_names_retain_exact_paths_and_normalize_spaced_pa
         actual: @[u8],
         expected: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= expected.length
         terminates by expected.length - index {
         transition {
@@ -1335,9 +1335,9 @@ public machine test_const_eval_rejects_signed_overflow_and_alias_truncation()
     ];
     let const_vals: [i64; 0] = [];
     let const_carriers: [|gdc|::ConstCarrier; 0] = [];
-    mutable step_apply: [bool; 16];
+    mutable step_apply: [bool8; 16];
     mutable step_node: [u64; 16];
-    mutable op_anon: [bool; 16];
+    mutable op_anon: [bool8; 16];
     mutable op_val: [i64; 16];
 
     let r_add: |gdc|::EvalConstResult = |gdc|::evaluate_closed_const_expr(
@@ -1490,7 +1490,7 @@ public machine test_const_eval_rejects_signed_overflow_and_alias_truncation()
         }
     ];
     let alias_targets: [u64; 2] = [0u64, 0u64];
-    let param_present: [bool; 0] = [];
+    let param_present: [bool8; 0] = [];
     let param_values: [i64; 0] = [];
     mutable tiny_stack: [u64; 1];
     mutable normal_stack: [u64; 4];
@@ -1514,7 +1514,7 @@ public machine test_const_eval_rejects_signed_overflow_and_alias_truncation()
         |gdc|::FactEvalTag::Undecided
     ];
     mutable val_int: [i64; 16];
-    mutable val_bool: [bool; 16];
+    mutable val_bool: [bool8; 16];
 
     // Stack capacity 1 cannot hold both alias targets of domain 1 -> Undecided (never Holds).
     assert_true(

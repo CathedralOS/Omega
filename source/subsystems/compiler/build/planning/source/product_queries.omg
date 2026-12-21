@@ -7,8 +7,8 @@ public const QUERY_DEPENDENCY_MISMATCHED_ALIAS_OR_GENERATED: u8 = 2u8;
 public const QUERY_DEPENDENCY_MISSING_ISSUED: u8 = 3u8;
 
 public data IssuedProductDependencySummary [copy] {
-    is_product_dependency: bool;
-    has_explicit_alias: bool;
+    is_product_dependency: bool8;
+    has_explicit_alias: bool8;
     explicit_alias_hash: u64;
 }
 
@@ -16,7 +16,7 @@ public data SuppliedQueryDependencySummary [copy] {
     root_package_identity: u64;
     declared_package_name_hash: u64;
     dependency_alias_hash: u64;
-    has_generated_handoff: bool;
+    has_generated_handoff: bool8;
 }
 
 public data QueryFrontierKey [copy] {
@@ -37,8 +37,7 @@ machine find_next_product_request(
     requires request_count <= requests.length
     requires request_index <= request_count
     ensures result <= request_count
-    terminates by request_count - request_index
-{
+    terminates by request_count - request_index {
     match request_index < request_count {
         true ->
             match requests[request_index].is_product_dependency {
@@ -61,8 +60,7 @@ machine check_query_dependencies_step(
     requires request_cursor <= request_count
     requires dependency_count <= dependencies.length
     requires dependency_index <= dependency_count
-    terminates by dependency_count - dependency_index
-{
+    terminates by dependency_count - dependency_index {
     match dependency_index < dependency_count {
         true -> {
             let found_request_index: u64 = find_next_product_request(requests, request_count, request_cursor);
@@ -109,8 +107,7 @@ machine copy_selected_packages_step(
     requires dependency_count <= dependencies.length
     requires dependency_index <= dependency_count
     requires dependency_count <= selected_packages_out.length
-    terminates by dependency_count - dependency_index
-{
+    terminates by dependency_count - dependency_index {
     match dependency_index < dependency_count {
         true -> {
             selected_packages_out[dependency_index] = dependencies[dependency_index].root_package_identity;
@@ -129,8 +126,7 @@ public machine validate_product_query_dependencies(
 ) -> u8
     requires request_count <= requests.length
     requires dependency_count <= dependencies.length
-    requires dependency_count <= selected_packages_out.length
-{
+    requires dependency_count <= selected_packages_out.length {
     let status: u8 = check_query_dependencies_step(requests, request_count, 0u64, dependencies, dependency_count, 0u64);
     match status == QUERY_DEPENDENCY_OK {
         true -> {
@@ -142,7 +138,7 @@ public machine validate_product_query_dependencies(
 }
 
 public data QueryInputFrontierLookup [copy] {
-    found: bool;
+    found: bool8;
     frontier_index: u64;
 }
 
@@ -154,8 +150,7 @@ public machine find_query_input_frontier(
 ) -> QueryInputFrontierLookup
     requires binding_count <= bindings.length
     requires binding_index <= binding_count
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     match binding_index < binding_count {
         true ->
             match bindings[binding_index].inputs_digest == target_inputs_digest {
@@ -178,8 +173,7 @@ public machine find_matching_frontier_index(
     requires frontier_count <= frontiers.length
     requires frontier_index <= frontier_count
     ensures result <= frontier_count
-    terminates by frontier_count - frontier_index
-{
+    terminates by frontier_count - frontier_index {
     match frontier_index < frontier_count {
         true -> {
             let entry: QueryFrontierKey = frontiers[frontier_index];

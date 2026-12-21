@@ -5,25 +5,25 @@ use fields.omg;
 use restoration.omg;
 
 public machine package_restoration_enters_package_fast_skip(
-    schemas_empty: bool,
-    path_empty: bool,
-    has_explicit_field: bool
-) -> bool {
+    schemas_empty: bool8,
+    path_empty: bool8,
+    has_explicit_field: bool8
+) -> bool8 {
     |fields|::enters_package_fast_skip(schemas_empty, path_empty, has_explicit_field)
 }
 
 public machine package_restoration_check_field_accesses(
-    schemas_empty: bool,
-    is_release_ref_hidden_field: bool,
+    schemas_empty: bool8,
+    is_release_ref_hidden_field: bool8,
     event_kind: u8,
-    has_checked_store_type: bool,
+    has_checked_store_type: bool8,
     uses: @[|fields|::StorageUseRow]
 ) -> u8 {
     |fields|::check_field_accesses(schemas_empty, is_release_ref_hidden_field, event_kind, has_checked_store_type, uses)
 }
 
 public machine package_restoration_count_opened_call_homes(
-    has_invocation_contract: bool,
+    has_invocation_contract: bool8,
     args: @[|restoration|::OpenedCallArgRow]
 ) -> u64 {
     |restoration|::count_opened_call_homes(has_invocation_contract, args)

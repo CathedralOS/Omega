@@ -46,7 +46,7 @@ public data Result [copy] {
 // sibling rule only applies to a separate Build with no free main.
 public machine separate(
     roots: |planner|::EntryDeclarations
-) -> bool {
+) -> bool8 {
     !roots.malformed && roots.free_build_machine_count == 1 && roots.free_main_machine_count == 0
 }
 
@@ -55,13 +55,13 @@ public machine separate(
 // entry is the only declaration and the sibling has no declarations.
 public machine closed(
     session: @|installed|::Session
-) -> bool {
+) -> bool8 {
     session.call_count == 0 && session.query_length == 0 && without_effects(session)
 }
 
 machine without_effects(
     session: @|installed|::Session
-) -> bool {
+) -> bool8 {
     session.host.site_count == 0 && session.query_serial == 0 && |installed|::pending(session) == 0 && session.host.roots.issued == 0 && session.host.roots.consumed == 0
         && session.host.roots.committed == 0 && session.host.roots.service_count == 0 && session.host.roots.provider_count == 0 && session.host.roots.group_count == 0
         && session.host.roots.deferred_count == 0 && session.host.roots.option_count == 0 && session.host.roots.enabled_unsafe_atoms.bits == 0
@@ -73,7 +73,7 @@ machine without_effects(
 public machine settled(
     session: @|installed|::Session,
     queries: u64
-) -> bool {
+) -> bool8 {
     match queries == 0 {
         true -> closed(session),
         false ->
@@ -88,13 +88,13 @@ machine counts(
     queries: u64,
     product_files: u64,
     units: u64
-) -> bool {
+) -> bool8 {
     (queries == 0) == (product_files == 0) && queries <= |publish|::BUILD_MAX_CALL_SITES && product_files <= |sources|::SRC_MAX_FILES && units == |prelude|::LOCAL_BASE + 1 +| product_files
 }
 
 public machine valid_custody(
     record: Record
-) -> bool {
+) -> bool8 {
     let custody: |checked|::CheckedSourceCustody = record.custody;
     let handle: u64 = record.marker.opaque_identity;
     |checked|::custody_require_owner(custody, record.program_fingerprint) == |checked|::CUSTODY_OK && custody.has_package_subject && custody.has_package_purpose
@@ -105,7 +105,7 @@ public machine valid_custody(
 
 machine closure(
     key: [u8; 32]
-) -> bool {
+) -> bool8 {
     let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key };
     let root: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: key };
     let packages: [|graph|::PackageKeyDigest; 1] = [root];
@@ -113,7 +113,7 @@ machine closure(
     mutable offsets: [u64; 2];
     mutable targets: [u64; 1];
     mutable inbound: [u64; 1];
-    mutable visited: [bool; 1];
+    mutable visited: [bool8; 1];
     mutable stack: [u64; 1];
     |provenance|::package_key_is_valid(owner) && |graph|::validate_canonical_closure(
         @root,
@@ -246,7 +246,7 @@ machine bind(
 machine same(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     |views|::view_bytes_equal(@a[..], |views|::FieldSpan { offset: 0, length: 32 }, @b[..])
 }
 
@@ -259,24 +259,24 @@ public machine current(
     profile: u8,
     entry: |entered|::Evidence,
     seed: |consumed|::Seed
-) -> bool {
+) -> bool8 {
     transition {
         record.slot != slot || slot >= batch.markers.length || record.profile != profile || !valid_custody(record) -> false,
         batch.markers[slot].status != |handles|::HANDLE_OK || batch.markers[slot].opaque_identity != record.marker.opaque_identity || batch.markers[slot].structural_type != record.marker.structural_type ->
             false,
         _ -> {
-            let source: bool = match |children|::installed(batch, slot) {
+            let source: bool8 = match |children|::installed(batch, slot) {
                 |children|::Member::Installed { directory, package_key, content } ->
                     record.directory == directory && same(record.key, package_key) && same(record.content, content),
                 _ -> false
             };
-            let selected: bool = match entry {
+            let selected: bool8 = match entry {
                 |entered|::Evidence::Entered { row } ->
                     row.name_start == record.entry.name_start && row.name_length == record.entry.name_length && row.span_start == record.entry.span_start
                         && row.span_end == record.entry.span_end && same(row.content_digest, record.entry.content_digest),
                 _ -> false
             };
-            let captured: bool = match seed {
+            let captured: bool8 = match seed {
                 |consumed|::Seed::Captured { key, digest, count } ->
                     record.custody.build.source_file_count == count && same(record.key, key) && same(record.consumption, digest),
                 _ -> false

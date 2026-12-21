@@ -24,7 +24,7 @@ public machine new_element_demand_table(
 machine element_demand_keys_equal(
     left_entry: ElementDemandEntry,
     right_entry: ElementDemandEntry
-) -> bool {
+) -> bool8 {
     left_entry.record_id == right_entry.record_id && left_entry.segment_tag == right_entry.segment_tag && left_entry.segment_index == right_entry.segment_index
         && left_entry.scalar_type_tag == right_entry.scalar_type_tag
 }
@@ -45,7 +45,7 @@ machine rebuild(
     limit: u64,
     slots: @mutable [u64],
     row: u64
-) -> bool
+) -> bool8
     requires slots.length > 0 && row <= limit && limit <= rows.length
     terminates by limit - row {
     transition row < limit {
@@ -142,7 +142,7 @@ public machine retain_element_demand(
     ordered: @mutable [ElementDemandEntry],
     slots: @mutable [u64],
     incoming: ElementDemandEntry
-) -> bool {
+) -> bool8 {
     let count: u64 = table.demand_count;
     let location: |index|::Probe = find($table, @ordered[..], @slots[..], incoming);
     transition location {

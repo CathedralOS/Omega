@@ -26,12 +26,12 @@ public data SnapshotNameResult [copy] {
 
 public data RetainPrivateDirResult [copy] {
     err: u64;
-    skipped_chmod_and_recheck: bool;
+    skipped_chmod_and_recheck: bool8;
     extra_syscalls: u64;
 }
 
 public data SnapshotNameSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
     heap_allocs: u64;
 }
@@ -165,7 +165,7 @@ public machine local_cache_custody_byte_limit(
 public machine cache_custody_has_capacity(
     observed: u64,
     pending: u64
-) -> bool {
+) -> bool8 {
     transition (observed >= CACHE_CUSTODY_ENTRY_LIMIT || pending >= CACHE_CUSTODY_ENTRY_LIMIT) {
         true -> false,
         false -> {
@@ -175,8 +175,8 @@ public machine cache_custody_has_capacity(
 }
 
 public machine verify_unix_ancestor_custody(
-    is_symlink: bool,
-    is_dir: bool,
+    is_symlink: bool8,
+    is_dir: bool8,
     uid: u64,
     effective_user: u64,
     mode: u64
@@ -188,8 +188,8 @@ public machine verify_unix_ancestor_custody(
                 true -> ANCESTOR_UNRELATED_OWNER,
                 false -> {
                     // 0o022 = 18, 0o1000 = 512
-                    let ext_writable: bool = (mode & 18u64) != 0u64;
-                    let has_sticky: bool = (mode & 512u64) != 0u64;
+                    let ext_writable: bool8 = (mode & 18u64) != 0u64;
+                    let has_sticky: bool8 = (mode & 512u64) != 0u64;
                     transition (ext_writable && !has_sticky) {
                         true -> ANCESTOR_WRITABLE_NO_STICKY,
                         false -> ANCESTOR_OK
@@ -201,10 +201,10 @@ public machine verify_unix_ancestor_custody(
 }
 
 public machine retain_private_cache_directory_plan(
-    classified_is_dir: bool,
-    initial_identity_matches: bool,
+    classified_is_dir: bool8,
+    initial_identity_matches: bool8,
     opened_mode: u64,
-    after_chmod_identity_matches: bool,
+    after_chmod_identity_matches: bool8,
     after_chmod_mode: u64
 ) -> RetainPrivateDirResult {
     transition (!classified_is_dir || !initial_identity_matches) {
@@ -252,7 +252,7 @@ public machine retain_private_cache_directory_plan(
 machine has_no_slash_slice_loop(
     buf: @[u8],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= buf.length
     terminates by buf.length - pos {
     transition (pos >= buf.length) {
@@ -269,12 +269,12 @@ machine has_no_slash_slice_loop(
 
 public machine is_direct_cache_child_name_slice(
     rel: @[u8]
-) -> bool {
+) -> bool8 {
     transition (rel.length == 0u64) {
         true -> false,
         false -> {
-            let is_dot: bool = rel.length == 1u64 && rel[0u64] == 46u8;
-            let is_dotdot: bool = rel.length == 2u64 && rel[0u64] == 46u8 && rel[1u64] == 46u8;
+            let is_dot: bool8 = rel.length == 1u64 && rel[0u64] == 46u8;
+            let is_dotdot: bool8 = rel.length == 2u64 && rel[0u64] == 46u8 && rel[1u64] == 46u8;
             transition (is_dot || is_dotdot) {
                 true -> false,
                 false -> has_no_slash_slice_loop(rel, 0u64)
@@ -286,7 +286,7 @@ public machine is_direct_cache_child_name_slice(
 public machine is_direct_cache_child_name(
     rel: @[u8; 64],
     len: u64
-) -> bool {
+) -> bool8 {
     transition (len == 0u64 || len > 64u64) {
         true -> false,
         false -> is_direct_cache_child_name_slice(@rel[0u64..len])

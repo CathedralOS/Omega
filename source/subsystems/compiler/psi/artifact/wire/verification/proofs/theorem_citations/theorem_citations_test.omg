@@ -14,7 +14,7 @@ public machine run_theorem_citations_test<const Test: TheoremCitationsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -142,7 +142,7 @@ public machine test_application_subjects_and_recorded_roles()
     decls[0] = |tc|::ScalarDeclaration { value_id: 9, scalar_type: 64, def_block: 1 };
     decls[1] = |tc|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
 
-    mutable dom: [bool; 256];
+    mutable dom: [bool8; 256];
     // Block 0 dominates 0 and 1; block 1 dominates 1 only.
     dom[0] = true;
     dom[1] = true;
@@ -276,7 +276,7 @@ public machine test_unbounded_theorem_citations_slices()
     // 2. 40 out-of-order scalar declarations (> MAX_DECLARATIONS 32) and 24x24 dominance matrix (stride 24 > 16).
     mutable decls40: [|tc|::ScalarDeclaration; 40];
     fill_40_decls(@mutable decls40[..], 0u64);
-    mutable dom24: [bool; 576];
+    mutable dom24: [bool8; 576];
     // Block 0 dominates block 23; block 23 dominates block 23.
     dom24[23u64] = true;
     dom24[23u64 * 24u64 + 23u64] = true;
@@ -516,7 +516,7 @@ public machine test_unbounded_flat_csr_beyond_per_machine_and_arg_caps()
     fill_40_rev_decls(@mutable decls40[..], 0u64);
     mutable args20: [|tc|::ApplicationArg; 20];
     fill_20_args(@mutable args20[..], 0u64);
-    mutable dom4: [bool; 16];
+    mutable dom4: [bool8; 16];
     dom4[0u64] = true;
     dom4[1u64] = true;
     dom4[5u64] = true;

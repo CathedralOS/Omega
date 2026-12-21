@@ -44,7 +44,7 @@ const DEFAULT_PRODUCT_ENTRY_NAME: [u8; 4] = "main";
 public data AdvisoryRootsSpec [copy] {
     scope: u8;
     build_entry_source_id: u64;
-    has_selected_product_entry: bool;
+    has_selected_product_entry: bool8;
 }
 
 public data AdvisoryIdentityKey [copy] {
@@ -57,23 +57,23 @@ public data UsageAdvisoryRow [copy] {
     key: AdvisoryIdentityKey;
     declaration_kind: u8;
     name_id: u64;
-    is_used: bool;
+    is_used: bool8;
 }
 
 public data DeclarationClassificationInput [copy] {
-    is_valid_symbol: bool;
-    is_authored_origin: bool;
-    in_subject_scope: bool;
-    has_visibility: bool;
-    is_public: bool;
-    is_top_level: bool;
+    is_valid_symbol: bool8;
+    is_authored_origin: bool8;
+    in_subject_scope: bool8;
+    has_visibility: bool8;
+    is_public: bool8;
+    is_top_level: bool8;
     declaration_kind: u8;
-    is_provider_defaults_machine: bool;
+    is_provider_defaults_machine: bool8;
 }
 
 public data MergedUsageTable [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
     rows: [UsageAdvisoryRow; 32];
 }
 
@@ -139,7 +139,7 @@ public machine compare_advisory_identity(
 
 public data MergedUsageOutcome [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public machine merge_sorted_usage_advisories_into(
@@ -260,7 +260,7 @@ public machine merge_sorted_usage_advisories(
     left_rows: @[UsageAdvisoryRow],
     right_rows: @[UsageAdvisoryRow],
     output: @mutable MergedUsageTable
-) -> bool
+) -> bool8
     reaches none {
     let outcome: MergedUsageOutcome = merge_sorted_usage_advisories_into(left_rows, right_rows, @mutable output.rows[..]);
     output.count = outcome.count;
@@ -317,7 +317,7 @@ public machine count_unused_warnings(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left.length != right.length {
         true -> false,
@@ -328,7 +328,7 @@ machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index {
@@ -346,7 +346,7 @@ machine bytes_equal(
 machine bytes_starts_with(
     text: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match text.length < prefix.length {
         true -> false,
@@ -358,10 +358,10 @@ machine bytes_starts_with(
 // only authored User files in the active Build or Product dependency scope
 // participate in unused-declaration warnings. Fails closed on unknown scope tags.
 public machine source_matches_advisory_scope(
-    is_user_origin: bool,
+    is_user_origin: bool8,
     file_dependency_scope: u8,
     roots: AdvisoryRootsSpec
-) -> bool
+) -> bool8
     reaches none {
     match !is_user_origin {
         true -> false,
@@ -378,7 +378,7 @@ public machine source_matches_advisory_scope(
 // recognizes `build` and `build_profile_*` entry names.
 public machine is_build_entry_machine_name(
     declaration_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     bytes_equal(declaration_name, @BUILD_ENTRY_NAME[..]) || bytes_starts_with(declaration_name, @BUILD_PROFILE_PREFIX[..])
 }
@@ -391,11 +391,11 @@ public machine is_build_entry_machine_name(
 public machine is_advisory_entry_root(
     declaration_kind: u8,
     source_id: u64,
-    has_attached_data: bool,
+    has_attached_data: bool8,
     declaration_name: @[u8],
     roots: AdvisoryRootsSpec,
     selected_product_entry_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match declaration_kind != DECL_KIND_MACHINE {
         true -> false,
@@ -415,21 +415,21 @@ public machine is_advisory_entry_root(
 // Combines `#20054` scope filtering, distinct Build/Product entry-root
 // recognition, and slot/symbol usage into a single declaration observation verdict.
 public machine observe_side_table_declaration_advisory(
-    is_user_origin: bool,
+    is_user_origin: bool8,
     file_dependency_scope: u8,
     declaration_kind: u8,
     source_id: u64,
-    has_attached_data: bool,
+    has_attached_data: bool8,
     declaration_name: @[u8],
     roots: AdvisoryRootsSpec,
     selected_product_entry_name: @[u8],
-    used_by_slot_or_symbol: bool
+    used_by_slot_or_symbol: bool8
 ) -> u8
     reaches none {
     match !source_matches_advisory_scope(is_user_origin, file_dependency_scope, roots) {
         true -> OBSERVE_IGNORED,
         false -> {
-            let is_entry: bool = is_advisory_entry_root(declaration_kind, source_id, has_attached_data, declaration_name, roots, selected_product_entry_name);
+            let is_entry: bool8 = is_advisory_entry_root(declaration_kind, source_id, has_attached_data, declaration_name, roots, selected_product_entry_name);
             match is_entry || used_by_slot_or_symbol {
                 true -> OBSERVE_SEEN,
                 false -> OBSERVE_UNUSED_WARNING

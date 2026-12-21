@@ -10,7 +10,7 @@ public trait Stage03DeclarationsAndProgressTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -248,7 +248,7 @@ public machine test_seeded_continuation_selected_set_and_declaration_retention()
         }
     ];
     let selected: [|sc|::SymbolHandleKey; 1] = [sym_b];
-    mutable flags: [bool; 1] = [false];
+    mutable flags: [bool8; 1] = [false];
     require_true(|sc|::check_completion_retains_declarations(@base[..], @valid_cand[..], @selected[..], @mutable flags[..]));
 
     // Mutating the selected machine's header fails closed.

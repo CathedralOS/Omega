@@ -18,7 +18,7 @@ public machine ordinary(
     let bindings: u64 = publication.roots.count;
     let providers: u64 = publication.providers.count;
     let registrations: u64 = publication.groups.count;
-    mutable paired: [bool; |publish|::BUILD_MAX_CALL_SITES];
+    mutable paired: [bool8; |publish|::BUILD_MAX_CALL_SITES];
     transition {
         count == 0 || count > publication.calls.length || sites.length > paired.length -> 0,
         bindings > publication.roots.rows.length || providers > publication.providers.rows.length -> 0,
@@ -32,10 +32,10 @@ public machine ordinary(
 machine mark_pairs(
     publication: @|source|::Companions,
     sites: @[|requests|::Site],
-    paired: @mutable [bool],
+    paired: @mutable [bool8],
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     let roots_count: u64 = publication.roots.count;
@@ -70,10 +70,10 @@ machine mark_pairs(
 
 machine mark(
     sites: @[|requests|::Site],
-    paired: @mutable [bool],
+    paired: @mutable [bool8],
     first: |roots|::Site,
     last: |roots|::Site
-) -> bool {
+) -> bool8 {
     transition {
         first.machine_id != last.machine_id || first.operation_id >= last.operation_id || first.boundary_id == last.boundary_id -> false,
         _ -> {
@@ -119,7 +119,7 @@ machine find(
 machine scan(
     rows: @[|source|::Call],
     sites: @[|requests|::Site],
-    paired: @[bool],
+    paired: @[bool8],
     requested: |requests|::Site,
     index: u64,
     cursor: u64,

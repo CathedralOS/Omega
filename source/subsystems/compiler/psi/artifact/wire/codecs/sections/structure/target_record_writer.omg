@@ -22,7 +22,7 @@ public data RecordRealization [copy] {
     pointer_alignment: u64;
     case_tag_size: u64;
     case_tag_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
     byte_size: u64;
     byte_alignment: u64;
     first_field: u64;
@@ -36,7 +36,7 @@ public data SchemaField [copy] {
     record_field: u64;
     schema_field: u64;
     key: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     byte_size: u64;
     byte_alignment: u64;
@@ -104,7 +104,7 @@ machine write_targets(
     retired: @[u64],
     storage: @[RequiredStorage],
     fragments: @[|types|::BitFragmentRec],
-    realized: bool
+    realized: bool8
 ) -> u8 {
     let status: u8 = |wire|::write_len(writer, bytes, targets.length);
     match status == |codec|::CODEC_OK {
@@ -121,7 +121,7 @@ machine write_targets(
         retired: @[u64],
         storage: @[RequiredStorage],
         fragments: @[|types|::BitFragmentRec],
-        realized: bool,
+        realized: bool8,
         index: u64
     ) -> u8
         requires index <= targets.length

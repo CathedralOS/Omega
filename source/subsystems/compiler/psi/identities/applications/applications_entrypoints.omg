@@ -17,27 +17,27 @@ use opaque_representations.omg as orep;
 
 public machine framing_is_canonical_decimal(
     spelling: @[u8]
-) -> bool {
+) -> bool8 {
     |cvf|::is_canonical_decimal(spelling)
 }
 
 public machine display_call_bounds_ok(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let bounds: |cdp|::CallBoundsResult = |cdp|::parse_call_bounds(bytes);
     bounds.ok
 }
 
 public machine grammar_source_type_valid(
     description: @[u8]
-) -> bool {
+) -> bool8 {
     let parsed: |tig|::ParseResult = |tig|::validate_source_type_description(description);
     parsed.status == |tig|::ERR_OK
 }
 
 public machine index_array_length_valid(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     let parsed: |tii|::ParseResult = |tii|::parse_array_length(text);
     parsed.status == |tii|::ERR_OK
 }
@@ -53,7 +53,7 @@ public machine apps_private_callback_slot_validate(
     report_fingerprint: u64,
     commitment: [u8; 32],
     application_encoding: @[u8]
-) -> bool {
+) -> bool8 {
     |cb|::private_callback_slot_validate(
         encoder,
         declaration_len,
@@ -81,7 +81,7 @@ public machine apps_encode_closed_callable_contract(
 public machine apps_machine_app_commitment_init(
     encoder: @mutable |dde|::DomainDigestEncoder,
     callable: @[u8]
-) -> bool {
+) -> bool8 {
     |ci|::machine_app_commitment_init(encoder, callable)
 }
 

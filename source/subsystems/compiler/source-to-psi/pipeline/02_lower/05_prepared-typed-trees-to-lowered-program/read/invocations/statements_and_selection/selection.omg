@@ -20,29 +20,29 @@ public const NAMED_BODY_CLOSED: u64 = 1u64;
 public const NAMED_BODY_SYMBOLIC_MAP: u64 = 2u64;
 
 public data DesignateInput [copy] {
-    request_present: bool;
+    request_present: bool8;
     request_kind: u64;
-    is_boundary_call: bool;
-    is_selection_protocol: bool;
-    provider_scope_ok: bool;
+    is_boundary_call: bool8;
+    is_selection_protocol: bool8;
+    provider_scope_ok: bool8;
     service_id: u64;
 }
 
 public data DesignateResult [copy] {
     status: u64;
-    awaits_readiness: bool;
+    awaits_readiness: bool8;
     readiness_service_id: u64;
 }
 
 public data RequirementCallInput [copy] {
-    conflicting_metadata: bool;
-    has_evidence_arguments: bool;
-    requirement_valid: bool;
+    conflicting_metadata: bool8;
+    has_evidence_arguments: bool8;
+    requirement_valid: bool8;
     evidence_parameter: u64;
-    reg_op_valid: bool;
+    reg_op_valid: bool8;
     reg_op_parent: u64;
-    declared_req_matches: bool;
-    has_authored_binding: bool;
+    declared_req_matches: bool8;
+    has_authored_binding: bool8;
     binding_selected: u64;
     binding_original: u64;
     reg_op_symbol: u64;
@@ -51,7 +51,7 @@ public data RequirementCallInput [copy] {
     call_target: u64;
     value_arg_count: u64;
     target_template_state: u64;
-    caller_valid: bool;
+    caller_valid: bool8;
 }
 
 public data RequirementCallResult [copy] {
@@ -60,10 +60,10 @@ public data RequirementCallResult [copy] {
 }
 
 public data SelectedCallInput [copy] {
-    is_equality_evidence_comparison: bool;
-    same_signature_ok: bool;
-    operand_owner_valid: bool;
-    operand_identity_nonempty: bool;
+    is_equality_evidence_comparison: bool8;
+    same_signature_ok: bool8;
+    operand_owner_valid: bool8;
+    operand_identity_nonempty: bool8;
     initial_termination: u64;
     initial_crash_ceiling: u64;
 }
@@ -72,28 +72,28 @@ public data SelectedCallResult [copy] {
     status: u64;
     effective_termination: u64;
     effective_crash_ceiling: u64;
-    envelope_unconditional_terminates: bool;
+    envelope_unconditional_terminates: bool8;
 }
 
 public data NamedCallInput [copy] {
-    owns_realization: bool;
-    declaring_trait_is_boundary: bool;
+    owns_realization: bool8;
+    declaring_trait_is_boundary: bool8;
     owner_symbol: u64;
     receiver_symbol: u64;
     body_kind: u64;
     closed_body_symbol: u64;
     entry_state_count: u64;
     source_operand_symbol: u64;
-    has_static_record_override: bool;
+    has_static_record_override: bool8;
     override_operand_symbol: u64;
-    has_captured_closure: bool;
+    has_captured_closure: bool8;
 }
 
 public data NamedCallResult [copy] {
     status: u64;
-    dispatched_symbolic_map: bool;
+    dispatched_symbolic_map: bool8;
     effective_operand_symbol: u64;
-    binds_closure_value_args: bool;
+    binds_closure_value_args: bool8;
 }
 
 public machine check_designate(
@@ -107,7 +107,7 @@ public machine check_designate(
     match !input.request_present || !input.is_boundary_call || !input.is_selection_protocol {
         true -> err_foreign,
         false -> {
-            let needs_readiness: bool = input.request_kind == BSEL_PROVIDER_READINESS || input.request_kind == BSEL_SERVICE;
+            let needs_readiness: bool8 = input.request_kind == BSEL_PROVIDER_READINESS || input.request_kind == BSEL_SERVICE;
             match needs_readiness {
                 false -> DesignateResult {
                         status: |st|::CS_OK,
@@ -141,7 +141,7 @@ public machine validate_requirement_call(
                     match !input.requirement_valid || input.evidence_parameter == 0u64 || !input.reg_op_valid {
                         true -> err_foreign,
                         false -> {
-                            let binding_bad: bool = input.has_authored_binding && (input.binding_selected != input.binding_original || input.binding_original != input.reg_op_symbol);
+                            let binding_bad: bool8 = input.has_authored_binding && (input.binding_selected != input.binding_original || input.binding_original != input.reg_op_symbol);
                             match input.reg_op_parent != input.evidence_parameter || !input.declared_req_matches || binding_bad {
                                 true -> err_foreign,
                                 false ->
@@ -215,7 +215,7 @@ public machine validate_named_call(
         effective_operand_symbol: 0u64,
         binds_closure_value_args: false
     };
-    let boundary_direct_violation: bool = input.owns_realization && input.declaring_trait_is_boundary && input.receiver_symbol == input.owner_symbol;
+    let boundary_direct_violation: bool8 = input.owns_realization && input.declaring_trait_is_boundary && input.receiver_symbol == input.owner_symbol;
     match boundary_direct_violation {
         true ->
             NamedCallResult {

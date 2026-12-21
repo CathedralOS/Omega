@@ -26,7 +26,7 @@ public machine with_check_site_bufs<const Test: CheckSiteTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

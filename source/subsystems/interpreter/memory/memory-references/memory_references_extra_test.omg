@@ -16,7 +16,7 @@ public trait InterpreterMemoryReferencesExtraTests {
 }
 
 machine assert_condition(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition (condition) {
@@ -371,7 +371,7 @@ public machine test_capture_lookups_carrier_access_and_contracts()
         empty_row,
         empty_row
     ];
-    let carrier_matches: [bool; 8] = [true, true, false, false, false, false, false, false];
+    let carrier_matches: [bool8; 8] = [true, true, false, false, false, false, false, false];
     let mut_contract_ok: |capture|::CaptureContractCheck = |capture|::validate_captured_reference_contract(
         |origin_backings|::ACCESS_MUTABLE_BORROW,
         |origin_backings|::ACCESS_MUTABLE_BORROW,
@@ -563,7 +563,7 @@ public machine test_resident_array_cell_matches_only_the_selected_loan()
     };
     mutable loan: |capture|::ResidentPlace = cell;
     loan.path[2u64] = index;
-    let matches: bool = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
+    let matches: bool8 = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
     assert_condition(matches);
     assert_condition(!|capture|::resident_array_cell_matches(@backing, 3u64, @cell, @loan));
     assert_condition(!|capture|::resident_array_cell_matches(@backing, 4u64, @backing, @backing));
@@ -580,7 +580,7 @@ public machine test_resident_array_cell_matches_only_the_selected_loan()
     assert_condition(!|capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan));
     loan = cell;
     loan.path[1u64].value = 5u64;
-    let sibling: bool = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
+    let sibling: bool8 = |capture|::resident_array_cell_matches(@backing, 4u64, @cell, @loan);
     assert_condition(!sibling);
     let rejected: |capture|::ResidentArrayRegionCheck = |capture|::validate_resident_array_region(true, sibling, 4u64, 16u64, 16u64, 2u64, 8u64, 8u64, false);
     assert_condition(!rejected.ok && rejected.error_code == |capture|::CAPTURE_ERR_REFERENCE_FORMATION);
@@ -729,11 +729,11 @@ public machine test_projection_byte_owner_presentation_and_boundaries()
     ) == |projection|::PROJECTION_ERR_MALFORMED);
     assert_condition(|projection|::should_reroute_aggregate_array_loan(false, false, true, 2u64, |capture|::PATH_SEGMENT_FIXED_INDEX, true, false));
 
-    let elem_flags: [bool; 4] = [false, true, false, false];
+    let elem_flags: [bool8; 4] = [false, true, false, false];
     let elem_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @elem_flags, 3u64);
     assert_condition(elem_boundary.boundary_kind == |projection|::BOUNDARY_ELEMENT_VIEW_INDEX && elem_boundary.boundary_index == 1u64);
 
-    let no_elem_flags: [bool; 4] = [false, false, false, false];
+    let no_elem_flags: [bool8; 4] = [false, false, false, false];
     let ref_boundary: |projection|::BoundaryScanResult = |projection|::find_projection_boundary(@arg_path, @no_elem_flags, 3u64);
     assert_condition(ref_boundary.boundary_kind == |projection|::BOUNDARY_REFERENT && ref_boundary.boundary_index == 2u64);
 

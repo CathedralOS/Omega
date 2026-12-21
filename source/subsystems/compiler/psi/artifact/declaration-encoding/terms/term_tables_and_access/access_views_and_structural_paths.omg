@@ -37,7 +37,7 @@ public machine decode_field_access_tag(
 // Region permissions forbid any atomic operation bits.
 public machine validate_region_permissions(
     atomic_bits: u16
-) -> bool {
+) -> bool8 {
     atomic_bits == 0u16
 }
 
@@ -46,9 +46,9 @@ public machine validate_region_permissions(
 // Non-View operations own content (vacant and resident must both be present).
 public machine validate_lifecycle_storage_domains(
     operation: u8,
-    has_vacant: bool,
-    has_resident: bool
-) -> bool {
+    has_vacant: bool8,
+    has_resident: bool8
+) -> bool8 {
     match operation > 3u8 {
         true -> false,
         false ->
@@ -86,13 +86,13 @@ public data StructuralPathSegment [copy] {
 }
 
 public data PathDecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     segment_count: u64;
     next_offset: u64;
 }
 
 data ReadU64Res [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
     next_offset: u64;
 }
@@ -123,7 +123,7 @@ public machine decode_structural_path_segments(
         cur: u64,
         seen: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires seen <= count
         terminates by count - seen {
         transition seen < count {

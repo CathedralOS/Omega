@@ -10,7 +10,7 @@ use {psi_tokens}/punctuation.omg;
 public machine starts_fixed_array_type(
     kinds: @[u8],
     start_index: u64
-) -> bool
+) -> bool8
     requires start_index <= kinds.length {
     match start_index < kinds.length && kinds[start_index] == |delimiters|::LEFT_BRACKET {
         false -> false,
@@ -25,17 +25,17 @@ public machine starts_fixed_array_type(
 public machine starts_lifetime_reference_type(
     kinds: @[u8],
     start_index: u64
-) -> bool
+) -> bool8
     requires start_index <= kinds.length {
     |tokens|::code_at(kinds, start_index) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT && |tokens|::code_at(kinds, |tokens|::following(kinds, start_index)) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE
 }
 
 // Mirrors pre-probe gating in `try_uninvoked_application` and `try_applied_requirement_head`.
 public machine should_probe_path_application(
-    starts_with_path_head: bool,
-    after_head_is_path_member: bool,
-    after_head_is_expr_arguments: bool
-) -> bool {
+    starts_with_path_head: bool8,
+    after_head_is_path_member: bool8,
+    after_head_is_expr_arguments: bool8
+) -> bool8 {
     starts_with_path_head && (after_head_is_path_member || after_head_is_expr_arguments)
 }
 
@@ -44,8 +44,8 @@ public machine should_probe_path_application(
 public machine accepts_generic_type_operand_delimiter(
     remaining: @[u8],
     word: @[u8],
-    allow_body_delimiter: bool
-) -> bool {
+    allow_body_delimiter: bool8
+) -> bool8 {
     let index: u64 = |tokens|::next_semantic(remaining, 0u64);
     let code: u8 = |tokens|::code_at(remaining, index);
     match {
@@ -66,7 +66,7 @@ public machine accepts_generic_type_operand_delimiter(
 
     machine clause_word(
         spelling: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         match spelling.length {
             6u64 -> |keywords|::lexeme_equals(spelling, "blocks"),
             7u64 ->
@@ -87,21 +87,21 @@ public machine accepts_generic_type_operand_delimiter(
 }
 
 public machine accepts_generic_type_operand(
-    is_applied_type: bool,
+    is_applied_type: bool8,
     remaining: @[u8],
     word: @[u8],
-    allow_body_delimiter: bool,
-    is_equality_operand: bool
-) -> bool {
+    allow_body_delimiter: bool8,
+    is_equality_operand: bool8
+) -> bool8 {
     is_applied_type && accepts_generic_type_operand_delimiter(remaining, word, allow_body_delimiter) && is_equality_operand
 }
 
 // Mirrors `proof_facts::parse` logical-type probe acceptance.
 public machine accepts_proof_fact_logical_probe(
-    is_binary_and_or: bool,
+    is_binary_and_or: bool8,
     span_start: u64,
     span_end: u64
-) -> bool {
+) -> bool8 {
     is_binary_and_or && span_start < span_end
 }
 
@@ -122,8 +122,8 @@ public const PRIMARY_DISPATCH_BRACKET: u32 = 11u32;
 // Mirrors `expressions/parse.rs::primary` single-token dispatch and bare-identifier fast path.
 public machine classify_primary_head(
     kinds: @[u8],
-    allows_type_expression: bool,
-    allows_logical_subject: bool
+    allows_type_expression: bool8,
+    allows_logical_subject: bool8
 ) -> u32 {
     let code: u8 = |tokens|::code_at(kinds, 0u64);
     match {

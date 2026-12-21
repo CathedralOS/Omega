@@ -22,7 +22,7 @@ public trait DependencyReachTests {
 }
 
 machine expect(
-    valid: bool
+    valid: bool8
 )
     crashes? Trap {
     transition valid {
@@ -75,7 +75,7 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
                 key: |provenance|::PackageKeyIdentity { digest: graph.packages[1].bytes }
             }
         }
-    ));
+    ) == true);
     let service: u32 = declare(@mutable resolved, 0, |symbols|::KIND_TRAIT, "Exit");
     program.machines[0].sym_id = declare(@mutable resolved, 0, |symbols|::KIND_MACHINE, "start");
     program.machines[1].sym_id = declare(@mutable resolved, scope, |symbols|::KIND_MACHINE, "live");

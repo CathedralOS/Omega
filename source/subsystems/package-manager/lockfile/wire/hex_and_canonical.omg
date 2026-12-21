@@ -4,7 +4,7 @@
 // and `source-rust/subsystems/package-manager/lockfile/text/reader.rs`.
 
 public data CanonicalU64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -90,7 +90,7 @@ machine decode_hex_digest_step(
     text: @[u8],
     out: @mutable [u8],
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= 32u64
     terminates by 32u64 - slot {
     match slot >= 32u64 {
@@ -119,7 +119,7 @@ machine decode_hex_digest_step(
 public machine decode_hex_digest(
     text: @[u8],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match text.length != 64u64 || out.length < 32u64 {
         true -> false,
         false -> {

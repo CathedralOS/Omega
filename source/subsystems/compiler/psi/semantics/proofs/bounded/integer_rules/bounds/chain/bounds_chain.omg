@@ -32,18 +32,18 @@ public const TAIL_NONSTRICT_FROM_STRICT_TRANS: u64 = 5u64;
 public data ChainStep [copy] {
     op: u64;
     arg: i64;
-    is_sub: bool;
-    no_wrap_proven: bool;
+    is_sub: bool8;
+    no_wrap_proven: bool8;
 }
 
 public data ChainState [copy] {
-    valid: bool;
+    valid: bool8;
     val: i64;
-    lower: bool;
+    lower: bool8;
 }
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -165,7 +165,7 @@ public machine bit_length_nonneg(
     transition u == 0u64 {
         true -> 0u64,
         false -> {
-            let hi32: bool = (u & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (u & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
                 true -> u >> 32u64,
                 false -> u
@@ -174,7 +174,7 @@ public machine bit_length_nonneg(
                 true -> 32u64,
                 false -> 0u64
             };
-            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let hi16: bool8 = (m1 & 0xffff0000u64) != 0u64;
             let m2: u64 = match hi16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -183,7 +183,7 @@ public machine bit_length_nonneg(
                 true -> b1 + 16u64,
                 false -> b1
             };
-            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let hi8: bool8 = (m2 & 0xff00u64) != 0u64;
             let m3: u64 = match hi8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -192,7 +192,7 @@ public machine bit_length_nonneg(
                 true -> b2 + 8u64,
                 false -> b2
             };
-            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let hi4: bool8 = (m3 & 0xf0u64) != 0u64;
             let m4: u64 = match hi4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -201,7 +201,7 @@ public machine bit_length_nonneg(
                 true -> b3 + 4u64,
                 false -> b3
             };
-            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let hi2: bool8 = (m4 & 0xcu64) != 0u64;
             let m5: u64 = match hi2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -273,28 +273,28 @@ machine checked_floor_div_pow2(
 
 public machine step_supports_strict(
     op: u64
-) -> bool {
+) -> bool8 {
     op == OP_ADD || op == OP_SUB || op == OP_WRAP_ADD || op == OP_WRAP_ADD_BACKWARD
 }
 
 public machine step_reverses_order(
     step: ChainStep
-) -> bool {
+) -> bool8 {
     (step.op == OP_MUL || step.op == OP_DIV) && step.arg < 0i64
 }
 
 public machine parity_matches_goal(
-    start_lower: bool,
+    start_lower: bool8,
     reversals: u64,
-    goal_lower: bool
-) -> bool {
-    let flips: bool = (reversals & 1u64) == 1u64;
+    goal_lower: bool8
+) -> bool8 {
+    let flips: bool8 = (reversals & 1u64) == 1u64;
     (start_lower != flips) == goal_lower
 }
 
 machine checked_step_signed_delta(
     step: ChainStep,
-    active: bool
+    active: bool8
 ) -> CheckedI64 {
     transition active {
         false -> CheckedI64 { ok: true, value: 0i64 },
@@ -320,7 +320,7 @@ machine max_u64(
 machine checked_wrapping_next_val(
     cur_val: i64,
     arg: i64,
-    is_sub: bool
+    is_sub: bool8
 ) -> CheckedI64 {
     transition is_sub {
         true -> checked_sub_i64(cur_val, arg),
@@ -329,10 +329,10 @@ machine checked_wrapping_next_val(
 }
 
 machine tail_le_ok(
-    goal_lower: bool,
+    goal_lower: bool8,
     cur_val: i64,
     g_val: i64
-) -> bool {
+) -> bool8 {
     transition goal_lower {
         true -> {
             g_val <= cur_val
@@ -344,10 +344,10 @@ machine tail_le_ok(
 }
 
 machine tail_lt_ok(
-    goal_lower: bool,
+    goal_lower: bool8,
     cur_val: i64,
     g_val: i64
-) -> bool {
+) -> bool8 {
     transition goal_lower {
         true -> {
             g_val < cur_val
@@ -359,13 +359,13 @@ machine tail_lt_ok(
 }
 
 public machine relative_translation_route(
-    goal_root_lt_target: bool,
+    goal_root_lt_target: bool8,
     step0: ChainStep,
     step1: ChainStep,
     len: u64
 ) -> u64 {
-    let ok0: bool = len < 1u64 || step_supports_strict(step0.op);
-    let ok1: bool = len < 2u64 || step_supports_strict(step1.op);
+    let ok0: bool8 = len < 1u64 || step_supports_strict(step0.op);
+    let ok1: bool8 = len < 2u64 || step_supports_strict(step1.op);
     transition len <= 2u64 && ok0 && ok1 {
         false -> REL_REJECTED,
         true -> {
@@ -398,8 +398,8 @@ public machine relative_translation_route(
 public machine eval_chain_step(
     state: ChainState,
     step: ChainStep,
-    strict: bool,
-    is_signed: bool,
+    strict: bool8,
+    is_signed: bool8,
     lo: i64,
     hi: i64
 ) -> ChainState {
@@ -433,7 +433,7 @@ public machine eval_chain_step(
                                             transition step.arg == 0i64 {
                                                 true -> ChainState { valid: true, val: 0i64, lower: state.lower },
                                                 false -> {
-                                                    let next_lower: bool = state.lower != (step.arg < 0i64);
+                                                    let next_lower: bool8 = state.lower != (step.arg < 0i64);
                                                     let next_v: CheckedI64 = checked_mul_i64(state.val, step.arg);
                                                     transition next_v.ok {
                                                         true -> ChainState { valid: true, val: next_v.value, lower: next_lower },
@@ -599,7 +599,7 @@ public machine eval_chain_step(
                                                                                                 false -> {
                                                                                                     transition step.op == OP_WRAP_ADD_BACKWARD {
                                                                                                         true -> {
-                                                                                                            let split_ok: bool = (step.arg > 0i64
+                                                                                                            let split_ok: bool8 = (step.arg > 0i64
                                                                                                                 && state.lower && state.val <= hi)
                                                                                                                 || (step.arg < 0i64 && !state.lower
                                                                                                                 && state.val >= lo);
@@ -693,10 +693,10 @@ public machine eval_chain_step(
 public machine classify_chain_tail(
     cur_val: i64,
     g_val: i64,
-    cur_lower: bool,
-    goal_lower: bool,
-    strict: bool,
-    goal_strict: bool
+    cur_lower: bool8,
+    goal_lower: bool8,
+    strict: bool8,
+    goal_strict: bool8
 ) -> u64 {
     transition cur_lower != goal_lower {
         true -> TAIL_REJECTED,

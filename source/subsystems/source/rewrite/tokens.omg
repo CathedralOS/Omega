@@ -38,17 +38,17 @@ public data CodeToken [copy] {
 public data CodeTokenTable [copy] {
     tokens: [CodeToken; MAX_CODE_TOKENS];
     token_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data CodeTokenScanResult [copy] {
     token_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine is_whitespace(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
 }
@@ -56,7 +56,7 @@ machine is_whitespace(
 machine word_equals(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     left.length == right.length && |st|::source_bytes_eq(
         left,
@@ -154,14 +154,14 @@ machine scan_string_end(
 
 machine is_digit(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     byte >= 48 && byte <= 57
 }
 
 machine is_identifier_start(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
 }
@@ -241,7 +241,7 @@ public machine scan_code_tokens_slice(
 public machine scan_code_tokens(
     source: @[u8],
     table: @mutable CodeTokenTable
-) -> bool
+) -> bool8
     reaches none {
     let result: CodeTokenScanResult = scan_code_tokens_slice(source, @mutable table.tokens[..]);
     table.token_count = result.token_count;

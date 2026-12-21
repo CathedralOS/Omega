@@ -24,8 +24,8 @@ public data Pending {
     // must fit together on the same type argument page.
     handles: |args|::HandleList;
     invoke_count: u64;
-    explicit: bool;
-    bound: bool;
+    explicit: bool8;
+    bound: bool8;
 }
 
 public data Issue [copy] {
@@ -48,7 +48,7 @@ machine push_effect(
     pending: @mutable Pending,
     clause: Clause,
     handle: |spans|::PageHandle
-) -> bool {
+) -> bool8 {
     let invokes: u64 = pending.invoke_count;
     let capacity: u64 = pending.handles.arguments.length;
     transition {
@@ -82,7 +82,7 @@ public machine publish(
     pending: @mutable Pending,
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables
-) -> bool {
+) -> bool8 {
     let generation: u32 = item.path.start.generation;
     let reaches: u64 = pending.handles.argument_count;
     let invokes: u64 = pending.invoke_count;
@@ -121,13 +121,13 @@ public machine parse(
         pending.handles.argument_count > pending.handles.arguments.length -> Result::Incomplete,
         clause in Clause::Invokes -> members(source, stream, cursor, generation, table, stack, pending, clause, 1),
         _ -> {
-            let bound: bool = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
-            let none: bool = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
+            let bound: bool8 = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
+            let none: bool8 = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
             let first: |input|::ParserCursor = match bound || none {
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
             };
-            let boundary: bool = |facts|::clause_boundary(source, stream, first, clause in Clause::Refinement);
+            let boundary: bool8 = |facts|::clause_boundary(source, stream, first, clause in Clause::Refinement);
             let count: u32 = pending.handles.argument_count as u32;
             let status: u32 = |checks|::validate_reaches_clause_transition(pending.bound, count, bound, none, boundary, boundary);
             pending.explicit = true;

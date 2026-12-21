@@ -64,7 +64,7 @@ public machine reuse_oracle_relation_table_insert(
     entry_count: u64,
     buckets: @mutable [u32],
     target_key: |tables|::RelationTableKey,
-    proved: bool
+    proved: bool8
 ) -> |tables|::TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
@@ -89,7 +89,7 @@ public machine reuse_oracle_fixed_index_table_insert(
     entry_count: u64,
     buckets: @mutable [u32],
     target_key: |tables|::FixedIndexTableKey,
-    has_constant_index: bool,
+    has_constant_index: bool8,
     constant_index: u64
 ) -> |tables|::TableInsertOutcome
     requires entry_count <= entries.length
@@ -130,7 +130,7 @@ public machine reuse_scalar_terms_equal_slice(
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |st|::scalar_terms_equal_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
 }
 
@@ -154,7 +154,7 @@ public machine reuse_math_terms_equal_slice(
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |st|::math_terms_equal_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
 }
 
@@ -172,7 +172,7 @@ public machine reuse_propositions_equal_slice(
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |st|::propositions_equal_slice(
         left_terms,
         left_maths,
@@ -476,7 +476,7 @@ public machine reuse_instantiation_unify_proposition_slice(
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |st|::instantiation_unify_proposition_slice(
         state,
         specialization_values,
@@ -521,7 +521,7 @@ public machine reuse_instantiation_pair_requires_clauses_slice(
     spec_requires: @[u64],
     spec_requires_start: u64,
     spec_requires_count: u64,
-    taken: @mutable [bool],
+    taken: @mutable [bool8],
     max_steps: u64
 ) -> u8 {
     |st|::instantiation_pair_requires_clauses_slice(
@@ -547,7 +547,7 @@ public machine reuse_instantiation_pair_requires_clauses_slice(
 }
 
 public machine reuse_instantiation_build_from_machines_slice(
-    same_module: bool,
+    same_module: bool8,
     generic_summary: |st|::MachineContractSummary,
     spec_summary: |st|::MachineContractSummary,
     generic_values: @[|st|::ValueTableRow],
@@ -571,7 +571,7 @@ public machine reuse_instantiation_build_from_machines_slice(
     spec_ensures: @[u64],
     visited: @mutable [|st|::StructuralTypePair],
     work_pairs: @mutable [|st|::StructuralTypePair],
-    taken: @mutable [bool],
+    taken: @mutable [bool8],
     max_structural_steps: u64,
     max_pairing_steps: u64
 ) -> |st|::InstantiationBuildResult {
@@ -659,7 +659,7 @@ public machine reuse_carry_same_relation_slice(
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |st|::carry_same_relation_slice(
         terms,
         maths,

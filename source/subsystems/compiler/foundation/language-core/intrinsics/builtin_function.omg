@@ -132,14 +132,14 @@ public const BF_PREFETCH_READ_T0: u64 = 124u64;
 public const BF_PREFETCH_READ_NTA: u64 = 125u64;
 
 public data BuiltinFunctionResult [copy] {
-    found: bool;
+    found: bool8;
     ordinal: u64;
 }
 
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -150,7 +150,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, byte_index <= a.length
         reaches none
         terminates by a.length - byte_index {
@@ -785,14 +785,14 @@ public machine builtin_fn_from_name(
 
 public machine builtin_fn_is_source_special_form(
     ordinal: u64
-) -> bool
+) -> bool8
     reaches none {
     ordinal >= BF_ADDRESS_OF && ordinal <= BF_LEVEL_SUCCESSOR
 }
 
 public machine builtin_fn_is_value_position_asm_intrinsic(
     ordinal: u64
-) -> bool
+) -> bool8
     reaches none {
     ordinal == BF_ASM_PORT_IN || ordinal == BF_ASM_PORT_IN_16 || ordinal == BF_ASM_PORT_IN_32 || ordinal == BF_ASM_SNAPSHOT_FLAGS || ordinal == BF_ASM_READ_MSR
         || ordinal == BF_ASM_READ_TSC
@@ -800,14 +800,14 @@ public machine builtin_fn_is_value_position_asm_intrinsic(
 
 public machine builtin_fn_is_float_family(
     ordinal: u64
-) -> bool
+) -> bool8
     reaches none {
     ordinal <= 2u64 || (ordinal >= 22u64 && ordinal <= 32u64) || (ordinal >= 35u64 && ordinal <= 70u64)
 }
 
 public machine builtin_fn_is_asm_intrinsic(
     ordinal: u64
-) -> bool
+) -> bool8
     reaches none {
     (ordinal >= 3u64 && ordinal <= 21u64) || (ordinal >= 72u64 && ordinal <= 104u64) || (ordinal >= 112u64 && ordinal <= 122u64)
 }

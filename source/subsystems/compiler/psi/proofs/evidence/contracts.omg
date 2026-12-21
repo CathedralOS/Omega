@@ -9,7 +9,7 @@ public const SCALAR_TYPE_FLOAT: u8 = 2u8;
 public const SCALAR_TYPE_CALLABLE: u8 = 3u8;
 
 public data WriteFormalResult [copy] {
-    valid: bool;
+    valid: bool8;
     kind: u8;
     index: u64;
 }
@@ -48,7 +48,7 @@ public machine resolve_write_formal(
 }
 
 public data RuntimeFormalsResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
     formals: [u32; 32];
 }
@@ -61,7 +61,7 @@ machine collect_runtime_formals_step(
     scalar_cur: u64,
     struct_cur: u64,
     out: @mutable [u32]
-) -> bool
+) -> bool8
     requires param_index <= total
     requires total <= 32u64
     requires total <= order.length
@@ -117,7 +117,7 @@ public machine compute_runtime_parameter_formals(
             transition structural_len == order_len - scalar_len {
                 false -> RuntimeFormalsResult { ok: false, len: 0u64, formals: formals },
                 true -> {
-                    let ok: bool = collect_runtime_formals_step(order, 0u64, order_len, scalar_len, 0u64, scalar_len, @mutable formals[..]);
+                    let ok: bool8 = collect_runtime_formals_step(order, 0u64, order_len, scalar_len, 0u64, scalar_len, @mutable formals[..]);
                     RuntimeFormalsResult {
                         ok: ok,
                         len: match ok {

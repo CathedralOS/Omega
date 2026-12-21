@@ -8,7 +8,7 @@ public machine content_ancestry_normal_return_retires_frontier(
     frontier_mask: u64,
     returned_claims_mask: u64,
     disposed_mask: u64
-) -> bool {
+) -> bool8 {
     |arrivals|::normal_return_retires_frontier(frontier_mask, returned_claims_mask, disposed_mask)
 }
 
@@ -39,7 +39,7 @@ public machine content_ancestry_traversal_slice_insert_if_absent(
     key_high: u64,
     key_low: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     |arrivals|::traversal_slice_insert_if_absent(header, entries, slots, key_high, key_low, value)
 }
 
@@ -54,7 +54,7 @@ public machine content_ancestry_entered_frontier_record_slice(
 }
 
 public machine content_ancestry_run_partition_expected_inputs(
-    is_merge: bool
+    is_merge: bool8
 ) -> u64 {
     |frontier|::run_partition_expected_inputs(is_merge)
 }

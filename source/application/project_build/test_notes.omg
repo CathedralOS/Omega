@@ -67,7 +67,7 @@ public machine write_disabled(
 
 public machine write(
     groups: @|returned|::Executed,
-    unmatched: @[bool],
+    unmatched: @[bool8],
     target: @[u8],
     prefix: @[u8]
 )
@@ -76,7 +76,7 @@ public machine write(
 
     machine visit(
         groups: @|returned|::Executed,
-        unmatched: @[bool],
+        unmatched: @[bool8],
         target: @[u8],
         prefix: @[u8],
         index: u64
@@ -87,7 +87,7 @@ public machine write(
         transition {
             index >= unmatched.length || index >= groups.count || index >= groups.rows.length -> {},
             _ -> {
-                let disabled: bool = groups.rows[index].disabled;
+                let disabled: bool8 = groups.rows[index].disabled;
                 match disabled || unmatched[index] {
                     true -> write_group(groups, index, target, prefix, disabled),
                     false -> {}
@@ -103,7 +103,7 @@ machine write_group(
     index: u64,
     target: @[u8],
     prefix: @[u8],
-    disabled: bool
+    disabled: bool8
 )
     reaches |process|::StandardError {
     let name: |selection|::Text = group_name(groups, index);

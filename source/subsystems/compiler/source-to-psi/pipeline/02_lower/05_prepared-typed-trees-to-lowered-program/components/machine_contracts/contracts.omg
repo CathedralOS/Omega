@@ -49,24 +49,24 @@ public data CrashCeilingResult [copy] {
 }
 
 public data FormalCheckInput [copy] {
-    symbol_valid: bool;
-    is_const: bool;
-    is_mutable: bool;
-    is_erased: bool;
+    symbol_valid: bool8;
+    is_const: bool8;
+    is_mutable: bool8;
+    is_erased: bool8;
     ref_access: u64;
-    is_mathematical: bool;
-    names_indexed_data: bool;
-    has_policy: bool;
-    is_scalar: bool;
-    is_plain_record: bool;
-    is_evidence: bool;
+    is_mathematical: bool8;
+    names_indexed_data: bool8;
+    has_policy: bool8;
+    is_scalar: bool8;
+    is_plain_record: bool8;
+    is_evidence: bool8;
     ref_record_scalar_fields: u64;
-    ref_record_has_non_scalar_or_erased: bool;
+    ref_record_has_non_scalar_or_erased: bool8;
 }
 
 public data FormalCheckResult [copy] {
     status: u64;
-    is_evidence_witness: bool;
+    is_evidence_witness: bool8;
     proof_field_count: u64;
 }
 
@@ -90,20 +90,20 @@ public data ClauseExprNode [copy] {
 
 public data StatesNothingResult [copy] {
     status: u64;
-    nothing: bool;
+    nothing: bool8;
 }
 
 public data FormalSlotSummary [copy] {
-    is_declared: bool;
-    is_erased: bool;
-    is_borrowed: bool;
+    is_declared: bool8;
+    is_erased: bool8;
+    is_borrowed: bool8;
 }
 
 public machine resolve_crash_ceiling(
     declarer_kind: u64,
-    is_public_or_boundary: bool,
-    declares_none: bool,
-    has_crash_clauses: bool
+    is_public_or_boundary: bool8,
+    declares_none: bool8,
+    has_crash_clauses: bool8
 ) -> CrashCeilingResult {
     match declares_none {
         true ->
@@ -125,8 +125,8 @@ public machine resolve_crash_ceiling(
 
 public machine has_builtin_scalar_storage(
     scalar_kind: u64,
-    width_is_parameter: bool
-) -> bool {
+    width_is_parameter: bool8
+) -> bool8 {
     scalar_kind != SCALAR_CALLABLE && !(scalar_kind == SCALAR_INT && width_is_parameter)
 }
 
@@ -147,8 +147,8 @@ public machine validate_formal_param(
                         proof_field_count: 0u64
                     },
                 false -> {
-                    let is_ref: bool = input.ref_access != ACCESS_NONE;
-                    let is_exclusive: bool = input.ref_access == ACCESS_MUTABLE || input.ref_access == ACCESS_WRITE_ONLY;
+                    let is_ref: bool8 = input.ref_access != ACCESS_NONE;
+                    let is_exclusive: bool8 = input.ref_access == ACCESS_MUTABLE || input.ref_access == ACCESS_WRITE_ONLY;
                     match input.is_mutable && !is_exclusive {
                         true -> FormalCheckResult {
                                 status: MC_REJECT,
@@ -237,7 +237,7 @@ machine visited_has_handle(
     count: u64,
     handle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= visited.length
     requires idx <= count
     terminates by count - idx {
@@ -315,8 +315,8 @@ public machine unqualified_type_reference(
 // in one iterative pass without building a second `stated` vector.
 machine eval_conjunct_truth(
     truth: u64,
-    requirement: bool,
-    premise_reading: bool
+    requirement: bool8,
+    premise_reading: bool8
 ) -> StatesNothingResult {
     match truth == TRUTH_KNOWN_TRUE {
         true -> StatesNothingResult { status: MC_OK, nothing: true },
@@ -338,11 +338,11 @@ machine eval_conjunct_truth(
 
 machine states_nothing_loop(
     exprs: @[ClauseExprNode],
-    requirement: bool,
-    premise_reading: bool,
+    requirement: bool8,
+    premise_reading: bool8,
     stack: @mutable [u64],
     sp: u64,
-    nothing: bool,
+    nothing: bool8,
     steps_left: u64
 ) -> StatesNothingResult
     requires sp <= stack.length
@@ -374,7 +374,7 @@ machine states_nothing_loop(
                                     match step.status != MC_OK {
                                         true -> step,
                                         false -> {
-                                            let next_nothing: bool = nothing && step.nothing;
+                                            let next_nothing: bool8 = nothing && step.nothing;
                                             states_nothing_loop(exprs, requirement, premise_reading, stack, top, next_nothing, steps_left - 1u64)
                                         }
                                     }
@@ -390,8 +390,8 @@ machine states_nothing_loop(
 public machine states_nothing(
     exprs: @[ClauseExprNode],
     root: u64,
-    requirement: bool,
-    premise_reading: bool,
+    requirement: bool8,
+    premise_reading: bool8,
     stack: @mutable [u64]
 ) -> StatesNothingResult {
     match root < exprs.length {
@@ -423,7 +423,7 @@ public machine states_nothing(
 }
 
 public machine check_published_premises(
-    is_published_terminates: bool,
+    is_published_terminates: bool8,
     declared_premises: u64,
     read_premises: u64
 ) -> u64 {
@@ -476,12 +476,12 @@ public data SumCaseMembershipInput [copy] {
     subject_shape: u64;
     subject_record_id: u64;
     referent_record_id: u64;
-    variant_belongs_to_sum: bool;
+    variant_belongs_to_sum: bool8;
 }
 
 public data SumCaseMembershipResult [copy] {
     status: u64;
-    needs_project_record: bool;
+    needs_project_record: bool8;
     resolved_sum_record_id: u64;
 }
 

@@ -33,7 +33,7 @@ public machine merge_reference_access(
 
 public machine is_mutable_reference(
     access: u64
-) -> bool {
+) -> bool8 {
     (access == access_mutable()) || (access == access_write_only())
 }
 
@@ -160,7 +160,7 @@ machine expanding_contains(
     len: u64,
     sym: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= expanding.length
     terminates by expanding.length - pos {
     match (pos < len) && (pos < expanding.length) {
@@ -355,8 +355,8 @@ public data AddressCarrierResult [copy] {
 public machine resolve_address_carrier(
     ctx_kind: u64,
     target_bits: u64,
-    has_binding_model: bool,
-    binding_is_mathematical: bool,
+    has_binding_model: bool8,
+    binding_is_mathematical: bool8,
     binding_bits: u64
 ) -> AddressCarrierResult {
     match ctx_kind {
@@ -403,7 +403,7 @@ public data LogicalLeaf [copy] {
     root_sym: u64;
     field_sym: u64;
     scalar_type: u64;
-    mutable_reference: bool;
+    mutable_reference: bool8;
 }
 
 public data LogicalInputLookup [copy] {
@@ -437,7 +437,7 @@ public machine resolve_logical_input(
     leaves: @[LogicalLeaf],
     leaf_count: u64,
     observation: u64,
-    explicit_old: bool,
+    explicit_old: bool8,
     root_sym: u64,
     field_sym: u64
 ) -> LogicalInputLookup {
@@ -467,7 +467,7 @@ machine has_dup_in_slice_loop(
     len: u64,
     target: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= items.length
     terminates by items.length - pos {
     match (pos < len) && (pos < items.length) {
@@ -484,7 +484,7 @@ machine check_pairwise_dups_loop(
     items: @[u64],
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= items.length
     terminates by items.length - pos {
     match (pos < len) && (pos < items.length) {
@@ -503,7 +503,7 @@ machine check_cross_dups_loop(
     right: @[u64],
     right_len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= left.length
     terminates by left.length - pos {
     match (pos < left_len) && (pos < left.length) {
@@ -523,7 +523,7 @@ public machine formals_have_duplicate(
     abstract_len: u64,
     leaf_roots: @[u64],
     leaf_len: u64
-) -> bool {
+) -> bool8 {
     check_pairwise_dups_loop(type_args, type_len, 0u64) || check_pairwise_dups_loop(abstract_vals, abstract_len, 0u64) || check_pairwise_dups_loop(
         leaf_roots,
         leaf_len,

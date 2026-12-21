@@ -6,7 +6,7 @@ public trait IsolatedRequirementsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -206,7 +206,7 @@ public machine test_repeated_inline_fields_share_a_sparse_type_but_keep_their_st
         is_numeric_or_owned_bytes: false
     };
     mutable fields: [|ir|::InlineFieldRow; 3] = [child, child, child];
-    mutable visited: [bool; 3];
+    mutable visited: [bool8; 3];
     mutable stack: [u64; 2];
     require_true(|ir|::check_inline_data(@types[..2], @fields[..], 1, @mutable visited[..], @mutable stack[..]));
     fields[2].has_custom_storage = true;
@@ -247,7 +247,7 @@ public machine test_duplicate_successors_cannot_hide_an_exposed_call()
     edges[5].target_step = 0;
     mutable candidates: [u64; 2];
     mutable pending: [u64; 4];
-    mutable exposed: [bool; 4];
+    mutable exposed: [bool8; 4];
     // Position 2 follows the duplicates. Only its sibling stays private.
     let kept: u64 = scan(@steps[..], @edges[..], @mutable candidates[..], @mutable pending[..], @mutable exposed[..]);
     require_true(kept == 1 && candidates[0] == 3 && exposed[0] && exposed[1] && exposed[2]);
@@ -272,7 +272,7 @@ public machine test_duplicate_successors_cannot_hide_an_exposed_call()
         edges: @[|ir|::FlowEdgeRow],
         candidates: @mutable [u64],
         pending: @mutable [u64],
-        exposed: @mutable [bool]
+        exposed: @mutable [bool8]
     ) -> u64 {
         mutable uses: [|ir|::StorageUseRow; 1];
         mutable governed: [|ir|::GovernedPath; 1];
@@ -383,7 +383,7 @@ public machine test_exposure_cfg_and_inline_data()
         0u64,
         0u64
     ];
-    mutable exposed: [bool; 5] = [false, false, false, false, false];
+    mutable exposed: [bool8; 5] = [false, false, false, false, false];
     let kept: u64 = |ir|::compute_isolated_requirement_sites(
         @steps[..],
         @uses[..],
@@ -449,7 +449,7 @@ public machine test_exposure_cfg_and_inline_data()
             is_numeric_or_owned_bytes: false
         }
     ];
-    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 4] = [false, false, false, false];
     mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     require_true(|ir|::check_inline_data(@types[..], @fields[..], 3u64, @mutable visited[..], @mutable stack[..]));
     require_true(!|ir|::check_inline_data(@types[..], @fields[..], 4u64, @mutable visited[..], @mutable stack[..]));

@@ -15,7 +15,7 @@ public machine layout_fits_at(
     layout_size: u64,
     start_index: u64,
     byte_len: u64
-) -> bool {
+) -> bool8 {
     |br|::layout_fits_at(layout_size, start_index, byte_len)
 }
 
@@ -23,7 +23,7 @@ public machine decode_byte_carrier_record(
     buf: [u64; 16],
     buf_len: u64,
     start_index: u64,
-    is_plain_unrestricted: bool,
+    is_plain_unrestricted: bool8,
     layout: |br|::ByteRecordLayout
 ) -> |br|::DecodedByteRecord {
     |br|::decode_byte_carrier_record(buf, buf_len, start_index, is_plain_unrestricted, layout)
@@ -33,7 +33,7 @@ public machine has_byte_region_for_identity(
     anchors: @[|brp|::ByteRegionAnchor],
     anchor_count: u64,
     target_identity: u64
-) -> bool
+) -> bool8
     requires anchor_count <= anchors.length
     reaches none {
     |brp|::has_byte_region_for_identity(anchors, anchor_count, target_identity)
@@ -52,20 +52,20 @@ public machine project_byte_region_scalar_access(
 }
 
 public machine validate_leaf_copy_header(
-    is_case_copy: bool,
+    is_case_copy: bool8,
     multiplicity: u64,
-    shared_descriptor: bool,
-    has_establishments_or_claims: bool,
-    dest_occupied_or_discarded: bool
+    shared_descriptor: bool8,
+    has_establishments_or_claims: bool8,
+    dest_occupied_or_discarded: bool8
 ) -> u64 {
     |lc|::validate_leaf_copy_header(is_case_copy, multiplicity, shared_descriptor, has_establishments_or_claims, dest_occupied_or_discarded)
 }
 
 public machine classify_leaf_copy_carrier(
-    types_match: bool,
-    is_opened_package_field: bool,
-    is_quotient_adaptation: bool,
-    shared_descriptor_matches: bool,
+    types_match: bool8,
+    is_opened_package_field: bool8,
+    is_quotient_adaptation: bool8,
+    shared_descriptor_matches: bool8,
     carrier_kind: u64
 ) -> u64 {
     |lc|::classify_leaf_copy_carrier(types_match, is_opened_package_field, is_quotient_adaptation, shared_descriptor_matches, carrier_kind)
@@ -74,9 +74,9 @@ public machine classify_leaf_copy_carrier(
 public machine verify_copied_referents_shared(
     table: |lc|::ReferentTable,
     identity: u64,
-    filter_by_segment: bool,
+    filter_by_segment: bool8,
     root_segment: u64,
-    require_exact_referent: bool
+    require_exact_referent: bool8
 ) -> |lc|::LeafCopyCheckResult {
     |lc|::verify_copied_referents_shared(table, identity, filter_by_segment, root_segment, require_exact_referent)
 }
@@ -93,10 +93,10 @@ public machine resolve_package_owner_member(
 }
 
 public machine select_observation_route(
-    path_has_referent: bool,
-    has_aggregate_view: bool,
-    has_any_referents: bool,
-    has_any_arg_backings: bool
+    path_has_referent: bool8,
+    has_aggregate_view: bool8,
+    has_any_referents: bool8,
+    has_any_arg_backings: bool8
 ) -> u64 {
     |obs|::select_observation_route(path_has_referent, has_aggregate_view, has_any_referents, has_any_arg_backings)
 }
@@ -114,11 +114,11 @@ public machine decode_byte_carrier_record_slices(
     bytes: @[u64],
     byte_length: u64,
     start_index: u64,
-    is_plain_unrestricted: bool,
+    is_plain_unrestricted: bool8,
     total_size: u64,
     fields: @[|br|::ByteRecordLeaf],
     field_count: u64,
-    require_ordered_pair: bool,
+    require_ordered_pair: bool8,
     out_values: @mutable [u128]
 ) -> |br|::DecodedByteRecordSliceOutcome {
     |br|::decode_byte_carrier_record_slices(
@@ -137,7 +137,7 @@ public machine decode_byte_carrier_record_slices(
 public machine decode_zeroed_byte_carrier_record_slices(
     byte_length: u64,
     start_index: u64,
-    is_plain_unrestricted: bool,
+    is_plain_unrestricted: bool8,
     total_size: u64,
     fields: @[|br|::ByteRecordLeaf],
     field_count: u64,
@@ -150,16 +150,16 @@ public machine verify_copied_referents_shared_slice(
     rows: @[|lc|::ReferentRow],
     row_count: u64,
     identity: u64,
-    filter_by_segment: bool,
+    filter_by_segment: bool8,
     root_segment: u64,
-    require_exact_referent: bool
+    require_exact_referent: bool8
 ) -> |lc|::LeafCopyCheckResult {
     |lc|::verify_copied_referents_shared_slice(rows, row_count, identity, filter_by_segment, root_segment, require_exact_referent)
 }
 
 public machine should_transplant_leaf_copy_subtree(
     carrier_kind: u64
-) -> bool {
+) -> bool8 {
     |lc|::should_transplant_leaf_copy_subtree(carrier_kind)
 }
 

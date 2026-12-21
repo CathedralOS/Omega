@@ -81,7 +81,7 @@ machine uniform_pages(
 public machine page_ends(
     count: u64,
     layout: Layout,
-    retained: @[bool],
+    retained: @[bool8],
     workers: u64,
     split_ends: @mutable [u64]
 ) -> PageEnds
@@ -112,7 +112,7 @@ public machine page_ends(
     }
 
     machine count_fresh(
-        retained: @[bool],
+        retained: @[bool8],
         index: u64,
         fresh: u64
     ) -> u64
@@ -131,7 +131,7 @@ public machine page_ends(
     }
 
     machine split_pages(
-        retained: @[bool],
+        retained: @[bool8],
         width: u64,
         index: u64,
         start: u64,
@@ -161,7 +161,7 @@ public machine page_ends(
 public machine page_directory_fits(
     first_page: u64,
     page_count: u64
-) -> bool
+) -> bool8
     reaches none {
     match first_page == 0u64 || first_page > MAX_PAGE_ID {
         true -> false,
@@ -195,7 +195,7 @@ public machine select_page_error(
                 match candidate.diagnostic_id != 0 && candidate.kind in PageErrorKind::Lexical {
                     true -> candidate,
                     false -> {
-                        let beats_reuse: bool = candidate.kind in PageErrorKind::Parse && first.kind in PageErrorKind::Reuse;
+                        let beats_reuse: bool8 = candidate.kind in PageErrorKind::Parse && first.kind in PageErrorKind::Reuse;
                         let next: PageError = match candidate.diagnostic_id != 0 && (first.diagnostic_id == 0 || beats_reuse) {
                             true -> candidate,
                             false -> first
@@ -214,7 +214,7 @@ public machine select_page_error(
 public machine attribute_page_error(
     error: PageError,
     diagnostics: @mutable [|diagnostic|::Diagnostic]
-) -> bool
+) -> bool8
     reaches none {
     match error.diagnostic_id > 0 && error.diagnostic_id <= diagnostics.length {
         false -> error.diagnostic_id == 0,

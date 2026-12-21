@@ -37,7 +37,7 @@ public machine start(
     fingerprint: [u8; 32],
     machine_id: u32,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    nested: bool,
+    nested: bool8,
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace
 ) -> |receiver|::Invocation
@@ -86,7 +86,7 @@ public machine apply_named_product(
     result: |receiver|::Invocation,
     workspace: @InterpreterWorkspace,
     manifest: @mutable |planner|::ParsedBuildManifest
-) -> bool {
+) -> bool8 {
     transition result {
         |receiver|::Invocation::Completed { destination,.. } ->
             match destination {

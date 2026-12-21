@@ -45,10 +45,10 @@ public machine asm_clobber_union_slices(
 
 // 2. control_flow_and_exits.omg
 public machine asm_validate_flags_and_scratch_policy(
-    target_is_aarch64: bool,
-    flags_observes: bool,
-    uses_scratch: bool,
-    flags_restores: bool
+    target_is_aarch64: bool8,
+    flags_observes: bool8,
+    uses_scratch: bool8,
+    flags_restores: bool8
 ) -> u8 {
     |cf|::validate_asm_flags_and_scratch_policy(target_is_aarch64, flags_observes, uses_scratch, flags_restores)
 }

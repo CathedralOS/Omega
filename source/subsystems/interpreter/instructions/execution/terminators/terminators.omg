@@ -14,17 +14,17 @@ use terminator_dispatch.omg as td;
 public machine verify_homes_disjoint(
     linear_places: @[u64],
     structural_places: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     |cd|::verify_homes_disjoint(linear_places, structural_places)
 }
 
 public machine classify_retire_home(
-    has_structural_value: bool,
-    has_linear_home: bool,
-    is_removed_structural: bool,
-    has_packed_array: bool,
-    is_retired_packed_array: bool
+    has_structural_value: bool8,
+    has_linear_home: bool8,
+    is_removed_structural: bool8,
+    has_packed_array: bool8,
+    is_retired_packed_array: bool8
 ) -> u8
     reaches none {
     |cd|::classify_retire_home(has_structural_value, has_linear_home, is_removed_structural, has_packed_array, is_retired_packed_array)
@@ -36,7 +36,7 @@ public machine frontier_contains(
     delta_entries: @[|cd|::FrontierDeltaEntry],
     delta_count: u64,
     target_entry_id: u64
-) -> bool
+) -> bool8
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
     reaches none {
     |cd|::frontier_contains(base_entries, base_count, delta_entries, delta_count, target_entry_id)
@@ -53,12 +53,12 @@ public machine settle_and_install_return(
     returned_kind: u64,
     live_affine_count: u64,
     live_claims_count: u64,
-    has_local_structural_homes: bool,
-    has_opened_owner: bool,
+    has_local_structural_homes: bool8,
+    has_opened_owner: bool8,
     concrete_type: u64,
     public_owner_type: u64,
-    has_byte_or_view_binding: bool,
-    dest_already_occupied: bool
+    has_byte_or_view_binding: bool8,
+    dest_already_occupied: bool8
 ) -> |rc|::ReturnInstallResult {
     |rc|::settle_and_install_return(
         caller_kind,
@@ -78,7 +78,7 @@ public machine destination_frontier_is_vacant(
     rows: @[|sr|::ReturnFrontierRow; 8],
     len: u64,
     place_id: u64
-) -> bool {
+) -> bool8 {
     |sr|::destination_frontier_is_vacant(rows, len, place_id)
 }
 
@@ -86,7 +86,7 @@ public machine destination_frontier_is_vacant_slice(
     rows: @[|sr|::ReturnFrontierRow],
     len: u64,
     place_id: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     |sr|::destination_frontier_is_vacant_slice(rows, len, place_id)
 }
@@ -106,14 +106,14 @@ public machine cleanup_touches_source_slice(
     action_places: @[u64],
     action_count: u64,
     source_place: u64
-) -> bool
+) -> bool8
     requires action_count <= action_places.length {
     |sr|::cleanup_touches_source_slice(action_places, action_count, source_place)
 }
 
 public machine is_borrowed_descriptor_return(
     return_input: |sr|::BorrowedDescriptorReturnInput
-) -> bool {
+) -> bool8 {
     |sr|::is_borrowed_descriptor_return(return_input)
 }
 
@@ -143,7 +143,7 @@ public machine holds_frontier_lower_bound(
     bound_len: u64,
     live_claims: [u64; 8],
     live_len: u64
-) -> bool {
+) -> bool8 {
     |td|::holds_frontier_lower_bound(lower_bound, bound_len, live_claims, live_len)
 }
 
@@ -152,7 +152,7 @@ public machine holds_frontier_lower_bound_slices(
     bound_len: u64,
     live_claims: @[u64],
     live_len: u64
-) -> bool
+) -> bool8
     requires bound_len <= lower_bound.length && live_len <= live_claims.length {
     |td|::holds_frontier_lower_bound_slices(lower_bound, bound_len, live_claims, live_len)
 }
@@ -162,7 +162,7 @@ public machine holds_frontier_lower_bound_sorted_slices(
     bound_len: u64,
     live_claims: @[u64],
     live_len: u64
-) -> bool
+) -> bool8
     requires bound_len <= lower_bound.length && live_len <= live_claims.length {
     |td|::holds_frontier_lower_bound_sorted_slices(lower_bound, bound_len, live_claims, live_len)
 }
@@ -170,16 +170,16 @@ public machine holds_frontier_lower_bound_sorted_slices(
 public machine admits_external_completion(
     grants: @[|td|::ExternalCompletionGrant],
     program_semantic_hash: u64,
-    has_process_domain: bool,
+    has_process_domain: bool8,
     process_domain_id: u64,
     demand: |td|::ExternalCompletionDemand
-) -> bool {
+) -> bool8 {
     |td|::admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demand)
 }
 
 public machine collect_external_completion_demands(
-    require_all_exit_sites: bool,
-    module_has_external_completion_boundary: bool,
+    require_all_exit_sites: bool8,
+    module_has_external_completion_boundary: bool8,
     sites: @[|td|::ExternalCompletionSite],
     out_demands: @mutable [|td|::ExternalCompletionDemand]
 ) -> |td|::ExitSiteCollectionResult
@@ -188,10 +188,10 @@ public machine collect_external_completion_demands(
 }
 
 public machine compiler_evaluation_supplies_valid(
-    require_all_exit_sites: bool,
-    code_identity_matches: bool,
-    providers_match: bool,
-    target_machines_match: bool
-) -> bool {
+    require_all_exit_sites: bool8,
+    code_identity_matches: bool8,
+    providers_match: bool8,
+    target_machines_match: bool8
+) -> bool8 {
     |td|::compiler_evaluation_supplies_valid(require_all_exit_sites, code_identity_matches, providers_match, target_machines_match)
 }

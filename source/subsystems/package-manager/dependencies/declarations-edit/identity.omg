@@ -18,21 +18,21 @@ const TAG_TRANSPORT_SSH_URL: [u8; 7] = "ssh-url";
 const TAG_TRANSPORT_SCP_LIKE: [u8; 8] = "scp-like";
 
 public data Phase3Outcome [copy] {
-    complete: bool;
+    complete: bool8;
     malformed_offset: u64;
     package_count: u64;
     last_key: [u8; 32];
 }
 
 data DecodeU32Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
     next_offset: u64;
     error_offset: u64;
 }
 
 data DecodeSpanResult [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     end: u64;
     next_offset: u64;
@@ -40,8 +40,8 @@ data DecodeSpanResult [copy] {
 }
 
 data KeyDecodeResult [copy] {
-    ok: bool;
-    in_name: bool;
+    ok: bool8;
+    in_name: bool8;
     error_offset: u64;
 }
 
@@ -62,39 +62,39 @@ machine u64_to_be_bytes(
 
 machine is_ascii_lower(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 97u8 && b <= 122u8
 }
 
 machine is_ascii_upper(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 65u8 && b <= 90u8
 }
 
 machine is_ascii_digit(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 48u8 && b <= 57u8
 }
 
 machine is_ascii_alnum(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_lower(b) || is_ascii_upper(b) || is_ascii_digit(b)
 }
 
 machine is_repo_path_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_alnum(b) || b == 46u8 || b == 45u8 || b == 95u8
 }
 
 machine snake_case_loop(
     bytes: @[u8],
     idx: u64,
-    prev_underscore: bool
-) -> bool
+    prev_underscore: bool8
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     transition idx >= bytes.length {
@@ -120,7 +120,7 @@ machine snake_case_loop(
 // 1:1 port of `identity.rs::is_snake_case` / `AliasName::is_valid`.
 public machine is_snake_case(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length == 0u64 {
         true -> false,
         false -> {
@@ -145,7 +145,7 @@ public machine hash_field_be(
 
 public machine hash_optional_field_be(
     hasher: @mutable |blake3|::Hasher,
-    present: bool,
+    present: bool8,
     bytes: @[u8]
 ) {
     match present {
@@ -192,10 +192,10 @@ public machine package_key_identity_git(
     hasher: @mutable |blake3|::Hasher,
     name: @[u8],
     transport_tag: @[u8],
-    has_user: bool,
+    has_user: bool8,
     user: @[u8],
     host: @[u8],
-    has_port: bool,
+    has_port: bool8,
     port: @[u8],
     repository_path: @[u8]
 ) -> [u8; 32] {
@@ -280,7 +280,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires index <= left.length
     terminates by left.length - index {
@@ -297,7 +297,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> bytes_eq_loop(left, right, 0u64),
         false -> false
@@ -306,7 +306,7 @@ machine bytes_eq(
 
 machine has_git_suffix(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length >= 4u64 {
         false -> false,
         true -> {
@@ -323,7 +323,7 @@ machine has_git_suffix(
 machine github_owner_loop(
     bytes: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= bytes.length
     terminates by bytes.length - index {
     transition index >= bytes.length {
@@ -340,7 +340,7 @@ machine github_owner_loop(
 
 machine is_canonical_github_owner(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length >= 1u64 && bytes.length <= 39u64 {
         false -> false,
         true ->
@@ -354,7 +354,7 @@ machine is_canonical_github_owner(
 machine github_repo_loop(
     bytes: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= bytes.length
     terminates by bytes.length - index {
     transition index >= bytes.length {
@@ -371,12 +371,12 @@ machine github_repo_loop(
 
 machine is_canonical_github_repo(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length >= 1u64 && bytes.length <= 100u64 && !has_git_suffix(bytes) {
         false -> false,
         true -> {
-            let is_dot: bool = bytes.length == 1u64 && bytes[0u64] == 46u8;
-            let is_dotdot: bool = bytes.length == 2u64 && bytes[0u64] == 46u8 && bytes[1u64] == 46u8;
+            let is_dot: bool8 = bytes.length == 1u64 && bytes[0u64] == 46u8;
+            let is_dotdot: bool8 = bytes.length == 2u64 && bytes[0u64] == 46u8 && bytes[1u64] == 46u8;
             match is_dot || is_dotdot {
                 true -> false,
                 false -> github_repo_loop(bytes, 0u64)
@@ -389,9 +389,9 @@ machine relative_path_loop(
     bytes: @[u8],
     comp_start: u64,
     index: u64,
-    saw_slash: bool,
-    require_slash: bool
-) -> bool
+    saw_slash: bool8,
+    require_slash: bool8
+) -> bool8
     requires comp_start <= index
     requires index <= bytes.length
     terminates by bytes.length - index {
@@ -400,8 +400,8 @@ machine relative_path_loop(
             match comp_start >= index {
                 true -> false,
                 false -> {
-                    let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
-                    let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                    let is_dot: bool8 = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                    let is_dotdot: bool8 = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
                     !is_dot && !is_dotdot && (!require_slash || saw_slash)
                 }
             },
@@ -412,8 +412,8 @@ machine relative_path_loop(
                     match comp_start >= index {
                         true -> false,
                         false -> {
-                            let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
-                            let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                            let is_dot: bool8 = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                            let is_dotdot: bool8 = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
                             match is_dot || is_dotdot {
                                 true -> false,
                                 false -> relative_path_loop(bytes, index + 1u64, index + 1u64, true, require_slash)
@@ -432,8 +432,8 @@ machine relative_path_loop(
 
 machine is_canonical_relative_path(
     bytes: @[u8],
-    require_slash: bool
-) -> bool {
+    require_slash: bool8
+) -> bool8 {
     match bytes.length > 0u64 {
         false -> false,
         true ->
@@ -447,7 +447,7 @@ machine is_canonical_relative_path(
 machine ssh_user_loop(
     bytes: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= bytes.length
     terminates by bytes.length - index {
     transition index >= bytes.length {
@@ -464,7 +464,7 @@ machine ssh_user_loop(
 
 machine is_canonical_ssh_user(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length > 0u64 {
         true -> ssh_user_loop(bytes, 0u64),
         false -> false
@@ -475,7 +475,7 @@ machine git_host_loop(
     bytes: @[u8],
     label_start: u64,
     index: u64
-) -> bool
+) -> bool8
     requires label_start <= index
     requires index <= bytes.length
     terminates by bytes.length - index {
@@ -505,7 +505,7 @@ machine git_host_loop(
 
 machine is_canonical_git_host(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length > 0u64 {
         false -> false,
         true ->
@@ -520,7 +520,7 @@ machine external_path_loop(
     bytes: @[u8],
     comp_start: u64,
     index: u64
-) -> bool
+) -> bool8
     requires comp_start <= index
     requires index <= bytes.length
     terminates by bytes.length - index {
@@ -529,8 +529,8 @@ machine external_path_loop(
             match comp_start >= index {
                 true -> false,
                 false -> {
-                    let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
-                    let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                    let is_dot: bool8 = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                    let is_dotdot: bool8 = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
                     !is_dot && !is_dotdot
                 }
             },
@@ -544,8 +544,8 @@ machine external_path_loop(
                             match comp_start >= index {
                                 true -> false,
                                 false -> {
-                                    let is_dot: bool = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
-                                    let is_dotdot: bool = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
+                                    let is_dot: bool8 = index - comp_start == 1u64 && bytes[comp_start] == 46u8;
+                                    let is_dotdot: bool8 = index - comp_start == 2u64 && bytes[comp_start] == 46u8 && bytes[comp_start + 1u64] == 46u8;
                                     match is_dot || is_dotdot {
                                         true -> false,
                                         false -> external_path_loop(bytes, index + 1u64, index + 1u64)
@@ -561,7 +561,7 @@ machine external_path_loop(
 
 machine is_canonical_external_path(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length > 0u64 && bytes[0u64] == 47u8 {
         false -> false,
         true ->
@@ -613,7 +613,7 @@ machine copy_digest32(
 machine digest32_is_nonzero(
     d: @[u8; 32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= 32u64
     terminates by 32u64 - index {
     transition index >= 32u64 {
@@ -630,7 +630,7 @@ machine digest32_strictly_less(
     left: @[u8; 32],
     right: @[u8; 32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= 32u64
     terminates by 32u64 - index {
     transition index >= 32u64 {
@@ -1073,7 +1073,7 @@ machine decode_hash_digest_path(
     hasher: @mutable |blake3|::Hasher,
     lineage: @[u8],
     family_tag: @[u8],
-    is_external: bool
+    is_external: bool8
 ) -> KeyDecodeResult
     requires lineage.length >= 1u64
     ensures result.error_offset <= lineage.length {
@@ -1089,7 +1089,7 @@ machine decode_hash_digest_path(
                     },
                 false -> {
                     let path_slice: @[u8] = @lineage[path_res.start..path_res.end];
-                    let path_ok: bool = match is_external {
+                    let path_ok: bool8 = match is_external {
                         true -> is_canonical_external_path(path_slice),
                         false -> is_canonical_relative_path(path_slice, false)
                     };
@@ -1124,7 +1124,7 @@ public machine package_key_identity_from_ocreq_lineage(
     name: @[u8],
     lineage: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     let res: KeyDecodeResult = decode_and_hash_ocreq_lineage(hasher, name, lineage, digest_out);
     res.ok
 }
@@ -1230,7 +1230,7 @@ machine phase3_packages_loop(
     index: u64,
     total_count: u64,
     named_count: u64,
-    saw_anonymous: bool,
+    saw_anonymous: bool8,
     prev_key: [u8; 32]
 ) -> Phase3Outcome
     requires cursor <= limit
@@ -1334,7 +1334,7 @@ machine phase3_packages_loop(
                                                                             fail_phase3(err_at, total_count)
                                                                         },
                                                                         false -> {
-                                                                            let order_ok: bool = match named_count == 0u64 {
+                                                                            let order_ok: bool8 = match named_count == 0u64 {
                                                                                 true -> true,
                                                                                 false -> digest32_strictly_less(@prev_key, @cur_key, 0u64)
                                                                             };

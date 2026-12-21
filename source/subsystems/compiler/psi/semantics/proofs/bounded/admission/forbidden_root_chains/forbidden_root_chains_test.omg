@@ -8,7 +8,7 @@ public trait BoundedForbiddenRootChainsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -22,7 +22,7 @@ machine assert_true(
 public machine test_solve_divisor_and_evidence_count()
     satisfies BoundedForbiddenRootChainsTests::run
     crashes? Trap {
-    let lits_mask: [bool; 8] = [true, false, true, false, false, false, false, false];
+    let lits_mask: [bool8; 8] = [true, false, true, false, false, false, false, false];
     assert_true(|frc|::expected_branch_evidence_len(lits_mask, 3u64) == 5u64);
 
     // Forward divisor: (root * 2) + 4 = target.
@@ -143,7 +143,7 @@ public machine test_unbounded_chains_and_full_i64_range()
     satisfies BoundedForbiddenRootChainsTests::run
     crashes? Trap {
     // 1. Evidence length past 8-step cap AND past old mod-32 wrap (20 literal steps => 40, not 8!).
-    mutable lits20: [bool; 20];
+    mutable lits20: [bool8; 20];
     fill_true_20(@mutable lits20[..], 0u64);
     let ev_len: |frc|::EvidenceLenResult = |entrypoints|::forbidden_root_chains_expected_evidence_len_slice(@lits20[..]);
     assert_true(ev_len.ok && ev_len.len == 40u64);
@@ -257,7 +257,7 @@ public machine test_unbounded_chains_and_full_i64_range()
     assert_true(|entrypoints|::forbidden_root_chains_classify_branches(rev_sol, rev_ref, 0i64, 1000i64, i64_min, 9223372036854775807i64, false, 0i64) == |frc|::VERDICT_SAFE_REFUTED_OR_OUTSIDE);
 
     machine fill_true_20(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64
     )
         requires buf.length == 20u64 && idx <= 20u64

@@ -42,35 +42,34 @@ public const SIDE_TABLE_ADMISSION_REFUSED_BY_POLICY: u8 = 2u8;
 
 public data ProductSelectionSummary [copy] {
     operation: u8;
-    has_test_group: bool;
+    has_test_group: bool8;
 }
 
 public data ExecutedNativeExportSummary [copy] {
     target: u8;
     locator_kind: u8;
-    has_symbol_name: bool;
+    has_symbol_name: bool8;
     symbol_name_hash: u64;
     pe_ordinal: u16;
-    is_valid_utf8: bool;
+    is_valid_utf8: bool8;
 }
 
 machine scan_artifact_only_selections(
     product_selections: @[ProductSelectionSummary],
     selection_count: u64,
     selection_index: u64,
-    has_native_binding_selection: bool
+    has_native_binding_selection: bool8
 ) -> u8
     requires selection_count <= product_selections.length
     requires selection_index <= selection_count
-    terminates by selection_count - selection_index
-{
+    terminates by selection_count - selection_index {
     match selection_index < selection_count {
         true -> {
             let selection: ProductSelectionSummary = product_selections[selection_index];
             match selection.operation == BUILD_OPERATION_PROVIDER_SELECTION || selection.operation > BUILD_OPERATION_NATIVE_BINDING {
                 true -> ARTIFACT_ONLY_REFUSE_PROVIDER_SELECTIONS,
                 false -> {
-                    let next_has_native_binding: bool = has_native_binding_selection || selection.operation == BUILD_OPERATION_NATIVE_BINDING;
+                    let next_has_native_binding: bool8 = has_native_binding_selection || selection.operation == BUILD_OPERATION_NATIVE_BINDING;
                     scan_artifact_only_selections(product_selections, selection_count, selection_index + 1u64, next_has_native_binding)
                 }
             }
@@ -89,8 +88,7 @@ public machine executable_selection_in_artifact_only(
     product_selections: @[ProductSelectionSummary],
     selection_count: u64
 ) -> u8
-    requires selection_count <= product_selections.length
-{
+    requires selection_count <= product_selections.length {
     match root_binding_count > 0u64 {
         true -> ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS,
         false -> scan_artifact_only_selections(product_selections, selection_count, 0u64, native_binding_count > 0u64)
@@ -101,11 +99,10 @@ machine has_unsupported_successor_selection(
     product_selections: @[ProductSelectionSummary],
     selection_count: u64,
     selection_index: u64
-) -> bool
+) -> bool8
     requires selection_count <= product_selections.length
     requires selection_index <= selection_count
-    terminates by selection_count - selection_index
-{
+    terminates by selection_count - selection_index {
     match selection_index < selection_count {
         true -> {
             let selection: ProductSelectionSummary = product_selections[selection_index];
@@ -122,13 +119,12 @@ public machine successor_selections_are_supported(
     root_binding_count: u64,
     native_binding_count: u64,
     exclusion_count: u64,
-    has_non_default_settings: bool,
-    has_non_default_optimization_report: bool,
+    has_non_default_settings: bool8,
+    has_non_default_optimization_report: bool8,
     product_selections: @[ProductSelectionSummary],
     selection_count: u64
-) -> bool
-    requires selection_count <= product_selections.length
-{
+) -> bool8
+    requires selection_count <= product_selections.length {
     match root_binding_count > 0u64 || native_binding_count > 0u64 || exclusion_count > 0u64 || has_non_default_settings || has_non_default_optimization_report {
         true -> false,
         false -> !has_unsupported_successor_selection(product_selections, selection_count, 0u64)
@@ -138,11 +134,11 @@ public machine successor_selections_are_supported(
 public machine export_locator_matches_target(
     locator_kind: u8,
     target: u8
-) -> bool {
-    let is_windows: bool = target == PRODUCT_TARGET_WINDOWS_X86_64 || target == PRODUCT_TARGET_WINDOWS_ARM64;
-    let is_linux: bool = target == PRODUCT_TARGET_LINUX_X86_64 || target == PRODUCT_TARGET_LINUX_ARM64;
-    let is_macos: bool = target == PRODUCT_TARGET_MACOS_ARM64 || target == PRODUCT_TARGET_MACOS_X86_64;
-    let is_wasm: bool = target == PRODUCT_TARGET_WASM32_WASI || target == PRODUCT_TARGET_WASM32_FREESTANDING || target == PRODUCT_TARGET_WASM32_WASI_P2
+) -> bool8 {
+    let is_windows: bool8 = target == PRODUCT_TARGET_WINDOWS_X86_64 || target == PRODUCT_TARGET_WINDOWS_ARM64;
+    let is_linux: bool8 = target == PRODUCT_TARGET_LINUX_X86_64 || target == PRODUCT_TARGET_LINUX_ARM64;
+    let is_macos: bool8 = target == PRODUCT_TARGET_MACOS_ARM64 || target == PRODUCT_TARGET_MACOS_X86_64;
+    let is_wasm: bool8 = target == PRODUCT_TARGET_WASM32_WASI || target == PRODUCT_TARGET_WASM32_FREESTANDING || target == PRODUCT_TARGET_WASM32_WASI_P2
         || target == PRODUCT_TARGET_WASM64_WASI || target == PRODUCT_TARGET_WASM64_FREESTANDING;
     match locator_kind == EXPORT_LOCATOR_PE_BY_NAME || locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL {
         true -> is_windows,
@@ -170,19 +166,18 @@ machine check_prior_native_exports(
 ) -> u8
     requires current_index < exports.length
     requires prior_index <= current_index
-    terminates by current_index - prior_index
-{
+    terminates by current_index - prior_index {
     match prior_index < current_index {
         true -> {
             let prior_export: ExecutedNativeExportSummary = exports[prior_index];
             match prior_export.target == current_export.target {
                 false -> check_prior_native_exports(exports, current_index, current_export, prior_index + 1u64),
                 true -> {
-                    let duplicate_name: bool = current_export.has_symbol_name && prior_export.has_symbol_name && current_export.symbol_name_hash == prior_export.symbol_name_hash;
+                    let duplicate_name: bool8 = current_export.has_symbol_name && prior_export.has_symbol_name && current_export.symbol_name_hash == prior_export.symbol_name_hash;
                     match duplicate_name {
                         true -> NATIVE_EXPORTS_DUPLICATE_SYMBOL_NAME,
                         false -> {
-                            let duplicate_ordinal: bool = current_export.locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL && prior_export.locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL
+                            let duplicate_ordinal: bool8 = current_export.locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL && prior_export.locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL
                                 && current_export.pe_ordinal == prior_export.pe_ordinal;
                             match duplicate_ordinal {
                                 true -> NATIVE_EXPORTS_DUPLICATE_PE_ORDINAL,
@@ -204,8 +199,7 @@ machine validate_native_exports_loop(
 ) -> u8
     requires export_count <= exports.length
     requires export_index <= export_count
-    terminates by export_count - export_index
-{
+    terminates by export_count - export_index {
     match export_index < export_count {
         true -> {
             let current_export: ExecutedNativeExportSummary = exports[export_index];
@@ -230,12 +224,11 @@ machine validate_native_exports_loop(
 }
 
 public machine validate_native_exports(
-    is_shared_library: bool,
+    is_shared_library: bool8,
     exports: @[ExecutedNativeExportSummary],
     export_count: u64
 ) -> u8
-    requires export_count <= exports.length
-{
+    requires export_count <= exports.length {
     match export_count == 0u64 {
         true -> NATIVE_EXPORTS_OK,
         false ->
@@ -250,11 +243,10 @@ public machine validate_native_exports(
 // enforces the carried BuildPlan receiver validation verdict fail-closed before
 // starting Build invocation accounting or execution.
 public machine admit_side_table_build_preparation(
-    receiver_validation_ok: bool,
-    policy_allows_side_table: bool
+    receiver_validation_ok: bool8,
+    policy_allows_side_table: bool8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !receiver_validation_ok {
         true -> SIDE_TABLE_ADMISSION_INVALID_RECEIVER,
         false ->
@@ -271,7 +263,7 @@ public const COLLECT_BODIES_ERR_CAPACITY: u8 = 1u8;
 
 public data BuildBodyScopeAnchor [copy] {
     package_root_hash: u64;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity: [u8; 32];
     dependency_scope: u8;
 }
@@ -279,9 +271,9 @@ public data BuildBodyScopeAnchor [copy] {
 public data BuildBodyCandidate [copy] {
     machine_id: u64;
     declaration_id: u64;
-    is_public: bool;
-    supplies_checked_body: bool;
-    is_instantiated: bool;
+    is_public: bool8;
+    supplies_checked_body: bool8;
+    is_instantiated: bool8;
     scope: BuildBodyScopeAnchor;
 }
 
@@ -299,13 +291,12 @@ machine digest32_eq(
     left: @[u8],
     right: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == 32u64
     requires right.length == 32u64
     requires idx <= 32u64
     terminates by 32u64 - idx
-    reaches none
-{
+    reaches none {
     match idx < 32u64 {
         false -> true,
         true ->
@@ -319,9 +310,8 @@ machine digest32_eq(
 machine build_body_scope_matches(
     activation: BuildBodyScopeAnchor,
     candidate: BuildBodyScopeAnchor
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     candidate.package_root_hash == activation.package_root_hash && candidate.dependency_scope == activation.dependency_scope && candidate.has_package_identity == activation.has_package_identity
         && (!activation.has_package_identity || digest32_eq(@candidate.package_identity[..], @activation.package_identity[..], 0u64))
 }
@@ -336,13 +326,12 @@ machine collect_accepted_build_bodies_loop(
     requires idx <= candidates.length
     requires written <= out.length
     terminates by candidates.length - idx
-    reaches none
-{
+    reaches none {
     transition idx < candidates.length {
         false -> CollectBuildBodiesResult { status: COLLECT_BODIES_OK, count: written },
         true -> {
             let candidate: BuildBodyCandidate = candidates[idx];
-            let eligible: bool = candidate.is_public && candidate.supplies_checked_body && !candidate.is_instantiated && build_body_scope_matches(
+            let eligible: bool8 = candidate.is_public && candidate.supplies_checked_body && !candidate.is_instantiated && build_body_scope_matches(
                 activation,
                 candidate.scope
             );
@@ -372,7 +361,6 @@ public machine collect_accepted_build_bodies(
     candidates: @[BuildBodyCandidate],
     out: @mutable [AcceptedBuildBodyRow]
 ) -> CollectBuildBodiesResult
-    reaches none
-{
+    reaches none {
     collect_accepted_build_bodies_loop(activation, candidates, 0u64, out, 0u64)
 }

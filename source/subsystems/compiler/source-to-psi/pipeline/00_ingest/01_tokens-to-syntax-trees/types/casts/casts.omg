@@ -92,7 +92,7 @@ machine entry(
 ) -> Action {
     let name: |input|::ParserCursor = |input|::cursor_advance(stream, sign);
     let code: u8 = |input|::cursor_code(stream, name);
-    let path: bool = |tokens|::compact_is_identifier_for_parser(code) || code == |input|::PUNCT_PIPE;
+    let path: bool8 = |tokens|::compact_is_identifier_for_parser(code) || code == |input|::PUNCT_PIPE;
     transition |suffix|::validate_cast_entry(item.kind, item.after_carrier, path) {
         |suffix|::CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD ->
             Action::Refused {
@@ -126,8 +126,8 @@ public machine target(
     mutable site: Site = previous;
     site.node.target_type = handle;
     site.node.target_label.end = (|tokens|::stream_span(stream, rest.pos - 1)).end;
-    let recast: bool = |semantics|::cast_form_is_recast(site.node.form);
-    let trailing: bool = |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in");
+    let recast: bool8 = |semantics|::cast_form_is_recast(site.node.form);
+    let trailing: bool8 = |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in");
     transition {
         !trailing -> Action::Ready { site: site, rest: rest },
         !recast -> Action::Refused {
@@ -145,7 +145,7 @@ public machine publish(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Action {
     let form: |semantics|::CastForm = previous.node.form;
-    let is_entry: bool = form.tag == |semantics|::CAST_FORM_ENTRY;
+    let is_entry: bool8 = form.tag == |semantics|::CAST_FORM_ENTRY;
     let slot: u64 = tables.type_references.count;
     let generation: u32 = previous.node.value.generation;
     mutable site: Site = previous;
@@ -161,7 +161,7 @@ public machine publish(
     };
     let code: u8 = |input|::cursor_code(stream, rest);
     let next: |suffix|::CastEntryMatch = |suffix|::cast_entry_kind(code);
-    let slice: bool = is_entry && form.entry.slice_element;
+    let slice: bool8 = is_entry && form.entry.slice_element;
     transition {
         is_entry && (slot >= tables.type_references.nodes.length || rest.pos == 0) -> Action::Full,
         |semantics|::cast_form_is_recast(form) && next.found -> Action::Refused {

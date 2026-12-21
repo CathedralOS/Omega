@@ -9,7 +9,7 @@ public trait ProductSourceTests {
 }
 
 machine expect(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -23,7 +23,7 @@ machine expect(
 machine same(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     |text|::source_bytes_eq(a, |text|::SourceByteRange { start: 0, end: a.length }, b, |text|::SourceByteRange { start: 0, end: b.length })
 }
 

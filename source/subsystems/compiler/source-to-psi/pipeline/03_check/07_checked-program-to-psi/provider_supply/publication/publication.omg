@@ -19,14 +19,14 @@ public machine choose_supply(
 public machine symbol_equals(
     left: |validation|::SymbolIdentity,
     right: |validation|::SymbolIdentity
-) -> bool {
+) -> bool8 {
     |validation|::symbol_equals(left, right)
 }
 
 public machine selection_applies_to_target(
     selection_target_id: u32,
     requested_target_id: u32
-) -> bool {
+) -> bool8 {
     |validation|::selection_applies_to_target(selection_target_id, requested_target_id)
 }
 
@@ -34,6 +34,6 @@ public machine binary_search_u32(
     sorted_values: @[u32],
     value_count: u64,
     needle: u32
-) -> bool {
+) -> bool8 {
     |validation|::binary_search_u32(sorted_values, value_count, needle)
 }

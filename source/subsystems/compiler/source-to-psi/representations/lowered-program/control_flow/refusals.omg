@@ -73,13 +73,13 @@ public data CrashSummaryTable {
     len: u64;
     rows: [CrashSummaryRow; 64];
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 // True when the proof outcome is `Incomplete` rather than `Reject`.
 public machine unproved_cause_is_incomplete(
     cause: u8
-) -> bool {
+) -> bool8 {
     cause == UNPROVED_NO_RULE_FOR_GOAL_FORM || cause == UNPROVED_BUDGET_EXHAUSTED || cause == UNPROVED_GOAL_STEPS_EXHAUSTED || cause == UNPROVED_INDEX_EXPANSION_EXHAUSTED
 }
 
@@ -197,7 +197,7 @@ public machine crash_summary_upsert(
     tbl: @mutable CrashSummaryTable,
     machine_id: u64,
     route_mask: u64
-) -> bool {
+) -> bool8 {
     match tbl.len > CRASH_SUMMARY_MAX_MACHINES {
         true -> false,
         false ->
@@ -302,11 +302,11 @@ const CRASH_SUMMARY_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data CrashSummarySliceState [copy] {
     len: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data CrashSummaryUpsertResult [copy] {
-    ok: bool;
+    ok: bool8;
     state: CrashSummarySliceState;
 }
 
@@ -335,7 +335,7 @@ machine crash_summary_place_slot_slice(
     entry_index: u64,
     slot_position: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && slot_position < slots.length && remaining_probes <= slots.length
     terminates by remaining_probes {
     transition remaining_probes == 0u64 {
@@ -362,7 +362,7 @@ machine crash_summary_promote_slices_loop(
     slots: @mutable [u64],
     entry_index: u64,
     len: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && entry_index <= len && len <= rows.length
     terminates by len - entry_index {
     transition entry_index == len {
@@ -461,7 +461,7 @@ public machine crash_summary_upsert_slices(
                         false -> CrashSummaryUpsertResult { ok: false, state: state },
                         true -> {
                             let next_len: u64 = len + 1u64;
-                            let needs_open: bool = state.promoted || next_len > CRASH_SUMMARY_INLINE_LIMIT;
+                            let needs_open: bool8 = state.promoted || next_len > CRASH_SUMMARY_INLINE_LIMIT;
                             match needs_open && slots.length < next_len {
                                 true -> CrashSummaryUpsertResult { ok: false, state: state },
                                 false -> {

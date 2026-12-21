@@ -29,18 +29,18 @@ public data Workspace {
     selected: |product|::SelectedRoots;
     planning: |product|::Planning;
     mismatch: |product|::ArityMismatch;
-    unexpected_result: bool;
+    unexpected_result: bool8;
     unknown: u64;
     wrong_arguments: u64;
     argument_type: u32;
-    wrong_mode: bool;
+    wrong_mode: bool8;
     imports: |authored|::EntryImports;
     files: |local|::Captured;
     file_count: u64;
     primary: u64;
     diagnostic: u64;
-    capture_failed: bool;
-    frozen: bool;
+    capture_failed: bool8;
+    frozen: bool8;
     pool: [u8; 8388608];
     checked: |frontend|::Stage06Workspace;
     name: |custody|::TextSpan;
@@ -116,7 +116,7 @@ machine reserved_author(
     held: @|build|::Successors,
     path: @[u8],
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let slot: u64 = |authored|::local_slot(@held.reservations.requests, path);
     let count: u64 = held.reservations.requests.local_count;
     let used: u64 = held.captured.used;
@@ -258,7 +258,7 @@ machine select_imports(
 machine captured(
     primary: u64,
     size: u64,
-    frozen: bool,
+    frozen: bool8,
     workspace: @mutable Workspace
 ) -> Member {
     match workspace.primary != primary {
@@ -275,7 +275,7 @@ machine captured(
 }
 
 public machine capture_entry(
-    frozen: bool,
+    frozen: bool8,
     inputs: @|build|::Workspace,
     roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
@@ -352,7 +352,7 @@ machine capture_slot(
 machine same_members(
     workspace: @Workspace,
     i: u64
-) -> bool
+) -> bool8
     requires i <= workspace.file_count
     terminates by workspace.file_count - i {
     transition {
@@ -368,7 +368,7 @@ machine same_members(
 machine capture_modes(
     roots: @|parser|::ParsedRootItems,
     output: @mutable |product|::Parameters
-) -> bool {
+) -> bool8 {
     let count: u64 = roots.parameters.used as u64;
     count <= roots.parameters.items.length && |product|::capture_modes(@roots.parameters.items[..count], output)
 }
@@ -384,7 +384,7 @@ machine binding_pages(
     parameters: @mutable [|product|::Parameters],
     output: @mutable [|imported|::Page],
     i: u64
-) -> bool
+) -> bool8
     requires i <= imports.count {
     let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
     let additional_bindings: @[|resolver|::ResolvedPage] = @page_slabs.additional_bindings[..];
@@ -401,7 +401,7 @@ machine binding_pages_loop(
     parameters: @mutable [|product|::Parameters],
     output: @mutable [|imported|::Page],
     i: u64
-) -> bool
+) -> bool8
     requires i <= imports.count
     terminates by imports.count - i {
     transition {
@@ -544,7 +544,7 @@ machine cli_parameter(
     row: |ir|::LoweredMachine,
     machine_index: u64,
     pos: u64
-) -> bool {
+) -> bool8 {
     let parameter: u64 = row.param_start as u64;
     let symbol: u64 = row.sym_id as u64;
     transition {
@@ -600,7 +600,7 @@ machine entry_id(
                     let row: |ir|::LoweredMachine = checked.lowered.machines[(id - 1) as u64];
                     let limit: u64 = (row.block_start as u64) + (row.block_count as u64);
                     let item: |parser|::Root = checked.parsed.roots.items[root];
-                    let body: bool = match item {
+                    let body: bool8 = match item {
                         |parser|::Root::Machine { declaration } -> {
                             match {
                                 declaration.bodyless || declaration.boundary || declaration.parameters.count != row.param_count -> false,

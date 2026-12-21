@@ -32,21 +32,21 @@ public data ScalarArrayTypeRow [copy] {
     type_id: u32;
     shape: u8;
     element_type: u32;
-    has_literal_len: bool;
+    has_literal_len: bool8;
     literal_len: u64;
     scalar_kind: u8;
     int_sign: u8;
     int_bits: u16;
-    is_copyable: bool;
-    owns_linear_claim: bool;
-    has_restriction: bool;
-    has_requires: bool;
-    has_quotient: bool;
-    has_cleanup: bool;
+    is_copyable: bool8;
+    owns_linear_claim: bool8;
+    has_restriction: bool8;
+    has_requires: bool8;
+    has_quotient: bool8;
+    has_cleanup: bool8;
 }
 
 public data LaneSpec [copy] {
-    valid: bool;
+    valid: bool8;
     scalar_kind: u8;
     int_sign: u8;
     int_bits: u16;
@@ -54,19 +54,19 @@ public data LaneSpec [copy] {
 }
 
 public data LeafCountResult [copy] {
-    valid: bool;
+    valid: bool8;
     leaf_type_id: u32;
     count: u64;
 }
 
 public data LeafPathResult [copy] {
-    valid: bool;
+    valid: bool8;
     depth: u64;
 }
 
 public machine is_plain_packed_type(
     ty: ScalarArrayTypeRow
-) -> bool {
+) -> bool8 {
     ty.is_copyable && !ty.owns_linear_claim && !ty.has_restriction && !ty.has_requires && !ty.has_quotient && !ty.has_cleanup
 }
 
@@ -92,8 +92,8 @@ public machine packed_op_lane_spec(
     op: u16,
     role: u8
 ) -> LaneSpec {
-    let is_first_or_second: bool = role == ROLE_INPUT || role == ROLE_RIGHT_INPUT;
-    let is_third_or_result: bool = role == ROLE_THIRD_INPUT || role == ROLE_RESULT;
+    let is_first_or_second: bool8 = role == ROLE_INPUT || role == ROLE_RIGHT_INPUT;
+    let is_third_or_result: bool8 = role == ROLE_THIRD_INPUT || role == ROLE_RESULT;
     transition op {
         0u16 -> {
             transition role == ROLE_THIRD_INPUT {
@@ -351,7 +351,7 @@ public machine validate_packed_array_role(
     root: u32,
     op: u16,
     role: u8
-) -> bool {
+) -> bool8 {
     let spec: LaneSpec = packed_op_lane_spec(op, role);
     transition !spec.valid {
         true -> false,
@@ -372,7 +372,7 @@ public machine validate_packed_array_role(
                                     transition leaf.shape != SA_SHAPE_PRIMITIVE_SCALAR || leaf.scalar_kind != spec.scalar_kind {
                                         true -> false,
                                         false -> {
-                                            let carrier_ok: bool = spec.scalar_kind != SCALAR_INTEGER || (leaf.int_sign == spec.int_sign && leaf.int_bits == spec.int_bits);
+                                            let carrier_ok: bool8 = spec.scalar_kind != SCALAR_INTEGER || (leaf.int_sign == spec.int_sign && leaf.int_bits == spec.int_bits);
                                             carrier_ok && is_plain_packed_type(leaf)
                                         }
                                     }
@@ -394,8 +394,8 @@ machine collect_dims_step(
     dims: @mutable [u64],
     depth: u64,
     acc_count: u64,
-    saw_zero: bool,
-    overflowed: bool
+    saw_zero: bool8,
+    overflowed: bool8
 ) -> LeafCountResult
     requires depth <= dims.length
     terminates by steps_left {
@@ -525,7 +525,7 @@ machine decompose_ordinal_step(
     pos: u64,
     rem_ordinal: u64,
     out_indices: @mutable [u64]
-) -> bool
+) -> bool8
     requires pos <= dims.length
     requires dims.length <= out_indices.length
     terminates by pos {
@@ -575,7 +575,7 @@ public machine scalar_array_leaf_path(
                             LeafPathResult { valid: true, depth: 1u64 }
                         },
                         false -> {
-                            let ok: bool = decompose_ordinal_step(@dims_scratch[..], depth, ordinal, out_indices);
+                            let ok: bool8 = decompose_ordinal_step(@dims_scratch[..], depth, ordinal, out_indices);
                             LeafPathResult { valid: ok, depth: depth }
                         }
                     }

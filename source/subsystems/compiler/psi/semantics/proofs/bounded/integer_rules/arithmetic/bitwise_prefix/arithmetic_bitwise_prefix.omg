@@ -20,7 +20,7 @@ public data PrefixSplitParams [copy] {
 }
 
 public data BitwiseImageBound [copy] {
-    used_direct_or_fast_path: bool;
+    used_direct_or_fast_path: bool8;
     endpoint: u64;
 }
 
@@ -31,7 +31,7 @@ public machine bit_length_u64(
     transition v == 0u64 {
         true -> 0u64,
         false -> {
-            let hi32: bool = (v & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (v & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
                 true -> v >> 32u64,
                 false -> v
@@ -40,7 +40,7 @@ public machine bit_length_u64(
                 true -> 32u64,
                 false -> 0u64
             };
-            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let hi16: bool8 = (m1 & 0xffff0000u64) != 0u64;
             let m2: u64 = match hi16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -49,7 +49,7 @@ public machine bit_length_u64(
                 true -> b1 + 16u64,
                 false -> b1
             };
-            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let hi8: bool8 = (m2 & 0xff00u64) != 0u64;
             let m3: u64 = match hi8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -58,7 +58,7 @@ public machine bit_length_u64(
                 true -> b2 + 8u64,
                 false -> b2
             };
-            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let hi4: bool8 = (m3 & 0xf0u64) != 0u64;
             let m4: u64 = match hi4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -67,7 +67,7 @@ public machine bit_length_u64(
                 true -> b3 + 4u64,
                 false -> b3
             };
-            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let hi2: bool8 = (m4 & 0xcu64) != 0u64;
             let m5: u64 = match hi2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -144,8 +144,8 @@ public machine compute_prefix_split_params(
 
 // 1:1 with `bitwise_prefix_evidence` section 4 (`&` and `|` lower/upper image bounds).
 public machine derive_bitwise_prefix_image(
-    is_and: bool,
-    mapped_is_lower: bool,
+    is_and: bool8,
+    mapped_is_lower: bool8,
     lower: u64,
     upper: u64,
     m: u64
@@ -184,7 +184,7 @@ public machine derive_bitwise_prefix_image(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {
@@ -209,11 +209,11 @@ machine shift_left_clamped(
 // 1:1 with `bitwise_prefix_evidence` early gating before theory initialization.
 public machine validate_bitwise_prefix_inputs(
     m_val: i64,
-    mapped_is_lower: bool,
-    other_is_lower: bool,
-    goal_is_lower: bool,
+    mapped_is_lower: bool8,
+    other_is_lower: bool8,
+    goal_is_lower: bool8,
     lower: i64,
     upper: i64
-) -> bool {
+) -> bool8 {
     m_val >= 0i64 && mapped_is_lower != other_is_lower && goal_is_lower == mapped_is_lower && lower >= 0i64 && upper >= lower
 }

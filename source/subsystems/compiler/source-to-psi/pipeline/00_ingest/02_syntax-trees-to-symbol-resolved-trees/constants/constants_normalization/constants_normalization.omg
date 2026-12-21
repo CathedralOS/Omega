@@ -14,12 +14,12 @@ use custody/scalar_fold_shared_custody.omg as sfsc;
 
 // 1. closed_application_arguments.omg
 public machine cn_classify_closed_application_precheck(
-    is_generic: bool,
-    has_base_info: bool,
+    is_generic: bool8,
+    has_base_info: bool8,
     arg_count: u64,
     param_count: u64,
-    has_type_equations: bool,
-    has_pending_const_op: bool
+    has_type_equations: bool8,
+    has_pending_const_op: bool8
 ) -> u8 {
     |caa|::classify_closed_application_precheck(is_generic, has_base_info, arg_count, param_count, has_type_equations, has_pending_const_op)
 }
@@ -36,9 +36,9 @@ public machine cn_resolve_bound_operand(
 // 3. dependency_traversal_and_classification.omg
 public machine cn_classify_constant_call_query(
     builtin_kind: u8,
-    has_receiver: bool,
-    is_layout_spelling: bool,
-    deferred_mode: bool
+    has_receiver: bool8,
+    is_layout_spelling: bool8,
+    deferred_mode: bool8
 ) -> u8 {
     |dtc|::classify_constant_call_query(builtin_kind, has_receiver, is_layout_spelling, deferred_mode)
 }
@@ -49,7 +49,7 @@ public machine cn_validate_literal_initializer_tree(
     child_indices: @[u32],
     root_node: u32,
     work_stack: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |idl|::validate_literal_initializer_tree(nodes, child_indices, root_node, work_stack)
 }
 
@@ -57,13 +57,13 @@ public machine cn_validate_literal_initializer_tree(
 public machine cn_scalar_leaf_requires_evaluation(
     builtin_atom: u32,
     expression_kind: u32
-) -> bool {
+) -> bool8 {
     |ilna|::scalar_leaf_requires_evaluation(builtin_atom, expression_kind)
 }
 
 // 6. scalar_fold_shared_custody.omg
 public machine cn_classify_closed_scalar_root(
-    is_integer_carrier: bool,
+    is_integer_carrier: bool8,
     root_node_kind: u8
 ) -> u8 {
     |sfsc|::classify_closed_scalar_root(is_integer_carrier, root_node_kind)

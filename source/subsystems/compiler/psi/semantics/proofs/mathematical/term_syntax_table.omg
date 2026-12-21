@@ -28,7 +28,7 @@ public data InternResult [copy] {
     status: u8;
     handle: u32;
     next_len: u32;
-    inserted_new: bool;
+    inserted_new: bool8;
 }
 
 public machine tst_init_slice(
@@ -78,7 +78,7 @@ public machine tst_hash_node(
 public machine tst_nodes_eq(
     a: |tw|::TermNode,
     b: |tw|::TermNode
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.payload == b.payload && a.c0 == b.c0 && a.c1 == b.c1 && a.c2 == b.c2 && a.c3 == b.c3
 }
 

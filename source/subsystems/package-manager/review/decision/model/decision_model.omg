@@ -40,7 +40,7 @@ public data PackagePolicyDecision [copy] {
 
 public data PackagePolicyChangeSubjectSpec [copy] {
     subject: PackagePolicyDecisionSubject;
-    requires_decision: bool;
+    requires_decision: bool8;
 }
 
 public data PackagePolicySliceResolution [copy] {
@@ -100,7 +100,7 @@ public machine digest32_cmp(
 public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     digest32_cmp(a, b) == 0i8
 }
@@ -130,7 +130,7 @@ public machine subject_cmp(
 public machine subject_eq(
     a: PackagePolicyDecisionSubject,
     b: PackagePolicyDecisionSubject
-) -> bool
+) -> bool8
     reaches none {
     subject_cmp(a, b) == 0i8
 }
@@ -201,14 +201,14 @@ data SubjectOut [copy] {
 
 data CollectSubjectsResult [copy] {
     required_count: u64;
-    is_strictly_asc: bool;
+    is_strictly_asc: bool8;
     error: u8;
 }
 
 machine subject_spec_less(
     a: PackagePolicyChangeSubjectSpec,
     b: PackagePolicyChangeSubjectSpec
-) -> bool
+) -> bool8
     reaches none {
     subject_cmp(a.subject, b.subject) < 0i8
 }
@@ -216,7 +216,7 @@ machine subject_spec_less(
 machine decision_entry_less(
     a: PackagePolicyDecision,
     b: PackagePolicyDecision
-) -> bool
+) -> bool8
     reaches none {
     subject_cmp(a.subject, b.subject) < 0i8
 }
@@ -316,7 +316,7 @@ machine find_duplicate_subject(
     count: u64,
     idx: u64,
     dup_out: @mutable SubjectOut
-) -> bool
+) -> bool8
     requires count <= arr.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -346,7 +346,7 @@ machine collect_subjects(
     specs: @[PackagePolicyChangeSubjectSpec],
     i: u64,
     req_count: u64,
-    is_asc: bool,
+    is_asc: bool8,
     out: @mutable [PackagePolicyChangeSubjectSpec],
     err_out: @mutable SubjectOut
 ) -> CollectSubjectsResult
@@ -375,7 +375,7 @@ machine collect_subjects(
                         true -> req_count + 1u64,
                         false -> req_count
                     };
-                    let next_asc: bool = match is_asc && i > 0u64 {
+                    let next_asc: bool8 = match is_asc && i > 0u64 {
                         true -> subject_cmp(out[i - 1u64].subject, item.subject) < 0i8,
                         false -> is_asc
                     };
@@ -545,10 +545,10 @@ machine mark_decisions_and_find_min_duplicate(
     subject_count: u64,
     decisions: @[PackagePolicyDecision],
     i: u64,
-    has_dup: bool,
+    has_dup: bool8,
     min_dup: PackagePolicyDecisionSubject,
     dup_out: @mutable SubjectOut
-) -> bool
+) -> bool8
     requires subject_count <= sorted_subjects.length && i <= decisions.length
     reaches none
     terminates by decisions.length - i {
@@ -638,9 +638,9 @@ machine restore_required_flags(
 machine copy_decisions_into(
     decisions: @[PackagePolicyDecision],
     i: u64,
-    is_asc: bool,
+    is_asc: bool8,
     out: @mutable [PackagePolicyDecision]
-) -> bool
+) -> bool8
     requires decisions.length <= out.length && i <= decisions.length
     reaches none
     terminates by decisions.length - i {
@@ -648,7 +648,7 @@ machine copy_decisions_into(
         false -> is_asc,
         true -> {
             let d: PackagePolicyDecision = decisions[i];
-            let next_asc: bool = match is_asc && i > 0u64 {
+            let next_asc: bool8 = match is_asc && i > 0u64 {
                 true -> subject_cmp(out[i - 1u64].subject, d.subject) < 0i8,
                 false -> is_asc
             };
@@ -700,7 +700,7 @@ public machine resolve_package_policy_decisions_into(
                                 error_subject: err_subj.value
                             },
                         false -> {
-                            let has_subj_dup: bool = match s_res.is_strictly_asc {
+                            let has_subj_dup: bool8 = match s_res.is_strictly_asc {
                                 true -> false,
                                 false -> {
                                     heapsort_subjects(sorted_subjects, subjects_in.length);
@@ -750,7 +750,7 @@ public machine resolve_package_policy_decisions_into(
                                                                 error_subject: err_subj.value
                                                             },
                                                         false -> {
-                                                            let has_dec_dup: bool = mark_decisions_and_find_min_duplicate(
+                                                            let has_dec_dup: bool8 = mark_decisions_and_find_min_duplicate(
                                                                 sorted_subjects,
                                                                 subjects_in.length,
                                                                 decisions_in,
@@ -786,7 +786,7 @@ public machine resolve_package_policy_decisions_into(
                                                                                 error_subject: err_subj.value
                                                                             },
                                                                         _ -> {
-                                                                            let is_asc: bool = copy_decisions_into(decisions_in, 0u64, true, out_decisions);
+                                                                            let is_asc: bool8 = copy_decisions_into(decisions_in, 0u64, true, out_decisions);
                                                                             match is_asc {
                                                                                 true -> {},
                                                                                 false -> {
@@ -849,7 +849,7 @@ public machine all_decisions_accepted(
     error: u8,
     decisions: @[PackagePolicyDecision],
     decisions_len: u64
-) -> bool
+) -> bool8
     reaches none {
     transition error != DECISION_OK || decisions_len > decisions.length {
         true -> false,
@@ -860,7 +860,7 @@ public machine all_decisions_accepted(
         decisions: @[PackagePolicyDecision],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= decisions.length && i <= n
         reaches none
         terminates by n - i {
@@ -878,7 +878,7 @@ public machine all_decisions_accepted(
 
 public machine all_required_changes_accepted(
     res: @PackagePolicyResolution
-) -> bool
+) -> bool8
     reaches none {
     all_decisions_accepted(res.error, @res.decisions[..], res.decisions_len)
 }

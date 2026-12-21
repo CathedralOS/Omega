@@ -52,7 +52,7 @@ machine write_ordinals(
     out: @mutable [u8],
     offset: u64,
     owner_flags: @[u64],
-    owners_only: bool,
+    owners_only: bool8,
     row_index: u64
 ) -> |codec_bytes|::WriteResult
     requires row_index <= owner_flags.length && owner_flags.length <= |canon|::CANONICAL_MAX_MACHINES
@@ -175,9 +175,9 @@ machine write_envelope(
     owner: u64,
     reach: @[u64],
     synchronous: @[u64],
-    suspends: bool,
-    blocks: bool,
-    guaranteed: bool
+    suspends: bool8,
+    blocks: bool8,
+    guaranteed: bool8
 ) -> |codec_bytes|::WriteResult {
     let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
     let w1: |codec_bytes|::WriteResult = match w0.ok {

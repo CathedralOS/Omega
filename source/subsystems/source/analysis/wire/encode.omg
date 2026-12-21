@@ -19,7 +19,7 @@ data CollectTablesOutcome [copy] {
 }
 
 data IndexLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u32;
 }
 
@@ -27,7 +27,7 @@ machine write_byte_tx(
     output: @mutable [u8],
     cursor: u64,
     value: u8,
-    write_output: bool
+    write_output: bool8
 ) -> |wire|::WriteOutcome {
     transition write_output {
         true -> |wire|::write_byte(output, cursor, value),
@@ -44,7 +44,7 @@ machine write_u32_tx(
     output: @mutable [u8],
     cursor: u64,
     value: u32,
-    write_output: bool
+    write_output: bool8
 ) -> |wire|::WriteOutcome {
     transition write_output {
         true -> |wire|::write_u32_le(output, cursor, value),
@@ -61,8 +61,8 @@ machine patch_u32_tx(
     output: @mutable [u8],
     offset: u64,
     value: u32,
-    write_output: bool
-) -> bool {
+    write_output: bool8
+) -> bool8 {
     transition write_output {
         true -> |wire|::patch_u32_le(output, offset, value),
         false -> offset <= output.length && 4u64 <= output.length - offset
@@ -73,7 +73,7 @@ machine write_u64_tx(
     output: @mutable [u8],
     cursor: u64,
     value: u64,
-    write_output: bool
+    write_output: bool8
 ) -> |wire|::WriteOutcome {
     transition write_output {
         true -> |wire|::write_u64_le(output, cursor, value),
@@ -89,9 +89,9 @@ machine write_u64_tx(
 machine write_option_u64_tx(
     output: @mutable [u8],
     cursor: u64,
-    present: bool,
+    present: bool8,
     value: u64,
-    write_output: bool
+    write_output: bool8
 ) -> |wire|::WriteOutcome {
     transition write_output {
         true -> |wire|::write_option_u64_le(output, cursor, present, value),
@@ -111,7 +111,7 @@ machine write_option_u64_tx(
 machine write_header_tx(
     output: @mutable [u8],
     cursor: u64,
-    write_output: bool
+    write_output: bool8
 ) -> |wire|::WriteOutcome {
     transition write_output {
         true -> |wire|::write_header_magic_and_version(output, cursor),
@@ -514,7 +514,7 @@ machine strings_non_decreasing_loop(
     strings: @[|model|::TextSlice],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= strings.length
     requires index <= count
     terminates by count - index {
@@ -645,7 +645,7 @@ machine dedup_strings_step(
         true -> write_count,
         false -> {
             let current: |model|::TextSlice = strings[read_cursor];
-            let is_dup: bool = write_count > 0u64 && |model|::text_slices_equal(text_pool, strings[write_count - 1u64], text_pool, current);
+            let is_dup: bool8 = write_count > 0u64 && |model|::text_slices_equal(text_pool, strings[write_count - 1u64], text_pool, current);
             transition is_dup || write_count >= total_count {
                 true -> dedup_strings_step(text_pool, strings, read_cursor + 1u64, write_count, total_count),
                 false -> {
@@ -680,7 +680,7 @@ machine identities_non_decreasing_loop(
     identities: @[|wire|::WireIdentityEntry],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= identities.length
     requires index <= count
     terminates by count - index {
@@ -806,7 +806,7 @@ machine dedup_identities_step(
         true -> write_count,
         false -> {
             let current: |wire|::WireIdentityEntry = identities[read_cursor];
-            let is_dup: bool = write_count > 0u64 && compare_identities(text_pool, identities[write_count - 1u64], current) == |model|::ORDER_EQUAL;
+            let is_dup: bool8 = write_count > 0u64 && compare_identities(text_pool, identities[write_count - 1u64], current) == |model|::ORDER_EQUAL;
             transition is_dup || write_count >= total_count {
                 true -> dedup_identities_step(text_pool, identities, read_cursor + 1u64, write_count, total_count),
                 false -> {
@@ -936,7 +936,7 @@ machine write_string_table_entries(
     strings: @[|model|::TextSlice],
     cursor: u64,
     string_count: u64,
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires cursor <= string_count
@@ -992,7 +992,7 @@ machine write_identity_table_entries(
     identities: @[|wire|::WireIdentityEntry],
     cursor: u64,
     identity_count: u64,
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires identity_count <= identities.length
@@ -1050,7 +1050,7 @@ machine write_padding_fields_wire(
     fields: @[|model|::Field],
     cursor: u64,
     end_index: u64,
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires end_index <= fields.length
@@ -1097,7 +1097,7 @@ machine write_u32_list_wire(
     values: @[u32],
     cursor: u64,
     end_index: u64,
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires end_index <= values.length
     requires cursor <= end_index
@@ -1123,7 +1123,7 @@ machine write_sparse_fields_wire(
     sparse_fields: @[|model|::TextSlice],
     cursor: u64,
     end_index: u64,
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires end_index <= sparse_fields.length
@@ -1173,7 +1173,7 @@ machine encode_single_finding_body(
     padding_fields: @[|model|::Field],
     padding_orders: @[u32],
     sparse_fields: @[|model|::TextSlice],
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires identity_count <= identities.length {
@@ -1544,7 +1544,7 @@ machine encode_findings_loop(
     padding_fields: @[|model|::Field],
     padding_orders: @[u32],
     sparse_fields: @[|model|::TextSlice],
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires identity_count <= identities.length
@@ -1629,7 +1629,7 @@ machine encode_report_body(
     padding_orders: @[u32],
     sparse_fields: @[|model|::TextSlice],
     output: @mutable [u8],
-    write_output: bool
+    write_output: bool8
 ) -> EncodeOutcome
     requires unique_strings <= strings.length
     requires unique_strings <= 4294967295u64

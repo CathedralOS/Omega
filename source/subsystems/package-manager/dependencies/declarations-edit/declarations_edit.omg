@@ -9,7 +9,7 @@ use rendering_and_layout.omg as rl;
 
 public machine declarations_edit_is_snake_case(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |id|::is_snake_case(bytes)
 }
 

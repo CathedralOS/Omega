@@ -8,7 +8,7 @@ public trait SubjectEncodingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -377,7 +377,7 @@ machine enc_buf_is_sentinel(
     enc: @|fs|::BoundedEncoder,
     idx: u64,
     sentinel: u8
-) -> bool
+) -> bool8
     requires idx <= 256u64
     terminates by 256u64 - idx {
     transition (idx < 256u64) {

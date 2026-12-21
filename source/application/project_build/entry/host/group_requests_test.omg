@@ -37,7 +37,7 @@ public trait GroupRequestTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -160,7 +160,7 @@ machine declare_pair(
 
 machine prepare_plan(
     b: @mutable |fixtures|::Buffers,
-    with_requests: bool
+    with_requests: bool8
 )
     crashes? Trap {
     |publish|::reset_publish_input(@mutable b.input);
@@ -227,7 +227,7 @@ machine prepare_plan(
 
 machine publish_plan(
     b: @mutable |fixtures|::Buffers,
-    with_requests: bool
+    with_requests: bool8
 ) -> |publish|::CanonicalPublishResult
     crashes? Trap {
     prepare_plan(b, with_requests);
@@ -709,8 +709,8 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     check(!row.disabled && !row.private_filesystem && row.request.source_span.source_id == 1);
     check(row.request.subject.applied && row.request.subject.written.start == 32 && row.request.subject.written.end == 56);
     check(row.request.provider.written.start == 58 && row.request.provider.written.end == 72);
-    check(|symbols|::name_equals(@b.session.groups.names, row.request.subject.name, "|suite|::Tests::run"));
-    check(|symbols|::name_equals(@b.session.groups.names, row.request.provider.name, "|suite|::setup"));
+    check(|symbols|::name_equals(@b.session.groups.names, row.request.subject.name, "|suite|::Tests::run") == true);
+    check(|symbols|::name_equals(@b.session.groups.names, row.request.provider.name, "|suite|::setup") == true);
     b.companion.groups.rows[0].selecting_machine.source_id = 1;
     b.companion.groups.rows[0].registration.operation_id = 14;
     check(!(invoke(b, published) in |receiver|::Invocation::Completed));

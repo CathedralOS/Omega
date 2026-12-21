@@ -65,7 +65,7 @@ public data TermNode [copy] {
 public data Declaration [copy] {
     level_arity: u32;
     ty: u32;
-    has_body: bool;
+    has_body: bool8;
     body: u32;
     kind: u8;
 }
@@ -82,7 +82,7 @@ public data TermOpResult [copy] {
 }
 
 public data BindingPositionResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
     distance: u32;
 }
@@ -101,7 +101,7 @@ public machine term_node_dummy(
 
 public machine declaration_is_assumption(
     decl: Declaration
-) -> bool {
+) -> bool8 {
     !decl.has_body && decl.kind == DECL_ORDINARY
 }
 
@@ -923,7 +923,7 @@ machine term_remap_slice(
                     true -> vals[base + 3u64],
                     _ -> node.c3
                 };
-                let unchanged: bool = r0 == node.c0 && r1 == node.c1 && r2 == node.c2 && r3 == node.c3;
+                let unchanged: bool8 = r0 == node.c0 && r1 == node.c1 && r2 == node.c2 && r3 == node.c3;
                 match unchanged {
                     true -> {
                         vals[base] = h;
@@ -1852,12 +1852,12 @@ public machine assumption_closure_count_slice(
     machine mark_bit_slice(
         bits: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx / 64u64 < bits.length {
         let w: u64 = idx / 64u64;
         let b: u64 = idx % 64u64;
         let mask: u64 = 1u64 << b;
-        let fresh: bool = (bits[w] & mask) == 0u64;
+        let fresh: bool8 = (bits[w] & mask) == 0u64;
         bits[w] = bits[w] | mask;
         fresh
     }

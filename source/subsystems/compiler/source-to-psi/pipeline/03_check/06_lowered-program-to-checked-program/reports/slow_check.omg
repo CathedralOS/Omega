@@ -11,7 +11,7 @@ public const MIN_POLL_MS: u64 = 250u64;
 public const MAX_POLL_MS: u64 = 5000u64;
 
 public data ThresholdConfig [copy] {
-    enabled: bool;
+    enabled: bool8;
     threshold_ms: u64;
 }
 
@@ -26,12 +26,12 @@ public data EffectiveStats [copy] {
     blocks: u64;
     ops: u64;
     obligations: u64;
-    show_knowledge: bool;
+    show_knowledge: bool8;
     knowledge: u64;
 }
 
 public data InFlightMachine [copy] {
-    active: bool;
+    active: bool8;
     token: u64;
     phase_id: u64;
     subphase_id: u64;
@@ -39,7 +39,7 @@ public data InFlightMachine [copy] {
     started_ms: u64;
     obligations: u64;
     knowledge: u64;
-    has_reported: bool;
+    has_reported: bool8;
     last_reported_ms: u64;
 }
 
@@ -68,19 +68,19 @@ public data StartResult [copy] {
 }
 
 public data FinishResult [copy] {
-    exceeded_threshold: bool;
+    exceeded_threshold: bool8;
     completed_len: u64;
 }
 
 public data PhasePollState [copy] {
     started_ms: u64;
-    has_reported: bool;
+    has_reported: bool8;
     last_reported_ms: u64;
 }
 
 public data PollReport [copy] {
     machine_reports: u64;
-    phase_reported: bool;
+    phase_reported: bool8;
     phase_state: PhasePollState;
 }
 
@@ -116,7 +116,7 @@ public machine empty_completed(
 // - `env_valid && env_ms > 0` uses `env_ms`.
 // - otherwise `timings_active_count > 0` uses `DEFAULT_SLOW_CHECK_MS`.
 public machine effective_threshold_ms(
-    env_valid: bool,
+    env_valid: bool8,
     env_ms: u64,
     timings_active_count: u64
 ) -> ThresholdConfig {
@@ -165,7 +165,7 @@ public machine resolve_machine_stats(
     obligations: u64,
     knowledge: u64
 ) -> EffectiveStats {
-    let has_meta: bool = machine_id > 0u64 && machine_id - 1u64 < metas.length;
+    let has_meta: bool8 = machine_id > 0u64 && machine_id - 1u64 < metas.length;
     let blocks: u64 = match has_meta {
         true -> metas[machine_id - 1u64].blocks,
         false -> 0u64
@@ -371,7 +371,7 @@ machine poll_machines_step(
                 false -> poll_machines_step(slots, idx + 1u64, now_ms, threshold_ms, out_machine_ids, reported),
                 true -> {
                     let elapsed: u64 = saturating_sub_u64(now_ms, s.started_ms);
-                    let due: bool = match s.has_reported {
+                    let due: bool8 = match s.has_reported {
                         false -> true,
                         true -> saturating_sub_u64(now_ms, s.last_reported_ms) >= threshold_ms
                     };
@@ -424,7 +424,7 @@ public machine poll_slow_tick(
             },
         false -> {
             let phase_elapsed: u64 = saturating_sub_u64(now_ms, phase.started_ms);
-            let due: bool = match phase.has_reported {
+            let due: bool8 = match phase.has_reported {
                 false -> true,
                 true -> saturating_sub_u64(now_ms, phase.last_reported_ms) >= threshold_ms
             };
@@ -453,7 +453,7 @@ public machine poll_slow_tick(
 machine completed_comes_before(
     a: CompletedMachine,
     b: CompletedMachine
-) -> bool {
+) -> bool8 {
     match a.elapsed_ms != b.elapsed_ms {
         true -> a.elapsed_ms > b.elapsed_ms,
         false -> a.machine_id < b.machine_id

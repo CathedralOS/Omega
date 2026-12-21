@@ -21,7 +21,7 @@ public const SNAPSHOT_ERR_RESULT: u64 = 5u64;
 public const SNAPSHOT_ERR_FIELDS: u64 = 6u64;
 
 public data CapacityLookup [copy] {
-    found: bool;
+    found: bool8;
     capacity: u64;
 }
 
@@ -29,11 +29,11 @@ public data CapacityLookup [copy] {
 public machine allows_stored_view_field_presentation(
     arg_access: u64,
     expected_access: u64,
-    expected_has_projected_quals: bool,
-    path_empty: bool,
-    expected_is_shared_byte_view: bool,
+    expected_has_projected_quals: bool8,
+    path_empty: bool8,
+    expected_is_shared_byte_view: bool8,
     field_carrier: u64
-) -> bool {
+) -> bool8 {
     arg_access == ACCESS_SHARED && expected_access == ACCESS_SHARED && !expected_has_projected_quals && !path_empty && expected_is_shared_byte_view
         && field_carrier == CARRIER_BORROWED_SHARED
 }
@@ -44,17 +44,17 @@ public machine resolve_inline_byte_field_capacity(
     requested_access: u64,
     arg_access: u64,
     expected_access: u64,
-    expected_has_quals: bool,
-    expected_has_projected_quals: bool,
-    expected_is_borrowed_view: bool,
-    path_empty: bool,
+    expected_has_quals: bool8,
+    expected_has_projected_quals: bool8,
+    expected_is_borrowed_view: bool8,
+    path_empty: bool8,
     root_carrier: u64,
     root_capacity: u64,
     field_carrier: u64,
     field_capacity: u64,
-    field_has_predicates: bool
+    field_has_predicates: bool8
 ) -> CapacityLookup {
-    let header_ok: bool = (requested_access == ACCESS_SHARED || requested_access == ACCESS_MUTABLE) && arg_access == requested_access && expected_access == requested_access
+    let header_ok: bool8 = (requested_access == ACCESS_SHARED || requested_access == ACCESS_MUTABLE) && arg_access == requested_access && expected_access == requested_access
         && !expected_has_quals && !expected_has_projected_quals && expected_is_borrowed_view;
     transition !header_ok {
         true -> CapacityLookup { found: false, capacity: 0u64 },
@@ -84,12 +84,12 @@ public machine resolve_inline_byte_field_capacity(
 
 // 1:1 with `snapshot_fields` contract & shape gates in `layout_target.rs`.
 public machine validate_layout_target_snapshot(
-    sealed_decl_matches: bool,
-    pure_contract_matches: bool,
-    single_structural_param: bool,
-    input_is_shared_opaque_target: bool,
-    result_is_copyable_packed_4_fields: bool,
-    all_fields_relevant_and_typed: bool
+    sealed_decl_matches: bool8,
+    pure_contract_matches: bool8,
+    single_structural_param: bool8,
+    input_is_shared_opaque_target: bool8,
+    result_is_copyable_packed_4_fields: bool8,
+    all_fields_relevant_and_typed: bool8
 ) -> u64 {
     transition !sealed_decl_matches {
         true -> SNAPSHOT_ERR_DECLARATION,

@@ -65,7 +65,7 @@ machine already_requested(
     kind: Kind,
     value: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <=
     selectors.length
     terminates by
@@ -74,7 +74,7 @@ machine already_requested(
         false -> false,
         true -> {
             let selector: |selection|::Selector = selectors[index];
-            let hit: bool = match selector {
+            let hit: bool8 = match selector {
                 |selection|::Selector::GroupName { value as span } -> kind in Kind::Group && same(text, span, value),
                 |selection|::Selector::Tag { value as span } -> kind in Kind::Tag && same(text, span, value),
                 |selection|::Selector::ExcludeTag { value as span } -> kind in Kind::ExcludeTag && same(text, span, value)
@@ -91,7 +91,7 @@ machine same(
     text: @[u8],
     span: |selection|::Text,
     value: @[u8]
-) -> bool {
+) -> bool8 {
     span.start < span.end && span.end <= text.length && |views|::view_bytes_equal(
         text,
         |views|::FieldSpan { offset: span.start, length: span.end - span.start },

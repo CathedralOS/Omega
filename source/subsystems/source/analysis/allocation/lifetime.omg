@@ -21,18 +21,18 @@ public const LIFE_TERM_STRUCTURAL_CASE: u8 = 2u8;
 public data LifetimeOp [copy] {
     operation_id: u64;
     kind: u8;
-    has_result_place: bool;
+    has_result_place: bool8;
     result_place_id: u64;
     source_place_id: u64;
-    source_path_empty: bool;
-    source_is_owned: bool;
+    source_path_empty: bool8;
+    source_is_owned: bool8;
     destination_place_id: u64;
 }
 
 public data LifetimeEdgeArg [copy] {
     place_id: u64;
-    path_empty: bool;
-    is_owned: bool;
+    path_empty: bool8;
+    is_owned: bool8;
 }
 
 public data LifetimeEdge [copy] {
@@ -48,13 +48,13 @@ public data LifetimeBlock [copy] {
     ops_count: u64;
     terminator_kind: u8;
     case_source_place_id: u64;
-    case_path_empty: bool;
+    case_path_empty: bool8;
     edges_start: u64;
     edges_count: u64;
 }
 
 data BlockIndexLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -143,7 +143,7 @@ public machine classify_activation_lifetime(
         true -> |model|::LIFETIME_ACTIVATION,
         false -> {
             let block: LifetimeBlock = blocks[block_index];
-            let header_ok: bool = block.terminator_kind == LIFE_TERM_STRUCTURAL_CASE && block.case_path_empty && operation.has_result_place && block.case_source_place_id == operation.result_place_id;
+            let header_ok: bool8 = block.terminator_kind == LIFE_TERM_STRUCTURAL_CASE && block.case_path_empty && operation.has_result_place && block.case_source_place_id == operation.result_place_id;
             transition !header_ok {
                 true -> |model|::LIFETIME_ACTIVATION,
                 false -> {
@@ -238,7 +238,7 @@ machine args_own_place(
     cursor: u64,
     end_index: u64,
     place_id: u64
-) -> bool
+) -> bool8
     requires end_index <= args.length
     requires cursor <= end_index
     terminates by end_index - cursor {
@@ -265,7 +265,7 @@ machine check_exit_edges_carry_place(
     cursor: u64,
     end_index: u64,
     place_id: u64
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires end_index <= edges.length
@@ -291,7 +291,7 @@ machine check_exit_edges_carry_place(
                         place_id
                     ),
                 false -> {
-                    let direct_carried: bool = edge.args_start <= edge_args.length && edge.args_count <= edge_args.length - edge.args_start && args_own_place(
+                    let direct_carried: bool8 = edge.args_start <= edge_args.length && edge.args_count <= edge_args.length - edge.args_start && args_own_place(
                         edge_args,
                         edge.args_start,
                         edge.args_start + edge.args_count,
@@ -303,7 +303,7 @@ machine check_exit_edges_carry_place(
                             transition edge.args_count == 0u64 {
                                 true -> {
                                     let exit_lookup: BlockIndexLookup = find_lifetime_block(blocks, 0u64, block_count, edge.target_block_id);
-                                    let moved_on_exit: bool = match exit_lookup.found && exit_lookup.index < block_count {
+                                    let moved_on_exit: bool8 = match exit_lookup.found && exit_lookup.index < block_count {
                                         true -> {
                                             let exit_block: LifetimeBlock = blocks[exit_lookup.index];
                                             match exit_block.ops_count > 0u64 && exit_block.ops_start < ops.length {
@@ -379,7 +379,7 @@ machine walk_library_chain(
             transition block.edges_start > edges.length || block.edges_count > edges.length - block.edges_start {
                 true -> |model|::LIFETIME_UNKNOWN,
                 false -> {
-                    let carried: bool = check_exit_edges_carry_place(
+                    let carried: bool8 = check_exit_edges_carry_place(
                         blocks,
                         block_count,
                         ops,
@@ -434,7 +434,7 @@ machine walk_library_chain(
                                                                         true -> {
                                                                             let local_op: LifetimeOp = ops[next_block.ops_start];
                                                                             let store_op: LifetimeOp = ops[next_block.ops_start + 1u64];
-                                                                            let rebinds: bool = local_op.kind == LIFE_OP_ESTABLISH_LOCAL && local_op.has_result_place
+                                                                            let rebinds: bool8 = local_op.kind == LIFE_OP_ESTABLISH_LOCAL && local_op.has_result_place
                                                                                 && store_op.kind == LIFE_OP_STORE_VACANT_WHOLE && local_op.result_place_id == store_op.destination_place_id
                                                                                 && store_op.source_place_id == place_id && store_op.source_path_empty
                                                                                 && store_op.source_is_owned;

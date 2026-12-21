@@ -6,7 +6,7 @@ use encoding.omg;
 public data Scalar [copy] {
     case Unit;
     case Boolean;
-    case Integer(signed: bool, width: u16);
+    case Integer(signed: bool8, width: u16);
 }
 
 public machine contract(

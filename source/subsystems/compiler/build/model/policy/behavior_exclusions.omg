@@ -40,19 +40,19 @@ public data PublishedBehaviorExclusion [copy] {
 }
 
 public data PublishExclusionResult [copy] {
-    ok: bool;
+    ok: bool8;
     exclusion: PublishedBehaviorExclusion;
 }
 
 public data PublishBatchResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine source_span_eq(
     a: SourceSpanRecord,
     b: SourceSpanRecord
-) -> bool {
+) -> bool8 {
     a.file_id == b.file_id && a.start_byte == b.start_byte && a.end_byte == b.end_byte
 }
 
@@ -128,7 +128,7 @@ public machine publish_behavior_exclusion(
 public machine published_exclusion_kind_eq(
     a: @PublishedBehaviorExclusion,
     b: @PublishedBehaviorExclusion
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> false,
         _ ->
@@ -149,10 +149,9 @@ public machine published_exclusion_kind_eq(
         ys: @[u8],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= xs.length && n <= ys.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match xs[i] == ys[i] {
@@ -167,7 +166,7 @@ public machine published_exclusion_kind_eq(
 public machine published_exclusion_eq(
     a: @PublishedBehaviorExclusion,
     b: @PublishedBehaviorExclusion
-) -> bool {
+) -> bool8 {
     source_span_eq(a.source_span, b.source_span) && published_exclusion_kind_eq(a, b)
 }
 
@@ -184,10 +183,9 @@ public machine publish_behavior_exclusions_batch(
     machine validate_loop(
         src: @[AuthoredBehaviorExclusion],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true ->
                 match publish_behavior_exclusion(@src[i]).ok {
@@ -204,8 +202,7 @@ public machine publish_behavior_exclusions_batch(
         i: u64
     ) -> PublishBatchResult
         requires src.length <= dst.length && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 let res: PublishExclusionResult = publish_behavior_exclusion(@src[i]);
@@ -243,7 +240,7 @@ public data PublishedBehaviorExclusionSpan [copy] {
 }
 
 public data PublishExclusionSpanResult [copy] {
-    ok: bool;
+    ok: bool8;
     exclusion: PublishedBehaviorExclusionSpan;
 }
 
@@ -254,12 +251,11 @@ machine span_bytes_eq(
     y_start: u64,
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires x_start <= xs.length && n <= xs.length - x_start
     requires y_start <= ys.length && n <= ys.length - y_start
     requires i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match xs[x_start + i] == ys[y_start + i] {
@@ -334,7 +330,7 @@ public machine published_exclusion_span_kind_eq(
     a: @PublishedBehaviorExclusionSpan,
     pool_b: @[u8],
     b: @PublishedBehaviorExclusionSpan
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> false,
         _ ->
@@ -361,7 +357,7 @@ public machine published_exclusion_span_eq(
     a: @PublishedBehaviorExclusionSpan,
     pool_b: @[u8],
     b: @PublishedBehaviorExclusionSpan
-) -> bool {
+) -> bool8 {
     source_span_eq(a.source_span, b.source_span) && published_exclusion_span_kind_eq(pool_a, a, pool_b, b)
 }
 
@@ -379,10 +375,9 @@ public machine publish_behavior_exclusions_span_batch(
         pool: @[u8],
         src: @[AuthoredBehaviorExclusionSpan],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true ->
                 match publish_behavior_exclusion_span(pool, @src[i]).ok {
@@ -400,8 +395,7 @@ public machine publish_behavior_exclusions_span_batch(
         i: u64
     ) -> PublishBatchResult
         requires src.length <= dst.length && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 let res: PublishExclusionSpanResult = publish_behavior_exclusion_span(pool, @src[i]);

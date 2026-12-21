@@ -49,7 +49,7 @@ public data EntryRamIdentityPair [copy] {
 }
 
 public data IdentityPairResult [copy] {
-    valid: bool;
+    valid: bool8;
     pair: EntryRamIdentityPair;
 }
 
@@ -83,19 +83,19 @@ public data DecodeObservationsResult [copy] {
 }
 
 public data AccessPermissionFlags [copy] {
-    read: bool;
-    write: bool;
-    take: bool;
-    swap: bool;
-    atomic_load: bool;
+    read: bool8;
+    write: bool8;
+    take: bool8;
+    swap: bool8;
+    atomic_load: bool8;
     atomic_other_mask: u16;
 }
 
 public data RecordCustodySpec [copy] {
-    no_code_affine_cleanup: bool;
-    owns_linear_claim: bool;
-    is_linear: bool;
-    has_scalar_restriction: bool;
+    no_code_affine_cleanup: bool8;
+    owns_linear_claim: bool8;
+    is_linear: bool8;
+    has_scalar_restriction: bool8;
 }
 
 public data EntryFieldSpec [copy] {
@@ -104,15 +104,15 @@ public data EntryFieldSpec [copy] {
     byte_width: u64;
     kind: u8;
     bits: u16;
-    is_address: bool;
-    has_field_qualifications: bool;
-    requires_evidence: bool;
-    is_erased: bool;
-    carrier_matches: bool;
-    has_signed_bounds: bool;
+    is_address: bool8;
+    has_field_qualifications: bool8;
+    requires_evidence: bool8;
+    is_erased: bool8;
+    carrier_matches: bool8;
+    has_signed_bounds: bool8;
     min_signed: i64;
     max_signed: i64;
-    has_unsigned_bounds: bool;
+    has_unsigned_bounds: bool8;
     min_unsigned: u64;
     max_unsigned: u64;
 }
@@ -121,10 +121,10 @@ public data DecodedScalarField [copy] {
     field_id: u64;
     byte_offset: u64;
     byte_width: u64;
-    bool_value: bool;
+    bool_value: bool8;
     lo: u64;
     hi: u64;
-    is_signed: bool;
+    is_signed: bool8;
 }
 
 public data DecodeRecordResult [copy] {
@@ -188,7 +188,7 @@ public machine private_entry_ram_identity_pair(
 
 machine is_power_of_two_u64(
     v: u64
-) -> bool
+) -> bool8
     reaches none {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
@@ -196,7 +196,7 @@ machine is_power_of_two_u64(
 public machine admit_extent(
     byte_count: u64,
     contents_len: u64,
-    base_admits_zero: bool,
+    base_admits_zero: bool8,
     schema_alignment: u64,
     base_modulus: u64
 ) -> ExtentAdmissionResult
@@ -205,7 +205,7 @@ public machine admit_extent(
     transition !base_admits_zero {
         true -> ExtentAdmissionResult { status: STATUS_NONZERO_BASE_CONGRUENCE, admission: empty },
         _ -> {
-            let valid_extent: bool = byte_count > 0u64 && byte_count <= MAX_ENTRY_RAM_BYTES && contents_len == byte_count && is_power_of_two_u64(schema_alignment)
+            let valid_extent: bool8 = byte_count > 0u64 && byte_count <= MAX_ENTRY_RAM_BYTES && contents_len == byte_count && is_power_of_two_u64(schema_alignment)
                 && is_power_of_two_u64(base_modulus);
             transition valid_extent {
                 false -> ExtentAdmissionResult { status: STATUS_INVALID_EXTENT, admission: empty },
@@ -224,7 +224,7 @@ public machine admit_extent(
 
 public machine slot_is_changing(
     flags: AccessPermissionFlags
-) -> bool
+) -> bool8
     reaches none {
     flags.write || flags.take || flags.swap || flags.atomic_other_mask != 0u16
 }
@@ -232,7 +232,7 @@ public machine slot_is_changing(
 public machine write_observation_header(
     spec: ObservationHeaderSpec,
     out: @mutable [u8]
-) -> bool
+) -> bool8
     reaches none {
     transition out.length < OBSERVATION_HEADER_LEN {
         true -> false,
@@ -326,7 +326,7 @@ public machine observation_header_matches(
     spec: ObservationHeaderSpec,
     bytes: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     reaches none {
     transition offset <= bytes.length {
         false -> false,
@@ -336,7 +336,7 @@ public machine observation_header_matches(
                 false -> false,
                 true -> {
                     mutable expected: [u8; 84];
-                    let wrote: bool = write_observation_header(spec, @mutable expected[..]);
+                    let wrote: bool8 = write_observation_header(spec, @mutable expected[..]);
                     transition wrote {
                         false -> false,
                         true -> compare_bytes(@expected[..], bytes, offset, 0u64)
@@ -351,7 +351,7 @@ public machine observation_header_matches(
         bytes: @[u8],
         pos: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= OBSERVATION_HEADER_LEN, expected.length == OBSERVATION_HEADER_LEN, pos <= bytes.length
         reaches none
         terminates by OBSERVATION_HEADER_LEN - idx {
@@ -509,7 +509,7 @@ machine validate_record_fields_body(
         false -> DecodeRecordResult { status: STATUS_OUTPUT_BUFFER_TOO_SMALL, decoded_count: 0u64 },
         true -> {
             zero_words(occupied_words, needed_words, 0u64);
-            let changing_sorted: bool = u64_slice_is_sorted(changing_field_ids);
+            let changing_sorted: bool8 = u64_slice_is_sorted(changing_field_ids);
             let field_status: u8 = validate_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, 0u64);
             transition field_status == STATUS_OK {
                 false -> DecodeRecordResult { status: field_status, decoded_count: 0u64 },
@@ -554,7 +554,7 @@ machine validate_record_fields_body(
     machine validate_all_fields(
         fields: @[EntryFieldSpec],
         changing_field_ids: @[u64],
-        changing_sorted: bool,
+        changing_sorted: bool8,
         contents: @[u8],
         occupied_words: @mutable [u64],
         idx: u64
@@ -607,7 +607,7 @@ machine validate_record_fields_body(
 machine decode_single_field(
     field: EntryFieldSpec,
     changing_field_ids: @[u64],
-    changing_sorted: bool,
+    changing_sorted: bool8,
     contents: @[u8],
     occupied_words: @mutable [u64]
 ) -> SingleFieldResult
@@ -647,7 +647,7 @@ machine decode_single_field_bytes(
     transition field.byte_offset <= contents.length && contents.length - field.byte_offset >= field.byte_width {
         false -> SingleFieldResult { status: STATUS_FIELD_OUTSIDE_ALLOCATION, decoded: empty },
         true -> {
-            let overlaps: bool = range_has_occupied_bit(occupied_words, field.byte_offset, field.byte_width);
+            let overlaps: bool8 = range_has_occupied_bit(occupied_words, field.byte_offset, field.byte_width);
             transition overlaps || !field.carrier_matches {
                 true -> SingleFieldResult {
                         status: STATUS_FIELD_OVERLAP_OR_CARRIER_CHANGE,
@@ -723,12 +723,12 @@ machine decode_bool_value(
 machine decode_integer_value(
     field: EntryFieldSpec,
     contents: @[u8],
-    is_signed: bool,
+    is_signed: bool8,
     empty: DecodedScalarField
 ) -> SingleFieldResult
     reaches none {
     let bits_u64: u64 = field.bits as u64;
-    let whole_byte: bool = !field.is_address && bits_u64 > 0u64 && (bits_u64 % 8u64) == 0u64;
+    let whole_byte: bool8 = !field.is_address && bits_u64 > 0u64 && (bits_u64 % 8u64) == 0u64;
     transition !whole_byte {
         true -> SingleFieldResult {
                 status: STATUS_NON_WHOLE_BYTE_OR_ADDRESS_INTEGER,
@@ -743,12 +743,12 @@ machine decode_integer_value(
                         false -> SingleFieldResult { status: STATUS_FIELD_OUTSIDE_ALLOCATION, decoded: empty },
                         true -> {
                             let raw: DecodedInt128 = read_le_bytes(contents, field.byte_offset, field.byte_width, 0u64, 0u64, 0u64, 0u8);
-                            let negative: bool = is_signed && (raw.top_byte & 128u8) != 0u8;
+                            let negative: bool8 = is_signed && (raw.top_byte & 128u8) != 0u8;
                             let ext: DecodedInt128 = match negative {
                                 true -> sign_extend_bytes(field.byte_width, raw.lo, raw.hi),
                                 false -> raw
                             };
-                            let in_bounds: bool = check_integer_bounds(field, is_signed, ext.lo, ext.hi);
+                            let in_bounds: bool8 = check_integer_bounds(field, is_signed, ext.lo, ext.hi);
                             transition in_bounds {
                                 false -> SingleFieldResult {
                                         status: STATUS_INITIALIZER_VIOLATES_DECLARATION,
@@ -850,10 +850,10 @@ public machine bits_to_i64(
 
 machine check_integer_bounds(
     field: EntryFieldSpec,
-    is_signed: bool,
+    is_signed: bool8,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     reaches none {
     transition is_signed {
         true -> {
@@ -864,7 +864,7 @@ machine check_integer_bounds(
                         false -> true,
                         true -> {
                             let signed_val: i64 = bits_to_i64(lo);
-                            let valid_hi: bool = (signed_val >= 0i64 && hi == 0u64) || (signed_val < 0i64 && hi == U64_MAX);
+                            let valid_hi: bool8 = (signed_val >= 0i64 && hi == 0u64) || (signed_val < 0i64 && hi == U64_MAX);
                             valid_hi && signed_val >= field.min_signed && signed_val <= field.max_signed
                         }
                     }
@@ -889,7 +889,7 @@ machine range_has_occupied_bit(
     occupied_words: @[u64],
     start: u64,
     width: u64
-) -> bool
+) -> bool8
     reaches none {
     scan(occupied_words, start, width, 0u64)
 
@@ -898,7 +898,7 @@ machine range_has_occupied_bit(
         start: u64,
         width: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= width
         reaches none
         terminates by width - idx {
@@ -983,7 +983,7 @@ machine mark_range_occupied(
 public machine padding_is_canonical_zero(
     contents: @[u8],
     occupied_words: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     transition occupied_words.length >= bitset_word_count(contents.length) {
         false -> false,
@@ -994,7 +994,7 @@ public machine padding_is_canonical_zero(
         contents: @[u8],
         words: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= contents.length
         reaches none
         terminates by contents.length - idx {
@@ -1003,7 +1003,7 @@ public machine padding_is_canonical_zero(
             true -> {
                 let word_idx: u64 = idx / 64u64;
                 let bit_idx: u64 = idx % 64u64;
-                let full_word: bool = bit_idx == 0u64 && word_idx < words.length && words[word_idx] == U64_MAX;
+                let full_word: bool8 = bit_idx == 0u64 && word_idx < words.length && words[word_idx] == U64_MAX;
                 transition full_word {
                     true -> {
                         let rem: u64 = contents.length - idx;
@@ -1013,7 +1013,7 @@ public machine padding_is_canonical_zero(
                         }
                     },
                     false -> {
-                        let is_live: bool = match word_idx < words.length {
+                        let is_live: bool8 = match word_idx < words.length {
                             true -> ((words[word_idx] & (1u64 << bit_idx)) != 0u64),
                             false -> false
                         };
@@ -1030,7 +1030,7 @@ public machine padding_is_canonical_zero(
 
 machine u64_slice_is_sorted(
     items: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     match items.length <= 1u64 {
         true -> true,
@@ -1040,7 +1040,7 @@ machine u64_slice_is_sorted(
     machine scan(
         items: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= items.length
         reaches none
         terminates by items.length - idx {
@@ -1058,8 +1058,8 @@ machine u64_slice_is_sorted(
 machine any_requirement_field_changing(
     requirement_field_ids: @[u64],
     changing_field_ids: @[u64],
-    changing_sorted: bool
-) -> bool
+    changing_sorted: bool8
+) -> bool8
     reaches none {
     transition changing_field_ids.length == 0u64 {
         true -> false,
@@ -1069,9 +1069,9 @@ machine any_requirement_field_changing(
     machine scan_reqs(
         reqs: @[u64],
         changing: @[u64],
-        changing_sorted: bool,
+        changing_sorted: bool8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= reqs.length
         reaches none
         terminates by reqs.length - idx {
@@ -1089,14 +1089,14 @@ machine any_requirement_field_changing(
 
 machine contains_u64(
     items: @[u64],
-    is_sorted: bool,
+    is_sorted: bool8,
     needle: u64
-) -> bool
+) -> bool8
     reaches none {
     match items.length == 0u64 {
         true -> false,
         false -> {
-            let dense_hit: bool = match needle > 0u64 {
+            let dense_hit: bool8 = match needle > 0u64 {
                 true -> {
                     let probe: u64 = needle - 1u64;
                     match probe < items.length {
@@ -1120,7 +1120,7 @@ machine contains_u64(
     machine contains_u64_sorted(
         items: @[u64],
         needle: u64
-    ) -> bool
+    ) -> bool8
         requires items.length > 0u64
         reaches none {
         let first: u64 = items[0u64];
@@ -1146,7 +1146,7 @@ machine contains_u64(
         needle: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= items.length
         requires span <= items.length - lo
         reaches none
@@ -1179,7 +1179,7 @@ machine contains_u64(
         items: @[u64],
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= items.length
         reaches none
         terminates by items.length - idx {

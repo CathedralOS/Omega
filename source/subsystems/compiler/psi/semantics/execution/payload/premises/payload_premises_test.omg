@@ -6,7 +6,7 @@ public trait PayloadPremisesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -27,10 +27,10 @@ machine verify_ranks_monotonic(
     rows: @[|pp|::PremiseRow],
     count: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_key: u64,
     prev_rank: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match count <= rows.length {

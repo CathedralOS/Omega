@@ -84,8 +84,8 @@ public data DynamicRegionRow [copy] {
     path: ResultPath;
     argument_index: u32;
     access: u8;
-    is_parameter_origin: bool;
-    input_region_valid: bool;
+    is_parameter_origin: bool8;
+    input_region_valid: bool8;
 }
 
 public data ResultSlot [copy] {
@@ -98,27 +98,27 @@ public data PacketOriginRow [copy] {
     structural_type: u64;
     parameter_index: u64;
     kind: u8;
-    has_empty_projection: bool;
-    ends_with_unknown_contents: bool;
-    is_copyable: bool;
-    is_exact_location: bool;
-    all_steps_inline_or_element: bool;
-    carries_hidden_contents: bool;
-    shared_accessible: bool;
-    mutable_accessible: bool;
+    has_empty_projection: bool8;
+    ends_with_unknown_contents: bool8;
+    is_copyable: bool8;
+    is_exact_location: bool8;
+    all_steps_inline_or_element: bool8;
+    carries_hidden_contents: bool8;
+    shared_accessible: bool8;
+    mutable_accessible: bool8;
 }
 
 public data UnknownPacketRow [copy] {
     path_handle: u64;
     origin_start: u64;
     origin_len: u64;
-    excluded_by_case_facts: bool;
+    excluded_by_case_facts: bool8;
 }
 
 public data ExtentClassifyResult [copy] {
     status: u64;
     extent: u64;
-    upgraded: bool;
+    upgraded: bool8;
     input_access: u8;
 }
 
@@ -126,12 +126,12 @@ public data OriginAccessCheckInput [copy] {
     extent: u64;
     parameter_access: u8;
     input_access: u8;
-    endpoint_admits: bool;
-    endpoint_is_reference: bool;
-    stored_admits: bool;
+    endpoint_admits: bool8;
+    endpoint_is_reference: bool8;
+    stored_admits: bool8;
     stored_ceiling_access: u8;
-    path_has_referent: bool;
-    path_accessible: bool;
+    path_has_referent: bool8;
+    path_accessible: bool8;
 }
 
 // =========================================================================
@@ -140,7 +140,7 @@ public data OriginAccessCheckInput [copy] {
 
 machine exact_projection_segment(
     segment: PathSegmentRow
-) -> bool {
+) -> bool8 {
     transition {
         segment.kind == SEG_FIXED_INDEX || segment.kind == SEG_REFERENT -> true,
         segment.kind == SEG_FIELD -> segment.payload != 0 && segment.payload <= 4294967295u64,
@@ -152,8 +152,8 @@ machine exact_projection_segment(
 // The capture owner supplies a stripped path only when a selector survived
 // as Element. An empty span uses the original enclosing path.
 public machine append_projection(
-    indirect: bool,
-    exact: bool,
+    indirect: bool8,
+    exact: bool8,
     stripped: @[ReferenceOriginProjection],
     raw: @[PathSegmentRow],
     destination: @mutable [ReferenceOriginProjection],
@@ -177,7 +177,7 @@ public machine append_projection(
         destination: @mutable [ReferenceOriginProjection],
         prefix_len: u64,
         index: u64,
-        has_element: bool
+        has_element: bool8
     ) -> ProjectionResult
         requires index <= stripped.length, prefix_len <= destination.length, stripped.length <= destination.length - prefix_len
         ensures result.count <= destination.length
@@ -191,7 +191,7 @@ public machine append_projection(
             index == stripped.length -> ProjectionResult { status: ERR_UNSUPPORTED_SEGMENT, count: prefix_len, .. },
             _ -> {
                 let step: ReferenceOriginProjection = stripped[index];
-                let element: bool = step.kind == PROJ_ELEMENT;
+                let element: bool8 = step.kind == PROJ_ELEMENT;
                 transition {
                     element && (step.segment.kind != 0 || step.segment.payload != 0) ->
                         ProjectionResult { status: ERR_UNSUPPORTED_SEGMENT, count: prefix_len, .. },
@@ -242,7 +242,7 @@ public const ERR_INVALID_RESULT_PATH: u64 = 24u64;
 // StructuralPathSegment orders Case before Field. FixedIndex follows both.
 machine segment_rank(
     kind: u64,
-    resolved: bool
+    resolved: bool8
 ) -> u64 {
     transition {
         resolved -> kind,
@@ -255,8 +255,8 @@ machine segment_rank(
 machine valid_segments(
     path: @[PathSegmentRow],
     index: u64,
-    resolved: bool
-) -> bool
+    resolved: bool8
+) -> bool8
     requires index <= path.length
     terminates by path.length - index {
     transition {
@@ -277,8 +277,8 @@ machine valid_segments(
 machine valid_path(
     segments: @[PathSegmentRow],
     path: ResultPath,
-    resolved: bool
-) -> bool {
+    resolved: bool8
+) -> bool8 {
     let start: u64 = path.start;
     let count: u64 = path.len;
     transition {
@@ -303,7 +303,7 @@ machine compare_paths(
     segments: @[PathSegmentRow],
     left: ResultPath,
     right: ResultPath,
-    resolved: bool
+    resolved: bool8
 ) -> i8 {
     let left_start: u64 = left.start;
     let left_len: u64 = left.len;
@@ -320,7 +320,7 @@ machine compare_paths(
         left: @[PathSegmentRow],
         right: @[PathSegmentRow],
         index: u64,
-        resolved: bool
+        resolved: bool8
     ) -> i8
         requires index <= left.length, index <= right.length
         terminates by left.length - index {
@@ -356,7 +356,7 @@ public machine validate_literal_view_contract(
         regions: @[DynamicRegionRow],
         parameter_count: u64,
         index: u64,
-        advertised: bool
+        advertised: bool8
     ) -> u64
         requires index <= regions.length
         terminates by regions.length - index {
@@ -406,7 +406,7 @@ public machine check_unresolved_slots_are_views(
         paths: @[ResultPath],
         segments: @[PathSegmentRow],
         index: u64,
-        ordered: bool
+        ordered: bool8
     ) -> PathInventory
         requires index <= paths.length
         terminates by paths.length - index {
@@ -422,7 +422,7 @@ public machine check_unresolved_slots_are_views(
         views: @[ResultPath],
         segments: @[PathSegmentRow],
         path: ResultPath,
-        ordered: bool,
+        ordered: bool8,
         cursor: u64
     ) -> u64
         requires cursor <= views.length
@@ -448,7 +448,7 @@ public machine check_unresolved_slots_are_views(
         path: ResultPath,
         start: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires start <= views.length, count <= views.length - start
         terminates by count {
         transition {
@@ -476,8 +476,8 @@ public machine check_unresolved_slots_are_views(
         unresolved: @[ResultPath],
         views: @[ResultPath],
         segments: @[PathSegmentRow],
-        queries_ordered: bool,
-        views_ordered: bool,
+        queries_ordered: bool8,
+        views_ordered: bool8,
         index: u64,
         cursor: u64
     ) -> u64
@@ -505,8 +505,8 @@ public machine check_unresolved_slots_are_views(
 }
 
 data PathInventory [copy] {
-    valid: bool;
-    ordered: bool;
+    valid: bool8;
+    ordered: bool8;
 }
 
 // =========================================================================
@@ -540,7 +540,7 @@ public machine validate_unknown_packets(
     machine in_order(
         packets: @[UnknownPacketRow],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= packets.length
         terminates by packets.length - index {
         transition {
@@ -569,7 +569,7 @@ public machine validate_unknown_packets(
         packets: @[UnknownPacketRow],
         indices: @mutable [u64],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= packets.length, packets.length == indices.length
         terminates by packets.length - index {
         transition index < packets.length {
@@ -662,8 +662,8 @@ public machine validate_unknown_packet(
         expected_type: u64,
         parameter_count: u64
     ) -> u64 {
-        let produced: bool = origin.kind == PACKET_PRODUCED;
-        let incoming: bool = origin.kind == PACKET_INCOMING_SLOT || (origin.kind == PACKET_INCOMING_CONTENTS && origin.has_empty_projection);
+        let produced: bool8 = origin.kind == PACKET_PRODUCED;
+        let incoming: bool8 = origin.kind == PACKET_INCOMING_SLOT || (origin.kind == PACKET_INCOMING_CONTENTS && origin.has_empty_projection);
         transition {
             !produced && (!incoming || !origin.ends_with_unknown_contents || origin.parameter_index >= parameter_count) -> ERR_UNKNOWN_BAD_PRODUCER,
             origin.structural_type != expected_type -> ERR_UNKNOWN_TYPE_MISMATCH,
@@ -683,10 +683,10 @@ public machine validate_unknown_packet(
 
 public machine classify_reference_origin_extent(
     origin_kind: u64,
-    is_native_enclosing: bool,
-    has_window: bool,
+    is_native_enclosing: bool8,
+    has_window: bool8,
     projection: ProjectionResult,
-    upgraded_mutability: bool,
+    upgraded_mutability: bool8,
     leaf_access: u8
 ) -> ExtentClassifyResult {
     transition {
@@ -719,9 +719,9 @@ public machine classify_reference_origin_extent(
 public machine validate_reference_origin_access_and_escape(
     input: OriginAccessCheckInput
 ) -> u64 {
-    let projected: bool = input.extent == EXTENT_PROJECTED;
-    let crosses_reference: bool = projected && !input.endpoint_admits;
-    let parameter_admits: bool = |caps|::access_tag_admits(input.input_access, input.parameter_access);
+    let projected: bool8 = input.extent == EXTENT_PROJECTED;
+    let crosses_reference: bool8 = projected && !input.endpoint_admits;
+    let parameter_admits: bool8 = |caps|::access_tag_admits(input.input_access, input.parameter_access);
     transition {
         !projected && input.extent != EXTENT_WITHIN_REGION -> ERR_ORIGIN_NON_STATIC,
         crosses_reference && (!input.endpoint_is_reference || !input.stored_admits) -> ERR_ORIGIN_CHANGES_REFERENT,
@@ -756,7 +756,7 @@ public machine match_sorted_leaves_to_unique_slots(
         leaves: @[ResultPath],
         segments: @[PathSegmentRow],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= leaves.length
         terminates by leaves.length - index {
         transition {

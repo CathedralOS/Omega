@@ -22,7 +22,7 @@ public data ProviderStorageRequest [copy] {
 }
 
 public data ProviderExtentMeta [copy] {
-    has_provider_issuance: bool;
+    has_provider_issuance: bool8;
     address_space: u64;
     era: u64;
     base: u64;
@@ -39,26 +39,26 @@ public data ProviderStorageSupply [copy] {
     admission: ProviderAdmissionMeta;
     backing_allocation_id: u64;
     backing_byte_length: u64;
-    loan_restriction_ok: bool;
+    loan_restriction_ok: bool8;
 }
 
 public data DynamicAllocationRow [copy] {
-    live: bool;
-    is_host_backing: bool;
+    live: bool8;
+    is_host_backing: bool8;
     backing_allocation_id: u64;
     extent: ProviderExtentMeta;
     admission: ProviderAdmissionMeta;
 }
 
 public data DynamicDescriptorRow [copy] {
-    live: bool;
+    live: bool8;
     owner_place_id: u64;
     binding: |storage|::ProviderStorageBinding;
 }
 
 public data BindSupplyOutcome [copy] {
     status: u8;
-    reused_allocation: bool;
+    reused_allocation: bool8;
     allocation_slot: u64;
     descriptor_slot: u64;
     binding: |storage|::ProviderStorageBinding;
@@ -117,7 +117,7 @@ machine fail_supply(
 public machine extent_equals(
     left: ProviderExtentMeta,
     right: ProviderExtentMeta
-) -> bool {
+) -> bool8 {
     left.has_provider_issuance == right.has_provider_issuance && left.address_space == right.address_space && left.era == right.era && left.base == right.base
         && left.length == right.length
 }
@@ -127,15 +127,15 @@ public machine ranges_overlap(
     left_end: u64,
     right_start: u64,
     right_end: u64
-) -> bool {
+) -> bool8 {
     left_start < right_end && right_start < left_end
 }
 
 data ScanAllocationsOutcome [copy] {
     status: u8;
-    found_existing: bool;
+    found_existing: bool8;
     existing_slot: u64;
-    has_vacant: bool;
+    has_vacant: bool8;
     vacant_slot: u64;
 }
 
@@ -145,9 +145,9 @@ machine scan_dynamic_allocations(
     limit: u64,
     supply: ProviderStorageSupply,
     supply_end: u64,
-    found_existing: bool,
+    found_existing: bool8,
     existing_slot: u64,
-    has_vacant: bool,
+    has_vacant: bool8,
     vacant_slot: u64
 ) -> ScanAllocationsOutcome
     requires limit <= allocations.length
@@ -166,7 +166,7 @@ machine scan_dynamic_allocations(
             let row: DynamicAllocationRow = allocations[cursor];
             transition !row.live {
                 true -> {
-                    let next_has_vacant: bool = true;
+                    let next_has_vacant: bool8 = true;
                     let next_vacant_slot: u64 = match has_vacant {
                         true -> vacant_slot,
                         _ -> cursor
@@ -196,9 +196,9 @@ machine scan_dynamic_allocations(
                                         vacant_slot: 0u64
                                     },
                                 false -> {
-                                    let same_ext: bool = extent_equals(row.extent, supply.extent);
-                                    let same_receipt: bool = row.admission.receipt_id == supply.admission.receipt_id;
-                                    let same_profile: bool = row.admission.profile_identity == supply.admission.profile_identity;
+                                    let same_ext: bool8 = extent_equals(row.extent, supply.extent);
+                                    let same_receipt: bool8 = row.admission.receipt_id == supply.admission.receipt_id;
+                                    let same_profile: bool8 = row.admission.profile_identity == supply.admission.profile_identity;
                                     transition !same_ext || !same_receipt || !same_profile {
                                         true ->
                                             ScanAllocationsOutcome {
@@ -225,12 +225,12 @@ machine scan_dynamic_allocations(
                             }
                         },
                         false -> {
-                            let row_end_valid: bool = row.extent.base <= U64_MAX_SUPPLY - row.extent.length;
+                            let row_end_valid: bool8 = row.extent.base <= U64_MAX_SUPPLY - row.extent.length;
                             let row_end: u64 = match row_end_valid {
                                 true -> row.extent.base +% row.extent.length,
                                 _ -> U64_MAX_SUPPLY
                             };
-                            let overlaps: bool = row.extent.address_space == supply.extent.address_space && row.extent.era == supply.extent.era
+                            let overlaps: bool8 = row.extent.address_space == supply.extent.address_space && row.extent.era == supply.extent.era
                                 && (!row_end_valid || ranges_overlap(row.extent.base, row_end, supply.extent.base, supply_end));
                             transition overlaps {
                                 true ->
@@ -264,7 +264,7 @@ machine scan_dynamic_allocations(
 
 data ScanDescriptorsOutcome [copy] {
     status: u8;
-    has_vacant: bool;
+    has_vacant: bool8;
     vacant_slot: u64;
 }
 
@@ -273,11 +273,11 @@ machine scan_dynamic_descriptors(
     cursor: u64,
     limit: u64,
     home_owner_place_id: u64,
-    check_existing_allocation: bool,
+    check_existing_allocation: bool8,
     existing_allocation_slot: u64,
     request_offset: u64,
     request_offset_end: u64,
-    has_vacant: bool,
+    has_vacant: bool8,
     vacant_slot: u64
 ) -> ScanDescriptorsOutcome
     requires limit <= descriptors.length
@@ -318,10 +318,10 @@ machine scan_dynamic_descriptors(
                                 vacant_slot: 0u64
                             },
                         false -> {
-                            let same_alloc: bool = check_existing_allocation && row.binding.allocation_slot == existing_allocation_slot;
-                            let binding_overflows: bool = row.binding.offset > U64_MAX_SUPPLY - row.binding.length;
+                            let same_alloc: bool8 = check_existing_allocation && row.binding.allocation_slot == existing_allocation_slot;
+                            let binding_overflows: bool8 = row.binding.offset > U64_MAX_SUPPLY - row.binding.length;
                             let other_end: u64 = row.binding.offset +% row.binding.length;
-                            let overlaps: bool = same_alloc && (binding_overflows || ranges_overlap(
+                            let overlaps: bool8 = same_alloc && (binding_overflows || ranges_overlap(
                                 row.binding.offset,
                                 other_end,
                                 request_offset,

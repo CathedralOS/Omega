@@ -11,7 +11,7 @@ public trait BackingAndWritesTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -116,7 +116,7 @@ machine resolved_backings_contains_step(
     expected_kind: u64,
     expected_place_id: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires written_count <= resolved.length && step_index <= written_count
     terminates by written_count - step_index {
     match step_index < written_count {
@@ -137,7 +137,7 @@ machine exposed_writes_contains_step(
     expected_slot: u64,
     expected_lineage_id: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires written_count <= writes.length && step_index <= written_count
     terminates by written_count - step_index {
     match step_index < written_count {
@@ -250,7 +250,7 @@ public machine test_window_containment_enclosing_allocation_and_competing_select
     assert_true(!|backing_and_writes|::backing_definitely_contains(@segment_pool[..], @regions[..], window_built.backing, whole_built.backing));
     assert_true(!|backing_and_writes|::backing_definitely_contains(@segment_pool[..], @regions[..], whole_built.backing, window_built.backing));
     assert_true(|backing_and_writes|::backing_contains_reborrow(@segment_pool[..], @regions[..], whole_built.backing, window_built.backing));
-    let no_crossed: [bool; 1] = [false];
+    let no_crossed: [bool8; 1] = [false];
     assert_true(!|backing_and_writes|::relative_suffix_range(@segment_pool[..], @regions[..], window_built.backing, whole_built.backing, @no_crossed[..]).found);
 
     // Enclosing allocation truncates after nearest Referent, or to 0 when none.
@@ -590,8 +590,8 @@ public machine test_storage_backing_routes_subjects_and_transfer_guards()
         subject_segment_offset: 0u64,
         subject_segment_count: 2u64
     };
-    let uncrossed_blocks: [bool; 3] = [false, false, false];
-    let crossed_blocks: [bool; 3] = [false, true, false];
+    let uncrossed_blocks: [bool8; 3] = [false, false, false];
+    let crossed_blocks: [bool8; 3] = [false, true, false];
     let empty_regions: [|backing_and_writes|::CapturedStorageRegion; 1] = [make_exact_region(1u64, 0u64, 1u64)];
 
     assert_true(|backing_and_writes|::inline_borrowed_input_owner(@segment_pool[..], parent_subject, 1u64, 0u64, 1u64) == 1u64);
@@ -1178,9 +1178,9 @@ public machine test_view_payload_backing_resolution_and_refusals()
 machine write_route(
     kind: u64,
     value: u64,
-    operation_safety: bool,
-    captured: bool,
-    is_call: bool
+    operation_safety: bool8,
+    captured: bool8,
+    is_call: bool8
 ) -> u64 {
     |backing_and_writes|::classify_view_write_operation(|backing_and_writes|::ViewWriteOperationInput {
         operation: |view_cells|::IndexedViewOperation {
@@ -1256,8 +1256,8 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
         make_segment(|backing_and_writes|::SEGMENT_REFERENT, 0u64),
         make_segment(|backing_and_writes|::SEGMENT_FIELD, 2u64)
     ];
-    let shared_at_referent: [bool; 3] = [false, true, false];
-    let mutable_at_referent: [bool; 3] = [false, false, false];
+    let shared_at_referent: [bool8; 3] = [false, true, false];
+    let mutable_at_referent: [bool8; 3] = [false, false, false];
     assert_true(|backing_and_writes|::path_crosses_shared_reference(@path_segments[..], @shared_at_referent[..]));
     assert_true(!|backing_and_writes|::path_crosses_shared_reference(@path_segments[..], @mutable_at_referent[..]));
     assert_true(|backing_and_writes|::descriptor_slot_is_writable_view(
@@ -1304,7 +1304,7 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
     let predecessor_sources: [u64; 3] = [0u64, 1u64, 1u64];
     let target_flow_indices: [u64; 1] = [2u64];
     let no_missing_predecessors: [u64; 0] = [];
-    mutable relevant: [bool; 4];
+    mutable relevant: [bool8; 4];
     mutable stack: [u64; 8];
 
     let _remaining: u64 = |backing_and_writes|::mark_relevant_flow_positions(
@@ -1415,7 +1415,7 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
     let pred_sources: [u64; 1] = [0u64];
     let target_seeds: [u64; 1] = [2u64];
     let no_missing: [u64; 0] = [];
-    mutable tmp_rel: [bool; 4];
+    mutable tmp_rel: [bool8; 4];
     let ov_rel: u64 = |backing_and_writes|::mark_relevant_flow_positions(
         4u64,
         @bad_pred_offsets[..],
@@ -1576,7 +1576,7 @@ public machine test_fail_closed_bounds_enum_and_empty_projection_guards()
     assert_true(bad_desc_res.status == |backing_and_writes|::PAYLOAD_STATUS_FOREIGN);
 
     // Mismatched slice lengths in path_crosses_shared_reference fail closed (true).
-    let short_flags: [bool; 1] = [false];
+    let short_flags: [bool8; 1] = [false];
     assert_true(|backing_and_writes|::path_crosses_shared_reference(@segment_pool[..], @short_flags[..]));
 
     // SHAPE_SCALAR / SHAPE_ATOMIC return INVENTORY_ROUTE_EMPTY; SHAPE_INVALID / unknown return INVENTORY_ROUTE_ERR_FOREIGN.

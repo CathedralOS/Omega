@@ -114,7 +114,7 @@ public machine select(
 machine same_alias(
     value: Library,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let digest: [u8; 32] = |hashes|::content_identity(name);
     |views|::view_bytes_equal(@value.alias_digest[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..])
 }
@@ -133,7 +133,7 @@ public machine current(
     digest: [u8; 32],
     bytes: @[u8],
     inventory: @[|member|::Entry]
-) -> bool {
+) -> bool8 {
     let record: |leaf|::Record = value.record;
     let slot: u64 = record.slot;
     let used: u64 = plan.normalized_pool_len;

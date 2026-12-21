@@ -59,7 +59,7 @@ public data WorkspaceMemberObservationSummary [copy] {
     member_path_id: u64;
     package_name_id: u64;
     declaration_kind: u8;
-    inventory_matches_root_subtree: bool;
+    inventory_matches_root_subtree: bool8;
     declaration_byte_length: u64;
     declaration_commitment: [u8; 32];
 }
@@ -78,20 +78,20 @@ public data RecordedGitVerificationInput [copy] {
     resolution_kind: u8;
     recorded_nav_kind: u8;
     recorded_member_path_id: u64;
-    storage_identity_before_ok: bool;
-    storage_identity_after_ok: bool;
+    storage_identity_before_ok: bool8;
+    storage_identity_after_ok: bool8;
     recovered_lineage_id: u64;
-    recovered_commit_matches: bool;
-    recovered_tree_matches: bool;
-    recovered_has_member: bool;
+    recovered_commit_matches: bool8;
+    recovered_tree_matches: bool8;
+    recovered_has_member: bool8;
     recovered_member_path_id: u64;
 }
 
 public data DirectoryIdentityToken [copy] {
     device_id: u64;
     inode_id: u64;
-    is_symlink: bool;
-    is_directory: bool;
+    is_symlink: bool8;
+    is_directory: bool8;
 }
 
 public data ProjectDirectoriesState [copy] {
@@ -150,7 +150,7 @@ public machine derive_build_declaration_commitment(
 public machine commitments_equal(
     left_digest: [u8; 32],
     right_digest: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     compare_loop(left_digest, right_digest, 0u64)
 
@@ -158,7 +158,7 @@ public machine commitments_equal(
         left_bytes: [u8; 32],
         right_bytes: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
         reaches none {
@@ -210,7 +210,7 @@ public machine account_declaration_bytes(
 
 public machine validate_executed_workspace_selection_plan(
     selected_package_name_id: u64,
-    root_is_settled: bool,
+    root_is_settled: bool8,
     root_declaration_kind: u8,
     declared_member_count: u64,
     root_declaration_bytes: @[u8],
@@ -273,7 +273,7 @@ public machine validate_executed_workspace_selection_plan(
         target_name_id: u64,
         limit_index: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
         terminates by limit_index - scan_index
         reaches none {
@@ -292,7 +292,7 @@ public machine validate_executed_workspace_selection_plan(
         target_path_id: u64,
         limit_index: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
         terminates by limit_index - scan_index
         reaches none {
@@ -310,7 +310,7 @@ public machine validate_executed_workspace_selection_plan(
         target_pkg_id: u64,
         members: @[WorkspaceMemberObservationSummary],
         running_bytes: u64,
-        found_selected: bool,
+        found_selected: bool8,
         selected_idx: u64,
         selected_path: u64,
         root_hash: [u8; 32],
@@ -397,7 +397,7 @@ public machine validate_executed_workspace_selection_plan(
                                                             root_commitment: root_hash
                                                         },
                                                     false -> {
-                                                        let now_found: bool = found_selected || member.package_name_id == target_pkg_id;
+                                                        let now_found: bool8 = found_selected || member.package_name_id == target_pkg_id;
                                                         let next_idx: u64 = match member.package_name_id == target_pkg_id {
                                                             true -> member_index,
                                                             false -> selected_idx
@@ -462,7 +462,7 @@ public machine verify_recorded_git_recovery(
                     match !input.storage_identity_before_ok || !input.storage_identity_after_ok {
                         true -> RECORDED_GIT_ERR_STORAGE_IDENTITY,
                         false -> {
-                            let navigation_agrees: bool = match input.recorded_nav_kind {
+                            let navigation_agrees: bool8 = match input.recorded_nav_kind {
                                 0u8 -> !input.recovered_has_member,
                                 1u8 -> input.recovered_has_member && input.recovered_member_path_id == input.recorded_member_path_id,
                                 _ -> false

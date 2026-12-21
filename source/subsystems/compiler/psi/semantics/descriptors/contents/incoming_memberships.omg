@@ -20,14 +20,14 @@ public data ProjectedQualRow [copy] {
 }
 
 public data IncomingSelectResult [copy] {
-    valid: bool;
+    valid: bool8;
     carrier_id: u64;
     qual_count: u64;
-    used_uniform_fast_path: bool;
+    used_uniform_fast_path: bool8;
 }
 
 data FixedIndexScanSummary [copy] {
-    has_fixed_index: bool;
+    has_fixed_index: bool8;
     distinct_in_bounds_count: u64;
 }
 
@@ -36,7 +36,7 @@ machine contains_domain_loop(
     count: u64,
     target: u64,
     value_index: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires value_index <= count
     terminates by count - value_index {
@@ -142,7 +142,7 @@ machine scan_fixed_indices_loop(
     array_length: u64,
     bit_capacity: u64,
     row_index: u64,
-    has_fixed_index: bool,
+    has_fixed_index: bool8,
     distinct_in_bounds_count: u64,
     seen_words: @mutable [u64]
 ) -> FixedIndexScanSummary
@@ -212,7 +212,7 @@ machine domain_covers_all_indices_loop(
     row_index: u64,
     covered_count: u64,
     seen_words: @mutable [u64]
-) -> bool
+) -> bool8
     requires seen_words.length <= MAX_UNBOUNDED_SEEN_WORDS
     requires bit_capacity == seen_words.length * 64u64
     requires array_length <= bit_capacity
@@ -408,7 +408,7 @@ machine collect_all_elements_loop(
 machine has_any_fixed_index_loop(
     rows: @[ProjectedQualRow],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
     terminates by rows.length - row_index {
     transition (row_index == rows.length) {

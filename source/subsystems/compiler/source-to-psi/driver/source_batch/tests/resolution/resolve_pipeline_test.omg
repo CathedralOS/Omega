@@ -17,7 +17,7 @@ public trait ResolvePipelineTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -842,7 +842,7 @@ machine selects(
     symbols: @[u32],
     expected: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= symbols.length
     terminates by symbols.length - index {
     transition {
@@ -1812,7 +1812,7 @@ public machine test_array_elements_consume_affine_values_once()
 
     machine operands(
         workspace: @|envelope|::Stage06Workspace,
-        moved: bool
+        moved: bool8
     )
         crashes? Trap {
         let count: u64 = workspace.lowered.arg_count as u64;
@@ -2259,14 +2259,14 @@ public machine test_checked_application_publishes_division_and_remainder()
     machine operands(
         published: @|envelope|::CanonicalPsiartWorkspace,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 8
         terminates by 8 - index {
         transition {
             index == 8 -> true,
             published.input.struct_ops[index].id_a != 1 || published.input.struct_ops[index].id_b != 2 -> false,
             _ -> {
-                let valid: bool = match index < 6 {
+                let valid: bool8 = match index < 6 {
                     true ->
                         (published.input.struct_ops[index].op_tag as u64) == 27 + index && published.input.struct_ops[index].id_c == index + 1
                             && published.input.evidence_seals[index].obligation_id == index + 1 && published.input.evidence_seals[index].machine_id == 1
@@ -2304,7 +2304,7 @@ public machine test_source_publishes_division_obligations()
     machine sites(
         published: @|envelope|::CanonicalPsiartWorkspace,
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= 6
         terminates by 6 - slot {
         transition slot < 6 {
@@ -2758,7 +2758,7 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
 
     machine check(
         source: @[u8],
-        expected: bool,
+        expected: bool8,
         workspace: @mutable |envelope|::Stage06Workspace,
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
@@ -3413,7 +3413,7 @@ public machine test_exact_cast_checks_the_entire_operand_interval()
 
     machine check(
         source: @[u8],
-        fits: bool,
+        fits: bool8,
         ws: @mutable |envelope|::Stage06Workspace
     )
         crashes? Trap {
@@ -3535,7 +3535,7 @@ public machine test_application_publishes_lossless_integer_casts()
 
     machine check(
         source: @[u8],
-        accepted: bool,
+        accepted: bool8,
         ws: @mutable |envelope|::Stage06Workspace,
         output: @mutable |envelope|::ApplicationPublicationWorkspace,
         buffer: @mutable [u8]
@@ -3681,7 +3681,7 @@ public machine test_match_argument_bounds_include_every_arrival()
 
     machine check_sum(
         ws: @|envelope|::Stage06Workspace,
-        proved: bool,
+        proved: bool8,
         maximum: u64
     )
         crashes? Trap {
@@ -4590,7 +4590,7 @@ public machine test_source_publishes_trapping_division_and_remainder()
         artifact: @[u8],
         row: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= artifact.length
         terminates by artifact.length - offset {
         transition {

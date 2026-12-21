@@ -35,7 +35,7 @@ public data UnoptimizedBody [copy] {
     machine_id: u64;
     op_start: u64;
     op_count: u64;
-    has_machine: bool;
+    has_machine: bool8;
     cap_start: u64;
     cap_count: u64;
 }
@@ -44,7 +44,7 @@ machine contains_u64(
     items: @[u64],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -61,7 +61,7 @@ machine bodies_contain_machine(
     bodies: @[UnoptimizedBody],
     machine_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bodies.length
     terminates by bodies.length - idx {
     match idx >= bodies.length {
@@ -78,7 +78,7 @@ machine is_known_machine(
     known_machines: @[u64],
     bodies: @[UnoptimizedBody],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     match contains_u64(known_machines, machine_id, 0u64) {
         true -> true,
         false -> bodies_contain_machine(bodies, machine_id, 0u64)
@@ -89,7 +89,7 @@ machine bodies_strictly_increasing(
     bodies: @[UnoptimizedBody],
     idx: u64,
     prev_id: u64
-) -> bool
+) -> bool8
     requires idx <= bodies.length
     terminates by bodies.length - idx {
     match idx >= bodies.length {
@@ -107,7 +107,7 @@ machine bodies_strictly_increasing(
 public machine same_contribution(
     left: UnoptimizedOp,
     right: UnoptimizedOp
-) -> bool {
+) -> bool8 {
     match left.kind == right.kind {
         false -> false,
         true -> left.target_id == right.target_id
@@ -119,7 +119,7 @@ machine retained_has_contribution(
     start: u64,
     rem: u64,
     current: UnoptimizedOp
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> false,
@@ -188,7 +188,7 @@ machine validate_op(
                         false ->
                             match op.kind == OP_BOUNDARY_INVOCATION {
                                 true -> {
-                                    let bad_site: bool = match op.site_role == SITE_INVOKE_NO_NORMAL {
+                                    let bad_site: bool8 = match op.site_role == SITE_INVOKE_NO_NORMAL {
                                         true -> true,
                                         false -> op.site_role == SITE_CLEANUP
                                     };

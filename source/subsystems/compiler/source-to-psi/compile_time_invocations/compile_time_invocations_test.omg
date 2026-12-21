@@ -33,7 +33,7 @@ public trait CompileTimeInvocationsTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -112,7 +112,7 @@ machine check_frontier(
     // Positive twin: acyclic 2-round demand schedule settles cleanly with authenticated route.
     mutable reach_pending: [|demand_order_pkg|::SymbolKey; 128] = zero_value::<[|demand_order_pkg|::SymbolKey; 128]>();
     mutable reach_described: [|demand_order_pkg|::SymbolKey; 128] = zero_value::<[|demand_order_pkg|::SymbolKey; 128]>();
-    mutable reach_visited: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable reach_visited: [bool8; 64] = zero_value::<[bool8; 64]>();
     mutable reach_source: [|demand_order_pkg|::SymbolKey; 64] = zero_value::<[|demand_order_pkg|::SymbolKey; 64]>();
     mutable reach_executed: [|demand_order_pkg|::SymbolKey; 64] = zero_value::<[|demand_order_pkg|::SymbolKey; 64]>();
     mutable value_slots: [|demanded_values_pkg|::ValueSlot; 32] = zero_value::<[|demanded_values_pkg|::ValueSlot; 32]>();
@@ -123,13 +123,13 @@ machine check_frontier(
     mutable settle_holder_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
     mutable settle_exec_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
     mutable settle_exec_buffer: [|demand_order_pkg|::SymbolKey; 256] = zero_value::<[|demand_order_pkg|::SymbolKey; 256]>();
-    mutable settle_waits_self: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable settle_waits_self: [bool8; 32] = zero_value::<[bool8; 32]>();
     mutable settle_waiting_for: [u32; 32] = zero_value::<[u32; 32]>();
     mutable settle_need_starts: [u32; 33] = zero_value::<[u32; 33]>();
     mutable settle_needs: [u32; 128] = zero_value::<[u32; 128]>();
     mutable settle_reader_starts: [u32; 33] = zero_value::<[u32; 33]>();
     mutable settle_readers: [u32; 128] = zero_value::<[u32; 128]>();
-    mutable settle_settled: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable settle_settled: [bool8; 32] = zero_value::<[bool8; 32]>();
     mutable settle_ready: [u32; 32] = zero_value::<[u32; 32]>();
     mutable settle_held_scratch: [|demand_order_pkg|::HolderEntry; 128] = zero_value::<[|demand_order_pkg|::HolderEntry; 128]>();
     mutable settle_reader_counts_scratch: [u32; 32] = zero_value::<[u32; 32]>();
@@ -505,8 +505,8 @@ machine check_constant(
     mutable init_jobs: [|const_init_pkg|::InitJobRow; 16];
     mutable wanted_symbols: [|const_val_pkg|::SymbolKey; 16];
     mutable receipt_slots: [|const_val_pkg|::ReceiptSlot; 16];
-    mutable override_used: [bool; 8];
-    mutable default_used: [bool; 8];
+    mutable override_used: [bool8; 8];
+    mutable default_used: [bool8; 8];
     mutable working_symbols: [|const_val_pkg|::SymbolKey; 16];
     mutable reached_symbols: [|const_val_pkg|::SymbolKey; 16];
     mutable visited_symbols: [|const_val_pkg|::SymbolKey; 16];
@@ -1105,7 +1105,7 @@ machine check_layout_plans(
     // Positive twin: reflection, canonical ordering, fixed-record plan, and tagged-sum plan all succeed.
     mutable normalized_retired: [u64; 64];
     mutable record_key_index_scratch: [|layout_validate_pkg|::KeyIndex; 64];
-    mutable record_has_group_scratch: [bool; 64];
+    mutable record_has_group_scratch: [bool8; 64];
     mutable record_groups_scratch: [u64; 64];
     mutable record_field_entries_scratch: [|layout_validate_pkg|::FieldEntryRow; 64];
     mutable record_spans_scratch: [|overlay_geom|::FieldBits; 512];
@@ -1114,8 +1114,8 @@ machine check_layout_plans(
     mutable record_out_overlay_groups: [u64; 64];
     mutable tagged_tags_scratch: [|layout_tagged_pkg|::KeyValuePair; 64];
     mutable tagged_offsets_scratch: [|layout_tagged_pkg|::KeyValuePair; 64];
-    mutable tagged_used_tags_scratch: [bool; 64];
-    mutable tagged_used_offsets_scratch: [bool; 64];
+    mutable tagged_used_tags_scratch: [bool8; 64];
+    mutable tagged_used_offsets_scratch: [bool8; 64];
     mutable tagged_field_order_scratch: [u64; 64];
     mutable tagged_case_order_scratch: [u64; 32];
     mutable tagged_live_scratch: [|tagged_geom|::ByteRange; 128];
@@ -1349,13 +1349,13 @@ public machine test_empty_schedule_accepts_any_positive_round_limit()
 
     let empty_spans: [|demand_order_pkg|::SliceSpan; 0] = [];
     let empty_syms: [|demand_order_pkg|::SymbolKey; 0] = [];
-    let empty_self: [bool; 0] = [];
+    let empty_self: [bool8; 0] = [];
     mutable counts: [u32; 0];
     mutable need_starts: [u32; 1];
     mutable reader_starts: [u32; 1];
     mutable needs: [u32; 0];
     mutable readers: [u32; 0];
-    mutable settled: [bool; 0];
+    mutable settled: [bool8; 0];
     mutable ready: [u32; 0];
     mutable held: [|demand_order_pkg|::HolderEntry; 0];
     mutable reader_counts: [u32; 0];
@@ -1392,7 +1392,7 @@ machine fill_chain_schedule(
     holder_symbols: @mutable [|demand_order_pkg|::SymbolKey],
     read_spans: @mutable [|demand_order_pkg|::SliceSpan],
     read_symbols: @mutable [|demand_order_pkg|::SymbolKey],
-    waits_for_itself: @mutable [bool],
+    waits_for_itself: @mutable [bool8],
     node_index: u64,
     node_count: u64
 )
@@ -1554,7 +1554,7 @@ machine check_chain_schedule(
     mutable holder_symbols: [|demand_order_pkg|::SymbolKey; 40] = zero_value::<[|demand_order_pkg|::SymbolKey; 40]>();
     mutable read_spans: [|demand_order_pkg|::SliceSpan; 40] = zero_value::<[|demand_order_pkg|::SliceSpan; 40]>();
     mutable read_symbols: [|demand_order_pkg|::SymbolKey; 40] = zero_value::<[|demand_order_pkg|::SymbolKey; 40]>();
-    mutable waits_for_itself: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable waits_for_itself: [bool8; 40] = zero_value::<[bool8; 40]>();
     fill_chain_schedule(
         @mutable holder_spans[..],
         @mutable holder_symbols[..],
@@ -1570,7 +1570,7 @@ machine check_chain_schedule(
     mutable needs: [u32; 40] = zero_value::<[u32; 40]>();
     mutable reader_starts: [u32; 41] = zero_value::<[u32; 41]>();
     mutable readers: [u32; 40] = zero_value::<[u32; 40]>();
-    mutable settled: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable settled: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable ready: [u32; 40] = zero_value::<[u32; 40]>();
     mutable held_scratch: [|demand_order_pkg|::HolderEntry; 40] = zero_value::<[|demand_order_pkg|::HolderEntry; 40]>();
     mutable reader_counts_scratch: [u32; 40] = zero_value::<[u32; 40]>();
@@ -1696,7 +1696,7 @@ machine wide_frontier(
 
     mutable reach_pending: [|demand_order_pkg|::SymbolKey; 80] = zero_value::<[|demand_order_pkg|::SymbolKey; 80]>();
     mutable reach_described: [|demand_order_pkg|::SymbolKey; 80] = zero_value::<[|demand_order_pkg|::SymbolKey; 80]>();
-    mutable reach_visited: [bool; 72] = zero_value::<[bool; 72]>();
+    mutable reach_visited: [bool8; 72] = zero_value::<[bool8; 72]>();
     mutable reach_source: [|demand_order_pkg|::SymbolKey; 72] = zero_value::<[|demand_order_pkg|::SymbolKey; 72]>();
     mutable reach_executed: [|demand_order_pkg|::SymbolKey; 72] = zero_value::<[|demand_order_pkg|::SymbolKey; 72]>();
     mutable value_slots: [|demanded_values_pkg|::ValueSlot; 4] = zero_value::<[|demanded_values_pkg|::ValueSlot; 4]>();
@@ -1707,13 +1707,13 @@ machine wide_frontier(
     mutable settle_holder_spans: [|demand_order_pkg|::SliceSpan; 4] = zero_value::<[|demand_order_pkg|::SliceSpan; 4]>();
     mutable settle_exec_spans: [|demand_order_pkg|::SliceSpan; 4] = zero_value::<[|demand_order_pkg|::SliceSpan; 4]>();
     mutable settle_exec_buffer: [|demand_order_pkg|::SymbolKey; 8] = zero_value::<[|demand_order_pkg|::SymbolKey; 8]>();
-    mutable settle_waits_self: [bool; 4] = zero_value::<[bool; 4]>();
+    mutable settle_waits_self: [bool8; 4] = zero_value::<[bool8; 4]>();
     mutable settle_waiting_for: [u32; 4] = zero_value::<[u32; 4]>();
     mutable settle_need_starts: [u32; 5] = zero_value::<[u32; 5]>();
     mutable settle_needs: [u32; 8] = zero_value::<[u32; 8]>();
     mutable settle_reader_starts: [u32; 5] = zero_value::<[u32; 5]>();
     mutable settle_readers: [u32; 8] = zero_value::<[u32; 8]>();
-    mutable settle_settled: [bool; 4] = zero_value::<[bool; 4]>();
+    mutable settle_settled: [bool8; 4] = zero_value::<[bool8; 4]>();
     mutable settle_ready: [u32; 4] = zero_value::<[u32; 4]>();
     mutable settle_held_scratch: [|demand_order_pkg|::HolderEntry; 8] = zero_value::<[|demand_order_pkg|::HolderEntry; 8]>();
     mutable settle_reader_counts_scratch: [u32; 4] = zero_value::<[u32; 4]>();
@@ -2202,7 +2202,7 @@ machine wide_plans(
 
     mutable normalized_retired: [u64; 72];
     mutable record_key_index_scratch: [|layout_validate_pkg|::KeyIndex; 72];
-    mutable record_has_group_scratch: [bool; 72];
+    mutable record_has_group_scratch: [bool8; 72];
     mutable record_groups_scratch: [u64; 72];
     mutable record_field_entries_scratch: [|layout_validate_pkg|::FieldEntryRow; 72];
     mutable record_spans_scratch: [|overlay_geom|::FieldBits; 72];
@@ -2211,8 +2211,8 @@ machine wide_plans(
     mutable record_out_overlay_groups: [u64; 72];
     mutable tagged_tags_scratch: [|layout_tagged_pkg|::KeyValuePair; 36];
     mutable tagged_offsets_scratch: [|layout_tagged_pkg|::KeyValuePair; 36];
-    mutable tagged_used_tags_scratch: [bool; 36];
-    mutable tagged_used_offsets_scratch: [bool; 36];
+    mutable tagged_used_tags_scratch: [bool8; 36];
+    mutable tagged_used_offsets_scratch: [bool8; 36];
     mutable tagged_field_order_scratch: [u64; 36];
     mutable tagged_case_order_scratch: [u64; 36];
     mutable tagged_live_scratch: [|tagged_geom|::ByteRange; 64];
@@ -2454,8 +2454,8 @@ machine wide_constants(
     mutable init_jobs: [|const_init_pkg|::InitJobRow; 20];
     mutable wanted_symbols: [|const_val_pkg|::SymbolKey; 20];
     mutable receipt_slots: [|const_val_pkg|::ReceiptSlot; 20];
-    mutable override_used: [bool; 12];
-    mutable default_used: [bool; 4];
+    mutable override_used: [bool8; 12];
+    mutable default_used: [bool8; 4];
     mutable working_symbols: [|const_val_pkg|::SymbolKey; 64];
     mutable reached_symbols: [|const_val_pkg|::SymbolKey; 64];
     mutable visited_symbols: [|const_val_pkg|::SymbolKey; 64];

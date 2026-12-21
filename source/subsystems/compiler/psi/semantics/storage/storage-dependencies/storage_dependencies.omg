@@ -21,15 +21,15 @@ public data StructuralTypeNode [copy] {
     id: u64;
     shape_kind: u8;
     child_or_referent: u64;
-    has_extent_app: bool;
+    has_extent_app: bool8;
     extent_app_id: u64;
     fields_start: u64;
     fields_len: u64;
 }
 
 public data FieldChildEdge [copy] {
-    is_erased: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    is_structural: bool8;
     child_type_id: u64;
 }
 
@@ -283,7 +283,7 @@ machine app_seen_in_earlier_visited(
     limit: u64,
     scan: u64,
     app_id: u64
-) -> bool
+) -> bool8
     requires types.length == links.length && scan <= limit && limit <= types.length
     terminates by limit - scan {
     match scan == limit {
@@ -304,7 +304,7 @@ machine preflight_distinct_apps_fit(
     slot: u64,
     counted: u64,
     cap: u64
-) -> bool
+) -> bool8
     requires types.length == links.length && slot <= types.length && counted <= cap
     terminates by types.length - slot {
     match slot == types.length {
@@ -417,7 +417,7 @@ public machine observed_field_carrier(
 }
 
 public data ElementCarrierLookup [copy] {
-    ok: bool;
+    ok: bool8;
     element_type: u64;
 }
 

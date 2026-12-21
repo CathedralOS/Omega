@@ -34,15 +34,15 @@ public data FormalParamType [copy] {
 }
 
 public data OverloadOperandSpec [copy] {
-    is_plain_name: bool;
-    is_reserved_result: bool;
+    is_plain_name: bool8;
+    is_reserved_result: bool8;
     symbol: u32;
 }
 
 public data OverloadCandidateSpec [copy] {
     machine_symbol: u32;
-    is_generic: bool;
-    has_owner: bool;
+    is_generic: bool8;
+    has_owner: bool8;
     param_start: u32;
     param_len: u32;
 }
@@ -119,7 +119,7 @@ machine contains_parameter(
     parameters: @[u32],
     symbol: u32,
     parameter_index: u64
-) -> bool
+) -> bool8
     requires parameter_index <= parameters.length
     terminates by parameters.length - parameter_index {
     transition {
@@ -193,7 +193,7 @@ machine resolve_actual_identities(
     result_type_identity: u64,
     operand_index: u64,
     actuals: @mutable [u64]
-) -> bool
+) -> bool8
     requires operands.length <= actuals.length
     requires operand_index <= operands.length
     terminates by operands.length - operand_index {
@@ -221,7 +221,7 @@ machine candidate_parameters_match(
     parameters: @[u64],
     actuals: @[u64],
     parameter_index: u64
-) -> bool
+) -> bool8
     requires parameters.length == actuals.length
     requires parameter_index <= actuals.length
     terminates by actuals.length - parameter_index {
@@ -255,7 +255,7 @@ machine scan_overload_candidates(
             let candidate: OverloadCandidateSpec = candidates[candidate_index];
             let parameter_start: u64 = candidate.param_start as u64;
             let parameter_count: u64 = candidate.param_len as u64;
-            let matched: bool = match candidate.machine_symbol != 0 && !candidate.is_generic && !candidate.has_owner && parameter_count == actuals.length
+            let matched: bool8 = match candidate.machine_symbol != 0 && !candidate.is_generic && !candidate.has_owner && parameter_count == actuals.length
                     && parameter_start <= parameter_types.length && parameter_count <= parameter_types.length - parameter_start {
                 true -> candidate_parameters_match(@parameter_types[parameter_start..parameter_start + parameter_count], actuals, 0),
                 false -> false
@@ -290,7 +290,7 @@ public machine select_unique_closed_overload(
     actuals_scratch: @mutable [u64]
 ) -> OverloadSelectionResult
     requires operands.length <= actuals_scratch.length {
-    let resolved: bool = resolve_actual_identities(operands, formals, result_type_identity, 0, actuals_scratch);
+    let resolved: bool8 = resolve_actual_identities(operands, formals, result_type_identity, 0, actuals_scratch);
     transition resolved {
         false -> OverloadSelectionResult { status: OVERLOAD_NONE, .. },
         true -> scan_overload_candidates(candidates, candidate_param_types, @actuals_scratch[..operands.length], 0, 0)
@@ -299,14 +299,14 @@ public machine select_unique_closed_overload(
 
 public data StaticArgReplacementSpec [copy] {
     symbol: u32;
-    has_authored_application: bool;
-    is_const_expr_type_ref: bool;
-    has_nested_application: bool;
+    has_authored_application: bool8;
+    is_const_expr_type_ref: bool8;
+    has_nested_application: bool8;
 }
 
 public data ProjectionNodeSpec [copy] {
     handle: u32;
-    is_projection: bool;
+    is_projection: bool8;
     folds_on_round: u32;
 }
 
@@ -321,7 +321,7 @@ machine static_arguments_need_replacement_loop(
     arguments: @[StaticArgReplacementSpec],
     parameters: @[u32],
     argument_index: u64
-) -> bool
+) -> bool8
     requires argument_index <= arguments.length
     terminates by arguments.length - argument_index {
     transition argument_index < arguments.length {
@@ -344,7 +344,7 @@ machine static_arguments_need_replacement_loop(
 public machine static_arguments_need_replacement(
     arguments: @[StaticArgReplacementSpec],
     parameters: @[u32]
-) -> bool {
+) -> bool8 {
     static_arguments_need_replacement_loop(arguments, parameters, 0)
 }
 
@@ -394,7 +394,7 @@ machine run_projection_round_loop(
         false -> write_cursor,
         true -> {
             let idx: u64 = worklist[cursor] as u64;
-            let folds_now: bool = match idx < nodes.length {
+            let folds_now: bool8 = match idx < nodes.length {
                 true -> nodes[idx].folds_on_round == round,
                 false -> false
             };

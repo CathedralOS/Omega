@@ -9,18 +9,18 @@ public data MonomialTerm [copy] {
 }
 
 public data IntervalResult [copy] {
-    non_empty: bool;
+    non_empty: bool8;
     lo: i64;
     hi: i64;
 }
 
 public data MergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -56,13 +56,13 @@ machine negate_i64(
 machine combine_i64(
     a: i64,
     b: i64,
-    sub: bool
+    sub: bool8
 ) -> CheckedI64 {
     let res: i64 = match sub {
         true -> a -% b,
         false -> a +% b
     };
-    let overflow: bool = match sub {
+    let overflow: bool8 = match sub {
         true -> (b > 0i64 && res > a) || (b < 0i64 && res < a),
         false -> (b > 0i64 && res < a) || (b < 0i64 && res > a)
     };
@@ -97,7 +97,7 @@ machine merge_step(
     rhs: @[MonomialTerm],
     rhs_bound: u64,
     rem_r: u64,
-    negate_rhs: bool,
+    negate_rhs: bool8,
     modulus: i64,
     out: @mutable [MonomialTerm],
     out_len: u64
@@ -109,8 +109,8 @@ machine merge_step(
         && lhs_bound <= 4294967295u64
         && rhs_bound <= 4294967295u64
     terminates by rem_l + rem_r {
-    let has_l: bool = rem_l > 0u64;
-    let has_r: bool = rem_r > 0u64;
+    let has_l: bool8 = rem_l > 0u64;
+    let has_r: bool8 = rem_r > 0u64;
     match !has_l && !has_r {
         true -> MergeResult { ok: true, len: out_len },
         false ->
@@ -221,7 +221,7 @@ public machine merge_normal_forms(
     lhs_len: u64,
     rhs: @[MonomialTerm],
     rhs_len: u64,
-    negate_rhs: bool,
+    negate_rhs: bool8,
     modulus: i64,
     out: @mutable [MonomialTerm]
 ) -> MergeResult {
@@ -237,9 +237,9 @@ public machine forms_equal_modulo(
     rhs: @[MonomialTerm],
     rhs_len: u64,
     modulus: i64,
-    allow_negated: bool,
+    allow_negated: bool8,
     scratch: @mutable [MonomialTerm]
-) -> bool {
+) -> bool8 {
     let diff: MergeResult = merge_normal_forms(lhs, lhs_len, rhs, rhs_len, true, modulus, scratch);
     match diff.ok && diff.len == 0u64 {
         true -> true,

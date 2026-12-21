@@ -41,11 +41,11 @@ public data AuthoredFormationRow [copy] {
     adapter_symbol_id: u64;
     authored_path_id: u64;
     operation: u8;
-    author_in_build_scope: bool;
-    shape_valid: bool;
-    primary_operand_has_application: bool;
-    primary_is_boundary: bool;
-    adapter_has_application: bool;
+    author_in_build_scope: bool8;
+    shape_valid: bool8;
+    primary_operand_has_application: bool8;
+    primary_is_boundary: bool8;
+    adapter_has_application: bool8;
 }
 
 public data ExecutedDeclarationEvent [copy] {
@@ -55,10 +55,10 @@ public data ExecutedDeclarationEvent [copy] {
     closed_requirement_template_id: u64;
     closed_requirement_symbol_id: u64;
     operation: u8;
-    has_target_or_composition: bool;
-    has_valid_author: bool;
-    closed_requirement_valid: bool;
-    has_evaluated_configuration: bool;
+    has_target_or_composition: bool8;
+    has_valid_author: bool8;
+    closed_requirement_valid: bool8;
+    has_evaluated_configuration: bool8;
 }
 
 public data ServiceReachNode [copy] {
@@ -95,7 +95,7 @@ public data FormationMatchResult [copy] {
 
 public machine operation_admitted_here(
     operation: u8
-) -> bool
+) -> bool8
     reaches none {
     operation == OP_SERVICE_AUDIT || operation == OP_SERVICE_DESCRIPTION || operation == OP_TEST_GROUP_REGISTRATION
 }
@@ -103,7 +103,7 @@ public machine operation_admitted_here(
 public machine occurrence_key_equal(
     left: DeclarationOccurrenceKey,
     right: DeclarationOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
@@ -111,7 +111,7 @@ public machine occurrence_key_equal(
 public machine occurrence_key_less(
     left: DeclarationOccurrenceKey,
     right: DeclarationOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     match left.source_id != right.source_id {
         true -> left.source_id < right.source_id,
@@ -143,7 +143,7 @@ public machine check_declaration_request_alignment(
     machine has_wire_compatibility(
         operations: @[u8],
         operation_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires operation_index <= operations.length
         terminates by operations.length - operation_index {
@@ -181,7 +181,7 @@ public machine check_declaration_request_alignment(
     machine all_formations_valid(
         formations: @[AuthoredFormationRow],
         formation_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires formation_index <= formations.length
         terminates by formations.length - formation_index {
@@ -258,7 +258,7 @@ machine lower_bound_formation(
 }
 
 public machine find_executed_formation_index(
-    has_valid_build_activation: bool,
+    has_valid_build_activation: bool8,
     sorted_formations: @[AuthoredFormationRow],
     event: ExecutedDeclarationEvent
 ) -> FormationMatchResult
@@ -315,9 +315,9 @@ public machine validate_test_group_formation(
     row: AuthoredFormationRow
 ) -> u8
     reaches none {
-    let operand_arity_valid: bool = row.operand_count == 1u64 || row.operand_count == 2u64;
-    let generic_application_valid: bool = row.primary_operand_has_application || row.primary_generic_parameter_count == 0u64;
-    let adapter_valid: bool = match row.operand_count == 2u64 {
+    let operand_arity_valid: bool8 = row.operand_count == 1u64 || row.operand_count == 2u64;
+    let generic_application_valid: bool8 = row.primary_operand_has_application || row.primary_generic_parameter_count == 0u64;
+    let adapter_valid: bool8 = match row.operand_count == 2u64 {
         true -> !row.adapter_has_application && row.adapter_symbol_id != 0,
         false -> true
     };
@@ -331,7 +331,7 @@ machine contains_sorted_u64(
     values: @[u64],
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     reaches none
     requires count <= values.length {
     walk(values, 0u64, count, target)
@@ -341,7 +341,7 @@ machine contains_sorted_u64(
         lo: u64,
         span: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires lo <= values.length
         requires span <= values.length - lo
@@ -380,7 +380,7 @@ machine is_sorted_nondecreasing_u64(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     reaches none
     requires count <= values.length
     requires idx >= 1u64
@@ -562,7 +562,7 @@ machine refused(
 }
 
 public machine admit_service_audits(
-    has_valid_build_activation: bool,
+    has_valid_build_activation: bool8,
     sorted_formations: @[AuthoredFormationRow],
     executed_events: @[ExecutedDeclarationEvent],
     service_symbol_ids: @mutable [u64]
@@ -576,13 +576,13 @@ public machine admit_service_audits(
     }
 
     machine walk_executed(
-        valid_activation: bool,
+        valid_activation: bool8,
         formations: @[AuthoredFormationRow],
         events: @[ExecutedDeclarationEvent],
         index: u64,
         services: @mutable [u64],
         count: u64,
-        sorted_unique: bool
+        sorted_unique: bool8
     ) -> DeclarationAdmission
         requires index <= events.length, count <= services.length
         ensures result.count <= services.length
@@ -649,7 +649,7 @@ public machine expand_deferred_service_identities(
     authored_path_id: u64,
     reach_nodes: @[ServiceReachNode],
     parent_ids: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     identities: @mutable [u64]
 ) -> DeferredServiceIdentities
     reaches none
@@ -675,7 +675,7 @@ public machine expand_deferred_service_identities(
     }
 
     machine clear_marks(
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         remaining: u64
     )
         requires remaining <= seen.length
@@ -708,7 +708,7 @@ public machine expand_deferred_service_identities(
         parents: @[u64],
         index: u64,
         end: u64,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         queue: @mutable [u64],
         count: u64
     ) -> ReachQueueUpdate
@@ -736,7 +736,7 @@ public machine expand_deferred_service_identities(
     machine walk_graph(
         nodes: @[ServiceReachNode],
         parent_ids: @[u64],
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         queue: @mutable [u64],
         cursor: u64,
         count: u64,
@@ -785,7 +785,7 @@ public machine expand_deferred_service_identities(
 public machine deferred_identity_sets_equal(
     left: @[u64],
     right: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     left.length == right.length && compare_items(left, right, left.length)
 
@@ -793,7 +793,7 @@ public machine deferred_identity_sets_equal(
         left: @[u64],
         right: @[u64],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= left.length, remaining <= right.length
         terminates by remaining {
         transition remaining > 0 {
@@ -808,7 +808,7 @@ public machine deferred_identity_sets_equal(
 }
 
 public machine admit_test_groups(
-    has_valid_build_activation: bool,
+    has_valid_build_activation: bool8,
     sorted_formations: @[AuthoredFormationRow],
     executed_events: @[ExecutedDeclarationEvent],
     groups: @mutable [AdmittedTestGroupRow]
@@ -826,7 +826,7 @@ public machine admit_test_groups(
         requirement: u64,
         closed_requirement: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= groups.length
         terminates by remaining {
         transition remaining > 0 {
@@ -842,7 +842,7 @@ public machine admit_test_groups(
     }
 
     machine walk_executed_groups(
-        valid_activation: bool,
+        valid_activation: bool8,
         formations: @[AuthoredFormationRow],
         events: @[ExecutedDeclarationEvent],
         index: u64,

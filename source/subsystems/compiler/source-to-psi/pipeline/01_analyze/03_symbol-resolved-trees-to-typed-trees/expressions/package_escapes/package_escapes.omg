@@ -3,20 +3,20 @@
 // `src/expressions/package_escapes.rs`.
 
 public data SymbolKey [copy] {
-    valid: bool;
+    valid: bool8;
     arena_index: u32;
     generation: u32;
 }
 
 public data WitnessBinding [copy] {
     symbol: SymbolKey;
-    stale: bool;
+    stale: bool8;
 }
 
 public data WitnessLookupResult [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
-    stale: bool;
+    stale: bool8;
 }
 
 public data StateOpeningRow [copy] {
@@ -38,14 +38,14 @@ public data StateOpeningRange [copy] {
 machine symbol_less(
     left_key: SymbolKey,
     right_key: SymbolKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation < right_key.generation)
 }
 
 machine symbol_equal(
     left_key: SymbolKey,
     right_key: SymbolKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
 }
 
@@ -112,7 +112,7 @@ public machine record_witness_binding(
     bindings: @mutable [WitnessBinding],
     binding_count: u64,
     symbol: SymbolKey,
-    stale: bool
+    stale: bool8
 ) -> u64
     requires binding_count <= bindings.length
     ensures result <= bindings.length {
@@ -193,7 +193,7 @@ public machine invalidate_all_witness_bindings(
 
 public data WitnessMergeResult [copy] {
     count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine merge_sorted_bindings_loop(

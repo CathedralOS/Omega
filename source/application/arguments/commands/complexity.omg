@@ -18,7 +18,7 @@ machine take_value(
     args: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
     kind: |cursor|::ValueKind,
-    present: @mutable bool,
+    present: @mutable bool8,
     slot: @mutable u64
 ) -> Step
     reaches |process|::ProcessArguments {
@@ -77,7 +77,7 @@ machine take_argument(
 
 machine finish(
     result: @mutable |request|::ComplexityRequest,
-    verbose: bool
+    verbose: bool8
 ) -> |request|::Invocation {
     result.verbose = verbose;
     transition {

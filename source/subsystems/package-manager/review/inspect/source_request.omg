@@ -25,13 +25,13 @@ public data ParsedSourceRequest [copy] {
 public data SourceInspectionReport [copy] {
     source_kind: |ren|::TextSpan;
     locator: |ren|::TextSpan;
-    has_transport_profile: bool;
+    has_transport_profile: bool8;
     transport_profile: |ren|::TextSpan;
-    has_requested_rev: bool;
+    has_requested_rev: bool8;
     requested_rev: |ren|::TextSpan;
-    has_resolved_commit: bool;
+    has_resolved_commit: bool8;
     resolved_commit: |ren|::TextSpan;
-    has_resolved_tree: bool;
+    has_resolved_tree: bool8;
     resolved_tree: |ren|::TextSpan;
     content_identity: |ren|::TextSpan;
     file_count: u64;
@@ -56,19 +56,19 @@ public machine parse_source_adapter(
 
 machine is_ascii_whitespace(
     b: u8
-) -> bool {
+) -> bool8 {
     b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
 }
 
 machine is_blank(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0u64)
 
     machine scan(
         bytes: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= bytes.length
         terminates by bytes.length - i {
         transition i < bytes.length {
@@ -85,7 +85,7 @@ machine is_blank(
 machine starts_with_bytes(
     bytes: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length >= prefix.length {
         false -> false,
         _ -> |ren|::bytes_eq(@bytes[0u64..prefix.length], prefix)
@@ -96,7 +96,7 @@ machine starts_with_bytes(
 public machine parse_package_source_request(
     adapter: u8,
     locator: @[u8],
-    has_rev: bool
+    has_rev: bool8
 ) -> ParsedSourceRequest {
     match adapter != ADAPTER_LOCAL && adapter != ADAPTER_GIT {
         true -> ParsedSourceRequest {
@@ -192,7 +192,7 @@ machine add_req_measure(
 machine measure_opt_row(
     acc: |ren|::RenderMeasureResult,
     label_len: u64,
-    present: bool,
+    present: bool8,
     pool: @[u8],
     sp: |ren|::TextSpan
 ) -> |ren|::RenderMeasureResult {
@@ -210,7 +210,7 @@ machine render_opt_row(
     w: @mutable |ren|::TextWriter,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     pool: @[u8],
     sp: |ren|::TextSpan
 ) -> u8 {

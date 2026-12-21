@@ -25,7 +25,7 @@ public data HostAtomRow [copy] {
 
 public data ExportAtomResult [copy] {
     status: u8;
-    rewritten: bool;
+    rewritten: bool8;
     new_identity: u64;
     new_path_len: u64;
 }
@@ -37,7 +37,7 @@ public machine path_is_prefix(
     full_len: u64,
     f_seg0: u64,
     f_seg1: u64
-) -> bool {
+) -> bool8 {
     transition (prefix_len > 2u64 || full_len > 2u64 || prefix_len > full_len) {
         true -> false,
         false -> {
@@ -65,7 +65,7 @@ public machine paths_equal(
     b_len: u64,
     b_seg0: u64,
     b_seg1: u64
-) -> bool {
+) -> bool8 {
     a_len == b_len && path_is_prefix(a_len, a_seg0, a_seg1, b_len, b_seg0, b_seg1)
 }
 
@@ -79,7 +79,7 @@ machine path_may_be_prefix_fail_closed(
     full_len: u64,
     f_seg0: u64,
     f_seg1: u64
-) -> bool {
+) -> bool8 {
     transition (prefix_len > full_len) {
         true -> false,
         false -> {
@@ -147,7 +147,7 @@ machine check_lent_overlap_loop(
             transition (row.opaque_identity != changed_id) {
                 true -> SS_OK,
                 false -> {
-                    let overlaps: bool = path_may_be_prefix_fail_closed(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1)
+                    let overlaps: bool8 = path_may_be_prefix_fail_closed(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1)
                         || path_may_be_prefix_fail_closed(changed_len, changed_seg0, changed_seg1, row.path_len, row.seg0, row.seg1);
                     transition (overlaps) {
                         true -> SS_ERR_OPAQUE_COMPONENT_LOAN,
@@ -208,7 +208,7 @@ machine invalidate_atoms_loop(
             transition (row.opaque_identity != changed_id) {
                 true -> acc,
                 false -> {
-                    let is_ancestor: bool = path_may_be_prefix_fail_closed(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1);
+                    let is_ancestor: bool8 = path_may_be_prefix_fail_closed(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1);
                     transition (is_ancestor) {
                         true -> {
                             atoms[idx] = HostAtomRow {
@@ -256,7 +256,7 @@ machine export_atom_scan_loop(
     val_len: u64,
     val_seg0: u64,
     val_seg1: u64,
-    saw_modified_ancestor: bool
+    saw_modified_ancestor: bool8
 ) -> ExportAtomResult
     requires atom_len <= atoms.length && idx <= atom_len
     terminates by atom_len - idx {
@@ -297,7 +297,7 @@ machine export_atom_scan_loop(
                     }
                 },
                 false -> {
-                    let exact: bool = paths_equal(row.path_len, row.seg0, row.seg1, val_len, val_seg0, val_seg1);
+                    let exact: bool8 = paths_equal(row.path_len, row.seg0, row.seg1, val_len, val_seg0, val_seg1);
                     transition (exact && (row.payload_kind == HOST_OPAQUE || row.payload_kind == HOST_MATERIALIZED)) {
                         true -> ExportAtomResult {
                                 status: SS_OK,
@@ -306,7 +306,7 @@ machine export_atom_scan_loop(
                                 new_path_len: 0u64
                             },
                         false -> {
-                            let mod_anc: bool = saw_modified_ancestor || (row.payload_kind == HOST_MODIFIED && path_may_be_prefix_fail_closed(
+                            let mod_anc: bool8 = saw_modified_ancestor || (row.payload_kind == HOST_MODIFIED && path_may_be_prefix_fail_closed(
                                 row.path_len,
                                 row.seg0,
                                 row.seg1,
@@ -424,7 +424,7 @@ machine place_key_less(
     b_len: u64,
     b_seg0: u64,
     b_seg1: u64
-) -> bool {
+) -> bool8 {
     match a_id != b_id {
         true -> a_id < b_id,
         false ->
@@ -493,7 +493,7 @@ machine contains_exact_place(
     target_len: u64,
     target_seg0: u64,
     target_seg1: u64
-) -> bool
+) -> bool8
     requires count <= rows.length {
     let idx: u64 = lower_bound_place_loop(rows, count, 0u64, count, target_id, target_len, target_seg0, target_seg1);
     match idx < count {
@@ -513,7 +513,7 @@ machine linear_place_prefix_loop(
     path_len: u64,
     seg0: u64,
     seg1: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     match idx >= count {
@@ -535,7 +535,7 @@ machine ancestor_prefix_lookup_loop(
     prefix_len: u64,
     seg0: u64,
     seg1: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && prefix_len <= 2u64
     terminates by prefix_len {
     let s0: u64 = match prefix_len >= 1u64 {
@@ -567,7 +567,7 @@ public machine has_place_prefix_in(
     path_len: u64,
     seg0: u64,
     seg1: u64
-) -> bool
+) -> bool8
     requires count <= rows.length {
     match count == 0u64 || path_len > 2u64 {
         true -> false,

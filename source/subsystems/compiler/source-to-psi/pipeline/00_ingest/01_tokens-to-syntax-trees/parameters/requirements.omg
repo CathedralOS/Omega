@@ -8,7 +8,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data Issue [copy] {
     case Qualified;
-    case Removed(name: |spans|::SyntaxSpan, satisfies_trait: bool);
+    case Removed(name: |spans|::SyntaxSpan, satisfies_trait: bool8);
 }
 
 public data Result [copy] {

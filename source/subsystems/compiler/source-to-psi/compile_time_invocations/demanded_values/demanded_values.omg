@@ -25,7 +25,7 @@ public const SETTLE_ERR_CYCLE_MULTI: u8 = 2u8;
 public const SETTLE_ERR_CAPACITY: u8 = 3u8;
 
 public data SymbolDependencyRow [copy] {
-    valid: bool;
+    valid: bool8;
     refusal_target: |order|::SymbolKey;
     edge_start: u64;
     edge_len: u64;
@@ -35,8 +35,8 @@ public data SymbolDependencyRow [copy] {
 
 public data DemandedKindSpec [copy] {
     value_count: u64;
-    waits_for_itself: bool;
-    serves_recorded_requests: bool;
+    waits_for_itself: bool8;
+    serves_recorded_requests: bool8;
 }
 
 public data DemandedValueSpec [copy] {
@@ -44,9 +44,9 @@ public data DemandedValueSpec [copy] {
     holder_len: u64;
     root_start: u64;
     root_len: u64;
-    has_planned_call: bool;
+    has_planned_call: bool8;
     planned_call_id: u32;
-    has_source_span: bool;
+    has_source_span: bool8;
     source_span_id: u32;
 }
 
@@ -58,7 +58,7 @@ public data ValueSlot [copy] {
 public data ReachSummary [copy] {
     source_len: u64;
     executed_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data RoundSummary [copy] {
@@ -67,16 +67,16 @@ public data RoundSummary [copy] {
     item_len: u64;
     family_count: u64;
     planned_call_count: u64;
-    shared_calls: bool;
-    refreshed_requests: bool;
+    shared_calls: bool8;
+    refreshed_requests: bool8;
 }
 
 public data CycleSummary [copy] {
     len: u64;
-    is_self_cycle: bool;
+    is_self_cycle: bool8;
     primary_kind: u8;
     primary_value: u32;
-    has_primary_span: bool;
+    has_primary_span: bool8;
     primary_span_id: u32;
     note_count: u64;
 }
@@ -94,7 +94,7 @@ public data SettlementOutcome [copy] {
 machine sym_eq(
     a: |order|::SymbolKey,
     b: |order|::SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
@@ -102,7 +102,7 @@ machine sym_eq(
 machine sym_lt(
     a: |order|::SymbolKey,
     b: |order|::SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     match a.arena_index < b.arena_index {
         true -> true,
@@ -114,7 +114,7 @@ machine is_sorted_syms_loop(
     arr: @[|order|::SymbolKey],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     reaches none
     terminates by len - idx {
@@ -238,7 +238,7 @@ machine bsearch_sym_loop(
     lo: u64,
     span: u64,
     target: |order|::SymbolKey
-) -> bool
+) -> bool8
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
     terminates by span {
@@ -287,7 +287,7 @@ machine copy_start_to_pending_loop(
 data PushEdgesResult [copy] {
     next_pending: u64;
     next_described: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine push_reach_edges_loop(
@@ -297,7 +297,7 @@ machine push_reach_edges_loop(
     only_described: @[|order|::SymbolKey],
     od_start: u64,
     od_end: u64,
-    executes: bool,
+    executes: bool8,
     pending: @mutable [|order|::SymbolKey],
     pending_len: u64,
     described: @mutable [|order|::SymbolKey],
@@ -325,7 +325,7 @@ machine push_reach_edges_loop(
             },
         false -> {
             let edge: |order|::SymbolKey = edges[edge_idx];
-            let goes_to_pending: bool = match executes {
+            let goes_to_pending: bool8 = match executes {
                 false -> false,
                 true ->
                     match od_start == od_end {
@@ -388,8 +388,8 @@ machine push_reach_edges_loop(
 }
 
 data VisitStep [copy] {
-    overflow: bool;
-    visited_new: bool;
+    overflow: bool8;
+    visited_new: bool8;
     next_pending: u64;
     next_described: u64;
     next_src: u64;
@@ -401,12 +401,12 @@ machine visit_one_reach_node(
     edges: @[|order|::SymbolKey],
     only_described: @[|order|::SymbolKey],
     raw_sym: |order|::SymbolKey,
-    executes: bool,
+    executes: bool8,
     pending: @mutable [|order|::SymbolKey],
     pop_pending: u64,
     described: @mutable [|order|::SymbolKey],
     pop_described: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64,
     out_source: @mutable [|order|::SymbolKey],
     src_cap: u64,
@@ -534,7 +534,7 @@ machine computation_reach_loop(
     pending_len: u64,
     described: @mutable [|order|::SymbolKey],
     described_len: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64,
     out_source: @mutable [|order|::SymbolKey],
     src_cap: u64,
@@ -726,7 +726,7 @@ machine computation_reach_loop(
 }
 
 machine zero_visited_bools(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     idx: u64,
     len: u64
 )
@@ -751,7 +751,7 @@ public machine computation_reach(
     start: @[|order|::SymbolKey],
     pending: @mutable [|order|::SymbolKey],
     described: @mutable [|order|::SymbolKey],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_source: @mutable [|order|::SymbolKey],
     out_executed: @mutable [|order|::SymbolKey]
 ) -> ReachSummary
@@ -860,7 +860,7 @@ machine total_kind_values_bounded(
 }
 
 data BuildReachAllResult [copy] {
-    ok: bool;
+    ok: bool8;
     total_source_len: u64;
     total_exec_len: u64;
 }
@@ -877,7 +877,7 @@ machine build_reach_all_with_scratch(
     slot_count: u64,
     reach_pending: @mutable [|order|::SymbolKey],
     reach_described: @mutable [|order|::SymbolKey],
-    reach_visited: @mutable [bool],
+    reach_visited: @mutable [bool8],
     holder_spans: @mutable [|order|::SliceSpan],
     source_spans: @mutable [|order|::SliceSpan],
     source_buf: @mutable [|order|::SymbolKey],
@@ -885,7 +885,7 @@ machine build_reach_all_with_scratch(
     exec_spans: @mutable [|order|::SliceSpan],
     exec_buf: @mutable [|order|::SymbolKey],
     exec_off: u64,
-    waits_self: @mutable [bool]
+    waits_self: @mutable [bool8]
 ) -> BuildReachAllResult
     requires slot_index <= slot_count
         && slot_count <= slots.length
@@ -976,7 +976,7 @@ machine count_families_loop(
     item_index: u64,
     item_count: u64,
     prev_kind: u8,
-    has_prev: bool,
+    has_prev: bool8,
     acc: u64
 ) -> u64
     requires item_index <= item_count && item_count <= items.length
@@ -1029,9 +1029,9 @@ machine count_planned_calls_loop(
 }
 
 data SettleRoundItemsResult [copy] {
-    ok: bool;
+    ok: bool8;
     settled_len: u64;
-    served: bool;
+    served: bool8;
 }
 
 machine settle_round_items_with_scratch(
@@ -1039,7 +1039,7 @@ machine settle_round_items_with_scratch(
     reader_starts: @[u32],
     readers: @[u32],
     waiting_for: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     kinds: @[DemandedKindSpec],
     slots: @[ValueSlot],
@@ -1048,7 +1048,7 @@ machine settle_round_items_with_scratch(
     item_count: u64,
     out_settled: @mutable [u32],
     settled_len: u64,
-    served: bool
+    served: bool8
 ) -> SettleRoundItemsResult
     requires item_index <= item_count && item_count <= items.length && settled_len <= out_settled.length
     ensures result.settled_len <= out_settled.length
@@ -1063,7 +1063,7 @@ machine settle_round_items_with_scratch(
                 true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
                 false -> {
                     let kind_index: u64 = slots[pos_u64].kind as u64;
-                    let kind_serves: bool = match kind_index < kinds.length {
+                    let kind_serves: bool8 = match kind_index < kinds.length {
                         true -> kinds[kind_index].serves_recorded_requests,
                         false -> false
                     };
@@ -1130,7 +1130,7 @@ machine describe_cycle(
                 true -> slots[first].value,
                 false -> 0u32
             };
-            let has_span: bool = match first < specs.length {
+            let has_span: bool8 = match first < specs.length {
                 true -> specs[first].has_source_span,
                 false -> false
             };
@@ -1158,7 +1158,7 @@ machine settle_rounds_with_scratch(
     reader_starts: @[u32],
     readers: @[u32],
     waiting_for: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     step_scratch: @mutable [u64],
     walk_scratch: @mutable [u32],
@@ -1244,7 +1244,7 @@ machine settle_rounds_with_scratch(
                 false -> {
                     let fams: u64 = count_families_loop(slots, @round_items[..], 0u64, round_len, 0u8, false, 0u64);
                     let planned: u64 = count_planned_calls_loop(specs, @round_items[..], 0u64, round_len, 0u64);
-                    let shared: bool = planned > 1u64;
+                    let shared: bool8 = planned > 1u64;
                     let step: SettleRoundItemsResult = settle_round_items_with_scratch(
                         header,
                         reader_starts,
@@ -1340,17 +1340,17 @@ public machine settle_in_demand_order(
     out_settled: @mutable [u32],
     reach_pending: @mutable [|order|::SymbolKey],
     reach_described: @mutable [|order|::SymbolKey],
-    reach_visited: @mutable [bool],
+    reach_visited: @mutable [bool8],
     holder_spans: @mutable [|order|::SliceSpan],
     exec_spans: @mutable [|order|::SliceSpan],
     exec_buf: @mutable [|order|::SymbolKey],
-    waits_self: @mutable [bool],
+    waits_self: @mutable [bool8],
     waiting_for: @mutable [u32],
     need_starts: @mutable [u32],
     needs: @mutable [u32],
     reader_starts: @mutable [u32],
     readers: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     held_scratch: @mutable [|order|::HolderEntry],
     reader_counts_scratch: @mutable [u32],
@@ -1434,7 +1434,7 @@ public machine settle_in_demand_order(
                                     },
                                 false -> {
                                     mutable header: |order|::DemandOrderHeader = zero_value::<|order|::DemandOrderHeader>();
-                                    let ok: bool = |order|::demand_order_build(
+                                    let ok: bool8 = |order|::demand_order_build(
                                         @holder_spans[0u64..total],
                                         holder_syms,
                                         @exec_spans[0u64..total],

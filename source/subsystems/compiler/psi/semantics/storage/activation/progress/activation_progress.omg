@@ -22,7 +22,7 @@ public const STATUS_ERR_CALL_CYCLE: u64 = 4u64;
 public const STATUS_ERR_CAPACITY: u64 = 5u64;
 
 public data MachineRow [copy] {
-    terminates: bool;
+    terminates: bool8;
     entry_block: u64;
     block_start: u64;
     block_len: u64;
@@ -80,11 +80,11 @@ machine bounded_matrix_index(
 // Check if any dynamic call target may return without parking.
 machine any_dynamic_target_returns_loop(
     dyn_targets: @[u64],
-    may_return: @[bool],
+    may_return: @[bool8],
     start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -109,11 +109,11 @@ machine any_dynamic_target_returns_loop(
 machine block_stops_ops_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
-    may_return: @[bool],
+    may_return: @[bool8],
     start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -154,8 +154,8 @@ public machine block_stops_before_terminator(
     block: BlockRow,
     ops: @[OpRow],
     dyn_targets: @[u64],
-    may_return: @[bool]
-) -> bool {
+    may_return: @[bool8]
+) -> bool8 {
     block_stops_ops_loop(ops, dyn_targets, may_return, block.op_start, block.op_len, 0u64)
 }
 
@@ -237,7 +237,7 @@ machine check_machines_boundary_term_loop(
     dyn_targets: @[u64],
     succs: @[u64],
     idx: u64,
-    all_terminate: @mutable [bool]
+    all_terminate: @mutable [bool8]
 ) -> u64
     requires idx <= machines.length
     terminates by machines.length - idx {
@@ -267,7 +267,7 @@ machine check_machines_boundary_term_loop(
 
 // Clear a boolean scratch slice [0..len).
 machine clear_bools_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -338,14 +338,14 @@ machine may_return_dfs_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @[bool],
+    may_return: @[bool8],
     block_start: u64,
     block_len: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     sp: u64,
     rem_unvisited: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length && stack.length <= 1000000u64 && rem_unvisited <= 1000000u64
     terminates by 1000001u64 * rem_unvisited + sp {
     match sp == 0u64 {
@@ -438,10 +438,10 @@ machine machine_may_return_without_parking(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @[bool],
-    visited: @mutable [bool],
+    may_return: @[bool8],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match m.entry_block < m.block_len && stack.length > 0u64 && stack.length <= 1000000u64 && m.block_len <= 1000000u64 {
         false -> false,
         true -> {
@@ -458,11 +458,11 @@ machine fixed_point_pass_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @mutable [bool],
-    visited: @mutable [bool],
+    may_return: @mutable [bool8],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     idx: u64,
-    changed: @mutable [bool]
+    changed: @mutable [bool8]
 )
     requires idx <= machines.length
     terminates by machines.length - idx {
@@ -472,7 +472,7 @@ machine fixed_point_pass_loop(
             match idx < may_return.length && may_return[idx] {
                 true -> fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, idx + 1u64, changed),
                 false -> {
-                    let returns_now: bool = machine_may_return_without_parking(machines[idx], blocks, ops, dyn_targets, succs, @may_return[..], visited, stack);
+                    let returns_now: bool8 = machine_may_return_without_parking(machines[idx], blocks, ops, dyn_targets, succs, @may_return[..], visited, stack);
                     match returns_now && idx < may_return.length {
                         true -> {
                             may_return[idx] = true;
@@ -497,8 +497,8 @@ machine fixed_point_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @mutable [bool],
-    visited: @mutable [bool],
+    may_return: @mutable [bool8],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     rounds_left: u64
 )
@@ -506,7 +506,7 @@ machine fixed_point_loop(
     match rounds_left == 0u64 {
         true -> {},
         false -> {
-            mutable changed: [bool; 1] = [false];
+            mutable changed: [bool8; 1] = [false];
             fixed_point_pass_loop(machines, blocks, ops, dyn_targets, succs, may_return, visited, stack, 0u64, @mutable changed[..]);
             match changed[0u64] {
                 false -> {},
@@ -522,11 +522,11 @@ machine precompute_block_stops_loop(
     blocks: @[BlockRow],
     ops: @[OpRow],
     dyn_targets: @[u64],
-    may_return: @[bool],
+    may_return: @[bool8],
     block_start: u64,
     block_len: u64,
     off: u64,
-    stops: @mutable [bool]
+    stops: @mutable [bool8]
 )
     requires off <= block_len
     terminates by block_len - off {
@@ -577,7 +577,7 @@ machine count_block_succs_loop(
 machine cfg_cycle_dfs_loop(
     blocks: @[BlockRow],
     succs: @[u64],
-    stops: @[bool],
+    stops: @[bool8],
     block_start: u64,
     block_len: u64,
     color: @mutable [u64],
@@ -585,7 +585,7 @@ machine cfg_cycle_dfs_loop(
     sp: u64,
     rem_uncolored: u64,
     rem_edges: u64
-) -> bool
+) -> bool8
     requires sp <= cursor_stack.length && cursor_stack.length <= 1000000u64 && rem_uncolored <= 1000000u64 && rem_edges <= 1000000u64
     terminates by 2u64 * rem_uncolored + rem_edges + sp {
     match sp == 0u64 {
@@ -687,14 +687,14 @@ machine cfg_cycle_dfs_loop(
 machine cfg_cycle_starts_loop(
     blocks: @[BlockRow],
     succs: @[u64],
-    stops: @[bool],
+    stops: @[bool8],
     block_start: u64,
     block_len: u64,
     total_edges: u64,
     color: @mutable [u64],
     cursor_stack: @mutable [DfsCursor],
     start: u64
-) -> bool
+) -> bool8
     requires start <= block_len
     terminates by block_len - start {
     match start < block_len {
@@ -721,8 +721,8 @@ machine check_unranked_cfg_cycles_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @[bool],
-    stops: @mutable [bool],
+    may_return: @[bool8],
+    stops: @mutable [bool8],
     color: @mutable [u64],
     cursor_stack: @mutable [DfsCursor],
     idx: u64
@@ -771,14 +771,14 @@ machine check_unranked_cfg_cycles_loop(
 // dense adjacency matrix `call_matrix[caller * num_machines + callee]`.
 machine mark_dyn_callees_loop(
     dyn_targets: @[u64],
-    may_return: @[bool],
+    may_return: @[bool8],
     start: u64,
     len: u64,
     off: u64,
     row_base: u64,
     num_machines: u64,
-    call_matrix: @mutable [bool],
-    any_returns: @mutable [bool]
+    call_matrix: @mutable [bool8],
+    any_returns: @mutable [bool8]
 )
     requires off <= len
     terminates by len - off {
@@ -818,14 +818,14 @@ machine mark_dyn_callees_loop(
 machine scan_block_callees_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
-    may_return: @[bool],
+    may_return: @[bool8],
     start: u64,
     len: u64,
     off: u64,
     row_base: u64,
     num_machines: u64,
-    call_matrix: @mutable [bool]
-) -> bool
+    call_matrix: @mutable [bool8]
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -863,7 +863,7 @@ machine scan_block_callees_loop(
                                 false ->
                                     match op.kind == OP_CALL_DYNAMIC {
                                         true -> {
-                                            mutable any_ret: [bool; 1] = [false];
+                                            mutable any_ret: [bool8; 1] = [false];
                                             mark_dyn_callees_loop(
                                                 dyn_targets,
                                                 may_return,
@@ -907,13 +907,13 @@ machine collect_entry_callees_dfs_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @[bool],
+    may_return: @[bool8],
     block_start: u64,
     block_len: u64,
     row_base: u64,
     num_machines: u64,
-    call_matrix: @mutable [bool],
-    visited: @mutable [bool],
+    call_matrix: @mutable [bool8],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     sp: u64,
     rem_unvisited: u64
@@ -989,7 +989,7 @@ machine collect_entry_callees_dfs_loop(
                                             ),
                                         true -> {
                                             let blk: BlockRow = blocks[bi];
-                                            let stopped: bool = scan_block_callees_loop(
+                                            let stopped: bool8 = scan_block_callees_loop(
                                                 ops,
                                                 dyn_targets,
                                                 may_return,
@@ -1070,9 +1070,9 @@ machine build_call_matrix_loop(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @[bool],
-    call_matrix: @mutable [bool],
-    visited: @mutable [bool],
+    may_return: @[bool8],
+    call_matrix: @mutable [bool8],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     idx: u64
 )
@@ -1121,21 +1121,21 @@ data RevSccPushState [copy] {
     sp: u64;
     comp_size: u64;
     rem_unvisited: u64;
-    has_unranked: bool;
-    overflow: bool;
+    has_unranked: bool8;
+    overflow: bool8;
 }
 
 data RevSccState [copy] {
     comp_size: u64;
     rem_unvisited: u64;
-    has_unranked: bool;
-    overflow: bool;
+    has_unranked: bool8;
+    overflow: bool8;
 }
 
 machine kosaraju_fwd_dfs_loop(
-    call_matrix: @[bool],
+    call_matrix: @[bool8],
     num_machines: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     cursor_stack: @mutable [DfsCursor],
     sp: u64,
     order_out: @mutable [u64],
@@ -1226,9 +1226,9 @@ machine kosaraju_fwd_dfs_loop(
 }
 
 machine kosaraju_postorder_loop(
-    call_matrix: @[bool],
+    call_matrix: @[bool8],
     num_machines: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     cursor_stack: @mutable [DfsCursor],
     order_out: @mutable [u64],
     start_index: u64,
@@ -1295,16 +1295,16 @@ machine kosaraju_postorder_loop(
 
 machine kosaraju_rev_push_callers_loop(
     machines: @[MachineRow],
-    call_matrix: @[bool],
+    call_matrix: @[bool8],
     num_machines: u64,
     target_node: u64,
     caller_index: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     cursor_stack: @mutable [DfsCursor],
     sp: u64,
     comp_size: u64,
     rem_unvisited: u64,
-    has_unranked: bool
+    has_unranked: bool8
 ) -> RevSccPushState
     requires num_machines == machines.length
     requires num_machines <= 1000000u64
@@ -1363,7 +1363,7 @@ machine kosaraju_rev_push_callers_loop(
                                 true -> {
                                     visited[caller_index] = true;
                                     cursor_stack[sp] = DfsCursor { node: caller_index, edge_off: 0u64 };
-                                    let next_unranked: bool = has_unranked || !machines[caller_index].terminates;
+                                    let next_unranked: bool8 = has_unranked || !machines[caller_index].terminates;
                                     let next_comp_size: u64 = match comp_size < 1000000u64 {
                                         true -> comp_size + 1u64,
                                         false -> 1000000u64
@@ -1393,14 +1393,14 @@ machine kosaraju_rev_push_callers_loop(
 
 machine kosaraju_rev_dfs_loop(
     machines: @[MachineRow],
-    call_matrix: @[bool],
+    call_matrix: @[bool8],
     num_machines: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     cursor_stack: @mutable [DfsCursor],
     sp: u64,
     comp_size: u64,
     rem_unvisited: u64,
-    has_unranked: bool
+    has_unranked: bool8
 ) -> RevSccState
     requires num_machines == machines.length
     requires num_machines <= 1000000u64
@@ -1470,9 +1470,9 @@ machine kosaraju_rev_dfs_loop(
 
 machine kosaraju_rev_scc_loop(
     machines: @[MachineRow],
-    call_matrix: @[bool],
+    call_matrix: @[bool8],
     num_machines: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     cursor_stack: @mutable [DfsCursor],
     order_buf: @[u64],
     remaining_order: u64,
@@ -1501,12 +1501,12 @@ machine kosaraju_rev_scc_loop(
                                 true -> {
                                     visited[root] = true;
                                     cursor_stack[0u64] = DfsCursor { node: root, edge_off: 0u64 };
-                                    let root_unranked: bool = !machines[root].terminates;
+                                    let root_unranked: bool8 = !machines[root].terminates;
                                     let diag_index: u64 = bounded_matrix_index(root, num_machines, root, call_matrix.length);
                                     transition diag_index < call_matrix.length {
                                         false -> STATUS_ERR_CAPACITY,
                                         true -> {
-                                            let root_self_loop: bool = root_unranked && call_matrix[diag_index];
+                                            let root_self_loop: bool8 = root_unranked && call_matrix[diag_index];
                                             transition root_self_loop {
                                                 true -> STATUS_ERR_CALL_CYCLE,
                                                 false -> {
@@ -1558,8 +1558,8 @@ machine kosaraju_rev_scc_loop(
 // Fails closed with STATUS_ERR_CAPACITY if any scratch buffer or call_matrix is undersized.
 machine check_unranked_call_cycles_loop(
     machines: @[MachineRow],
-    call_matrix: @[bool],
-    visited: @mutable [bool],
+    call_matrix: @[bool8],
+    visited: @mutable [bool8],
     order_buf: @mutable [u64],
     cursor_stack: @mutable [DfsCursor]
 ) -> u64 {
@@ -1610,7 +1610,7 @@ machine validate_machine_scratch_loop(
     stack_len: u64,
     cursor_stack_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= machines.length
     terminates by machines.length - idx {
     match idx < machines.length {
@@ -1634,17 +1634,17 @@ public machine verify_per_step_progress(
     ops: @[OpRow],
     dyn_targets: @[u64],
     succs: @[u64],
-    may_return: @mutable [bool],
-    stops: @mutable [bool],
-    visited: @mutable [bool],
+    may_return: @mutable [bool8],
+    stops: @mutable [bool8],
+    visited: @mutable [bool8],
     color: @mutable [u64],
     stack: @mutable [u64],
     cursor_stack: @mutable [DfsCursor],
-    call_matrix: @mutable [bool],
+    call_matrix: @mutable [bool8],
     dfs_fuel: u64
 ) -> u64 {
     let _ignored_fuel: u64 = dfs_fuel;
-    mutable all_terminate: [bool; 1] = [true];
+    mutable all_terminate: [bool8; 1] = [true];
     let term_status: u64 = check_machines_boundary_term_loop(machines, blocks, ops, dyn_targets, succs, 0u64, @mutable all_terminate[..]);
     match term_status == STATUS_OK {
         false -> term_status,
@@ -1714,11 +1714,11 @@ public machine verify_per_step_progress(
 data TarjanPopSccResult [copy] {
     tarjan_depth: u64;
     scc_size: u64;
-    scc_has_unranked: bool;
+    scc_has_unranked: bool8;
 }
 
 data TarjanDfsStepResult [copy] {
-    found_cycle: bool;
+    found_cycle: bool8;
     next_disc: u64;
 }
 
@@ -1730,16 +1730,16 @@ public const MAX_UNBOUNDED_SCC_EDGES: u64 = 16777216u64;
 // Clears `disc`, `low`, and `on_stack` over `0..unranked.length` on entry for dirty buffer reuse;
 // fails closed (`true`) if any scratch slice is smaller than `unranked.length` or caps are exceeded.
 public machine has_unranked_call_cycle_scc_with_scratch(
-    unranked: @[bool],
+    unranked: @[bool8],
     edge_offsets: @[u64],
     edge_targets: @[u64],
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_node: @mutable [u64],
     dfs_edge_cursor: @mutable [u64]
-) -> bool
+) -> bool8
     requires edge_offsets.length > 0u64 && edge_offsets.length - 1u64 == unranked.length {
     let node_count: u64 = unranked.length;
     transition node_count == 0u64 {
@@ -1763,7 +1763,7 @@ public machine has_unranked_call_cycle_scc_with_scratch(
         cursor: u64,
         end_cursor: u64,
         wanted: u64
-    ) -> bool
+    ) -> bool8
         requires end_cursor <= targets.length && cursor <= end_cursor
         terminates by end_cursor - cursor {
         transition cursor < end_cursor {
@@ -1778,12 +1778,12 @@ public machine has_unranked_call_cycle_scc_with_scratch(
 
     machine pop_scc_component(
         root_node: u64,
-        unranked: @[bool],
-        on_stack: @mutable [bool],
+        unranked: @[bool8],
+        on_stack: @mutable [bool8],
         tarjan_stack: @[u64],
         tarjan_depth: u64,
         scc_size: u64,
-        scc_has_unranked: bool
+        scc_has_unranked: bool8
     ) -> TarjanPopSccResult
         requires tarjan_depth <= tarjan_stack.length && scc_size <= 2u64
         ensures result.tarjan_depth <= tarjan_stack.length
@@ -1797,7 +1797,7 @@ public machine has_unranked_call_cycle_scc_with_scratch(
             true -> {
                 let next_depth: u64 = tarjan_depth - 1u64;
                 let member: u64 = tarjan_stack[next_depth];
-                let member_unranked: bool = match member < on_stack.length && member < unranked.length {
+                let member_unranked: bool8 = match member < on_stack.length && member < unranked.length {
                     true -> {
                         on_stack[member] = false;
                         unranked[member]
@@ -1808,7 +1808,7 @@ public machine has_unranked_call_cycle_scc_with_scratch(
                     true -> scc_size + 1u64,
                     false -> 2u64
                 };
-                let next_unranked: bool = scc_has_unranked || member_unranked;
+                let next_unranked: bool8 = scc_has_unranked || member_unranked;
                 match member == root_node {
                     true -> TarjanPopSccResult {
                             tarjan_depth: next_depth,
@@ -1823,12 +1823,12 @@ public machine has_unranked_call_cycle_scc_with_scratch(
 
     machine run_tarjan_dfs(
         node_count: u64,
-        unranked: @[bool],
+        unranked: @[bool8],
         edge_offsets: @[u64],
         edge_targets: @[u64],
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         tarjan_stack: @mutable [u64],
         dfs_node: @mutable [u64],
         dfs_edge_cursor: @mutable [u64],
@@ -2000,7 +2000,7 @@ public machine has_unranked_call_cycle_scc_with_scratch(
                                                             0u64,
                                                             false
                                                         );
-                                                        let has_bad_cycle: bool = match popped.scc_has_unranked {
+                                                        let has_bad_cycle: bool8 = match popped.scc_has_unranked {
                                                             false -> false,
                                                             true ->
                                                                 match popped.scc_size >= 2u64 {
@@ -2043,18 +2043,18 @@ public machine has_unranked_call_cycle_scc_with_scratch(
 
     machine outer_scc_loop(
         node_count: u64,
-        unranked: @[bool],
+        unranked: @[bool8],
         edge_offsets: @[u64],
         edge_targets: @[u64],
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         tarjan_stack: @mutable [u64],
         dfs_node: @mutable [u64],
         dfs_edge_cursor: @mutable [u64],
         start_node: u64,
         next_disc: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= MAX_UNBOUNDED_SCC_NODES
             && node_count <= disc.length
             && node_count <= low.length
@@ -2134,14 +2134,14 @@ public machine has_unranked_call_cycle_scc_with_scratch(
 
 // 1:1 port of `progress.rs::has_unranked_call_cycle_scc` (legacy 64-node stack wrapper).
 public machine has_unranked_call_cycle_scc(
-    unranked: @[bool],
+    unranked: @[bool8],
     edge_offsets: @[u64],
     edge_targets: @[u64]
-) -> bool
+) -> bool8
     requires unranked.length <= 64u64 && edge_offsets.length == unranked.length + 1u64 {
     mutable disc: [u64; 64];
     mutable low: [u64; 64];
-    mutable on_stack: [bool; 64];
+    mutable on_stack: [bool8; 64];
     mutable tarjan_stack: [u64; 64];
     mutable dfs_node: [u64; 64];
     mutable dfs_edge_cursor: [u64; 64];

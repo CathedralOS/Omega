@@ -13,18 +13,18 @@ public data ProviderStorageBinding [copy] {
     allocation_slot: u64;
     offset: u64;
     length: u64;
-    has_resident: bool;
+    has_resident: bool8;
     resident_slot: u64;
 }
 
 public data AllocationSlotMeta [copy] {
-    live: bool;
+    live: bool8;
     extent_base: u64;
     extent_length: u64;
 }
 
 public data ResidentSlotMeta [copy] {
-    live: bool;
+    live: bool8;
     window_alloc_slot: u64;
     window_offset: u64;
     window_length: u64;
@@ -32,7 +32,7 @@ public data ResidentSlotMeta [copy] {
 }
 
 public data LiveBindingCheck [copy] {
-    live: bool;
+    live: bool8;
     base_address: u64;
 }
 
@@ -107,10 +107,10 @@ public machine prepare_view_admission(
     residents: @[ResidentSlotMeta],
     binding: ProviderStorageBinding,
     required_size: u64,
-    supplied_compatible: bool,
+    supplied_compatible: bool8,
     supplied_modulus: u64,
     supplied_residue: u64,
-    admitted_compatible: bool,
+    admitted_compatible: bool8,
     admitted_modulus: u64,
     admitted_residue: u64
 ) -> PrepareViewResult {
@@ -163,9 +163,9 @@ machine receipts_match_projected_step(
     supplied_receipts: @[CompletionReceiptRow],
     entry_count: u64,
     entry_index: u64,
-    has_previous_claim: bool,
+    has_previous_claim: bool8,
     previous_claim_id: u64
-) -> bool
+) -> bool8
     requires entry_count <= projected_claims.length
     requires entry_count <= supplied_receipts.length
     requires entry_index <= entry_count
@@ -175,7 +175,7 @@ machine receipts_match_projected_step(
         false -> {
             let expected_claim: ProjectedClaimRow = projected_claims[entry_index];
             let supplied_receipt: CompletionReceiptRow = supplied_receipts[entry_index];
-            let order_invalid: bool = has_previous_claim && expected_claim.claim_id <= previous_claim_id;
+            let order_invalid: bool8 = has_previous_claim && expected_claim.claim_id <= previous_claim_id;
             transition (order_invalid || supplied_receipt.argument_index != 1u32 || supplied_receipt.claim_id != expected_claim.claim_id || supplied_receipt.path_tag != expected_claim.path_tag) {
                 true -> false,
                 false -> receipts_match_projected_step(projected_claims, supplied_receipts, entry_count, entry_index + 1u64, true, expected_claim.claim_id)
@@ -191,7 +191,7 @@ public machine validate_replacement_receipts_sorted(
     projected_count: u64,
     supplied_receipts: @[CompletionReceiptRow],
     supplied_count: u64
-) -> bool
+) -> bool8
     requires projected_count <= projected_claims.length
     requires supplied_count <= supplied_receipts.length {
     transition (projected_count != supplied_count) {

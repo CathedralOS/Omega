@@ -115,7 +115,7 @@ public data ReadU64Result [copy] {
 
 public data ReadBoolResult [copy] {
     status: u8;
-    value: bool;
+    value: bool8;
 }
 
 public data ReadSpanResult [copy] {
@@ -461,7 +461,7 @@ public machine reader_digest(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match a.length != b.length {
         true -> false,
@@ -472,7 +472,7 @@ machine bytes_eq(
         x: @[u8],
         y: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && i <= x.length
         terminates by x.length - i {
         match i == x.length {
@@ -510,14 +510,14 @@ public machine reader_literal(
 // Strict RFC 3629 UTF-8 validator (single-pass).
 machine is_valid_utf8(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan(bytes, 0u64)
 
     machine scan(
         s: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= s.length
         terminates by s.length - i {
         match i == s.length {
@@ -548,7 +548,7 @@ machine is_valid_utf8(
                                                     true -> {
                                                         let b1: u8 = s[i1];
                                                         let b2: u8 = s[i2];
-                                                        let b1_ok: bool = match b0 == 0xe0u8 {
+                                                        let b1_ok: bool8 = match b0 == 0xe0u8 {
                                                             true -> b1 >= 0xa0u8 && b1 <= 0xbfu8,
                                                             false ->
                                                                 match b0 == 0xedu8 {
@@ -583,7 +583,7 @@ machine is_valid_utf8(
                                                                         let b1: u8 = s[i1];
                                                                         let b2: u8 = s[i2];
                                                                         let b3: u8 = s[i3];
-                                                                        let b1_ok: bool = match b0 == 0xf0u8 {
+                                                                        let b1_ok: bool8 = match b0 == 0xf0u8 {
                                                                             true -> b1 >= 0x90u8 && b1 <= 0xbfu8,
                                                                             false ->
                                                                                 match b0 == 0xf4u8 {
@@ -694,8 +694,8 @@ machine checked_mul_u64(
         match y == 0u64 || rem_bits == 0u64 {
             true -> ReadU64Result { status: REC_OK, value: acc },
             false -> {
-                let odd: bool = (y & 1u64) != 0u64;
-                let overflow_add: bool = odd && x > 18446744073709551615u64 - acc;
+                let odd: bool8 = (y & 1u64) != 0u64;
+                let overflow_add: bool8 = odd && x > 18446744073709551615u64 - acc;
                 match overflow_add {
                     true -> ReadU64Result { status: REC_ERR_LENGTH_OVERFLOW, value: 0u64 },
                     false -> {
@@ -766,7 +766,7 @@ public machine reader_sequence_begin(
 
 public data CompilerNumericType [copy] {
     kind: u8;
-    is_signed: bool;
+    is_signed: bool8;
     width: u64;
 }
 
@@ -777,7 +777,7 @@ public data ReadNumericTypeResult [copy] {
 
 machine all_zero_9(
     w: @[u8]
-) -> bool
+) -> bool8
     requires w.length >= 10u64
     reaches none {
     w[1u64] == 0u8 && w[2u64] == 0u8 && w[3u64] == 0u8 && w[4u64] == 0u8 && w[5u64] == 0u8 && w[6u64] == 0u8 && w[7u64] == 0u8 && w[8u64] == 0u8

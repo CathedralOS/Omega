@@ -5,7 +5,7 @@ use service_schema_wire.omg as wire;
 public data Receiver [copy] {
     application: u32;
     trait_name: u32;
-    has_trait_package: bool;
+    has_trait_package: bool8;
     trait_package: [u8; 32];
 }
 

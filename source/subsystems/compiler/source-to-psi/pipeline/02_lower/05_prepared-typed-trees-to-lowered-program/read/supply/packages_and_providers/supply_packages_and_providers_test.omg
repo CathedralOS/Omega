@@ -9,7 +9,7 @@ public trait Stage05SupplyPackagesAndProvidersTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -237,7 +237,7 @@ public machine test_package_construction_and_witness_storage()
 machine base_native_machine(
     sym: |pkg|::SymbolKey,
     req_sym: |pkg|::SymbolKey,
-    is_sealed: bool
+    is_sealed: bool8
 ) -> |prov|::NativeProviderMachine {
     |prov|::NativeProviderMachine {
         symbol: sym,
@@ -331,7 +331,7 @@ public machine test_native_providers_and_bindings()
     boundaries[0u64] = |prov|::BoundaryEntry { id: 5u64, is_machine_kind: false, source: sealed_req };
     boundaries[1u64] = |prov|::BoundaryEntry { id: 8u64, is_machine_kind: true, source: ext_sym };
 
-    mutable prepared: bool = false;
+    mutable prepared: bool8 = false;
     let res: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
         @mutable prepared,
         @machines[..],

@@ -29,7 +29,7 @@ public data SimpleLoc [copy] {
 public machine loc_eq(
     a: SimpleLoc,
     b: SimpleLoc
-) -> bool {
+) -> bool8 {
     a.root == b.root && a.field == b.field
 }
 
@@ -37,15 +37,15 @@ public machine loc_eq(
 public machine loc_contains(
     a: SimpleLoc,
     b: SimpleLoc
-) -> bool {
+) -> bool8 {
     a.root == b.root && (a.field == 0u64 || a.field == b.field)
 }
 
 public machine loc_conflicts_def(
     location: SimpleLoc,
     definition: SimpleLoc,
-    invalidate_containers: bool
-) -> bool {
+    invalidate_containers: bool8
+) -> bool8 {
     loc_contains(definition, location) || (invalidate_containers && loc_contains(location, definition))
 }
 
@@ -100,8 +100,8 @@ machine filter_defs_loop(
     locs: LocTable4,
     before: |lsa|::LocSet128,
     def_loc: SimpleLoc,
-    has_def: bool,
-    invalidate_containers: bool,
+    has_def: bool8,
+    invalidate_containers: bool8,
     idx: u64,
     acc: |lsa|::LocSet128
 ) -> |lsa|::LocSet128
@@ -115,7 +115,7 @@ machine filter_defs_loop(
                 true -> filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, idx + 1u64, acc),
                 false -> {
                     let loc: SimpleLoc = loc_at(locs, idx);
-                    let killed: bool = has_def && loc_conflicts_def(loc, def_loc, invalidate_containers);
+                    let killed: bool8 = has_def && loc_conflicts_def(loc, def_loc, invalidate_containers);
                     transition (killed) {
                         true -> filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, idx + 1u64, acc),
                         false -> {
@@ -162,8 +162,8 @@ machine all_sources_present_loop(
     derivs: DerivTable4,
     dst_id: u64,
     idx: u64,
-    any_source: bool
-) -> bool
+    any_source: bool8
+) -> bool8
     requires derivs.len <= 4u64
     requires idx <= derivs.len
     terminates by derivs.len - idx {
@@ -212,10 +212,10 @@ public machine transport_authority_step(
     locs: LocTable4,
     before: |lsa|::LocSet128,
     def_loc: SimpleLoc,
-    has_def: bool,
+    has_def: bool8,
     derivs: DerivTable4,
-    invalidate_containers: bool,
-    may: bool
+    invalidate_containers: bool8,
+    may: bool8
 ) -> |lsa|::LocSet128
     requires locs.len <= 4u64
     requires derivs.len <= 4u64 {

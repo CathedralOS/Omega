@@ -64,7 +64,7 @@ public machine with_workspace<const Test: TestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -118,10 +118,10 @@ public machine physical_slot_and_storage_parent(
         true -> {
             let source: @[u8] = @storage.bytes[source_start..source_start + size];
             // The same leaf in another directory is not the installed vocabulary.
-            require_true(|import_path|::imports_file(source, @storage.workspace.page.roots, 0, "calling/calling.omg"));
+            require_true(|import_path|::imports_file(source, @storage.workspace.page.roots, 0, "calling/calling.omg") == true);
             require_true(!|import_path|::imports_file(source, @storage.workspace.page.roots, 0, "calling.omg"));
             require_true(!|import_path|::imports_file(source, @storage.workspace.page.roots, 0, "other/calling.omg"));
-            require_true(|import_path|::imports_file(source, @storage.workspace.page.roots, 1, "entry/entry_shapes.omg"));
+            require_true(|import_path|::imports_file(source, @storage.workspace.page.roots, 1, "entry/entry_shapes.omg") == true);
             require_true(!|plans|::prepare_policy(
                 @storage.names.records_page,
                 source,
@@ -202,7 +202,7 @@ public machine physical_slot_and_storage_parent(
                 @mutable surface.types,
                 @mutable storage.workspace,
                 @mutable storage.shapes
-            ));
+            ) == true);
             check_realization(storage);
         },
         false -> {
@@ -733,7 +733,7 @@ machine corrupt_address(
     source: @mutable [u8],
     end: u64,
     replacement: @[u8]
-) -> bool
+) -> bool8
     requires end <= source.length
     terminates by source.length - end {
     transition {
@@ -814,7 +814,7 @@ machine check_names(
 machine same(
     name: @|identity|::Text,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     transition name.length <= name.bytes.length {
         true -> |targets|::bytes_eq(@name.bytes[..name.length], expected),
         false -> false
@@ -973,7 +973,7 @@ machine retained_call(
     page: @|plans|::Shapes,
     target: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= page.parsed.roots.tables.expressions.count
     terminates by page.parsed.roots.tables.expressions.count - index {
     transition {
@@ -985,7 +985,7 @@ machine retained_call(
                 |exprs|::ExpressionNode::Call { value } -> value.callee.arena_index as u64,
                 _ -> 0u64
             };
-            let matches: bool = match head > 0 && head <= page.binding.occurrence_count && page.binding.occurrence_start < table.occurrence_symbols.length
+            let matches: bool8 = match head > 0 && head <= page.binding.occurrence_count && page.binding.occurrence_start < table.occurrence_symbols.length
                     && head <= table.occurrence_symbols.length - page.binding.occurrence_start {
                 true -> {
                     let slot: u64 = page.binding.occurrence_start + (head - 1);
@@ -1013,7 +1013,7 @@ machine check_plan(
     let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
     let scope: u32 = storage.names.plan.scope;
     let target: u32 = storage.names.plan.helper;
-    require_true(|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, storage.names.source_id));
+    require_true(|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, storage.names.source_id) == true);
     require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.realization.machine, storage.names.source_id));
     let machine_type: u32 = storage.names.plan.machine_type;
     let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
@@ -1024,8 +1024,8 @@ machine check_plan(
     require_true(shape_scope > |symbols|::ROOT_SYMBOL && shape_scope != scope);
     require_true(table.file_aliases[1].importer == table.file_aliases[0].importer && table.file_aliases[1].scope == shape_scope);
     require_true(table.file_aliases[2].importer == storage.shapes.binding.source_id && table.file_aliases[2].scope == scope);
-    require_true(|symbols|::name_equals(@table.names, table.file_aliases[1].name, "shapes"));
-    require_true(|symbols|::name_equals(@table.names, table.file_aliases[2].name, "abi"));
+    require_true(|symbols|::name_equals(@table.names, table.file_aliases[1].name, "shapes") == true);
+    require_true(|symbols|::name_equals(@table.names, table.file_aliases[2].name, "abi") == true);
     require_true(table.file_alias_count == 3 && scope > |symbols|::ROOT_SYMBOL && table.file_aliases[0].scope == scope);
     let name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_integer_shape");
     let integer_shape: u32 = |symbols|::lookup_lexical(table, shape_scope, name, |symbols|::NS_VALUE);
@@ -1135,7 +1135,7 @@ machine check_plan(
             let local: u32 = typed.sym_types[output - 1];
             require_true(named(table, |typed|::type_data_a(@typed.pool, local) as u64, scope, "BoundaryEntryPlan"));
             let program: @|lowered|::LoweredProgram = @storage.shapes.policy.lowered.program;
-            require_true(|lowered|::can_zero_record(program, |typed|::type_data_a(@typed.pool, local)));
+            require_true(|lowered|::can_zero_record(program, |typed|::type_data_a(@typed.pool, local)) == true);
             let registers: u32 = |symbols|::lookup_lexical(table, scope, |symbols|::lookup_name_id(@table.names, "RegisterSet"), |symbols|::NS_TYPE);
             require_true(has_register_limit(program, registers, 0));
         },
@@ -1194,7 +1194,7 @@ machine check_plan(
         |symbols|::lookup_name_id(@table.names, "Accepted"),
         |symbols|::KIND_VARIANT
     );
-    require_true(|typed|::is_variant(typed, accepted));
+    require_true(|typed|::is_variant(typed, accepted) == true);
     let id: u64 = storage.names.plan.call.arena_index as u64;
     transition id > 0 && id <= typed.expr_types.length {
         true -> require_true(typed.expr_types[id - 1] == result),
@@ -1207,7 +1207,7 @@ machine check_plan(
         typed: @|typed|::TypedSyntaxSideTable,
         domain: u64,
         carrier: u32
-    ) -> bool {
+    ) -> bool8 {
         let slot: u64 = domain -| 1;
         transition {
             domain == 0 || slot >= typed.domain_predicates.length || slot >= typed.sym_types.length -> false,
@@ -1222,7 +1222,7 @@ machine check_plan(
     machine has_body(
         body: @|plans|::PolicyBody,
         symbol: u32
-    ) -> bool {
+    ) -> bool8 {
         let spec: u32 = |prepared|::find_monomorphic_spec(@body.lowered.facts.specs, symbol);
         let id: u64 = |lowered|::find_machine_by_spec(@body.lowered.program, spec) as u64;
         transition id > 0 && id <= body.lowered.program.machines.length {
@@ -1236,7 +1236,7 @@ machine check_plan(
         id: u64,
         owner: u32,
         expected: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_parent.length && id <= table.symbol_name.length {
             true -> table.symbol_parent[id - 1] == owner && |symbols|::name_equals(@table.names, table.symbol_name[id - 1], expected),
             false -> false
@@ -1317,7 +1317,7 @@ public machine returned_call_and_parameter()
     let parameter: u32 = |lowered|::append_local(@mutable body.program, 12, |typed|::TYPE_U64, true, false);
     let caller: u32 = |lowered|::append_block(@mutable body.program);
     let source: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_PARAM, |typed|::TYPE_U64, parameter, 0, 0);
-    require_true(|lowered|::append_arg(@mutable body.program, source));
+    require_true(|lowered|::append_arg(@mutable body.program, source) == true);
     let returned: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_CALL, |typed|::TYPE_U64, helper, 0, 1);
     body.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
     body.program.blocks[1].term_val_a = returned;
@@ -1335,7 +1335,7 @@ public machine returned_call_and_parameter()
     };
     body.program.machine_count = 2;
     require_true(target == 1 && caller == 2 && provider == 1 && helper == 2);
-    require_true(|batch|::returns_call_to(@body, 11, 18));
+    require_true(|batch|::returns_call_to(@body, 11, 18) == true);
     require_true(!|batch|::returns_call_to(@body, 11, 11));
     require_true(!|batch|::returns_call_to(@body, 18, 11));
     require_true(!|batch|::returns_call_to(@body, 11, 42));
@@ -1349,7 +1349,7 @@ public machine returned_call_and_parameter()
     require_true(!|batch|::returns_call_to(@body, 11, 18));
     body.program.insts[1].arg_a = parameter;
     body.program.insts[1].op = |lowered|::OP_LOAD_LOCAL;
-    require_true(|batch|::returns_call_to(@body, 11, 18));
+    require_true(|batch|::returns_call_to(@body, 11, 18) == true);
     // A well-typed call to the wrong target or a return of the original
     // parameter does not realize the selected helper.
     body.program.insts[2].arg_a = provider;
@@ -1365,7 +1365,7 @@ machine has_register_limit(
     program: @|lowered|::LoweredProgram,
     registers: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= program.field_bounds.length
     terminates by program.field_bounds.length - index {
     transition index < program.field_bounds.length && index < program.field_bound_count {
@@ -1388,7 +1388,7 @@ machine checked_helper(
     let owner: |realized|::Realization = storage.names.realization;
     let helper: u32 = storage.names.plan.helper;
     let source: u64 = storage.names.source_id;
-    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
+    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types) == true);
     let entry: u64 = storage.shapes.policy.entry_id as u64;
     match entry > 0 && entry <= storage.shapes.policy.lowered.program.machines.length {
         true -> {},
@@ -1415,11 +1415,11 @@ machine checked_helper(
     };
     let terminator: u8 = storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind;
     storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind = |lowered|::TERM_NONE;
-    require_true(|plans|::forwards_to(@storage.shapes.policy, owner, helper, source));
+    require_true(|plans|::forwards_to(@storage.shapes.policy, owner, helper, source) == true);
     require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
     require_true(storage.shapes.policy.entry_id == 0 && storage.shapes.policy.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MISSING_TERMINATOR);
     storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind = terminator;
-    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
+    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types) == true);
     require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, storage.shapes.binding.source_id, types));
     require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
 }

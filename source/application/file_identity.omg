@@ -28,7 +28,7 @@ public machine metadata(
 
 public machine from_metadata(
     result: |fs|::MetadataResult,
-    directory: bool
+    directory: bool8
 ) -> |output|::ObjectIdentity {
     match result {
         |fs|::MetadataResult::Ok { meta } ->

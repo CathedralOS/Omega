@@ -34,7 +34,7 @@ public data ArenaRowBlock [copy] {
 // Two-tier body/phase interned rows: frozen `body` prefix keeps IDs `0..body.len`,
 // mutable `phase` suffix appends IDs `body.len..body.len + phase.len`.
 public data ArenaRows [copy] {
-    has_body: bool;
+    has_body: bool8;
     body: ArenaRowBlock;
     phase: ArenaRowBlock;
 }
@@ -48,13 +48,13 @@ public data ArenaOperandBlock [copy] {
 }
 
 public data ArenaSlices [copy] {
-    has_body: bool;
+    has_body: bool8;
     body: ArenaOperandBlock;
     phase: ArenaOperandBlock;
 }
 
 public data ArenaSharedColumn [copy] {
-    has_body: bool;
+    has_body: bool8;
     body: [u32; 64];
     body_len: u64;
     phase: [u32; 64];
@@ -62,12 +62,12 @@ public data ArenaSharedColumn [copy] {
 }
 
 public data ArenaRowLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data ArenaColLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u32;
 }
 
@@ -238,7 +238,7 @@ public machine pa_rows_reset(
 
 public machine pa_rows_share_body(
     rows: @mutable ArenaRows
-) -> bool
+) -> bool8
     reaches none {
     transition rows.phase.len == 0u64 {
         true -> true,
@@ -348,7 +348,7 @@ machine pa_slice_eq_loop(
     start: u64,
     elems: @[u32],
     i: u64
-) -> bool
+) -> bool8
     requires start <= PA_MAX_ELEMS && i <= elems.length && elems.length <= PA_MAX_ELEMS - start
     reaches none
     terminates by elems.length - i {
@@ -380,7 +380,7 @@ machine pa_slice_find_chain(
             transition slot < slen {
                 true -> {
                     let prev: u32 = blk.index.previous[slot];
-                    let is_hit: bool = match blk.index.hashes[slot] == hash {
+                    let is_hit: bool8 = match blk.index.hashes[slot] == hash {
                         true -> {
                             let sp: ArenaSpan = blk.spans[slot];
                             let sp_start: u64 = sp.start as u64;
@@ -447,7 +447,7 @@ public machine pa_slices_reset(
 
 public machine pa_slices_share_body(
     slices: @mutable ArenaSlices
-) -> bool
+) -> bool8
     reaches none {
     transition slices.phase.elements_len == 0u64 {
         true -> true,
@@ -529,7 +529,7 @@ public machine pa_col_reset(
 public machine pa_col_push(
     col: @mutable ArenaSharedColumn,
     value: u32
-) -> bool
+) -> bool8
     reaches none {
     let plen: u64 = col.phase_len;
     transition plen < PA_MAX_ROWS {
@@ -544,7 +544,7 @@ public machine pa_col_push(
 
 public machine pa_col_share_body(
     col: @mutable ArenaSharedColumn
-) -> bool
+) -> bool8
     reaches none {
     transition col.phase_len == 0u64 {
         true -> true,
@@ -597,7 +597,7 @@ machine po_push_children_rev(
     scratch: @mutable PostorderScratch,
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= PA_MAX_ELEMS
     reaches none
     terminates by end - start {
@@ -663,7 +663,7 @@ machine po_loop(
     visited: @mutable [u8],
     wlen: u64,
     rem_unvisited: u64
-) -> bool
+) -> bool8
     requires visited.length == 64u64 && wlen <= 128u64 && rem_unvisited <= 64u64
     reaches none
     terminates by 129u64 * rem_unvisited + wlen {
@@ -721,7 +721,7 @@ machine po_loop(
                                                             let cur_w: u64 = scratch.work_len;
                                                             scratch.work[cur_w] = PostorderWork { kind: PO_WORK_FINISH, node: job.node, child_count: c_count };
                                                             scratch.work_len = cur_w + 1u64;
-                                                            let pushed: bool = po_push_children_rev(graph, scratch, c_start, c_end);
+                                                            let pushed: bool8 = po_push_children_rev(graph, scratch, c_start, c_end);
                                                             let next_w: u64 = scratch.work_len;
                                                             transition pushed && next_w <= 128u64 && 129u64 * next_rem + next_w < 129u64 * rem_unvisited + wlen {
                                                                 true -> po_loop(graph, scratch, visited, next_w, next_rem),
@@ -760,7 +760,7 @@ public machine pa_postorder_sum(
         true -> graph.nodes_len,
         _ -> 64u64
     };
-    let ok: bool = po_loop(graph, scratch, @mutable visited[..], 1u64, rem0);
+    let ok: bool8 = po_loop(graph, scratch, @mutable visited[..], 1u64, rem0);
     transition ok && scratch.results_len > 0u64 && scratch.results_len <= PA_MAX_WORK {
         true -> scratch.results[scratch.results_len - 1u64],
         _ -> 0u64

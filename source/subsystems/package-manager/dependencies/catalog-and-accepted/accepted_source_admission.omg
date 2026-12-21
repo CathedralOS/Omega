@@ -271,7 +271,7 @@ machine pkgs_sorted_slice_loop(
     pkgs: @[LockedPackageRow],
     pkg_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires pkg_len <= pkgs.length && idx <= pkg_len
     terminates by pkg_len - idx {
     transition idx >= 1u64 && idx < pkg_len {
@@ -288,7 +288,7 @@ machine pkgs_sorted_slice_loop(
 machine pkgs_sorted_slice(
     pkgs: @[LockedPackageRow],
     pkg_len: u64
-) -> bool
+) -> bool8
     requires pkg_len <= pkgs.length {
     transition pkg_len <= 1u64 {
         true -> true,
@@ -300,7 +300,7 @@ machine edges_sorted_slice_loop(
     edges: @[LockedEdgeRow],
     edge_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires edge_len <= edges.length && idx <= edge_len
     terminates by edge_len - idx {
     transition idx >= 1u64 && idx < edge_len {
@@ -318,7 +318,7 @@ machine edges_sorted_slice_loop(
 machine edges_sorted_slice(
     edges: @[LockedEdgeRow],
     edge_len: u64
-) -> bool
+) -> bool8
     requires edge_len <= edges.length {
     transition edge_len <= 1u64 {
         true -> true,
@@ -357,7 +357,7 @@ public machine admit_locked_source_request_in_slice(
     edges: @[LockedEdgeRow],
     edge_len: u64,
     root_key: u64,
-    is_main_graph: bool,
+    is_main_graph: bool8,
     actual_key: u64,
     actual_resolution: u64,
     actual_nav: u64,
@@ -374,7 +374,7 @@ public machine admit_locked_source_request_in_slice(
                 false -> ADM_ERR_REQUESTER_ABSENT,
                 true -> {
                     let exp: LockedPackageRow = pkgs[pidx];
-                    let mutable_root: bool = is_main_graph && actual_key == root_key;
+                    let mutable_root: bool8 = is_main_graph && actual_key == root_key;
                     transition !mutable_root && actual_resolution != exp.resolution_id {
                         true -> ADM_ERR_CONTENT_DIFFERS,
                         false -> {
@@ -401,7 +401,7 @@ public machine admit_locked_source_request(
     edges: @[LockedEdgeRow; 32],
     edge_len: u64,
     root_key: u64,
-    is_main_graph: bool,
+    is_main_graph: bool8,
     actual_key: u64,
     actual_resolution: u64,
     actual_nav: u64,
@@ -428,8 +428,8 @@ public machine admit_locked_source_request(
 }
 
 data OriginScan [copy] {
-    has_match: bool;
-    distinct_owner: bool;
+    has_match: bool8;
+    distinct_owner: bool8;
     first_idx: u64;
 }
 
@@ -437,7 +437,7 @@ machine owner_differs_slice(
     pkgs: @[LockedPackageRow],
     first_idx: u64,
     p: LockedPackageRow
-) -> bool {
+) -> bool8 {
     transition first_idx < pkgs.length {
         false -> false,
         true -> {
@@ -461,7 +461,7 @@ machine scan_origin_matches_slice(
         false -> acc,
         true -> {
             let p: LockedPackageRow = pkgs[idx];
-            let matches: bool = p.lineage == lineage && p.nav_id == nav_id;
+            let matches: bool8 = p.lineage == lineage && p.nav_id == nav_id;
             transition !matches {
                 true -> scan_origin_matches_slice(pkgs, pkg_len, lineage, nav_id, idx + 1u64, acc),
                 false -> {
@@ -471,7 +471,7 @@ machine scan_origin_matches_slice(
                             scan_origin_matches_slice(pkgs, pkg_len, lineage, nav_id, idx + 1u64, next_acc)
                         },
                         false -> {
-                            let is_diff: bool = owner_differs_slice(pkgs, acc.first_idx, p);
+                            let is_diff: bool8 = owner_differs_slice(pkgs, acc.first_idx, p);
                             let next_acc: OriginScan = OriginScan {
                                 has_match: true,
                                 distinct_owner: acc.distinct_owner || is_diff,
@@ -487,9 +487,9 @@ machine scan_origin_matches_slice(
 }
 
 data CatalogObserverScan [copy] {
-    saw_observer: bool;
-    resolution_conflict: bool;
-    matched_request: bool;
+    saw_observer: bool8;
+    resolution_conflict: bool8;
+    matched_request: bool8;
 }
 
 machine scan_catalog_observer_slice(
@@ -513,8 +513,8 @@ machine scan_catalog_observer_slice(
             transition c.observer_lineage == lineage && c.observer_nav == nav_id {
                 false -> scan_catalog_observer_slice(cats, cat_len, lineage, nav_id, origin_resolution, purpose, ordinal, request_hash, idx + 1u64, acc),
                 true -> {
-                    let res_mismatch: bool = c.observer_resolution != origin_resolution;
-                    let req_hit: bool = !res_mismatch && purpose == PURPOSE_BUILD && c.purpose == purpose && c.ordinal == ordinal && c.request_hash == request_hash;
+                    let res_mismatch: bool8 = c.observer_resolution != origin_resolution;
+                    let req_hit: bool8 = !res_mismatch && purpose == PURPOSE_BUILD && c.purpose == purpose && c.ordinal == ordinal && c.request_hash == request_hash;
                     let next_acc: CatalogObserverScan = CatalogObserverScan {
                         saw_observer: true,
                         resolution_conflict: acc.resolution_conflict || res_mismatch,
@@ -535,7 +535,7 @@ public machine admit_locked_issued_source_request_in_slice(
     cats: @[LockedCatalogRow],
     cat_len: u64,
     root_key: u64,
-    allows_mutable_root: bool,
+    allows_mutable_root: bool8,
     origin_lineage: u64,
     origin_nav: u64,
     origin_resolution: u64,
@@ -586,7 +586,7 @@ public machine admit_locked_issued_source_request_in_slice(
                         true -> ADM_ERR_MULTI_OWNER,
                         false -> {
                             let exp: LockedPackageRow = pkgs[scan.first_idx];
-                            let mutable_root: bool = allows_mutable_root && exp.key_id == root_key;
+                            let mutable_root: bool8 = allows_mutable_root && exp.key_id == root_key;
                             transition !mutable_root && exp.resolution_id != origin_resolution {
                                 true -> ADM_ERR_CONTENT_DIFFERS,
                                 false -> check_locked_request_slice(edges, edge_len, exp.key_id, purpose, ordinal, request_hash)
@@ -607,7 +607,7 @@ public machine admit_locked_issued_source_request(
     cats: @[LockedCatalogRow; 16],
     cat_len: u64,
     root_key: u64,
-    allows_mutable_root: bool,
+    allows_mutable_root: bool8,
     origin_lineage: u64,
     origin_nav: u64,
     origin_resolution: u64,
@@ -640,7 +640,7 @@ machine scan_build_activation_slice_loop(
     origin_nav: u64,
     origin_resolution: u64,
     idx: u64,
-    saw_recorded: bool
+    saw_recorded: bool8
 ) -> u64
     requires pkg_len <= pkgs.length && idx <= pkg_len
     terminates by pkg_len - idx {
@@ -706,8 +706,8 @@ public data HandoffCacheKey [copy] {
 public machine can_reuse_dependency_handoff_cache(
     cached_key: HandoffCacheKey,
     current_key: HandoffCacheKey,
-    has_valid_cached_handoff: bool
-) -> bool {
+    has_valid_cached_handoff: bool8
+) -> bool8 {
     has_valid_cached_handoff && cached_key.source_files_hash == current_key.source_files_hash && cached_key.roots_hash == current_key.roots_hash
         && cached_key.top_level_imports_hash == current_key.top_level_imports_hash && cached_key.build_policy_digest == current_key.build_policy_digest
 }
@@ -716,9 +716,9 @@ public machine can_reuse_dependency_handoff_cache(
 // rejects a symlink at `base` itself while admitting canonicalized OS-managed
 // prefix symlinks (such as macOS `/var -> /private/var`) before `O_NOFOLLOW`.
 public machine admit_private_artifact_store_base(
-    base_component_is_symlink: bool,
-    prefix_has_os_symlink: bool,
-    canonicalized_prefix_valid: bool
+    base_component_is_symlink: bool8,
+    prefix_has_os_symlink: bool8,
+    canonicalized_prefix_valid: bool8
 ) -> u8 {
     match base_component_is_symlink {
         true -> STORE_BASE_ERR_BASE_IS_SYMLINK,

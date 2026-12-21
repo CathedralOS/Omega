@@ -46,10 +46,10 @@ public machine admit(
                     && inventory.used <= inventory.paths.length {
                 false -> Admission::Refused,
                 true -> {
-                    let package_check: bool = (mode in Mode::Check) && |tokens|::bytes_equal(@path[name_start..end], "main.omg");
+                    let package_check: bool8 = (mode in Mode::Check) && |tokens|::bytes_equal(@path[name_start..end], "main.omg");
                     let prefix: u64 = |src|::append_bytes(@mutable scratch[..], 0, @path[..name_start]);
-                    mutable has_build: bool = false;
-                    let admitted: bool = match {
+                    mutable has_build: bool8 = false;
+                    let admitted: bool8 = match {
                         prefix != name_start -> false,
                         inventory.count == 0 -> true,
                         _ ->
@@ -87,8 +87,8 @@ machine select_main(
     root: u64,
     start: u64,
     original: Admission,
-    implicit: bool,
-    has_build: bool
+    implicit: bool8,
+    has_build: bool8
 ) -> Admission
     requires start <= path.length && start <= scratch.length
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
@@ -143,10 +143,10 @@ machine check_members(
     start: u64,
     scratch: @mutable [u8],
     index: u64,
-    selected: bool,
+    selected: bool8,
     mode: Mode,
-    has_build: @mutable bool
-) -> bool
+    has_build: @mutable bool8
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     requires root_end <= start && start <= path.length && start <= scratch.length
     requires index <= entries.length
@@ -219,7 +219,7 @@ public machine admits_import(
     inventory: @|capture|::Inventory,
     path: @[u8],
     start: u64
-) -> bool
+) -> bool8
     requires start <= path.length
     reaches |auth|::FilesystemMetadataQuery
     blocks?
@@ -232,7 +232,7 @@ public machine admits_import(
 public machine admits_inventory_name(
     inventory: @|capture|::Inventory,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> false,
         inventory.count == 0 -> true,
@@ -244,7 +244,7 @@ public machine admits_inventory_name(
         entries: @[|selection|::CaptureEntry],
         target: @[u8],
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= entries.length
         terminates by entries.length - slot {
         transition slot < entries.length {
@@ -330,14 +330,14 @@ machine lookup(
     requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
     blocks?
     terminates? {
-    let windows: bool = path.length > 0 && path[0] != 47u8;
+    let windows: bool8 = path.length > 0 && path[0] != 47u8;
     transition {
         pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) -> blocks? lookup(path, start, component, pos + 1, walk, walk_len),
         |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..pos]) -> Member::Absent { length: pos - start },
         _ -> {
             let seg_len: u64 = pos - component;
-            let is_parent: bool = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
-            let is_dot: bool = seg_len == 1 && component < pos && path[component] == 46u8;
+            let is_parent: bool8 = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+            let is_dot: bool8 = seg_len == 1 && component < pos && path[component] == 46u8;
             let next_len: u64 = match {
                 is_dot -> walk_len,
                 is_parent -> pop_component(@walk[..], start, walk_len, windows),
@@ -370,7 +370,7 @@ machine lookup(
         walk: @[u8],
         start: u64,
         len: u64,
-        windows: bool
+        windows: bool8
     ) -> u64
         requires start <= len && len <= walk.length
         terminates by len - start {
@@ -393,7 +393,7 @@ machine lookup(
         dst: @mutable [u8],
         start: u64,
         len: u64,
-        windows: bool
+        windows: bool8
     ) -> u64
         requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096 {
         transition len > start {

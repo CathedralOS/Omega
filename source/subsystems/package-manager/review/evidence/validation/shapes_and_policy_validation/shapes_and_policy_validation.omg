@@ -20,6 +20,6 @@ public machine shapes_validate_boundary_shape_graph(
 
 public machine shapes_is_normalized_lifetime_partition(
     partition: @[u32]
-) -> bool {
+) -> bool8 {
     |pvh|::is_normalized_lifetime_partition(partition)
 }

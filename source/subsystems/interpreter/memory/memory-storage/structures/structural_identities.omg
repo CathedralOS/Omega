@@ -6,9 +6,9 @@ public const RESERVE_MALFORMED: u8 = 1u8;
 public const RESERVE_ALIASING: u8 = 2u8;
 
 public data AllocIdentityResult [copy] {
-    ok: bool;
+    ok: bool8;
     identity: u64;
-    has_next: bool;
+    has_next: bool8;
     next: u64;
 }
 
@@ -52,7 +52,7 @@ machine sorted_contains_inner(
     lo: u64,
     span: u64,
     target: u64
-) -> bool
+) -> bool8
     requires hi <= reserved.length
     requires lo <= hi
     requires span <= hi - lo
@@ -86,7 +86,7 @@ public machine sorted_contains_loop(
     lo: u64,
     hi: u64,
     target: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= reserved.length {
     sorted_contains_inner(reserved, hi, lo, hi - lo, target)
 }
@@ -95,10 +95,10 @@ public machine sorted_contains_loop(
 public machine owns_allocated(
     reserved: @[u64],
     reserved_len: u64,
-    has_next: bool,
+    has_next: bool8,
     next: u64,
     identity: u64
-) -> bool
+) -> bool8
     requires reserved_len <= reserved.length {
     (!has_next || identity < next) && !sorted_contains_loop(reserved, 0u64, reserved_len, identity)
 }
@@ -118,7 +118,7 @@ machine checked_inc_val(
 public machine allocate_staged_loop(
     reserved: @[u64],
     reserved_len: u64,
-    has_cursor: bool,
+    has_cursor: bool8,
     cursor: u64,
     fuel: u64
 ) -> AllocIdentityResult
@@ -127,7 +127,7 @@ public machine allocate_staged_loop(
     transition (!has_cursor || fuel == 0u64) {
         true -> AllocIdentityResult { ok: false, identity: 0u64, has_next: false, next: 0u64 },
         false -> {
-            let next_has: bool = cursor < 18446744073709551615u64;
+            let next_has: bool8 = cursor < 18446744073709551615u64;
             let next_val: u64 = checked_inc_val(cursor);
             transition (!sorted_contains_loop(reserved, 0u64, reserved_len, cursor)) {
                 true -> AllocIdentityResult {
@@ -146,14 +146,14 @@ public machine allocate_staged_loop(
 public machine validate_reserve_host_at_cursor(
     reserved: @[u64],
     reserved_len: u64,
-    cur_has_next: bool,
+    cur_has_next: bool8,
     cur_next: u64,
-    staged_has_next: bool,
+    staged_has_next: bool8,
     staged_next: u64,
     host_identity: u64
 ) -> u8
     requires reserved_len <= reserved.length {
-    let cursor_regressed: bool = (cur_has_next && staged_has_next && staged_next < cur_next) || (!cur_has_next && staged_has_next);
+    let cursor_regressed: bool8 = (cur_has_next && staged_has_next && staged_next < cur_next) || (!cur_has_next && staged_has_next);
     transition (cursor_regressed) {
         true -> RESERVE_MALFORMED,
         false -> {

@@ -37,7 +37,7 @@ public machine retain_package_review_bindings(
             false -> written,
             true -> {
                 let row: CompletedNativeSupply = rows[index];
-                let keep: bool = row.supply.selection.target == target && (row.boundary_count != 0 || |provenance|::package_key_eq(
+                let keep: bool8 = row.supply.selection.target == target && (row.boundary_count != 0 || |provenance|::package_key_eq(
                     row.supply.selection.supplier_package,
                     package
                 ));
@@ -55,7 +55,7 @@ public machine retain_package_review_bindings(
 
 public machine decide_admit_dependency_uses_action(
     reach_edge_count: u64,
-    has_unsafe_atom_reach: bool,
+    has_unsafe_atom_reach: bool8,
     deployment_count: u64
 ) -> u64
     reaches none {

@@ -37,9 +37,9 @@ public data Invocation [copy] {
     case ZeroProofLimit;
     case MissingQueryProduct;
     case PackageRoot;
-    case ChangedQueryProduct(returned: bool);
+    case ChangedQueryProduct(returned: bool8);
     case Query(activation: u64, serial: u64, variant: u8, length: u64);
-    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination, tests_disabled: bool);
+    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination, tests_disabled: bool8);
 }
 
 public data ProofLimit [copy] {
@@ -254,7 +254,7 @@ machine launch(
             let count: u64 = summary.counts.machine_count;
             let types: u64 = summary.counts.structural_type_count;
             let names: u64 = summary.identity_count;
-            let bound: bool = match summary.entry {
+            let bound: bool8 = match summary.entry {
                 |prefix|::CallableEntry::Machine { id } -> id == selected && id != 0,
                 _ -> false
             };
@@ -308,7 +308,7 @@ machine launch(
                                     // Only the interpreter knows the receiver root, even
                                     // if the first pause belongs to a helper. Consume a
                                     // refused pause before retiring this activation.
-                                    let started: bool = |selections|::start(
+                                    let started: bool8 = |selections|::start(
                                         companion,
                                         @mutable session.host,
                                         step,
@@ -444,7 +444,7 @@ machine same_product(
     variant: u8,
     length: u64,
     text: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         length == 0 || length != session.query_length || length > text.length || variant != session.query_variant -> false,
         _ -> |views|::view_bytes_equal(@session.query_name[..], |views|::FieldSpan { offset: 0, length: length }, @text[..length])
@@ -473,13 +473,13 @@ machine retain(
             }
         },
         Invocation::Completed { destination,.. } -> {
-            let same: bool = match destination {
+            let same: bool8 = match destination {
                 |product|::Destination::Named { variant, length } -> same_product(session, variant, length, text),
                 _ -> false
             };
             // Only a committed root of the returned Build matters here.
             // An installed bind site can remain dormant in a package.
-            let package: bool = match destination {
+            let package: bool8 = match destination {
                 |product|::Destination::Named { variant,.. } -> variant == |project|::PRODUCT_VARIANT_PACKAGE,
                 _ -> false
             };
@@ -517,12 +517,12 @@ public machine after_query(
     product_text: @mutable [u8]
 ) -> Invocation
     terminates? {
-    let consumed: bool = match next {
+    let consumed: bool8 = match next {
         |engine|::RecordStart::Requested { call } -> vm.waiting.call.available && call.serial == vm.waiting.serial && call.serial > serial,
         |engine|::RecordStart::Finished { .. } -> !vm.waiting.call.available && vm.waiting.serial == serial
     };
     let summary: |inspection|::ModuleSummary = vm.waiting.summary;
-    let valid: bool = serial != 0 && serial == session.query_serial && serial == session.host.last_serial && activation != 0 && activation == session.last_activation
+    let valid: bool8 = serial != 0 && serial == session.query_serial && serial == session.host.last_serial && activation != 0 && activation == session.last_activation
         && activation == session.host.registrations.owner.activation_id && session.host.roots.active && |closed|::digest32_eq(
         @companion.fingerprint,
         @summary.identity.program_fingerprint

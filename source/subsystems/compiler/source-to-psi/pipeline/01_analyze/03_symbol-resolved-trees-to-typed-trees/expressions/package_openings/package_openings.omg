@@ -10,16 +10,16 @@ use copy_history_and_invalidation.omg as chi;
 use reborrow_and_call_authority.omg as rca;
 
 public machine package_openings_survives_invalidation(
-    is_spared_by_reborrow: bool,
-    has_written_place: bool,
-    write_replaces_subject: bool,
-    write_replaces_index_binding: bool
-) -> bool {
+    is_spared_by_reborrow: bool8,
+    has_written_place: bool8,
+    write_replaces_subject: bool8,
+    write_replaces_index_binding: bool8
+) -> bool8 {
     |chi|::opening_survives_invalidation(is_spared_by_reborrow, has_written_place, write_replaces_subject, write_replaces_index_binding)
 }
 
 public machine package_openings_is_closed_call_signature(
     summary: |rca|::CallableAuthoritySummary
-) -> bool {
+) -> bool8 {
     |rca|::is_closed_call_signature(summary)
 }

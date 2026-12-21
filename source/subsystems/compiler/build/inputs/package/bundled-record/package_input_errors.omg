@@ -57,7 +57,7 @@ public data PackageInputErrorRecord [copy] {
 
 public machine error_code_is_valid(
     code: u8
-) -> bool {
+) -> bool8 {
     code < PACKAGE_INPUT_ERROR_COUNT
 }
 
@@ -93,6 +93,6 @@ public machine error_category(
 
 public machine error_involves_secondary_package(
     code: u8
-) -> bool {
+) -> bool8 {
     code == ERR_DUPLICATE_SOURCE_ROOT || code == ERR_NESTED_SOURCE_ROOTS || code == ERR_MISSING_TARGET || code == ERR_FOREIGN_COMPONENT_SUPPLIER
 }

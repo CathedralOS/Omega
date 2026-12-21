@@ -2,12 +2,12 @@
 // decision. A requested path wins even if it is invalid. An installation
 // manifest prevents a broken bundle from using a development checkout.
 public data RootCandidates [copy] {
-    has_explicit: bool;
-    explicit_is_absolute: bool;
-    has_installation: bool;
-    installed_exists: bool;
-    manifest_exists: bool;
-    has_development: bool;
+    has_explicit: bool8;
+    explicit_is_absolute: bool8;
+    has_installation: bool8;
+    installed_exists: bool8;
+    manifest_exists: bool8;
+    has_development: bool8;
 }
 
 public data RootSelection [copy] {
@@ -59,22 +59,22 @@ public data ToolchainOnceCell [copy] {
 
 // Mirrors `toolchain_library.rs::recover_development_root`.
 public machine toolchain_recover_development_root(
-    has_recorded: bool,
-    recorded_has_core_dir: bool,
-    ancestors_have_core_dir: @[bool]
+    has_recorded: bool8,
+    recorded_has_core_dir: bool8,
+    ancestors_have_core_dir: @[bool8]
 ) -> DevRootRecovery {
     transition has_recorded && recorded_has_core_dir {
         true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
         _ -> walk(has_recorded, ancestors_have_core_dir, 0u64)
     }
+
     machine walk(
-        has_recorded: bool,
-        ancestors_have_core_dir: @[bool],
+        has_recorded: bool8,
+        ancestors_have_core_dir: @[bool8],
         idx: u64
     ) -> DevRootRecovery
         requires idx <= ancestors_have_core_dir.length
-        terminates by ancestors_have_core_dir.length - idx
-    {
+        terminates by ancestors_have_core_dir.length - idx {
         transition idx == ancestors_have_core_dir.length {
             true -> {
                 transition has_recorded {
@@ -94,10 +94,10 @@ public machine toolchain_recover_development_root(
 
 // A captured tree cannot contain symlinks, including in development builds.
 public machine validate_capture(
-    root_is_absolute: bool,
-    has_core_dir: bool,
-    contains_symlink: bool,
-    has_expected_digest: bool,
+    root_is_absolute: bool8,
+    has_core_dir: bool8,
+    contains_symlink: bool8,
+    has_expected_digest: bool8,
     expected_digest: @[u8],
     actual_digest: @[u8]
 ) -> u8 {

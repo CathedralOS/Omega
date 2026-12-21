@@ -9,16 +9,16 @@
 public machine unknown_owned_claims(
     shape_kind: u64,
     multiplicity: u64
-) -> bool {
+) -> bool8 {
     shape_kind == 7u64 && multiplicity != 0u64
 }
 
 public machine intrinsic_claim_required(
     multiplicity: u64,
     shape_kind: u64,
-    contains_owned_claim: bool
-) -> bool {
-    let nominal_carrier: bool = shape_kind <= 6u64;
+    contains_owned_claim: bool8
+) -> bool8 {
+    let nominal_carrier: bool8 = shape_kind <= 6u64;
     multiplicity == 2u64 && (!contains_owned_claim) && nominal_carrier
 }
 
@@ -27,16 +27,16 @@ public machine intrinsic_claim_required(
 // type indices; `children[child_start..child_start + zero_child_len]` lists the
 // prefix activated by zero-initialization (for Sum types, only the first case).
 public data TypeNodeSpan [copy] {
-    owns_linear_claim: bool;
-    unknown_owned: bool;
+    owns_linear_claim: bool8;
+    unknown_owned: bool8;
     child_start: u64;
     child_len: u64;
     zero_child_len: u64;
 }
 
 public data RosterOutcome [copy] {
-    ok: bool;
-    has_claim: bool;
+    ok: bool8;
+    has_claim: bool8;
 }
 
 // Each active type owns one frame. A child is scheduled only after the
@@ -47,12 +47,12 @@ public data ClaimFrame [copy] {
 }
 
 data StepBudgetOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     steps: u64;
 }
 
 data ZeroEnqueueOutcome [copy] {
-    fail_closed: bool;
+    fail_closed: bool8;
     tail: u64;
 }
 
@@ -102,7 +102,7 @@ machine walk_claims_csr_loop(
     path: @mutable [ClaimFrame],
     color: @mutable [u8],
     depth: u64,
-    found: bool,
+    found: bool8,
     remaining: u64
 ) -> RosterOutcome
     requires nodes.length <= path.length
@@ -120,7 +120,7 @@ machine walk_claims_csr_loop(
                 false -> invalid,
                 true -> {
                     let node: TypeNodeSpan = nodes[frame.slot];
-                    let terminal: bool = node.owns_linear_claim || node.unknown_owned;
+                    let terminal: bool8 = node.owns_linear_claim || node.unknown_owned;
                     let next: u64 = remaining - 1u64;
                     transition {
                         terminal || frame.next_child >= node.child_len -> {
@@ -238,7 +238,7 @@ machine zero_claim_bfs_csr_loop(
     seen: @mutable [u8],
     head: u64,
     tail: u64
-) -> bool
+) -> bool8
     requires node_count == nodes.length
     requires node_count == worklist.length
     requires node_count == seen.length
@@ -291,7 +291,7 @@ public machine zero_establishes_linear_csr(
     root: u64,
     worklist: @mutable [u64],
     seen: @mutable [u8]
-) -> bool {
+) -> bool8 {
     let n: u64 = nodes.length;
     match root < n && worklist.length >= n && seen.length >= n {
         false -> true,

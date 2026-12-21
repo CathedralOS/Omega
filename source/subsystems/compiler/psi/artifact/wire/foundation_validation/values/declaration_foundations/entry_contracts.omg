@@ -14,7 +14,7 @@ public machine validate_references(
     entries: @[|providers|::ProgramEntryContractRow],
     selections: @[|providers|::ProviderSelectionRow],
     machines: @[|catalog|::MachineEntryRow]
-) -> bool {
+) -> bool8 {
     valid_schemas(bytes, names, schemas, 0) && valid_entries(bytes, schemas, entries, machines, 0) && valid_selections(bytes, names, schemas, selections, 0)
 }
 
@@ -25,7 +25,7 @@ machine contains_schema(
     declaration: u32,
     application: u32,
     i: u64
-) -> bool
+) -> bool8
     requires i <= schemas.length
     terminates by schemas.length - i {
     transition {
@@ -40,7 +40,7 @@ machine valid_schemas(
     names: @[|prefix|::IdentitySlot],
     schemas: @[|providers|::ServiceSchemaRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= schemas.length
     terminates by schemas.length - i {
     transition i < schemas.length {
@@ -67,7 +67,7 @@ machine valid_selections(
     schemas: @[|providers|::ServiceSchemaRow],
     rows: @[|providers|::ProviderSelectionRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition index == rows.length {
@@ -90,7 +90,7 @@ machine valid_selections(
     machine custody(
         bytes: @[u8],
         row: |providers|::ProviderSelectionRow
-    ) -> bool {
+    ) -> bool8 {
         let tag: u8 = row.provider_custody_tag;
         transition row.has_provider_package {
             true -> tag == |providers|::CUSTODY_PACKAGE && |wire|::spans_equal_loop(bytes, row.provider_package_offset, row.custody_package_offset, 32),
@@ -103,7 +103,7 @@ machine valid_selections(
         rows: @[|providers|::ProviderSelectionRow],
         row: |providers|::ProviderSelectionRow,
         next: u64
-    ) -> bool
+    ) -> bool8
         requires next <= rows.length
         terminates by rows.length - next {
         transition {
@@ -118,7 +118,7 @@ machine valid_selections(
 machine committed(
     digest: @[u8],
     i: u64
-) -> bool
+) -> bool8
     requires i <= digest.length
     terminates by digest.length - i {
     transition {
@@ -134,7 +134,7 @@ machine unique_target(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= entries.length
     terminates by entries.length - i {
     transition {
@@ -150,7 +150,7 @@ machine valid_entries(
     entries: @[|providers|::ProgramEntryContractRow],
     machines: @[|catalog|::MachineEntryRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= entries.length
     terminates by entries.length - i {
     transition i < entries.length {
@@ -201,7 +201,7 @@ public machine selected_contract(
     tables: @|catalog|::ModuleCatalogTables,
     names: @[|prefix|::IdentitySlot],
     target: @[u8],
-    require_policy: bool
+    require_policy: bool8
 ) -> |providers|::ProgramEntryContractRow {
     let count: u64 = counts.program_entry_contract_count;
     let slot: u64 = select(semantic, @tables.program_entry_contracts[..], count, target);

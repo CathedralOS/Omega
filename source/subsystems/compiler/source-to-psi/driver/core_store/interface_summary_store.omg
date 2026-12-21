@@ -78,7 +78,7 @@ public data InProcessInterfaceSlot [copy] {
 }
 
 public data InProcessLookupResult [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
 }
 
@@ -87,7 +87,7 @@ public data InProcessLookupResult [copy] {
 public machine bytes32_eq(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     cmp_loop(@left[..], @right[..], 0u64)
 
@@ -95,7 +95,7 @@ public machine bytes32_eq(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires left.length == 32u64 && right.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
@@ -166,7 +166,7 @@ machine write_slice(
 machine magic_matches(
     bytes: @[u8],
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length < expected.length {
         true -> false,
         false -> cmp_loop(bytes, expected, 0u64)
@@ -176,7 +176,7 @@ machine magic_matches(
         bytes: @[u8],
         expected: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires bytes.length >= expected.length && byte_index <= expected.length
         terminates by expected.length - byte_index {
         transition byte_index < expected.length {
@@ -415,7 +415,7 @@ machine empty_verified_envelope(
 machine read_frame(
     digest_enc: @mutable |de|::DomainDigestEncoder,
     package_key: [u8; 32],
-    host_explicitly_trusts_producer: bool,
+    host_explicitly_trusts_producer: bool8,
     envelope_bytes: @[u8]
 ) -> VerifiedEnvelopeSlice {
     transition envelope_bytes.length < STORE_HEADER_BYTES + STORE_TRAILER_BYTES {
@@ -504,7 +504,7 @@ public machine decode_and_verify_store_envelope(
     enc: @mutable |de|::DomainDigestEncoder,
     package_key: [u8; 32],
     package_id: u64,
-    host_explicitly_trusts_producer: bool,
+    host_explicitly_trusts_producer: bool8,
     envelope: @[u8],
     work: @mutable |loading|::LoadAccount,
     names: @mutable [|prefix|::IdentitySlot],
@@ -554,7 +554,7 @@ machine project_declarations(
     names: @[|prefix|::IdentitySlot],
     out: @mutable [|imp|::ImportedPublicDeclaration],
     i: u64
-) -> bool
+) -> bool8
     requires i <= out.length
     terminates by out.length - i {
     transition {
@@ -594,7 +594,7 @@ machine project_machines(
     records: @[|sec6|::MachineSummary],
     out: @mutable [|imp|::ImportedMachineSummary],
     i: u64
-) -> bool
+) -> bool8
     requires i <= out.length
     terminates by out.length - i {
     transition {

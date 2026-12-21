@@ -35,7 +35,7 @@ public data Captured [copy] {
 public data Workspace {
     sources: [Captured; |publish|::CANONICAL_MAX_STRUCT_OPS];
     pending: u64;
-    checked: bool;
+    checked: bool8;
     used: u64;
     names: [u8; |storage|::MAX_BYTE_ARENA];
     markers: [|handles|::MintedMarker; |publish|::CANONICAL_MAX_STRUCT_OPS];
@@ -122,7 +122,7 @@ public machine retain_path(
 ) -> Result {
     mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
     let selected: |paths|::Resolution = |paths|::resolve(host, marker.opaque_identity, marker.structural_type, base_dir, @mutable normalized[..]);
-    let valid: bool = match selected {
+    let valid: bool8 = match selected {
         |paths|::Resolution::Selected { slot as index, alias as name, length } ->
             index == slot && name.offset == alias.offset && name.length == alias.length && length > 0 && length <= normalized.length && |views|::view_bytes_equal(
                 @normalized[..],
@@ -151,7 +151,7 @@ public machine retain_external(
 ) -> Result {
     mutable candidate: [u8; 4096];
     let selected: |paths|::Resolution = |paths|::external_candidate(host, marker.opaque_identity, marker.structural_type, requester, @mutable candidate[..]);
-    let valid: bool = match selected {
+    let valid: bool8 = match selected {
         |paths|::Resolution::Selected { slot as index, alias as name, length } -> {
             let cand_prefix: u64 = match length <= candidate.length {
                 true -> |paths|::root_prefix_length(@candidate[..length]),
@@ -186,7 +186,7 @@ machine ascii_upper(
 machine same_root_prefix(
     candidate_root: @[u8],
     member_root: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         candidate_root.length == member_root.length && |views|::view_bytes_equal(member_root, |views|::FieldSpan { offset: 0, length: member_root.length }, candidate_root) ->
             true,
@@ -207,8 +207,8 @@ machine same_directory(
     member: @[u8],
     limit: u64,
     parents: u64,
-    windows: bool
-) -> bool
+    windows: bool8
+) -> bool8
     requires end <= spelling.length && limit <= member.length
     terminates by end {
     transition {
@@ -245,7 +245,7 @@ machine same_directory(
     machine component(
         path: @[u8],
         position: u64,
-        windows: bool
+        windows: bool8
     ) -> u64
         requires position <= path.length
         terminates by position {
@@ -261,7 +261,7 @@ machine retain_selected(
     slot: u64,
     marker: |handles|::MintedMarker,
     alias: |views|::FieldSpan,
-    valid: bool,
+    valid: bool8,
     member: @[u8],
     acquired: Member,
     child: |receiver|::Invocation,
@@ -383,7 +383,7 @@ machine matches_source(
     row: |requests|::Dependency,
     host: @|requests|::Host,
     names: @[u8]
-) -> bool {
+) -> bool8 {
     match source {
         Captured::Bundled { .. } -> row.source in |requests|::Source::Bundled,
         Captured::Path { alias, locator, saved, directory,.. } -> {
@@ -404,7 +404,7 @@ machine issued_rows(
     names: @[u8],
     issued: @mutable [|staged|::IssuedDepRequest],
     index: u64
-) -> bool
+) -> bool8
     requires index <= markers.length
     terminates by markers.length - index {
     transition {
@@ -446,7 +446,7 @@ machine retain_identity(
     name: |views|::FieldSpan,
     names: @[u8],
     selected: @mutable |planner|::DependencyIdentity
-) -> bool {
+) -> bool8 {
     $selected = |planner|::DependencyIdentity::Provisional;
     let acquired: Member = match source {
         Captured::Bundled { member } -> member,
@@ -497,7 +497,7 @@ machine bind_sources(
     names: @[u8],
     keys: @mutable [|planner|::DependencyIdentity],
     index: u64
-) -> bool
+) -> bool8
     requires index <= prepared.length
     terminates by prepared.length - index {
     transition {

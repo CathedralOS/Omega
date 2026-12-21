@@ -37,8 +37,8 @@ machine segment_rank(
 }
 
 data PathRelation [copy] {
-    overlap: bool;
-    strictly_before: bool;
+    overlap: bool8;
+    strictly_before: bool8;
 }
 
 // If either path ends before the first difference, they share a prefix
@@ -84,7 +84,7 @@ public machine path_starts_with(
     segments: @[ClaimPathSeg],
     full: PathSlice,
     prefix: PathSlice
-) -> bool {
+) -> bool8 {
     prefix.len <= full.len && path_relation(segments, full, prefix).overlap
 }
 
@@ -92,7 +92,7 @@ public machine path_equals(
     segments: @[ClaimPathSeg],
     left: PathSlice,
     right: PathSlice
-) -> bool {
+) -> bool8 {
     left.len == right.len && path_relation(segments, left, right).overlap
 }
 
@@ -100,14 +100,14 @@ public machine paths_may_overlap(
     segments: @[ClaimPathSeg],
     left: PathSlice,
     right: PathSlice
-) -> bool {
+) -> bool8 {
     path_relation(segments, left, right).overlap
 }
 
 public machine catalogue_has_overlap(
     paths: @[PathSlice],
     segments: @[ClaimPathSeg]
-) -> bool {
+) -> bool8 {
     transition paths.length > 1u64 {
         true -> check_paths(paths, segments, 1u64, true),
         _ -> false
@@ -119,14 +119,14 @@ public machine catalogue_has_overlap(
         paths: @[PathSlice],
         segments: @[ClaimPathSeg],
         index: u64,
-        ordered: bool
-    ) -> bool
+        ordered: bool8
+    ) -> bool8
         requires 0u64 < index && index <= paths.length
         terminates by paths.length - index {
         transition index < paths.length {
             true -> {
                 let previous: PathRelation = path_relation(segments, paths[index - 1u64], paths[index]);
-                let still_ordered: bool = ordered && previous.strictly_before;
+                let still_ordered: bool8 = ordered && previous.strictly_before;
                 transition {
                     previous.overlap -> true,
                     !still_ordered && overlaps_earlier(@paths[..index - 1u64], segments, paths[index], 0u64) -> true,
@@ -142,7 +142,7 @@ public machine catalogue_has_overlap(
         segments: @[ClaimPathSeg],
         current: PathSlice,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= earlier.length
         terminates by earlier.length - index {
         transition {
@@ -156,7 +156,7 @@ public machine catalogue_has_overlap(
 machine strictly_increasing_u32_step(
     ids: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx < ids.length
     terminates by ids.length - idx {
     transition idx + 1u64 == ids.length {
@@ -172,7 +172,7 @@ machine strictly_increasing_u32_step(
 
 public machine validate_strictly_increasing_ids(
     ids: @[u32]
-) -> bool {
+) -> bool8 {
     transition ids.length <= 1u64 {
         true -> true,
         false -> strictly_increasing_u32_step(ids, 0u64)
@@ -182,7 +182,7 @@ public machine validate_strictly_increasing_ids(
 public machine path_is_unconditional(
     segments: @[ClaimPathSeg],
     path: PathSlice
-) -> bool {
+) -> bool8 {
     transition {
         path.start > segments.length -> false,
         path.len > segments.length - path.start -> false,
@@ -192,7 +192,7 @@ public machine path_is_unconditional(
     machine check_segments(
         segments: @[ClaimPathSeg],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= segments.length
         terminates by segments.length - index {
         transition {
@@ -223,7 +223,7 @@ machine find_catalogue_path(
 }
 
 data ClaimSetupResult [copy] {
-    valid: bool;
+    valid: bool8;
     required_count: u64;
 }
 
@@ -249,7 +249,7 @@ machine setup_claim_marks(
                 path.len > segments.length - path.start -> invalid,
                 find_catalogue_path(@catalogue[..path_cursor], segments, path, 0u64) < path_cursor -> invalid,
                 _ -> {
-                    let is_unconditional: bool = path_is_unconditional(segments, path);
+                    let is_unconditional: bool8 = path_is_unconditional(segments, path);
                     match is_unconditional {
                         true -> {
                             claim_marks[path_cursor] = CLAIM_MARK_REQUIRED;
@@ -295,7 +295,7 @@ machine return_matches_with_marks(
     required_count: u64,
     seen_required: u64,
     binding_cursor: u64
-) -> bool
+) -> bool8
     requires catalogue.length <= claim_marks.length
     requires binding_cursor <= bindings.length
     requires seen_required <= binding_cursor
@@ -350,7 +350,7 @@ machine check_returns_with_marks(
     claim_marks: @mutable [u8],
     required_count: u64,
     return_cursor: u64
-) -> bool
+) -> bool8
     requires catalogue.length <= claim_marks.length
     requires return_cursor <= returns.length
     terminates by returns.length - return_cursor {
@@ -382,7 +382,7 @@ public machine matches_claim_paths_with_scratch(
     returns: @[ReturnSlice],
     bindings: @[ReturnClaimBinding],
     claim_marks: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition catalogue.length <= claim_marks.length {
         false -> false,
         true -> {
@@ -397,7 +397,7 @@ public machine matches_claim_paths(
     segments: @[ClaimPathSeg],
     returns: @[ReturnSlice],
     bindings: @[ReturnClaimBinding]
-) -> bool {
+) -> bool8 {
     mutable claim_marks: [u8; 64];
     matches_claim_paths_with_scratch(catalogue, segments, returns, bindings, @mutable claim_marks[..])
 }

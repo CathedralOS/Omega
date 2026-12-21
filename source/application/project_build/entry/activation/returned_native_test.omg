@@ -19,7 +19,7 @@ public trait ReturnedNativeTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -86,7 +86,7 @@ machine retain(
     buffers: @mutable |fixtures|::Buffers,
     root: u64,
     receiver: u64
-) -> bool {
+) -> bool8 {
     |returned|::retain(
         @buffers.companion,
         @buffers.session.host.roots,

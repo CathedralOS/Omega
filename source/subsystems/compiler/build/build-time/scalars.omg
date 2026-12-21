@@ -32,12 +32,12 @@ public const JOB_ACTION_ENTRY: u8 = 2u8;
 public data AddressModelSpec [copy] {
     target_hash: u64;
     semantics_version: u32;
-    present: bool;
-    is_address_carrier: bool;
+    present: bool8;
+    is_address_carrier: bool8;
 }
 
 public data ScalarScheduleResult [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
     order_status: u8;
     cycle_application_id: u64;
@@ -48,20 +48,20 @@ public data ScalarScheduleResult [copy] {
 }
 
 public data MeterBudgetPlan [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
-    sponsored: bool;
+    sponsored: bool8;
     effective_ceiling: u64;
 }
 
 // Mirrors `scalars.rs::evaluate_scope` address-model and import-realization deployment checks.
 public machine validate_scope_preconditions(
-    has_deployment: bool,
+    has_deployment: bool8,
     deployment_target_hash: u64,
     address_model: AddressModelSpec,
-    has_import_realizations: bool
+    has_import_realizations: bool8
 ) -> u8 {
-    let bad_address_model: bool = address_model.present && (!has_deployment || address_model.target_hash != deployment_target_hash || !address_model.is_address_carrier
+    let bad_address_model: bool8 = address_model.present && (!has_deployment || address_model.target_hash != deployment_target_hash || !address_model.is_address_carrier
         || address_model.semantics_version == 0u32);
     match bad_address_model {
         true -> SCALAR_ERR_ADDRESS_MODEL_MISMATCH,
@@ -95,11 +95,11 @@ public machine check_entry_supply_requirements(
 
 // Mirrors `demand.rs::retain_entry_results` decision for one observed `EntryResult`.
 public machine classify_retained_entry_result(
-    job_is_entry: bool,
-    machine_matches: bool,
-    has_observed_value: bool,
-    result_already_present: bool,
-    extends_completed_application: bool
+    job_is_entry: bool8,
+    machine_matches: bool8,
+    has_observed_value: bool8,
+    result_already_present: bool8,
+    extends_completed_application: bool8
 ) -> u8 {
     match !job_is_entry || !machine_matches {
         true -> RETAIN_ERR_WRONG_ROOT,
@@ -185,8 +185,7 @@ public machine plan_scope_execution(
         requires entries <= order_index
         requires layouts <= order_index
         requires skipped <= order_index
-        terminates by order.length - order_index
-    {
+        terminates by order.length - order_index {
         transition order_index < order.length {
             true -> {
                 let job_index: u64 = order[order_index];
@@ -225,7 +224,7 @@ public machine plan_scope_execution(
 
 // Mirrors `scalars.rs::evaluate_accounted_scope` sponsored vs unsponsored work meter ceiling selection.
 public machine select_entry_work_budget(
-    has_sponsor: bool,
+    has_sponsor: bool8,
     sponsor_remaining: u64,
     ceiling: u64
 ) -> MeterBudgetPlan {
@@ -262,10 +261,10 @@ public machine select_entry_work_budget(
 
 // Validates an entry execution receipt's work charge against `PURE_PSI_WORK_BUDGET`.
 public machine validate_accounted_entry_receipt(
-    schedule_matches: bool,
+    schedule_matches: bool8,
     total_units: u64,
     attribution_units: @[u64],
-    is_evaluate_entry: bool
+    is_evaluate_entry: bool8
 ) -> u8 {
     |rc|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
 }

@@ -14,7 +14,7 @@ use service_projection_correspondence.omg as sp;
 public machine scope_identity_needs_frames(
     trait_type_param_count: u64,
     trait_lifetime_param_count: u64
-) -> bool {
+) -> bool8 {
     |rs|::scope_identity_needs_frames(trait_type_param_count, trait_lifetime_param_count)
 }
 
@@ -40,7 +40,7 @@ public machine scope_keeps_declared_signatures(
     scope_starts: @[u64],
     total_substitutions: u64,
     trait_lifetime_param_count: u64
-) -> bool {
+) -> bool8 {
     |rs|::scope_keeps_declared_signatures(regions, scope_starts, total_substitutions, trait_lifetime_param_count)
 }
 
@@ -50,7 +50,7 @@ public machine scope_is_abstract_projection_equivalent(
     total_substitutions: u64,
     trait_type_param_count: u64,
     trait_lifetime_param_count: u64
-) -> bool {
+) -> bool8 {
     |rs|::scope_is_abstract_projection_equivalent(regions, scope_starts, total_substitutions, trait_type_param_count, trait_lifetime_param_count)
 }
 
@@ -80,6 +80,6 @@ public machine has_unique_inherited_source(
     package_identity: u64,
     callable_identity: u64,
     expected_symbol: u64
-) -> bool {
+) -> bool8 {
     |sp|::has_unique_inherited_source(sorted_rows, package_identity, callable_identity, expected_symbol)
 }

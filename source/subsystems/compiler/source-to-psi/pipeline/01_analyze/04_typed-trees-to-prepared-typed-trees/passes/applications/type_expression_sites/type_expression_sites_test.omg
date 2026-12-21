@@ -8,7 +8,7 @@ public trait Stage04TypeExpressionSitesTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -43,9 +43,9 @@ public machine test_fast_path_skips_occurrences_when_no_generic_const_calls()
         |ty_sites|::TypeOccurrenceRow { lexical_owner: 10u64, type_reference_index: 0u64 },
         |ty_sites|::TypeOccurrenceRow { lexical_owner: 10u64, type_reference_index: 1u64 }
     ];
-    mutable checked_roots: [bool; 4] = [false, false, false, false];
-    mutable candidate_roots: [bool; 4] = [false, false, false, false];
-    mutable seen_calls: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable checked_roots: [bool8; 4] = [false, false, false, false];
+    mutable candidate_roots: [bool8; 4] = [false, false, false, false];
+    mutable seen_calls: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable sites_out: [|ty_sites|::TypeExpressionCallSite; 4] = [empty_site(), empty_site(), empty_site(), empty_site()];
 
     let summary: |ty_sites|::TypeExpressionScanSummary = |ty_sites|::collect_type_expression_call_sites(
@@ -109,9 +109,9 @@ public machine test_early_exit_and_deduplication_across_shared_roots_and_calls()
         |ty_sites|::TypeOccurrenceRow { lexical_owner: 30u64, type_reference_index: 3u64 },
         |ty_sites|::TypeOccurrenceRow { lexical_owner: 40u64, type_reference_index: 0u64 }
     ];
-    mutable checked_roots: [bool; 4] = [false, false, false, false];
-    mutable candidate_roots: [bool; 4] = [false, false, false, false];
-    mutable seen_calls: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable checked_roots: [bool8; 4] = [false, false, false, false];
+    mutable candidate_roots: [bool8; 4] = [false, false, false, false];
+    mutable seen_calls: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable sites_out: [|ty_sites|::TypeExpressionCallSite; 4] = [empty_site(), empty_site(), empty_site(), empty_site()];
 
     let short: |ty_sites|::TypeExpressionScanSummary = |ty_sites|::collect_type_expression_call_sites(

@@ -39,7 +39,7 @@ data MachineDeclOffsets [copy] {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -63,7 +63,7 @@ machine put_u8(
 machine put_bool(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     require_true(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
@@ -171,7 +171,7 @@ machine fill_range_byte(
 machine put_optional_package(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
-    present: bool,
+    present: bool8,
     fill_byte: u8
 )
     crashes? Trap {
@@ -353,7 +353,7 @@ machine write_sample_machine_declaration(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     machine_identity: u32,
-    with_extensions: bool
+    with_extensions: bool8
 ) -> MachineDeclOffsets
     crashes? Trap {
     put_u32(writer, target, machine_identity);
@@ -1401,7 +1401,7 @@ public machine test_entry_contract_references()
         b: @ProviderAndSchemaCatalogTestBuffers,
         ids: @[|prefix|::IdentitySlot],
         declarations: @[|module|::MachineEntryRow]
-    ) -> bool {
+    ) -> bool8 {
         |contracts|::validate_references(
             @b.encoded[..],
             ids,

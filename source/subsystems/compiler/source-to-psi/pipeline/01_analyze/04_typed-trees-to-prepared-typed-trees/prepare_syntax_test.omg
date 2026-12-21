@@ -27,7 +27,7 @@ public trait PrepareSyntaxTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -172,7 +172,7 @@ public machine test_exact_shifts_use_the_value_width_before_folding()
         value: u64,
         operator: |exprs|::BinaryOperator,
         count: u64,
-        accepted: bool,
+        accepted: bool8,
         expected: u64
     )
         crashes? Trap {
@@ -1741,7 +1741,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && prepared.open_count == 1);
     let symbols: [u32; 1] = [0];
-    let present: [bool; 1] = [true];
+    let present: [bool8; 1] = [true];
     let bounds: [u64; 2] = [64, 128];
     let smaller: u32 = |pside|::register_application_with_consts(
         @mutable prepared,

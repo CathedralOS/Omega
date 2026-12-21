@@ -43,16 +43,16 @@ public data LifetimeDependencyRow [copy] {
 
 public data ResultRegionRow [copy] {
     origin_argument_index: u64;
-    path_empty: bool;
+    path_empty: bool8;
     access: u8;
-    source_prefix_matches: bool;
+    source_prefix_matches: bool8;
 }
 
 // Mirrors `StructuralAccess::admits_referent`.
 public machine access_admits_referent(
     required_access: u8,
     captured_access: u8
-) -> bool
+) -> bool8
     reaches none {
     match required_access == ACCESS_SHARED_BORROW {
         true -> captured_access == ACCESS_SHARED_BORROW || captured_access == ACCESS_MUTABLE_BORROW || captured_access == ACCESS_OWNED,
@@ -72,9 +72,9 @@ public machine access_admits_referent(
 // when the boundary declaration has no reference outputs or result reference regions.
 public machine needs_retained_type_table(
     reference_output_count: u64,
-    has_capture_candidate: bool,
+    has_capture_candidate: bool8,
     result_region_count: u64
-) -> bool
+) -> bool8
     reaches none {
     reference_output_count > 0u64 || has_capture_candidate || result_region_count > 0u64
 }
@@ -100,7 +100,7 @@ public machine correlate_captured_input_reference(
         path_key: u64,
         expected_referent: u64,
         capture_index: u64,
-        found_first: bool,
+        found_first: bool8,
         first_index: u64,
         first_view: u64,
         first_access: u8
@@ -166,9 +166,9 @@ public machine capture_is_lifetime_anchored(
     dependency_count: u64,
     output_access: u8,
     capture_argument_index: u64,
-    path_has_referent_step: bool,
+    path_has_referent_step: bool8,
     path_prefix_before_last_referent: u64
-) -> bool
+) -> bool8
     requires dependency_count <= dependencies.length
     reaches none {
     scan_dependencies(dependencies, dependency_count, output_access, capture_argument_index, path_has_referent_step, path_prefix_before_last_referent, 0u64)
@@ -178,18 +178,18 @@ public machine capture_is_lifetime_anchored(
         dependency_count: u64,
         output_access: u8,
         capture_argument_index: u64,
-        path_has_referent_step: bool,
+        path_has_referent_step: bool8,
         path_prefix_before_last_referent: u64,
         dependency_index: u64
-    ) -> bool
+    ) -> bool8
         requires dependency_count <= dependencies.length && dependency_index <= dependency_count
         terminates by dependency_count - dependency_index {
         transition dependency_index < dependency_count {
             false -> false,
             true -> {
                 let dep: LifetimeDependencyRow = dependencies[dependency_index];
-                let access_ok: bool = dep.argument_index == capture_argument_index && access_admits_referent(output_access, dep.access);
-                let matched: bool = match access_ok {
+                let access_ok: bool8 = dep.argument_index == capture_argument_index && access_admits_referent(output_access, dep.access);
+                let matched: bool8 = match access_ok {
                     false -> false,
                     true ->
                         match dep.kind == DEP_REFERENT {
@@ -219,14 +219,14 @@ public machine capture_is_lifetime_anchored(
 public machine returned_reference_candidate_admitted(
     result_regions: @[ResultRegionRow],
     region_count: u64,
-    exact_result_capture: bool,
+    exact_result_capture: bool8,
     capture_view: u64,
     capture_access: u8,
     capture_argument_index: u64,
-    capture_path_empty: bool,
+    capture_path_empty: bool8,
     expected_referent: u64,
     expected_access: u8
-) -> bool
+) -> bool8
     requires region_count <= result_regions.length
     reaches none {
     match region_count == 0u64 || capture_view != expected_referent || !access_admits_referent(expected_access, capture_access) || (exact_result_capture
@@ -241,7 +241,7 @@ public machine returned_reference_candidate_admitted(
         capture_argument_index: u64,
         expected_access: u8,
         region_index: u64
-    ) -> bool
+    ) -> bool8
         requires region_count <= result_regions.length && region_index <= region_count
         terminates by region_count - region_index {
         transition region_index < region_count {
@@ -259,8 +259,8 @@ public machine returned_reference_candidate_admitted(
 
 // Mirrors `PointerOutputPlan::prepare` opaque-region classification in `borrowed_storage.rs`.
 public machine classify_pointer_output_region(
-    matches_declared_path: bool,
-    already_selected: bool,
+    matches_declared_path: bool8,
+    already_selected: bool8,
     byte_offset: u64,
     region_byte_size: u64,
     descriptor_byte_size: u64,

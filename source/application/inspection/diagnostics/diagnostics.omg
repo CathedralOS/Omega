@@ -36,13 +36,13 @@ public data CauseNormalizeSummary [copy] {
 
 public machine should_bypass_diagnostic_grouping(
     diagnostic_count: u64,
-    all_running_registered_tests: bool
-) -> bool {
+    all_running_registered_tests: bool8
+) -> bool8 {
     diagnostic_count <= 1u64 || all_running_registered_tests
 }
 
 public machine grouped_display_count(
-    verbose: bool,
+    verbose: bool8,
     group_len: u64
 ) -> u64 {
     match group_len == 0u64 {
@@ -56,7 +56,7 @@ public machine grouped_display_count(
 }
 
 public machine omitted_peer_count(
-    verbose: bool,
+    verbose: bool8,
     group_len: u64
 ) -> u64 {
     match verbose || group_len <= 1u64 {
@@ -67,7 +67,7 @@ public machine omitted_peer_count(
 
 public machine is_ascii_digit(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 48u8 && byte <= 57u8
 }
 
@@ -76,7 +76,7 @@ machine matches_pattern_at_loop(
     needle: @[u8],
     start: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= haystack.length
     requires offset <= needle.length
     requires needle.length <= haystack.length - start
@@ -152,8 +152,8 @@ machine normalize_cause_loop(
     message: @[u8],
     limit: u64,
     idx: u64,
-    in_quotes: bool,
-    in_digits: bool,
+    in_quotes: bool8,
+    in_digits: bool8,
     emitted: u64,
     quotes: u64,
     runs: u64
@@ -216,7 +216,7 @@ public machine result_kind_code(
 
 public machine proof_formal_source_is_generic(
     kind: ProofFormalSourceKind
-) -> bool {
+) -> bool8 {
     match kind {
         ProofFormalSourceKind::ValueParameter -> false,
         ProofFormalSourceKind::GenericParameter -> true
@@ -225,7 +225,7 @@ public machine proof_formal_source_is_generic(
 
 public machine type_shape_has_cases(
     kind: TypeShapeSummaryKind
-) -> bool {
+) -> bool8 {
     match kind {
         TypeShapeSummaryKind::Sum -> true,
         TypeShapeSummaryKind::Mixed -> true,
@@ -236,7 +236,7 @@ public machine type_shape_has_cases(
 
 public machine type_shape_is_byte_sequence(
     kind: TypeShapeSummaryKind
-) -> bool {
+) -> bool8 {
     match kind {
         TypeShapeSummaryKind::ByteSeqBorrowedView -> true,
         TypeShapeSummaryKind::ByteSeqBoundedView -> true,
@@ -258,8 +258,8 @@ public data InspectionRefusalKind [copy] {
 
 public data InspectionDiagnosticSummary [copy] {
     refusal_kind: InspectionRefusalKind;
-    is_diagnostics_error: bool;
-    bypass_grouping: bool;
+    is_diagnostics_error: bool8;
+    bypass_grouping: bool8;
     displayed_count: u64;
     omitted_count: u64;
     cause_summary: CauseNormalizeSummary;
@@ -272,19 +272,19 @@ public machine validate_semantic_section_bounds(
     semantic_length: u64,
     artifact_length: u64,
     buffer_capacity: u64
-) -> bool {
+) -> bool8 {
     matched_seal_count == seal_count && semantic_start <= artifact_length && semantic_length <= artifact_length - semantic_start && semantic_start <= buffer_capacity
         && semantic_length <= buffer_capacity - semantic_start
 }
 
 public machine classify_inspection_failure(
     refusal_kind: InspectionRefusalKind,
-    is_diagnostics_error: bool,
+    is_diagnostics_error: bool8,
     diagnostic_count: u64,
-    verbose: bool,
+    verbose: bool8,
     message: @[u8]
 ) -> InspectionDiagnosticSummary {
-    let bypass: bool = should_bypass_diagnostic_grouping(diagnostic_count, false);
+    let bypass: bool8 = should_bypass_diagnostic_grouping(diagnostic_count, false);
     let displayed: u64 = grouped_display_count(verbose, diagnostic_count);
     let omitted: u64 = omitted_peer_count(verbose, diagnostic_count);
     let cause: CauseNormalizeSummary = summarize_normalized_cause(message);

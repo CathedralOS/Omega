@@ -56,7 +56,7 @@ public data TermBucketEntry [copy] {
 }
 
 public data LookupDefResult [copy] {
-    found: bool;
+    found: bool8;
     pos: u64;
     right: ScalarKey;
 }
@@ -65,7 +65,7 @@ public data ValueEqualitiesHeader [copy] {
     def_len: u64;
     value_def_len: u64;
     other_def_len: u64;
-    index_active: bool;
+    index_active: bool8;
     index_len: u64;
 }
 
@@ -76,7 +76,7 @@ public data ValueEqualities {
     value_defs: [ValueDefEntry; 32];
     other_def_len: u64;
     other_defs: [u64; 32];
-    index_active: bool;
+    index_active: bool8;
     index_len: u64;
     index_entries: [TermBucketEntry; 32];
     index_buckets: [u32; 64];
@@ -94,20 +94,20 @@ public data ReplacementMemoEntry [copy] {
 }
 
 public data ReplacementMemoLookup [copy] {
-    found: bool;
+    found: bool8;
     rewritten: u32;
     context: u32;
 }
 
 public data ReplacementMemoHeader [copy] {
     entry_len: u64;
-    buckets_active: bool;
+    buckets_active: bool8;
 }
 
 public data ReplacementMemo {
     entry_len: u64;
     entries: [ReplacementMemoEntry; 32];
-    buckets_active: bool;
+    buckets_active: bool8;
     buckets: [u32; 64];
 }
 
@@ -199,14 +199,14 @@ machine count_empty_u32_buckets(
 // Mirrors `value_equalities.rs::is_definition_subject` 1:1.
 public machine is_definition_subject(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= SCALAR_VALUE && kind <= SCALAR_BYTE_SEQ_PREDICATE
 }
 
 public machine scalar_key_eq(
     a: ScalarKey,
     b: ScalarKey
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.value_id == b.value_id && a.type_tag == b.type_tag && a.payload == b.payload
 }
 
@@ -290,7 +290,7 @@ machine value_def_probe_hit(
     rows: @[ValueDefEntry],
     delta: u64,
     value_id: u64
-) -> bool
+) -> bool8
     requires delta > 0u64 && delta < rows.length {
     let cur_id: u64 = rows[delta].value_id;
     let prev_id: u64 = rows[delta - 1u64].value_id;
@@ -430,7 +430,7 @@ machine value_defs_sorted_loop(
     rows: @[ValueDefEntry],
     vn: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires vn <= rows.length && idx >= 1u64 && idx <= vn
     terminates by vn - idx {
     transition idx >= vn {
@@ -446,7 +446,7 @@ machine value_defs_sorted_loop(
 machine value_defs_non_decreasing(
     rows: @[ValueDefEntry],
     vn: u64
-) -> bool
+) -> bool8
     requires vn <= rows.length {
     transition vn <= 1u64 {
         true -> true,
@@ -656,7 +656,7 @@ public machine ve_add_equality_slice(
                                                                 _ -> 0u64
                                                             }
                                                     };
-                                                    let index_can_fit: bool = match need_buckets == 0u64 {
+                                                    let index_can_fit: bool8 = match need_buckets == 0u64 {
                                                         true -> true,
                                                         _ ->
                                                             index_buckets.length > 0u64 && index_entries.length >= need_buckets && h.index_len <= index_entries.length - need_buckets
@@ -796,13 +796,13 @@ public machine dis_clear(
 public machine dis_insert_slice(
     words: @mutable [u64],
     index: u32
-) -> bool {
+) -> bool8 {
     let word: u64 = (index >> 6u32) as u64;
     match word < words.length {
         true -> {
             let bit: u64 = 1u64 << ((index & 63u32) as u64);
             let cur: u64 = words[word];
-            let was_unset: bool = (cur & bit) == 0u64;
+            let was_unset: bool8 = (cur & bit) == 0u64;
             words[word] = cur | bit;
             was_unset
         },
@@ -813,14 +813,14 @@ public machine dis_insert_slice(
 public machine dis_insert(
     set: @mutable DenseIndexSet,
     index: u32
-) -> bool {
+) -> bool8 {
     dis_insert_slice(@mutable set.words[..], index)
 }
 
 public machine dis_contains_slice(
     words: @[u64],
     index: u32
-) -> bool {
+) -> bool8 {
     let word: u64 = (index >> 6u32) as u64;
     match word < words.length {
         true -> {
@@ -834,7 +834,7 @@ public machine dis_contains_slice(
 public machine dis_contains(
     set: @DenseIndexSet,
     index: u32
-) -> bool {
+) -> bool8 {
     dis_contains_slice(@set.words[..], index)
 }
 
@@ -979,8 +979,8 @@ public machine rmemo_insert_slice(
                             match n >= entries.length || n >= 4294967294u64 {
                                 true -> VE_ERR_FULL,
                                 _ -> {
-                                    let needs_rehash: bool = n + 1u64 >= RMEMO_LINEAR_LIMIT;
-                                    let buckets_fit: bool = match needs_rehash {
+                                    let needs_rehash: bool8 = n + 1u64 >= RMEMO_LINEAR_LIMIT;
+                                    let buckets_fit: bool8 = match needs_rehash {
                                         false -> true,
                                         true -> buckets.length > 0u64 && count_empty_u32_buckets(buckets, 0u64, 0u64) >= n + 1u64
                                     };

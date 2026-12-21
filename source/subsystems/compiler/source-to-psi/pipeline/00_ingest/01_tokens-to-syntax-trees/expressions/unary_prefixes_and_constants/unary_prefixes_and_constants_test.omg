@@ -11,7 +11,7 @@ public trait Stage01UnaryPrefixesAndConstantsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -36,7 +36,7 @@ machine prefix(
     stream: @|tokens|::CompactTokenStream,
     start: u64,
     end: u64,
-    type_context: bool
+    type_context: bool8
 ) -> |upc|::UnaryPrefixResult
     crashes? Trap {
     match stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
@@ -52,7 +52,7 @@ machine starts_named_target(
     stream: @|tokens|::CompactTokenStream,
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     crashes? Trap {
     let result: |upc|::UnaryPrefixResult = prefix(source, stream, start, end, false);
     match result.status == |upc|::PREFIX_OK && result.next_index <= end && end <= |tokens|::COMPACT_MAX_TOKENS {

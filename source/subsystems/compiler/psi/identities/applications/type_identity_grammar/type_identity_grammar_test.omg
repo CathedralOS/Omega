@@ -6,7 +6,7 @@ public trait TypeIdentityGrammarTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -328,7 +328,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     machine build_nested_refs(
         dst: @mutable [u8],
         count: u64,
-        with_regions: bool
+        with_regions: bool8
     ) -> u64
         requires count <= 128u64
         ensures result <= dst.length {
@@ -354,7 +354,7 @@ public machine test_unbounded_type_identity_grammar_slices()
             dst: @mutable [u8],
             pos: u64,
             rem: u64,
-            with_regions: bool
+            with_regions: bool8
         ) -> u64
             requires pos <= dst.length && rem <= 128u64
             ensures result <= dst.length
@@ -380,7 +380,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     machine build_owner_generic(
         dst: @mutable [u8],
         count: u64,
-        exact: bool
+        exact: bool8
     ) -> u64
         ensures result <= dst.length {
         let p0: u64 = append_bytes(dst, 0u64, "generic(name(B)");
@@ -391,7 +391,7 @@ public machine test_unbounded_type_identity_grammar_slices()
             dst: @mutable [u8],
             pos: u64,
             rem: u64,
-            exact: bool
+            exact: bool8
         ) -> u64
             requires pos <= dst.length
             ensures result <= dst.length

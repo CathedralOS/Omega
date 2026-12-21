@@ -41,20 +41,20 @@ public data LauncherResultShape [copy] {
 }
 
 data LauncherCaseAccumulator [copy] {
-    has_exited: bool;
+    has_exited: bool8;
     exited_case: u64;
     exited_field_count: u64;
     exited_status_field: u64;
-    has_failed: bool;
+    has_failed: bool8;
     failed_case: u64;
-    has_abnormal: bool;
+    has_abnormal: bool8;
     abnormal_case: u64;
-    has_timeout: bool;
+    has_timeout: bool8;
     timeout_case: u64;
 }
 
 public data BorrowedByteElementSummary [copy] {
-    is_bytes: bool;
+    is_bytes: bool8;
     fixed_index: u64;
     byte_length: u64;
 }
@@ -83,8 +83,7 @@ machine scan_launcher_cases(
 ) -> LauncherCaseAccumulator
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     match candidate_index < candidate_count {
         true -> {
             let candidate: LauncherCaseCandidate = candidates[candidate_index];
@@ -162,8 +161,7 @@ public machine admit_launcher_result_shape(
     candidates: @[LauncherCaseCandidate],
     candidate_count: u64
 ) -> LauncherResultShape
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     let scanned: LauncherCaseAccumulator = scan_launcher_cases(candidates, candidate_count, 0u64, empty_launcher_accumulator());
     match !scanned.has_exited {
         true ->
@@ -261,8 +259,7 @@ machine scan_borrowed_byte_elements(
 ) -> u8
     requires element_count <= elements.length
     requires element_index <= element_count
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     match element_index < element_count {
         true -> {
             let element: BorrowedByteElementSummary = elements[element_index];
@@ -282,16 +279,15 @@ machine scan_borrowed_byte_elements(
 public machine validate_borrowed_byte_views(
     argument_index: u64,
     expected_argument_index: u64,
-    is_shared_borrow: bool,
-    outer_path_is_empty: bool,
+    is_shared_borrow: bool8,
+    outer_path_is_empty: bool8,
     declared_length: u64,
     elements: @[BorrowedByteElementSummary],
     element_count: u64,
     maximum_items: u64,
     maximum_total_bytes: u64
 ) -> u8
-    requires element_count <= elements.length
-{
+    requires element_count <= elements.length {
     match argument_index != expected_argument_index || !is_shared_borrow || !outer_path_is_empty || declared_length != element_count {
         true -> BYTE_VIEWS_INVALID_ARGUMENT,
         false ->

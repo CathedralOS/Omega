@@ -22,11 +22,11 @@ public const DATA_ID_MISMATCH: u64 = 2u64;
 
 public data InjectionPlan [copy] {
     ones_count: u64;
-    has_trailing_zero: bool;
+    has_trailing_zero: bool8;
 }
 
 public data ShiftConstantResult [copy] {
-    closed: bool;
+    closed: bool8;
     shifted: u64;
 }
 
@@ -35,7 +35,7 @@ machine has_dup_inner_slice(
     count: u64,
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires count <= ids.length && i < count && j <= count
     terminates by count - j {
     transition j >= count {
@@ -52,7 +52,7 @@ machine has_dup_outer_slice(
     ids: @[u64],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= ids.length && i <= count
     terminates by count - i {
     transition i >= count {
@@ -69,7 +69,7 @@ machine is_strictly_ascending_slice(
     ids: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= ids.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -175,7 +175,7 @@ machine drain_heap_u64(
 public machine subjects_are_unique_slice(
     ids: @[u64],
     count: u64
-) -> bool {
+) -> bool8 {
     match count > ids.length {
         true -> false,
         false ->
@@ -199,7 +199,7 @@ public machine subjects_are_unique_into(
     ids: @[u64],
     count: u64,
     scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match count > ids.length || count > scratch.length {
         true -> false,
         false ->
@@ -227,7 +227,7 @@ public machine subjects_are_unique_into(
 public machine subjects_are_unique(
     ids: [u64; 8],
     count: u64
-) -> bool {
+) -> bool8 {
     subjects_are_unique_slice(@ids[..], count)
 }
 
@@ -273,7 +273,7 @@ public machine plan_disjunct_injection(
     transition count <= 1u64 {
         true -> InjectionPlan { ones_count: 0u64, has_trailing_zero: false },
         false -> {
-            let need_zero: bool = index < count - 1u64;
+            let need_zero: bool8 = index < count - 1u64;
             InjectionPlan { ones_count: index, has_trailing_zero: need_zero }
         }
     }
@@ -375,10 +375,10 @@ public machine validate_case_exhaustion_permutation(
 
 // 1:1 with `data_subjects.rs::{data_identity, identity_inputs}` decision.
 public machine check_data_identity_inputs(
-    has_data_subjects: bool,
+    has_data_subjects: bool8,
     value_count: u64,
-    both_whole_inputs: bool,
-    both_are_declared_subjects: bool,
+    both_whole_inputs: bool8,
+    both_are_declared_subjects: bool8,
     left_decl_type: u64,
     right_decl_type: u64,
     left_clause_type: u64,

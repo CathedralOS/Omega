@@ -39,7 +39,7 @@ public data PlaceResult [copy] {
 
 data CopyPayloadState [copy] {
     cursor: u64;
-    has_min: bool;
+    has_min: bool8;
     current_min: u64;
 }
 
@@ -230,7 +230,7 @@ public machine tagged_sum_layout_validate(
         prefix_count: u64,
         target_tag: u64,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix_count <= cases.length, prior_index <= prefix_count
         terminates by prefix_count - prior_index {
         transition prior_index < prefix_count {
@@ -267,12 +267,12 @@ public machine tagged_sum_layout_validate(
         live_scratch: @mutable [ByteRange],
         shared_count: u64,
         tag_scratch: @mutable [u64],
-        check_linear: bool,
+        check_linear: bool8,
         case_index: u64,
-        has_previous_tag: bool,
+        has_previous_tag: bool8,
         previous_tag: u64,
-        strictly_ascending: bool,
-        duplicate_tag_seen: bool
+        strictly_ascending: bool8,
+        duplicate_tag_seen: bool8
     ) -> u8
         requires tag_bytes >= 1u64, tag_bytes <= 8u64, case_index <= cases.length
         terminates by cases.length - case_index {
@@ -283,10 +283,10 @@ public machine tagged_sum_layout_validate(
                 transition !|geom|::tag_fits_width(case_slice.tag, tag_bytes) {
                     true -> TAGGED_ERR_UNREPRESENTABLE_TAG,
                     _ -> {
-                        let equal_to_previous: bool = strictly_ascending && has_previous_tag && case_slice.tag == previous_tag;
-                        let broke_ascending: bool = strictly_ascending && has_previous_tag && case_slice.tag < previous_tag;
-                        let next_strictly_ascending: bool = strictly_ascending && !broke_ascending;
-                        let linear_duplicate: bool = match check_linear {
+                        let equal_to_previous: bool8 = strictly_ascending && has_previous_tag && case_slice.tag == previous_tag;
+                        let broke_ascending: bool8 = strictly_ascending && has_previous_tag && case_slice.tag < previous_tag;
+                        let next_strictly_ascending: bool8 = strictly_ascending && !broke_ascending;
+                        let linear_duplicate: bool8 = match check_linear {
                             true ->
                                 match equal_to_previous {
                                     true -> true,
@@ -298,7 +298,7 @@ public machine tagged_sum_layout_validate(
                                 },
                             _ -> false
                         };
-                        let next_duplicate_seen: bool = duplicate_tag_seen || equal_to_previous;
+                        let next_duplicate_seen: bool8 = duplicate_tag_seen || equal_to_previous;
                         transition linear_duplicate {
                             true -> TAGGED_ERR_DUPLICATE_TAG,
                             _ -> {
@@ -333,9 +333,9 @@ public machine tagged_sum_layout_validate(
     machine finish_duplicate_check(
         cases: @[CaseLayoutSlice],
         tag_scratch: @mutable [u64],
-        check_linear: bool,
-        strictly_ascending: bool,
-        duplicate_tag_seen: bool
+        check_linear: bool8,
+        strictly_ascending: bool8,
+        duplicate_tag_seen: bool8
     ) -> u8 {
         transition {
             duplicate_tag_seen -> TAGGED_ERR_DUPLICATE_TAG,
@@ -358,7 +358,7 @@ machine copy_one_case_payloads(
     out_case_offsets: @mutable [u64],
     payload_index: u64,
     cursor: u64,
-    has_min: bool,
+    has_min: bool8,
     current_min: u64
 ) -> CopyPayloadState
     requires payload_index <= case_slice.payload_len
@@ -431,7 +431,7 @@ public machine tagged_sum_geometry(
         out_case_tags: @mutable [u64],
         case_index: u64,
         cursor: u64,
-        has_min: bool,
+        has_min: bool8,
         current_min: u64
     ) -> u64
         requires cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length, case_index <= cases.length

@@ -14,11 +14,11 @@ public const PRIM_UNBOUNDED_INTEGER: u8 = 6u8;
 public data PrimitiveType [copy] {
     tag: u8;
     int_width: u16;
-    int_signed: bool;
+    int_signed: bool8;
 }
 
 public data PrimResult [copy] {
-    found: bool;
+    found: bool8;
     prim: PrimitiveType;
 }
 
@@ -41,7 +41,7 @@ public machine prim_integer(
 }
 
 public machine prim_unbounded_integer(
-    signed: bool
+    signed: bool8
 ) -> PrimitiveType
     reaches none {
     PrimitiveType {
@@ -103,56 +103,56 @@ public machine prim_fixed_integer(
 
 public machine prim_is_integer(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER
 }
 
 public machine prim_is_fixed_integer(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     ty.tag == PRIM_INTEGER
 }
 
 public machine prim_is_signed_integer(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     (ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER) && ty.int_signed
 }
 
 public machine prim_is_unsigned_integer(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     (ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER) && !ty.int_signed
 }
 
 public machine prim_accepts_range_constraint(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     ty.tag == PRIM_F32 || ty.tag == PRIM_F64 || ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER || ty.tag == PRIM_ADDR
 }
 
 public machine prim_accepts_finite_constraint(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     ty.tag == PRIM_F32 || ty.tag == PRIM_F64
 }
 
 public machine prim_accepts_integer_literal(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     prim_accepts_range_constraint(ty) && !prim_accepts_finite_constraint(ty)
 }
 
 public machine prim_accepts_float_literal(
     ty: PrimitiveType
-) -> bool
+) -> bool8
     reaches none {
     ty.tag == PRIM_F32 || ty.tag == PRIM_F64
 }

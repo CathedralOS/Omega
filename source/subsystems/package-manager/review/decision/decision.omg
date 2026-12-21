@@ -16,7 +16,7 @@ use document/render.omg as doc_render;
 use diff/paths.omg as pth;
 
 public machine dec_candidate_permission_action(
-    is_root: bool,
+    is_root: bool8,
     purpose: u8,
     role: u8
 ) -> u8 {
@@ -26,7 +26,7 @@ public machine dec_candidate_permission_action(
 public machine dec_semantic_bindings_by_consumer_indexed(
     inputs: @[|dec_bind|::SemanticBindingInput],
     product_target: u32,
-    has_exec_profile: bool,
+    has_exec_profile: bool8,
     exec_profile: u32,
     seen_roles_scratch: @mutable [|dec_bind|::RoleKey],
     role_slots: @mutable [u64],
@@ -46,8 +46,8 @@ public machine dec_semantic_bindings_by_consumer_indexed(
 }
 
 public machine dec_classify_native_execution(
-    loads_native_image: bool,
-    executes_foreign_code: bool
+    loads_native_image: bool8,
+    executes_foreign_code: bool8
 ) -> u8 {
     |dec_rep|::classify_native_execution(loads_native_image, executes_foreign_code)
 }
@@ -221,7 +221,7 @@ public machine dec_all_decisions_accepted(
     error: u8,
     decisions: @[|dec|::PackagePolicyDecision],
     decisions_len: u64
-) -> bool
+) -> bool8
     reaches none {
     |dec|::all_decisions_accepted(error, decisions, decisions_len)
 }
@@ -229,10 +229,10 @@ public machine dec_all_decisions_accepted(
 public machine dec_merge_acceptance_rows_into(
     baseline: @[|cmp|::AcceptanceRowSummary],
     candidate: @[|cmp|::AcceptanceRowSummary],
-    existing_package: bool,
-    has_baseline_context: bool,
+    existing_package: bool8,
+    has_baseline_context: bool8,
     baseline_context: u64,
-    has_candidate_context: bool,
+    has_candidate_context: bool8,
     candidate_context: u64,
     budget: @mutable |cmp|::ChangeBudget,
     out: @mutable [|cmp|::PackagePolicyRowChange]
@@ -252,7 +252,7 @@ public machine dec_merge_acceptance_rows_into(
 }
 
 public machine dec_compare_source_replacements_into(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root: u64,
     new_root: u64,
     old_bindings: @[|cmp|::BindingSelection],

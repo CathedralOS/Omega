@@ -32,7 +32,7 @@ public trait BundledLeafTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {

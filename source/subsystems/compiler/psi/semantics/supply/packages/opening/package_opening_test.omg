@@ -11,7 +11,7 @@ public trait PsiSemanticsPackageOpeningTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -231,7 +231,7 @@ public machine package_subjects_and_requirements_rebind_test()
     ];
     let fields: [u64; 2] = [10u64, 20u64];
     let supplied: [u64; 2] = [100u64, 200u64];
-    mutable used: [bool; 4] = [false, false, false, false];
+    mutable used: [bool8; 4] = [false, false, false, false];
     assert_true(|sr|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fields[..], @supplied[..], @mutable used[..]));
 
     // Mismatched supplied field rejects rebinding.
@@ -303,7 +303,7 @@ public machine test_wired_all_package_opening_entrypoints()
     let fids: [u64; 1] = [10u64];
     let sids_ok: [u64; 1] = [100u64];
     let sids_bad: [u64; 1] = [200u64];
-    mutable used: [bool; 2];
+    mutable used: [bool8; 2];
     assert_true(|ep|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_ok[..], @mutable used[..]));
     assert_true(!|ep|::requirements_same_with_rebind(@pub_c[..], @act_c[..], @fids[..], @sids_bad[..], @mutable used[..]));
 

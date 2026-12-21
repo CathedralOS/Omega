@@ -6,7 +6,7 @@ public trait CallableContractsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -159,8 +159,8 @@ public machine test_disjointness_ceilings_and_entry_claims()
     satisfies CallableContractsTests::run
     crashes? Trap {
     let body_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
-    let no_sel: [bool; 3] = [false, false, false];
-    let with_sel: [bool; 3] = [false, true, false];
+    let no_sel: [bool8; 3] = [false, false, false];
+    let with_sel: [bool8; 3] = [false, true, false];
     let decl_disjoint: [u64; 2] = [5u64, 25u64];
     let decl_alias: [u64; 2] = [5u64, 20u64];
     mutable scratch: [u64; 4];
@@ -297,7 +297,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
 
     // 3. 48 unsorted body contract IDs via sort_u64s heapsort in validate_body_decl_contract_disjointness.
     mutable body48: [u64; 48];
-    mutable sel48: [bool; 48];
+    mutable sel48: [bool8; 48];
     mutable decl24: [u64; 24];
     mutable scratch48: [u64; 48];
     fill_disjoint_48(@mutable body48[..], @mutable sel48[..], @mutable decl24[..], 0u64);
@@ -399,7 +399,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
 
     machine fill_disjoint_48(
         body: @mutable [u64],
-        sel: @mutable [bool],
+        sel: @mutable [bool8],
         decl: @mutable [u64],
         i: u64
     )

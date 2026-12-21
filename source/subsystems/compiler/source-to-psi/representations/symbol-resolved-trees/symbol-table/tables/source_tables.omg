@@ -44,7 +44,7 @@ public data ServiceReachRowTable {
 public machine domain_name_eq(
     a: @DomainName,
     b: @DomainName
-) -> bool {
+) -> bool8 {
     let la: u64 = match a.len <= SDT_MAX_NAME_BYTES {
         true -> a.len,
         _ -> SDT_MAX_NAME_BYTES
@@ -63,7 +63,7 @@ public machine domain_name_eq(
         y: @DomainName,
         i: u64,
         lim: u64
-    ) -> bool
+    ) -> bool8
         requires i <= lim && lim <= SDT_MAX_NAME_BYTES
         terminates by lim - i {
         transition i < lim {
@@ -184,7 +184,7 @@ machine service_set_insert_sorted_unique(
         _ -> SRR_MAX_SERVICES
     };
     let pos: u64 = find_pos(dst, 0u64, len, id);
-    let dup: bool = match pos < len {
+    let dup: bool8 = match pos < len {
         true -> dst.ids[pos] == id,
         _ -> false
     };
@@ -271,7 +271,7 @@ public machine service_set_normalize(
 public machine service_set_eq(
     a: @ServiceSet,
     b: @ServiceSet
-) -> bool {
+) -> bool8 {
     let la: u64 = match a.len <= SRR_MAX_SERVICES {
         true -> a.len,
         _ -> SRR_MAX_SERVICES
@@ -290,7 +290,7 @@ public machine service_set_eq(
         y: @ServiceSet,
         i: u64,
         lim: u64
-    ) -> bool
+    ) -> bool8
         requires i <= lim && lim <= SRR_MAX_SERVICES
         terminates by lim - i {
         transition i < lim {
@@ -365,7 +365,7 @@ public machine srr_intern_concrete(
         terminates by lim - i {
         transition i < lim {
             true -> {
-                let is_match: bool = match t.rows[i].kind == SRR_KIND_CONCRETE {
+                let is_match: bool8 = match t.rows[i].kind == SRR_KIND_CONCRETE {
                     true -> service_set_eq(@t.rows[i].services, target),
                     _ -> false
                 };
@@ -431,7 +431,7 @@ public machine srr_resolve_services(
     tbl: @ServiceReachRowTable,
     row_id: u32,
     out: @mutable ServiceSet
-) -> bool {
+) -> bool8 {
     out.len = 0u64;
     let lim: u64 = match tbl.len <= 32u64 {
         true -> tbl.len,
@@ -480,7 +480,7 @@ public machine srr_resolve_services(
         visited: @mutable [u8],
         rem_unvisited: u64,
         dst: @mutable ServiceSet
-    ) -> bool
+    ) -> bool8
         requires lim <= 32u64 && visited.length == 32u64 && rem_unvisited <= 32u64
         terminates by rem_unvisited {
         transition rem_unvisited == 0u64 || cur_id == 0u32 {
@@ -514,13 +514,13 @@ public const SERVICE_DERIVED_BIT: u32 = 2147483648u32;
 
 public machine service_id_is_derived(
     id: u32
-) -> bool {
+) -> bool8 {
     (id & SERVICE_DERIVED_BIT) != 0u32
 }
 
 public data ServiceSlotIndex [copy] {
-    valid: bool;
-    derived: bool;
+    valid: bool8;
+    derived: bool8;
     slot: u64;
 }
 
@@ -555,7 +555,7 @@ machine service_set_strictly_sorted_loop(
     s: @ServiceSet,
     lim: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires lim <= SRR_MAX_SERVICES
     requires idx <= lim
     terminates by lim - idx {
@@ -571,7 +571,7 @@ machine service_set_strictly_sorted_loop(
 
 public machine service_set_is_strictly_sorted(
     s: @ServiceSet
-) -> bool {
+) -> bool8 {
     let lim: u64 = match s.len <= SRR_MAX_SERVICES {
         true -> s.len,
         false -> SRR_MAX_SERVICES
@@ -589,11 +589,11 @@ public machine service_set_is_strictly_sorted(
 */
 public machine canonical_id_needs_write(
     id: u32,
-    current_has_canonical: bool,
+    current_has_canonical: bool8,
     current_canonical: u32,
     next_canonical: u32
-) -> bool {
-    let next_has: bool = id != next_canonical;
+) -> bool8 {
+    let next_has: bool8 = id != next_canonical;
     match current_has_canonical != next_has {
         true -> true,
         false -> next_has && current_canonical != next_canonical
@@ -611,20 +611,20 @@ public data DomainNameSpan [copy] {
 }
 
 public data SdtSliceInitResult [copy] {
-    ok: bool;
+    ok: bool8;
     domain_count: u64;
     byte_len: u64;
 }
 
 public data SdtSliceInternResult [copy] {
-    ok: bool;
+    ok: bool8;
     id: u32;
     next_domain_count: u64;
     next_byte_len: u64;
 }
 
 public data ServiceSliceNormResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -636,14 +636,14 @@ public data ServiceReachRowSpan [copy] {
 }
 
 public data SrrSliceInternResult [copy] {
-    ok: bool;
+    ok: bool8;
     id: u32;
     next_row_count: u64;
     next_service_len: u64;
 }
 
 public data SrrSliceResolveResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -671,7 +671,7 @@ machine bytes_span_eq(
     span_start: u64,
     span_len: u64,
     target: @[u8]
-) -> bool {
+) -> bool8 {
     transition span_len != target.length || span_start > pool.length || span_len > pool.length - span_start {
         true -> false,
         false -> walk(pool, span_start, target, 0u64)
@@ -682,7 +682,7 @@ machine bytes_span_eq(
         st: u64,
         t: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires st <= p.length && t.length <= p.length - st && i <= t.length
         terminates by t.length - i {
         transition i < t.length {
@@ -746,8 +746,8 @@ public machine sdt_slice_lookup(
             false -> 0u32,
             true -> {
                 let row: DomainNameSpan = sp[i];
-                let valid_span: bool = row.start <= blim && row.len <= blim - row.start;
-                let matched: bool = match valid_span {
+                let valid_span: bool8 = row.start <= blim && row.len <= blim - row.start;
+                let matched: bool8 = match valid_span {
                     true -> bytes_span_eq(pool, row.start, row.len, target),
                     false -> false
                 };
@@ -812,7 +812,7 @@ public machine sdt_slice_intern(
 public machine service_slice_is_strictly_sorted(
     ids: @[u32],
     len: u64
-) -> bool {
+) -> bool8 {
     transition len > ids.length {
         true -> false,
         false -> {
@@ -827,7 +827,7 @@ public machine service_slice_is_strictly_sorted(
         s: @[u32],
         lim: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires lim <= s.length && lim >= 2u64 && idx <= lim - 1u64
         terminates by lim - idx {
         transition idx < lim - 1u64 {
@@ -869,7 +869,7 @@ machine u32_span_eq(
     b_start: u64,
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires a_start <= a.length && count <= a.length - a_start
     requires b_start <= b.length && count <= b.length - b_start
     requires i <= count
@@ -1035,7 +1035,7 @@ machine srr_slice_find_concrete(
         false -> 0u32,
         true -> {
             let r: ServiceReachRowSpan = rows[i];
-            let matched: bool = match r.kind == SRR_KIND_CONCRETE && r.service_len == norm_len && r.service_start <= service_len && r.service_len <= service_len - r.service_start
+            let matched: bool8 = match r.kind == SRR_KIND_CONCRETE && r.service_len == norm_len && r.service_start <= service_len && r.service_len <= service_len - r.service_start
                     && r.service_start <= service_pool.length && norm_len <= service_pool.length - r.service_start {
                 true -> u32_span_eq(service_pool, r.service_start, norm, 0u64, norm_len, 0u64),
                 false -> false
@@ -1218,7 +1218,7 @@ public machine srr_slice_intern_abstract(
 }
 
 machine clear_srr_visited(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64,
     i: u64
 )
@@ -1242,7 +1242,7 @@ public machine srr_slice_resolve_services(
     service_pool: @[u32],
     service_len: u64,
     row_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_services: @mutable [u32]
 ) -> SrrSliceResolveResult {
     transition row_count > rows.length || service_len > service_pool.length || visited.length < row_count || row_id == 0u32 {
@@ -1259,7 +1259,7 @@ public machine srr_slice_resolve_services(
         pool: @[u32],
         plim: u64,
         cur_id: u32,
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         rem_unvisited: u64,
         dst: @mutable [u32]
     ) -> SrrSliceResolveResult

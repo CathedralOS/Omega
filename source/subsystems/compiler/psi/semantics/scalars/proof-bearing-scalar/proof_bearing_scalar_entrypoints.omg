@@ -2,14 +2,14 @@ use canonical_goal.omg as cg;
 use proof_bearing_scalar.omg as pbs;
 
 public machine proof_bearing_scalar_canonical_pair_shape(
-    has_lower: bool,
-    has_upper: bool
+    has_lower: bool8,
+    has_upper: bool8
 ) -> u8 {
     |cg|::canonical_pair_shape(has_lower, has_upper)
 }
 
 public machine proof_bearing_scalar_validate_cohort_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     |pbs|::validate_cohort_tag(tag)
 }

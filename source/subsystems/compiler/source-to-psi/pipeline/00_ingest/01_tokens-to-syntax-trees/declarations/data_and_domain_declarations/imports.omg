@@ -16,7 +16,7 @@ const PATH_SEPARATOR: u8 = 47u8;
 public machine is_packed_contract_import_path(
     root: @[u8],
     path: @[u8]
-) -> bool {
+) -> bool8 {
     let expected: @[u8] = |inline_assembly|::asm_packed_integer_contracts_root();
     let count: u64 = |inline_assembly|::asm_packed_integer_contracts_component_count();
     transition {
@@ -30,7 +30,7 @@ public machine is_packed_contract_import_path(
         offset: u64,
         index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= path.length, index <= count
         terminates by count - index {
         let remaining: u64 = path.length - offset;
@@ -54,7 +54,7 @@ public machine is_packed_contract_import_path(
         base: u64,
         prefix: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires base <= text.length, offset <= prefix.length
         terminates by prefix.length - offset {
         transition {
@@ -269,7 +269,7 @@ machine contextual(
     stream: @|tokens|::CompactTokenStream,
     at: |input|::ParserCursor,
     word: @[u8]
-) -> bool {
+) -> bool8 {
     at.pos < at.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, at.pos)), word)
 }
 
@@ -426,7 +426,7 @@ machine belongs_to_file(
     source_id: u64,
     generation: u32,
     length: u64
-) -> bool {
+) -> bool8 {
     id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && id.source_span.span.start < id.source_span.span.end
         && id.source_span.span.end <= length
 }
@@ -435,7 +435,7 @@ machine spells(
     source: @[u8],
     id: |ids|::Identifier,
     word: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = id.source_span.span.start;
     let end: u64 = id.source_span.span.end;
     start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
@@ -449,14 +449,14 @@ machine check_path(
 ) -> FileImportCheck {
     let first: u64 = item.components.start.arena_index as u64;
     let count: u64 = item.components.count as u64;
-    let explicit: bool = item.root.kind != |ids|::IDENT_KIND_MISSING;
+    let explicit: bool8 = item.root.kind != |ids|::IDENT_KIND_MISSING;
     transition {
         first == 0 || item.components.start.generation != generation || count == 0 -> FileImportCheck::InvalidPage,
         first - 1 > members.length || count > members.length - (first - 1) -> FileImportCheck::InvalidPage,
         explicit && !belongs_to_file(item.root, item.span.source_id, generation, source.length) -> FileImportCheck::InvalidPage,
         _ -> {
             let path: @[|ids|::Identifier] = @members[first - 1..first - 1 + count];
-            let root_matches: bool = !explicit || spells(source, item.root, |inline_assembly|::asm_packed_integer_contracts_root());
+            let root_matches: bool8 = !explicit || spells(source, item.root, |inline_assembly|::asm_packed_integer_contracts_root());
             check_members(source, item, path, generation, 0, explicit, root_matches)
         }
     }
@@ -467,8 +467,8 @@ machine check_path(
         path: @[|ids|::Identifier],
         generation: u32,
         index: u64,
-        explicit: bool,
-        matches: bool
+        explicit: bool8,
+        matches: bool8
     ) -> FileImportCheck
         requires index <= path.length
         terminates by path.length - index {
@@ -485,7 +485,7 @@ machine check_path(
                 },
             !belongs_to_file(path[index], item.span.source_id, generation, source.length) -> FileImportCheck::InvalidPage,
             _ -> {
-                let same: bool = match !explicit && index == 0 {
+                let same: bool8 = match !explicit && index == 0 {
                     true -> matches && spells(source, path[index], |inline_assembly|::asm_packed_integer_contracts_root()),
                     false -> matches && depth < required && spells(source, path[index], |inline_assembly|::asm_packed_integer_contracts_component_at(depth))
                 };

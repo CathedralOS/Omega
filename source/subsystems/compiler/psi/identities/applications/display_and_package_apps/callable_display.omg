@@ -8,13 +8,13 @@
 use callable_display_parser.omg as parser;
 
 public data DisplayResult [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
 // An absent field is distinct from a present field with an empty body.
 data Field [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     end: u64;
 }
@@ -24,7 +24,7 @@ machine matches_at(
     offset: u64,
     pattern: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= pattern.length
     terminates by pattern.length - index {
     transition {
@@ -109,7 +109,7 @@ machine field_at(
 machine copy_atom(
     source: @[u8],
     destination: @mutable [u8],
-    unescape: bool,
+    unescape: bool8,
     cursor: u64,
     written: u64
 ) -> DisplayResult
@@ -135,7 +135,7 @@ machine compact_bytes(
     destination: u64,
     cursor: u64,
     end: u64,
-    unescape: bool
+    unescape: bool8
 ) -> u64
     requires destination <= cursor && cursor <= end && end <= text.length
     ensures result >= destination && result <= end
@@ -295,7 +295,7 @@ data TypeLayer [copy] {
 machine same(
     text: @[u8],
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     text.length == expected.length && matches_at(text, 0, expected, 0)
 }
 
@@ -333,7 +333,7 @@ machine parameter_layer(
 // calls have the same leading tag as unescaped calls.
 machine compound_tag(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     matches_at(text, 0, "ref", 0) || matches_at(text, 0, "array", 0) || matches_at(text, 0, "slice", 0) || matches_at(text, 0, "parameter", 0)
 }
 
@@ -387,7 +387,7 @@ machine write_suffix(
     layer: TypeLayer,
     output: @mutable [u8]
 ) -> DisplayResult {
-    let bracket: bool = match layer.prefix {
+    let bracket: bool8 = match layer.prefix {
         Prefix::Bracket -> true,
         _ -> false
     };
@@ -533,7 +533,7 @@ machine display_leaf(
 machine find_last_hash_index(
     text: @[u8],
     cursor: u64,
-    found: bool,
+    found: bool8,
     last_index: u64
 ) -> Field
     requires cursor <= text.length
@@ -553,7 +553,7 @@ machine find_last_hash_index(
 machine all_ascii_digits(
     text: @[u8],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= text.length
     terminates by text.length - cursor {
     transition cursor == text.length {

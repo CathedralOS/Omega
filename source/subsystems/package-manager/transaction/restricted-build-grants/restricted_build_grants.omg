@@ -72,7 +72,7 @@ machine rows_strictly_ascending_loop(
     rows: @[RequestRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length, idx <= len
     terminates by len - idx {
     transition len > 1u64 && idx < len - 1u64 {
@@ -246,7 +246,7 @@ machine count_merged_requests_loop(
     incoming_index: u64,
     merged_count: u64,
     capacity: u64
-) -> bool
+) -> bool8
     requires existing_count <= existing.length, existing_count <= MAX_UNBOUNDED_REQUEST_ROWS
     requires incoming_count <= incoming.length, incoming_count <= MAX_UNBOUNDED_REQUEST_ROWS
     requires existing_index <= existing_count
@@ -485,7 +485,7 @@ public machine dependency_subject_digest(
     lineage_canonical: @[u8],
     resolution_digest: @[u8; 32],
     purpose_tag: u8,
-    has_member: bool,
+    has_member: bool8,
     member_path: @[u8]
 ) -> [u8; 32] {
     |de|::dde_init(enc, "");
@@ -513,7 +513,7 @@ public machine build_phase_scope_context(
     candidate_bytes: @[u8],
     compiler_identity: @[u8; 32],
     target0: @[u8],
-    has_target1: bool,
+    has_target1: bool8,
     target1: @[u8]
 ) -> [u8; 32] {
     |de|::dde_init(enc, "");
@@ -534,7 +534,7 @@ public machine build_phase_scope_context(
 public machine build_phase_request_key(
     enc: @mutable |de|::DomainDigestEncoder,
     scope_context: @[u8; 32],
-    is_dependency: bool,
+    is_dependency: bool8,
     dep_digest: @[u8; 32],
     entry: @[u8],
     program: @[u8; 32],
@@ -564,7 +564,7 @@ public machine build_phase_admits_target(
     accepted_len: u64,
     key: @[u8; 32],
     desc_hash: u64
-) -> bool
+) -> bool8
     requires accepted_len <= accepted.length {
     transition rows_strictly_ascending_loop(accepted, accepted_len, 0u64) {
         false -> false,
@@ -584,12 +584,12 @@ public machine build_phase_admits_target(
 public data SectionOriginMatch [copy] {
     match_count: u64;
     package_name_id: u64;
-    has_occurrence: bool;
+    has_occurrence: bool8;
     accepted_row_mask: u64;
 }
 
 public data SelectGrantsResult [copy] {
-    selected: bool;
+    selected: bool8;
     deployment_count: u64;
 }
 
@@ -597,16 +597,16 @@ machine validate_sections_loop(
     sections: @[SectionOriginMatch],
     sec_len: u64,
     idx: u64,
-    has_name: bool,
+    has_name: bool8,
     expected_name: u64
-) -> bool
+) -> bool8
     requires sec_len <= sections.length, idx <= sec_len
     terminates by sec_len - idx {
     transition idx < sec_len {
         false -> sec_len > 0u64,
         true -> {
             let s: SectionOriginMatch = sections[idx];
-            let name_ok: bool = !has_name || s.package_name_id == expected_name;
+            let name_ok: bool8 = !has_name || s.package_name_id == expected_name;
             match s.match_count == 1u64 && name_ok && s.has_occurrence {
                 false -> false,
                 true -> validate_sections_loop(sections, sec_len, idx + 1u64, true, s.package_name_id)
@@ -669,7 +669,7 @@ machine all_deployments_admit_loop(
     dep_len: u64,
     req_bit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires dep_len <= dep_masks.length, idx <= dep_len
     terminates by dep_len - idx {
     transition req_bit == 0u64 {
@@ -691,11 +691,11 @@ machine all_deployments_admit_loop(
 }
 
 public machine occurrence_build_grants_admits(
-    phase_admitted: bool,
+    phase_admitted: bool8,
     dep_masks: @[u64],
     dep_len: u64,
     req_bit: u64
-) -> bool
+) -> bool8
     requires dep_len <= dep_masks.length {
     transition req_bit == 0u64 {
         true -> false,
@@ -722,7 +722,7 @@ machine eq_slice_at_loop(
     off: u64,
     lit: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires off <= buf.length, lit.length <= buf.length - off, idx <= lit.length
     terminates by lit.length - idx {
     transition idx < lit.length {
@@ -739,7 +739,7 @@ machine eq_slice_at_loop(
 machine has_cr_loop(
     buf: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     transition idx < buf.length {
@@ -755,7 +755,7 @@ machine has_cr_loop(
 
 public machine review_doc_format_valid(
     edited: @[u8]
-) -> bool {
+) -> bool8 {
     transition edited.length > 0u64 {
         true -> {
             match edited[edited.length - 1u64] == 10u8 {
@@ -829,7 +829,7 @@ public data RecoverDecisionsOutcome [copy] {
 }
 
 data LineMatchStep [copy] {
-    ok: bool;
+    ok: bool8;
     next_edited_pos: u64;
 }
 
@@ -842,7 +842,7 @@ machine review_rows_valid_loop(
     rows: @[ReviewRequestText],
     description_pool_len: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
     terminates by rows.length - row_index {
     transition row_index < rows.length {
@@ -850,7 +850,7 @@ machine review_rows_valid_loop(
         true -> {
             let desc_offset: u64 = rows[row_index].desc_offset;
             let desc_length: u64 = rows[row_index].desc_length;
-            let span_ok: bool = desc_offset <= description_pool_len && desc_length <= description_pool_len - desc_offset;
+            let span_ok: bool8 = desc_offset <= description_pool_len && desc_length <= description_pool_len - desc_offset;
             transition span_ok {
                 false -> false,
                 true -> {
@@ -874,7 +874,7 @@ machine review_rows_valid_loop(
 machine keys_strictly_ascending_loop(
     keys: @[[u8; 32]],
     key_index: u64
-) -> bool
+) -> bool8
     requires key_index <= keys.length
     terminates by keys.length - key_index {
     transition keys.length > 1u64 && key_index < keys.length - 1u64 {
@@ -1012,7 +1012,7 @@ machine accepted_key_matches(
     accepted_keys: @[[u8; 32]],
     accepted_index: u64,
     row_key: @[u8; 32]
-) -> bool
+) -> bool8
     requires accepted_index <= accepted_keys.length {
     transition accepted_index < accepted_keys.length {
         false -> false,
@@ -1024,7 +1024,7 @@ machine accepted_key_matches(
 }
 
 machine advance_if_accepted(
-    is_accepted: bool,
+    is_accepted: bool8,
     accepted_index: u64,
     accepted_len: u64
 ) -> u64
@@ -1077,7 +1077,7 @@ machine render_description_lines_loop(
 
 machine render_decision_line(
     key: @[u8; 32],
-    is_accepted: bool,
+    is_accepted: bool8,
     output: @mutable [u8],
     cursor: u64
 ) -> RenderReviewOutcome
@@ -1134,7 +1134,7 @@ machine render_review_rows_loop(
                                 true -> {
                                     let row_key: [u8; 32] = rows[row_index].key;
                                     let next_accepted: u64 = advance_accepted_cursor_loop(accepted_keys, @row_key, accepted_index);
-                                    let is_accepted: bool = accepted_key_matches(accepted_keys, next_accepted, @row_key);
+                                    let is_accepted: bool8 = accepted_key_matches(accepted_keys, next_accepted, @row_key);
                                     let after_accepted: u64 = advance_if_accepted(is_accepted, next_accepted, accepted_keys.length);
                                     let dec_step: RenderReviewOutcome = render_decision_line(@row_key, is_accepted, output, desc_step.written);
                                     transition dec_step.err == GRANT_OK {
@@ -1161,7 +1161,7 @@ machine render_review_rows_loop(
 }
 
 data MeasureRemaining [copy] {
-    fits: bool;
+    fits: bool8;
     remaining: u64;
 }
 
@@ -1236,7 +1236,7 @@ machine measure_review_rows_fits_loop(
                         true -> {
                             let row_key: [u8; 32] = rows[row_index].key;
                             let next_accepted: u64 = advance_accepted_cursor_loop(accepted_keys, @row_key, accepted_index);
-                            let is_accepted: bool = accepted_key_matches(accepted_keys, next_accepted, @row_key);
+                            let is_accepted: bool8 = accepted_key_matches(accepted_keys, next_accepted, @row_key);
                             let after_accepted: u64 = advance_if_accepted(is_accepted, next_accepted, accepted_keys.length);
                             let decision_bytes: u64 = match is_accepted {
                                 true -> 87u64,
@@ -1266,7 +1266,7 @@ public machine render_review_document(
     output: @mutable [u8]
 ) -> RenderReviewOutcome
     ensures result.written <= output.length {
-    let inputs_ok: bool = review_rows_valid_loop(rows, description_pool.length, 0u64) && keys_strictly_ascending_loop(accepted_keys, 0u64);
+    let inputs_ok: bool8 = review_rows_valid_loop(rows, description_pool.length, 0u64) && keys_strictly_ascending_loop(accepted_keys, 0u64);
     transition inputs_ok {
         false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, written: 0u64 },
         true -> {
@@ -1350,7 +1350,7 @@ machine verify_description_lines_loop(
                                     transition b0 == 32u8 && b1 == 32u8 {
                                         false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
                                         true -> {
-                                            let body_ok: bool = eq_slice_at_loop(edited_body, 0u64, expected_line, 0u64);
+                                            let body_ok: bool8 = eq_slice_at_loop(edited_body, 0u64, expected_line, 0u64);
                                             transition body_ok {
                                                 false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
                                                 true -> {
@@ -1442,7 +1442,7 @@ machine recover_review_rows_loop(
                                                             }
                                                         },
                                                         false -> {
-                                                            let keep_going: bool = decision == DECISION_PENDING || decision == DECISION_REJECT;
+                                                            let keep_going: bool8 = decision == DECISION_PENDING || decision == DECISION_REJECT;
                                                             transition keep_going {
                                                                 true ->
                                                                     recover_review_rows_loop(
@@ -1527,7 +1527,7 @@ machine verify_review_rows_loop(
                                                         accepted_count + 1u64
                                                     ),
                                                 false -> {
-                                                    let keep_going: bool = decision == DECISION_PENDING || decision == DECISION_REJECT;
+                                                    let keep_going: bool8 = decision == DECISION_PENDING || decision == DECISION_REJECT;
                                                     transition keep_going {
                                                         true ->
                                                             verify_review_rows_loop(

@@ -156,11 +156,11 @@ machine handle_profile_action(
     sem_start: u64,
     sem_len: u64,
     summary: @|mi|::ModuleSummary,
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
@@ -297,11 +297,11 @@ machine write_stdout_chunks(
 
 machine inspect_in_scratch(
     path: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
@@ -315,7 +315,7 @@ machine inspect_in_scratch(
         },
         |saved|::Snapshot::Ready { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-            let ok: bool = match length <= storage.length {
+            let ok: bool8 = match length <= storage.length {
                 true ->
                     match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
                         |index_pages|::Allocation::Failed -> {
@@ -338,11 +338,11 @@ machine inspect_indexed(
     artifact: @[u8],
     index: |index_pages|::Index,
     selected_machine: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch
-) -> bool
+) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
@@ -350,7 +350,7 @@ machine inspect_indexed(
     crashes? Abort {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
-    let accepted: bool = blocks? inspect_bytes(artifact, index_slots, selected_machine, has_max_bytes, max_bytes, profile, scratch);
+    let accepted: bool8 = blocks? inspect_bytes(artifact, index_slots, selected_machine, has_max_bytes, max_bytes, profile, scratch);
     |index_pages|::release(move active);
     accepted
 }
@@ -359,11 +359,11 @@ machine inspect_bytes(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
     selected_machine: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -395,7 +395,7 @@ machine inspect_bytes(
                     false
                 },
                 true -> {
-                    let profile_ok: bool = blocks? handle_profile_action(
+                    let profile_ok: bool8 = blocks? handle_profile_action(
                         artifact,
                         ids,
                         sem_start,
@@ -441,11 +441,11 @@ machine inspect_bytes(
 
 machine inspect_in_scratch_slots(
     path: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
     profile: ProfileRequest,
     slots: @mutable [InspectScratch]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
@@ -462,7 +462,7 @@ machine inspect_in_scratch_slots(
 
 public machine run_artifact(
     path: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
     profile: ProfileRequest
 )
@@ -486,7 +486,7 @@ public machine run_artifact(
             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
                 |vmem|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<InspectScratch in InspectScratch::InspectMemory, InspectScratch> in |run|::Run::Live<InspectScratch in InspectScratch::InspectMemory, InspectScratch> = |run|::Run::initialize_zeroed::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(move extent);
-                    let ok: bool = blocks? inspect_in_scratch_slots(
+                    let ok: bool8 = blocks? inspect_in_scratch_slots(
                         path,
                         has_max_bytes,
                         max_bytes,
@@ -529,7 +529,7 @@ data SourceInspectScratch {
 machine write_inspected_output_argument(
     output_arg_index: u64,
     artifact: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -586,7 +586,7 @@ machine inspect_build_with_slabs(
     scratch: @mutable SourceInspectScratch,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
-) -> bool
+) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
@@ -624,7 +624,7 @@ machine inspect_build_with_slabs(
                 @mutable slabs.child,
                 @mutable slabs.query
             );
-            let ready: bool = blocks? |project|::prepare_application(
+            let ready: bool8 = blocks? |project|::prepare_application(
                 command,
                 display_path,
                 logical_path,
@@ -670,7 +670,7 @@ machine publish_and_inspect_checked(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_bytes: @mutable [u8],
     inspect: @mutable InspectScratch
-) -> bool
+) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
@@ -701,7 +701,7 @@ machine publish_and_inspect_checked(
                 },
                 true -> {
                     let artifact: @[u8] = @artifact_bytes[..written];
-                    let output_ok: bool = match request.has_output {
+                    let output_ok: bool8 = match request.has_output {
                         false -> true,
                         true -> blocks? write_inspected_output_argument(request.output_arg_index, artifact)
                     };
@@ -730,13 +730,13 @@ machine compile_and_inspect_source(
     display_path: @[u8],
     logical_path: @[u8],
     source: @[u8],
-    executable: bool,
+    executable: bool8,
     target: u8,
     machine_name: @[u8],
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> bool
+) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
@@ -769,7 +769,7 @@ machine compile_and_inspect_source(
                                     crash Trap;
                                 }
                             };
-                            let ok: bool = blocks? inspect_build_with_slabs(
+                            let ok: bool8 = blocks? inspect_build_with_slabs(
                                 command,
                                 display_path,
                                 logical_path,
@@ -851,7 +851,7 @@ machine inspect_source_with_workspaces(
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
     workspaces: @mutable [|frontend|::Stage06Workspace]
-) -> bool
+) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
@@ -886,11 +886,11 @@ machine inspect_source_with_workspaces(
                                                     false
                                                 },
                                                 true -> {
-                                                    mutable executable: bool = false;
+                                                    mutable executable: bool8 = false;
                                                     transition blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
                                                         |pages|::Result::Loaded { buffer, length } -> {
                                                             let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-                                                            let ok: bool = match length <= storage.length {
+                                                            let ok: bool8 = match length <= storage.length {
                                                                 true ->
                                                                     blocks? compile_and_inspect_source(
                                                                         inventory,
@@ -949,7 +949,7 @@ machine inspect_source_in_slots(
     inventory: @|capture|::Inventory,
     request: |invocation|::InspectSourceRequest,
     slots: @mutable [SourceInspectScratch]
-) -> bool
+) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
@@ -965,7 +965,7 @@ machine inspect_source_in_slots(
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
                     mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
-                    let ok: bool = blocks? inspect_source_with_workspaces(
+                    let ok: bool8 = blocks? inspect_source_with_workspaces(
                         inventory,
                         request,
                         @mutable slots[0u64],
@@ -1003,7 +1003,7 @@ public machine run_source(
             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
                 |vmem|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch> in |run|::Run::Live<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch> = |run|::Run::initialize_zeroed::<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch>(move extent);
-                    let ok: bool = blocks? inspect_source_in_slots(
+                    let ok: bool8 = blocks? inspect_source_in_slots(
                         inventory,
                         request,
                         |run|::Run::as_mut_slice::<SourceInspectScratch in SourceInspectScratch::SourceInspectMemory, SourceInspectScratch>(@mutable storage)

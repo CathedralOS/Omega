@@ -17,7 +17,7 @@ public const CALLEE_BOUNDARY: u8 = 2u8;
 
 public data ReadinessStepRow [copy] {
     call: |vd|::PausedCall;
-    matches_expected_machine: bool;
+    matches_expected_machine: bool8;
     callee_kind: u8;
     callee_id: u64;
 }
@@ -25,9 +25,9 @@ public data ReadinessStepRow [copy] {
 public data TokenSiteMeta [copy] {
     machine_id: u64;
     operation_id: u64;
-    is_callback: bool;
-    is_unknown_callback: bool;
-    is_missing_import: bool;
+    is_callback: bool8;
+    is_unknown_callback: bool8;
+    is_missing_import: bool8;
 }
 
 // Mirrors `TokenSummary::invocation_scope`: open interface whenever any site
@@ -81,7 +81,7 @@ machine mask_tokens_loop(
         false -> {},
         true -> {
             let current: |tw|::LiveToken = tokens[cursor];
-            let same_root_path: bool = current.held.root != |tw|::UNKNOWN_ROOT && current.held.root == current.target.root && current.held.start == current.target.start
+            let same_root_path: bool8 = current.held.root != |tw|::UNKNOWN_ROOT && current.held.root == current.target.root && current.held.start == current.target.start
                 && current.held.length == current.target.length && current.held.length == 0u64;
             match |tw|::is_opposite_channel_wait(current.kind, current.target_role) && same_root_path {
                 true -> {
@@ -120,7 +120,7 @@ machine validate_readiness_loop(
         false -> |vd|::ok_wait_result(),
         true -> {
             let step: ReadinessStepRow = steps[cursor];
-            let is_last: bool = cursor + 1u64 == steps.length;
+            let is_last: bool8 = cursor + 1u64 == steps.length;
             match !step.matches_expected_machine || step.call.machine_id != expected_machine {
                 true -> |vd|::wait_failure(step.call.machine_id, step.call.operation_id, |vd|::FAIL_UNPROVED_CONTINUATION),
                 false ->

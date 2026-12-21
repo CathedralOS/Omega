@@ -11,17 +11,17 @@ public const SHAPE_FIXED_ARRAY: u32 = 3u32;
 public data StructuralTypeSummary [copy] {
     type_identifier: u32;
     shape_kind: u32;
-    has_nominal_cleanup: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
+    has_nominal_cleanup: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
     field_start: u32;
     field_count: u32;
     array_element_type: u32;
 }
 
 public data StructuralFieldEdge [copy] {
-    is_erased: bool;
-    is_structural_child: bool;
+    is_erased: bool8;
+    is_structural_child: bool8;
     child_type_identifier: u32;
 }
 
@@ -31,8 +31,8 @@ public data MachinePlaceSpan [copy] {
 }
 
 public data CleanupReachabilityResult [copy] {
-    is_densely_indexed: bool;
-    any_type_needs_case_cleanup: bool;
+    is_densely_indexed: bool8;
+    any_type_needs_case_cleanup: bool8;
 }
 
 // Check that structural types are densely indexed (`id == slot + 1`), seed
@@ -41,7 +41,7 @@ public data CleanupReachabilityResult [copy] {
 public machine propagate_case_cleanup_types(
     types: @[StructuralTypeSummary],
     fields: @[StructuralFieldEdge],
-    type_flags: @mutable [bool]
+    type_flags: @mutable [bool8]
 ) -> CleanupReachabilityResult {
     match verify_dense_and_seed(types, type_flags, 0u64, false) {
         0u32 -> CleanupReachabilityResult {
@@ -82,7 +82,7 @@ public machine propagate_case_cleanup_types(
         field_offset: u64,
         remaining_count: u64,
         parent_masks: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires type_count <= 64u64 && type_count <= parent_masks.length
         terminates by remaining_count {
         transition remaining_count == 0u64 || field_offset >= fields.length {
@@ -113,7 +113,7 @@ public machine propagate_case_cleanup_types(
     machine build_reverse_parent_masks(
         types: @[StructuralTypeSummary],
         fields: @[StructuralFieldEdge],
-        type_flags: @mutable [bool],
+        type_flags: @mutable [bool8],
         parent_slot: u64,
         parent_masks: @mutable [u64]
     )
@@ -127,7 +127,7 @@ public machine propagate_case_cleanup_types(
                     false -> {
                         let decl: StructuralTypeSummary = types[parent_slot];
                         let parent_bit: u64 = bit_u64(parent_slot);
-                        let missing_field_child: bool = record_field_reverse_edges(
+                        let missing_field_child: bool8 = record_field_reverse_edges(
                             fields,
                             types.length,
                             parent_bit,
@@ -135,7 +135,7 @@ public machine propagate_case_cleanup_types(
                             decl.field_count as u64,
                             parent_masks
                         );
-                        let missing_array_child: bool = match missing_field_child {
+                        let missing_array_child: bool8 = match missing_field_child {
                             true -> true,
                             false ->
                                 match decl.shape_kind == SHAPE_FIXED_ARRAY {
@@ -170,7 +170,7 @@ public machine propagate_case_cleanup_types(
     }
 
     machine seed_flagged_types(
-        type_flags: @[bool],
+        type_flags: @[bool8],
         type_count: u64,
         slot_index: u64,
         worklist: @mutable [u64],
@@ -198,7 +198,7 @@ public machine propagate_case_cleanup_types(
         parents_mask: u64,
         type_count: u64,
         parent_slot: u64,
-        type_flags: @mutable [bool],
+        type_flags: @mutable [bool8],
         worklist: @mutable [u64],
         tail_index: u64
     ) -> u64
@@ -224,7 +224,7 @@ public machine propagate_case_cleanup_types(
     machine bfs_parent_masks(
         parent_masks: @[u64],
         type_count: u64,
-        type_flags: @mutable [bool],
+        type_flags: @mutable [bool8],
         worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64,
@@ -253,9 +253,9 @@ public machine propagate_case_cleanup_types(
     // Returns 0 if non-dense, 1 if dense with no seeds, 2 if dense with at least one seed.
     machine verify_dense_and_seed(
         types: @[StructuralTypeSummary],
-        type_flags: @mutable [bool],
+        type_flags: @mutable [bool8],
         type_index: u64,
-        saw_seed: bool
+        saw_seed: bool8
     ) -> u32
         requires type_index <= types.length
         terminates by types.length - type_index {
@@ -275,9 +275,9 @@ public machine propagate_case_cleanup_types(
                 match (declaration.type_identifier as u64) != expected_identifier {
                     true -> 0u32,
                     false -> {
-                        let is_sum_or_mixed: bool = declaration.shape_kind == SHAPE_SUM || declaration.shape_kind == SHAPE_MIXED;
-                        let needs_component_cleanup: bool = (declaration.no_code_affine_cleanup == false) || (declaration.descriptor_cleanup == false);
-                        let is_direct_seed: bool = is_sum_or_mixed && (declaration.has_nominal_cleanup == false) && needs_component_cleanup;
+                        let is_sum_or_mixed: bool8 = declaration.shape_kind == SHAPE_SUM || declaration.shape_kind == SHAPE_MIXED;
+                        let needs_component_cleanup: bool8 = (declaration.no_code_affine_cleanup == false) || (declaration.descriptor_cleanup == false);
+                        let is_direct_seed: bool8 = is_sum_or_mixed && (declaration.has_nominal_cleanup == false) && needs_component_cleanup;
                         type_flags[type_index] = is_direct_seed;
                         verify_dense_and_seed(types, type_flags, type_index + 1u64, saw_seed || is_direct_seed)
                     }
@@ -287,9 +287,9 @@ public machine propagate_case_cleanup_types(
     }
 
     machine child_type_has_cleanup(
-        type_flags: @[bool],
+        type_flags: @[bool8],
         child_type_identifier: u32
-    ) -> bool {
+    ) -> bool8 {
         transition child_type_identifier == 0u32 {
             true -> true,
             false -> {
@@ -304,16 +304,16 @@ public machine propagate_case_cleanup_types(
 
     machine fields_have_cleanup(
         fields: @[StructuralFieldEdge],
-        type_flags: @[bool],
+        type_flags: @[bool8],
         field_offset: u64,
         remaining_count: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_count {
         transition remaining_count == 0u64 || field_offset >= fields.length {
             true -> false,
             false -> {
                 let field: StructuralFieldEdge = fields[field_offset];
-                let hit: bool = (field.is_erased == false) && field.is_structural_child && child_type_has_cleanup(type_flags, field.child_type_identifier);
+                let hit: bool8 = (field.is_erased == false) && field.is_structural_child && child_type_has_cleanup(type_flags, field.child_type_identifier);
                 match hit {
                     true -> true,
                     false -> fields_have_cleanup(fields, type_flags, field_offset + 1u64, remaining_count - 1u64)
@@ -325,10 +325,10 @@ public machine propagate_case_cleanup_types(
     machine sweep_once(
         types: @[StructuralTypeSummary],
         fields: @[StructuralFieldEdge],
-        type_flags: @mutable [bool],
+        type_flags: @mutable [bool8],
         type_index: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires type_index <= types.length
         terminates by types.length - type_index {
         transition type_index >= types.length || type_index >= type_flags.length {
@@ -338,8 +338,8 @@ public machine propagate_case_cleanup_types(
                     true -> sweep_once(types, fields, type_flags, type_index + 1u64, changed),
                     false -> {
                         let declaration: StructuralTypeSummary = types[type_index];
-                        let field_hit: bool = fields_have_cleanup(fields, @type_flags[..], declaration.field_start as u64, declaration.field_count as u64);
-                        let array_hit: bool = declaration.shape_kind == SHAPE_FIXED_ARRAY && child_type_has_cleanup(
+                        let field_hit: bool8 = fields_have_cleanup(fields, @type_flags[..], declaration.field_start as u64, declaration.field_count as u64);
+                        let array_hit: bool8 = declaration.shape_kind == SHAPE_FIXED_ARRAY && child_type_has_cleanup(
                             @type_flags[..],
                             declaration.array_element_type
                         );
@@ -358,14 +358,14 @@ public machine propagate_case_cleanup_types(
     machine run_fixed_point(
         types: @[StructuralTypeSummary],
         fields: @[StructuralFieldEdge],
-        type_flags: @mutable [bool],
+        type_flags: @mutable [bool8],
         remaining_rounds: u64
     )
         terminates by remaining_rounds {
         transition remaining_rounds == 0u64 {
             true -> {},
             false -> {
-                let changed: bool = sweep_once(types, fields, type_flags, 0u64, false);
+                let changed: bool8 = sweep_once(types, fields, type_flags, 0u64, false);
                 match changed {
                     false -> {},
                     true -> run_fixed_point(types, fields, type_flags, remaining_rounds - 1u64)
@@ -376,9 +376,9 @@ public machine propagate_case_cleanup_types(
 }
 
 public data CleanupReachabilityCsrResult [copy] {
-    ok: bool;
-    is_densely_indexed: bool;
-    any_type_needs_case_cleanup: bool;
+    ok: bool8;
+    is_densely_indexed: bool8;
+    any_type_needs_case_cleanup: bool8;
 }
 
 // Unbounded O(V+E) flat-CSR reverse-parent BFS for transitive case-cleanup
@@ -389,7 +389,7 @@ public data CleanupReachabilityCsrResult [copy] {
 public machine propagate_case_cleanup_types_csr(
     types: @[StructuralTypeSummary],
     fields: @[StructuralFieldEdge],
-    type_flags: @mutable [bool],
+    type_flags: @mutable [bool8],
     offsets: @mutable [u64],
     cursors: @mutable [u64],
     parent_targets: @mutable [u64],
@@ -424,7 +424,7 @@ public machine propagate_case_cleanup_types_csr(
                                 any_type_needs_case_cleanup: true
                             },
                         false -> {
-                            let built_ok: bool = build_csr_offsets(offsets, cursors, types.length, 0u64, 0u64, parent_targets.length);
+                            let built_ok: bool8 = build_csr_offsets(offsets, cursors, types.length, 0u64, 0u64, parent_targets.length);
                             match built_ok {
                                 false -> CleanupReachabilityCsrResult {
                                         ok: false,
@@ -450,9 +450,9 @@ public machine propagate_case_cleanup_types_csr(
 
     machine verify_dense_and_seed_csr(
         ts: @[StructuralTypeSummary],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64,
-        saw_seed: bool
+        saw_seed: bool8
     ) -> u32
         requires ts.length <= flags.length && idx <= ts.length
         terminates by ts.length - idx {
@@ -467,9 +467,9 @@ public machine propagate_case_cleanup_types_csr(
                 match (decl.type_identifier as u64) != idx + 1u64 {
                     true -> 0u32,
                     false -> {
-                        let is_sum_or_mixed: bool = decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED;
-                        let needs_component_cleanup: bool = (decl.no_code_affine_cleanup == false) || (decl.descriptor_cleanup == false);
-                        let is_direct_seed: bool = is_sum_or_mixed && (decl.has_nominal_cleanup == false) && needs_component_cleanup;
+                        let is_sum_or_mixed: bool8 = decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED;
+                        let needs_component_cleanup: bool8 = (decl.no_code_affine_cleanup == false) || (decl.descriptor_cleanup == false);
+                        let is_direct_seed: bool8 = is_sum_or_mixed && (decl.has_nominal_cleanup == false) && needs_component_cleanup;
                         flags[idx] = is_direct_seed;
                         verify_dense_and_seed_csr(ts, flags, idx + 1u64, saw_seed || is_direct_seed)
                     }
@@ -483,7 +483,7 @@ public machine propagate_case_cleanup_types_csr(
         type_count: u64,
         field_offset: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         terminates by rem {
         transition rem == 0u64 || field_offset >= fs.length {
             true -> false,
@@ -504,7 +504,7 @@ public machine propagate_case_cleanup_types_csr(
     machine mark_missing_children_csr(
         ts: @[StructuralTypeSummary],
         fs: @[StructuralFieldEdge],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         parent_slot: u64
     )
         requires ts.length <= flags.length && parent_slot <= ts.length
@@ -516,8 +516,8 @@ public machine propagate_case_cleanup_types_csr(
                     true -> {},
                     false -> {
                         let decl: StructuralTypeSummary = ts[parent_slot];
-                        let miss_field: bool = field_span_has_missing_child(fs, ts.length, decl.field_start as u64, decl.field_count as u64);
-                        let miss_array: bool = decl.shape_kind == SHAPE_FIXED_ARRAY && (decl.array_element_type == 0u32 || ((decl.array_element_type - 1u32) as u64) >= ts.length);
+                        let miss_field: bool8 = field_span_has_missing_child(fs, ts.length, decl.field_start as u64, decl.field_count as u64);
+                        let miss_array: bool8 = decl.shape_kind == SHAPE_FIXED_ARRAY && (decl.array_element_type == 0u32 || ((decl.array_element_type - 1u32) as u64) >= ts.length);
                         match miss_field || miss_array {
                             true -> {
                                 flags[parent_slot] = true;
@@ -592,7 +592,7 @@ public machine propagate_case_cleanup_types_csr(
     machine count_reverse_degrees(
         ts: @[StructuralTypeSummary],
         fs: @[StructuralFieldEdge],
-        flags: @[bool],
+        flags: @[bool8],
         deg: @mutable [u64],
         parent_slot: u64,
         total: u64,
@@ -644,7 +644,7 @@ public machine propagate_case_cleanup_types_csr(
         idx: u64,
         running: u64,
         cap: u64
-    ) -> bool
+    ) -> bool8
         requires type_count < offs.length && type_count <= cur.length && idx <= type_count && running <= cap
         terminates by type_count - idx {
         transition idx == type_count {
@@ -706,7 +706,7 @@ public machine propagate_case_cleanup_types_csr(
     machine scatter_reverse_edges(
         ts: @[StructuralTypeSummary],
         fs: @[StructuralFieldEdge],
-        flags: @[bool],
+        flags: @[bool8],
         cur: @mutable [u64],
         targets: @mutable [u64],
         parent_slot: u64
@@ -748,7 +748,7 @@ public machine propagate_case_cleanup_types_csr(
     }
 
     machine seed_worklist_csr(
-        flags: @[bool],
+        flags: @[bool8],
         type_count: u64,
         idx: u64,
         wl: @mutable [u64],
@@ -777,7 +777,7 @@ public machine propagate_case_cleanup_types_csr(
         edge_idx: u64,
         edge_end: u64,
         type_count: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         wl: @mutable [u64],
         tail: u64
     ) -> u64
@@ -810,7 +810,7 @@ public machine propagate_case_cleanup_types_csr(
         offs: @[u64],
         targets: @[u64],
         type_count: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         wl: @mutable [u64],
         head: u64,
         tail: u64,
@@ -846,12 +846,12 @@ public machine propagate_case_cleanup_types_csr(
 public machine mark_eligible_machines(
     machines: @[MachinePlaceSpan],
     place_types: @[u32],
-    type_flags: @[bool],
-    has_dense_type_flags: bool,
-    has_subset_filter: bool,
+    type_flags: @[bool8],
+    has_dense_type_flags: bool8,
+    has_subset_filter: bool8,
     allowed_machine_slots: @[u32],
-    eligible_flags: @mutable [bool]
-) -> bool {
+    eligible_flags: @mutable [bool8]
+) -> bool8 {
     clear_flags(eligible_flags, 0u64);
     match has_subset_filter {
         true -> mark_subset(machines, place_types, type_flags, has_dense_type_flags, allowed_machine_slots, 0u64, eligible_flags, false),
@@ -859,7 +859,7 @@ public machine mark_eligible_machines(
     }
 
     machine clear_flags(
-        eligible_flags: @mutable [bool],
+        eligible_flags: @mutable [bool8],
         flag_index: u64
     )
         requires flag_index <= eligible_flags.length
@@ -875,10 +875,10 @@ public machine mark_eligible_machines(
 
     machine places_need_cleanup(
         place_types: @[u32],
-        type_flags: @[bool],
+        type_flags: @[bool8],
         place_offset: u64,
         remaining_count: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_count {
         transition remaining_count == 0u64 || place_offset >= place_types.length {
             true -> false,
@@ -905,9 +905,9 @@ public machine mark_eligible_machines(
     machine machine_is_eligible(
         span: MachinePlaceSpan,
         place_types: @[u32],
-        type_flags: @[bool],
-        has_dense_type_flags: bool
-    ) -> bool {
+        type_flags: @[bool8],
+        has_dense_type_flags: bool8
+    ) -> bool8 {
         match span.place_count == 0u32 {
             true -> false,
             false ->
@@ -921,13 +921,13 @@ public machine mark_eligible_machines(
     machine mark_subset(
         machines: @[MachinePlaceSpan],
         place_types: @[u32],
-        type_flags: @[bool],
-        has_dense_type_flags: bool,
+        type_flags: @[bool8],
+        has_dense_type_flags: bool8,
         allowed_machine_slots: @[u32],
         allowed_index: u64,
-        eligible_flags: @mutable [bool],
-        any_eligible: bool
-    ) -> bool
+        eligible_flags: @mutable [bool8],
+        any_eligible: bool8
+    ) -> bool8
         requires allowed_index <= allowed_machine_slots.length
         terminates by allowed_machine_slots.length - allowed_index {
         transition allowed_index == allowed_machine_slots.length {
@@ -960,7 +960,7 @@ public machine mark_eligible_machines(
                                     true
                                 ),
                             false -> {
-                                let is_eligible: bool = machine_is_eligible(machines[machine_slot], place_types, type_flags, has_dense_type_flags);
+                                let is_eligible: bool8 = machine_is_eligible(machines[machine_slot], place_types, type_flags, has_dense_type_flags);
                                 eligible_flags[machine_slot] = is_eligible;
                                 mark_subset(
                                     machines,
@@ -982,18 +982,18 @@ public machine mark_eligible_machines(
     machine mark_all(
         machines: @[MachinePlaceSpan],
         place_types: @[u32],
-        type_flags: @[bool],
-        has_dense_type_flags: bool,
+        type_flags: @[bool8],
+        has_dense_type_flags: bool8,
         machine_index: u64,
-        eligible_flags: @mutable [bool],
-        any_eligible: bool
-    ) -> bool
+        eligible_flags: @mutable [bool8],
+        any_eligible: bool8
+    ) -> bool8
         requires machine_index <= machines.length
         terminates by machines.length - machine_index {
         transition machine_index >= machines.length || machine_index >= eligible_flags.length {
             true -> any_eligible,
             false -> {
-                let is_eligible: bool = machine_is_eligible(machines[machine_index], place_types, type_flags, has_dense_type_flags);
+                let is_eligible: bool8 = machine_is_eligible(machines[machine_index], place_types, type_flags, has_dense_type_flags);
                 eligible_flags[machine_index] = is_eligible;
                 mark_all(machines, place_types, type_flags, has_dense_type_flags, machine_index + 1u64, eligible_flags, any_eligible || is_eligible)
             }
@@ -1005,8 +1005,8 @@ public machine mark_eligible_machines(
 // that skips scanning structural types and allocating eligibility flags when
 // `only_machines` is `Some(&[])`.
 public machine should_scan_sum_disposal(
-    has_subset_filter: bool,
+    has_subset_filter: bool8,
     allowed_count: u64
-) -> bool {
+) -> bool8 {
     !has_subset_filter || allowed_count > 0u64
 }

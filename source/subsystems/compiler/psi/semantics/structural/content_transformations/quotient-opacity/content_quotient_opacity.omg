@@ -30,8 +30,8 @@ public const ERR_PROJECTION_OBSERVES_QUOTIENT: u8 = 4u8;
 public const ERR_CASE_OBSERVES_QUOTIENT: u8 = 5u8;
 
 public data QuotientTypeNode [copy] {
-    present: bool;
-    is_opaque_quotient: bool;
+    present: bool8;
+    is_opaque_quotient: bool8;
     shape_kind: u8;
     child_start: u64;
     child_end: u64;
@@ -40,14 +40,14 @@ public data QuotientTypeNode [copy] {
 // Mark each dense node ID when enqueued. Shared fields and back edges
 // can never consume additional work slots, even in a cyclic type graph.
 data Enqueued [copy] {
-    ok: bool;
+    ok: bool8;
     tail: u64;
 }
 
 machine enqueue_children(
     children: @[u64],
     next: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     work: @mutable [u64],
     tail: u64
 ) -> Enqueued
@@ -74,11 +74,11 @@ machine enqueue_children(
 machine reaches_quotient(
     nodes: @[QuotientTypeNode],
     edges: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     work: @mutable [u64],
     head: u64,
     tail: u64
-) -> bool
+) -> bool8
     requires head <= work.length
     terminates by work.length - head {
     transition {
@@ -110,7 +110,7 @@ machine reaches_quotient(
 }
 
 machine clear_visited_loop(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     idx: u64
 )
     requires idx <= visited.length
@@ -130,9 +130,9 @@ public machine contains_quotient_storage(
     nodes: @[QuotientTypeNode],
     edges: @[u64],
     root: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     work: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let count: u64 = nodes.length;
     transition root >= count || visited.length < count || work.length < count {
         true -> true,
@@ -148,14 +148,14 @@ public machine contains_quotient_storage(
 public machine quotient_projection_segment_allowed(
     nodes: @[QuotientTypeNode],
     edges: @[u64],
-    has_source: bool,
+    has_source: bool8,
     source_id: u64,
     segment_kind: u8,
     view_target_id: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     work: @mutable [u64]
-) -> bool {
-    let source_invalid_or_opaque: bool = match has_source {
+) -> bool8 {
+    let source_invalid_or_opaque: bool8 = match has_source {
         false -> false,
         true ->
             match source_id < nodes.length {
@@ -172,7 +172,7 @@ public machine quotient_projection_segment_allowed(
                     match segment_kind == SEG_REPRESENTATION_VIEW {
                         false -> false,
                         true -> {
-                            let src_has_q: bool = match has_source {
+                            let src_has_q: bool8 = match has_source {
                                 true -> contains_quotient_storage(nodes, edges, source_id, visited, work),
                                 false -> false
                             };
@@ -190,9 +190,9 @@ public machine quotient_projection_segment_allowed(
 // 1:1 port of the trailing `FixedRange` check inside `quotient_path_tip`.
 public machine quotient_window_valid(
     nodes: @[QuotientTypeNode],
-    has_tip: bool,
+    has_tip: bool8,
     tip_id: u64
-) -> bool {
+) -> bool8 {
     match has_tip && tip_id < nodes.length {
         false -> false,
         true -> {
@@ -204,32 +204,32 @@ public machine quotient_window_valid(
 
 machine transports_both(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     op_kind == OP_LEAF_COPY || op_kind == OP_MOVE_VALUE || op_kind == OP_CALL_STRUCTURAL || op_kind == OP_CALL_STRUCTURAL_SCALAR_ARGS
 }
 
 public machine is_quotient_result_transport_op(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     transports_both(op_kind) || op_kind == OP_CASE_LEAF_COPY
 }
 
 public machine is_quotient_projection_transport_op(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     transports_both(op_kind) || op_kind == OP_ESTABLISH_AGGREGATE || op_kind == OP_CALL_STRUCTURAL_SCALAR || op_kind == OP_CALL_UNIT
 }
 
 public data OpOpacityCheckSpec [copy] {
     op_kind: u8;
-    has_result: bool;
+    has_result: bool8;
     result_type_id: u64;
-    result_is_opaque: bool;
-    has_tip: bool;
+    result_is_opaque: bool8;
+    has_tip: bool8;
     tip_type_id: u64;
-    tip_is_opaque: bool;
-    has_copy_adaptation: bool;
-    projection_tip_is_representation_quotient: bool;
+    tip_is_opaque: bool8;
+    has_copy_adaptation: bool8;
+    projection_tip_is_representation_quotient: bool8;
 }
 
 // 1:1 port of the per-operation checks in `validate_quotient_opacity`.
@@ -239,12 +239,12 @@ public machine validate_quotient_operation(
     match spec.has_result && spec.result_is_opaque && !is_quotient_result_transport_op(spec.op_kind) {
         true -> ERR_PRODUCE_NON_TRANSPORT,
         false -> {
-            let copy_bad: bool = spec.op_kind == OP_LEAF_COPY && (!spec.has_tip || spec.tip_type_id != spec.result_type_id) && ((spec.has_tip
+            let copy_bad: bool8 = spec.op_kind == OP_LEAF_COPY && (!spec.has_tip || spec.tip_type_id != spec.result_type_id) && ((spec.has_tip
                 && spec.tip_is_opaque) || spec.result_is_opaque) && !spec.has_copy_adaptation;
             match copy_bad {
                 true -> ERR_UNLICENSED_COPY,
                 false -> {
-                    let move_bad: bool = spec.op_kind == OP_MOVE_VALUE && (!spec.has_result || !spec.has_tip || spec.result_type_id != spec.tip_type_id);
+                    let move_bad: bool8 = spec.op_kind == OP_MOVE_VALUE && (!spec.has_result || !spec.has_tip || spec.result_type_id != spec.tip_type_id);
                     match move_bad {
                         true -> ERR_MOVE_CHANGES_IDENTITY,
                         false -> {
@@ -262,8 +262,8 @@ public machine validate_quotient_operation(
 
 // 1:1 port of the `Terminator::StructuralCase` opacity check in `validate_quotient_opacity`.
 public machine validate_quotient_case_terminator(
-    has_tip: bool,
-    tip_is_opaque: bool
+    has_tip: bool8,
+    tip_is_opaque: bool8
 ) -> u8 {
     match has_tip && tip_is_opaque {
         true -> ERR_CASE_OBSERVES_QUOTIENT,

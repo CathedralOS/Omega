@@ -4,7 +4,7 @@ use target_layouts.omg as tl;
 public machine target_layouts_identity_eq(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool {
+) -> bool8 {
     |tc|::identity_eq(left, right)
 }
 

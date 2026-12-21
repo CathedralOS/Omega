@@ -10,7 +10,7 @@ public trait PsiSemanticsStorageCollectionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -150,7 +150,7 @@ public machine owned_sequence_bounds_and_regions_test()
         }
     ];
     // Pre-populate dirty scratch to prove closed_owned_sequence_bounds clears caller scratch.
-    mutable has_bound: [bool; 3] = [true, true, true];
+    mutable has_bound: [bool8; 3] = [true, true, true];
     mutable max_bound: [u64; 3] = [999u64, 999u64, 999u64];
     let zr: |seq|::SeqBoundRow = |seq|::SeqBoundRow { type_id: 0u64, max_length: 0u64 };
     mutable out: [|seq|::SeqBoundRow; 4] = [zr, zr, zr, zr];
@@ -227,7 +227,7 @@ public machine test_wired_storage_collections_entrypoints()
     assert_true(|sce|::sc_mask_for_byte_size(0u64) == 0u64);
     let empty_t: [|seq|::SeqTypeRow; 0] = [];
     let empty_ops: [|seq|::EstablishArrayOp; 0] = [];
-    mutable hb: [bool; 0] = [];
+    mutable hb: [bool8; 0] = [];
     mutable mb: [u64; 0] = [];
     mutable out_b: [|seq|::SeqBoundRow; 0] = [];
     let sb: |seq|::SeqBoundsResult = |sce|::sc_closed_owned_sequence_bounds(@empty_t[..], @empty_ops[..], @mutable hb[..], @mutable mb[..], @mutable out_b[..]);

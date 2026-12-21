@@ -19,26 +19,26 @@ public const PARAM_STRUCTURAL: u8 = 1u8;
 public data OutputSlotRow [copy] {
     destination_param: u32;
     location_key: u64;
-    valid_location: bool;
+    valid_location: bool8;
 }
 
 public data ProviderArgCheck [copy] {
     actual_access: u8;
     formal_access: u8;
-    has_place_type: bool;
-    may_write_indirect: bool;
+    has_place_type: bool8;
+    may_write_indirect: bool8;
 }
 
 public data ReferenceOutputRow [copy] {
     destination_param: u32;
-    valid_location: bool;
-    is_owned_slot: bool;
-    debts_valid: bool;
+    valid_location: bool8;
+    is_owned_slot: bool8;
+    debts_valid: bool8;
 }
 
 public data ProviderInvocationPlan [copy] {
-    ok: bool;
-    invalidates_contents: bool;
+    ok: bool8;
+    invalidates_contents: bool8;
     effect_count: u64;
     result_source: u8;
 }
@@ -46,14 +46,14 @@ public data ProviderInvocationPlan [copy] {
 public data SumFieldRow [copy] {
     case_id: u32;
     field_id: u32;
-    is_erased: bool;
-    is_borrowing_opaque_lt1: bool;
-    is_mutable_byte_view: bool;
+    is_erased: bool8;
+    is_borrowing_opaque_lt1: bool8;
+    is_mutable_byte_view: bool8;
     structural_type: u32;
 }
 
 public data PrepareSumShape [copy] {
-    ok: bool;
+    ok: bool8;
     ready_case_id: u32;
     owner_field_id: u32;
     owner_type: u32;
@@ -65,13 +65,13 @@ public data PrepareSumShape [copy] {
 public data PrepareArgRow [copy] {
     actual_access: u8;
     formal_access: u8;
-    tip_matches_formal: bool;
+    tip_matches_formal: bool8;
     source_position: u64;
 }
 
 public data PrepareHeaderResult [copy] {
-    ok: bool;
-    tracks_activation_backing: bool;
+    ok: bool8;
+    tracks_activation_backing: bool8;
     backing_source_position: u64;
 }
 
@@ -82,7 +82,7 @@ machine insert_writable_slot(
     order: @mutable [u64],
     slot: u64,
     position: u64
-) -> bool
+) -> bool8
     requires slots.length <= 9223372036854775808u64
     requires slot < slots.length
     requires position < order.length
@@ -118,7 +118,7 @@ machine index_writable_slots(
     slots: @[u64],
     order: @mutable [u64],
     slot: u64
-) -> bool
+) -> bool8
     requires slots.length <= 9223372036854775808u64
     requires slots.length <= order.length
     requires slot <= slots.length
@@ -142,7 +142,7 @@ machine cover_writable_slot(
     lower: u64,
     upper: u64,
     position: u64
-) -> bool
+) -> bool8
     requires lower <= upper
     requires upper <= order.length
     terminates by upper - lower {
@@ -191,7 +191,7 @@ machine cover_parameter_outputs(
     parameter: u32,
     position: u64,
     matched: u64
-) -> bool
+) -> bool8
     requires slots.length <= order.length
     requires position <= outputs.length
     terminates by outputs.length - position {
@@ -224,7 +224,7 @@ public machine provider_outputs_cover_parameter_slots(
     writable_slots: @[u64],
     outputs: @[OutputSlotRow],
     scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition writable_slots.length <= scratch.length && writable_slots.length <= outputs.length && writable_slots.length <= 9223372036854775808u64 {
         false -> false,
         true -> {
@@ -237,15 +237,15 @@ public machine provider_outputs_cover_parameter_slots(
 }
 
 data ArgScanResult [copy] {
-    ok: bool;
-    invalidates_contents: bool;
+    ok: bool8;
+    invalidates_contents: bool8;
 }
 
 machine scan_provider_args_loop(
     args: @[ProviderArgCheck],
     idx: u64,
     write_effect: u8,
-    invalidates: bool
+    invalidates: bool8
 ) -> ArgScanResult
     requires idx <= args.length
     terminates by args.length - idx {
@@ -258,7 +258,7 @@ machine scan_provider_args_loop(
                     transition row.has_place_type {
                         false -> ArgScanResult { ok: false, invalidates_contents: false },
                         true -> {
-                            let next_inv: bool = invalidates || (write_effect != WRITE_EFFECT_NONE && row.may_write_indirect);
+                            let next_inv: bool8 = invalidates || (write_effect != WRITE_EFFECT_NONE && row.may_write_indirect);
                             scan_provider_args_loop(args, idx + 1u64, write_effect, next_inv)
                         }
                     }
@@ -270,7 +270,7 @@ machine scan_provider_args_loop(
 }
 
 data EffectScanResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -305,8 +305,8 @@ public machine plan_provider_invocation(
     args: @[ProviderArgCheck],
     ref_outputs: @[ReferenceOutputRow],
     write_effect: u8,
-    has_result_regions: bool,
-    has_result_place: bool
+    has_result_regions: bool8,
+    has_result_place: bool8
 ) -> ProviderInvocationPlan {
     let invalid: ProviderInvocationPlan = ProviderInvocationPlan {
         ok: false,
@@ -339,8 +339,8 @@ public machine plan_provider_invocation(
     }
 
     machine result_source(
-        has_result_regions: bool,
-        has_result_place: bool
+        has_result_regions: bool8,
+        has_result_place: bool8
     ) -> u8 {
         transition {
             has_result_regions -> RESULT_SOURCE_REFERENCE_REGIONS,
@@ -353,11 +353,11 @@ public machine plan_provider_invocation(
 data CaseFieldPair [copy] {
     count: u8;
     first_id: u32;
-    first_opaque: bool;
-    first_mut_bytes: bool;
+    first_opaque: bool8;
+    first_mut_bytes: bool8;
     first_type: u32;
     second_id: u32;
-    second_mut_bytes: bool;
+    second_mut_bytes: bool8;
 }
 
 machine scan_case_fields_loop(
@@ -440,11 +440,11 @@ machine classify_prepare_cases_loop(
     case_ids: @[u32],
     fields: @[SumFieldRow],
     idx: u64,
-    has_ready: bool,
+    has_ready: bool8,
     ready_case: u32,
     owner_field: u32,
     owner_type: u32,
-    has_rejected: bool,
+    has_rejected: bool8,
     rejected_case: u32,
     args_field: u32,
     retained_field: u32
@@ -561,7 +561,7 @@ public machine classify_prepare_result_sum(
 }
 
 data ParamOrderScanResult [copy] {
-    ok: bool;
+    ok: bool8;
     structural_count: u64;
 }
 
@@ -589,7 +589,7 @@ machine count_structural_param_order_loop(
 machine check_prepare_args_loop(
     args: @[PrepareArgRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= args.length
     terminates by args.length - idx {
     transition idx < args.length {
@@ -608,15 +608,15 @@ machine check_prepare_args_loop(
 // 1:1 with `owned_activation_prepare_invocation` header, arity, argument, and
 // view-backing checks.
 public machine validate_prepare_invocation(
-    is_prepare_exec: bool,
+    is_prepare_exec: bool8,
     slot_kind: u8,
-    result_matches_expected: bool,
+    result_matches_expected: bool8,
     param_order: @[u8],
     formal_count: u64,
     args: @[PrepareArgRow]
 ) -> PrepareHeaderResult {
     let order_scan: ParamOrderScanResult = count_structural_param_order_loop(param_order, 0u64, 0u64);
-    let basic_ok: bool = is_prepare_exec && slot_kind <= SLOT_BORROWED_STORAGE && result_matches_expected && args.length == formal_count && param_order.length == 2u64
+    let basic_ok: bool8 = is_prepare_exec && slot_kind <= SLOT_BORROWED_STORAGE && result_matches_expected && args.length == formal_count && param_order.length == 2u64
         && order_scan.ok && order_scan.structural_count == formal_count && check_prepare_args_loop(args, 0u64);
     transition basic_ok {
         false -> PrepareHeaderResult {
@@ -625,7 +625,7 @@ public machine validate_prepare_invocation(
                 backing_source_position: 0u64
             },
         true -> {
-            let tracks_views: bool = slot_kind == SLOT_VIEWS;
+            let tracks_views: bool8 = slot_kind == SLOT_VIEWS;
             transition tracks_views {
                 true -> {
                     transition formal_count > 0u64 {

@@ -33,30 +33,30 @@ public const WIRE_ERR_INVALID_EVIDENCE: u8 = 11u8;
 public const WIRE_ERR_CAPACITY: u8 = 12u8;
 
 public data TagDecodeOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     value: u8;
 }
 
 public data ReadByteOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     value: u8;
     next_cursor: u64;
 }
 
 public data ReadU32Outcome [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
     next_cursor: u64;
 }
 
 public data ReadU64Outcome [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
     next_cursor: u64;
 }
 
 public data WriteOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_cursor: u64;
 }
 
@@ -283,7 +283,7 @@ public machine patch_u32_le(
     output: @mutable [u8],
     offset: u64,
     value: u32
-) -> bool {
+) -> bool8 {
     |cb|::write_u32(output, offset, value).ok
 }
 
@@ -299,7 +299,7 @@ public machine write_u64_le(
 public machine write_option_u64_le(
     output: @mutable [u8],
     cursor: u64,
-    present: bool,
+    present: bool8,
     value: u64
 ) -> WriteOutcome {
     let written: |cb|::WriteResult = |cb|::encode_option_u64(output, cursor, present, value);
@@ -363,7 +363,7 @@ public machine magic_matches(
     input: @[u8],
     cursor: u64,
     end_limit: u64
-) -> bool
+) -> bool8
     requires end_limit <= input.length {
     transition end_limit >= 8u64 && cursor <= end_limit - 8u64 {
         true ->
@@ -382,7 +382,7 @@ public machine utf8_is_valid(
     bytes: @[u8],
     cursor: u64,
     end_limit: u64
-) -> bool
+) -> bool8
     requires end_limit <= bytes.length
     requires cursor <= end_limit {
     |st|::is_valid_utf8_range(bytes, cursor, end_limit)
@@ -392,7 +392,7 @@ public machine utf8_is_valid(
 
 public machine valid_allocation_evidence(
     row: |model|::AllocationEvidence
-) -> bool {
+) -> bool8 {
     transition !allocation_kind_to_tag(row.kind).ok || row.cycle == 0u64 || row.block == 0u64 || row.operation == 0u64 || (row.has_requested && row.requested == 0u64)
             || (row.has_max_visits && row.max_visits == 0u64) {
         true -> false,
@@ -427,7 +427,7 @@ public machine valid_allocation_evidence(
 }
 
 data PaddingFieldScan [copy] {
-    ok: bool;
+    ok: bool8;
     end_offset: u32;
     storage: u32;
 }
@@ -470,7 +470,7 @@ machine order_contains_ordinal(
     cursor: u64,
     count: u64,
     target_ordinal: u32
-) -> bool
+) -> bool8
     requires start <= orders.length
     requires count <= orders.length - start
     requires cursor <= count
@@ -492,7 +492,7 @@ machine verify_permutation_step(
     start: u64,
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires start <= orders.length
     requires count <= orders.length - start
     requires cursor <= count
@@ -518,7 +518,7 @@ public machine valid_padding_summary(
     padding: |model|::PaddingEvidence,
     scanned_end: u32,
     scanned_storage: u32
-) -> bool {
+) -> bool8 {
     padding.alignment != 0u32 && padding.alternative >= scanned_storage && padding.alternative < padding.size && padding.storage == scanned_storage
         && scanned_end >= scanned_storage && padding.interior == scanned_end - scanned_storage && padding.size >= scanned_end && padding.trailing == padding.size - scanned_end
 }
@@ -527,7 +527,7 @@ public machine valid_padding_evidence(
     padding: |model|::PaddingEvidence,
     padding_fields: @[|model|::Field],
     padding_orders: @[u32]
-) -> bool {
+) -> bool8 {
     let field_count: u64 = padding.fields_count as u64;
     let order_count: u64 = padding.order_count as u64;
     let fields_start: u64 = padding.fields_start as u64;
@@ -559,7 +559,7 @@ public machine validate_finding(
     transition !|model|::rule_selected(finding.rule, config) {
         true -> WIRE_ERR_INVALID_CONFIG,
         false -> {
-            let evidence_valid: bool = match finding.rule == |model|::RULE_PADDING {
+            let evidence_valid: bool8 = match finding.rule == |model|::RULE_PADDING {
                 true -> valid_padding_evidence(finding.padding, padding_fields, padding_orders),
                 _ ->
                     match finding.rule == |model|::RULE_SPARSE {
@@ -573,7 +573,7 @@ public machine validate_finding(
                             }
                     }
             };
-            let bad_location: bool = finding.has_location && (finding.location.line == 0u32 || finding.location.column == 0u32);
+            let bad_location: bool8 = finding.has_location && (finding.location.line == 0u32 || finding.location.column == 0u32);
             transition !evidence_valid || finding.subject_id == 0u64 || bad_location {
                 true -> WIRE_ERR_INVALID_EVIDENCE,
                 false -> WIRE_OK

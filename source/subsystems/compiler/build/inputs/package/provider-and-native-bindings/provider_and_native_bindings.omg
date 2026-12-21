@@ -12,15 +12,15 @@ public machine validate_native_build_outputs(
     package_id: u32,
     decls: @[|native_bindings|::NativeDeclarationRecord],
     intents: @[|native_bindings|::NativeIntentRecord],
-    has_evaluation: bool,
-    eval_valid: bool
+    has_evaluation: bool8,
+    eval_valid: bool8
 ) -> u8 {
     |native_bindings|::validate_native_build_outputs(package_id, decls, intents, has_evaluation, eval_valid)
 }
 
 public machine collect_reached_source_seeds(
     entries: @[|provider_selections|::ProviderSeedEntry],
-    package_sliced: bool,
+    package_sliced: bool8,
     selected_paths: @[u32],
     out_seeds: @mutable [u32]
 ) -> u64 {

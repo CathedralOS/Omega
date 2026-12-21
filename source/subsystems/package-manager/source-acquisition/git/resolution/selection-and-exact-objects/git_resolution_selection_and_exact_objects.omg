@@ -36,23 +36,23 @@ public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 
 public data ExactRevisionInput [copy] {
     commit_algo: u64;
-    has_tree: bool;
+    has_tree: bool8;
     tree_algo: u64;
-    requested_rev_matches_commit: bool;
+    requested_rev_matches_commit: bool8;
 }
 
 public data ExactObjectProbeInput [copy] {
     revision_algo: u64;
     repo_config_algo: u64;
     commit_probe: u64;
-    has_tree_to_probe: bool;
+    has_tree_to_probe: bool8;
     tree_probe: u64;
-    allow_fetch: bool;
+    allow_fetch: bool8;
 }
 
 public data ExactFetchDecision [copy] {
     status: u64;
-    needs_fetch: bool;
+    needs_fetch: bool8;
 }
 
 public data BoundedFetchPlan [copy] {
@@ -63,7 +63,7 @@ public data BoundedFetchPlan [copy] {
 
 machine is_valid_algo(
     algo: u64
-) -> bool {
+) -> bool8 {
     algo == ALGO_SHA1 || algo == ALGO_SHA256
 }
 
@@ -71,7 +71,7 @@ machine is_valid_algo(
 public machine validate_exact_git_revision_spec(
     input: ExactRevisionInput
 ) -> u64 {
-    let algo_invalid: bool = !is_valid_algo(input.commit_algo) || (input.has_tree && (!is_valid_algo(input.tree_algo) || input.commit_algo != input.tree_algo));
+    let algo_invalid: bool8 = !is_valid_algo(input.commit_algo) || (input.has_tree && (!is_valid_algo(input.tree_algo) || input.commit_algo != input.tree_algo));
     transition (algo_invalid) {
         true -> ERR_ALGORITHM_MISMATCH,
         false -> {
@@ -86,7 +86,7 @@ public machine validate_exact_git_revision_spec(
 // Mirrors `selection.rs::GitRevisionSelection::validate_request`.
 public machine validate_selection_request(
     selection_kind: u64,
-    pin_matches_request: bool
+    pin_matches_request: bool8
 ) -> u64 {
     transition (selection_kind > SEL_EXACT_ALLOW_FETCH || (selection_kind == SEL_ORDINARY_PINNED && !pin_matches_request)) {
         true -> ERR_PIN_MISMATCH,
@@ -97,7 +97,7 @@ public machine validate_selection_request(
 // Mirrors `selection.rs::GitRevisionSelection::permits_new_acquisition`.
 public machine selection_permits_new_acquisition(
     selection_kind: u64
-) -> bool {
+) -> bool8 {
     selection_kind == SEL_ORDINARY_UNPINNED || selection_kind == SEL_EXACT_ALLOW_FETCH
 }
 
@@ -126,20 +126,20 @@ public machine selection_fetch_target(
 public machine decide_exact_revision_fetch(
     input: ExactObjectProbeInput
 ) -> ExactFetchDecision {
-    let algo_mismatch: bool = !is_valid_algo(input.revision_algo) || !is_valid_algo(input.repo_config_algo) || input.repo_config_algo != input.revision_algo;
+    let algo_mismatch: bool8 = !is_valid_algo(input.revision_algo) || !is_valid_algo(input.repo_config_algo) || input.repo_config_algo != input.revision_algo;
     transition (algo_mismatch) {
         true -> ExactFetchDecision { status: ERR_CONFIG_FORMAT_MISMATCH, needs_fetch: false },
         false -> {
-            let commit_wrong_kind: bool = input.commit_probe != OBJ_MISSING && input.commit_probe != OBJ_COMMIT;
+            let commit_wrong_kind: bool8 = input.commit_probe != OBJ_MISSING && input.commit_probe != OBJ_COMMIT;
             transition (commit_wrong_kind) {
                 true -> ExactFetchDecision { status: ERR_WRONG_OBJECT_KIND, needs_fetch: false },
                 false -> {
-                    let commit_present: bool = input.commit_probe == OBJ_COMMIT;
-                    let tree_wrong_kind: bool = input.has_tree_to_probe && input.tree_probe != OBJ_MISSING && input.tree_probe != OBJ_TREE;
+                    let commit_present: bool8 = input.commit_probe == OBJ_COMMIT;
+                    let tree_wrong_kind: bool8 = input.has_tree_to_probe && input.tree_probe != OBJ_MISSING && input.tree_probe != OBJ_TREE;
                     transition (tree_wrong_kind) {
                         true -> ExactFetchDecision { status: ERR_WRONG_OBJECT_KIND, needs_fetch: false },
                         false -> {
-                            let tree_present: bool = input.has_tree_to_probe && input.tree_probe == OBJ_TREE;
+                            let tree_present: bool8 = input.has_tree_to_probe && input.tree_probe == OBJ_TREE;
                             transition (commit_present && tree_present) {
                                 true -> ExactFetchDecision { status: STATUS_OK, needs_fetch: false },
                                 false -> {

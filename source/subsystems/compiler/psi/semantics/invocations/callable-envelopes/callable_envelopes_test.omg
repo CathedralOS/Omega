@@ -6,7 +6,7 @@ public trait CallableEnvelopesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -133,7 +133,7 @@ public machine test_projected_and_named_invocation_paths()
     mutable resolved: [|ce|::PathStep; 6] = zero_value::<[|ce|::PathStep; 6]>();
     mutable named_out: [|ce|::PathStep; 6] = zero_value::<[|ce|::PathStep; 6]>();
 
-    let dense: bool = |ce|::types_are_dense(@types[..]);
+    let dense: bool8 = |ce|::types_are_dense(@types[..]);
     require_true(dense);
 
     let contract: u64 = |ce|::projected_callable(@types[..], dense, @fields[..], @cases[..], 1u64, @path[..], 0u64, 6u64, @mutable resolved[..]);
@@ -419,7 +419,7 @@ public machine test_mixed_formal_positions()
 machine wrote_premises(
     result: |ce|::ContractProgressPremises,
     expected: u64
-) -> bool {
+) -> bool8 {
     match result {
         |ce|::ContractProgressPremises::Written { count } -> count == expected,
         _ -> false

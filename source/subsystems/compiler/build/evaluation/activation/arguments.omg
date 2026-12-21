@@ -70,8 +70,7 @@ public machine retained_values(
     ) -> InitialValues
         requires index <= spans.length
         requires used <= backing.length
-        terminates by spans.length - index
-    {
+        terminates by spans.length - index {
         transition {
             index == spans.length && used == backing.length ->
                 InitialValues::Elements {
@@ -95,7 +94,7 @@ public machine retained_values(
 
 machine valid(
     token: @[u8]
-) -> bool {
+) -> bool8 {
     |bytes|::no_nul(token) && |bytes|::valid_utf8(token)
 }
 
@@ -108,8 +107,7 @@ machine retain(
     used: u64
 ) -> InitialValues
     requires index <= arguments.length
-    terminates by arguments.length - index
-{
+    terminates by arguments.length - index {
     transition {
         index == arguments.length -> InitialValues::Elements {
                 argument_index: 0,

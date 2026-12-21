@@ -268,7 +268,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine assert_true(
-        ok: bool
+        ok: bool8
     )
         crashes? Trap {
         match ok {

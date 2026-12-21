@@ -32,7 +32,7 @@ public const CHAIN_OTHER: u8 = 4u8;
 
 public data BindingRejectionRecord [copy] {
     kind: u8;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
 }
 
@@ -44,14 +44,14 @@ public data InstanceErrorSummary [copy] {
 
 public data ExecutionErrorChainNode [copy] {
     node_kind: u8;
-    has_exhaustion: bool;
+    has_exhaustion: bool8;
     exhaustion_code: u32;
-    has_next: bool;
+    has_next: bool8;
     next_index: u64;
 }
 
 public data SponsorExhaustionResult [copy] {
-    found: bool;
+    found: bool8;
     exhaustion_code: u32;
     depth_traversed: u64;
 }
@@ -74,7 +74,7 @@ public machine binding_rejection_instance_closed(
 
 public machine binding_rejection_is_valid(
     record: BindingRejectionRecord
-) -> bool {
+) -> bool8 {
     match record.kind == BIND_REJ_INSTANCE_CLOSED {
         true -> !record.has_boundary,
         false -> record.kind >= 1u8 && record.kind <= 9u8 && record.has_boundary
@@ -92,7 +92,7 @@ public machine instance_close_check(
 
 public machine instance_error_allows_resume(
     summary: InstanceErrorSummary
-) -> bool {
+) -> bool8 {
     summary.kind >= INST_ERR_UNBOUND_IMPORTS && summary.kind <= INST_ERR_EXECUTION
 }
 

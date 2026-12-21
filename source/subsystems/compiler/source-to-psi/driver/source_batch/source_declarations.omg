@@ -56,7 +56,7 @@ public machine declaration(
 public data Import [copy] {
     case End;
     case Invalid;
-    case Components(begin: u64, end: u64, qualified: bool, product_only: bool);
+    case Components(begin: u64, end: u64, qualified: bool8, product_only: bool8);
 }
 
 public machine page_import(
@@ -94,7 +94,7 @@ public machine page_import(
 // each authored page on the declaration path, including local imports.
 public machine record_page(
     page: @Page
-) -> bool {
+) -> bool8 {
     let roots: @|parser|::ParsedRootItems = @page.roots;
     let count: u64 = roots.count;
     transition {
@@ -107,8 +107,8 @@ machine records_on_page(
     roots: @|parser|::ParsedRootItems,
     index: u64,
     count: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     requires index <= count && count <= roots.items.length
     terminates by count - index {
     transition {
@@ -130,7 +130,7 @@ machine records_on_page(
                     }
                 },
                 |parser|::Root::Data { item } -> {
-                    let accepted: bool = match item {
+                    let accepted: bool8 = match item {
                         |records|::DataItem::Definition { definition } ->
                             definition.is_public && definition.supply_mode == |semantics|::SUPPLY_CHECKED_SHAPE && definition.members.count != 0
                                 && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
@@ -150,7 +150,7 @@ machine records_on_page(
 
 public machine single_machine(
     page: @Page
-) -> bool {
+) -> bool8 {
     let roots: @|parser|::ParsedRootItems = @page.roots;
     roots.count != 0 && roots.count <= roots.items.length && roots.import_count == roots.count - 1 && (roots.items[roots.count - 1] in |parser|::Root::Machine)
 }

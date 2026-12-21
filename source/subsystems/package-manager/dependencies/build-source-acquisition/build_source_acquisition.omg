@@ -87,14 +87,14 @@ public data RegistrationNameOrigin [copy] {
 public machine same_source(
     left: SourceCoordinate,
     right: SourceCoordinate
-) -> bool {
+) -> bool8 {
     left.lineage_id == right.lineage_id && left.navigation_id == right.navigation_id
 }
 
 public machine exact_custody_match(
     left: SourceCoordinate,
     right: SourceCoordinate
-) -> bool {
+) -> bool8 {
     left.lineage_id == right.lineage_id && left.navigation_id == right.navigation_id && left.resolution_id == right.resolution_id && left.capture_id == right.capture_id
 }
 
@@ -102,7 +102,7 @@ machine contains_same_source_loop(
     entries: @[SourceCoordinate],
     needle: SourceCoordinate,
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     match index < entries.length {
@@ -130,8 +130,8 @@ public machine admit_build_descent(
 }
 
 public machine admit_successor(
-    locked_activations: bool
-) -> bool {
+    locked_activations: bool8
+) -> bool8 {
     !locked_activations
 }
 
@@ -151,7 +151,7 @@ public machine verify_reused_capture(
 
 // Only the populated, ordered prefix of the retained table is visible to a requester.
 public machine evaluate_issued_request(
-    is_forwarded: bool,
+    is_forwarded: bool8,
     sources: @[SourceCoordinate],
     requester: SourceCoordinate,
     authored_request_count: u64,
@@ -179,14 +179,14 @@ public machine evaluate_issued_request(
 
 public machine evaluate_capture_git(
     requested_selection: GitSelectionKind,
-    has_selected_member: bool,
-    lineage_matches: bool,
-    locator_matches: bool,
-    revision_matches: bool,
-    transport_matches: bool,
-    content_identity_matches: bool
+    has_selected_member: bool8,
+    lineage_matches: bool8,
+    locator_matches: bool8,
+    revision_matches: bool8,
+    transport_matches: bool8,
+    content_identity_matches: bool8
 ) -> GitCaptureStatus {
-    let selection_ok: bool = match requested_selection {
+    let selection_ok: bool8 = match requested_selection {
         GitSelectionKind::Root -> !has_selected_member,
         GitSelectionKind::NamedMember -> has_selected_member
     };
@@ -210,16 +210,16 @@ public machine evaluate_capture_git(
 
 public machine evaluate_declare_requests(
     declaration_kind: BuildDeclarationKind,
-    is_bundled_request: bool,
-    bundled_name_matches: bool,
-    is_git_workspace_selection: bool,
-    workspace_member_name_matches: bool
+    is_bundled_request: bool8,
+    bundled_name_matches: bool8,
+    is_git_workspace_selection: bool8,
+    workspace_member_name_matches: bool8
 ) -> DeclareAdmissionStatus {
     match declaration_kind {
         BuildDeclarationKind::Missing -> DeclareAdmissionStatus::MissingDeclaration,
         BuildDeclarationKind::Workspace -> DeclareAdmissionStatus::WorkspaceCannotOwnProduct,
         _ -> {
-            let is_package: bool = match declaration_kind {
+            let is_package: bool8 = match declaration_kind {
                 BuildDeclarationKind::Package -> true,
                 _ -> false
             };
@@ -236,7 +236,7 @@ public machine evaluate_declare_requests(
 }
 
 public machine select_entry_file(
-    has_build_omg: bool
+    has_build_omg: bool8
 ) -> EntryFileKind {
     match has_build_omg {
         true -> EntryFileKind::BuildOmg,
@@ -245,10 +245,10 @@ public machine select_entry_file(
 }
 
 public machine select_registration_name_origin(
-    has_alias: bool,
-    is_external_local: bool,
-    is_bundled: bool,
-    git_has_named_member: bool
+    has_alias: bool8,
+    is_external_local: bool8,
+    is_bundled: bool8,
+    git_has_named_member: bool8
 ) -> RegistrationNameOrigin {
     match has_alias {
         true -> RegistrationNameOrigin::ExplicitAlias,
@@ -277,7 +277,7 @@ public const SOURCE_KEY_EQUAL: u8 = 1u8;
 public const SOURCE_KEY_GREATER: u8 = 2u8;
 
 public data RetainedSourceLookup [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
 }
 
@@ -346,7 +346,7 @@ machine entries_strictly_sorted_loop(
     entries: @[SourceCoordinate],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && index <= count
     terminates by count - index {
     match index >= count {
@@ -415,7 +415,7 @@ machine shift_retained_sources_right_loop(
 }
 
 public machine retain_root(
-    root_request_matches: bool,
+    root_request_matches: bool8,
     entries: @mutable [SourceCoordinate],
     count: u64,
     acquired: SourceCoordinate
@@ -489,7 +489,7 @@ public machine has_exact_custody(
     entries: @[SourceCoordinate],
     count: u64,
     requester: SourceCoordinate
-) -> bool
+) -> bool8
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length {
     let lookup: RetainedSourceLookup = lookup_source(entries, count, requester);
     match lookup.found && lookup.slot_index < count {
@@ -502,7 +502,7 @@ public machine has_exact_custody(
 // retains a pre-captured unlocked local source under existing conflict and
 // closure-limit checks, refusing any pre-captured retention under locked acquisition.
 public machine retain_pre_captured(
-    is_locked: bool,
+    is_locked: bool8,
     entries: @mutable [SourceCoordinate],
     count: u64,
     acquired: SourceCoordinate
@@ -525,15 +525,15 @@ public machine retain_pre_captured(
 // lineage, closure package budget remaining, local-path Product dependency
 // request, and an unseen canonical root.
 public machine can_enqueue_pre_executed_wave_request(
-    is_locked: bool,
+    is_locked: bool8,
     worker_count: u64,
-    requester_backings_empty: bool,
-    requester_is_external_local: bool,
+    requester_backings_empty: bool8,
+    requester_is_external_local: bool8,
     seen_count: u64,
-    request_is_product_dependency: bool,
-    request_is_local_path: bool,
-    already_seen_canonical_root: bool
-) -> bool {
+    request_is_product_dependency: bool8,
+    request_is_local_path: bool8,
+    already_seen_canonical_root: bool8
+) -> bool8 {
     !is_locked && worker_count > 1u64 && requester_backings_empty && requester_is_external_local && seen_count < MAX_CLOSURE_PACKAGES && request_is_product_dependency
         && request_is_local_path && !already_seen_canonical_root
 }
@@ -543,12 +543,12 @@ public machine can_enqueue_pre_executed_wave_request(
 // writes to a check log while logging is enabled, or fails dependency
 // declaration is discarded and re-run live in exact sequential walk order.
 public machine can_commit_pre_executed_build(
-    finish_and_interpret_succeeded: bool,
-    has_successor_entry: bool,
-    has_check_log: bool,
-    captured_log_non_empty: bool,
-    declare_build_succeeded: bool,
-    require_dependency_succeeded: bool
-) -> bool {
+    finish_and_interpret_succeeded: bool8,
+    has_successor_entry: bool8,
+    has_check_log: bool8,
+    captured_log_non_empty: bool8,
+    declare_build_succeeded: bool8,
+    require_dependency_succeeded: bool8
+) -> bool8 {
     finish_and_interpret_succeeded && !has_successor_entry && !(has_check_log && captured_log_non_empty) && declare_build_succeeded && require_dependency_succeeded
 }

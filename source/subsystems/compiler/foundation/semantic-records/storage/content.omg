@@ -54,7 +54,7 @@ public machine content_hash_projection_term(
     proj: ContentProjectionReport,
     segments: @[ContentPlaceSegmentView],
     names: @[u8]
-) -> bool {
+) -> bool8 {
     match proj.place_kind == PLACE_KIND_PARAMETER || proj.place_kind == PLACE_KIND_RESULT || proj.place_kind == PLACE_KIND_OP_RESULT {
         false -> false,
         true -> {
@@ -91,7 +91,7 @@ public machine content_hash_projection_term(
         segments: @[ContentPlaceSegmentView],
         names: @[u8],
         segment_index: u64
-    ) -> bool
+    ) -> bool8
         requires segment_index <= segments.length
         terminates by segments.length - segment_index {
         transition segment_index < segments.length {
@@ -130,7 +130,7 @@ public machine content_hash_projection_term(
 }
 
 public data OptFingerprint [copy] {
-    some: bool;
+    some: bool8;
     fingerprint: u64;
 }
 
@@ -147,8 +147,8 @@ public machine content_conservation_fingerprint_pair(
     mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes(@mutable h, @DOMAIN_CONTENT_CONSERVATION[..]);
     content_hash_algebra(@mutable h, algebra_kind, algebra_parameter);
-    let ok_l: bool = content_hash_projection_term(@mutable h, left, left_segs, names);
-    let ok_r: bool = match ok_l {
+    let ok_l: bool8 = content_hash_projection_term(@mutable h, left, left_segs, names);
+    let ok_r: bool8 = match ok_l {
         true -> content_hash_projection_term(@mutable h, right, right_segs, names),
         _ -> false
     };
@@ -178,7 +178,7 @@ public const CONTENT_ERR_SEPARATION_ORDER: u8 = 6u8;
 
 public machine content_projection_scalar_is_leaf(
     scalar_kind: u8
-) -> bool {
+) -> bool8 {
     scalar_kind == CONTENT_SCALAR_SUBJECT_FIELD || scalar_kind == CONTENT_SCALAR_RUNTIME_EMBEDDING || scalar_kind == CONTENT_SCALAR_NATURAL
 }
 
@@ -186,7 +186,7 @@ machine segments_equal(
     left: ContentPlaceSegmentView,
     right: ContentPlaceSegmentView,
     names: @[u8]
-) -> bool {
+) -> bool8 {
     match left.kind != right.kind {
         true -> false,
         false ->
@@ -211,7 +211,7 @@ machine segments_equal(
         right_start: u64,
         length: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires left_start <= bytes.length && length <= bytes.length - left_start
         requires right_start <= bytes.length && length <= bytes.length - right_start
         requires offset <= length
@@ -237,7 +237,7 @@ public machine content_places_are_case_alternatives(
     right_version: u8,
     right_segments: @[ContentPlaceSegmentView],
     names: @[u8]
-) -> bool {
+) -> bool8 {
     match left_root == right_root && left_version == right_version {
         false -> false,
         true -> {
@@ -255,7 +255,7 @@ public machine content_places_are_case_alternatives(
         names: @[u8],
         common_length: u64,
         segment_index: u64
-    ) -> bool
+    ) -> bool8
         requires common_length <= left_segments.length && common_length <= right_segments.length
         requires segment_index <= common_length
         terminates by common_length - segment_index {
@@ -287,7 +287,7 @@ public machine content_validate_projection_leaf(
     machine scan_segments(
         segments: @[ContentPlaceSegmentView],
         segment_index: u64,
-        saw_empty_field: bool
+        saw_empty_field: bool8
     ) -> u8
         requires segment_index <= segments.length
         terminates by segments.length - segment_index {
@@ -302,7 +302,7 @@ public machine content_validate_projection_leaf(
                 match seg.kind == CONTENT_SEG_CASE && seg.name_len == 0u64 {
                     true -> CONTENT_ERR_EMPTY_CASE_NAME,
                     false -> {
-                        let next_empty_field: bool = saw_empty_field || (seg.kind == CONTENT_SEG_FIELD && seg.name_len == 0u64);
+                        let next_empty_field: bool8 = saw_empty_field || (seg.kind == CONTENT_SEG_FIELD && seg.name_len == 0u64);
                         scan_segments(segments, segment_index + 1u64, next_empty_field)
                     }
                 }
@@ -315,7 +315,7 @@ public machine content_validate_projection_leaf(
 // separation, and strictly ascending canonical member order.
 public machine content_validate_separation_members(
     member_ranks: @[u64],
-    member_is_separate: @[bool]
+    member_is_separate: @[bool8]
 ) -> u8
     requires member_ranks.length == member_is_separate.length {
     match member_ranks.length < 2u64 {
@@ -332,9 +332,9 @@ public machine content_validate_separation_members(
     }
 
     machine any_nested(
-        flags: @[bool],
+        flags: @[bool8],
         member_index: u64
-    ) -> bool
+    ) -> bool8
         requires member_index <= flags.length
         terminates by flags.length - member_index {
         transition member_index < flags.length {
@@ -350,7 +350,7 @@ public machine content_validate_separation_members(
     machine strictly_ascending(
         ranks: @[u64],
         member_index: u64
-    ) -> bool
+    ) -> bool8
         requires ranks.length >= 2u64 && member_index >= 1u64 && member_index <= ranks.length
         terminates by ranks.length - member_index {
         transition member_index < ranks.length {

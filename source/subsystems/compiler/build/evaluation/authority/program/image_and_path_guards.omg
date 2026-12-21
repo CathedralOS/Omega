@@ -39,8 +39,7 @@ machine read_u16_le(
     win: @[u8]
 ) -> u16
     requires win.length >= 2u64
-    reaches none
-{
+    reaches none {
     let lo: u16 = win[0] as u16;
     let hi: u16 = win[1] as u16;
     lo | (hi << 8u16)
@@ -50,8 +49,7 @@ machine read_u32_le(
     win: @[u8]
 ) -> u32
     requires win.length >= 4u64
-    reaches none
-{
+    reaches none {
     let b0: u32 = win[0] as u32;
     let b1: u32 = win[1] as u32;
     let b2: u32 = win[2] as u32;
@@ -63,8 +61,7 @@ machine read_u64_le(
     win: @[u8]
 ) -> u64
     requires win.length >= 8u64
-    reaches none
-{
+    reaches none {
     let lo: u64 = read_u32_le(@win[0..4]) as u64;
     let hi: u64 = read_u32_le(@win[4..8]) as u64;
     lo | (hi << 32u64)
@@ -77,8 +74,7 @@ public machine require_static_elf_image(
     image: @[u8],
     expected_machine: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match image.length < 64u64 {
         true -> IMG_ERR_TOO_SHORT,
         false ->
@@ -114,11 +110,10 @@ public machine require_static_elf_image(
         off: u64,
         count: u64,
         idx: u64,
-        has_exec: bool
+        has_exec: bool8
     ) -> u8
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false ->
                 match has_exec {
@@ -135,7 +130,7 @@ public machine require_static_elf_image(
                         match kind == ELF_PT_INTERP {
                             true -> IMG_ERR_HAS_INTERP_OR_DLL,
                             false -> {
-                                let next_exec: bool = has_exec || (kind == ELF_PT_LOAD && (flags & ELF_PF_X) != 0u32);
+                                let next_exec: bool8 = has_exec || (kind == ELF_PT_LOAD && (flags & ELF_PF_X) != 0u32);
                                 scan_phdrs(img, off + 56u64, count, idx + 1u64, next_exec)
                             }
                         }
@@ -152,8 +147,7 @@ public machine require_windows_pe_image(
     image: @[u8],
     expected_machine: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match image.length < 64u64 {
         true -> IMG_ERR_TOO_SHORT,
         false ->
@@ -169,9 +163,11 @@ public machine require_windows_pe_image(
                                 true -> IMG_ERR_BAD_MAGIC,
                                 false -> {
                                     let
+
                                     machine: u16 = read_u16_le(
                                         @hdr[4..6]
                                     );
+
                                     match machine != expected_machine {
                                         true -> IMG_ERR_BAD_TYPE_OR_ARCH,
                                         false -> {
@@ -200,8 +196,7 @@ public machine require_windows_pe_image(
 public machine validate_safe_relative_path(
     raw: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match raw.length == 0u64 {
         true -> PATH_ERR_NOT_CANONICAL_RELATIVE,
         false ->
@@ -223,10 +218,9 @@ public machine validate_safe_relative_path(
     machine has_nul(
         s: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         transition i < s.length {
             false -> false,
             true ->
@@ -239,7 +233,7 @@ public machine validate_safe_relative_path(
 
     machine segment_ok(
         seg: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         match seg.length == 0u64 {
             true -> false,
             false ->
@@ -260,8 +254,7 @@ public machine validate_safe_relative_path(
         i: u64
     ) -> u8
         requires seg_start <= i && i <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         transition i < s.length {
             false ->
                 match segment_ok(@s[seg_start..s.length]) {
@@ -294,9 +287,8 @@ public machine validate_safe_relative_path(
 // Mirrors `windows.rs::is_start_failure`.
 public machine windows_is_start_failure(
     raw_os_error: u32
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     raw_os_error == 2u32 || raw_os_error == 3u32 || raw_os_error == 5u32 || raw_os_error == 8u32 || raw_os_error == 87u32 || raw_os_error == 193u32
         || raw_os_error == 206u32 || raw_os_error == 216u32
 }
@@ -305,8 +297,7 @@ public machine windows_is_start_failure(
 public machine windows_cpu_limit_seconds(
     timeout_secs: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let clamped: u64 = match timeout_secs < 1u64 {
         true -> 1u64,
         false ->

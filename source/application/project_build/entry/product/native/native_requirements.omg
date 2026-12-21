@@ -34,7 +34,7 @@ public machine prepare(
     selected: u32,
     output: @mutable [u8],
     schema: @mutable |service|::Schema
-) -> bool {
+) -> bool8 {
     schema.parameter_count = 0;
     schema.reach_count = 0;
     let outer: u64 = (owner as u64) -| 1;
@@ -76,7 +76,7 @@ public machine prepare(
                             schema.callable = span(key);
                             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
                             mutable writer: |encoding|::Writer = |encoding|::Writer { ok: true, length: key.start +| key.len };
-                            let complete: bool = key.len != 0 && key.start <= output.length && key.len <= output.length - key.start && paths(
+                            let complete: bool8 = key.len != 0 && key.start <= output.length && key.len <= output.length - key.start && paths(
                                 file,
                                 source_pool,
                                 source,
@@ -133,7 +133,7 @@ public machine prepare(
 machine plain(
     method: |machines|::Machine,
     generation: u32
-) -> bool {
+) -> bool8 {
     method.bodyless && !method.spelling.found && method.file_qualifier.kind == |ids|::IDENT_KIND_MISSING && method.parameters.start.generation == generation
         && method.return_type.arena_index != 0 && method.return_type.generation == generation && method.native_callback_parameters.count == 0
         && method.satisfies_clause.arena_index == 0 && method.terminates_guarantee && method.declares_no_crash_route && method.admitted_same_stack_bytes == 0
@@ -153,7 +153,7 @@ machine span(
 machine scalar(
     reference: |syntax|::PageHandle,
     generation: u32,
-    qualified: bool,
+    qualified: bool8,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
     tables: @|trees|::SyntaxTreeTables,
@@ -179,7 +179,7 @@ machine arguments(
     writer: @mutable |encoding|::Writer,
     schema: @mutable |service|::Schema,
     offset: u32
-) -> bool
+) -> bool8
     requires offset <= range.count
     terminates by range.count - offset {
     let pos: u64 = offset as u64;
@@ -218,7 +218,7 @@ machine result_types(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,
     schema: @mutable |service|::Schema
-) -> bool {
+) -> bool8 {
     schema.result_type = scalar(reference, reference.generation, false, product, typed, tables, expected, output, writer);
     schema.qualified_result = scalar(reference, reference.generation, true, product, typed, tables, expected, output, writer);
     schema.result_type.len != 0 && schema.qualified_result.len != 0
@@ -239,7 +239,7 @@ machine paths(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,
     schema: @mutable |service|::Schema
-) -> bool {
+) -> bool8 {
     mutable path: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -302,7 +302,7 @@ machine directories(
     writer: @mutable |encoding|::Writer,
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -344,7 +344,7 @@ machine application(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,
     schema: @mutable |service|::Schema
-) -> bool {
+) -> bool8 {
     mutable nominal: [u8; 8448];
     mutable item: |encoding|::Writer = |encoding|::start();
     |encoding|::nominal(@mutable nominal[..], @mutable item, @schema.package, path);
@@ -375,7 +375,7 @@ machine fixed_rows(
     writer: @mutable |encoding|::Writer,
     schema: @mutable |service|::Schema,
     offset: u32
-) -> bool
+) -> bool8
     requires offset <= range.count
     terminates by range.count - offset {
     let at: u64 = ((range.start.arena_index as u64) -| 1) + (offset as u64);
@@ -391,7 +391,7 @@ machine fixed_rows(
                 _ -> {
                     let node: |types|::TypeReferenceNode = table.nodes[index];
                     let target: u32 = product.type_syms[index];
-                    let ready: bool = match node {
+                    let ready: bool8 = match node {
                         |types|::TypeReferenceNode::Named { name } -> local_service(file, source, product, table, name, generation, target),
                         _ -> false
                     };
@@ -421,7 +421,7 @@ machine local_service(
     name: |types|::StaticName,
     generation: u32,
     target: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (target as u64) -| 1;
     let leaf: u64 = (name.path.start.arena_index as u64) -| 1;
     transition {
@@ -444,7 +444,7 @@ machine local_service(
         product: @|symbols|::ResolvedSyntaxSideTable,
         target: u32,
         end: u64
-    ) -> bool
+    ) -> bool8
         terminates by end {
         transition {
             end == 0 -> true,
@@ -460,7 +460,7 @@ machine insert(
     schema: @mutable |service|::Schema,
     entry: |commitment|::TextSpan,
     index: u64
-) -> bool
+) -> bool8
     requires index <= schema.reach_paths.length
     terminates by schema.reach_paths.length - index {
     let count: u64 = schema.reach_count;
@@ -488,7 +488,7 @@ machine insert(
         schema: @mutable |service|::Schema,
         entry: |commitment|::TextSpan,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= schema.reach_paths.length
         terminates by schema.reach_paths.length - index {
         transition {

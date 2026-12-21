@@ -13,7 +13,7 @@ public trait StorageLoansTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

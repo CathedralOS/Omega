@@ -8,7 +8,7 @@ use production/storage_types.omg as storage;
 
 public machine writable(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |tags|::ACCESS_MUTABLE_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -38,7 +38,7 @@ public machine establish(
         place_id: u64,
         access: u8,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= input.structural_params.length
         terminates by remaining {
         transition {
@@ -55,7 +55,7 @@ public machine temporary(
     op: u8,
     place: |projection|::Place,
     input: @|codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let first: u64 = place.first_seg as u64;
     transition {
         place.resident_source != 0 -> false,
@@ -128,7 +128,7 @@ public machine consumer_slot(
     machine structural(
         typed: @|types|::TypedSyntaxSideTable,
         ty: u32
-    ) -> bool {
+    ) -> bool8 {
         |projection|::owned_call_type(@typed.pool, ty) || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE
     }
 
@@ -141,8 +141,8 @@ public machine consumer_slot(
         slot: u64,
         start: u64,
         count: u64,
-        seen: bool
-    ) -> bool
+        seen: bool8
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> seen,
@@ -169,8 +169,8 @@ public machine invalidate_sources(
     program: @|ir|::LoweredProgram,
     call: |ir|::LoweredInst,
     places: @[|projection|::Place],
-    changed: @mutable [bool]
-) -> bool {
+    changed: @mutable [bool8]
+) -> bool8 {
     let selected: u64 = origin(pool, program, call, call.arg_a, program.machine_count as u64);
     mark(program, call, places, changed, selected, 0)
 
@@ -178,10 +178,10 @@ public machine invalidate_sources(
         program: @|ir|::LoweredProgram,
         call: |ir|::LoweredInst,
         places: @[|projection|::Place],
-        changed: @mutable [bool],
+        changed: @mutable [bool8],
         selected: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= call.imm_u64
         terminates by call.imm_u64 - index {
         let argument: u64 = (call.arg_b as u64) +| index;
@@ -206,9 +206,9 @@ public machine invalidate_sources(
     }
 
     machine invalidate(
-        changed: @mutable [bool],
+        changed: @mutable [bool8],
         place: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             place == 0 || place > changed.length -> false,
             _ -> {
@@ -312,7 +312,7 @@ machine origin(
         owner: |ir|::LoweredMachine,
         call: |ir|::LoweredInst,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= call.imm_u64
         terminates by call.imm_u64 - index {
         let argument: u64 = (call.arg_b as u64) +| index;

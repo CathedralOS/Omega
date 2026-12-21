@@ -82,25 +82,25 @@ public data FieldRow [copy] {
 public data StructuralParamRow [copy] {
     structural_type: u64;
     access: u64;
-    is_unrestricted: bool;
-    has_qualifications: bool;
+    is_unrestricted: bool8;
+    has_qualifications: bool8;
 }
 
 public data BoundaryLauncherRow [copy] {
-    is_callable_trait_normal: bool;
-    is_provider_execution: bool;
-    has_extra_effects_or_routes: bool;
-    has_exact_program_launch_service: bool;
+    is_callable_trait_normal: bool8;
+    is_provider_execution: bool8;
+    has_extra_effects_or_routes: bool8;
+    has_exact_program_launch_service: bool8;
     display_kind: u64;
     scalar_param_count: u64;
     scalar_param0: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_type: u64;
-    result_unrestricted_plain: bool;
+    result_unrestricted_plain: bool8;
 }
 
 public data RunResultShape [copy] {
-    found: bool;
+    found: bool8;
     structural_type: u64;
     not_run: u64;
     exited: u64;
@@ -111,7 +111,7 @@ public data RunResultShape [copy] {
 }
 
 public data CapturedRunResultShape [copy] {
-    found: bool;
+    found: bool8;
     structural_type: u64;
     outcome_field: u64;
     outcome_shape: RunResultShape;
@@ -131,7 +131,7 @@ public data HostedLauncherResult [copy] {
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -207,7 +207,7 @@ machine find_type_loop(
 public machine is_byte_view(
     types: @[LauncherTypeRow],
     id: u64
-) -> bool {
+) -> bool8 {
     let hit: LookupU64 = find_type_loop(types, id, 0u64);
     match hit.found && hit.value < types.length {
         false -> false,
@@ -218,7 +218,7 @@ public machine is_byte_view(
 public machine is_byte_view_slice(
     types: @[LauncherTypeRow],
     id: u64
-) -> bool {
+) -> bool8 {
     let hit: LookupU64 = find_type_loop(types, id, 0u64);
     match hit.found && hit.value < types.length {
         false -> false,
@@ -758,7 +758,7 @@ machine valid_common_params(
     types: @[LauncherTypeRow],
     p0: StructuralParamRow,
     p1: StructuralParamRow
-) -> bool {
+) -> bool8 {
     p0.access == ACCESS_SHARED && p0.is_unrestricted && !p0.has_qualifications && is_byte_view(types, p0.structural_type) && p1.access == ACCESS_SHARED
         && p1.is_unrestricted && !p1.has_qualifications && is_byte_view_slice(types, p1.structural_type)
 }
@@ -766,7 +766,7 @@ machine valid_common_params(
 machine valid_mutable_buf(
     types: @[LauncherTypeRow],
     buf: StructuralParamRow
-) -> bool {
+) -> bool8 {
     buf.access == ACCESS_MUTABLE && buf.is_unrestricted && !buf.has_qualifications && is_byte_view(types, buf.structural_type)
 }
 
@@ -784,14 +784,14 @@ public machine hosted_program_launcher(
         run_shape: empty_run_result(),
         captured_shape: empty_captured_result()
     };
-    let header_ok: bool = boundary.is_callable_trait_normal && boundary.is_provider_execution && !boundary.has_extra_effects_or_routes && boundary.scalar_param_count == 1u64
+    let header_ok: bool8 = boundary.is_callable_trait_normal && boundary.is_provider_execution && !boundary.has_extra_effects_or_routes && boundary.scalar_param_count == 1u64
         && boundary.scalar_param0 == SCALAR_U64 && boundary.has_structural_result && boundary.result_unrestricted_plain;
     match header_ok {
         false -> none_res,
         true ->
             match boundary.display_kind == DISPLAY_LAUNCH_PROGRAM {
                 true -> {
-                    let order_ok: bool = param_order.length == 3u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
+                    let order_ok: bool8 = param_order.length == 3u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
                         && param_order[2u64] == PARAM_SCALAR && structural_params.length == 2u64 && boundary.has_exact_program_launch_service;
                     match order_ok {
                         false -> none_res,
@@ -816,7 +816,7 @@ public machine hosted_program_launcher(
                     match boundary.display_kind == DISPLAY_LAUNCH_CAPTURED {
                         false -> none_res,
                         true -> {
-                            let order_ok: bool = param_order.length == 5u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
+                            let order_ok: bool8 = param_order.length == 5u64 && param_order[0u64] == PARAM_STRUCTURAL && param_order[1u64] == PARAM_STRUCTURAL
                                 && param_order[2u64] == PARAM_SCALAR && param_order[3u64] == PARAM_STRUCTURAL && param_order[4u64] == PARAM_STRUCTURAL
                                 && structural_params.length == 4u64 && boundary.has_exact_program_launch_service;
                             match order_ok {
@@ -856,7 +856,7 @@ machine collect_formal_places_loop(
     body_inputs: @[ConservationParamRow],
     mappings: @[PositionalMappingRow],
     idx: u64,
-    strictly_increasing: bool,
+    strictly_increasing: bool8,
     out_places: @mutable [PlaceBindingRow]
 ) -> FormalPlacesResult
     requires idx <= mappings.length
@@ -883,7 +883,7 @@ machine collect_formal_places_loop(
                             match act.structural_type == req.structural_type && act.position == req.position {
                                 false -> FormalPlacesResult { status: CONS_ERR_CARRIER_OR_POS, len: 0u64 },
                                 true -> {
-                                    let next_mono: bool = match idx == 0u64 {
+                                    let next_mono: bool8 = match idx == 0u64 {
                                         true -> strictly_increasing,
                                         false -> strictly_increasing && out_places[idx - 1u64].formal_place < req.place
                                     };
@@ -993,7 +993,7 @@ machine has_dup_place_loop(
     buf: @[PlaceBindingRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     match len > 1u64 && idx < len - 1u64 {
@@ -1014,10 +1014,10 @@ public machine build_conservation_formal_places(
     boundary_inputs: @[ConservationParamRow],
     body_inputs: @[ConservationParamRow],
     mappings: @[PositionalMappingRow],
-    has_boundary_result: bool,
+    has_boundary_result: bool8,
     boundary_result_place: u64,
     boundary_result_carrier: u64,
-    has_body_result: bool,
+    has_body_result: bool8,
     body_result_place: u64,
     body_result_carrier: u64,
     out_places: @mutable [PlaceBindingRow]
@@ -1040,7 +1040,7 @@ public machine build_conservation_formal_places(
                                     match has_body_result && body_result_carrier == boundary_result_carrier {
                                         false -> FormalPlacesResult { status: CONS_ERR_RESULT_CARRIER, len: 0u64 },
                                         true -> {
-                                            let mono_after_result: bool = collected.len == 1u64 && (n_in == 0u64 || out_places[n_in - 1u64].formal_place < boundary_result_place);
+                                            let mono_after_result: bool8 = collected.len == 1u64 && (n_in == 0u64 || out_places[n_in - 1u64].formal_place < boundary_result_place);
                                             out_places[n_in] = PlaceBindingRow {
                                                 formal_place: boundary_result_place,
                                                 actual_place: body_result_place

@@ -30,7 +30,7 @@ public data SourceIdentityCommitments [copy] {
 }
 
 public data OptCommitment [copy] {
-    ok: bool;
+    ok: bool8;
     commitment: [u8; 32];
 }
 
@@ -67,7 +67,7 @@ public machine machine_app_hash_str(
 public machine machine_app_commitment_init(
     enc: @mutable |dde|::DomainDigestEncoder,
     callable: @[u8]
-) -> bool {
+) -> bool8 {
     match callable.length == 0u64 {
         true -> false,
         _ -> {
@@ -81,7 +81,7 @@ public machine machine_app_commitment_init(
 public machine machine_app_add_type_arg(
     enc: @mutable |dde|::DomainDigestEncoder,
     identity: @[u8]
-) -> bool {
+) -> bool8 {
     match identity.length == 0u64 {
         true -> false,
         _ -> {
@@ -95,7 +95,7 @@ public machine machine_app_add_const_arg(
     enc: @mutable |dde|::DomainDigestEncoder,
     type_name: @[u8],
     encoding: @[u8]
-) -> bool {
+) -> bool8 {
     match type_name.length == 0u64 || encoding.length == 0u64 {
         true -> false,
         _ -> {
@@ -110,7 +110,7 @@ public machine machine_app_add_const_arg(
 public machine machine_app_add_conformance_arg(
     enc: @mutable |dde|::DomainDigestEncoder,
     identity: @[u8]
-) -> bool {
+) -> bool8 {
     match identity.length == 0u64 {
         true -> false,
         _ -> {
@@ -124,7 +124,7 @@ public machine machine_app_add_conformance_arg(
 public machine machine_app_add_machine_arg(
     enc: @mutable |dde|::DomainDigestEncoder,
     identity: @[u8]
-) -> bool {
+) -> bool8 {
     match identity.length == 0u64 {
         true -> false,
         _ -> {
@@ -156,7 +156,7 @@ public machine requirement_application_commitment(
         args: @[MachineOperandArgView],
         pool: @[u8],
         argument_index: u64
-    ) -> bool
+    ) -> bool8
         requires argument_index <= args.length
         terminates by args.length - argument_index {
         transition argument_index < args.length {
@@ -166,7 +166,7 @@ public machine requirement_application_commitment(
                     false -> false,
                     true -> {
                         let text: @[u8] = @pool[arg.start..(arg.start + arg.len)];
-                        let ok: bool = match arg.kind {
+                        let ok: bool8 = match arg.kind {
                             1u8 -> {
                                 machine_app_hash_str(enc, @TAG_VALUE[..]);
                                 machine_app_hash_str(enc, text);

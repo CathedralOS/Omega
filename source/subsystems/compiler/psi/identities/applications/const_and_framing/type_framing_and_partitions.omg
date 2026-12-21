@@ -9,7 +9,7 @@
 public machine normalize_lifetime_partition(
     raw: @[u32],
     out: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match raw.length > out.length {
         true -> false,
         false ->
@@ -61,7 +61,7 @@ public machine normalize_lifetime_partition(
         reps: @mutable [u32],
         rep_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires raw.length <= out.length
         requires idx <= raw.length
         requires rep_len <= reps.length
@@ -125,7 +125,7 @@ public machine normalize_lifetime_partition(
 }
 
 public data RawFramedScanResult [copy] {
-    ok: bool;
+    ok: bool8;
     raw_start: u64;
     raw_end: u64;
     decoded_len: u64;
@@ -193,7 +193,7 @@ public machine scan_raw_framed_value(
                                         },
                                     false -> {
                                         let esc: u8 = bytes[next_cur];
-                                        let ok_esc: bool = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
+                                        let ok_esc: bool8 = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
                                         match !ok_esc || decoded == 18446744073709551615u64 {
                                             true -> RawFramedScanResult {
                                                     ok: false,
@@ -226,7 +226,7 @@ public machine scan_raw_framed_value(
 }
 
 public data HexAtomResult [copy] {
-    ok: bool;
+    ok: bool8;
     hex_start: u64;
     hex_len: u64;
     next_pos: u64;
@@ -284,7 +284,7 @@ public machine validate_hex_byte_atom(
                         match b < 48u8 || b > 57u8 {
                             true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
                             false -> {
-                                let leading_zero: bool = (cur > origin) && (acc == 0u64);
+                                let leading_zero: bool8 = (cur > origin) && (acc == 0u64);
                                 match leading_zero || acc > 429496729u64 {
                                     true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
                                     false -> {
@@ -303,14 +303,14 @@ public machine validate_hex_byte_atom(
         bytes: @[u8],
         cur: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires cur <= end && end <= bytes.length
         terminates by end - cur {
         transition cur < end {
             false -> true,
             true -> {
                 let b: u8 = bytes[cur];
-                let ok: bool = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8);
+                let ok: bool8 = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8);
                 match !ok {
                     true -> false,
                     false -> all_lower_hex(bytes, cur + 1u64, end)

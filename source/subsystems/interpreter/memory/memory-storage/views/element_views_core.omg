@@ -39,7 +39,7 @@ public const EVC_PREV_OTHER: u32 = 2u32;
 public data DescriptorHomeSummary [copy] {
     opaque_identity: u64;
     structural_type: u64;
-    segment_empty: bool;
+    segment_empty: bool8;
     segment_hash: u64;
 }
 
@@ -47,10 +47,10 @@ public data ElementViewDesc [copy] {
     backing_kind: u32;
     window_start: u64;
     window_end: u64;
-    has_home: bool;
+    has_home: bool8;
     home_storage_id: u64;
     home_segment_hash: u64;
-    has_descriptor_home: bool;
+    has_descriptor_home: bool8;
     descriptor_home: DescriptorHomeSummary;
     access: u32;
     collection_identity: u64;
@@ -59,9 +59,9 @@ public data ElementViewDesc [copy] {
 }
 
 public data ImmutableElemSpec [copy] {
-    segment_empty: bool;
-    qualifications_empty: bool;
-    projected_qualifications_empty: bool;
+    segment_empty: bool8;
+    qualifications_empty: bool8;
+    projected_qualifications_empty: bool8;
 }
 
 public data IndexedPositionOutcome [copy] {
@@ -87,66 +87,66 @@ public data StructuralAccessOutcome [copy] {
 
 public data CapturedHomeOutcome [copy] {
     status: u32;
-    has_home: bool;
+    has_home: bool8;
     selected_position: u64;
 }
 
 public data OwnedMultiplicityOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     multiplicity: u32;
 }
 
 public data CapturedIndexOutcome [copy] {
-    found: bool;
+    found: bool8;
     relative_index: u64;
 }
 
 public data EstablishElementViewSpec [copy] {
-    is_mutable: bool;
-    has_structural_result: bool;
-    destination_matches_result: bool;
+    is_mutable: bool8;
+    has_structural_result: bool8;
+    destination_matches_result: bool8;
     source_access: u32;
     result_multiplicity: u32;
-    result_qualifications_empty: bool;
-    all_projected_are_element_membership: bool;
-    result_claims_empty: bool;
-    producer_matches_slot_and_type: bool;
-    descriptor_is_element_view_matching_elem: bool;
-    descriptor_is_borrowed_byte_carrier: bool;
-    element_is_unsigned_u8: bool;
-    destination_already_live: bool;
-    destination_is_claimed: bool;
-    destination_has_live_affine_discard: bool;
+    result_qualifications_empty: bool8;
+    all_projected_are_element_membership: bool8;
+    result_claims_empty: bool8;
+    producer_matches_slot_and_type: bool8;
+    descriptor_is_element_view_matching_elem: bool8;
+    descriptor_is_borrowed_byte_carrier: bool8;
+    element_is_unsigned_u8: bool8;
+    destination_already_live: bool8;
+    destination_is_claimed: bool8;
+    destination_has_live_affine_discard: bool8;
     region_kind: u32;
-    has_fixed_range_tail: bool;
+    has_fixed_range_tail: bool8;
     range_start: u64;
     range_end: u64;
-    source_is_fixed_array_matching_elem: bool;
+    source_is_fixed_array_matching_elem: bool8;
     fixed_array_extent: u64;
-    declared_source_matches_slot: bool;
+    declared_source_matches_slot: bool8;
 }
 
 public data ElementViewWriteSpec [copy] {
-    result_is_unit: bool;
-    scalar_belongs_to_type: bool;
+    result_is_unit: bool8;
+    scalar_belongs_to_type: bool8;
     claimed_length: u64;
     index: u64;
     view: ElementViewDesc;
 }
 
 public data ElementViewReadSpec [copy] {
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     claimed_length: u64;
     index: u64;
-    result_scalar_matches_and_belongs: bool;
+    result_scalar_matches_and_belongs: bool8;
     view: ElementViewDesc;
 }
 
 public data ElementViewLengthSpec [copy] {
-    result_is_unsigned_u64: bool;
+    result_is_unsigned_u64: bool8;
     source_access: u32;
-    segment_contains_referent: bool;
-    selected_is_element_view: bool;
+    segment_contains_referent: bool8;
+    selected_is_element_view: bool8;
     view_length: u64;
 }
 
@@ -157,47 +157,47 @@ public data ElementViewLengthOutcome [copy] {
 
 public data ElementViewFixedArraySpec [copy] {
     result_home: DescriptorHomeSummary;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     access: u32;
     result_multiplicity: u32;
-    declared_extent_matches: bool;
-    source_is_element_view: bool;
-    source_element_matches: bool;
-    source_is_borrowed_byte_view: bool;
+    declared_extent_matches: bool8;
+    source_is_element_view: bool8;
+    source_element_matches: bool8;
+    source_is_borrowed_byte_view: bool8;
     claimed_length: u64;
     extent: u64;
-    source_qualifications_empty: bool;
-    result_qualifications_empty: bool;
-    result_projected_empty: bool;
-    result_establishments_empty: bool;
-    result_claims_empty: bool;
-    destination_already_live: bool;
-    destination_has_live_affine_discard: bool;
+    source_qualifications_empty: bool8;
+    result_qualifications_empty: bool8;
+    result_projected_empty: bool8;
+    result_establishments_empty: bool8;
+    result_claims_empty: bool8;
+    destination_already_live: bool8;
+    destination_has_live_affine_discard: bool8;
     view: ElementViewDesc;
 }
 
 public data ElementViewSubsliceSpec [copy] {
     result_home: DescriptorHomeSummary;
-    has_structural_result: bool;
-    result_slot_equals_source_slot: bool;
-    producer_matches_slot_and_type: bool;
+    has_structural_result: bool8;
+    result_slot_equals_source_slot: bool8;
+    producer_matches_slot_and_type: bool8;
     start: u64;
     end: u64;
     claimed_length: u64;
     result_multiplicity: u32;
-    same_element_and_ceiling_ok: bool;
-    source_qualifications_empty: bool;
-    result_projected_subset_of_source: bool;
-    result_qualifications_empty: bool;
-    all_result_projected_are_element_membership: bool;
-    result_establishments_empty: bool;
-    result_is_element_view: bool;
-    result_claims_empty: bool;
-    source_is_claimed: bool;
-    result_is_claimed: bool;
-    result_has_live_affine_discard: bool;
+    same_element_and_ceiling_ok: bool8;
+    source_qualifications_empty: bool8;
+    result_projected_subset_of_source: bool8;
+    result_qualifications_empty: bool8;
+    all_result_projected_are_element_membership: bool8;
+    result_establishments_empty: bool8;
+    result_is_element_view: bool8;
+    result_claims_empty: bool8;
+    source_is_claimed: bool8;
+    result_is_claimed: bool8;
+    result_has_live_affine_discard: bool8;
     prev_slot_kind: u32;
-    prev_slot_compatible: bool;
+    prev_slot_compatible: bool8;
     view: ElementViewDesc;
 }
 
@@ -210,7 +210,7 @@ public data ElementViewSubsliceSpec [copy] {
 public machine evc_admits_referent(
     requested: u32,
     referent: u32
-) -> bool {
+) -> bool8 {
     transition {
         requested == |bsb|::BSB_ACCESS_SHARED_BORROW ->
             referent == |bsb|::BSB_ACCESS_OWNED || referent == |bsb|::BSB_ACCESS_SHARED_BORROW || referent == |bsb|::BSB_ACCESS_MUTABLE_BORROW,
@@ -236,7 +236,7 @@ public machine element_view_len(
 public machine same_descriptor_home(
     left: DescriptorHomeSummary,
     right: DescriptorHomeSummary
-) -> bool {
+) -> bool8 {
     left.opaque_identity == right.opaque_identity && left.segment_empty == right.segment_empty && left.segment_hash == right.segment_hash && left.structural_type == right.structural_type
 }
 
@@ -244,7 +244,7 @@ public machine same_descriptor_home(
 public machine matches_descriptor_home(
     view: ElementViewDesc,
     value: DescriptorHomeSummary
-) -> bool {
+) -> bool8 {
     view.has_descriptor_home && same_descriptor_home(view.descriptor_home, value)
 }
 
@@ -253,7 +253,7 @@ public machine matches_bound_descriptor_home(
     view: ElementViewDesc,
     binding: DescriptorHomeSummary,
     selected: DescriptorHomeSummary
-) -> bool {
+) -> bool8 {
     same_descriptor_home(binding, selected) && matches_descriptor_home(view, selected)
 }
 
@@ -261,10 +261,10 @@ public machine matches_bound_descriptor_home(
 public machine relocate_element_view_descriptor(
     view: ElementViewDesc,
     source_identity: u64,
-    source_segment_empty: bool,
+    source_segment_empty: bool8,
     source_segment_hash: u64,
     dest_identity: u64,
-    dest_segment_empty: bool,
+    dest_segment_empty: bool8,
     dest_segment_hash: u64
 ) -> RelocateViewOutcome {
     let home: DescriptorHomeSummary = view.descriptor_home;
@@ -336,7 +336,7 @@ public machine validate_immutable_sequence_elements(
 // Mirrors `ElementView::indexed_path`.
 public machine view_indexed_position(
     view: ElementViewDesc,
-    has_fixed_index: bool,
+    has_fixed_index: bool8,
     index: u64
 ) -> IndexedPositionOutcome {
     match has_fixed_index && view.window_start <= view.window_end {
@@ -354,9 +354,9 @@ public machine view_indexed_position(
 // Mirrors `ElementView::whole_structural_backing`.
 public machine whole_structural_backing_ok(
     view: ElementViewDesc,
-    has_literal_fixed_array: bool,
+    has_literal_fixed_array: bool8,
     fixed_array_length: u64
-) -> bool {
+) -> bool8 {
     view.backing_kind == EVC_BACKING_STRUCTURAL && view.has_descriptor_home && view.descriptor_home.structural_type == view.collection_type_id
         && has_literal_fixed_array && view.window_start == 0u64 && view.window_end == fixed_array_length
 }
@@ -364,11 +364,11 @@ public machine whole_structural_backing_ok(
 // Mirrors `ElementView::structural_projection`.
 public machine admit_structural_element_access(
     view: ElementViewDesc,
-    segment_empty: bool,
-    has_fixed_index: bool,
+    segment_empty: bool8,
+    has_fixed_index: bool8,
     index: u64,
-    writing: bool,
-    has_literal_fixed_array: bool,
+    writing: bool8,
+    has_literal_fixed_array: bool8,
     fixed_array_length: u64
 ) -> StructuralAccessOutcome {
     let fail: StructuralAccessOutcome = StructuralAccessOutcome {
@@ -446,11 +446,11 @@ public machine admit_structural_element_access(
 // Mirrors `ElementView::captured_storage_home`.
 public machine admit_captured_storage_home(
     view: ElementViewDesc,
-    segment_empty: bool,
-    has_fixed_index: bool,
-    suffix_empty: bool,
+    segment_empty: bool8,
+    has_fixed_index: bool8,
+    suffix_empty: bool8,
     element_index: u64,
-    has_literal_fixed_array: bool,
+    has_literal_fixed_array: bool8,
     fixed_array_length: u64
 ) -> CapturedHomeOutcome {
     let fail: CapturedHomeOutcome = CapturedHomeOutcome {
@@ -460,7 +460,7 @@ public machine admit_captured_storage_home(
     };
     transition {
         segment_empty -> {
-            let whole: bool = whole_structural_backing_ok(view, has_literal_fixed_array, fixed_array_length);
+            let whole: bool8 = whole_structural_backing_ok(view, has_literal_fixed_array, fixed_array_length);
             CapturedHomeOutcome {
                 status: EVC_OK,
                 has_home: whole && view.has_home,
@@ -475,7 +475,7 @@ public machine admit_captured_storage_home(
             }
         },
         _ -> {
-            let writing: bool = view.access != |bsb|::BSB_ACCESS_SHARED_BORROW;
+            let writing: bool8 = view.access != |bsb|::BSB_ACCESS_SHARED_BORROW;
             let access_res: StructuralAccessOutcome = admit_structural_element_access(
                 view,
                 false,
@@ -501,8 +501,8 @@ public machine admit_captured_storage_home(
 public machine view_lends_same_array_storage(
     expected: ElementViewDesc,
     actual: ElementViewDesc
-) -> bool {
-    let homes_match: bool = match expected.has_home && actual.has_home {
+) -> bool8 {
+    let homes_match: bool8 = match expected.has_home && actual.has_home {
         true -> expected.home_storage_id == actual.home_storage_id && expected.home_segment_hash == actual.home_segment_hash,
         false -> !expected.has_home && !actual.has_home
     };
@@ -514,7 +514,7 @@ public machine view_lends_same_array_storage(
 // Mirrors `ElementView::owned_multiplicity`.
 public machine view_owned_multiplicity(
     view: ElementViewDesc,
-    is_unqualified_view_shape: bool,
+    is_unqualified_view_shape: bool8,
     declared_owned_mult: u32
 ) -> OwnedMultiplicityOutcome {
     let acc: u32 = view.access;
@@ -534,11 +534,11 @@ public machine view_owned_multiplicity(
 public machine view_lends_structural_storage(
     view: ElementViewDesc,
     selected_identity: u64,
-    prefix_matches_collection: bool,
-    first_is_fixed_index: bool,
+    prefix_matches_collection: bool8,
+    first_is_fixed_index: bool8,
     first_index: u64,
-    provider_element_matches_in_window: bool
-) -> bool {
+    provider_element_matches_in_window: bool8
+) -> bool8 {
     let bk: u32 = view.backing_kind;
     transition {
         bk == EVC_BACKING_PROVIDER_ELEMENTS -> view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && provider_element_matches_in_window,
@@ -553,10 +553,10 @@ public machine view_lends_structural_storage(
 public machine view_captured_structural_index(
     view: ElementViewDesc,
     selected_identity: u64,
-    prefix_matches_collection: bool,
-    first_is_fixed_index: bool,
+    prefix_matches_collection: bool8,
+    first_is_fixed_index: bool8,
     first_index: u64,
-    seq_matched_in_window: bool,
+    seq_matched_in_window: bool8,
     seq_matched_position: u64
 ) -> CapturedIndexOutcome {
     let none_out: CapturedIndexOutcome = CapturedIndexOutcome { found: false, relative_index: 0u64 };
@@ -647,10 +647,10 @@ public machine view_subslice(
 // Mirrors `ElementView::scalar_storage` access and route dispatch.
 public machine admit_scalar_storage_access(
     view: ElementViewDesc,
-    writing: bool,
-    has_fixed_index: bool,
+    writing: bool8,
+    has_fixed_index: bool8,
     index: u64,
-    suffix_empty: bool
+    suffix_empty: bool8
 ) -> StructuralAccessOutcome {
     let fail: StructuralAccessOutcome = StructuralAccessOutcome {
         status: EVC_ERR_MALFORMED,
@@ -729,10 +729,10 @@ public machine admit_establish_element_view(
         true -> |bsb|::BSB_MULT_AFFINE,
         false -> |bsb|::BSB_MULT_UNRESTRICTED
     };
-    let descriptor_ok: bool = spec.descriptor_is_element_view_matching_elem || (spec.descriptor_is_borrowed_byte_carrier && spec.element_is_unsigned_u8);
-    let range_ok: bool = !spec.has_fixed_range_tail || (spec.region_kind == EVC_REGION_WHOLE_COLLECTION && spec.range_start <= spec.range_end
+    let descriptor_ok: bool8 = spec.descriptor_is_element_view_matching_elem || (spec.descriptor_is_borrowed_byte_carrier && spec.element_is_unsigned_u8);
+    let range_ok: bool8 = !spec.has_fixed_range_tail || (spec.region_kind == EVC_REGION_WHOLE_COLLECTION && spec.range_start <= spec.range_end
         && spec.source_is_fixed_array_matching_elem && spec.element_is_unsigned_u8 && spec.range_end <= spec.fixed_array_extent);
-    let ok: bool = spec.has_structural_result && spec.destination_matches_result && spec.source_access == expected_access && spec.result_multiplicity == expected_mult
+    let ok: bool8 = spec.has_structural_result && spec.destination_matches_result && spec.source_access == expected_access && spec.result_multiplicity == expected_mult
         && spec.result_qualifications_empty && spec.all_projected_are_element_membership && spec.result_claims_empty && spec.producer_matches_slot_and_type
         && descriptor_ok && !spec.destination_already_live && !spec.destination_is_claimed && !spec.destination_has_live_affine_discard && spec.declared_source_matches_slot
         && range_ok;
@@ -835,7 +835,7 @@ public machine plan_element_view_read(
 public machine admit_element_view_length(
     spec: ElementViewLengthSpec
 ) -> ElementViewLengthOutcome {
-    let write_only_ref_forbidden: bool = spec.source_access == |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW && spec.segment_contains_referent;
+    let write_only_ref_forbidden: bool8 = spec.source_access == |bsb|::BSB_ACCESS_WRITE_ONLY_BORROW && spec.segment_contains_referent;
     match spec.result_is_unsigned_u64 && !write_only_ref_forbidden && spec.selected_is_element_view {
         true -> ElementViewLengthOutcome { status: EVC_OK, length: spec.view_length },
         false -> ElementViewLengthOutcome { status: EVC_ERR_MALFORMED, length: 0u64 }
@@ -866,10 +866,10 @@ public machine admit_element_view_fixed_array(
     spec: ElementViewFixedArraySpec
 ) -> SubsliceViewOutcome {
     let fail: SubsliceViewOutcome = SubsliceViewOutcome { status: EVC_ERR_MALFORMED, view: spec.view };
-    let reading_borrow: bool = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW;
-    let source_ok: bool = (spec.source_is_element_view && spec.view.has_descriptor_home && spec.source_element_matches) || spec.source_is_borrowed_byte_view;
+    let reading_borrow: bool8 = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW;
+    let source_ok: bool8 = (spec.source_is_element_view && spec.view.has_descriptor_home && spec.source_element_matches) || spec.source_is_borrowed_byte_view;
     let len: u64 = element_view_len(spec.view);
-    let ok: bool = spec.has_structural_result && reading_borrow && spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE && spec.declared_extent_matches
+    let ok: bool8 = spec.has_structural_result && reading_borrow && spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE && spec.declared_extent_matches
         && source_ok && len == spec.claimed_length && spec.claimed_length == spec.extent && |bso|::bso_access_covers(spec.view.access, spec.access)
         && spec.source_qualifications_empty && spec.result_qualifications_empty && spec.result_projected_empty && spec.result_establishments_empty
         && spec.result_claims_empty && !spec.destination_already_live && !spec.destination_has_live_affine_discard;
@@ -884,15 +884,15 @@ public machine admit_element_view_subslice(
     spec: ElementViewSubsliceSpec
 ) -> SubsliceViewOutcome {
     let fail: SubsliceViewOutcome = SubsliceViewOutcome { status: EVC_ERR_MALFORMED, view: spec.view };
-    let mult_valid: bool = spec.result_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE;
+    let mult_valid: bool8 = spec.result_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE;
     let access: u32 = match spec.result_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED {
         true -> |bsb|::BSB_ACCESS_SHARED_BORROW,
         false -> |bsb|::BSB_ACCESS_MUTABLE_BORROW
     };
     let len: u64 = element_view_len(spec.view);
-    let prev_ok: bool = spec.prev_slot_kind == EVC_PREV_EMPTY || (spec.prev_slot_kind == EVC_PREV_COMPATIBLE_VIEW && spec.prev_slot_compatible);
-    let projected_subset_ok: bool = len == 0u64 || spec.result_projected_subset_of_source;
-    let ok: bool = spec.has_structural_result && spec.view.has_descriptor_home && mult_valid && !spec.result_slot_equals_source_slot && spec.producer_matches_slot_and_type
+    let prev_ok: bool8 = spec.prev_slot_kind == EVC_PREV_EMPTY || (spec.prev_slot_kind == EVC_PREV_COMPATIBLE_VIEW && spec.prev_slot_compatible);
+    let projected_subset_ok: bool8 = len == 0u64 || spec.result_projected_subset_of_source;
+    let ok: bool8 = spec.has_structural_result && spec.view.has_descriptor_home && mult_valid && !spec.result_slot_equals_source_slot && spec.producer_matches_slot_and_type
         && len == spec.claimed_length && spec.same_element_and_ceiling_ok && |bso|::bso_access_covers(spec.view.access, access) && spec.source_qualifications_empty
         && projected_subset_ok && spec.result_qualifications_empty && spec.all_result_projected_are_element_membership && spec.result_establishments_empty
         && spec.result_is_element_view && spec.result_claims_empty && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard

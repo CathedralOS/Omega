@@ -15,7 +15,7 @@ public machine planning_and_proposal_admission_message(
 
 public machine planning_and_proposal_is_network_source(
     source: @[u8]
-) -> bool {
+) -> bool8 {
     |tp|::is_network_source(source)
 }
 
@@ -28,7 +28,7 @@ public machine planning_and_proposal_admit_package_command(
 public machine planning_and_proposal_resolve_command_targets_into(
     requested: @[u64],
     accepted: @[u64],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: u64,
     scratch_req: @mutable [u64],
     output: @mutable [u64]

@@ -42,7 +42,7 @@ public machine verify_lexical_visibility(
 public machine merge_trait_requirement_members(
     incoming: @[|rp|::TraitReqEntry],
     count: u64,
-    has_property_bounds: bool
+    has_property_bounds: bool8
 ) -> |rp|::SchemaMergeResult {
     |rp|::merge_trait_requirement_members(incoming, count, has_property_bounds)
 }

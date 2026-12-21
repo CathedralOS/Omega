@@ -24,7 +24,7 @@ public data IntegerTypeSpec [copy] {
 public data ClosedIntegerSpec [copy] {
     sign: u8;
     bits: u16;
-    is_address: bool;
+    is_address: bool8;
 }
 
 public data EncodedIntegerEntry [copy] {
@@ -60,9 +60,9 @@ machine int_key_pack(
 // Match IntegerType::new and IntegerType::address in semantic-records.
 // Width is a semantic bit count, independent of native register sizes.
 public machine valid_closed_width(
-    address: bool,
+    address: bool8,
     bits: u16
-) -> bool
+) -> bool8
     reaches none {
     match address {
         true -> bits >= 1 && bits <= 128,
@@ -74,8 +74,8 @@ machine int_close(
     spec: IntegerTypeSpec
 ) -> IntegerLookupResult
     reaches none {
-    let address: bool = spec.width_kind == INT_WIDTH_ADDRESS;
-    let valid_kind: bool = match address {
+    let address: bool8 = spec.width_kind == INT_WIDTH_ADDRESS;
+    let valid_kind: bool8 = match address {
         true -> spec.sign == INT_SIGN_UNSIGNED,
         false -> spec.width_kind == INT_WIDTH_FIXED && (spec.sign == INT_SIGN_UNSIGNED || spec.sign == INT_SIGN_SIGNED)
     };
@@ -182,7 +182,7 @@ public machine encoded_integer_types_record(
                 true -> {
                     let packed: u32 = int_key_pack(integer);
                     let insert_index: u64 = int_lower_bound(@tbl.entries[..], entry_count, packed);
-                    let exists: bool = match insert_index < entry_count {
+                    let exists: bool8 = match insert_index < entry_count {
                         true -> int_key_pack(tbl.entries[insert_index].key) == packed,
                         _ -> false
                     };

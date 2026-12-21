@@ -38,7 +38,7 @@ machine zero_u32_slice_loop(
 }
 
 machine zero_bool_slice_loop(
-    values: @mutable [bool],
+    values: @mutable [bool8],
     index: u64
 )
     reaches none

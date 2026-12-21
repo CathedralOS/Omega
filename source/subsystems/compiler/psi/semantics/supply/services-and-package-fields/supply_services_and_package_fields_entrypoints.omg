@@ -13,13 +13,13 @@ public machine supply_services_bit_of(
 public machine supply_services_access_covers(
     outer: u64,
     inner: u64
-) -> bool {
+) -> bool8 {
     |storage_versions|::access_covers(outer, inner)
 }
 
 public machine supply_services_primitive_output_storage(
     types: @[|storage_versions|::StorageTypeRow],
     formal_type: u64
-) -> bool {
+) -> bool8 {
     |storage_versions|::primitive_output_storage(types, formal_type)
 }

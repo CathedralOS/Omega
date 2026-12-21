@@ -64,7 +64,7 @@ public trait PsiVerifyTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -158,7 +158,7 @@ machine publish_arithmetic_module(
     buffers: @mutable VerifyTestBuffers,
     first_constant: u64,
     second_constant: u64,
-    include_entry: bool
+    include_entry: bool8
 ) -> |canonical_publish|::CanonicalPublishResult {
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = match include_entry {
@@ -815,7 +815,7 @@ public machine test_negative_psiart_v4_refusals(
     let offsets: [u64; 3] = [0, 1, 1];
     let targets: [u64; 1] = [1];
     let no_edges: [u64; 3] = [0, 0, 0];
-    mutable reached: [bool; 2];
+    mutable reached: [bool8; 2];
     mutable pending: [u64; 2];
     require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(
         @block_ids[..],
@@ -1864,7 +1864,7 @@ public machine test_minimal_graph_and_missing_verification_inputs(
     let blocks: [u64; 1] = [0u64];
     let offsets: [u64; 2] = [0u64, 0u64];
     let targets: [u64; 0] = [];
-    mutable reached: [bool; 1];
+    mutable reached: [bool8; 1];
     mutable pending: [u64; 1];
     require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(
         @blocks[..],
@@ -1890,7 +1890,7 @@ public machine test_minimal_graph_and_missing_verification_inputs(
     let host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     let empty_artifact: [u8; 0] = [];
     let empty_res: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(@empty_artifact[..], @host_policy, @mutable buffers.workspace);
-    let empty_refused: bool = match empty_res {
+    let empty_refused: bool8 = match empty_res {
         |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
         |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
     };
@@ -1929,7 +1929,7 @@ public machine test_large_graph_and_folded_scalar_closure(
     mutable targets: [u64; 80];
     fill_cfg_80(@mutable block_ids[..], @mutable offsets[..], @mutable targets[..], 0u64);
     offsets[80u64] = 80u64;
-    mutable reached: [bool; 80];
+    mutable reached: [bool8; 80];
     mutable pending: [u64; 80];
 
     let cfg_ok: |refusals|::AspectVerifyOutcome = |verify|::verify_machine_control_graph(

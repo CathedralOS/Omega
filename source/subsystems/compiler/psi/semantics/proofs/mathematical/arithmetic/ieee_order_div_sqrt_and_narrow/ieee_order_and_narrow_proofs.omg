@@ -72,7 +72,7 @@ public data IeeeTermNode [copy] {
 public data IeeeDeclaration [copy] {
     level_arity: u32;
     type_term: u32;
-    has_body: bool;
+    has_body: bool8;
     body_term: u32;
     kind: u8;
     layer_tag: u8;
@@ -176,20 +176,20 @@ public data IeeeDivSqrtOps [copy] {
 }
 
 public data IeeeProofTheory [copy] {
-    has_base: bool;
+    has_base: bool8;
     base: IeeeBaseHandles;
-    has_ieee_ops: bool;
+    has_ieee_ops: bool8;
     ieee_ops: IeeeOps;
-    has_ieee_order_laws: bool;
+    has_ieee_order_laws: bool8;
     ieee_order_laws: IeeeOrderLaws;
-    has_narrow_widen_law: bool;
+    has_narrow_widen_law: bool8;
     narrow_widen_law: IeeeNarrowWidenLaw;
-    has_ieee_div_sqrt: bool;
+    has_ieee_div_sqrt: bool8;
     ieee_div_sqrt: IeeeDivSqrtOps;
 }
 
 public data IeeePiStripResult [copy] {
-    valid: bool;
+    valid: bool8;
     binder_count: u8;
     conclusion_term: u32;
 }
@@ -564,7 +564,7 @@ public machine ipush_def(
 public machine ensure_ieee_base_handles(
     arena: @mutable IeeeProofArena,
     theory: @mutable IeeeProofTheory
-) -> bool {
+) -> bool8 {
     match theory.has_base {
         true -> arena.status == IEEE_STATUS_OK,
         false -> {
@@ -625,7 +625,7 @@ public machine ensure_ieee_base_handles(
                 widen_32_to_64: 0u32,
                 narrow_64_to_32: 0u32
             };
-            let ok: bool = arena.status == IEEE_STATUS_OK;
+            let ok: bool8 = arena.status == IEEE_STATUS_OK;
             theory.has_base = ok;
             ok
         }
@@ -637,7 +637,7 @@ public machine ensure_ieee_base_handles(
 public machine ensure_ieee_ops(
     arena: @mutable IeeeProofArena,
     theory: @mutable IeeeProofTheory
-) -> bool {
+) -> bool8 {
     match ensure_ieee_base_handles(arena, theory) {
         false -> false,
         true ->
@@ -722,7 +722,7 @@ public machine ensure_ieee_ops(
                         ieee_lt: ieee_lt_decl,
                         ieee_le: ieee_le_decl
                     };
-                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    let ok: bool8 = arena.status == IEEE_STATUS_OK;
                     theory.has_ieee_ops = ok;
                     ok
                 }
@@ -790,7 +790,7 @@ machine push_ieee_rel_weaken_law(
 public machine ensure_ieee_order_laws(
     arena: @mutable IeeeProofArena,
     theory: @mutable IeeeProofTheory
-) -> bool {
+) -> bool8 {
     match ensure_ieee_ops(arena, theory) {
         false -> false,
         true ->
@@ -864,7 +864,7 @@ public machine ensure_ieee_order_laws(
                         ieee_le_lt_trans: ieee_le_lt_trans_decl,
                         ieee_eq_nonzero_finite_to_id: ieee_eq_nonzero_finite_to_id_decl
                     };
-                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    let ok: bool8 = arena.status == IEEE_STATUS_OK;
                     theory.has_ieee_order_laws = ok;
                     ok
                 }
@@ -877,7 +877,7 @@ public machine ensure_ieee_order_laws(
 public machine ensure_ieee_narrow_widen_law(
     arena: @mutable IeeeProofArena,
     theory: @mutable IeeeProofTheory
-) -> bool {
+) -> bool8 {
     match ensure_ieee_ops(arena, theory) {
         false -> false,
         true ->
@@ -928,7 +928,7 @@ public machine ensure_ieee_narrow_widen_law(
                         narrow_widen_mag_32: narrow_widen_mag_32_decl,
                         ieee_narrow_widen_32: ieee_narrow_widen_32_decl
                     };
-                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    let ok: bool8 = arena.status == IEEE_STATUS_OK;
                     theory.has_narrow_widen_law = ok;
                     ok
                 }
@@ -941,7 +941,7 @@ public machine ensure_ieee_narrow_widen_law(
 public machine ensure_ieee_div_sqrt_ops(
     arena: @mutable IeeeProofArena,
     theory: @mutable IeeeProofTheory
-) -> bool {
+) -> bool8 {
     match ensure_ieee_ops(arena, theory) {
         false -> false,
         true ->
@@ -1066,7 +1066,7 @@ public machine ensure_ieee_div_sqrt_ops(
                         ieee_sqrt: ieee_sqrt_decl,
                         ieee_sqrt_fin_eq: ieee_sqrt_fin_eq_decl
                     };
-                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    let ok: bool8 = arena.status == IEEE_STATUS_OK;
                     theory.has_ieee_div_sqrt = ok;
                     ok
                 }
@@ -1345,7 +1345,7 @@ machine verify_ieee_sig_step(
                             },
                         false -> {
                             let stripped: IeeePiStripResult = ieee_peel_pi_binders(arena, entry.type_term);
-                            let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_ieee_conclusion(
+                            let shape_ok: bool8 = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_ieee_conclusion(
                                 arena,
                                 theory,
                                 stripped.conclusion_term

@@ -29,18 +29,18 @@ public machine scan_place_needs(
 public machine resolve_place_definition(
     place_kind: u8,
     owner_count: u64,
-    owner_matches_unique: bool,
-    owner_ordinal_eq_pos: bool,
-    owner_is_block_param_only: bool,
-    block_is_entry: bool,
-    block_param_matches: bool,
+    owner_matches_unique: bool8,
+    owner_ordinal_eq_pos: bool8,
+    owner_is_block_param_only: bool8,
+    block_is_entry: bool8,
+    block_param_matches: bool8,
     literal_match_count: u64,
     producer_match_count: u64,
-    producer_matches_place_and_type: bool,
+    producer_matches_place_and_type: bool8,
     multiplicity: u8,
-    has_owner_type: bool,
+    has_owner_type: bool8,
     owner_type: u32,
-    has_produced_type: bool,
+    has_produced_type: bool8,
     produced_type: u32
 ) -> |defs|::ResolvedPlaceDef {
     |defs|::resolve_place_definition(
@@ -67,7 +67,7 @@ public machine resolve_place_definition(
 public machine can_apply_discreteness(
     premise_kind: u8,
     goal_kind: u8
-) -> bool {
+) -> bool8 {
     |ord|::can_apply_discreteness(premise_kind, goal_kind)
 }
 
@@ -81,10 +81,10 @@ public machine plan_endpoint_substitution(
 public machine classify_order_derivation(
     premise_kind: u8,
     goal_kind: u8,
-    discreteness_cert_ok: bool,
-    size_ok: bool,
-    fixed_lift_ok: bool,
-    upper_primitive_ok: bool
+    discreteness_cert_ok: bool8,
+    size_ok: bool8,
+    fixed_lift_ok: bool8,
+    upper_primitive_ok: bool8
 ) -> u8 {
     |ord|::classify_order_derivation(premise_kind, goal_kind, discreteness_cert_ok, size_ok, fixed_lift_ok, upper_primitive_ok)
 }

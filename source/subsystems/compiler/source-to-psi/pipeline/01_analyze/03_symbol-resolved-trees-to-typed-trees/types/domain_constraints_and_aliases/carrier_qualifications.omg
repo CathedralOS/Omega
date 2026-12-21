@@ -12,23 +12,23 @@ public const ALIAS_PLAN_EXPAND_AND_DEDUP: u32 = 2u32;
 public data RefinementParentRow [copy] {
     domain_symbol: u32;
     parent_symbol: u32;
-    has_parent: bool;
+    has_parent: bool8;
 }
 
 public data QualifiedDomainEntry [copy] {
     symbol: u32;
     instance_identity: u64;
-    is_parameterless: bool;
+    is_parameterless: bool8;
 }
 
 public data CandidateQualRequirement [copy] {
     candidate_symbol: u32;
-    canonical_indices_valid: bool;
-    target_is_constrained: bool;
+    canonical_indices_valid: bool8;
+    target_is_constrained: bool8;
     requires_policy: u8;
     required_domain_symbol: u32;
     required_instance_identity: u64;
-    required_domain_is_parameterless: bool;
+    required_domain_is_parameterless: bool8;
 }
 
 machine find_refinement_row(
@@ -55,7 +55,7 @@ machine symbol_already_in_chain(
     count: u64,
     target: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= count
     requires count <= out.length
     terminates by count - cursor {
@@ -117,7 +117,7 @@ machine policy_slice_contains(
     policies: @[u8],
     target: u8,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= policies.length
     terminates by policies.length - cursor {
     transition cursor == policies.length {
@@ -135,18 +135,18 @@ machine scan_qualified_domains(
     available: @[QualifiedDomainEntry],
     symbol: u32,
     expected_identity: u64,
-    is_parameterless: bool,
+    is_parameterless: bool8,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= available.length
     terminates by available.length - cursor {
     transition cursor == available.length {
         true -> false,
         false -> {
             let entry: QualifiedDomainEntry = available[cursor];
-            let sym_eq: bool = entry.symbol == symbol;
-            let fast_ok: bool = sym_eq && is_parameterless && entry.is_parameterless;
-            let exact_ok: bool = sym_eq && (entry.instance_identity == expected_identity);
+            let sym_eq: bool8 = entry.symbol == symbol;
+            let fast_ok: bool8 = sym_eq && is_parameterless && entry.is_parameterless;
+            let exact_ok: bool8 = sym_eq && (entry.instance_identity == expected_identity);
             transition fast_ok || exact_ok {
                 true -> true,
                 false -> scan_qualified_domains(available, symbol, expected_identity, is_parameterless, cursor + 1u64)
@@ -160,8 +160,8 @@ public machine check_qualification_contains_domain(
     available: @[QualifiedDomainEntry],
     symbol: u32,
     expected_identity: u64,
-    is_parameterless: bool
-) -> bool {
+    is_parameterless: bool8
+) -> bool8 {
     scan_qualified_domains(available, symbol, expected_identity, is_parameterless, 0u64)
 }
 
@@ -181,14 +181,14 @@ machine compact_possible_candidates(
         true -> write_cursor,
         false -> {
             let cand: CandidateQualRequirement = candidates[read_cursor];
-            let keep: bool = match cand.canonical_indices_valid {
+            let keep: bool8 = match cand.canonical_indices_valid {
                 false -> false,
                 true -> {
                     match cand.target_is_constrained {
                         false -> true,
                         true -> {
-                            let pol_ok: bool = (cand.requires_policy == 0u8) || policy_slice_contains(available_policies, cand.requires_policy, 0u64);
-                            let dom_ok: bool = (cand.required_domain_symbol == QUAL_ABSENT) || check_qualification_contains_domain(
+                            let pol_ok: bool8 = (cand.requires_policy == 0u8) || policy_slice_contains(available_policies, cand.requires_policy, 0u64);
+                            let dom_ok: bool8 = (cand.required_domain_symbol == QUAL_ABSENT) || check_qualification_contains_domain(
                                 available_domains,
                                 cand.required_domain_symbol,
                                 cand.required_instance_identity,
@@ -223,8 +223,8 @@ public machine retain_possible_domain_candidates_in_place(
 
 // Mirrors `domain_aliases::expand_domain_reference` entry routing.
 public machine plan_domain_alias_expansion(
-    resolved_is_alias: bool,
-    typed_alias_expanded_ready: bool
+    resolved_is_alias: bool8,
+    typed_alias_expanded_ready: bool8
 ) -> u32 {
     transition resolved_is_alias {
         false -> ALIAS_PLAN_NON_ALIAS,
@@ -263,9 +263,9 @@ public machine classify_integer_carrier_family_eligibility(
     required_family: u8,
     carrier_kind: u8,
     fixed_width_bits: u64,
-    param_has_integer_premise: bool,
-    param_has_unsigned_premise: bool,
-    param_has_signed_premise: bool
+    param_has_integer_premise: bool8,
+    param_has_unsigned_premise: bool8,
+    param_has_signed_premise: bool8
 ) -> u8 {
     match carrier_kind {
         1u8 ->
@@ -323,12 +323,12 @@ public machine classify_integer_carrier_family_eligibility(
 // enforces `!carrier.qualified` at both open generic declarations and closed call sites
 // (rejecting domain-qualified carriers, policy integers, and qualified aliases).
 public machine validate_fixed_width_query_carrier(
-    carrier_is_fixed_integer: bool,
+    carrier_is_fixed_integer: bool8,
     fixed_width_bits: u64,
-    has_domain_qualification: bool,
-    has_arithmetic_policy: bool,
-    alias_adds_qualification: bool
-) -> bool {
+    has_domain_qualification: bool8,
+    has_arithmetic_policy: bool8,
+    alias_adds_qualification: bool8
+) -> bool8 {
     carrier_is_fixed_integer && fixed_width_bits > 0u64 && !has_domain_qualification && !has_arithmetic_policy && !alias_adds_qualification
 }
 
@@ -336,8 +336,8 @@ public machine validate_fixed_width_query_carrier(
 // `Destination::DomainMembership` carrier mismatch, prepend the contract-clause
 // `"domain declared on another carrier: "` prefix.
 public machine should_prefix_domain_carrier_contract_mismatch(
-    in_contract: bool,
-    is_domain_membership_destination: bool
-) -> bool {
+    in_contract: bool8,
+    is_domain_membership_destination: bool8
+) -> bool8 {
     in_contract && is_domain_membership_destination
 }

@@ -25,7 +25,7 @@ public machine merge_sorted_usage_advisories(
     left_rows: @[|usage|::UsageAdvisoryRow],
     right_rows: @[|usage|::UsageAdvisoryRow],
     output: @mutable |usage|::MergedUsageTable
-) -> bool
+) -> bool8
     reaches none {
     |usage|::merge_sorted_usage_advisories(left_rows, right_rows, output)
 }
@@ -58,17 +58,17 @@ public machine count_unused_warnings_in_slice(
 }
 
 public machine source_matches_advisory_scope(
-    is_user_origin: bool,
+    is_user_origin: bool8,
     file_dependency_scope: u8,
     roots: |usage|::AdvisoryRootsSpec
-) -> bool
+) -> bool8
     reaches none {
     |usage|::source_matches_advisory_scope(is_user_origin, file_dependency_scope, roots)
 }
 
 public machine is_build_entry_machine_name(
     declaration_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |usage|::is_build_entry_machine_name(declaration_name)
 }
@@ -76,25 +76,25 @@ public machine is_build_entry_machine_name(
 public machine is_advisory_entry_root(
     declaration_kind: u8,
     source_id: u64,
-    has_attached_data: bool,
+    has_attached_data: bool8,
     declaration_name: @[u8],
     roots: |usage|::AdvisoryRootsSpec,
     selected_product_entry_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |usage|::is_advisory_entry_root(declaration_kind, source_id, has_attached_data, declaration_name, roots, selected_product_entry_name)
 }
 
 public machine observe_side_table_declaration_advisory(
-    is_user_origin: bool,
+    is_user_origin: bool8,
     file_dependency_scope: u8,
     declaration_kind: u8,
     source_id: u64,
-    has_attached_data: bool,
+    has_attached_data: bool8,
     declaration_name: @[u8],
     roots: |usage|::AdvisoryRootsSpec,
     selected_product_entry_name: @[u8],
-    used_by_slot_or_symbol: bool
+    used_by_slot_or_symbol: bool8
 ) -> u8
     reaches none {
     |usage|::observe_side_table_declaration_advisory(

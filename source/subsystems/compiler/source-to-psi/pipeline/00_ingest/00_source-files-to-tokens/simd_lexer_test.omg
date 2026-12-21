@@ -38,7 +38,7 @@ public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -63,8 +63,8 @@ machine assert_all_four_agree(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool {
-    let ok_oracle: bool = |lex|::lex_slice(src, ts);
+) -> bool8 {
+    let ok_oracle: bool8 = |lex|::lex_slice(src, ts);
     let drained: |ing|::TokenCursor = |cur00|::cursor_drain_count(src, 0u64, src.length);
     let soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(src, 0u64, src.length, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     let n: u64 = ts.count;
@@ -80,7 +80,7 @@ machine assert_all_four_agree(
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= 512u64 && n < 4096u64 {
         mutable cur: |ing|::TokenCursor = |cur00|::cursor_init(src);
         walk(src, @mutable cur, ts, kinds, starts, lens, 0u64, n)
@@ -95,7 +95,7 @@ machine assert_all_four_agree(
         lens: @mutable [u32; 512],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires i <= n && n <= 512u64 && n < 4096u64
         terminates by n - i {
         match i < n {
@@ -103,10 +103,10 @@ machine assert_all_four_agree(
                 let before: u32 = cur.tokens_yielded;
                 let peeked: |lex|::Token = |cur00|::cursor_peek(src, cur);
                 let again: |lex|::Token = |cur00|::cursor_peek(src, cur);
-                let stable: bool = before == cur.tokens_yielded && peeked.kind == again.kind && peeked.start == again.start && peeked.len == again.len;
+                let stable: bool8 = before == cur.tokens_yielded && peeked.kind == again.kind && peeked.start == again.start && peeked.len == again.len;
                 let ctok: |lex|::Token = |cur00|::cursor_next(src, cur);
                 let otok: |lex|::Token = ts.tokens[i + 1u64];
-                let k_ok: bool = stable && !cur.err && peeked.kind == ctok.kind && peeked.start == ctok.start && peeked.len == ctok.len && (cur.tokens_yielded as u64) == i + 1u64
+                let k_ok: bool8 = stable && !cur.err && peeked.kind == ctok.kind && peeked.start == ctok.start && peeked.len == ctok.len && (cur.tokens_yielded as u64) == i + 1u64
                     && ctok.kind == otok.kind && ctok.start == otok.start && ctok.len == otok.len && (kinds[i] as u16) == otok.kind && (starts[i] as u64) == otok.start
                     && (lens[i] as u64) == otok.len;
                 transition k_ok {
@@ -121,7 +121,7 @@ machine assert_all_four_agree(
     machine check_eof(
         src: @[u8],
         cur: @mutable |ing|::TokenCursor
-    ) -> bool {
+    ) -> bool8 {
         let before: u32 = cur.tokens_yielded;
         let peeked: |lex|::Token = |cur00|::cursor_peek(src, cur);
         let eof: |lex|::Token = |cur00|::cursor_next(src, cur);
@@ -134,7 +134,7 @@ machine test_keywords_and_near_matches(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool {
+) -> bool8 {
     // All 34 keywords + near-miss identifiers across multiple 64-byte SIMD chunks.
     let src: [u8; 330] = "as in asm let use data true case move some false trait const crash match write block public blocks domain machine mutable ensures reaches crashes invokes suspend clobbers requires boundary suspends satisfies transition terminates transitions terminating as_ lett satisfie machine_x let1 const0 public2 true_ false_ domain_id x y z";
     assert_all_four_agree(@src[..], ts, kinds, starts, lens)
@@ -145,7 +145,7 @@ machine test_ops_literals_and_comments(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool {
+) -> bool8 {
     // Punctuation, floats, strings, tick identifiers, and nested comments.
     let src: [u8; 303] = "a::b:::c && d&&&e || f == g != h <= i >= j -> k +% -% *% /% %% +| -| *| /| %| +! -! *! /! %! <<    <<% <<| <<!             .. ..= . { } ( ) [ ] ; , @ ~ ^ $ # ? 0 42u64 1.5 123.45 'a 'input \"hello\\nworld\" // line comment with :: and \"quotes\"\n/* outer /* nested */ comment */ let done: u64 = 99u64;       ";
     assert_all_four_agree(@src[..], ts, kinds, starts, lens)
@@ -156,7 +156,7 @@ machine test_chunk_boundary_alignments(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool {
+) -> bool8 {
     let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
     sweep(@src[..], ts, kinds, starts, lens, 0u64)
 
@@ -167,14 +167,14 @@ machine test_chunk_boundary_alignments(
         starts: @mutable [u32; 512],
         lens: @mutable [u32; 512],
         off: u64
-    ) -> bool
+    ) -> bool8
         requires src.length == 199u64 && off <= 65u64
         terminates by 65u64 - off {
         match off < 65u64 {
             true -> {
                 let b: u8 = src[off];
-                let is_safe_start: bool = b == 32u8 || off == 0u64;
-                let ok: bool = match is_safe_start {
+                let is_safe_start: bool8 = b == 32u8 || off == 0u64;
+                let ok: bool8 = match is_safe_start {
                     true -> assert_all_four_agree(@src[off..199u64], ts, kinds, starts, lens),
                     _ -> true
                 };
@@ -192,7 +192,7 @@ machine test_negative_twins(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool {
+) -> bool8 {
     // 1. Unterminated string across 64-byte SIMD chunk.
     let s1: [u8; 92] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64; \"unterminated\n  ";
     let d1: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s1[..], 0u64, 92u64);
@@ -335,11 +335,11 @@ machine test_packed_soa_and_fnv1a(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool {
+) -> bool8 {
     let src: [u8; 199] = "public machine foo<'a>(x: u64, y: u64) -> u64 requires x <= y && y != 0u64 terminates? { let z: u64 = (x +% y) <<% 2u64; /* nested /* cmt */ end */ let s: @[u8] = \"ok\"; // tail\n transition z == 1.5 }";
     mutable copy_buf: [u8; 199];
     |par00|::copy_bytes_simd(@mutable copy_buf[..], 0u64, @src[..], 0u64, 199u64);
-    let copy_ok: bool = bytes_eq(@src[..], @copy_buf[..], 0u64, 199u64);
+    let copy_ok: bool8 = bytes_eq(@src[..], @copy_buf[..], 0u64, 199u64);
 
     let r_soa: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@copy_buf[..], 0u64, 199u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
     mutable p_kinds: [u8; 512];
@@ -362,7 +362,7 @@ machine test_packed_soa_and_fnv1a(
         b: @[u8],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= a.length, n <= b.length, i <= n
         reaches none
         terminates by n - i {
@@ -487,7 +487,7 @@ machine check_token_lanes(
     kinds: @mutable [u8; 512],
     starts: @mutable [u32; 512],
     lens: @mutable [u32; 512]
-) -> bool
+) -> bool8
     requires spelling.length <= 144u64 && expected.length <= 512u64 && lane_index < 13u64
     terminates by 12u64 - lane_index {
     // Exercise both sides of each 16-byte lane boundary and the 64-byte chunk edge.
@@ -517,7 +517,7 @@ machine check_token_lanes(
     mutable packed_spans: [u8; 4096];
     let packed: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(src, 0u64, src.length, @mutable packed_kinds[..], @mutable packed_spans[..]);
     mutable cursor: |ing|::TokenCursor = |cur00|::cursor_init(src);
-    let good: bool = !count.err && result.ok && packed.ok && (count.tokens_yielded as u64) == expected.length && result.count == expected.length
+    let good: bool8 = !count.err && result.ok && packed.ok && (count.tokens_yielded as u64) == expected.length && result.count == expected.length
         && packed.count == expected.length && check_tokens(src, @mutable cursor, expected, offset, 0u64, kinds, starts, lens, @packed_kinds, @packed_spans);
     transition {
         !good -> false,
@@ -536,7 +536,7 @@ machine check_token_lanes(
         lens: @[u32; 512],
         packed_kinds: @[u8; 512],
         packed_spans: @[u8; 4096]
-    ) -> bool
+    ) -> bool8
         requires i <= expected.length && expected.length <= 512u64
         terminates by expected.length - i {
         match i < expected.length {
@@ -546,7 +546,7 @@ machine check_token_lanes(
                 let token: |lex|::Token = |cur00|::cursor_next(src, cursor);
                 let packed: u64 = |bytes|::load_u64_le(@packed_spans[..], i * 8u64);
                 let want_packed: u64 = start | (want.len <<% 32u64);
-                let same: bool = token.kind == want.kind && token.start == start && token.len == want.len && (kinds[i] as u16) == want.kind && (starts[i] as u64) == start
+                let same: bool8 = token.kind == want.kind && token.start == start && token.len == want.len && (kinds[i] as u16) == want.kind && (starts[i] as u64) == start
                     && (lens[i] as u64) == want.len && (packed_kinds[i] as u16) == want.kind && packed == want_packed;
                 transition same {
                     true -> check_tokens(src, cursor, expected, offset, i + 1u64, kinds, starts, lens, packed_kinds, packed_spans),
@@ -560,7 +560,7 @@ machine check_token_lanes(
     machine check_eof(
         src: @[u8],
         cursor: @mutable |ing|::TokenCursor
-    ) -> bool {
+    ) -> bool8 {
         let eof: |lex|::Token = |cur00|::cursor_next(src, cursor);
         eof.kind == |lex|::TOK_EOF && !cursor.err
     }

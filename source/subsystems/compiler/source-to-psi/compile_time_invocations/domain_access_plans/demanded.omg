@@ -98,16 +98,16 @@ public data SymbolMeta [copy] {
     symbol: |reflection|::SymbolKey;
     kind: u8;
     parent_symbol: |reflection|::SymbolKey;
-    is_builtin_type_atom: bool;
+    is_builtin_type_atom: bool8;
     core_vocabulary: u8;
     sealed_intrinsic: u8;
-    is_layout_storage_name: bool;
-    is_access_borrow_factory: bool;
+    is_layout_storage_name: bool8;
+    is_access_borrow_factory: bool8;
     instantiation_template: |reflection|::SymbolKey;
     instantiation_binding_application: u32;
     refusal_declaration: |reflection|::SymbolKey;
-    subject_check_ok: bool;
-    subject_matches: bool;
+    subject_check_ok: bool8;
+    subject_matches: bool8;
 }
 
 public data StaticArgumentNode [copy] {
@@ -131,26 +131,26 @@ public data TypeReferenceNodeRecord [copy] {
     arguments_length: u64;
     alias_apps_start: u64;
     alias_apps_length: u64;
-    has_layout_storage_args: bool;
+    has_layout_storage_args: bool8;
 }
 
 public data StaticTypeBindingRecord [copy] {
     application_handle: u32;
-    is_valid_application: bool;
+    is_valid_application: bool8;
     type_reference: u32;
 }
 
 public data ProofFactRecord [copy] {
     kind: u8;
     domain_symbol: |reflection|::SymbolKey;
-    has_domain_arguments: bool;
+    has_domain_arguments: bool8;
     value_expression: u32;
 }
 
 public data SignatureContractRecord [copy] {
     kind: u8;
-    has_keyword_source_span: bool;
-    has_binding: bool;
+    has_keyword_source_span: bool8;
+    has_binding: bool8;
     facts_start: u64;
     facts_length: u64;
 }
@@ -169,15 +169,15 @@ public data DomainArenaEntry [copy] {
     handle_index: u32;
     symbol: |reflection|::SymbolKey;
     target_type: u32;
-    has_access_policy: bool;
+    has_access_policy: bool8;
     policy_plan_judgment: u8;
     policy_root_node: u32;
-    is_build_prelude: bool;
-    has_deferred_refusal: bool;
+    is_build_prelude: bool8;
+    has_deferred_refusal: bool8;
     facts_start: u64;
     facts_length: u64;
-    has_alias: bool;
-    alias_expand_ok: bool;
+    has_alias: bool8;
+    alias_expand_ok: bool8;
     alias_members_start: u64;
     alias_members_length: u64;
     inherited_start: u64;
@@ -187,7 +187,7 @@ public data DomainArenaEntry [copy] {
 public data DataFieldRecord [copy] {
     field_symbol: |reflection|::SymbolKey;
     type_reference: u32;
-    is_variant_payload: bool;
+    is_variant_payload: bool8;
 }
 
 public data DataDefinitionRecord [copy] {
@@ -218,7 +218,7 @@ public data MachineRecord [copy] {
     contracts_length: u64;
     states_start: u64;
     states_length: u64;
-    is_generic: bool;
+    is_generic: bool8;
 }
 
 public data TraitSignatureRecord [copy] {
@@ -251,7 +251,7 @@ public data ConstDeclarationRecord [copy] {
 
 public data MeasureRecord [copy] {
     symbol: |reflection|::SymbolKey;
-    has_parameter: bool;
+    has_parameter: bool8;
     parameter_type: u32;
     return_type: u32;
     body_exprs_start: u64;
@@ -270,8 +270,8 @@ public data OperatorRecord [copy] {
 public data ExpressionNodeRecord [copy] {
     kind: u8;
     symbol: |reflection|::SymbolKey;
-    reserved_result_valid: bool;
-    static_application_valid: bool;
+    reserved_result_valid: bool8;
+    static_application_valid: bool8;
     constructed_type: u32;
     required_type: u32;
     materialization_source: u32;
@@ -304,7 +304,7 @@ public data DestructurePatternRecord [copy] {
     head_expr: u32;
     guard_expr: u32;
     condition_expr: u32;
-    has_fields: bool;
+    has_fields: bool8;
     equal_exprs_start: u64;
     equal_exprs_length: u64;
 }
@@ -334,8 +334,8 @@ public data StatementNodeRecord [copy] {
     kind: u8;
     local_symbol: |reflection|::SymbolKey;
     local_type: u32;
-    local_is_mutable: bool;
-    local_has_pattern_fields: bool;
+    local_is_mutable: bool8;
+    local_has_pattern_fields: bool8;
     primary_expr: u32;
     secondary_expr: u32;
     target_symbol: |reflection|::SymbolKey;
@@ -347,7 +347,7 @@ public data StatementNodeRecord [copy] {
     transition_targets_start: u64;
     transition_targets_length: u64;
     assembly_fact_index: u64;
-    has_assembly_fact: bool;
+    has_assembly_fact: bool8;
 }
 
 public data BoundaryEntryBinding [copy] {
@@ -365,8 +365,8 @@ public data SymbolPair [copy] {
 
 public data SpecializationReceiptRecord [copy] {
     template_symbol: |reflection|::SymbolKey;
-    binding_valid: bool;
-    has_closed_requirement: bool;
+    binding_valid: bool8;
+    has_closed_requirement: bool8;
     requirement_template: |reflection|::SymbolKey;
     requirement_signature: |reflection|::SymbolKey;
     instance_symbol: |reflection|::SymbolKey;
@@ -384,8 +384,8 @@ public data CandidateDomain [copy] {
     handle_index: u32;
     domain_entry_index: u64;
     domain_symbol: |reflection|::SymbolKey;
-    is_scalar: bool;
-    demanded: bool;
+    is_scalar: bool8;
+    demanded: bool8;
 }
 
 public data CandidateIndexEntry [copy] {
@@ -508,7 +508,7 @@ public machine is_scalar_domain(
     visited_type_epochs: @mutable [u32],
     current_epoch: u32,
     scratch_type_stack: @mutable [u32]
-) -> bool
+) -> bool8
     reaches none {
     match target_type == INVALID_HANDLE || scratch_type_stack.length == 0u64 {
         true -> false,
@@ -538,7 +538,7 @@ public machine is_layout_storage_type(
     symbol_metas: @[SymbolMeta],
     type_nodes: @[TypeReferenceNodeRecord],
     base_type: u32
-) -> bool
+) -> bool8
     reaches none {
     let unwrapped: u32 = unwrap_constrained(type_nodes, base_type);
     let position: u64 = unwrapped as u64;
@@ -566,7 +566,7 @@ public machine is_layout_storage_type(
 public machine is_access_vocabulary_call(
     symbol_metas: @[SymbolMeta],
     target_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     match !|reflection|::symbol_key_is_valid(target_symbol) {
         true -> false,
@@ -576,9 +576,9 @@ public machine is_access_vocabulary_call(
                 true -> false,
                 false -> {
                     let meta: SymbolMeta = symbol_metas[meta_index];
-                    let vocab_match: bool = meta.core_vocabulary == |reflection|::CORE_VOCAB_ACCESS_CUSTODY || meta.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT
+                    let vocab_match: bool8 = meta.core_vocabulary == |reflection|::CORE_VOCAB_ACCESS_CUSTODY || meta.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT
                         || meta.core_vocabulary == |reflection|::CORE_VOCAB_EXTENT_DOMAIN || meta.core_vocabulary == |reflection|::CORE_VOCAB_RUN;
-                    let intrinsic_match: bool = meta.sealed_intrinsic == SEALED_INTRINSIC_OWNED_ACTIVATION || meta.sealed_intrinsic == SEALED_INTRINSIC_EMPTY_RUN_RELEASE
+                    let intrinsic_match: bool8 = meta.sealed_intrinsic == SEALED_INTRINSIC_OWNED_ACTIVATION || meta.sealed_intrinsic == SEALED_INTRINSIC_EMPTY_RUN_RELEASE
                         || meta.sealed_intrinsic == SEALED_INTRINSIC_COMPILER_PRIMITIVE;
                     vocab_match || intrinsic_match
                 }
@@ -590,7 +590,7 @@ public machine is_access_vocabulary_call(
 public machine is_access_vocabulary_call_or_template(
     symbol_metas: @[SymbolMeta],
     target_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     match is_access_vocabulary_call(symbol_metas, target_symbol) {
         true -> true,
@@ -619,7 +619,7 @@ public machine is_synthesized_parameter_domain_contract(
     params: @[ParameterRecord],
     signature: TraitSignatureRecord,
     contract: SignatureContractRecord
-) -> bool
+) -> bool8
     reaches none {
     match contract.has_keyword_source_span || contract.kind != CONTRACT_KIND_REQUIRES || contract.has_binding || contract.facts_length == 0u64 {
         true -> false,
@@ -648,7 +648,7 @@ public machine signature_requires_all_parameters(
     params: @[ParameterRecord],
     contracts: @[SignatureContractRecord],
     signature: TraitSignatureRecord
-) -> bool
+) -> bool8
     reaches none {
     match signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start {
         false -> false,
@@ -700,7 +700,7 @@ public machine demand_domain(
 // `Run`/`Extent`/`ExtentDomain`/`AccessCustody` generic arguments switch cleanly to full-domain mode without recursion!
 public data TypeScanFrame [copy] {
     type_handle: u32;
-    only_scalar_or_layout: bool;
+    only_scalar_or_layout: bool8;
 }
 
 public machine scan_type_domains(
@@ -714,8 +714,8 @@ public machine scan_type_domains(
     constraint_domains: @[|reflection|::SymbolKey],
     type_arg_pool: @[u32],
     root_type: u32,
-    only_scalar_or_layout_storage: bool,
-    unwrap_reference: bool,
+    only_scalar_or_layout_storage: bool8,
+    unwrap_reference: bool8,
     candidates: @mutable [CandidateDomain],
     candidate_index: @[CandidateIndexEntry],
     candidate_count: u64,
@@ -810,7 +810,7 @@ public machine demanded_policy_domains(
     initial_entries_and_roots: @[|reflection|::SymbolKey],
     bindings: @[BoundaryEntryBinding],
     visible_params: @[ParameterOccurrence],
-    has_subjects: bool,
+    has_subjects: bool8,
     selected_provider_targets: @[SymbolPair],
     direct_supply_targets: @[SymbolPair],
     generic_supplied_methods: @[SymbolPair],
@@ -834,7 +834,7 @@ public machine demanded_policy_domains(
     seen_expr_epochs: @mutable [u32],
     scratch_worklist: @mutable [WorkItem],
     scratch_specialized_calls: @mutable [SymbolPair],
-    visited_dep_rows: @mutable [bool],
+    visited_dep_rows: @mutable [bool8],
     seen_unindexed: @mutable [|reflection|::SymbolKey],
     output_handles: @mutable [u32]
 ) -> DemandOutcome

@@ -28,7 +28,7 @@ public machine with_token_input_bufs<const Test: TokenInputTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -84,7 +84,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     machine check_limit(
         stream: @|cm|::CompactTokenStream,
         cursor: |ti|::ParserCursor,
-        at_end: bool
+        at_end: bool8
     )
         crashes? Trap {
         transition |ti|::cursor_deepen(stream, cursor) {
@@ -433,14 +433,14 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, hexadecimal, 1u32));
     |cm|::stream_finish(@mutable bufs.stream);
     let cursor: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 5u32);
-    let parsed: bool = match |lit|::take_integer_literal(source, @bufs.stream, cursor) {
+    let parsed: bool8 = match |lit|::take_integer_literal(source, @bufs.stream, cursor) {
         |lit|::IntegerResult::Taken { value, digits, rest } ->
             value.magnitude == 255 && value.has_landing && value.landing.landed_type.carrier.width == 13 && digits.start == 3 && digits.end == 7
                 && rest.pos == 2,
         _ -> false
     };
     require_true(parsed);
-    let decimal_ok: bool = match parse_suffixed_integer("42u64", |cm|::NUM_BASE_DECIMAL, cursor) {
+    let decimal_ok: bool8 = match parse_suffixed_integer("42u64", |cm|::NUM_BASE_DECIMAL, cursor) {
         |lit|::IntegerResult::Taken { value, digits,.. } -> value.magnitude == 42 && digits.end == 2,
         _ -> false
     };
@@ -457,7 +457,7 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
 
     machine invalid_integer(
         parsed: |lit|::IntegerResult
-    ) -> bool {
+    ) -> bool8 {
         match parsed {
             |lit|::IntegerResult::Invalid -> true,
             _ -> false
@@ -466,7 +466,7 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
 
     machine unknown_suffix(
         parsed: |lit|::IntegerResult
-    ) -> bool {
+    ) -> bool8 {
         match parsed {
             |lit|::IntegerResult::UnknownSuffix -> true,
             _ -> false
@@ -492,7 +492,7 @@ public machine test_wired_all_token_input_entrypoints(
     crashes? Trap {
     // token_input: cursor_new, cursor_code, cursor_advance
     |cm|::stream_init(@mutable bufs.stream, 3u32);
-    let p0: bool = |cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32);
+    let p0: bool8 = |cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32);
     require_true(p0);
     |cm|::stream_finish(@mutable bufs.stream);
     let cur0: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 5u32);
@@ -500,7 +500,7 @@ public machine test_wired_all_token_input_entrypoints(
     let cur1: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cur0);
     require_true(|ti|::cursor_code(@bufs.stream, cur1) == |cm|::TAG_INVALID);
 
-    let flt_bad: bool = match |lit|::take_float_text("foo", @bufs.stream, cur0) {
+    let flt_bad: bool8 = match |lit|::take_float_text("foo", @bufs.stream, cur0) {
         |lit|::FloatResult::Invalid -> true,
         _ -> false
     };

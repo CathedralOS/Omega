@@ -27,7 +27,7 @@ public machine verifier_verify_affine_fences_and_permissions_slices(
 
 public machine verifier_verify_affine_moves_and_access_slices(
     config: @|affine_verifier|::AffineMovesAndAccessScalarConfig,
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     op_events: @[|transferred_moves|::OpEventRow],
     moves: @[|transferred_moves|::MoveRow],
     move_paths: @[u64]
@@ -107,7 +107,7 @@ public machine verifier_verify_suspension_loans_and_frontier_slices(
     loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
     materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
     birth_handles_scratch: @mutable [u64],
-    birth_emitted_scratch: @mutable [bool],
+    birth_emitted_scratch: @mutable [bool8],
     parent_handles_scratch: @mutable [u64],
     frontier_op_defs: @[u64],
     frontier_op_uses: @[u64]

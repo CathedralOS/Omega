@@ -9,7 +9,7 @@ public trait SubjectTextFramingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -416,7 +416,7 @@ machine slices_equal_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
@@ -434,7 +434,7 @@ machine slices_equal_loop(
 machine slices_equal(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length == b.length {
         false -> false,
         true -> slices_equal_loop(a, b, 0u64)
@@ -445,7 +445,7 @@ machine span_matches(
     pool: @[u8],
     span: |scw|::WireSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let off: u64 = span.offset;
     let len: u64 = span.length;
     transition off <= pool.length && len <= pool.length - off {
@@ -500,7 +500,7 @@ machine find_pattern_at(
     haystack: @[u8],
     needle: @[u8],
     pos: u64
-) -> bool {
+) -> bool8 {
     transition needle.length <= haystack.length && pos <= haystack.length - needle.length {
         false -> false,
         true -> {

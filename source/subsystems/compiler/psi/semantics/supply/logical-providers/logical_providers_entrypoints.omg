@@ -29,6 +29,6 @@ public machine logical_providers_has_sealed_external_for_choice(
     provider_declaration: u32,
     provider_identity: u32,
     provider_package: u32
-) -> bool {
+) -> bool8 {
     |logical_providers|::has_sealed_external_for_choice(supplies, provider_declaration, provider_identity, provider_package)
 }

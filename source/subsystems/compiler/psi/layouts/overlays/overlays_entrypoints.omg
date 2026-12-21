@@ -9,7 +9,7 @@ use target_layouts.omg as tl;
 public machine direct_bit_address(
     byte_offset: u64,
     width_bits: u64,
-    little_endian: bool,
+    little_endian: bool8,
     bit: u64
 ) -> u64
     requires byte_offset <= 1000000u64
@@ -66,7 +66,7 @@ public machine overlapping_fields_intersects(
     len: u64,
     a: u32,
     b: u32
-) -> bool
+) -> bool8
     requires len <= pairs.length {
     |tl|::overlapping_fields_intersects(pairs, len, a, b)
 }

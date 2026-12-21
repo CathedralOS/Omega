@@ -80,9 +80,9 @@ public data TerminatorHead [copy] {
     secondary_id: u64;
     tertiary_id: u64;
     aux_tag: u8;
-    has_optional_u32: bool;
+    has_optional_u32: bool8;
     optional_u32: u32;
-    has_optional_id: bool;
+    has_optional_id: bool8;
     optional_id: u64;
     list_count_a: u32;
     list_count_b: u32;
@@ -125,19 +125,19 @@ public machine empty_terminator_head(
 
 public machine is_valid_terminator_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == TAG_RETURN || tag == TAG_CRASH || (tag >= TAG_RETURN_UNIT && tag <= TAG_PRIVILEGE_EXIT)
 }
 
 public machine is_valid_completion_kind(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == COMPLETION_PROCESS_EXIT
 }
 
 public machine is_valid_privilege_exit_kind(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= PRIV_EXIT_SYSTEM_RETURN_FULL
 }
 
@@ -1018,7 +1018,7 @@ machine decode_invoke_no_normal_head(
                                 head: empty_terminator_head()
                             },
                         false -> {
-                            let has_reach: bool = r_opt0.value == 1u8;
+                            let has_reach: bool8 = r_opt0.value == 1u8;
                             let r_reach: ReadU32 = match has_reach {
                                 false -> ReadU32 { code: OK, offset: r_opt0.offset, value: 0u32 },
                                 true -> read_u32_le(buf, r_opt0.offset)
@@ -1045,7 +1045,7 @@ machine decode_invoke_no_normal_head(
                                                         head: empty_terminator_head()
                                                     },
                                                 false -> {
-                                                    let has_contract: bool = r_opt1.value == 1u8;
+                                                    let has_contract: bool8 = r_opt1.value == 1u8;
                                                     let r_contract: ReadId = match has_contract {
                                                         false -> ReadId { code: OK, offset: r_opt1.offset, value: 0u64 },
                                                         true -> read_id(buf, r_opt1.offset)
@@ -1100,7 +1100,7 @@ machine decode_invoke_no_normal_head(
 
 machine codec_status_to_error(
     status: u8,
-    is_encode: bool
+    is_encode: bool8
 ) -> u32 {
     transition {
         status == |codec|::CODEC_OK -> OK,

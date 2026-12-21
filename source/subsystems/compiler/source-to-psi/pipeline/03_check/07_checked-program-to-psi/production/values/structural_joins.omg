@@ -14,7 +14,7 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 public machine exclusive_integer(
     typed: @|types|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
     |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_MUTABLE
         && |storage|::fixed_integer(typed, target)
@@ -30,7 +30,7 @@ public machine parameter(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |projection|::Place {
     let invalid: |projection|::Place = |projection|::Place { .. };
-    let exclusive: bool = exclusive_integer(typed, ty);
+    let exclusive: bool8 = exclusive_integer(typed, ty);
     let storage_type: u32 = match exclusive {
         true -> |types|::type_data_a(@typed.pool, ty),
         false -> ty
@@ -58,8 +58,8 @@ public machine parameter(
 
 machine eligible(
     row: |codec|::PublishedStructuralTypeSpec,
-    exclusive: bool
-) -> bool {
+    exclusive: bool8
+) -> bool8 {
     row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || (!exclusive && row.multiplicity == |tags|::MULTIPLICITY_AFFINE && !row.owns_linear_claim
         && row.no_code_affine_cleanup && row.descriptor_cleanup)
 }
@@ -72,15 +72,15 @@ machine arrivals(
     end: u64,
     target: u64,
     ty: u32,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     terminates by end {
     transition {
         end <= first -> found,
         end > program.blocks.length -> false,
         _ -> {
             let row: |ir|::LoweredBlock = program.blocks[end - 1];
-            let yes: bool = row.term_target_true as u64 == target;
+            let yes: bool8 = row.term_target_true as u64 == target;
             let source: u64 = row.term_val_a as u64;
             transition {
                 row.terminator_kind == |ir|::TERM_BRANCH && (yes || row.term_target_false as u64 == target) -> false,
@@ -99,7 +99,7 @@ public machine argument(
     places: @[|projection|::Place],
     map: @|storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let target: u64 = row.term_target_true as u64;
     let source: u64 = row.term_val_a as u64;
     let arg: u64 = input.struct_arg_count;
@@ -112,7 +112,7 @@ public machine argument(
             let dest: |ir|::LoweredBlock = program.blocks[target -1];
             let at: u64 = dest.inst_start as u64;
             let instruction: |ir|::LoweredInst = program.insts[source - 1];
-            let exclusive: bool = exclusive_integer(typed, instruction.type_id);
+            let exclusive: bool8 = exclusive_integer(typed, instruction.type_id);
             let key: u64 = (instruction.type_id as u64) -| 1;
             transition {
                 dest.inst_count == 0 || at >= program.insts.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM -> false,
@@ -155,7 +155,7 @@ public machine finish(
     layout: @|boolean_edges|::Layout,
     places: @[|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     transition {
         first > program.blocks.length || count > program.blocks.length - first -> false,
         output > input.blocks.rows.length || count > input.blocks.rows.length - output -> false,
@@ -171,7 +171,7 @@ public machine finish(
         places: @[|projection|::Place],
         input: @mutable |codec|::CanonicalPublishInput,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= count
         terminates by count - offset {
         let current: u64 = first +| offset;
@@ -197,7 +197,7 @@ machine attach(
     input: @mutable |codec|::CanonicalPublishInput,
     block_id: u64,
     place: |projection|::Place
-) -> bool {
+) -> bool8 {
     let at: u64 = input.structural_param_count;
     let count: u64 = input.block_ext_count;
     let ext: u64 = find(input, block_id, count);
@@ -249,8 +249,8 @@ public machine receive(
     slot: u64,
     place: |projection|::Place,
     roots: @mutable |cleanup|::BlockRoots,
-    moved: @mutable [bool; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES]
-) -> bool {
+    moved: @mutable [bool8; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES]
+) -> bool8 {
     let storage: u64 = place.storage;
     transition {
         place.id == 0 -> true,
@@ -306,10 +306,10 @@ machine incoming(
     input: @|codec|::CanonicalPublishInput,
     first_block: u64,
     target: u64,
-    moved: @mutable [bool; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES],
+    moved: @mutable [bool8; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES],
     end: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     terminates by end {
     transition {
         end == 0 -> found,
@@ -330,11 +330,11 @@ machine incoming(
 
 machine partition(
     inherited: @|cleanup|::InheritedLocals,
-    moved: @[bool],
+    moved: @[bool8],
     kept: @mutable |cleanup|::InheritedLocals,
     retired: @mutable |cleanup|::InheritedLocals,
     index: u64
-) -> bool
+) -> bool8
     requires index <= inherited.places.length
     terminates by inherited.places.length - index {
     transition {
@@ -373,7 +373,7 @@ machine settle(
     target: u64,
     retired: @|cleanup|::InheritedLocals,
     end: u64
-) -> bool
+) -> bool8
     terminates by end {
     transition {
         end == 0 -> true,

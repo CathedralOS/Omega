@@ -26,7 +26,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -288,7 +288,7 @@ public machine test_instructions_unbounded_slices(
     m34[33u64].direct_callees[0u64] = 100u32;
     m34[33u64].direct_callees_len = 1u64;
 
-    mutable vis40: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable vis40: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable pend40: [u64; 40] = zero_value::<[u64; 40]>();
     let r_hit: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
         @m34[..],
@@ -314,7 +314,7 @@ public machine test_instructions_unbounded_slices(
     require_true(r_iso.ok && !r_iso.can_end);
 
     // Undersized visited (33 < 34) fails closed (ok=false, can_end=true).
-    mutable vis33: [bool; 33] = zero_value::<[bool; 33]>();
+    mutable vis33: [bool8; 33] = zero_value::<[bool8; 33]>();
     let r_oom: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
         @m34[..],
         34u64,
@@ -371,7 +371,7 @@ public machine test_instructions_unbounded_slices(
     require_true(csr_no_prov.ok && !csr_no_prov.can_end);
 
     // Undersized scratch (39 < 40) fails closed.
-    mutable vis39: [bool; 39] = zero_value::<[bool; 39]>();
+    mutable vis39: [bool8; 39] = zero_value::<[bool8; 39]>();
     let csr_oom: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @csr40[..],
         @direct_pool[..],

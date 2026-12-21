@@ -14,13 +14,13 @@ public const SOURCE_REPORT_ERR_INVALID_SPAN: u8 = 2u8;
 public data SourceInspectionSummary [copy] {
     source_kind: u8;
     locator: |ren|::TextSpan;
-    has_transport_profile: bool;
+    has_transport_profile: bool8;
     transport_profile: |ren|::TextSpan;
-    has_requested_rev: bool;
+    has_requested_rev: bool8;
     requested_rev: |ren|::TextSpan;
-    has_resolved_commit: bool;
+    has_resolved_commit: bool8;
     resolved_commit: |ren|::TextSpan;
-    has_resolved_tree: bool;
+    has_resolved_tree: bool8;
     resolved_tree: |ren|::TextSpan;
     content_identity: |ren|::TextSpan;
     file_count: u64;
@@ -50,7 +50,7 @@ machine add_source_measure(
 machine measure_optional_row(
     acc: SourceReportMeasure,
     label_len: u64,
-    present: bool,
+    present: bool8,
     span: |ren|::TextSpan,
     pool: @[u8]
 ) -> SourceReportMeasure {
@@ -68,7 +68,7 @@ machine push_optional_row(
     w: @mutable |ren|::TextWriter,
     out: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     span: |ren|::TextSpan,
     pool: @[u8]
 ) -> u8 {
@@ -144,7 +144,7 @@ public machine render_source_inspection(
             match w.len <= out.length && total.bytes <= out.length - w.len {
                 false -> SOURCE_REPORT_ERR_CAPACITY,
                 _ -> {
-                    let kind_ok: bool = |ren|::writer_push(w, out, @header[..]) == |ren|::RENDER_OK && |ren|::writer_push(w, out, @kind_label[..]) == |ren|::RENDER_OK
+                    let kind_ok: bool8 = |ren|::writer_push(w, out, @header[..]) == |ren|::RENDER_OK && |ren|::writer_push(w, out, @kind_label[..]) == |ren|::RENDER_OK
                         && match summary.source_kind == SOURCE_KIND_GIT {
                         true -> |ren|::writer_push(w, out, @kind_git[..]) == |ren|::RENDER_OK,
                         _ -> |ren|::writer_push(w, out, @kind_local[..]) == |ren|::RENDER_OK

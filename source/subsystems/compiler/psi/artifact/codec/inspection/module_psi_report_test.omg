@@ -64,7 +64,7 @@ public trait ModuleReportTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -127,7 +127,7 @@ machine put_u8(
 machine put_bool(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     require_ok(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
@@ -224,8 +224,8 @@ machine put_minimal_machine_contract(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     contract_id: u64,
-    with_declaration: bool,
-    with_shift_value: bool
+    with_declaration: bool8,
+    with_shift_value: bool8
 )
     crashes? Trap {
     put_id(writer, target, contract_id);
@@ -536,7 +536,7 @@ data ReportFixture [copy] {
     case Populated;
     case Sealed;
     case Crash(cause: u8);
-    case Conditional(nested: bool);
+    case Conditional(nested: bool8);
     case Trapping(primitive: u8);
     case Membership(variant: u64);
     case Boundary;
@@ -767,7 +767,7 @@ machine build_publication_metadata(
 machine build_evidence_section(
     bufs: @mutable ModuleReportTestBufs,
     fp: [u8; 32],
-    with_seal: bool
+    with_seal: bool8
 ) -> u64
     ensures result <= 512u64
     crashes? Trap {
@@ -797,7 +797,7 @@ machine build_evidence_section(
 machine wrap_v4_artifact(
     bufs: @mutable ModuleReportTestBufs,
     sem_len: u64,
-    with_seal: bool
+    with_seal: bool8
 ) -> u64
     requires sem_len <= 4096u64
     ensures result <= 8192u64
@@ -853,7 +853,7 @@ machine wrap_v4_artifact(
 machine slices_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         false -> false,
         true -> eq_loop(left, right, 0u64)
@@ -863,7 +863,7 @@ machine slices_equal(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition {
@@ -897,7 +897,7 @@ machine expect_segment(
 machine verify_populated_report_with_header(
     actual: @[u8],
     fingerprint: @[u8; 32],
-    artifact: bool,
+    artifact: bool8,
     fixture: ReportFixture
 )
     crashes? Trap {
@@ -1026,7 +1026,7 @@ machine verify_populated_report(
 machine check_operation_report(
     bufs: @mutable ModuleReportTestBufs,
     fixture: ReportFixture,
-    valid: bool
+    valid: bool8
 )
     crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], fixture);
@@ -1107,7 +1107,7 @@ public machine test_control_conditional_cleanup(
 
     machine check_branch(
         b: @mutable ModuleReportTestBufs,
-        nested: bool,
+        nested: bool8,
         out: @mutable [u8],
         expected: @[u8]
     )
@@ -1511,7 +1511,7 @@ machine put_rich_machine_contract(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     contract_id: u64,
-    with_declaration: bool
+    with_declaration: bool8
 )
     crashes? Trap {
     // 1. contract_id
@@ -2667,7 +2667,7 @@ public machine test_local_descriptor_and_boundary_calls(
         writer: @mutable |wire|::WireWriter,
         out: @mutable [u8],
         id: u64,
-        local: bool
+        local: bool8
     )
         crashes? Trap {
         put_id(writer, out, id);

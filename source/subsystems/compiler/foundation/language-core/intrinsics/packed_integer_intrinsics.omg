@@ -382,17 +382,17 @@ public const PACKED_BIT_OR_I8X64: u16 = 372u16;
 public const PACKED_BIT_XOR_I8X64: u16 = 373u16;
 
 public data PackedIntegerResult [copy] {
-    found: bool;
+    found: bool8;
     primitive: u16;
 }
 
 public data InterleavedLanesResult [copy] {
-    found: bool;
+    found: bool8;
     lanes: [u8; 8];
 }
 
 public data PackedSealedClassification [copy] {
-    found: bool;
+    found: bool8;
     intrinsic: |sealed_intrinsics|::SealedIntrinsic;
     primitive: u16;
 }
@@ -412,7 +412,7 @@ machine missing_primitive(
 
 public machine packed_integer_is_valid(
     primitive: u16
-) -> bool
+) -> bool8
     reaches none {
     (primitive as u64) < PACKED_INTEGER_PRIMITIVE_COUNT
 }

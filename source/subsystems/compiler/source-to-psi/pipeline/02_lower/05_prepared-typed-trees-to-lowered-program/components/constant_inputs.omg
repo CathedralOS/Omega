@@ -10,9 +10,9 @@ use graph.omg as gr;
 public const UNSELECTED_SLOT: u32 = 4294967295u32;
 
 public data CallSiteArg [copy] {
-    is_slot: bool;
+    is_slot: bool8;
     source_slot: u32;
-    type_matches: bool;
+    type_matches: bool8;
 }
 
 public data PendingSlot [copy] {
@@ -34,9 +34,9 @@ public machine empty_pending_slot(
 // skips table and worklist allocation unless at least one cyclic component exists
 // and at least one cyclic member carries static formal slots.
 public machine should_run_cycle_const_discovery(
-    has_cyclic_component: bool,
-    has_cyclic_static_slots: bool
-) -> bool {
+    has_cyclic_component: bool8,
+    has_cyclic_static_slots: bool8
+) -> bool8 {
     has_cyclic_component && has_cyclic_static_slots
 }
 
@@ -59,7 +59,7 @@ public machine verify_cycle_invariant_const(
     static_slot_masks: @[u64],
     selected: @mutable [u32],
     worklist: @mutable [PendingSlot]
-) -> bool
+) -> bool8
     requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
     requires first_member < count && candidate_slot < 64u32
     requires member_start <= |gr|::MAX_COMPONENT_NODES && member_len <= |gr|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
@@ -72,7 +72,7 @@ public machine verify_cycle_invariant_const(
     clear_members(members, selected, count, member_start, member_start + member_len);
     selected[first_member] = candidate_slot;
     worklist[0] = PendingSlot { callee: first_member as u32, slot: candidate_slot };
-    let ok: bool = drain(
+    let ok: bool8 = drain(
         count,
         edge_count,
         target_comp,
@@ -122,7 +122,7 @@ public machine verify_cycle_invariant_const(
         count: u64,
         pos: u64,
         end_pos: u64
-    ) -> bool
+    ) -> bool8
         requires end_pos <= members.length && count <= selected.length && pos <= end_pos
         terminates by end_pos - pos {
         transition pos < end_pos {
@@ -198,7 +198,7 @@ public machine verify_cycle_invariant_const(
                                             true -> {
                                                 let arg: CallSiteArg = site_args[arg_pos];
                                                 let src_slot: u64 = arg.source_slot as u64;
-                                                let is_static: bool = match arg.is_slot && arg.type_matches && src_slot < 64u64 {
+                                                let is_static: bool8 = match arg.is_slot && arg.type_matches && src_slot < 64u64 {
                                                     true -> ((static_slot_masks[caller] >> src_slot) & 1u64) != 0u64,
                                                     false -> false
                                                 };
@@ -281,7 +281,7 @@ public machine verify_cycle_invariant_const(
         worklist: @mutable [PendingSlot],
         stack_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
         requires machine_components.length >= count && caller_offsets.length >= count + 1u64
         requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64
@@ -369,7 +369,7 @@ public machine verify_cycle_invariant_const_csr(
     static_slot_pool: @[u32],
     selected: @mutable [u32],
     worklist: @mutable [PendingSlot]
-) -> bool
+) -> bool8
     requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
     requires first_member < count && candidate_slot != UNSELECTED_SLOT
     requires member_start <= |gr|::MAX_COMPONENT_NODES && member_len <= |gr|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
@@ -383,7 +383,7 @@ public machine verify_cycle_invariant_const_csr(
     clear_members_csr(members, selected, count, member_start, member_start + member_len);
     selected[first_member] = candidate_slot;
     worklist[0u64] = PendingSlot { callee: first_member as u32, slot: candidate_slot };
-    let ok: bool = drain_csr(
+    let ok: bool8 = drain_csr(
         count,
         edge_count,
         target_comp,
@@ -434,7 +434,7 @@ public machine verify_cycle_invariant_const_csr(
         count: u64,
         pos: u64,
         end_pos: u64
-    ) -> bool
+    ) -> bool8
         requires end_pos <= members.length && count <= selected.length && pos <= end_pos
         terminates by end_pos - pos {
         transition pos < end_pos {
@@ -455,7 +455,7 @@ public machine verify_cycle_invariant_const_csr(
         low_index: u64,
         remaining_span: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires upper_bound <= pool.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
@@ -487,7 +487,7 @@ public machine verify_cycle_invariant_const_csr(
         static_slot_pool: @[u32],
         caller: u64,
         slot: u32
-    ) -> bool
+    ) -> bool8
         requires caller <= |gr|::MAX_COMPONENT_NODES && caller + 1u64 < static_slot_offsets.length
         requires static_slot_pool.length <= 1000000u64 {
         let start: u64 = static_slot_offsets[caller] as u64;
@@ -562,7 +562,7 @@ public machine verify_cycle_invariant_const_csr(
                                             false -> count + 1u64,
                                             true -> {
                                                 let arg: CallSiteArg = site_args[arg_pos];
-                                                let is_static: bool = arg.is_slot && arg.type_matches && arg.source_slot != UNSELECTED_SLOT && caller_has_static_slot(
+                                                let is_static: bool8 = arg.is_slot && arg.type_matches && arg.source_slot != UNSELECTED_SLOT && caller_has_static_slot(
                                                     static_slot_offsets,
                                                     static_slot_pool,
                                                     caller,
@@ -652,7 +652,7 @@ public machine verify_cycle_invariant_const_csr(
         worklist: @mutable [PendingSlot],
         stack_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
         requires machine_components.length >= count && caller_offsets.length >= count + 1u64
         requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64

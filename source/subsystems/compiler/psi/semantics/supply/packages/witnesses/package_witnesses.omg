@@ -29,19 +29,19 @@ public data OpeningRow [copy] {
 
 public data WitnessOccurrence [copy] {
     witness_id: u64;
-    is_opening: bool;
+    is_opening: bool8;
     opening_idx: u64;
     slot: u64;
 }
 
 public data OpeningWitnessState [copy] {
-    is_shared: bool;
+    is_shared: bool8;
     group: u64;
-    observed: bool;
+    observed: bool8;
 }
 
 public data AnchorObservation [copy] {
-    has_anchor: bool;
+    has_anchor: bool8;
     opening_idx: u64;
     operation_id: u64;
 }
@@ -57,35 +57,35 @@ public data WitnessBinding [copy] {
 }
 
 public data CallableBindResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     binding_count: u64;
 }
 
 public data StoreCheckInput [copy] {
-    has_selected_field: bool;
+    has_selected_field: bool8;
     selected_field: u64;
     declared_field: u64;
     declared_identity: u64;
     path_len: u64;
-    last_segment_is_field: bool;
+    last_segment_is_field: bool8;
     last_segment_identity: u64;
     source_record: u64;
     opened_record: u64;
-    same_witnesses: bool;
-    same_storage_version: bool;
-    uses_any_witness: bool;
-    substitution_admits: bool;
+    same_witnesses: bool8;
+    same_storage_version: bool8;
+    uses_any_witness: bool8;
+    substitution_admits: bool8;
 }
 
 data CollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 machine occurrence_less(
     a: WitnessOccurrence,
     b: WitnessOccurrence
-) -> bool {
+) -> bool8 {
     match a.witness_id < b.witness_id {
         true -> true,
         false ->
@@ -323,7 +323,7 @@ machine process_groups(
     occurrences: @[WitnessOccurrence],
     occ_len: u64,
     idx: u64,
-    has_group: bool,
+    has_group: bool8,
     first: WitnessOccurrence,
     types_out: @mutable [u64],
     type_count: u64,
@@ -355,8 +355,8 @@ machine process_groups(
                                 true -> {
                                     let anchor_state: OpeningWitnessState = states[anchor];
                                     let target_state: OpeningWitnessState = states[target];
-                                    let bad_anchor: bool = anchor_state.is_shared && anchor_state.group != anchor;
-                                    let bad_target: bool = target_state.is_shared && target_state.group != anchor;
+                                    let bad_anchor: bool8 = anchor_state.is_shared && anchor_state.group != anchor;
+                                    let bad_target: bool8 = target_state.is_shared && target_state.group != anchor;
                                     match anchor == target || cur.slot != first.slot || bad_anchor || bad_target {
                                         true -> WitnessBuildResult { error_code: ERR_MISMATCHED_TUPLE, type_count: type_count },
                                         false -> {
@@ -381,7 +381,7 @@ machine witness_tuples_equal(
     b_start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     match offset == len {
@@ -421,7 +421,7 @@ machine verify_shared_opening_tuples(
                                 true -> {
                                     let row: OpeningRow = openings[idx];
                                     let origin: OpeningRow = openings[st.group];
-                                    let same_header: bool = row.
+                                    let same_header: bool8 = row.
 
                                     machine == origin.machine && row.record == origin.record && row.witness_len == origin.witness_len;
 
@@ -499,7 +499,7 @@ public machine check_witness_use(
     opening_count: u64,
     opening_idx: u64,
     operation_id: u64,
-    copy_observed_ok: bool
+    copy_observed_ok: bool8
 ) -> u64 {
     match opening_idx < opening_count && opening_idx < states.length {
         false -> ERR_ABSENT_OPENING,
@@ -543,7 +543,7 @@ machine check_copy_evidence_loop(
     states: @[OpeningWitnessState],
     opening_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= opening_count
     terminates by opening_count - idx {
     match idx == opening_count {
@@ -565,7 +565,7 @@ machine check_copy_evidence_loop(
 public machine require_copy_evidence(
     states: @[OpeningWitnessState],
     opening_count: u64
-) -> bool {
+) -> bool8 {
     check_copy_evidence_loop(states, opening_count, 0u64)
 }
 
@@ -574,7 +574,7 @@ machine slice_contains_u64(
     items: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx == items.length {

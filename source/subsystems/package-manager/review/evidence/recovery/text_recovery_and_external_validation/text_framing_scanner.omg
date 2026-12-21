@@ -21,7 +21,7 @@ public machine is_valid_label(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     match start >= end || end > src.length {
         true -> false,
         false -> {
@@ -43,7 +43,7 @@ public machine is_valid_label(
         src: @[u8],
         end: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires end <= src.length
         requires idx <= end
         terminates by end - idx {
@@ -51,7 +51,7 @@ public machine is_valid_label(
             false -> true,
             true -> {
                 let b: u8 = src[idx];
-                let ok: bool = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
+                let ok: bool8 = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
                 match ok {
                     false -> false,
                     true -> walk(src, end, idx + 1u64)
@@ -278,7 +278,7 @@ public machine decode_hex_digest(
     start: u64,
     out: @mutable [u8],
     out_start: u64
-) -> bool {
+) -> bool8 {
     match start > src.length || src.length - start < 64u64 || out_start > out.length || out.length - out_start < 32u64 {
         true -> false,
         false ->
@@ -292,7 +292,7 @@ public machine decode_hex_digest(
         src: @[u8],
         s_idx: u64,
         step: u64
-    ) -> bool
+    ) -> bool8
         requires step <= 64u64
         terminates by 64u64 - step {
         transition step < 64u64 {
@@ -315,7 +315,7 @@ public machine decode_hex_digest(
         out: @mutable [u8],
         o_idx: u64,
         step: u64
-    ) -> bool
+    ) -> bool8
         requires step <= 32u64
         terminates by 32u64 - step {
         transition step < 32u64 {
@@ -390,7 +390,7 @@ public machine scope_bitset_empty(
 
 public machine scope_open(
     state: @mutable ScopeBitset,
-    permits_scalar: bool
+    permits_scalar: bool8
 ) -> u8 {
     match state.depth >= 1024u64 {
         true -> 1u8,
@@ -417,8 +417,8 @@ public machine scope_scalar(
             let top: u64 = state.depth - 1u64;
             let word: u64 = top >> 6u64;
             let bit: u64 = 1u64 << (top & 63u64);
-            let allowed: bool = (state.permits[word] & bit) != 0u64;
-            let used: bool = (state.has_scalar[word] & bit) != 0u64;
+            let allowed: bool8 = (state.permits[word] & bit) != 0u64;
+            let used: bool8 = (state.has_scalar[word] & bit) != 0u64;
             match !allowed || used {
                 true -> 4u8,
                 false -> {

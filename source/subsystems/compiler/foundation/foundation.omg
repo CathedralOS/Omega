@@ -96,7 +96,7 @@ use semantic-records/scalars/integer_types.omg as sity;
 public machine fe_check_site_equals(
     a: @|cs|::CompilerCheckSite,
     b: @|cs|::CompilerCheckSite
-) -> bool {
+) -> bool8 {
     |cs|::check_site_equals(a, b)
 }
 
@@ -107,14 +107,14 @@ public machine fe_check_site_equals_slices(
     b_file: @[u8],
     b_line: u32,
     b_column: u32
-) -> bool {
+) -> bool8 {
     |cs|::check_site_equals_slices(a_file, a_line, a_column, b_file, b_line, b_column)
 }
 
 public machine fe_check_site_format_slice(
     file: @[u8],
     line: u32,
-    reveal_sites: bool,
+    reveal_sites: bool8,
     out: @mutable [u8]
 ) -> |cs|::CheckSiteFormatOutcome
     ensures result.written <= out.length {
@@ -124,13 +124,13 @@ public machine fe_check_site_format_slice(
 // 2. compiler-identity/compiler_identity.omg
 public machine fe_compiler_identity_is_zero(
     id: @|ci|::CompilerIdentity
-) -> bool {
+) -> bool8 {
     |ci|::compiler_identity_is_zero(id)
 }
 
 public machine fe_cargo_outputs_contains(
     probe: |ci|::CargoOutputProbe
-) -> bool {
+) -> bool8 {
     |ci|::cargo_outputs_contains(probe)
 }
 
@@ -166,7 +166,7 @@ public machine fe_timings_init_disabled(
 
 public machine fe_timings_is_enabled(
     t: @|ct|::CompileTimings
-) -> bool {
+) -> bool8 {
     |ct|::timings_is_enabled(t)
 }
 
@@ -185,7 +185,7 @@ public machine fe_record_kernel_verification(
 // 7. numerics/core_integer_operators.omg
 public machine fe_scalar_bin_is_valid(
     op: u8
-) -> bool {
+) -> bool8 {
     |cio|::scalar_bin_is_valid(op)
 }
 
@@ -209,7 +209,7 @@ public machine fe_pred_op_compare_i64(
 public machine fe_clause_carrier_eq(
     a: |clid|::ClauseCarrier,
     b: |clid|::ClauseCarrier
-) -> bool {
+) -> bool8 {
     |clid|::clause_carrier_eq(a, b)
 }
 
@@ -236,7 +236,7 @@ public machine fe_packed_int_binary_plain(
 // 14. semantic-records/scalars/value_operations.omg
 public machine fe_full_prop_is_atomic(
     kind: u8
-) -> bool {
+) -> bool8 {
     |vo|::full_prop_is_atomic(kind)
 }
 
@@ -251,7 +251,7 @@ public machine fe_validate_authored_bit_fragments(
     fragments: @[|astor|::AuthoredBitFragment],
     source_width: u64,
     record_size: u64
-) -> bool {
+) -> bool8 {
     |astor|::validate_authored_bit_fragments(fragments, source_width, record_size)
 }
 
@@ -261,7 +261,7 @@ public machine fe_validate_authored_bit_fragments_with_scratch(
     record_size: u64,
     starts: @mutable [u64],
     ends: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |astor|::validate_authored_bit_fragments_with_scratch(fragments, source_width, record_size, starts, ends)
 }
 
@@ -273,7 +273,7 @@ public machine fe_atomic_cell_boolean(
 
 public machine fe_atomic_cell_is_supported(
     cell: |srec|::AtomicCellType
-) -> bool {
+) -> bool8 {
     |srec|::atomic_cell_is_supported(cell)
 }
 
@@ -296,7 +296,7 @@ public machine fe_par_chunk_count(
 public machine fe_span_decl_key_eq(
     left: |dfnv|::SpanDeclKey,
     right: |dfnv|::SpanDeclKey
-) -> bool {
+) -> bool8 {
     |dfnv|::span_decl_key_eq(left, right)
 }
 
@@ -309,21 +309,21 @@ public machine fe_span_decl_key_hash(
 // 20. language-core/intrinsics/atomic.omg
 public machine fe_memory_ordering_valid_for_load(
     ordering: u8
-) -> bool {
+) -> bool8 {
     |lcat|::memory_ordering_valid_for_load(ordering)
 }
 
 // 21. language-core/intrinsics/packed_integer_intrinsics.omg
 public machine fe_packed_integer_is_valid(
     primitive: u16
-) -> bool {
+) -> bool8 {
     |lcpk|::packed_integer_is_valid(primitive)
 }
 
 // 22. language-core/machine/register_operations.omg
 public machine fe_sysreg_is_writable(
     id: u8
-) -> bool {
+) -> bool8 {
     |lcro|::sysreg_is_writable(id)
 }
 
@@ -337,7 +337,7 @@ public machine fe_asm_scratch_name(
 // 24. measurements/source.omg
 public machine fe_stage_is_valid(
     stage_id: u16
-) -> bool {
+) -> bool8 {
     |msrc|::stage_is_valid(stage_id)
 }
 
@@ -359,14 +359,14 @@ public machine fe_float_proj_from_source_identity(
 public machine fe_float_format_eq(
     a: |fsem|::FloatFormat,
     b: |fsem|::FloatFormat
-) -> bool {
+) -> bool8 {
     |fsem|::float_format_eq(a, b)
 }
 
 // 27. numerics/integer_bounds.omg
 public machine fe_evaluate_integer_bounds(
     steps: @[|ibnd|::IntegerBoundStep],
-    obs_present: @[bool],
+    obs_present: @[bool8],
     obs_values: @[i64]
 ) -> |ibnd|::BoundsEvalResult
     requires obs_present.length == obs_values.length {
@@ -376,13 +376,13 @@ public machine fe_evaluate_integer_bounds(
 // 28. optimization-selections/psi_selections.omg
 public machine fe_psi_opt_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     |osel|::psi_opt_valid(tag)
 }
 
 public machine fe_psi_selections_is_empty(
     sel: |osel|::PsiOptimizationSelections
-) -> bool {
+) -> bool8 {
     |osel|::psi_selections_is_empty(sel)
 }
 
@@ -390,7 +390,7 @@ public machine fe_psi_selections_is_empty(
 public machine fe_fm_value_eq(
     a: @|fmc|::FloatMeaningValue,
     b: @|fmc|::FloatMeaningValue
-) -> bool {
+) -> bool8 {
     |fmc|::fm_value_eq(a, b)
 }
 
@@ -411,14 +411,14 @@ public machine fe_validate_proof_term_node(
 public machine fe_prop_scalar_type_eq(
     a: |sc|::ScalarTypeDesc,
     b: |sc|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     |props|::scalar_type_eq(a, b)
 }
 
 // 32. semantic-records/scalars/expression_ops.omg
 public machine fe_integer_math_is_leaf(
     kind: u8
-) -> bool {
+) -> bool8 {
     |eops|::integer_math_is_leaf(kind)
 }
 
@@ -432,14 +432,14 @@ public machine fe_scalar_term_rank(
 public machine fe_scalar_type_equals(
     left_type: |sc|::ScalarTypeDesc,
     right_type: |sc|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     |sterms|::scalar_type_equals(left_type, right_type)
 }
 
 // 34. semantic-records/storage/content.omg
 public machine fe_content_projection_scalar_is_leaf(
     scalar_kind: u8
-) -> bool {
+) -> bool8 {
     |scont|::content_projection_scalar_is_leaf(scalar_kind)
 }
 
@@ -447,7 +447,7 @@ public machine fe_content_projection_scalar_is_leaf(
 public machine fe_value_set_contains(
     set: @|vids|::ValueIdOccurrenceSet,
     value_id: u64
-) -> bool {
+) -> bool8 {
     |vids|::value_set_contains(set, value_id)
 }
 
@@ -470,7 +470,7 @@ public machine fe_event_table_add_slice(
     machine_id: u64,
     event_tag: u64,
     delta: u64
-) -> bool {
+) -> bool8 {
     |wbud|::event_table_add_slice(rows, len, machine_id, event_tag, delta)
 }
 
@@ -481,7 +481,7 @@ public machine fe_event_table_merge_slices(
     right_len: u64,
     out: @mutable [|wbud|::EventCountRow],
     out_len: @mutable u64
-) -> bool
+) -> bool8
     requires left_len <= left.length && right_len <= right.length {
     |wbud|::event_table_merge_slices(left, left_len, right, right_len, out, out_len)
 }
@@ -489,7 +489,7 @@ public machine fe_event_table_merge_slices(
 public machine fe_lineage_spawn_child_slice(
     state: @mutable |wbud|::LineageArenaState,
     nodes: @mutable [|wbud|::LineageNode],
-    has_parent: bool,
+    has_parent: bool8,
     parent_index: u64
 ) -> |wbud|::LineageSpawnResult {
     |wbud|::lineage_spawn_child_slice(state, nodes, has_parent, parent_index)
@@ -500,7 +500,7 @@ public machine fe_lineage_is_descendant_of_slice(
     node_len: u64,
     node_index: u64,
     ancestor_id: u64
-) -> bool {
+) -> bool8 {
     |wbud|::lineage_is_descendant_of_slice(nodes, node_len, node_index, ancestor_id)
 }
 
@@ -525,7 +525,7 @@ public machine fe_foundation_wiring_clamp_budget_workers(
 // 38. declaration-identity/symbol.omg
 public machine fe_symbol_handle_is_valid(
     h: |sym|::SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     |sym|::symbol_handle_is_valid(h)
 }
@@ -550,7 +550,7 @@ public machine fe_scope_from_direct_dependencies_slices(
     packages: @[|sprov|::PackageKeyIdentity],
     edge_requesters: @[|sprov|::PackageKeyIdentity],
     edge_owners: @[|sprov|::PackageKeyIdentity]
-) -> bool
+) -> bool8
     requires edge_requesters.length == edge_owners.length {
     |dscope|::scope_from_direct_dependencies_slices(header, package_storage, allow_words, packages, edge_requesters, edge_owners)
 }
@@ -561,7 +561,7 @@ public machine fe_scope_allows_declaration_selection_slices(
     allow_words: @[u64],
     requester: |sprov|::PackageKeyIdentity,
     owner: |sprov|::PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     |dscope|::scope_allows_declaration_selection_slices(header, packages, allow_words, requester, owner)
 }
 
@@ -575,11 +575,11 @@ public machine fe_scope_owner_count_slices(
 }
 
 public machine fe_scope_require_current_slices(
-    has_previous: bool,
+    has_previous: bool8,
     previous_header: @|dscope|::PackageDeclarationScopeHeader,
     previous_packages: @[|sprov|::PackageKeyIdentity],
     previous_allow_words: @[u64],
-    has_current: bool,
+    has_current: bool8,
     current_header: @|dscope|::PackageDeclarationScopeHeader,
     current_packages: @[|sprov|::PackageKeyIdentity],
     current_allow_words: @[u64],
@@ -601,7 +601,7 @@ public machine fe_scope_require_current_slices(
 public machine fe_require_declaration_selection_slices(
     requester: |dscope|::DeclarationCustody,
     owner: |dscope|::DeclarationCustody,
-    has_scope: bool,
+    has_scope: bool8,
     header: @|dscope|::PackageDeclarationScopeHeader,
     packages: @[|sprov|::PackageKeyIdentity],
     allow_words: @[u64]
@@ -615,7 +615,7 @@ public machine fe_name_table_insert_slice(
     bytes: @mutable [u8],
     key: |sprov|::PackageKeyIdentity,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |dscope|::name_table_insert_slice(header, entries, bytes, key, name)
 }
 
@@ -647,7 +647,7 @@ public machine fe_selection_protocol_name(
 public machine fe_core_vocabulary_eq(
     a: |cvocab|::CoreVocabulary,
     b: |cvocab|::CoreVocabulary
-) -> bool
+) -> bool8
     reaches none {
     |cvocab|::core_vocabulary_eq(a, b)
 }
@@ -679,7 +679,7 @@ public machine fe_asm_register_view_from_scratch_slot(
 // 46. language-core/source_semantics.omg
 public machine fe_ref_access_is_exclusive(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     |ssem|::ref_access_is_exclusive(access)
 }
@@ -707,7 +707,7 @@ public machine fe_numeric_type_f32(
 // 50. optimization-selections/selections.omg (+ optimization-selections/catalog.omg)
 public machine fe_opt_selections_is_empty(
     sel: |osels|::OptimizationSelections
-) -> bool {
+) -> bool8 {
     |osels|::opt_selections_is_empty(sel)
 }
 
@@ -727,14 +727,14 @@ public machine fe_empty_slice_span(
 // 53. semantic-records/scalars/byte_predicates.omg
 public machine fe_bp_is_predicate_bit(
     bit: u8
-) -> bool {
+) -> bool8 {
     |bpred|::bp_is_predicate_bit(bit)
 }
 
 // 54. semantic-records/source/authority.omg
 public machine fe_authority_class_is_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     |sauth|::authority_class_is_valid(tag)
 }
 
@@ -756,14 +756,14 @@ public machine fe_deferred_service_prefix(
 // 57. semantic-records/source/identity.omg
 public machine fe_work_schedule_identity_is_valid(
     marker: u32
-) -> bool {
+) -> bool8 {
     |sid|::work_schedule_identity_is_valid(marker)
 }
 
 // 58. semantic-records/source/source_records.omg
 public machine fe_integer_binary_kind_is_valid(
     kind: u8
-) -> bool {
+) -> bool8 {
     |srec_src|::integer_binary_kind_is_valid(kind)
 }
 
@@ -802,14 +802,14 @@ public machine fe_builtin_fixed_int_signed(
 // 62. language-core/intrinsics/byte_predicates.omg
 public machine fe_pred_is_valid_utf8(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |lcbp|::pred_is_valid_utf8(bytes)
 }
 
 public machine fe_pred_is_concat_preserving(
     predicate: u8
-) -> bool
+) -> bool8
     reaches none {
     |lcbp|::pred_is_concat_preserving(predicate)
 }
@@ -817,14 +817,14 @@ public machine fe_pred_is_concat_preserving(
 // 63. language-core/intrinsics/sealed_intrinsics.omg
 public machine fe_native_borrow_is_slice(
     borrow: u8
-) -> bool
+) -> bool8
     reaches none {
     |lcsi|::native_borrow_is_slice(borrow)
 }
 
 public machine fe_native_borrow_is_shared(
     borrow: u8
-) -> bool
+) -> bool8
     reaches none {
     |lcsi|::native_borrow_is_shared(borrow)
 }
@@ -847,7 +847,7 @@ public machine fe_x86_feature_name(
 // 65. numerics/arithmetic.omg
 public machine fe_arith_is_valid(
     domain: u8
-) -> bool {
+) -> bool8 {
     |narith|::arith_is_valid(domain)
 }
 
@@ -867,7 +867,7 @@ public machine fe_carrier_fixed_int_new(
 
 public machine fe_carrier_fixed_int_is_signed(
     fi: |nicar|::FixedInteger
-) -> bool {
+) -> bool8 {
     |nicar|::fixed_int_is_signed(fi)
 }
 
@@ -905,7 +905,7 @@ public machine fe_normalize_relative_path_separators_slice(
 
 public machine fe_is_tracked_cargo_env_prefix_slice(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |ci|::is_tracked_cargo_env_prefix_slice(name)
 }
 
@@ -944,14 +944,14 @@ public machine fe_name_table_append_unsorted_slice(
     bytes: @mutable [u8],
     key: |sprov|::PackageKeyIdentity,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |dscope|::name_table_append_unsorted_slice(header, entries, bytes, key, name)
 }
 
 public machine fe_name_table_finalize_slices(
     header: @mutable |dscope|::PackageNameTableHeader,
     entries: @mutable [|dscope|::PackageNameEntry]
-) -> bool {
+) -> bool8 {
     |dscope|::name_table_finalize_slices(header, entries)
 }
 
@@ -1027,12 +1027,12 @@ public machine fe_timings_add_phase_slice(
     l_len: u64,
     microseconds: u64,
     measurements: u64,
-    has_input: bool,
+    has_input: bool8,
     in_units: u64,
     in_kind: @[u8],
     in_off: u64,
     in_len: u64,
-    has_output: bool,
+    has_output: bool8,
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
@@ -1061,9 +1061,9 @@ public machine fe_timings_add_phase_slice(
 public machine fe_evaluate_predicate_nodes_with_scratch(
     root: u32,
     nodes: @[|sp|::PredicateNode],
-    leaf_present: @[bool],
+    leaf_present: @[bool8],
     leaf_values: @[|sp|::ScalarValue],
-    allow_bool_cmp: bool,
+    allow_bool_cmp: bool8,
     st_kind: @mutable [u8],
     st_ref: @mutable [u32],
     st_op: @mutable [u8],
@@ -1100,9 +1100,9 @@ public machine fe_lineage_queue_push_one_slice(
     state: @mutable |wbud|::LineageQueueState,
     entries: @mutable [|wbud|::LineageTaskEntry],
     task_id: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64
-) -> bool {
+) -> bool8 {
     |wbud|::lineage_queue_push_one_slice(state, entries, task_id, has_lineage, lineage_node_index)
 }
 
@@ -1111,7 +1111,7 @@ public machine fe_lineage_queue_push_many_slice(
     entries: @mutable [|wbud|::LineageTaskEntry],
     first_task_id: u64,
     count: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64
 ) -> |wbud|::PushManyResult {
     |wbud|::lineage_queue_push_many_slice(state, entries, first_task_id, count, has_lineage, lineage_node_index)
@@ -1129,7 +1129,7 @@ public machine fe_fm_validate_slice(
     values: @[|fmc|::FloatMeaningValue],
     left: u32,
     right: u32,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending: @mutable [u32]
 ) -> u8
     reaches none {
@@ -1141,7 +1141,7 @@ public machine fe_fm_intern_substituted_slice(
     src_left: u32,
     src_right: u32,
     dst_values: @mutable [|fmc|::FloatMeaningValue],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending: @mutable [u32],
     slots: @mutable [u32],
     remap_from: u32,
@@ -1184,7 +1184,7 @@ public machine fe_proof_arena_push_construction_into(
     out_fields: @mutable [|pto|::ProofTermFieldEntry],
     field_len: @mutable u64,
     type_id: |pto|::ByteSliceSpan,
-    has_case_id: bool,
+    has_case_id: bool8,
     case_id: |pto|::ByteSliceSpan,
     fields: @[|pto|::ProofTermFieldEntry]
 ) -> |pto|::ProofBuildResult {
@@ -1258,7 +1258,7 @@ public machine fe_proof_term_visit_value_ids_into(
     walk_values: @mutable [u64],
     walk_scalars: @mutable [u16],
     walk_maths: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |pto|::proof_term_visit_value_ids_into(
         entries,
@@ -1301,7 +1301,7 @@ public machine fe_proof_term_cmp_into(
     step_budget: u64,
     steps: @mutable [|pto|::ProofWorkStep],
     expr_scratch: @mutable |eops|::ExprWorkScratch,
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     |pto|::proof_term_cmp_into(
         left_entries,
@@ -1347,8 +1347,8 @@ public machine fe_proof_term_eq_into(
     step_budget: u64,
     steps: @mutable [|pto|::ProofWorkStep],
     expr_scratch: @mutable |eops|::ExprWorkScratch,
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     |pto|::proof_term_eq_into(
         left_entries,
         left_elements,
@@ -1385,7 +1385,7 @@ public machine fe_proof_term_hash_into(
     step_budget: u64,
     index_stack: @mutable [u16],
     expr_scratch: @mutable |eops|::ExprWorkScratch,
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |pto|::proof_term_hash_into(entries, elements, fields, arguments, proj_fields, bytes, scalars, root, step_budget, index_stack, expr_scratch, overflowed)
 }
@@ -1450,7 +1450,7 @@ public machine fe_scalar_arena_eval_all_into(
     nodes: @[|props|::ScalarNode],
     out_ints: @mutable [|props|::OptTypedInt],
     out_bools: @mutable [|props|::OptBool]
-) -> bool {
+) -> bool8 {
     |props|::scalar_arena_eval_all_into(nodes, out_ints, out_bools)
 }
 
@@ -1498,7 +1498,7 @@ public machine fe_prop_same_structural_into(
     left_stack: @mutable [u16],
     right_stack: @mutable [u16],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     |props|::prop_same_structural_into(prop_nodes, prop_children, root_a, root_b, left_stack, right_stack, step_budget)
 }
 
@@ -1511,7 +1511,7 @@ public machine fe_prop_same_commutative_into(
     left_stack: @mutable [u16],
     right_stack: @mutable [u16],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     |props|::prop_same_commutative_into(prop_nodes, prop_children, a, b, frames, left_stack, right_stack, step_budget)
 }
 
@@ -1529,7 +1529,7 @@ public machine fe_dependency_reach_admits_slice(
     entries: @[|dreach|::ServiceByteSpan],
     pool: @[u8],
     service: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |dreach|::dependency_reach_admits_slice(entries, pool, service)
 }
@@ -1539,7 +1539,7 @@ public machine fe_dependency_reach_is_subset_of_slice(
     candidate_pool: @[u8],
     limit: @[|dreach|::ServiceByteSpan],
     limit_pool: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |dreach|::dependency_reach_is_subset_of_slice(candidate, candidate_pool, limit, limit_pool)
 }
@@ -1547,7 +1547,7 @@ public machine fe_dependency_reach_is_subset_of_slice(
 public machine fe_dependency_reach_has_deferred_slice(
     entries: @[|dreach|::ServiceByteSpan],
     pool: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |dreach|::dependency_reach_has_deferred_slice(entries, pool)
 }
@@ -1608,7 +1608,7 @@ public machine fe_scalar_term_cmp_into(
     right_root: u16,
     step_budget: u64,
     steps: @mutable [|eops|::ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     |eops|::scalar_term_cmp_into(
         left_nodes,
@@ -1644,8 +1644,8 @@ public machine fe_scalar_term_eq_into(
     right_root: u16,
     step_budget: u64,
     steps: @mutable [|eops|::ExprPairStep],
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     |eops|::scalar_term_eq_into(
         left_nodes,
         left_projections,
@@ -1675,7 +1675,7 @@ public machine fe_scalar_term_hash_into_slice(
     root: u16,
     step_budget: u64,
     hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |eops|::scalar_term_hash_into_slice(seed, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
 }
@@ -1689,7 +1689,7 @@ public machine fe_scalar_term_hash_slice(
     root: u16,
     step_budget: u64,
     hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |eops|::scalar_term_hash_slice(nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
 }
@@ -1712,7 +1712,7 @@ public machine fe_integer_math_cmp_into(
     step_budget: u64,
     math_steps: @mutable [|eops|::ExprPairStep],
     scalar_steps: @mutable [|eops|::ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     |eops|::integer_math_cmp_into(
         left_math_nodes,
@@ -1754,8 +1754,8 @@ public machine fe_integer_math_eq_into(
     step_budget: u64,
     math_steps: @mutable [|eops|::ExprPairStep],
     scalar_steps: @mutable [|eops|::ExprPairStep],
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     |eops|::integer_math_eq_into(
         left_math_nodes,
         left_scalar_nodes,
@@ -1790,7 +1790,7 @@ public machine fe_integer_math_hash_into_slice(
     step_budget: u64,
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |eops|::integer_math_hash_into_slice(
         seed,
@@ -1819,7 +1819,7 @@ public machine fe_integer_math_hash_slice(
     step_budget: u64,
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |eops|::integer_math_hash_slice(
         math_nodes,
@@ -1853,8 +1853,8 @@ public machine fe_clone_or_substitute_scalar_arena_into(
     dst_limbs: @mutable [u64],
     dst_limb_len: @mutable u64,
     remap_nodes: @mutable [u16],
-    mapped_flags: @mutable [bool],
-    enable_substitute: bool,
+    mapped_flags: @mutable [bool8],
+    enable_substitute: bool8,
     replace_value_id: u64,
     replacement_dest_node: u16
 ) -> u8 {
@@ -1899,7 +1899,7 @@ public machine fe_normalize_scalar_arena_into(
     tmp_scratch: @mutable [u64],
     step_budget: u64,
     steps: @mutable [|eops|::ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |eops|::normalize_scalar_arena_into(
         nodes,
@@ -1945,7 +1945,7 @@ public machine fe_full_prop_cmp_into(
     steps: @mutable [|vo|::PropWorkStep],
     math_steps: @mutable [|eops|::ExprPairStep],
     scalar_steps: @mutable [|eops|::ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     |vo|::full_prop_cmp_into(
         left_prop_nodes,
@@ -1997,8 +1997,8 @@ public machine fe_full_prop_eq_into(
     steps: @mutable [|vo|::PropWorkStep],
     math_steps: @mutable [|eops|::ExprPairStep],
     scalar_steps: @mutable [|eops|::ExprPairStep],
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     |vo|::full_prop_eq_into(
         left_prop_nodes,
         left_prop_children,
@@ -2041,7 +2041,7 @@ public machine fe_full_prop_hash_into_slice(
     hash_stack: @mutable [u16],
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |vo|::full_prop_hash_into_slice(
         seed,
@@ -2076,7 +2076,7 @@ public machine fe_full_prop_hash_slice(
     hash_stack: @mutable [u16],
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |vo|::full_prop_hash_slice(
         prop_nodes,
@@ -2197,7 +2197,7 @@ public machine fe_full_prop_same_commutative_into(
     steps: @mutable [|vo|::PropWorkStep],
     math_steps: @mutable [|eops|::ExprPairStep],
     scalar_steps: @mutable [|eops|::ExprPairStep]
-) -> bool {
+) -> bool8 {
     |vo|::full_prop_same_commutative_into(
         prop_nodes,
         prop_children,
@@ -2234,7 +2234,7 @@ public machine fe_full_scalar_append_operands_slice(
     node_index: u64,
     output: @mutable [u16],
     output_start: u64,
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     |sterms|::full_scalar_append_operands_slice(nodes, projections, arguments, node_index, output, output_start, overflowed)
 }
@@ -2288,7 +2288,7 @@ public machine fe_scalar_push_wide_integer_into(
     limbs: @mutable [u64],
     limb_len: @mutable u64,
     carrier: |sity|::IntegerType,
-    negative: bool,
+    negative: bool8,
     value_limbs: @[u64]
 ) -> |sterms|::ScalarBuildResult {
     |sterms|::scalar_push_wide_integer_into(nodes, node_len, limbs, limb_len, carrier, negative, value_limbs)
@@ -2402,7 +2402,7 @@ public machine fe_normalize_wide_result_into(
     eval_limbs: @[u64],
     eval_limb_len: u64,
     node_index: u64
-) -> bool {
+) -> bool8 {
     |sterms|::normalize_wide_result_into(nodes, limbs, limb_len, eval_integers, eval_magnitudes, eval_limbs, eval_limb_len, node_index)
 }
 
@@ -2419,7 +2419,7 @@ public machine fe_eval_full_scalar_arena_into(
     out_limb_len: @mutable u64,
     tmp_limbs: @mutable [u64],
     tmp_scratch: @mutable [u64],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) {
     |sterms|::eval_full_scalar_arena_into(
         nodes,
@@ -2510,7 +2510,7 @@ public machine fe_scalar_lower_mathematical_comparison_into(
     scalar_nodes: @[|sterms|::FullScalarNode],
     eval_integers: @[|sterms|::ScalarOptTypedInt],
     scalar_node_index: u64,
-    positive: bool,
+    positive: bool8,
     math_nodes: @mutable [|sterms|::MathNode],
     math_len: @mutable u64
 ) -> |sterms|::LoweredMathComparison {
@@ -2543,7 +2543,7 @@ public machine fe_full_prop_push_decl_identity_into(
     scalar_refs: @mutable [u16],
     scalar_ref_len: @mutable u64,
     clause_digest_id: u64,
-    has_opaque_operand: bool,
+    has_opaque_operand: bool8,
     scalar_inputs: @[u16]
 ) -> |vids|::PropBuildResult {
     |vids|::full_prop_push_decl_identity_into(nodes, node_len, scalar_refs, scalar_ref_len, clause_digest_id, has_opaque_operand, scalar_inputs)
@@ -2553,7 +2553,7 @@ public machine fe_value_set_contains_slice(
     ids: @[u64],
     len: u64,
     value_id: u64
-) -> bool {
+) -> bool8 {
     |vids|::value_set_contains_slice(ids, len, value_id)
 }
 
@@ -2561,7 +2561,7 @@ public machine fe_value_set_insert_into(
     ids: @mutable [u64],
     len: @mutable u64,
     value_id: u64
-) -> bool {
+) -> bool8 {
     |vids|::value_set_insert_into(ids, len, value_id)
 }
 
@@ -2570,7 +2570,7 @@ public machine fe_value_set_union_slice_into(
     target_len: @mutable u64,
     other_ids: @[u64],
     other_len: u64
-) -> bool {
+) -> bool8 {
     |vids|::value_set_union_slice_into(target_ids, target_len, other_ids, other_len)
 }
 
@@ -2579,14 +2579,14 @@ public machine fe_remap_table_insert_into(
     len: @mutable u64,
     old_id: u64,
     new_id: u64
-) -> bool {
+) -> bool8 {
     |vids|::remap_table_insert_into(entries, len, old_id, new_id)
 }
 
 public machine fe_remap_table_try_apply_slice(
     entries: @[|vids|::ValueIdRemapEntry],
     len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64,
     value_id: u64
 ) -> |vids|::RemapApplyResult {
@@ -2596,7 +2596,7 @@ public machine fe_remap_table_try_apply_slice(
 public machine fe_remap_table_apply_slice(
     entries: @[|vids|::ValueIdRemapEntry],
     len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64,
     value_id: u64
 ) -> u64 {
@@ -2748,7 +2748,7 @@ public machine fe_collect_visited_value_set_into(
     visited_value_len: u64,
     out_ids: @mutable [u64],
     out_len: @mutable u64
-) -> bool {
+) -> bool8 {
     |vids|::collect_visited_value_set_into(visited_values, visited_value_len, out_ids, out_len)
 }
 
@@ -2756,7 +2756,7 @@ public machine fe_remap_scalar_nodes_value_ids_into(
     nodes: @mutable [|sterms|::FullScalarNode],
     entries: @[|vids|::ValueIdRemapEntry],
     entry_len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64
 ) -> u64
     ensures result <= nodes.length {
@@ -2767,7 +2767,7 @@ public machine fe_remap_math_nodes_value_ids_into(
     nodes: @mutable [|sterms|::MathNode],
     entries: @[|vids|::ValueIdRemapEntry],
     entry_len: u64,
-    use_offset: bool,
+    use_offset: bool8,
     add_offset: u64
 ) -> u64
     ensures result <= nodes.length {

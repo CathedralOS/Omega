@@ -8,29 +8,29 @@ public const ALL_ONES: u64 = 18446744073709551615u64;
 public data PremiseRow [copy] {
     key: u64;
     rank: u64;
-    closed: bool;
+    closed: bool8;
 }
 
 public data InternResult [copy] {
-    ok: bool;
+    ok: bool8;
     idx: u64;
     new_count: u64;
     rank: u64;
-    renumbered: bool;
+    renumbered: bool8;
 }
 
 public data RankOpt [copy] {
-    some: bool;
+    some: bool8;
     rank: u64;
 }
 
 public data RetainResult [copy] {
-    changed: bool;
+    changed: bool8;
     new_len: u64;
 }
 
 public data MergeResult [copy] {
-    changed: bool;
+    changed: bool8;
     new_len: u64;
 }
 
@@ -68,7 +68,7 @@ machine bsearch_u64(
     target: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= items.length
     terminates by hi - lo {
     match lo == hi {
@@ -105,8 +105,8 @@ machine compute_free_rank(
     spacing: u64
 ) -> RankOpt
     requires count <= rows.length && insert_pos <= count {
-    let has_below: bool = insert_pos > 0u64;
-    let has_above: bool = insert_pos < count;
+    let has_below: bool8 = insert_pos > 0u64;
+    let has_above: bool8 = insert_pos < count;
     match !has_below && !has_above {
         true -> RankOpt { some: true, rank: spacing },
         false ->
@@ -184,10 +184,10 @@ machine rows_strictly_ordered(
     rows: @[PremiseRow],
     count: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_key: u64,
     prev_rank: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     match idx == count {
@@ -207,7 +207,7 @@ public machine intern_premise(
     rows: @mutable [PremiseRow],
     count: u64,
     key: u64,
-    closed: bool,
+    closed: bool8,
     spacing: u64
 ) -> InternResult {
     match count <= rows.length && spacing >= 2u64 && rows_strictly_ordered(@rows[..], count, 0u64, false, 0u64, 0u64) {
@@ -239,9 +239,9 @@ public machine intern_premise(
                             },
                         true -> {
                             let first_try: RankOpt = compute_free_rank(@rows[..], count, pos, spacing);
-                            let renumbered: bool = !first_try.some;
+                            let renumbered: bool8 = !first_try.some;
                             let max_count: u64 = ALL_ONES / spacing;
-                            let can_renumber: bool = match pos == count {
+                            let can_renumber: bool8 = match pos == count {
                                 true -> count < max_count,
                                 false -> count <= max_count
                             };
@@ -295,7 +295,7 @@ machine mentions_any_loop(
     sorted_values: @[u64],
     definitions: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= definitions.length
     terminates by definitions.length - idx {
     match idx == definitions.length {
@@ -309,10 +309,10 @@ machine mentions_any_loop(
 }
 
 public machine survives_payload_retirement(
-    closed: bool,
+    closed: bool8,
     sorted_values: @[u64],
     definitions: @[u64]
-) -> bool {
+) -> bool8 {
     match !closed || !is_non_decreasing(sorted_values, 0u64, false, 0u64) {
         true -> false,
         false -> !mentions_any_loop(sorted_values, definitions, 0u64)
@@ -323,9 +323,9 @@ public machine survives_payload_retirement(
 machine is_non_decreasing(
     items: @[u64],
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx == items.length {
@@ -344,9 +344,9 @@ machine is_non_decreasing_prefix(
     items: @[u64],
     len: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u64
-) -> bool
+) -> bool8
     requires len <= items.length && idx <= len
     terminates by len - idx {
     match idx == len {
@@ -383,7 +383,7 @@ machine contains_sorted_loop(
     r_idx: u64,
     rebound: @[u64],
     b_idx: u64
-) -> bool
+) -> bool8
     requires r_idx <= retained.length && b_idx <= rebound.length
     terminates by rebound.length - b_idx {
     match b_idx == rebound.length {
@@ -403,7 +403,7 @@ machine contains_unsorted_loop(
     retained: @[u64],
     rebound: @[u64],
     b_idx: u64
-) -> bool
+) -> bool8
     requires b_idx <= rebound.length
     terminates by rebound.length - b_idx {
     match b_idx == rebound.length {
@@ -419,7 +419,7 @@ machine contains_unsorted_loop(
 public machine contains_rebound_premises(
     retained: @[u64],
     rebound: @[u64]
-) -> bool {
+) -> bool8 {
     match !is_non_decreasing(retained, 0u64, false, 0u64) {
         true -> false,
         false ->
@@ -437,7 +437,7 @@ machine merged_fits_in_out(
     right: @[u64],
     r_idx: u64,
     rem_cap: u64
-) -> bool
+) -> bool8
     requires l_idx <= left.length && r_idx <= right.length
     terminates by rem_cap {
     match l_idx == left.length && r_idx == right.length {
@@ -615,8 +615,8 @@ machine retain_captured_loop(
                 true -> advance_to_at_least(common, c_idx, v),
                 false -> common.length
             };
-            let in_local: bool = next_l < local.length && local[next_l] == v;
-            let in_common: bool = next_c < common.length && common[next_c] == v;
+            let in_local: bool8 = next_l < local.length && local[next_l] == v;
+            let in_common: bool8 = next_c < common.length && common[next_c] == v;
             match (in_local || in_common) && w_idx < inc_len {
                 true -> {
                     incoming[w_idx] = v;

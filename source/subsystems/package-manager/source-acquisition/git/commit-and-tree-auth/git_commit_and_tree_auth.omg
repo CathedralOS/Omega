@@ -63,7 +63,7 @@ public data CommitHeaderResult [copy] {
 
 public data DirectorySlot [copy] {
     key: u64;
-    is_tree: bool;
+    is_tree: bool8;
 }
 
 public data DirectoryTableHeader [copy] {
@@ -102,7 +102,7 @@ public data DirectoryAuthSummary [copy] {
 
 machine is_ascii_hex(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
 }
 
@@ -129,7 +129,7 @@ machine inc_counter(
 machine all_hex_slice_loop(
     buf: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     transition (idx == buf.length) {
@@ -171,7 +171,7 @@ machine eq_ignore_ascii_case_slice_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition (idx == a.length) {
@@ -252,7 +252,7 @@ machine find_newline_slice_loop(
 machine has_tree_prefix_slice(
     payload: @[u8],
     line_len: u64
-) -> bool {
+) -> bool8 {
     transition (line_len >= 5u64 && line_len <= payload.length) {
         true -> {
             payload[0u64] == 116u8 // 't'
@@ -269,7 +269,7 @@ machine eq_exact_slice_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition (idx == a.length) {
@@ -284,7 +284,7 @@ machine eq_exact_slice_loop(
 }
 
 machine check_reported_tree_alg_slice(
-    has_reported_tree: bool,
+    has_reported_tree: bool8,
     reported_tree: @[u8],
     commit_alg: u64
 ) -> u64 {
@@ -306,10 +306,10 @@ machine check_reported_tree_alg_slice(
 }
 
 machine check_matches_reported_tree_slice(
-    has_reported_tree: bool,
+    has_reported_tree: bool8,
     tree_oid: @[u8],
     reported_tree: @[u8]
-) -> bool {
+) -> bool8 {
     transition (has_reported_tree) {
         false -> true,
         true -> {
@@ -325,7 +325,7 @@ machine check_matches_reported_tree_slice(
 // over arbitrary commit payload byte slices.
 public machine validate_commit_payload_header_slice(
     commit_oid: @[u8],
-    has_reported_tree: bool,
+    has_reported_tree: bool8,
     reported_tree: @[u8],
     payload: @[u8]
 ) -> CommitHeaderResult {
@@ -377,7 +377,7 @@ public machine validate_commit_payload_header_slice(
                                                 tree_oid_len: 0u64
                                             },
                                         false -> {
-                                            let matches_reported: bool = check_matches_reported_tree_slice(has_reported_tree, tree_slice, reported_tree);
+                                            let matches_reported: bool8 = check_matches_reported_tree_slice(has_reported_tree, tree_slice, reported_tree);
                                             transition (matches_reported) {
                                                 true -> CommitHeaderResult {
                                                         err: AUTH_OK,
@@ -410,7 +410,7 @@ public machine validate_commit_payload_header_slice(
 public machine validate_commit_payload_header(
     commit_oid: @[u8; 64],
     commit_len: u64,
-    has_reported_tree: bool,
+    has_reported_tree: bool8,
     reported_tree: @[u8; 64],
     reported_tree_len: u64,
     payload: @[u8; 80],
@@ -601,7 +601,7 @@ machine directory_slots_valid_slice_step(
     slots: @[DirectorySlot],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= slots.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -618,7 +618,7 @@ machine directory_slots_valid_slice_step(
 machine directory_slots_valid_sorted_slice(
     slots: @[DirectorySlot],
     len: u64
-) -> bool {
+) -> bool8 {
     transition len > slots.length {
         true -> false,
         false -> {
@@ -639,7 +639,7 @@ machine slice_can_fast_append(
     slots: @[DirectorySlot],
     len: u64,
     key: u64
-) -> bool {
+) -> bool8 {
     transition (len > slots.length) {
         true -> false,
         false -> {
@@ -659,7 +659,7 @@ machine slot_matches_key_slice(
     len: u64,
     pos: u64,
     key: u64
-) -> bool {
+) -> bool8 {
     transition (len <= slots.length && pos < len) {
         true -> slots[pos].key == key,
         false -> false
@@ -670,7 +670,7 @@ machine slice_last_matches(
     slots: @[DirectorySlot],
     len: u64,
     key: u64
-) -> bool {
+) -> bool8 {
     transition (len > 0u64 && len <= slots.length) {
         true -> {
             let last_idx: u64 = len - 1u64;
@@ -687,7 +687,7 @@ public machine insert_directory_entry_in_slice_trusted(
     slots: @mutable [DirectorySlot],
     header: DirectoryTableHeader,
     key: u64,
-    is_tree: bool
+    is_tree: bool8
 ) -> SliceInsertOutcome {
     transition (key == 0u64) {
         true -> SliceInsertOutcome {
@@ -703,7 +703,7 @@ public machine insert_directory_entry_in_slice_trusted(
                         found_index: 0u64
                     },
                 false -> {
-                    let can_fast_append: bool = slice_can_fast_append(@slots[..], header.len, key);
+                    let can_fast_append: bool8 = slice_can_fast_append(@slots[..], header.len, key);
                     transition (can_fast_append) {
                         true -> {
                             let idx: u64 = header.len;
@@ -718,7 +718,7 @@ public machine insert_directory_entry_in_slice_trusted(
                         },
                         false -> {
                             let pos: u64 = lower_bound_slice_loop(@slots[..], key, 0u64, header.len);
-                            let is_dup: bool = slot_matches_key_slice(@slots[..], header.len, pos, key);
+                            let is_dup: bool8 = slot_matches_key_slice(@slots[..], header.len, pos, key);
                             transition (is_dup) {
                                 true ->
                                     SliceInsertOutcome {
@@ -757,7 +757,7 @@ public machine insert_directory_entry_in_slice(
     slots: @mutable [DirectorySlot],
     header: DirectoryTableHeader,
     key: u64,
-    is_tree: bool
+    is_tree: bool8
 ) -> SliceInsertOutcome {
     match key == 0u64 {
         true -> SliceInsertOutcome {
@@ -789,7 +789,7 @@ public machine insert_directory_entry_in_slice(
 public machine insert_directory_entry(
     table: DirectoryTable,
     key: u64,
-    is_tree: bool
+    is_tree: bool8
 ) -> InsertOutcome {
     mutable next_slots: [DirectorySlot; 8] = table.slots;
     let hdr: DirectoryTableHeader = DirectoryTableHeader {
@@ -870,7 +870,7 @@ public machine build_directory_entries_sorted_in_slice(
         arr: @[DirectorySlot],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length && idx <= n
         terminates by n - idx {
         transition (idx < n) {
@@ -887,7 +887,7 @@ public machine build_directory_entries_sorted_in_slice(
         arr: @[DirectorySlot],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length && idx >= 1u64 && idx <= n
         terminates by n - idx {
         transition (idx < n) {
@@ -1013,7 +1013,7 @@ public machine resolve_parent_directory_in_slice_trusted(
                         found_index: 0u64
                     },
                 false -> {
-                    let hit_last: bool = slice_last_matches(slots, header.len, parent_key);
+                    let hit_last: bool8 = slice_last_matches(slots, header.len, parent_key);
                     match hit_last && header.len > 0u64 {
                         true -> {
                             let last_idx: u64 = header.len - 1u64;
@@ -1040,7 +1040,7 @@ public machine resolve_parent_directory_in_slice_trusted(
                                 fast_parent_hits: header.fast_parent_hits,
                                 binary_search_hits: inc_counter(header.binary_search_hits)
                             };
-                            let found: bool = slot_matches_key_slice(slots, header.len, pos, parent_key);
+                            let found: bool8 = slot_matches_key_slice(slots, header.len, pos, parent_key);
                             match found && pos < slots.length {
                                 false -> SliceInsertOutcome {
                                         err: INSERT_ERR_MISSING_PARENT_TREE,
@@ -1129,9 +1129,9 @@ public machine resolve_parent_directory(
 // to encode the parent directory's wire bytes and verify the root digest.
 public machine authenticate_directory_plan(
     child_tree_count: u64,
-    child_alg_mismatch: bool,
-    child_digest_mismatch: bool,
-    root_digest_mismatch: bool,
+    child_alg_mismatch: bool8,
+    child_digest_mismatch: bool8,
+    root_digest_mismatch: bool8,
     parent_wire_bytes: u64
 ) -> DirectoryAuthSummary {
     transition (child_tree_count > 0u64 && child_alg_mismatch) {

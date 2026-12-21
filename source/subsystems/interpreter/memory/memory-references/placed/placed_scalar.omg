@@ -16,12 +16,12 @@ public const EFFECT_RESULT_UNIT: u8 = 0u8;
 public const EFFECT_RESULT_SCALAR: u8 = 1u8;
 
 public data PlacedScalarExecutionPlan [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     storage_route: u8;
     result_kind: u8;
-    performs_read: bool;
-    performs_write: bool;
+    performs_read: bool8;
+    performs_write: bool8;
     selected_byte_offset: u64;
     transfer_byte_width: u64;
     logical_scalar: u64;
@@ -30,7 +30,7 @@ public data PlacedScalarExecutionPlan [copy] {
 }
 
 public data PlacedScalarCellOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     result_kind: u8;
     returned_value: u64;
@@ -57,37 +57,37 @@ machine scalar_plan_error(
 
 // Mirrors `execute_placed_scalar` validation, authorization, and execution planning over an unbounded RAM-field slice.
 public machine plan_placed_scalar_execution_slice(
-    boundary_preflight_ok: bool,
-    declaration_result_is_unit: bool,
-    operation_result_is_unit: bool,
+    boundary_preflight_ok: bool8,
+    declaration_result_is_unit: bool8,
+    operation_result_is_unit: bool8,
     accessor_kind: u8,
     reference: |placed|::AccessReference,
     slot: |placed|::AccessViewPlanSlot,
     ram_fields: @[|placed|::AccessRamFieldRow],
     ram_field_count: u64,
-    projected_region_valid: bool,
+    projected_region_valid: bool8,
     projected_byte_offset: u64,
     projected_logical_scalar: u64,
     projected_stored_scalar: u64,
-    source_is_record: bool,
-    source_field_exists: bool,
-    frame_home_scalar_matches: bool,
+    source_is_record: bool8,
+    source_field_exists: bool8,
+    frame_home_scalar_matches: bool8,
     scalar_argument_count: u64,
     incoming_scalar_type: u64,
-    incoming_satisfies_field: bool
+    incoming_satisfies_field: bool8
 ) -> PlacedScalarExecutionPlan
     requires ram_field_count <= ram_fields.length {
     transition (!boundary_preflight_ok || accessor_kind > |placed|::ACCESSOR_SWAP) {
         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
         false -> {
-            let write_requires_unit: bool = accessor_kind == |placed|::ACCESSOR_WRITE && (!declaration_result_is_unit || !operation_result_is_unit);
+            let write_requires_unit: bool8 = accessor_kind == |placed|::ACCESSOR_WRITE && (!declaration_result_is_unit || !operation_result_is_unit);
             transition (write_requires_unit) {
                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                 false -> {
                     transition (reference.storage_kind == |placed|::ACCESS_STORAGE_RESIDENT) {
                         true -> {
-                            let performs_read: bool = accessor_kind != |placed|::ACCESSOR_WRITE;
-                            let performs_write: bool = accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP;
+                            let performs_read: bool8 = accessor_kind != |placed|::ACCESSOR_WRITE;
+                            let performs_write: bool8 = accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP;
                             let result_kind: u8 = match accessor_kind == |placed|::ACCESSOR_WRITE {
                                 true -> EFFECT_RESULT_UNIT,
                                 false -> EFFECT_RESULT_SCALAR
@@ -109,8 +109,8 @@ public machine plan_placed_scalar_execution_slice(
                         false -> {
                             transition (reference.storage_kind == |placed|::ACCESS_STORAGE_EXTERNAL) {
                                 true -> {
-                                    let performs_read: bool = accessor_kind != |placed|::ACCESSOR_WRITE;
-                                    let performs_write: bool = accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP;
+                                    let performs_read: bool8 = accessor_kind != |placed|::ACCESSOR_WRITE;
+                                    let performs_write: bool8 = accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP;
                                     let result_kind: u8 = match accessor_kind == |placed|::ACCESSOR_WRITE {
                                         true -> EFFECT_RESULT_UNIT,
                                         false -> EFFECT_RESULT_SCALAR
@@ -141,7 +141,7 @@ public machine plan_placed_scalar_execution_slice(
                                                     transition (source_row.codec_is_structural) {
                                                         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                         false -> {
-                                                            let has_projection: bool = reference.projection_length > 0u64;
+                                                            let has_projection: bool8 = reference.projection_length > 0u64;
                                                             transition (has_projection && !projected_region_valid) {
                                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_ACCESS_REFERENCE),
                                                                 false -> {
@@ -169,29 +169,29 @@ public machine plan_placed_scalar_execution_slice(
                                                                         false -> {
                                                                             let transfer_width_bits: u16 = source_row.transfer_width_bits;
                                                                             let width_bytes: u64 = (transfer_width_bits / 8u16) as u64;
-                                                                            let geometry_bad: bool = width_bytes == 0u64 || transfer_width_bits % 8u16 != 0u16
+                                                                            let geometry_bad: bool8 = width_bytes == 0u64 || transfer_width_bits % 8u16 != 0u16
                                                                                 || selected_offset > |placed|::PLACED_U64_MAX - width_bytes || selected_offset + width_bytes > reference.source_byte_length
                                                                                 || reference.byte_offset > |placed|::PLACED_U64_MAX - (selected_offset + width_bytes)
                                                                                 || !source_is_record || !source_field_exists;
                                                                             transition (geometry_bad) {
                                                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                                                 false -> {
-                                                                                    let projection_home_bad: bool = has_projection && (reference.ram_home_kind != |placed|::RAM_HOME_FRAME
+                                                                                    let projection_home_bad: bool8 = has_projection && (reference.ram_home_kind != |placed|::RAM_HOME_FRAME
                                                                                         || !frame_home_scalar_matches);
                                                                                     transition (projection_home_bad) {
                                                                                         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                                                         false -> {
-                                                                                            let is_read_or_take: bool = accessor_kind == |placed|::ACCESSOR_READ
+                                                                                            let is_read_or_take: bool8 = accessor_kind == |placed|::ACCESSOR_READ
                                                                                                 || accessor_kind == |placed|::ACCESSOR_TAKE;
-                                                                                            let is_write_or_swap: bool = accessor_kind == |placed|::ACCESSOR_WRITE
+                                                                                            let is_write_or_swap: bool8 = accessor_kind == |placed|::ACCESSOR_WRITE
                                                                                                 || accessor_kind == |placed|::ACCESSOR_SWAP;
-                                                                                            let arguments_ok: bool = (is_read_or_take && scalar_argument_count == 0u64)
+                                                                                            let arguments_ok: bool8 = (is_read_or_take && scalar_argument_count == 0u64)
                                                                                                 || (is_write_or_swap && scalar_argument_count == 1u64
                                                                                                 && incoming_scalar_type == selected_logical && incoming_satisfies_field);
                                                                                             transition (!arguments_ok) {
                                                                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                                                                 false -> {
-                                                                                                    let qualified_write: bool = is_write_or_swap
+                                                                                                    let qualified_write: bool8 = is_write_or_swap
                                                                                                         && (reference.source_has_qualifications
                                                                                                         || reference.source_has_projected_qualifications);
                                                                                                     transition (qualified_write) {
@@ -249,24 +249,24 @@ public machine plan_placed_scalar_execution_slice(
 
 // Legacy fixed-8 wrapper delegating to `plan_placed_scalar_execution_slice`.
 public machine plan_placed_scalar_execution(
-    boundary_preflight_ok: bool,
-    declaration_result_is_unit: bool,
-    operation_result_is_unit: bool,
+    boundary_preflight_ok: bool8,
+    declaration_result_is_unit: bool8,
+    operation_result_is_unit: bool8,
     accessor_kind: u8,
     reference: |placed|::AccessReference,
     slot: |placed|::AccessViewPlanSlot,
     ram_fields: [|placed|::AccessRamFieldRow; 8],
     ram_field_count: u64,
-    projected_region_valid: bool,
+    projected_region_valid: bool8,
     projected_byte_offset: u64,
     projected_logical_scalar: u64,
     projected_stored_scalar: u64,
-    source_is_record: bool,
-    source_field_exists: bool,
-    frame_home_scalar_matches: bool,
+    source_is_record: bool8,
+    source_field_exists: bool8,
+    frame_home_scalar_matches: bool8,
     scalar_argument_count: u64,
     incoming_scalar_type: u64,
-    incoming_satisfies_field: bool
+    incoming_satisfies_field: bool8
 ) -> PlacedScalarExecutionPlan
     requires ram_field_count <= |placed|::PLACED_MAX_RAM_FIELDS {
     plan_placed_scalar_execution_slice(
@@ -295,7 +295,7 @@ public machine plan_placed_scalar_execution(
 public machine apply_placed_scalar_on_cell(
     plan: PlacedScalarExecutionPlan,
     current_cell_value: u64,
-    read_value_satisfies_field: bool,
+    read_value_satisfies_field: bool8,
     incoming_value: u64
 ) -> PlacedScalarCellOutcome {
     transition (!plan.ok) {

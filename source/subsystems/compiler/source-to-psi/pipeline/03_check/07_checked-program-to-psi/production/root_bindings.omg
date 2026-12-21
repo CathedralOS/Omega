@@ -58,7 +58,7 @@ public machine retain(
     site: Site,
     pending: @mutable Pending,
     bindings: @mutable Bindings
-) -> bool {
+) -> bool8 {
     transition {
         site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
         slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= pending.by_instruction.length -> false,
@@ -90,7 +90,7 @@ machine prepare(
     site: Site,
     pending: @mutable Pending,
     bindings: @mutable Bindings
-) -> bool {
+) -> bool8 {
     let at: u64 = bindings.count;
     transition {
         at >= bindings.rows.length -> false,
@@ -123,7 +123,7 @@ public machine remember(
     slot: u64,
     at: u64,
     pending: @mutable Pending
-) -> bool {
+) -> bool8 {
     let count: u64 = pending.count;
     transition {
         count > at || at >= pending.by_instruction.length || slot >= pending.by_instruction.length -> false,
@@ -158,7 +158,7 @@ public machine lookup(
 public machine consume(
     value: u64,
     pending: @mutable Pending
-) -> bool {
+) -> bool8 {
     let count: u64 = pending.count;
     transition count > 0 && value > 0 && value <= pending.by_instruction.length {
         false -> false,
@@ -184,7 +184,7 @@ machine commit(
     site: Site,
     pending: @mutable Pending,
     bindings: @mutable Bindings
-) -> bool {
+) -> bool8 {
     let index: u64 = lookup(program, value, selection, application, pending);
     transition {
         index == 0 || index > bindings.count || index > bindings.rows.length -> false,

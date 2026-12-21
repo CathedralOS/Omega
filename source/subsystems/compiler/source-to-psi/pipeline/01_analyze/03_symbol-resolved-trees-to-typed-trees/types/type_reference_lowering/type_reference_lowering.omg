@@ -36,7 +36,7 @@ public machine trl_resolve_arithmetic_result_carrier_into(
     constraint_nodes: @[|acs|::ArithmeticConstraintNode],
     root_type_node: u32,
     cast_policy: u32,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |acs|::ArithmeticCarrierResolution {
     |acs|::resolve_arithmetic_result_carrier_into(type_nodes, constraint_nodes, root_type_node, cast_policy, visited)
 }
@@ -44,7 +44,7 @@ public machine trl_resolve_arithmetic_result_carrier_into(
 // 3. const_argument_normalization.omg
 public machine trl_plan_domain_index_normalization(
     indices: @[|can|::IndexSlot],
-    has_carrier_binding: bool
+    has_carrier_binding: bool8
 ) -> |can|::DomainNormalizationPlan {
     |can|::plan_domain_index_normalization(indices, has_carrier_binding)
 }
@@ -71,15 +71,15 @@ public machine trl_classify_application_arg_storage(
 }
 
 public machine trl_should_enter_const_arg_normalization_loop(
-    param_is_const_or_value: @[bool],
+    param_is_const_or_value: @[bool8],
     arg_count: u64
-) -> bool {
+) -> bool8 {
     |can|::should_enter_const_arg_normalization_loop(param_is_const_or_value, arg_count)
 }
 
 // 4. const_arguments.omg
 public machine trl_domain_constraint_has_const_argument(
     argument_node_kinds: @[u32]
-) -> bool {
+) -> bool8 {
     |ca|::domain_constraint_has_const_argument(argument_node_kinds)
 }

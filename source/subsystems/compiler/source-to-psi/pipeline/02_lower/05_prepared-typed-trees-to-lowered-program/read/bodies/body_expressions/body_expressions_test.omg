@@ -8,7 +8,7 @@ public trait Stage05BodyExpressionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -22,7 +22,7 @@ machine assert_true(
 
 machine fixed_int(
     width_bits: u64,
-    signed: bool,
+    signed: bool8,
     policy: u64
 ) -> |bin|::ScalarDesc {
     |bin|::ScalarDesc {

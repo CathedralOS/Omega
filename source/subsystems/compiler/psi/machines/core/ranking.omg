@@ -30,7 +30,7 @@ public data TerminalNaturalRankEdge [copy] {
 machine span_in_bounds(
     span: RankSpan,
     total_length: u64
-) -> bool {
+) -> bool8 {
     span.start <= total_length && span.len <= total_length - span.start
 }
 
@@ -40,7 +40,7 @@ machine rank_types_match_step(
     candidate_start: u64,
     value_index: u64,
     value_count: u64
-) -> bool
+) -> bool8
     requires value_index <= value_count
     requires signature_start <= rank_values.length
     requires value_count <= rank_values.length - signature_start
@@ -63,7 +63,7 @@ public machine cycle_rank_values_valid(
     block_ranks: @[TerminalBlockNaturalRank],
     block_ranks_count: u64,
     values: RankSpan
-) -> bool
+) -> bool8
     requires block_ranks_count <= block_ranks.length {
     transition block_ranks_count == 0u64 {
         true -> false,
@@ -100,7 +100,7 @@ public machine cycle_scalar_rank_value_valid(
     block_ranks: @[TerminalBlockNaturalRank],
     block_ranks_count: u64,
     values: RankSpan
-) -> bool
+) -> bool8
     requires block_ranks_count <= block_ranks.length {
     values.len == 1u64 && cycle_rank_values_valid(rank_values, block_ranks, block_ranks_count, values)
 }
@@ -112,7 +112,7 @@ machine rank_value_spans_equal_step(
     right_start: u64,
     value_index: u64,
     value_count: u64
-) -> bool
+) -> bool8
     requires value_index <= value_count
     requires left_start <= left_values.length
     requires value_count <= left_values.length - left_start
@@ -137,13 +137,13 @@ machine rank_value_spans_equal(
     left_span: RankSpan,
     right_values: @[TerminalIntegerRankValue],
     right_span: RankSpan
-) -> bool {
+) -> bool8 {
     let left_start: u64 = left_span.start;
     let left_length: u64 = left_span.len;
     let right_start: u64 = right_span.start;
     let right_length: u64 = right_span.len;
-    let left_in_bounds: bool = span_in_bounds(left_span, left_values.length);
-    let right_in_bounds: bool = span_in_bounds(right_span, right_values.length);
+    let left_in_bounds: bool8 = span_in_bounds(left_span, left_values.length);
+    let right_in_bounds: bool8 = span_in_bounds(right_span, right_values.length);
     transition left_in_bounds != right_in_bounds {
         true -> false,
         false -> {
@@ -177,7 +177,7 @@ machine block_ranks_equal_step(
     right_ranks: @[TerminalBlockNaturalRank],
     rank_index: u64,
     ranks_count: u64
-) -> bool
+) -> bool8
     requires rank_index <= ranks_count
     requires ranks_count <= left_ranks.length
     requires ranks_count <= right_ranks.length
@@ -202,7 +202,7 @@ machine rank_edges_equal_step(
     right_edges: @[TerminalNaturalRankEdge],
     edge_index: u64,
     edges_count: u64
-) -> bool
+) -> bool8
     requires edge_index <= edges_count
     requires edges_count <= left_edges.length
     requires edges_count <= right_edges.length
@@ -232,7 +232,7 @@ public machine natural_cycle_eq(
     right_ranks_count: u64,
     right_edges: @[TerminalNaturalRankEdge],
     right_edges_count: u64
-) -> bool
+) -> bool8
     requires left_ranks_count <= left_ranks.length
     requires right_ranks_count <= right_ranks.length
     requires left_edges_count <= left_edges.length

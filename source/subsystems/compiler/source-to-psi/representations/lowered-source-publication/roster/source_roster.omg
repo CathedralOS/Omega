@@ -24,9 +24,9 @@ public data SourceCompilationRoster [copy] {
     declaration_metadata_len: u64;
     entries_start: u64;
     entries_len: u64;
-    has_inspection_root: bool;
+    has_inspection_root: bool8;
     inspection_root: u32;
-    has_subject_package: bool;
+    has_subject_package: bool8;
     subject_package_id: u32;
     selected_start: u64;
     selected_len: u64;
@@ -37,7 +37,7 @@ public data SourceCompilationRoster [copy] {
     normalization: SourceNormalizationInputs;
     exported_data_len: u64;
     exported_machines_len: u64;
-    has_address_model: bool;
+    has_address_model: bool8;
     address_width_bits: u8;
 }
 
@@ -48,13 +48,13 @@ public data PreparationCompilationOutcome [copy] {
 
 public machine normalization_is_empty(
     norm: SourceNormalizationInputs
-) -> bool {
+) -> bool8 {
     norm.providers_len == 0u64 && norm.calling.applications_len == 0u64 && norm.calling.entries_len == 0u64
 }
 
 public machine calling_has_selection(
     calling: SourceCallingInputs
-) -> bool {
+) -> bool8 {
     calling.entries_len > 0u64 || calling.applications_len > 0u64
 }
 

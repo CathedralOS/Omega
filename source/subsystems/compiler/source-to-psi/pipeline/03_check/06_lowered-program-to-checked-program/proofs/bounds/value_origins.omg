@@ -2,7 +2,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
 public machine float_const_is_nan(
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     transition {
         inst.op != |lpir|::OP_CONST_FLOAT -> false,
         inst.arg_a == 0u32 -> (inst.imm_u64 & 2139095040u64) == 2139095040u64 && (inst.imm_u64 & 8388607u64) != 0u64,

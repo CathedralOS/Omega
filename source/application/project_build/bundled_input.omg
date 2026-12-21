@@ -32,8 +32,8 @@ public data Source [copy] {
 // Project and SourceRunScratch live in OS page memory. Never construct a
 // workspace on the entry stack. The capture and all offsets expire together.
 public data Workspace {
-    opened: bool;
-    release: bool;
+    opened: bool8;
+    release: bool8;
     library: |toolchain|::Snapshot;
     audit: |packages|::PackageAuditScratch;
     bytes: [u8; 8388608];
@@ -200,7 +200,7 @@ machine collect_range(
 machine all_bundled(
     dependencies: @[|requests|::Dependency],
     index: u64
-) -> bool
+) -> bool8
     requires index <= dependencies.length
     terminates by dependencies.length - index {
     transition {

@@ -15,7 +15,7 @@ public trait InterpreterStructuralStorageTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -440,7 +440,7 @@ public machine test_aggregate_view_region_translation_and_bit_overlap()
 
 machine mk_idx_place(
     id: u64,
-    has_idx: bool,
+    has_idx: bool8,
     idx_val: u64
 ) -> |rr|::RuntimePlace {
     let z: |rr|::PathSegment = mk_rr_seg(|rr|::SEG_FIELD, 0u64);

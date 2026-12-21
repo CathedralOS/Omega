@@ -8,7 +8,7 @@ machine path_has_referent_loop(
     segs: @[|sp|::PathSegment],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= segs.length
     requires idx <= len
     terminates by len - idx {
@@ -25,10 +25,10 @@ machine path_has_referent_loop(
 
 public machine primitive_store_preserves_custody(
     multiplicity: u64,
-    has_claims: bool,
+    has_claims: bool8,
     segs: @[|sp|::PathSegment],
     len: u64
-) -> bool
+) -> bool8
     requires len <= segs.length {
     path_has_referent_loop(segs, len, 0u64) || (!has_claims && (multiplicity == 0u64 || (multiplicity == 1u64 && len > 0u64)))
 }
@@ -44,7 +44,7 @@ public data ByteCarrierSpec [copy] {
 public machine byte_carrier_geometry_matches(
     field: ByteCarrierSpec,
     declared: ByteCarrierSpec
-) -> bool {
+) -> bool8 {
     transition (field.kind != declared.kind) {
         true -> false,
         false -> {
@@ -67,16 +67,16 @@ public machine byte_carrier_geometry_matches(
 // Access: 0 = Owned, 1 = SharedBorrow, 2 = MutableBorrow, 3 = WriteOnlyBorrow
 // Observation: 0 = Length, 1 = Contents
 public machine sequence_field_allows_observation(
-    is_sequence_or_view: bool,
+    is_sequence_or_view: bool8,
     access: u64,
     observation: u64
-) -> bool {
+) -> bool8 {
     is_sequence_or_view && (observation == 0u64 || access != 3u64)
 }
 
 // Crossing a reference or element view downgrades non-WriteOnly access to SharedBorrow.
 public machine observed_field_backing_access(
-    crosses_view: bool,
+    crosses_view: bool8,
     access: u64
 ) -> u64 {
     transition (crosses_view && access != 3u64) {
@@ -117,8 +117,8 @@ public machine relative_path(
             true -> {
                 let selector: |sp|::PathSegment = selected[position];
                 let resident: |sp|::PathSegment = stored[position];
-                let exact: bool = selector.kind == resident.kind && selector.a == resident.a && selector.b == resident.b;
-                let indexed: bool = selector.kind == |sp|::SP_SEG_RUNTIME_INDEX && resident.kind == |sp|::SP_SEG_FIXED_INDEX;
+                let exact: bool8 = selector.kind == resident.kind && selector.a == resident.a && selector.b == resident.b;
+                let indexed: bool8 = selector.kind == |sp|::SP_SEG_RUNTIME_INDEX && resident.kind == |sp|::SP_SEG_FIXED_INDEX;
                 transition exact || indexed {
                     true -> match_prefix(selected, stored, position + 1u64),
                     false -> RelativePath::Missing
@@ -214,7 +214,7 @@ public machine stored_descriptor_paths(
         output: @mutable [|sp|::PathSegment],
         remaining: u64,
         ordinal: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= path.length, remaining <= output.length
         reaches none
         terminates by remaining {

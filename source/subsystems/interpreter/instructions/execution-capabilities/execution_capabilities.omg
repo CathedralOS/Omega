@@ -66,7 +66,7 @@ public const BOUNDARY_ROUTE_MALFORMED: u32 = 5u32;
 
 public data ImportPathMachineNode [copy] {
     machine_id: u64;
-    has_parent: bool;
+    has_parent: bool8;
     parent_ordinal: u64;
 }
 
@@ -76,7 +76,7 @@ public data ImportPathEntry [copy] {
 }
 
 public data ImportPathReconstructResult [copy] {
-    found: bool;
+    found: bool8;
     path_length: u64;
 }
 
@@ -86,38 +86,38 @@ public data NativeAddressBorrowClassification [copy] {
 }
 
 public data PrivateEntryRamRecipeCheck [copy] {
-    installation_layouts_match: bool;
-    program_layouts_match: bool;
-    terminal_identity_matches: bool;
-    entry_machine_matches: bool;
-    in_access_view_inputs: bool;
+    installation_layouts_match: bool8;
+    program_layouts_match: bool8;
+    terminal_identity_matches: bool8;
+    entry_machine_matches: bool8;
+    in_access_view_inputs: bool8;
 }
 
 public data AssemblyReturnCheck [copy] {
-    has_structural_parameters: bool;
-    has_entry_claims: bool;
-    is_provider_candidate: bool;
-    has_concrete_native_target: bool;
-    result_is_non_address_i32_or_u32: bool;
-    view_parent_matches_first_int_return_reg: bool;
+    has_structural_parameters: bool8;
+    has_entry_claims: bool8;
+    is_provider_candidate: bool8;
+    has_concrete_native_target: bool8;
+    result_is_non_address_i32_or_u32: bool8;
+    view_parent_matches_first_int_return_reg: bool8;
 }
 
 public data InstalledCapabilityFlags [copy] {
-    has_native_code_layout_for_machine: bool;
-    has_x86_flags: bool;
-    memory_ordering_supports_fence: bool;
-    processor_supports_system_read: bool;
-    processor_supports_system_write: bool;
-    processor_supports_interrupt_control: bool;
-    processor_supports_msrs: bool;
-    processor_supports_port_read: bool;
-    processor_supports_descriptor_tables: bool;
-    processor_supports_cr4_read: bool;
+    has_native_code_layout_for_machine: bool8;
+    has_x86_flags: bool8;
+    memory_ordering_supports_fence: bool8;
+    processor_supports_system_read: bool8;
+    processor_supports_system_write: bool8;
+    processor_supports_interrupt_control: bool8;
+    processor_supports_msrs: bool8;
+    processor_supports_port_read: bool8;
+    processor_supports_descriptor_tables: bool8;
+    processor_supports_cr4_read: bool8;
 }
 
 public data BoundaryCallRouteOutcome [copy] {
     route_kind: u32;
-    record_access_candidate: bool;
+    record_access_candidate: bool8;
 }
 
 machine find_import_entry_lower_bound(
@@ -181,7 +181,7 @@ machine reverse_u64_prefix(
     buffer: @mutable [u64],
     left_index: u64,
     right_index: u64
-) -> bool
+) -> bool8
     terminates by right_index {
     match left_index >= right_index || right_index >= buffer.length {
         true -> true,
@@ -223,9 +223,9 @@ public machine reconstruct_import_call_path(
 }
 
 public machine classify_native_address_borrow(
-    result_is_structural: bool,
-    declaration_exists: bool,
-    shape_is_reference: bool,
+    result_is_structural: bool8,
+    declaration_exists: bool8,
+    shape_is_reference: bool8,
     reference_access: u32
 ) -> NativeAddressBorrowClassification {
     match !result_is_structural || !declaration_exists || !shape_is_reference {
@@ -258,7 +258,7 @@ machine check_recipes_layouts(
     recipes: @[PrivateEntryRamRecipeCheck],
     recipe_index: u64,
     recipe_count: u64
-) -> bool
+) -> bool8
     requires recipe_index <= recipe_count
     terminates by recipe_count - recipe_index {
     match recipe_index == recipe_count {
@@ -281,7 +281,7 @@ machine check_recipes_identity_and_entry(
     recipes: @[PrivateEntryRamRecipeCheck],
     recipe_index: u64,
     recipe_count: u64
-) -> bool
+) -> bool8
     requires recipe_index <= recipe_count
     terminates by recipe_count - recipe_index {
     match recipe_index == recipe_count {
@@ -434,11 +434,11 @@ public machine validate_operation_capability(
 }
 
 public machine classify_boundary_call_supply(
-    interpreter_owns_execution: bool,
-    completion_is_external: bool,
+    interpreter_owns_execution: bool8,
+    completion_is_external: bool8,
     supply_kind: u32,
-    service_reach_is_installation_bound: bool,
-    program_has_provider: bool
+    service_reach_is_installation_bound: bool8,
+    program_has_provider: bool8
 ) -> BoundaryCallRouteOutcome {
     match interpreter_owns_execution {
         true -> BoundaryCallRouteOutcome {
@@ -493,7 +493,7 @@ machine sorted_u64_contains(
     low_index: u64,
     remaining_span: u64,
     target_value: u64
-) -> bool
+) -> bool8
     terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> false,
@@ -535,7 +535,7 @@ public machine boundary_is_internally_bound_only(
     unresolved: @[u64],
     unresolved_count: u64,
     boundary_id: u64
-) -> bool {
+) -> bool8 {
     match internally_bound_count > internally_bound.length || unresolved_count > unresolved.length {
         true -> false,
         false ->
@@ -590,7 +590,7 @@ machine retain_excluding_sorted_loop(
         true -> {
             let current: u64 = values[read_index];
             let next_cursor: u64 = advance_excluded_cursor(excluded, excluded_count, excluded_cursor, current);
-            let is_excluded: bool = next_cursor < excluded_count && excluded[next_cursor] == current;
+            let is_excluded: bool8 = next_cursor < excluded_count && excluded[next_cursor] == current;
             transition is_excluded {
                 true -> {
                     retain_excluding_sorted_loop(values, value_count, read_index + 1u64, write_index, excluded, excluded_count, next_cursor)
@@ -619,19 +619,19 @@ public machine retain_excluding_sorted_u64(
 }
 
 public data VisitedInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
 }
 
 public data ConditionCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data ScalarEntryConditionRow [copy] {
     application_id: u64;
     entry_machine_id: u64;
-    has_condition: bool;
+    has_condition: bool8;
 }
 
 machine lower_bound_u64(
@@ -711,7 +711,7 @@ public machine visit_machine(
         false -> VisitedInsertResult { .. },
         true -> {
             let mask: u64 = 1u64 << (slot % 64);
-            let first_visit: bool = (visited[word] & mask) == 0;
+            let first_visit: bool8 = (visited[word] & mask) == 0;
             visited[word] = visited[word] | mask;
             VisitedInsertResult { ok: true, inserted: first_visit }
         }
@@ -722,7 +722,7 @@ public machine machine_was_visited(
     catalog: @[u64],
     visited: @[u64],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = machine_position(catalog, machine_id);
     let word: u64 = slot / 64;
     machine_reachability_word_count(catalog.length) <= visited.length && slot < catalog.length && word < visited.length && (visited[word] & (1u64 << (slot % 64))) != 0
@@ -777,30 +777,30 @@ public machine live_claim_path_multiplicity(
 }
 
 public machine classify_resume_entry_action(
-    has_sticky_failure: bool,
-    has_external_completion: bool,
-    has_result: bool,
-    has_crash: bool,
+    has_sticky_failure: bool8,
+    has_external_completion: bool8,
+    has_result: bool8,
+    has_crash: bool8,
     unbound_external_demand_count: u64
 ) -> u32 {
     |esl|::classify_resume_entry_action(has_sticky_failure, has_external_completion, has_result, has_crash, unbound_external_demand_count)
 }
 
 public machine classify_retained_host_structural_payload(
-    access_is_owned: bool,
-    is_zero_initialized: bool,
-    requires_materialized_custody: bool,
-    has_materialized_input_for_argument: bool
+    access_is_owned: bool8,
+    is_zero_initialized: bool8,
+    requires_materialized_custody: bool8,
+    has_materialized_input_for_argument: bool8
 ) -> u32 {
     |sat|::classify_retained_host_structural_payload(access_is_owned, is_zero_initialized, requires_materialized_custody, has_materialized_input_for_argument)
 }
 
 public machine validate_callable_scalar_read(
-    value_present: bool,
-    is_callable: bool,
-    contract_exists: bool,
-    descriptor_exists: bool,
-    descriptor_contract_matches: bool
+    value_present: bool8,
+    is_callable: bool8,
+    contract_exists: bool8,
+    descriptor_exists: bool8,
+    descriptor_contract_matches: bool8
 ) -> u32 {
     |sat|::validate_callable_scalar_read(value_present, is_callable, contract_exists, descriptor_exists, descriptor_contract_matches)
 }

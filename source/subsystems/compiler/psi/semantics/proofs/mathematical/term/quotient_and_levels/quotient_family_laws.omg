@@ -1,6 +1,6 @@
 public data QuotientLawSpec [copy] {
-    valid: bool;
-    takes_carrier_relation: bool;
+    valid: bool8;
+    takes_carrier_relation: bool8;
     level_arity: u8;
     extra_arg_count: u8;
 }
@@ -20,7 +20,7 @@ public data QuotientFamily [copy] {
 }
 
 public data LawApplication [copy] {
-    ok: bool;
+    ok: bool8;
     declaration: u32;
     level_count: u8;
     levels: [u32; 3];
@@ -229,12 +229,12 @@ public machine build_identity_law_application(
 public machine build_quotient_law_application(
     family: QuotientFamily,
     declaration: u32,
-    has_motive_level: bool,
+    has_motive_level: bool8,
     motive_level: u32,
     extra_args: @[u32]
 ) -> LawApplication {
     let spec: QuotientLawSpec = quotient_law_spec(declaration);
-    let wants_motive: bool = spec.level_arity == 3u8;
+    let wants_motive: bool8 = spec.level_arity == 3u8;
     match spec.valid && spec.takes_carrier_relation && has_motive_level == wants_motive && extra_args.length == (spec.extra_arg_count as u64) {
         false -> empty_application(declaration),
         true ->

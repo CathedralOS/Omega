@@ -68,7 +68,7 @@ public data RequirementHeader [copy] {
     declaration_index: u32;
     overload_start: u64;
     overload_len: u32;
-    has_package_digest: bool;
+    has_package_digest: bool8;
     package_digest_start: u64;
 }
 
@@ -266,7 +266,7 @@ public machine skip_wire_string(
 machine has_package_identity(
     digest: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= digest.length
     terminates by digest.length - byte_index {
     transition {
@@ -281,7 +281,7 @@ public machine encode_requirement(
     offset: u64,
     declaration_index: u32,
     overload: @[u8],
-    has_package: bool,
+    has_package: bool8,
     package_digest: @[u8]
 ) -> WireCursor {
     transition {
@@ -627,7 +627,7 @@ public machine decode_demand_header(
 
 public machine validate_candidate_selection(
     selection_identity: u32,
-    has_target: bool,
+    has_target: bool8,
     target_len: u32
 ) -> u32 {
     match selection_identity == 0u32 {

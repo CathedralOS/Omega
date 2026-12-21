@@ -50,15 +50,15 @@ public data StageReplacementPlan [copy] {
     matched_index: u64;
     proposed_bytes: u64;
     replacement_digest: u64;
-    skip_tree_rehash: bool;
+    skip_tree_rehash: bool8;
     rehashed_entries: u64;
 }
 
 public machine validate_canonical_origin(
-    is_absolute: bool,
-    has_cur_dir: bool,
-    has_parent_dir: bool
-) -> bool {
+    is_absolute: bool8,
+    has_cur_dir: bool8,
+    has_parent_dir: bool8
+) -> bool8 {
     is_absolute && !has_cur_dir && !has_parent_dir
 }
 
@@ -74,7 +74,7 @@ machine empty_timings(
 }
 
 machine exit_or_changed(
-    collection_stable_exit: bool,
+    collection_stable_exit: bool8,
     inner_status: u64
 ) -> u64 {
     transition (collection_stable_exit) {
@@ -84,20 +84,20 @@ machine exit_or_changed(
 }
 
 public machine plan_direct_recovery_lookup(
-    origin_absolute: bool,
-    origin_has_cur_dir: bool,
-    origin_has_parent_dir: bool,
-    lane_identity_ok: bool,
-    collection_exists: bool,
-    publication_exists: bool,
-    publication_is_symlink: bool,
-    publication_is_dir: bool,
-    routing_pin_matches: bool,
-    collection_stable_pre: bool,
-    snapshot_verified: bool,
-    lock_identity_ok: bool,
-    collection_stable_post: bool,
-    collection_stable_exit: bool
+    origin_absolute: bool8,
+    origin_has_cur_dir: bool8,
+    origin_has_parent_dir: bool8,
+    lane_identity_ok: bool8,
+    collection_exists: bool8,
+    publication_exists: bool8,
+    publication_is_symlink: bool8,
+    publication_is_dir: bool8,
+    routing_pin_matches: bool8,
+    collection_stable_pre: bool8,
+    snapshot_verified: bool8,
+    lock_identity_ok: bool8,
+    collection_stable_post: bool8,
+    collection_stable_exit: bool8
 ) -> RecoveryOutcome {
     transition (validate_canonical_origin(origin_absolute, origin_has_cur_dir, origin_has_parent_dir)) {
         false -> RecoveryOutcome {
@@ -247,7 +247,7 @@ public machine plan_direct_recovery_lookup(
 
 machine entry_kind_is_valid(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == ENTRY_KIND_DIRECTORY || kind == ENTRY_KIND_FILE || kind == ENTRY_KIND_SYMLINK
 }
 
@@ -256,7 +256,7 @@ public const STAGE_INDEX_NOT_FOUND: u64 = 18446744073709551615u64;
 machine staged_entries_valid_and_sorted_slice_loop(
     entries: @[StagedEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     transition idx < entries.length {
@@ -354,7 +354,7 @@ public machine plan_staged_file_replacement_slice(
     expected_digest: u64,
     replacement_len: u64,
     replacement_digest: u64,
-    replacement_bytes_identical: bool,
+    replacement_bytes_identical: bool8,
     current_total_bytes: u64,
     max_bytes: u64
 ) -> StageReplacementPlan {
@@ -495,7 +495,7 @@ public machine plan_staged_file_replacement(
     expected_digest: u64,
     replacement_len: u64,
     replacement_digest: u64,
-    replacement_bytes_identical: bool,
+    replacement_bytes_identical: bool8,
     current_total_bytes: u64,
     max_bytes: u64
 ) -> StageReplacementPlan {

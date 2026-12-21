@@ -15,7 +15,7 @@ public trait PsiSemanticsScalarTargetRangesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -537,7 +537,7 @@ public machine test_unbounded_flat_tables_past_16()
 
     // 3. OwnedFrontierMatcher slices past FT_MAX_ROWS=16 (24 claims with interleaved consume + insert).
     mutable f_claims: [u64; 24];
-    mutable f_matched: [bool; 24];
+    mutable f_matched: [bool8; 24];
     let f_len1: u64 = register_even_claims(@mutable f_claims[..], @mutable f_matched[..], 0u64, 0u64, 12u64);
     assert_true(f_len1 == 12u64);
     // Consume claim 10 before registering odd claims; its matched flag must stay attached after shifts!
@@ -605,7 +605,7 @@ public machine test_unbounded_flat_tables_past_16()
 
     machine register_even_claims(
         claims: @mutable [u64],
-        matched: @mutable [bool],
+        matched: @mutable [bool8],
         len: u64,
         step: u64,
         total: u64
@@ -625,7 +625,7 @@ public machine test_unbounded_flat_tables_past_16()
 
     machine register_odd_claims(
         claims: @mutable [u64],
-        matched: @mutable [bool],
+        matched: @mutable [bool8],
         len: u64,
         step: u64,
         total: u64
@@ -645,7 +645,7 @@ public machine test_unbounded_flat_tables_past_16()
 
     machine consume_remaining_claims(
         claims: @[u64],
-        matched: @mutable [bool],
+        matched: @mutable [bool8],
         len: u64,
         step: u64,
         total: u64
@@ -656,7 +656,7 @@ public machine test_unbounded_flat_tables_past_16()
         transition step < total {
             false -> {},
             true -> {
-                let fresh: bool = |tr_ep|::target_ranges_frontier_consume_claim_slices(claims, matched, len, step);
+                let fresh: bool8 = |tr_ep|::target_ranges_frontier_consume_claim_slices(claims, matched, len, step);
                 assert_true(fresh == (step != 10u64));
                 consume_remaining_claims(claims, matched, len, step + 1u64, total)
             }
@@ -819,7 +819,7 @@ public machine test_unbounded_storage_tables_past_64()
         entries: @mutable [|st|::StorageWriteBucket],
         count: u64,
         slots: @mutable [u64],
-        promoted: bool,
+        promoted: bool8,
         step: u64,
         limit: u64
     ) -> |st|::StorageWriteUpdateSliceResult
@@ -848,7 +848,7 @@ public machine test_unbounded_storage_tables_past_64()
         entries: @mutable [|st|::VisitedReadKey],
         count: u64,
         slots: @mutable [u64],
-        promoted: bool,
+        promoted: bool8,
         step: u64,
         limit: u64
     ) -> |st|::VisitedReadInsertSliceResult

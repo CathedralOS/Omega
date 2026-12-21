@@ -26,16 +26,16 @@ use {wire}/codec_bytes.omg as bytes;
 // 1. envelope.omg
 public machine envelope_is_resource_refusal(
     status: u8
-) -> bool {
+) -> bool8 {
     |env|::envelope_is_resource_refusal(status)
 }
 
 public machine envelope_encoded_len(
     semantic_len: u64,
     optimization_len: u64,
-    has_debug: bool,
+    has_debug: bool8,
     debug_len: u64,
-    has_publication: bool,
+    has_publication: bool8,
     publication_len: u64
 ) -> u64 {
     |env|::envelope_encoded_len(semantic_len, optimization_len, has_debug, debug_len, has_publication, publication_len)
@@ -81,7 +81,7 @@ public machine push_measured_index_evidence(
     g: |place|::MeasuredIndexGoal,
     selector: |integer|::OperandFact,
     extent: |integer|::OperandFact
-) -> bool {
+) -> bool8 {
     |measured|::push(input, machine_id, g, selector, extent)
 }
 
@@ -94,7 +94,7 @@ public machine prove_measured_element(
     minimum: u64,
     selector: |integer|::OperandFact,
     guarded_length: u64
-) -> bool {
+) -> bool8 {
     |measured|::prove_element(input, machine_id, index, obligation, length, minimum, selector, guarded_length)
 }
 
@@ -107,7 +107,7 @@ public machine push_subslice_suffix_evidence(
     length: u64,
     offset: |integer|::OperandFact,
     extent: |integer|::OperandFact
-) -> bool {
+) -> bool8 {
     |suffix|::push_suffix(input, machine_id, obligation, start, length, offset, extent)
 }
 
@@ -189,14 +189,14 @@ public machine valid_policy_slice(
     signatures: @[u64],
     pool_size: u64,
     index: u64
-) -> bool {
+) -> bool8 {
     |interfaces|::valid_policy_slice(schemas, entries, signatures, pool_size, index)
 }
 
 public machine validate_programs_slice(
     entries: @[|interfaces|::EntryContract],
     limit: u64
-) -> bool {
+) -> bool8 {
     |interfaces|::validate_programs_slice(entries, limit)
 }
 
@@ -210,7 +210,7 @@ public machine policy_entry_slice(
 public machine policy_member_slice(
     entries: @[|interfaces|::EntryContract],
     id: u64
-) -> bool {
+) -> bool8 {
     |interfaces|::policy_member_slice(entries, id)
 }
 
@@ -218,7 +218,7 @@ public machine insert_schema_key_slice(
     rows: @mutable [|interfaces|::SchemaKey],
     index: u64,
     key: |interfaces|::SchemaKey
-) -> bool {
+) -> bool8 {
     |interfaces|::insert_schema_key_slice(rows, index, key)
 }
 
@@ -229,7 +229,7 @@ public machine validate_declaration_references_with_scratch(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
     visits: @mutable [|foundation|::ServiceVisit]
-) -> bool {
+) -> bool8 {
     |mi|::validate_declaration_references_with_scratch(semantic, identities, counts, tables, visits)
 }
 
@@ -240,7 +240,7 @@ public machine validate_attached_publication_with_scratch(
     entry_scratch: @mutable [u32],
     calling_scratch: @mutable [u32],
     known_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |mi|::validate_attached_publication_with_scratch(metadata, counts, tables, entry_scratch, calling_scratch, known_scratch)
 }
 
@@ -249,16 +249,16 @@ public machine review_policy_bodies_into(
     machines: @[|cm|::PolicyMachineRow],
     ops: @[|cm|::PolicyOpRow],
     roots: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |cm|::review_policy_bodies_into(machines, ops, roots, seen, worklist)
 }
 
 public machine attach_application_roots_into(
     custody: @|er|::TerminalApplicationCustody,
     view: @|cm|::ClosedTerminalModuleMeta,
-    artifact_ok: bool,
+    artifact_ok: bool8,
     artifact_error: u8,
     artifact_meta: @|cm|::ClosedTerminalModuleMeta,
     callback_roots: @[|er|::TerminalAdmissionRoot],

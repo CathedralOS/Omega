@@ -9,7 +9,7 @@ public trait ContentPartitionReturnsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -486,7 +486,7 @@ public machine test_wired_partition_returns_entrypoints()
 
 data LargeDisposalScratch {
     machines: [|ret|::DisposalMachineRow; 300];
-    visited: [bool; 300];
+    visited: [bool8; 300];
     bitset_words: [u64; 16];
 }
 
@@ -572,7 +572,7 @@ public machine test_unbounded_partition_quantities_disposal_chain_and_bitset()
 
     machine fill_disposal_chain(
         machines: @mutable [|ret|::DisposalMachineRow],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         idx: u64
     )
         requires machines.length == 300u64 && visited.length == 300u64 && idx <= 300u64
@@ -582,7 +582,7 @@ public machine test_unbounded_partition_quantities_disposal_chain_and_bitset()
             true -> {
                 // Intentionally pre-dirty visited scratch to verify reset before traversal.
                 visited[idx] = true;
-                let is_last: bool = idx == 299u64;
+                let is_last: bool8 = idx == 299u64;
                 let decomp_place: u64 = match is_last {
                     true -> 1u64,
                     false -> 9999u64

@@ -8,7 +8,7 @@ public trait ReviewFingerprintsAndRenderingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -621,7 +621,7 @@ machine render_buf_bytes_eq(
     buf: @|rend|::RenderBuf,
     expected: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= expected.length && expected.length <= 160u64
     terminates by expected.length - idx {
     transition (idx < expected.length) {
@@ -654,7 +654,7 @@ machine render_buf_tail_is_sentinel(
     buf: @|rend|::RenderBuf,
     idx: u64,
     sentinel: u8
-) -> bool
+) -> bool8
     requires idx <= 160u64
     terminates by 160u64 - idx {
     transition (idx < 160u64) {

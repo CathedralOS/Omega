@@ -38,7 +38,7 @@ public data CaptureEntryRow [copy] {
     path_offset: u64;
     path_length: u64;
     node_kind: u8;
-    executable: bool;
+    executable: bool8;
     content_digest: |graph|::PackageKeyDigest;
 }
 
@@ -50,12 +50,12 @@ public data PackageSourceRow [copy] {
     source_root_length: u64;
     acquired_root_offset: u64;
     acquired_root_length: u64;
-    has_captured_source: bool;
-    has_canonical_metadata: bool;
-    has_preparing_source: bool;
+    has_captured_source: bool8;
+    has_canonical_metadata: bool8;
+    has_preparing_source: bool8;
     preparing_root_offset: u64;
     preparing_root_length: u64;
-    has_acquired_capture: bool;
+    has_acquired_capture: bool8;
     capture_entry_start: u64;
     capture_entry_count: u64;
 }
@@ -78,7 +78,7 @@ machine ascii_lowercase(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length != right.length {
         true -> false,
@@ -89,7 +89,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         reaches none
         terminates by left.length - byte_index {
@@ -156,7 +156,7 @@ machine bytes_compare(
 machine bytes_strictly_less_non_prefix(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let min_length: u64 = match left.length < right.length {
         true -> left.length,
@@ -169,7 +169,7 @@ machine bytes_strictly_less_non_prefix(
         right: @[u8],
         limit: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= left.length && limit <= right.length && byte_index <= limit
         reaches none
         terminates by limit - byte_index {
@@ -191,7 +191,7 @@ machine bytes_strictly_less_non_prefix(
 public machine path_has_component_prefix(
     candidate: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition prefix.length == 0u64 {
         true -> true,
@@ -199,7 +199,7 @@ public machine path_has_component_prefix(
             transition candidate.length < prefix.length {
                 true -> false,
                 _ -> {
-                    let prefix_matches: bool = bytes_equal(@candidate[0u64..prefix.length], prefix);
+                    let prefix_matches: bool8 = bytes_equal(@candidate[0u64..prefix.length], prefix);
                     transition !prefix_matches {
                         true -> false,
                         _ -> {
@@ -226,7 +226,7 @@ public machine path_has_component_prefix(
 /// 1:1 port of `local_package_root_excludes` (`.git`, `build`, case-insensitive `omega.lock`).
 public machine is_local_package_root_excluded(
     component: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let dot_git: [u8; 4] = [46u8, 103u8, 105u8, 116u8];
     let build_dir: [u8; 5] = [98u8, 117u8, 105u8, 108u8, 100u8];
@@ -250,7 +250,7 @@ public machine is_local_package_root_excluded(
     machine equals_ascii_case_insensitive(
         left: @[u8],
         right: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition left.length != right.length {
             true -> false,
@@ -261,7 +261,7 @@ public machine is_local_package_root_excluded(
             left: @[u8],
             right: @[u8],
             byte_index: u64
-        ) -> bool
+        ) -> bool8
             requires left.length == right.length && byte_index <= left.length
             reaches none
             terminates by left.length - byte_index {
@@ -300,7 +300,7 @@ machine first_component_end(
 machine capture_nodes_equal(
     parent_entry: CaptureEntryRow,
     child_entry: CaptureEntryRow
-) -> bool
+) -> bool8
     reaches none {
     transition parent_entry.node_kind != child_entry.node_kind {
         true -> false,
@@ -337,7 +337,7 @@ public machine compatible_nested_capture(
     relative_mount: @[u8],
     child_entries: @[CaptureEntryRow],
     child_paths: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let ancestor_state: u8 = check_ancestors(parent_entries, parent_paths, relative_mount, 0u64, false);
     // 0 = conflict, 1 = disjoint (no child directory), 2 = child directory present
@@ -356,7 +356,7 @@ public machine compatible_nested_capture(
         parent_paths: @[u8],
         relative_mount: @[u8],
         parent_index: u64,
-        has_child_directory: bool
+        has_child_directory: bool8
     ) -> u8
         requires parent_index <= parent_entries.length
         reaches none
@@ -377,7 +377,7 @@ public machine compatible_nested_capture(
                                 transition entry.node_kind != NODE_DIRECTORY {
                                     true -> 0u8,
                                     _ -> {
-                                        let is_exact_mount: bool = bytes_equal(entry_path, relative_mount);
+                                        let is_exact_mount: bool8 = bytes_equal(entry_path, relative_mount);
                                         check_ancestors(
                                             parent_entries,
                                             parent_paths,
@@ -409,7 +409,7 @@ public machine compatible_nested_capture(
         child_paths: @[u8],
         parent_index: u64,
         child_index: u64
-    ) -> bool
+    ) -> bool8
         requires parent_index <= parent_entries.length && child_index <= child_entries.length
         reaches none
         terminates by parent_entries.length - parent_index {
@@ -776,7 +776,7 @@ public machine validate_package_construction(
         string_pool: @[u8],
         package_index: u64,
         digest_slots: @mutable [u64],
-        roots_sorted_so_far: bool
+        roots_sorted_so_far: bool8
     ) -> ConstructionValidationResult
         requires package_index <= packages.length
         requires packages.length < MAX_U64 && packages.length <= digest_slots.length
@@ -785,7 +785,7 @@ public machine validate_package_construction(
         transition package_index < packages.length {
             true -> {
                 let row: PackageSourceRow = packages[package_index];
-                let is_root: bool = |handoffs|::compare_digest_bytes(@row.package_digest, root_package) == 0i8;
+                let is_root: bool8 = |handoffs|::compare_digest_bytes(@row.package_digest, root_package) == 0i8;
                 transition (!is_root) && row.has_canonical_metadata {
                     true -> ConstructionValidationResult {
                             status: CONSTRUCT_ERR_NON_ROOT_METADATA,
@@ -798,7 +798,7 @@ public machine validate_package_construction(
                         let root_length: u64 = row.source_root_length;
                         let acq_start: u64 = row.acquired_root_offset;
                         let acq_length: u64 = row.acquired_root_length;
-                        let spans_ok: bool = name_start <= string_pool.length && name_length <= string_pool.length - name_start && root_start <= string_pool.length
+                        let spans_ok: bool8 = name_start <= string_pool.length && name_length <= string_pool.length - name_start && root_start <= string_pool.length
                             && root_length <= string_pool.length - root_start && acq_start <= string_pool.length && acq_length <= string_pool.length - acq_start;
                         transition !spans_ok {
                             true -> ConstructionValidationResult {
@@ -818,7 +818,7 @@ public machine validate_package_construction(
                                             failing_index: package_index
                                         },
                                     _ -> {
-                                        let captured_root_ok: bool = (!row.has_captured_source) || (source_root.length > 0u64 && source_root[0u64] == 47u8);
+                                        let captured_root_ok: bool8 = (!row.has_captured_source) || (source_root.length > 0u64 && source_root[0u64] == 47u8);
                                         transition !captured_root_ok {
                                             true -> ConstructionValidationResult {
                                                     status: CONSTRUCT_ERR_RELATIVE_CAPTURED_ROOT,
@@ -829,7 +829,7 @@ public machine validate_package_construction(
                                                 transition preparing_check != CONSTRUCT_OK {
                                                     true -> ConstructionValidationResult { status: preparing_check, failing_index: package_index },
                                                     _ -> {
-                                                        let roots_strictly_ascending: bool = match package_index == 0u64 {
+                                                        let roots_strictly_ascending: bool8 = match package_index == 0u64 {
                                                             true -> true,
                                                             false ->
                                                                 match roots_sorted_so_far {
@@ -994,7 +994,7 @@ public machine validate_package_construction(
         packages: @[PackageSourceRow],
         string_pool: @[u8],
         package_index: u64
-    ) -> bool
+    ) -> bool8
         requires package_index >= 1u64 && package_index <= packages.length
         reaches none
         terminates by packages.length - package_index {
@@ -1097,7 +1097,7 @@ public machine validate_package_construction(
                                                         let relative_mount: @[u8] = @child_root[rel_start..child_root.length];
                                                         let parent_cap_end: u64 = parent_cap_start + parent_cap_count;
                                                         let child_cap_end: u64 = child_cap_start + child_cap_count;
-                                                        let compatible: bool = compatible_nested_capture(
+                                                        let compatible: bool8 = compatible_nested_capture(
                                                             @capture_entries[parent_cap_start..parent_cap_end],
                                                             capture_paths,
                                                             relative_mount,
@@ -1167,7 +1167,7 @@ public machine validate_package_construction(
         previous: u64,
         current: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index < dependencies.length && dependencies.length <= links.length
         reaches none
         terminates by remaining {
@@ -1256,8 +1256,8 @@ public machine validate_package_construction(
                                                     failing_index: edge_index
                                                 },
                                             _ -> {
-                                                let invalid_purpose: bool = edge.purpose != |graph|::PURPOSE_PRODUCT && edge.purpose != |graph|::PURPOSE_BUILD;
-                                                let non_root_build: bool = edge.purpose == |graph|::PURPOSE_BUILD && |handoffs|::compare_digest_bytes(
+                                                let invalid_purpose: bool8 = edge.purpose != |graph|::PURPOSE_PRODUCT && edge.purpose != |graph|::PURPOSE_BUILD;
+                                                let non_root_build: bool8 = edge.purpose == |graph|::PURPOSE_BUILD && |handoffs|::compare_digest_bytes(
                                                     @edge.requester,
                                                     root_package
                                                 ) != 0i8;
@@ -1270,7 +1270,7 @@ public machine validate_package_construction(
                                                     _ -> {
                                                         // Already ordered aliases append in constant time.
                                                         let last: u64 = nodes[req_index].last;
-                                                        let append: bool = match last < edge_index {
+                                                        let append: bool8 = match last < edge_index {
                                                             true -> compare_alias(dependencies[last], string_pool, edge.purpose, alias_bytes) < 0i8,
                                                             false -> true
                                                         };
@@ -1282,7 +1282,7 @@ public machine validate_package_construction(
                                                             true -> dependencies.length,
                                                             false -> nodes[req_index].cursor
                                                         };
-                                                        let unique: bool = link_dependency(
+                                                        let unique: bool8 = link_dependency(
                                                             dependencies,
                                                             string_pool,
                                                             alias_bytes,

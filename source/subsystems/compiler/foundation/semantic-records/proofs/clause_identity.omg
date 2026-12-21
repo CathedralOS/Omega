@@ -41,27 +41,27 @@ public data ClauseValueEntry [copy] {
     carrier: ClauseCarrier;
     operand_kind: u8;
     decl_kind: u8;
-    scalar_matches_carrier: bool;
-    projected_has_index: bool;
-    projected_has_extent_or_align: bool;
-    projected_indices_valid: bool;
+    scalar_matches_carrier: bool8;
+    projected_has_index: bool8;
+    projected_has_extent_or_align: bool8;
+    projected_indices_valid: bool8;
     arg_count: u8;
     arg0: u32;
     arg1: u32;
     subject: u32;
-    is_float_literal: bool;
+    is_float_literal: bool8;
     float_bits: u64;
 }
 
 public data RawFloatIdentityResult [copy] {
-    some: bool;
-    identical: bool;
+    some: bool8;
+    identical: bool8;
 }
 
 public machine clause_carrier_eq(
     a: ClauseCarrier,
     b: ClauseCarrier
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id_or_format == b.id_or_format
 }
 
@@ -123,13 +123,13 @@ public machine clause_declaration_selected_digest(
 
 machine is_scalar_carrier(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == CARRIER_SCALAR_BOOL || kind == CARRIER_SCALAR_INT || kind == CARRIER_SCALAR_FLOAT || kind == CARRIER_SCALAR_ADDRESS
 }
 
 machine value_is_portable(
     v: ClauseValueEntry
-) -> bool {
+) -> bool8 {
     match v.operand_kind {
         1u8 -> v.carrier.kind == CARRIER_STRUCTURAL,
         4u8 -> (is_scalar_carrier(v.carrier.kind) || v.carrier.kind == CARRIER_STRUCTURAL) && v.decl_kind == DECL_SELECTED,
@@ -143,7 +143,7 @@ machine has_abstract_loop(
     values: @[ClauseValueEntry],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= count && count <= values.length
     terminates by count - entry_index {
     match entry_index < count {
@@ -162,7 +162,7 @@ machine has_abstract_loop(
 public machine clause_has_abstract_operation(
     values: @[ClauseValueEntry],
     count: u64
-) -> bool {
+) -> bool8 {
     match count <= values.length {
         true -> has_abstract_loop(values, count, 0u64),
         false -> false
@@ -173,7 +173,7 @@ machine portable_loop(
     values: @[ClauseValueEntry],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= count && count <= values.length
     terminates by count - entry_index {
     match entry_index < count {
@@ -190,7 +190,7 @@ machine portable_loop(
 public machine clause_is_portable(
     values: @[ClauseValueEntry],
     count: u64
-) -> bool {
+) -> bool8 {
     match count <= values.length {
         true -> portable_loop(values, count, 0u64),
         false -> false
@@ -204,7 +204,7 @@ public machine clause_has_integer_subjects(
     count: u64,
     left_index: u32,
     right_index: u32
-) -> bool {
+) -> bool8 {
     let left_slot: u64 = left_index as u64;
     let right_slot: u64 = right_index as u64;
     match count <= values.length && left_slot < count && right_slot < count {
@@ -212,8 +212,8 @@ public machine clause_has_integer_subjects(
         true -> {
             let left_entry: ClauseValueEntry = values[left_slot];
             let right_entry: ClauseValueEntry = values[right_slot];
-            let left_ok: bool = left_entry.carrier.kind == CARRIER_SCALAR_INT && left_entry.operand_kind == OPERAND_SCALAR && left_entry.scalar_matches_carrier;
-            let right_ok: bool = right_entry.carrier.kind == CARRIER_SCALAR_INT && right_entry.operand_kind == OPERAND_SCALAR && right_entry.scalar_matches_carrier;
+            let left_ok: bool8 = left_entry.carrier.kind == CARRIER_SCALAR_INT && left_entry.operand_kind == OPERAND_SCALAR && left_entry.scalar_matches_carrier;
+            let right_ok: bool8 = right_entry.carrier.kind == CARRIER_SCALAR_INT && right_entry.operand_kind == OPERAND_SCALAR && right_entry.scalar_matches_carrier;
             left_ok && right_ok && left_entry.carrier.id_or_format == right_entry.carrier.id_or_format && clause_is_portable(values, count)
         }
     }
@@ -237,8 +237,8 @@ public machine clause_raw_float_literal_identity(
                 true -> {
                     let lv: ClauseValueEntry = values[li];
                     let rv: ClauseValueEntry = values[ri];
-                    let l_ok: bool = lv.carrier.kind == CARRIER_SCALAR_FLOAT && lv.operand_kind == OPERAND_SCALAR && lv.is_float_literal;
-                    let r_ok: bool = rv.carrier.kind == CARRIER_SCALAR_FLOAT && rv.operand_kind == OPERAND_SCALAR && rv.is_float_literal;
+                    let l_ok: bool8 = lv.carrier.kind == CARRIER_SCALAR_FLOAT && lv.operand_kind == OPERAND_SCALAR && lv.is_float_literal;
+                    let r_ok: bool8 = rv.carrier.kind == CARRIER_SCALAR_FLOAT && rv.operand_kind == OPERAND_SCALAR && rv.is_float_literal;
                     match l_ok && r_ok && lv.carrier.id_or_format == rv.carrier.id_or_format {
                         true -> RawFloatIdentityResult { some: true, identical: lv.float_bits == rv.float_bits },
                         false -> RawFloatIdentityResult { some: false, identical: false }
@@ -251,15 +251,15 @@ public machine clause_raw_float_literal_identity(
 machine args_are_topological(
     v: ClauseValueEntry,
     pos: u64
-) -> bool {
+) -> bool8 {
     match v.arg_count <= 2u8 {
         false -> false,
         true -> {
-            let ok0: bool = match v.arg_count >= 1u8 {
+            let ok0: bool8 = match v.arg_count >= 1u8 {
                 true -> (v.arg0 as u64) < pos,
                 false -> true
             };
-            let ok1: bool = match v.arg_count >= 2u8 {
+            let ok1: bool8 = match v.arg_count >= 2u8 {
                 true -> (v.arg1 as u64) < pos,
                 false -> true
             };

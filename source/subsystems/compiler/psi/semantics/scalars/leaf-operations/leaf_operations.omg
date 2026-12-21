@@ -65,8 +65,8 @@ public const ERR_DENOTATION_SHAPE_MISMATCH: u8 = 4u8;
 public data ScalarTypeDesc [copy] {
     kind: u8;
     int_bits: u16;
-    int_signed: bool;
-    int_is_address: bool;
+    int_signed: bool8;
+    int_is_address: bool8;
     float_format: u8;
 }
 
@@ -92,7 +92,7 @@ public data LeafInputs [copy] {
 }
 
 public data ValueLookup [copy] {
-    found: bool;
+    found: bool8;
     scalar_type: ScalarTypeDesc;
 }
 
@@ -123,7 +123,7 @@ public machine goal_free_scalar_leaf(
 public machine scalar_types_equal(
     a: ScalarTypeDesc,
     b: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.int_bits == b.int_bits && a.int_signed == b.int_signed && a.int_is_address == b.int_is_address && a.float_format == b.float_format
 }
 
@@ -132,7 +132,7 @@ public machine scalar_types_equal(
 public machine integer_can_widen_to(
     source: ScalarTypeDesc,
     target: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     match source.kind != SCALAR_INTEGER || target.kind != SCALAR_INTEGER || source.int_bits == 0u16 || target.int_bits == 0u16 {
         true -> false,
         _ ->
@@ -150,13 +150,13 @@ public machine integer_can_widen_to(
 /// Returns true iff `rows` are densely 1-based (`rows[i].id == i + 1`).
 public machine value_types_are_dense(
     rows: @[ValueTypeRow]
-) -> bool {
+) -> bool8 {
     check_dense(rows, 0u64)
 
     machine check_dense(
         rows: @[ValueTypeRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -172,7 +172,7 @@ public machine value_types_are_dense(
 
 machine value_types_strictly_sorted(
     rows: @[ValueTypeRow]
-) -> bool {
+) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
         _ -> scan(rows, 1u64)
@@ -181,7 +181,7 @@ machine value_types_strictly_sorted(
     machine scan(
         xs: @[ValueTypeRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -199,7 +199,7 @@ machine value_types_strictly_sorted(
 /// O(log N) binary search when sorted sparse.
 public machine lookup_value_type(
     rows: @[ValueTypeRow],
-    dense: bool,
+    dense: bool8,
     value_id: u64
 ) -> ValueLookup {
     let empty_ty: ScalarTypeDesc = ScalarTypeDesc {
@@ -265,7 +265,7 @@ public machine validate_leaf_operation(
     result_type: ScalarTypeDesc,
     rows: @[ValueTypeRow]
 ) -> u8 {
-    let result_ok: bool = match schema.result == RESULT_DECLARED_INTEGER {
+    let result_ok: bool8 = match schema.result == RESULT_DECLARED_INTEGER {
         true -> result_type.kind == SCALAR_INTEGER,
         _ ->
             match schema.result == RESULT_DECLARED_FLOAT {
@@ -280,7 +280,7 @@ public machine validate_leaf_operation(
     match !result_ok {
         true -> ERR_RESULT_SHAPE_MISMATCH,
         _ -> {
-            let dense: bool = value_types_are_dense(rows);
+            let dense: bool8 = value_types_are_dense(rows);
             check_operands(schema, inputs, result_type, rows, dense)
         }
     }
@@ -293,7 +293,7 @@ public machine validate_leaf_operation(
         right_type: ScalarTypeDesc
     ) -> u8 {
         let d: u8 = schema.denotation;
-        let ok: bool = match d == DENOT_INTEGER_CONSTANT {
+        let ok: bool8 = match d == DENOT_INTEGER_CONSTANT {
             true -> inputs.kind == INPUT_INTEGER_LITERAL && result_type.kind == SCALAR_INTEGER,
             _ ->
                 match d == DENOT_BOOLEAN_CONSTANT {
@@ -347,7 +347,7 @@ public machine validate_leaf_operation(
         inputs: LeafInputs,
         result_type: ScalarTypeDesc,
         rows: @[ValueTypeRow],
-        dense: bool
+        dense: bool8
     ) -> u8 {
         let dummy: ScalarTypeDesc = ScalarTypeDesc {
             kind: SCALAR_BOOLEAN,
@@ -430,7 +430,7 @@ public machine validate_leaf_operation(
                                                                 match !r.found {
                                                                     true -> ERR_UNKNOWN_VALUE,
                                                                     _ -> {
-                                                                        let ok: bool = match result_type.kind == SCALAR_BOOLEAN {
+                                                                        let ok: bool8 = match result_type.kind == SCALAR_BOOLEAN {
                                                                             true ->
                                                                                 l.scalar_type.kind == SCALAR_INTEGER && r.scalar_type.kind == SCALAR_INTEGER
                                                                                     && (scalar_types_equal(l.scalar_type, r.scalar_type) || (!l.scalar_type.int_is_address

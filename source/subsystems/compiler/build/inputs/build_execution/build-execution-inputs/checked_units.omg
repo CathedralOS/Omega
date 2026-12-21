@@ -13,7 +13,7 @@ data Projected [copy] {
     status: u8;
     count: u64;
     used: u64;
-    authored: bool;
+    authored: bool8;
 }
 
 data Candidate [copy] {
@@ -74,8 +74,7 @@ machine project(
     rows: Projected
 ) -> Projected
     requires index <= files.length && starts.length == lengths.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> rows,
         rows.count > units.length || rows.used > segments.length -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
@@ -122,8 +121,7 @@ machine locate(
     end: u64
 ) -> u64
     requires end <= units.length
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> 0,
         |sc|::compare_source_coordinates(units[end - 1], unit, pool, segments) < 0i8 -> end,
@@ -138,8 +136,7 @@ machine insert(
     end: u64
 )
     requires pos <= end && end < units.length
-    terminates by end
-{
+    terminates by end {
     transition {
         end == pos -> {
             units[pos] = unit;
@@ -161,12 +158,11 @@ machine from_file(
     starts: @mutable [u64],
     lengths: @mutable [u64]
 ) -> Candidate
-    requires used <= segments.length && starts.length == lengths.length
-{
+    requires used <= segments.length && starts.length == lengths.length {
     let p: |custody|::TextSpan = file.path;
     let r: |custody|::TextSpan = file.package_root;
     let s: |custody|::TextSpan = file.source;
-    let user: bool = file.origin == |custody|::SOURCE_ORIGIN_USER;
+    let user: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER;
     transition {
         file.resolution_stratum != |custody|::STRATUM_BASE || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
@@ -181,7 +177,7 @@ machine from_file(
         _ -> {
             let path: @[u8] = @pool[p.start..p.start + p.len];
             let base: @[u8] = @pool[r.start..r.start + r.len];
-            let synthetic: bool = !user && |custody|::is_virtual_toolchain_path(path);
+            let synthetic: bool8 = !user && |custody|::is_virtual_toolchain_path(path);
             let strip: |custody|::StripResult = match synthetic {
                 true -> |custody|::StripResult { ok: true, offset: 0 },
                 _ -> |custody|::strip_path_prefix(path, base)
@@ -243,8 +239,7 @@ machine retain_segments(
 )
     requires index <= starts.length && starts.length == lengths.length
     requires used <= segments.length && starts.length <= segments.length - used
-    terminates by starts.length - index
-{
+    terminates by starts.length - index {
     transition index < starts.length {
         true -> {
             segments[used + index] = |sp|::SegmentSpan { start: base +| starts[index], len: lengths[index] };

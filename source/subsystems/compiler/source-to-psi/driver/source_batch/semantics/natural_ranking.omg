@@ -16,7 +16,7 @@ public machine check_supply(
     roots: @|parser|::ParsedRootItems,
     declaration: @|machines|::Machine,
     symbol: u32,
-    installed: bool,
+    installed: bool8,
     resolved: @mutable |side|::ResolvedSyntaxSideTable
 ) {
     let index: u64 = symbol as u64;
@@ -70,7 +70,7 @@ machine valid_header(
     roots: @|parser|::ParsedRootItems,
     declaration: @|machines|::Machine,
     arity: u64
-) -> bool {
+) -> bool8 {
     let generation: u32 = roots.tables.text.sources[0].generation;
     let first: u64 = declaration.parameters.start.arena_index as u64;
     transition {
@@ -86,7 +86,7 @@ machine valid_header(
         generation: u32,
         slot: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -107,7 +107,7 @@ machine named_u64(
     table: @|types|::TypeReferenceTable,
     handle: |rel|::PageHandle,
     generation: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = handle.arena_index as u64;
     transition handle.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
@@ -123,7 +123,7 @@ machine named_u64(
         table: @|types|::TypeReferenceTable,
         name: |types|::StaticName,
         generation: u32
-    ) -> bool {
+    ) -> bool8 {
         let first: u64 = name.path.start.arena_index as u64;
         transition {
             name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,

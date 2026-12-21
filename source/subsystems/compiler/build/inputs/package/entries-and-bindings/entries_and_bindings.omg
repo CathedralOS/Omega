@@ -10,7 +10,7 @@ use package_build_entries.omg;
 
 public machine validate_bind_build_entries(
     binding: |package_bindings|::PackageSourceBindingRow,
-    capture_verification_ok: bool
+    capture_verification_ok: bool8
 ) -> u8 {
     |package_bindings|::validate_bind_build_entries(binding, capture_verification_ok)
 }

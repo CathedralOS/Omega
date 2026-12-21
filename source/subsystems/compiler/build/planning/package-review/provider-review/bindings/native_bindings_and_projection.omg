@@ -41,8 +41,8 @@ public data ReviewedNativeReceipt [copy] {
 
 public data SelectedNativeBindingSummary [copy] {
     target_id: u64;
-    has_build_origin: bool;
-    has_requirement_identity: bool;
+    has_build_origin: bool8;
+    has_requirement_identity: bool8;
     receipt_digest: u64;
     requirement_identity: u64;
 }
@@ -71,8 +71,8 @@ public data AuthoredProviderSlotEntry [copy] {
 
 public data InheritedAncestorSlot [copy] {
     ancestor_slot_id: u64;
-    is_boundary_trait: bool;
-    effect_matches_declared_service: bool;
+    is_boundary_trait: bool8;
+    effect_matches_declared_service: bool8;
 }
 
 public data InstalledSlotProviderPair [copy] {
@@ -85,7 +85,7 @@ machine binary_search_u64_loop(
     low_index: u64,
     high_index: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted_values.length
     terminates by high_index - low_index {
@@ -120,7 +120,7 @@ machine contains_sorted_u64_fast(
     sorted_values: @[u64],
     count: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires count <= sorted_values.length {
     match count == 0u64 {
         true -> false,
@@ -159,7 +159,7 @@ public machine validate_native_binding_producer(
     producer_package_id: u64,
     sorted_closure_packages: @[u64],
     closure_package_count: u64
-) -> bool
+) -> bool8
     requires closure_package_count <= sorted_closure_packages.length {
     match producer_package_id != supplier_package_id {
         true -> false,
@@ -168,9 +168,9 @@ public machine validate_native_binding_producer(
 }
 
 public machine classify_native_binding_policy_row(
-    requirement_matches: bool,
-    abi_matches: bool,
-    has_producer_package: bool,
+    requirement_matches: bool8,
+    abi_matches: bool8,
+    has_producer_package: bool8,
     producer_package_id: u64,
     reviewed_package_id: u64
 ) -> u8 {
@@ -187,7 +187,7 @@ public machine classify_native_binding_policy_row(
 machine receipt_entry_less_by_digest_and_callable(
     left_entry: SortedReceiptEntry,
     right_entry: SortedReceiptEntry
-) -> bool {
+) -> bool8 {
     match left_entry.receipt_digest < right_entry.receipt_digest {
         true -> true,
         false -> left_entry.receipt_digest == right_entry.receipt_digest && left_entry.callable_identity < right_entry.callable_identity
@@ -197,7 +197,7 @@ machine receipt_entry_less_by_digest_and_callable(
 machine receipt_entry_less_by_boundary(
     left_entry: SortedReceiptEntry,
     right_entry: SortedReceiptEntry
-) -> bool {
+) -> bool8 {
     left_entry.boundary_id < right_entry.boundary_id
 }
 
@@ -293,7 +293,7 @@ machine has_duplicate_sorted_receipt_boundary_loop(
     entries: @[SortedReceiptEntry],
     entry_count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     terminates by entry_count - entry_index {
@@ -404,7 +404,7 @@ machine binary_search_receipt_custody_loop(
     high_index: u64,
     receipt_digest: u64,
     requirement_identity: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
     terminates by high_index - low_index {
@@ -440,7 +440,7 @@ machine contains_receipt_custody_fast(
     count: u64,
     receipt_digest: u64,
     requirement_identity: u64
-) -> bool
+) -> bool8
     requires count <= sorted_entries.length {
     match count == 0u64 {
         true -> false,
@@ -487,7 +487,7 @@ machine copy_and_check_reviewed_receipts_loop(
     expected_target_id: u64,
     receipt_scratch: @mutable [SortedReceiptEntry],
     row_index: u64
-) -> bool
+) -> bool8
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_count <= receipt_scratch.length
     requires row_index <= reviewed_row_count
@@ -597,7 +597,7 @@ machine reach_entry_less_than_key(
     entry: InstallationReachEntry,
     plan_fingerprint: u64,
     requirement_identity: u64
-) -> bool {
+) -> bool8 {
     match entry.plan_fingerprint < plan_fingerprint {
         true -> true,
         false -> entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity < requirement_identity
@@ -608,7 +608,7 @@ machine reach_entry_matches_key(
     entry: InstallationReachEntry,
     plan_fingerprint: u64,
     requirement_identity: u64
-) -> bool {
+) -> bool8 {
     entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity == requirement_identity
 }
 
@@ -682,7 +682,7 @@ machine lower_bound_installation_reach_fast(
 }
 
 public machine resolve_installation_reach_row(
-    installation_bound: bool,
+    installation_bound: bool8,
     plan_fingerprint: u64,
     requirement_identity: u64,
     sorted_reach_entries: @[InstallationReachEntry],
@@ -690,7 +690,7 @@ public machine resolve_installation_reach_row(
 ) -> InstallationReachLookupResult
     requires reach_entry_count <= sorted_reach_entries.length {
     let first_match_index: u64 = lower_bound_installation_reach_fast(sorted_reach_entries, reach_entry_count, plan_fingerprint, requirement_identity);
-    let has_first_match: bool = first_match_index < reach_entry_count && reach_entry_matches_key(
+    let has_first_match: bool8 = first_match_index < reach_entry_count && reach_entry_matches_key(
         sorted_reach_entries[first_match_index],
         plan_fingerprint,
         requirement_identity
@@ -706,7 +706,7 @@ public machine resolve_installation_reach_row(
                 false -> InstallationReachLookupResult { status: REACH_RESOLUTION_INVALID, resolution_index: 0u64 },
                 true -> {
                     let next_index: u64 = first_match_index + 1u64;
-                    let has_duplicate: bool = next_index < reach_entry_count && reach_entry_matches_key(
+                    let has_duplicate: bool8 = next_index < reach_entry_count && reach_entry_matches_key(
                         sorted_reach_entries[next_index],
                         plan_fingerprint,
                         requirement_identity
@@ -725,14 +725,14 @@ public machine resolve_installation_reach_row(
 }
 
 public machine classify_remaining_boundary_admission(
-    already_reviewed: bool,
-    has_owning_service: bool,
-    has_service_ceiling: bool,
-    has_synchronous_entries: bool,
-    has_crash_routes: bool,
+    already_reviewed: bool8,
+    has_owning_service: bool8,
+    has_service_ceiling: bool8,
+    has_synchronous_entries: bool8,
+    has_crash_routes: bool8,
     execution_kind: u8,
-    in_access_view_plans: bool,
-    is_hosted_primitive: bool
+    in_access_view_plans: bool8,
+    is_hosted_primitive: bool8
 ) -> u8 {
     match already_reviewed {
         true -> REMAINING_BOUNDARY_ALREADY_REVIEWED,
@@ -762,7 +762,7 @@ machine validate_reviewed_boundary_coverage_loop(
     accepted_boundaries: @[u64],
     boundary_count: u64,
     boundary_index: u64
-) -> bool
+) -> bool8
     requires boundary_count <= reviewed_boundaries.length
     requires boundary_count <= accepted_boundaries.length
     requires boundary_index <= boundary_count
@@ -786,7 +786,7 @@ public machine validate_reviewed_boundary_coverage(
     reviewed_boundary_count: u64,
     accepted_boundaries: @[u64],
     accepted_boundary_count: u64
-) -> bool
+) -> bool8
     requires reviewed_boundary_count <= reviewed_boundaries.length
     requires accepted_boundary_count <= accepted_boundaries.length {
     match reviewed_boundary_count != accepted_boundary_count {
@@ -801,7 +801,7 @@ machine binary_search_installed_pair_loop(
     high_index: u64,
     slot_id: u64,
     provider_id: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted_installed_pairs.length
     terminates by high_index - low_index {
@@ -837,7 +837,7 @@ machine contains_installed_pair_fast(
     count: u64,
     slot_id: u64,
     provider_id: u64
-) -> bool
+) -> bool8
     requires count <= sorted_installed_pairs.length {
     match count == 0u64 {
         true -> false,
@@ -885,9 +885,9 @@ machine provider_covered_by_ancestors_loop(
     ancestor_count: u64,
     sorted_installed_pairs: @[InstalledSlotProviderPair],
     installed_pair_count: u64,
-    has_calling_applications: bool,
+    has_calling_applications: bool8,
     ancestor_index: u64
-) -> bool
+) -> bool8
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
     requires ancestor_index <= ancestor_count
@@ -937,10 +937,10 @@ machine check_authored_slot_providers_loop(
     ancestor_count: u64,
     sorted_installed_pairs: @[InstalledSlotProviderPair],
     installed_pair_count: u64,
-    has_calling_applications: bool,
+    has_calling_applications: bool8,
     entry_index: u64,
-    found_slot_provider: bool
-) -> bool
+    found_slot_provider: bool8
+) -> bool8
     requires authored_count <= authored_entries.length
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
@@ -997,7 +997,7 @@ machine check_authored_slot_providers_loop(
 
 public machine supplied_slot_has_valid_custody(
     slot_id: u64,
-    is_boundary_trait: bool,
+    is_boundary_trait: bool8,
     sorted_reviewed_slots: @[u64],
     reviewed_slot_count: u64,
     authored_entries: @[AuthoredProviderSlotEntry],
@@ -1006,8 +1006,8 @@ public machine supplied_slot_has_valid_custody(
     ancestor_count: u64,
     sorted_installed_pairs: @[InstalledSlotProviderPair],
     installed_pair_count: u64,
-    has_calling_applications: bool
-) -> bool
+    has_calling_applications: bool8
+) -> bool8
     requires reviewed_slot_count <= sorted_reviewed_slots.length
     requires authored_count <= authored_entries.length
     requires ancestor_count <= ancestor_slots.length
@@ -1056,8 +1056,8 @@ public const OUTPUT_MODE_EXECUTE: u8 = 1u8;
 public machine validate_applied_provider_const_integer_type(
     declared_param_int_type: u8,
     literal_suffix_int_type: u8,
-    literal_fits_declared_range: bool
-) -> bool {
+    literal_fits_declared_range: bool8
+) -> bool8 {
     match declared_param_int_type > INT_TYPE_ISIZE {
         true -> false,
         false ->
@@ -1077,11 +1077,11 @@ public machine validate_applied_provider_const_integer_type(
 // specialized at a concrete value, also plan a symbolic verification instance
 // so Stage 06 verifies `ensures` obligations across unselected tags too.
 public machine needs_symbolic_const_tag_verification(
-    is_generic_conformance: bool,
-    has_integer_const_type_params: bool,
-    specialized_at_concrete_value: bool,
-    has_ensures_obligations: bool
-) -> bool {
+    is_generic_conformance: bool8,
+    has_integer_const_type_params: bool8,
+    specialized_at_concrete_value: bool8,
+    has_ensures_obligations: bool8
+) -> bool8 {
     is_generic_conformance && has_integer_const_type_params && specialized_at_concrete_value && has_ensures_obligations
 }
 
@@ -1090,7 +1090,7 @@ machine constrained_operand_domains_match_loop(
     domain_carriers: @[u64],
     domain_count: u64,
     domain_index: u64
-) -> bool
+) -> bool8
     requires domain_count <= domain_carriers.length
     requires domain_index <= domain_count
     terminates by domain_count - domain_index {
@@ -1111,7 +1111,7 @@ public machine validate_constrained_provider_operand_domains(
     carrier_type_id: u64,
     domain_carriers: @[u64],
     domain_count: u64
-) -> bool
+) -> bool8
     requires domain_count <= domain_carriers.length {
     constrained_operand_domains_match_loop(carrier_type_id, domain_carriers, domain_count, 0u64)
 }
@@ -1121,9 +1121,9 @@ public machine validate_constrained_provider_operand_domains(
 // both Psi preparation and full publication admission. Fails closed on unknown mode.
 public machine admit_build_output_publication(
     output_mode: u8,
-    psi_preparation_admitted: bool,
-    full_publication_admitted: bool
-) -> bool {
+    psi_preparation_admitted: bool8,
+    full_publication_admitted: bool8
+) -> bool8 {
     match output_mode == OUTPUT_MODE_EMIT_PSI {
         true -> psi_preparation_admitted,
         false ->
@@ -1138,9 +1138,9 @@ public machine admit_build_output_publication(
 // unannotated bindings from generic fields or untracked expressions defer
 // domain checking to Stage 05/06 unless a concrete carrier mismatch is known.
 public machine should_defer_stage03_domain_check_to_lowering(
-    binding_has_explicit_annotation: bool,
-    source_is_generic_field_or_untracked: bool,
-    carrier_has_known_domain_mismatch: bool
-) -> bool {
+    binding_has_explicit_annotation: bool8,
+    source_is_generic_field_or_untracked: bool8,
+    carrier_has_known_domain_mismatch: bool8
+) -> bool8 {
     !binding_has_explicit_annotation && source_is_generic_field_or_untracked && !carrier_has_known_domain_mismatch
 }

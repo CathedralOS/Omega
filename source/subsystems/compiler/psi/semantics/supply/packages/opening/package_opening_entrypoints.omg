@@ -8,7 +8,7 @@ use versions.omg as ver;
 public machine structural_access_covers(
     available: u8,
     requested: u8
-) -> bool {
+) -> bool8 {
     |op|::structural_access_covers(available, requested)
 }
 
@@ -21,9 +21,9 @@ public machine validate_package_projection(
 public machine subject_reference_prefix_matches(
     required_match: u8,
     arg_access: u8,
-    same_storage: bool,
-    copies_value: bool
-) -> bool {
+    same_storage: bool8,
+    copies_value: bool8
+) -> bool8 {
     |op|::subject_reference_prefix_matches(required_match, arg_access, same_storage, copies_value)
 }
 
@@ -36,15 +36,15 @@ public machine validate_opened_invocation_arg(
 public machine observations_same_value(
     a: |sr|::ObservationPoint,
     b: |sr|::ObservationPoint
-) -> bool {
+) -> bool8 {
     |sr|::observations_same_value(a, b)
 }
 
 public machine observations_related(
     left: @[|sr|::ObservationPoint],
     right: @[|sr|::ObservationPoint],
-    requires_copy: bool
-) -> bool {
+    requires_copy: bool8
+) -> bool8 {
     |sr|::observations_related(left, right, requires_copy)
 }
 
@@ -53,30 +53,30 @@ public machine requirements_same_with_rebind(
     actual_clauses: @[|sr|::ClauseFieldRef],
     fields: @[u64],
     supplied: @[u64],
-    used_scratch: @mutable [bool]
-) -> bool
+    used_scratch: @mutable [bool8]
+) -> bool8
     requires actual_clauses.length <= used_scratch.length {
     |sr|::requirements_same_with_rebind(public_clauses, actual_clauses, fields, supplied, used_scratch)
 }
 
 public machine same_block_between_preserves_version(
-    same_block: bool,
+    same_block: bool8,
     read_ordinal: u32,
     use_ordinal: u32,
     between: @[|ver|::BetweenOpRow]
-) -> bool {
+) -> bool8 {
     |ver|::same_block_between_preserves_version(same_block, read_ordinal, use_ordinal, between)
 }
 
 public machine preserves_package_witness_op(
     op: |ver|::WitnessPreserveOp
-) -> bool {
+) -> bool8 {
     |ver|::preserves_package_witness_op(op)
 }
 
 public machine primitive_output_storage_ok(
     outer_shape: u8,
     leaf_kind: u8
-) -> bool {
+) -> bool8 {
     |ver|::primitive_output_storage_ok(outer_shape, leaf_kind)
 }

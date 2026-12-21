@@ -26,7 +26,7 @@ public const MAX_REFLECTION_DEPTH_CAP: u64 = 64u64;
 public data FixedLayoutGeometryContract [copy] {
     record_size: u64;
     record_alignment: u64;
-    is_tagged_sum: bool;
+    is_tagged_sum: bool8;
     tag_offset: u64;
     tag_width_bytes: u64;
     case_count: u64;
@@ -42,7 +42,7 @@ public data FixedLayoutGeometryContract [copy] {
 
 public data FixedLayoutsPipelineOutcome [copy] {
     refusal: |ref|::CtiRefusal;
-    requests_geometry: bool;
+    requests_geometry: bool8;
     install_status: u8;
     schema_field_count: u64;
     schema_case_count: u64;
@@ -73,7 +73,7 @@ machine empty_layouts_outcome(
 
 public machine is_power_of_two_u64(
     alignment: u64
-) -> bool
+) -> bool8
     ensures !result || alignment > 0u64
     reaches none {
     transition alignment == 0u64 {
@@ -85,7 +85,7 @@ public machine is_power_of_two_u64(
 machine tag_width_capacity_sufficient(
     tag_width_bytes: u64,
     case_count: u64
-) -> bool
+) -> bool8
     reaches none {
     transition tag_width_bytes {
         1u64 -> case_count <= 256u64,
@@ -115,14 +115,14 @@ machine validate_geometry_contract(
                             transition contract.is_tagged_sum {
                                 false -> |ref|::refusal_ok(),
                                 true -> {
-                                    let valid_width: bool = contract.tag_width_bytes == 1u64 || contract.tag_width_bytes == 2u64 || contract.tag_width_bytes == 4u64
+                                    let valid_width: bool8 = contract.tag_width_bytes == 1u64 || contract.tag_width_bytes == 2u64 || contract.tag_width_bytes == 4u64
                                         || contract.tag_width_bytes == 8u64;
                                     transition contract.tag_width_bytes > 0u64 && valid_width {
                                         false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_TAG_INVALID, 1u8, contract.tag_width_bytes),
                                         true -> {
-                                            let aligned_tag: bool = (contract.tag_offset % contract.tag_width_bytes) == 0u64;
-                                            let in_bounds: bool = contract.tag_offset <= contract.record_size && contract.tag_width_bytes <= contract.record_size - contract.tag_offset;
-                                            let fits_cases: bool = tag_width_capacity_sufficient(contract.tag_width_bytes, contract.case_count);
+                                            let aligned_tag: bool8 = (contract.tag_offset % contract.tag_width_bytes) == 0u64;
+                                            let in_bounds: bool8 = contract.tag_offset <= contract.record_size && contract.tag_width_bytes <= contract.record_size - contract.tag_offset;
+                                            let fits_cases: bool8 = tag_width_capacity_sufficient(contract.tag_width_bytes, contract.case_count);
                                             transition aligned_tag && in_bounds && fits_cases {
                                                 false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_TAG_INVALID, 2u8, contract.tag_offset),
                                                 true -> |ref|::refusal_ok()
@@ -228,7 +228,7 @@ public machine orchestrate_fixed_layouts(
         false -> empty_layouts_outcome(geom_refusal),
         true -> {
             // 2. Validate access-policy domain exclusion, target scope facts, and target layout installation policy.
-            let has_access_policy: bool = |layout_inv_pkg|::has_access_policy_domain(constrained_nodes, 0u64);
+            let has_access_policy: bool8 = |layout_inv_pkg|::has_access_policy_domain(constrained_nodes, 0u64);
             transition has_access_policy {
                 true -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN, 0u8, 0u64)),
                 false -> {
@@ -236,7 +236,7 @@ public machine orchestrate_fixed_layouts(
                     transition scope_status == |layout_inv_pkg|::SCOPE_OK {
                         false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID, scope_status, 0u64)),
                         true -> {
-                            let requests_geometry: bool = |layout_inv_pkg|::any_scope_requests_geometry(target_scopes);
+                            let requests_geometry: bool8 = |layout_inv_pkg|::any_scope_requests_geometry(target_scopes);
                             let install_decision: |layout_inv_pkg|::InstallDecision = |layout_inv_pkg|::select_target_layout_install(
                                 existing_layouts,
                                 installed_targets,
@@ -325,7 +325,7 @@ public machine orchestrate_fixed_layouts(
 
 machine orchestrate_placements_and_recasts_with_scratch(
     geometry_contract: FixedLayoutGeometryContract,
-    requests_geometry: bool,
+    requests_geometry: bool8,
     install_status: u8,
     schema_field_count: u64,
     schema_case_count: u64,
@@ -483,7 +483,7 @@ public data FixedLayoutPlanValidationOutcome [copy] {
     retired_count: u64;
     record_placement_count: u64;
     record_bit_span_count: u64;
-    record_is_overlay: bool;
+    record_is_overlay: bool8;
     tagged_case_count: u64;
     tagged_storage_size: u64;
 }
@@ -521,7 +521,7 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
     record_header: |layout_validate_pkg|::ReturnedRecordHeader,
     record_entries: @[|layout_validate_pkg|::ReturnedRecordEntry],
     record_schema: @[|layout_validate_pkg|::RecordSchemaField],
-    little_endian: bool,
+    little_endian: bool8,
     tagged_header: |layout_tagged_pkg|::ReturnedPlanHeader,
     tagged_entries: @[|layout_tagged_pkg|::ReturnedPlanEntry],
     tagged_common_fields: @[|layout_tagged_pkg|::SchemaFieldSpec],
@@ -529,7 +529,7 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
     tagged_payload_fields: @[|layout_tagged_pkg|::SchemaFieldSpec],
     normalized_retired: @mutable [u64],
     record_key_index_scratch: @mutable [|layout_validate_pkg|::KeyIndex],
-    record_has_group_scratch: @mutable [bool],
+    record_has_group_scratch: @mutable [bool8],
     record_groups_scratch: @mutable [u64],
     record_field_entries_scratch: @mutable [|layout_validate_pkg|::FieldEntryRow],
     record_spans_scratch: @mutable [|overlay_geom|::FieldBits],
@@ -538,8 +538,8 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
     record_out_overlay_groups: @mutable [u64],
     tagged_tags_scratch: @mutable [|layout_tagged_pkg|::KeyValuePair],
     tagged_offsets_scratch: @mutable [|layout_tagged_pkg|::KeyValuePair],
-    tagged_used_tags_scratch: @mutable [bool],
-    tagged_used_offsets_scratch: @mutable [bool],
+    tagged_used_tags_scratch: @mutable [bool8],
+    tagged_used_offsets_scratch: @mutable [bool8],
     tagged_field_order_scratch: @mutable [u64],
     tagged_case_order_scratch: @mutable [u64],
     tagged_live_scratch: @mutable [|tagged_geom|::ByteRange],

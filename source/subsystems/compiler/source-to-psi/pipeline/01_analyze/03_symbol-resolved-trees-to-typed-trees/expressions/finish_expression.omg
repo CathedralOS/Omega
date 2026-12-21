@@ -287,12 +287,12 @@ machine finish_expression_type(
                             let left_ty: u32 = |domains|::policy_operand(tables, expression.left, lhs, rhs, typed);
                             let right_ty: u32 = |domains|::policy_operand(tables, expression.right, rhs, lhs, typed);
                             let policy: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
-                            let scoped: bool = resolved.expr_syms[slot] != |rside|::SYMBOL_NONE;
+                            let scoped: bool8 = resolved.expr_syms[slot] != |rside|::SYMBOL_NONE;
                             let term: u32 = match contract_embed != 0 && !scoped {
                                 true -> |projections|::contract_operands(tables, typed, expression, left_ty, right_ty),
                                 false -> 0
                             };
-                            let math: bool = term != 0;
+                            let math: bool8 = term != 0;
                             let selected: u32 = match {
                                 policy != 0 || math || scoped -> policy,
                                 !|policy_operators|::local_operands(@typed.pool, expression.operator, left_ty, right_ty) -> 0,
@@ -317,7 +317,7 @@ machine finish_expression_type(
                                 !|tside|::is_ok(typed) -> |tside|::TYPE_NONE,
                                 selected != 0 -> selected,
                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
-                                    let left_bool: bool = |queries|::boolean_carrier(resolved, @typed.pool, left_ty);
+                                    let left_bool: bool8 = |queries|::boolean_carrier(resolved, @typed.pool, left_ty);
                                     match left_bool && |queries|::boolean_carrier(resolved, @typed.pool, right_ty) {
                                         true -> |tside|::TYPE_BOOL,
                                         false -> {
@@ -368,7 +368,7 @@ machine finish_expression_type(
                                     // Add, Subtract, Multiply, Divide, Modulo.
                                     let left_info: |dom_queries|::BinaryOperandInfo = |queries|::make_binary_operand_info(@typed.pool, left_ty);
                                     let right_info: |dom_queries|::BinaryOperandInfo = |queries|::make_binary_operand_info(@typed.pool, right_ty);
-                                    let both_int_or_anon: bool = |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty);
+                                    let both_int_or_anon: bool8 = |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty);
                                     _ = |sel_op|::classify_core_binary_meaning(|sel_op|::CoreBinaryInput {
                                         policy_is_exact: true,
                                         is_bool_eq_or_ne: false,
@@ -444,11 +444,11 @@ machine finish_expression_type(
                                 false -> {
                                     let dst_ty: u32 = |type_declarations|::lower_type_reference(tables, resolved, expression.target_type, typed);
                                     let kind: u8 = |tside|::type_kind(@typed.pool, src_ty);
-                                    let const_narrowing_cast: bool = local_ctx.in_const_declaration && expression.form.tag == |semantics|::CAST_FORM_VALUE
+                                    let const_narrowing_cast: bool8 = local_ctx.in_const_declaration && expression.form.tag == |semantics|::CAST_FORM_VALUE
                                         && |tside|::type_kind(@typed.pool, dst_ty) == |tside|::TY_KIND_INT;
-                                    let invalid_proof: bool = kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER && !const_narrowing_cast && (typed.projection.machine_symbol == 0
+                                    let invalid_proof: bool8 = kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER && !const_narrowing_cast && (typed.projection.machine_symbol == 0
                                         || expression.form.tag != |semantics|::CAST_FORM_VALUE || !|projections|::is_natural(typed, dst_ty));
-                                    let recast: bool = |semantics|::cast_form_is_recast(expression.form);
+                                    let recast: bool8 = |semantics|::cast_form_is_recast(expression.form);
                                     let recast_access: u32 = match expression.form.recast_access == |semantics|::REF_MUTABLE {
                                         true -> |tside|::REF_ACCESS_MUTABLE,
                                         false -> |tside|::REF_ACCESS_SHARED
@@ -574,7 +574,7 @@ machine finish_expression_type(
                                                 true -> resolved.expr_syms[(value.callee.arena_index - 1u32) as u64],
                                                 false -> callee_sym
                                             };
-                                            let is_reflect_decl: bool = |members|::is_reflection_declaration_primitive(resolved, effective_callee_sym)
+                                            let is_reflect_decl: bool8 = |members|::is_reflection_declaration_primitive(resolved, effective_callee_sym)
                                                 && value.arguments.count == 1u32 && parameter_count == 1u32 && (parameter_start as u64) < typed.pool.args.length
                                                 && typed.pool.args[parameter_start as u64] == |tside|::TYPE_UNIT;
                                             match is_reflect_decl {

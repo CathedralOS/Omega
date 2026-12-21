@@ -53,54 +53,54 @@ const STATE_MISSING: u8 = 3u8;
 
 public data LayoutTypeDecl [copy] {
     shape: u8;
-    owns_linear_claim: bool;
-    has_scalar_restriction: bool;
-    has_requires: bool;
-    has_erased_lifetimes: bool;
+    owns_linear_claim: bool8;
+    has_scalar_restriction: bool8;
+    has_requires: bool8;
+    has_erased_lifetimes: bool8;
     child_type: u64;
     array_count: u64;
     field_start: u64;
     field_len: u64;
     byte_size: u64;
     byte_alignment: u64;
-    has_closed_geometry: bool;
+    has_closed_geometry: bool8;
 }
 
 public data LayoutFieldDecl [copy] {
     kind: u8;
-    is_erased: bool;
-    has_nonzero_qual: bool;
+    is_erased: bool8;
+    has_nonzero_qual: bool8;
     child_type: u64;
     storage_kind: u8;
     byte_offset: u64;
     scalar_byte_size: u64;
     scalar_byte_alignment: u64;
-    has_closed_scalar_geometry: bool;
+    has_closed_scalar_geometry: bool8;
 }
 
 public data LayoutAllBitsResult [copy] {
     status: u64;
-    is_total: bool;
+    is_total: bool8;
 }
 
 data GeomStepOutcome [copy] {
-    ready: bool;
-    no_padding: bool;
-    has_geom: bool;
+    ready: bool8;
+    no_padding: bool8;
+    has_geom: bool8;
     byte_size: u64;
     byte_alignment: u64;
 }
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 machine align_up_ok(
     value: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     match alignment == 0u64 || !is_power_of_two_u64(alignment) {
         true -> false,
         false -> {
@@ -142,7 +142,7 @@ machine fields_have_direct_borrowed_bytes(
     start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
@@ -162,7 +162,7 @@ machine fields_have_direct_borrowed_bytes(
 machine decl_is_directly_borrowed(
     decl: LayoutTypeDecl,
     fields: @[LayoutFieldDecl]
-) -> bool {
+) -> bool8 {
     match decl.has_erased_lifetimes || decl.shape == LPROP_SHAPE_REFERENCE || decl.shape == LPROP_SHAPE_BYTE_SEQUENCE_BORROWED || decl.shape == LPROP_SHAPE_TYPE_PARAMETER
             || decl.shape == LPROP_SHAPE_BORROWING_OPAQUE {
         true -> true,
@@ -211,7 +211,7 @@ machine any_direct_field_borrowed(
     offset: u64,
     type_count: u64,
     out_flags: @[u32]
-) -> bool
+) -> bool8
     requires type_count <= out_flags.length
     requires start <= fields.length
     requires len <= fields.length - start
@@ -234,7 +234,7 @@ machine any_direct_child_borrowed(
     fields: @[LayoutFieldDecl],
     type_count: u64,
     out_flags: @[u32]
-) -> bool
+) -> bool8
     requires type_count <= out_flags.length {
     match decl.shape {
         3u8 -> decl.array_count > 0u64 && decl.child_type < type_count && (out_flags[decl.child_type] & TYF_HAS_BORROWED_STORAGE) != 0u32,
@@ -285,8 +285,8 @@ machine propagate_borrowed_pass(
     types: @[LayoutTypeDecl],
     fields: @[LayoutFieldDecl],
     out_flags: @mutable [u32],
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires slot <= types.length
     requires types.length <= out_flags.length
     terminates by types.length - slot {
@@ -318,7 +318,7 @@ machine propagate_borrowed_fixed_point(
     match rounds_left == 0u64 {
         true -> {},
         false -> {
-            let changed: bool = propagate_borrowed_pass(0u64, types, fields, out_flags, false);
+            let changed: bool8 = propagate_borrowed_pass(0u64, types, fields, out_flags, false);
             match changed {
                 true -> propagate_borrowed_fixed_point(rounds_left - 1u64, types, fields, out_flags),
                 false -> {}
@@ -336,8 +336,8 @@ machine eval_record_all_bits(
     start: u64,
     len: u64,
     offset: u64,
-    any_qualified: bool,
-    any_unknown: bool,
+    any_qualified: bool8,
+    any_unknown: bool8,
     type_count: u64,
     states: @[u8]
 ) -> u8
@@ -361,7 +361,7 @@ machine eval_record_all_bits(
             match field.is_erased {
                 true -> eval_record_all_bits(fields, start, len, offset + 1u64, any_qualified, any_unknown, type_count, states),
                 false -> {
-                    let next_qual: bool = any_qualified || field.has_nonzero_qual;
+                    let next_qual: bool8 = any_qualified || field.has_nonzero_qual;
                     match field.kind {
                         1u8 -> eval_record_all_bits(fields, start, len, offset + 1u64, next_qual, any_unknown, type_count, states),
                         3u8 ->
@@ -434,8 +434,8 @@ machine resolve_all_bits_pass(
     types: @[LayoutTypeDecl],
     fields: @[LayoutFieldDecl],
     states: @mutable [u8],
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires slot <= types.length
     requires types.length <= states.length
     terminates by types.length - slot {
@@ -469,7 +469,7 @@ machine resolve_all_bits_fixed_point(
     match rounds_left == 0u64 {
         true -> {},
         false -> {
-            let changed: bool = resolve_all_bits_pass(0u64, types, fields, states, false);
+            let changed: bool8 = resolve_all_bits_pass(0u64, types, fields, states, false);
             match changed {
                 true -> resolve_all_bits_fixed_point(rounds_left - 1u64, types, fields, states),
                 false -> {}
@@ -519,7 +519,7 @@ machine intervals_overlap_with(
     index: u64,
     cand_start: u64,
     cand_end: u64
-) -> bool
+) -> bool8
     requires count <= starts.length && count <= ends.length
     requires index <= count
     terminates by count - index {
@@ -543,7 +543,7 @@ machine field_closed_geom(
     out_flags: @[u32],
     out_byte_size: @[u64],
     out_byte_align: @[u64],
-    out_has_geom: @[bool]
+    out_has_geom: @[bool8]
 ) -> GeomStepOutcome
     requires type_count <= geom_states.length
     requires type_count <= out_flags.length
@@ -628,13 +628,13 @@ machine scan_packed_geom(
     current_end: u64,
     max_align: u64,
     covered_bytes: u64,
-    all_no_pad: bool,
+    all_no_pad: bool8,
     type_count: u64,
     geom_states: @[u8],
     out_flags: @[u32],
     out_byte_size: @[u64],
     out_byte_align: @[u64],
-    out_has_geom: @[bool]
+    out_has_geom: @[bool8]
 ) -> GeomStepOutcome
     requires type_count <= geom_states.length
     requires type_count <= out_flags.length
@@ -760,14 +760,14 @@ machine scan_authored_geom(
     record_size: u64,
     record_align: u64,
     covered_bytes: u64,
-    all_no_pad: bool,
+    all_no_pad: bool8,
     interval_count: u64,
     type_count: u64,
     geom_states: @[u8],
     out_flags: @[u32],
     out_byte_size: @[u64],
     out_byte_align: @[u64],
-    out_has_geom: @[bool],
+    out_has_geom: @[bool8],
     interval_starts: @mutable [u64],
     interval_ends: @mutable [u64]
 ) -> GeomStepOutcome
@@ -898,7 +898,7 @@ machine eval_decl_geom(
     out_flags: @[u32],
     out_byte_size: @[u64],
     out_byte_align: @[u64],
-    out_has_geom: @[bool],
+    out_has_geom: @[bool8],
     interval_starts: @mutable [u64],
     interval_ends: @mutable [u64]
 ) -> GeomStepOutcome
@@ -1021,7 +1021,7 @@ machine eval_decl_geom(
                                                                 byte_alignment: 1u64
                                                             },
                                                         true -> {
-                                                            let no_pad: bool = stride == elem_size && (out_flags[decl.child_type] & TYF_NO_PADDING) != 0u32;
+                                                            let no_pad: bool8 = stride == elem_size && (out_flags[decl.child_type] & TYF_NO_PADDING) != 0u32;
                                                             GeomStepOutcome {
                                                                 ready: true,
                                                                 no_padding: no_pad,
@@ -1114,11 +1114,11 @@ machine resolve_geom_pass(
     out_flags: @mutable [u32],
     out_byte_size: @mutable [u64],
     out_byte_align: @mutable [u64],
-    out_has_geom: @mutable [bool],
+    out_has_geom: @mutable [bool8],
     interval_starts: @mutable [u64],
     interval_ends: @mutable [u64],
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires slot <= types.length
     requires types.length <= geom_states.length
     requires types.length <= out_flags.length
@@ -1212,7 +1212,7 @@ machine resolve_geom_fixed_point(
     out_flags: @mutable [u32],
     out_byte_size: @mutable [u64],
     out_byte_align: @mutable [u64],
-    out_has_geom: @mutable [bool],
+    out_has_geom: @mutable [bool8],
     interval_starts: @mutable [u64],
     interval_ends: @mutable [u64]
 )
@@ -1226,7 +1226,7 @@ machine resolve_geom_fixed_point(
     match rounds_left == 0u64 {
         true -> {},
         false -> {
-            let changed: bool = resolve_geom_pass(
+            let changed: bool8 = resolve_geom_pass(
                 0u64,
                 types,
                 fields,
@@ -1282,7 +1282,7 @@ machine clear_precompute_buffers(
     out_flags: @mutable [u32],
     out_byte_size: @mutable [u64],
     out_byte_align: @mutable [u64],
-    out_has_geom: @mutable [bool],
+    out_has_geom: @mutable [bool8],
     visit_state: @mutable [u8]
 )
     requires count <= out_flags.length
@@ -1313,7 +1313,7 @@ public machine precompute_structural_layout_properties(
     out_flags: @mutable [u32],
     out_byte_size: @mutable [u64],
     out_byte_align: @mutable [u64],
-    out_has_geom: @mutable [bool],
+    out_has_geom: @mutable [bool8],
     visit_state: @mutable [u8],
     interval_starts: @mutable [u64],
     interval_ends: @mutable [u64]
@@ -1350,14 +1350,14 @@ public machine layout_properties_flags(
 public machine layout_properties_has_no_padding(
     flags: @[u32],
     slot: u64
-) -> bool {
+) -> bool8 {
     (layout_properties_flags(flags, slot) & TYF_NO_PADDING) != 0u32
 }
 
 public machine layout_properties_has_borrowed_storage(
     flags: @[u32],
     slot: u64
-) -> bool {
+) -> bool8 {
     (layout_properties_flags(flags, slot) & TYF_HAS_BORROWED_STORAGE) != 0u32
 }
 
@@ -1383,10 +1383,10 @@ public machine layout_properties_all_bits_valid(
 
 // O(1) reference-view target validation backed by precomputed layout properties.
 public machine validate_reference_view_target_with_properties(
-    is_ref: bool,
+    is_ref: bool8,
     ref_access: u64,
-    proof_gated_bool: bool,
-    all_fields_total: bool,
+    proof_gated_bool: bool8,
+    all_fields_total: bool8,
     flags: @[u32],
     referent_slot: u64
 ) -> u64 {

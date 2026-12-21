@@ -68,7 +68,7 @@ public machine descriptor_value_access_decl(
 public machine is_shared_descriptor_shape(
     shape: u8,
     declared_access: u8
-) -> bool {
+) -> bool8 {
     match shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_BORROWED_BYTE_VIEW || shape == SHAPE_BOUNDED_BYTE_VIEW {
         true -> declared_access == ACCESS_NONE || declared_access == ACCESS_SHARED,
         false -> false
@@ -81,7 +81,7 @@ public data FlatEntry [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -200,7 +200,7 @@ machine flat_map_dedup_loop(
 public machine can_insert_owner(
     existing: @[|calls|::InvocationOwner],
     incoming: |calls|::InvocationOwner
-) -> bool {
+) -> bool8 {
     transition {
         !|calls|::invocation_owner_valid(incoming) -> false,
         existing.length == 0 -> true,
@@ -214,7 +214,7 @@ public machine can_insert_owner(
         incoming: |calls|::InvocationOwner,
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires start <= end, end <= existing.length
         terminates by end - start {
         transition start < end {
@@ -237,9 +237,9 @@ public machine can_insert_owner(
 // own a cleanup and does not participate in edge uniqueness.
 public machine validate_step_invocation_owners(
     owners: @[|calls|::InvocationOwner],
-    is_normal_exit: bool,
+    is_normal_exit: bool8,
     successor_edges: @[u64]
-) -> bool {
+) -> bool8 {
     transition {
         owners.length == 0 -> false,
         |calls|::invocation_owner_is_direct(owners[0]) -> owners.length == 1 && |calls|::invocation_owner_valid(owners[0]),
@@ -252,7 +252,7 @@ public machine validate_step_invocation_owners(
     machine valid_cleanups(
         owners: @[|calls|::InvocationOwner],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= owners.length
         terminates by owners.length - index {
         transition {
@@ -267,7 +267,7 @@ public machine validate_step_invocation_owners(
         edges: @[u64],
         index: u64,
         previous: u64
-    ) -> bool
+    ) -> bool8
         requires index <= edges.length
         terminates by edges.length - index {
         transition {
@@ -281,7 +281,7 @@ public machine validate_step_invocation_owners(
     machine unique_edges(
         edges: @[u64],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= edges.length
         terminates by edges.length - index {
         transition {
@@ -313,8 +313,8 @@ public machine validate_step_invocation_owners(
         edges: @[u64],
         index: u64,
         cursor: u64,
-        ordered: bool
-    ) -> bool
+        ordered: bool8
+    ) -> bool8
         requires index <= owners.length, cursor <= edges.length
         terminates by owners.length - index {
         transition index == owners.length {
@@ -448,7 +448,7 @@ public machine match_result_slot_prefix(
 public machine definition_has_independent_storage(
     def_kind: u8,
     access: u8
-) -> bool {
+) -> bool8 {
     match def_kind == DEF_LOCAL || def_kind == DEF_LITERAL {
         true -> true,
         false -> (def_kind == DEF_PARAMETER || def_kind == DEF_ARRIVAL) && access == ACCESS_OWNED
@@ -477,7 +477,7 @@ machine advance_sorted_cursor(
 public machine sorted_intersects_u64(
     sorted_definitions: @[u64],
     sorted_values: @[u64]
-) -> bool {
+) -> bool8 {
     sorted_intersects_loop(sorted_definitions, 0u64, sorted_values, 0u64)
 }
 
@@ -486,7 +486,7 @@ machine sorted_intersects_loop(
     definition_cursor: u64,
     sorted_values: @[u64],
     value_cursor: u64
-) -> bool
+) -> bool8
     requires definition_cursor <= sorted_definitions.length
     requires value_cursor <= sorted_values.length
     terminates by sorted_definitions.length - definition_cursor {
@@ -579,7 +579,7 @@ public data IncomingEdgeRow [copy] {
 public machine bitset_contains(
     words: @[u64],
     bit_index: u64
-) -> bool
+) -> bool8
     reaches none {
     let word_index: u64 = bit_index / 64u64;
     let bit_offset: u64 = bit_index % 64u64;
@@ -593,7 +593,7 @@ public machine bitset_contains(
 public machine bitset_set(
     words: @mutable [u64],
     bit_index: u64
-) -> bool
+) -> bool8
     reaches none {
     let word_index: u64 = bit_index / 64u64;
     let bit_offset: u64 = bit_index % 64u64;
@@ -634,7 +634,7 @@ machine forward_csr_is_valid(
     node_count: u64,
     forward_offsets: @[u64],
     forward_targets: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     match node_count < forward_offsets.length && forward_offsets[0u64] == 0u64 {
         false -> false,
@@ -651,7 +651,7 @@ machine forward_csr_is_valid(
         offsets: @[u64],
         node_count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires node_count < offsets.length && index <= node_count
         terminates by node_count - index {
@@ -670,7 +670,7 @@ machine forward_csr_is_valid(
         edge_count: u64,
         node_count: u64,
         edge_id: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires edge_count <= targets.length && edge_id <= edge_count
         terminates by edge_count - edge_id {
@@ -695,7 +695,7 @@ public machine build_incoming_flow_csr(
     incoming_offsets: @mutable [u64],
     cursors: @mutable [u64],
     incoming_edges: @mutable [IncomingEdgeRow]
-) -> bool
+) -> bool8
     reaches none {
     match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && node_count < incoming_offsets.length
             && node_count <= cursors.length {
@@ -784,7 +784,7 @@ public machine build_incoming_flow_csr(
         node_count: u64,
         cursors: @mutable [u64],
         incoming_edges: @mutable [IncomingEdgeRow]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires edge_start <= edge_id && edge_id <= edge_end && edge_end <= targets.length && node_count <= cursors.length
         terminates by edge_end - edge_id {
@@ -822,7 +822,7 @@ public machine build_incoming_flow_csr(
         cursors: @mutable [u64],
         incoming_edges: @mutable [IncomingEdgeRow],
         src_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires node_count < forward_offsets.length && edge_count <= forward_targets.length && node_count <= cursors.length && src_index <= node_count
         terminates by node_count - src_index {
@@ -852,7 +852,7 @@ public machine compute_entry_reachable_mask(
     entry_index: u64,
     reachable_mask: @mutable [u64],
     queue: @mutable [u64]
-) -> bool
+) -> bool8
     reaches none {
     let needed_words: u64 = match node_count == 0u64 {
         true -> 0u64,
@@ -906,7 +906,7 @@ public machine compute_entry_reachable_mask(
         queue: @mutable [u64],
         head: u64,
         tail: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires node_count < forward_offsets.length && node_count <= queue.length && head <= tail && tail <= node_count
         terminates by node_count - head {
@@ -945,7 +945,7 @@ public machine compute_predecessor_edge_mask(
     visited_mask: @mutable [u64],
     edge_mask: @mutable [u64],
     queue: @mutable [u64]
-) -> bool
+) -> bool8
     reaches none {
     let node_words: u64 = match node_count == 0u64 {
         true -> 0u64,
@@ -1014,7 +1014,7 @@ public machine compute_predecessor_edge_mask(
         queue: @mutable [u64],
         head: u64,
         tail: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires node_count < incoming_offsets.length && node_count <= queue.length && head <= tail && tail <= node_count
         terminates by node_count - head {
@@ -1048,18 +1048,18 @@ public machine version_flow_from_dense(
     forward_offsets: @[u64],
     forward_targets: @[u64],
     edge_mask: @[u64],
-    edge_replaces_on_arrival: @[bool],
-    node_modifies: @[bool],
+    edge_replaces_on_arrival: @[bool8],
+    node_modifies: @[bool8],
     entry_index: u64,
     start_kind: u8,
     start_index: u64,
     observation_index: u64,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64]
 ) -> u8
     reaches none {
-    let start_valid: bool = start_kind == VERSION_START_ENTRY || ((start_kind == VERSION_START_COMPLETED || start_kind == VERSION_START_BEFORE)
+    let start_valid: bool8 = start_kind == VERSION_START_ENTRY || ((start_kind == VERSION_START_COMPLETED || start_kind == VERSION_START_BEFORE)
         && start_index < node_count);
     match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && node_count > 0u64 && node_count <= 4611686018427387903u64
             && entry_index < node_count && observation_index < node_count && start_valid && node_count <= node_modifies.length && node_count <= versions.length
@@ -1078,7 +1078,7 @@ public machine version_flow_from_dense(
                     queued[entry_index] = true;
                     queue[0u64] = entry_index;
                     let budget: u64 = node_count * 2u64 + 1u64;
-                    let ok: bool = solve(
+                    let ok: bool8 = solve(
                         node_count,
                         forward_offsets,
                         forward_targets,
@@ -1109,7 +1109,7 @@ public machine version_flow_from_dense(
 
     machine init_state(
         versions: @mutable [u8],
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         node_count: u64,
         index: u64
     )
@@ -1130,12 +1130,12 @@ public machine version_flow_from_dense(
         node_count: u64,
         forward_targets: @[u64],
         edge_mask: @[u64],
-        edge_replaces_on_arrival: @[bool],
+        edge_replaces_on_arrival: @[bool8],
         edge_id: u64,
         edge_end: u64,
-        after: bool,
+        after: bool8,
         versions: @mutable [u8],
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         queue: @mutable [u64],
         head: u64,
         q_count: u64
@@ -1156,7 +1156,7 @@ public machine version_flow_from_dense(
                         match target < node_count {
                             false -> q_count,
                             true -> {
-                                let arrival: bool = after && !edge_replaces_on_arrival[edge_id];
+                                let arrival: bool8 = after && !edge_replaces_on_arrival[edge_id];
                                 let prior: u8 = versions[target];
                                 let joined: u8 = match prior == VERSION_FLOW_ABSENT {
                                     true ->
@@ -1215,17 +1215,17 @@ public machine version_flow_from_dense(
         forward_offsets: @[u64],
         forward_targets: @[u64],
         edge_mask: @[u64],
-        edge_replaces_on_arrival: @[bool],
-        node_modifies: @[bool],
+        edge_replaces_on_arrival: @[bool8],
+        node_modifies: @[bool8],
         start_kind: u8,
         start_index: u64,
         versions: @mutable [u8],
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         queue: @mutable [u64],
         head: u64,
         q_count: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires node_count > 0u64 && node_count < forward_offsets.length && node_count <= node_modifies.length
         requires node_count <= versions.length && node_count <= queued.length && node_count <= queue.length
@@ -1247,8 +1247,8 @@ public machine version_flow_from_dense(
                             false -> false,
                             true -> {
                                 queued[current] = false;
-                                let before: bool = versions[current] == VERSION_FLOW_TRUE;
-                                let after: bool = match start_kind == VERSION_START_COMPLETED && start_index == current {
+                                let before: bool8 = versions[current] == VERSION_FLOW_TRUE;
+                                let after: bool8 = match start_kind == VERSION_START_COMPLETED && start_index == current {
                                     true -> true,
                                     false ->
                                         match before || (start_kind == VERSION_START_BEFORE && start_index == current) {

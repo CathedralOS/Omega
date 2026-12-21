@@ -2,14 +2,14 @@
 // and slice view windows (`storage/views.rs`).
 
 public data SparseEntry [copy] {
-    is_range: bool;
+    is_range: bool8;
     index_or_start: u64;
     value: u64;
 }
 
 public data IndexKeysSummary [copy] {
     explicit_count: u64;
-    has_unwritten_default: bool;
+    has_unwritten_default: bool8;
 }
 
 public data ViewWindow [copy] {
@@ -24,13 +24,13 @@ public data LengthBounds [copy] {
 }
 
 public data SubsliceRes [copy] {
-    valid: bool;
+    valid: bool8;
     start: u64;
     end: u64;
 }
 
 public data FixedElemRes [copy] {
-    valid: bool;
+    valid: bool8;
     index: u64;
 }
 
@@ -38,7 +38,7 @@ machine default_for_loop(
     entries: @[SparseEntry],
     idx: u64,
     query_index: u64,
-    found: bool,
+    found: bool8,
     best_start: u64,
     best_val: u64
 ) -> u64
@@ -89,7 +89,7 @@ machine count_explicit_in_window(
 
 /// 1:1 port of `Stored::index_keys` summary with non-aggregate fast path.
 public machine sparse_index_keys_summary(
-    is_aggregate: bool,
+    is_aggregate: bool8,
     entries: @[SparseEntry],
     start: u64,
     end: u64
@@ -175,9 +175,9 @@ public machine view_lengths(
 
 /// 1:1 port of `Views::has_single_length_value`.
 public machine view_has_single_length(
-    has_length_identity: bool,
+    has_length_identity: bool8,
     windows: @[ViewWindow]
-) -> bool {
+) -> bool8 {
     transition (has_length_identity) {
         true -> true,
         false -> {

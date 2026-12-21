@@ -8,7 +8,7 @@ use store.omg as st;
 public machine validate_witness_tuple(
     schema_witness_count: u64,
     witnesses: @[u64],
-    witness_resolved: @[bool],
+    witness_resolved: @[bool8],
     abstract_types: @[u64],
     openings: @[|cons|::OpeningWitnessRow],
     machine_id: u64
@@ -20,7 +20,7 @@ public machine validate_witness_tuple(
 public machine validate_construction_fields(
     decls: @[|cons|::DeclaredFieldRow],
     supplied: @[|cons|::SuppliedInitRow],
-    has_repacked: bool
+    has_repacked: bool8
 ) -> u8 {
     |cons|::validate_construction_fields(decls, supplied, has_repacked)
 }

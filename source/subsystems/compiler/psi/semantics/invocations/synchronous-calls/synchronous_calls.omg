@@ -46,7 +46,7 @@ public data MachineRow [copy] {
 public data BoundaryRow [copy] {
     id: u64;
     identity: u64;
-    is_installation_bound: bool;
+    is_installation_bound: bool8;
     ceiling_mask: u64;
 }
 
@@ -56,7 +56,7 @@ public data ServiceRow [copy] {
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -75,7 +75,7 @@ public data ServiceReachResult [copy] {
 public data ConditionRow [copy] {
     subject_kind: u8;
     subject_id: u64;
-    is_address_model: bool;
+    is_address_model: bool8;
     condition_idx: u64;
     apps_mask: u64;
 }
@@ -118,7 +118,7 @@ machine bsearch_u64(
     target: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi, hi <= sorted.length
     terminates by hi - lo {
     match lo >= hi {
@@ -233,7 +233,7 @@ machine find_service_loop(
 }
 
 public machine lookup_boundary_callee(
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge_boundary: u64,
     bridge_machine: u64,
     bindings: @[BoundaryBinding],
@@ -250,7 +250,7 @@ public machine lookup_boundary_callee(
 // worker's synchronous entry requirements before falling back to entry bridges.
 public machine lookup_boundary_callee_with_step_workers(
     step_workers: @[BoundaryBinding],
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge_boundary: u64,
     bridge_machine: u64,
     bindings: @[BoundaryBinding],
@@ -264,7 +264,7 @@ public machine lookup_boundary_callee_with_step_workers(
 }
 
 data PushEdgesResult [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
 }
 
@@ -294,7 +294,7 @@ machine push_machine_edges_loop(
 }
 
 machine clear_bools_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -312,13 +312,13 @@ machine closure_dfs(
     machines: @[MachineRow],
     boundaries: @[BoundaryRow],
     edges: @[CallableRef],
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge_boundary: u64,
     bridge_machine: u64,
     bindings: @[BoundaryBinding],
     install_reqs: @[u64],
-    visited_m: @mutable [bool],
-    visited_b: @mutable [bool],
+    visited_m: @mutable [bool8],
+    visited_b: @mutable [bool8],
     out_machines: @mutable [u64],
     out_m_len: u64,
     out_boundaries: @mutable [u64],
@@ -387,7 +387,7 @@ machine closure_dfs(
                                                     visited_b[b_hit.value] = true;
                                                     out_boundaries[out_b_len] = b_hit.value;
                                                     let next_b_len: u64 = out_b_len + 1u64;
-                                                    let stopped: bool = bsearch_u64(install_reqs, item.id, 0u64, install_reqs.length);
+                                                    let stopped: bool8 = bsearch_u64(install_reqs, item.id, 0u64, install_reqs.length);
                                                     let callee: LookupU64 = lookup_boundary_callee(
                                                         has_bridge,
                                                         bridge_boundary,
@@ -540,14 +540,14 @@ public machine collect_synchronous_closure(
     machines: @[MachineRow],
     boundaries: @[BoundaryRow],
     edges: @[CallableRef],
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge_boundary: u64,
     bridge_machine: u64,
     bindings: @[BoundaryBinding],
     install_reqs: @[u64],
     root_machine: u64,
-    visited_m: @mutable [bool],
-    visited_b: @mutable [bool],
+    visited_m: @mutable [bool8],
+    visited_b: @mutable [bool8],
     out_machines: @mutable [u64],
     out_boundaries: @mutable [u64],
     pending: @mutable [CallableRef]
@@ -664,7 +664,7 @@ machine has_identity_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     match idx < len && idx < ids.length {
@@ -679,7 +679,7 @@ machine has_identity_loop(
 
 machine collect_boundaries_reach_loop(
     boundaries: @[BoundaryRow],
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge_boundary: u64,
     bridge_machine: u64,
     bindings: @[BoundaryBinding],
@@ -716,7 +716,7 @@ machine collect_boundaries_reach_loop(
                             },
                         true -> {
                             let brow: BoundaryRow = boundaries[b_idx];
-                            let is_stop: bool = bsearch_u64(install_reqs, brow.id, 0u64, install_reqs.length);
+                            let is_stop: bool8 = bsearch_u64(install_reqs, brow.id, 0u64, install_reqs.length);
                             match is_stop {
                                 true ->
                                     match brow.is_installation_bound {
@@ -816,14 +816,14 @@ public machine compute_service_reach_from(
     services: @[ServiceRow],
     instr_services: @[u64],
     edges: @[CallableRef],
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge_boundary: u64,
     bridge_machine: u64,
     bindings: @[BoundaryBinding],
     install_reqs: @[u64],
     root_machine: u64,
-    visited_m: @mutable [bool],
-    visited_b: @mutable [bool],
+    visited_m: @mutable [bool8],
+    visited_b: @mutable [bool8],
     out_machines: @mutable [u64],
     out_boundaries: @mutable [u64],
     pending: @mutable [CallableRef],
@@ -910,9 +910,9 @@ machine resolve_ready_row_loop(
         false -> resolved_mask,
         true -> {
             let bit: u64 = bit_for(idx);
-            let already: bool = (resolved_mask & bit) != 0u64;
+            let already: bool8 = (resolved_mask & bit) != 0u64;
             let deps: u64 = deps_masks[idx];
-            let ready: bool = !already && (deps & resolved_mask) == deps;
+            let ready: bool8 = !already && (deps & resolved_mask) == deps;
             match ready {
                 true -> {
                     let dep_svcs: u64 = gather_dep_services_loop(resolved_services, deps, count, 0u64, fixed_masks[idx]);
@@ -952,7 +952,7 @@ machine all_bits_set_loop(
     mask: u64,
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx < count {
@@ -970,7 +970,7 @@ machine check_ceilings_loop(
     ceilings: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx < count && idx < resolved_services.length && idx < ceilings.length {
@@ -1012,7 +1012,7 @@ machine subject_lt(
     id1: u64,
     k2: u8,
     id2: u64
-) -> bool {
+) -> bool8 {
     match k1 < k2 {
         true -> true,
         false ->
@@ -1056,8 +1056,8 @@ machine include_subject_loop(
     rows: @[ConditionRow],
     subj_kind: u8,
     subj_id: u64,
-    address_model_only: bool,
-    visited: @mutable [bool],
+    address_model_only: bool8,
+    visited: @mutable [bool8],
     idx: u64,
     acc_apps_mask: u64
 ) -> u64
@@ -1070,7 +1070,7 @@ machine include_subject_loop(
             match row.subject_kind == subj_kind && row.subject_id == subj_id {
                 false -> acc_apps_mask,
                 true -> {
-                    let eligible: bool = !address_model_only || row.is_address_model;
+                    let eligible: bool8 = !address_model_only || row.is_address_model;
                     let next_apps: u64 = match eligible && row.condition_idx < visited.length && !visited[row.condition_idx] {
                         true -> {
                             visited[row.condition_idx] = true;
@@ -1090,8 +1090,8 @@ public machine include_condition_subject(
     rows: @[ConditionRow],
     subj_kind: u8,
     subj_id: u64,
-    address_model_only: bool,
-    visited: @mutable [bool]
+    address_model_only: bool8,
+    visited: @mutable [bool8]
 ) -> u64 {
     let first: u64 = lower_bound_condition(rows, subj_kind, subj_id, 0u64, rows.length);
     match first <= rows.length {

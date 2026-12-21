@@ -17,8 +17,8 @@ use result_assessment.omg as ra;
 
 // 1. bindings_inventory.omg
 public machine reg_tests_validate_binding_inventory_receipt(
-    has_runtime: bool,
-    has_artifact: bool
+    has_runtime: bool8,
+    has_artifact: bool8
 ) -> u8 {
     |bi|::validate_binding_inventory_receipt(has_runtime, has_artifact)
 }
@@ -26,7 +26,7 @@ public machine reg_tests_validate_binding_inventory_receipt(
 // 2. execution_scheduling.omg
 public machine reg_tests_cohort_worker_count(
     bucket_len: u64,
-    on_budget_worker: bool,
+    on_budget_worker: bool8,
     budget_workers: u64,
     available_parallelism: u64
 ) -> u64 {
@@ -41,8 +41,7 @@ public machine reg_tests_lookup_observed_file(
     target: |fo|::ByteSpan
 ) -> |fo|::LookupResult
     requires target.start <= target_pool.length
-    requires target.len <= target_pool.length - target.start
-{
+    requires target.len <= target_pool.length - target.start {
     |fo|::lookup_observed_file(obs_pool, observed, target_pool, target)
 }
 

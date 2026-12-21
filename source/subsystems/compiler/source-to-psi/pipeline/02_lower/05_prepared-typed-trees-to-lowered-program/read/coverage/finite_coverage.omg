@@ -13,13 +13,13 @@ const SATISFIED: u8 = 2;
 public data Constraint [copy] {
     subject: u32;
     expected: u32;
-    last: bool;
+    last: bool8;
 }
 
 public data Matrix {
     // An axis belongs to one saved subject. Owner zero denotes Bool,
     // where 1 and 2 denote false and true. Other values are case symbols.
-    used: [bool; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    used: [bool8; |exprs|::SUBJECT_CAPTURE_CAPACITY];
     owners: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
     order: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
     assignment: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
@@ -36,7 +36,7 @@ public machine constrain(
     subject: u32,
     owner: u32,
     expected: u32
-) -> bool {
+) -> bool8 {
     let at: u64 = subject as u64;
     let next: u64 = matrix.count;
     let axis: u64 = matrix.axes;
@@ -98,7 +98,7 @@ machine classify(
     matrix: @Matrix,
     index: u64,
     state: u8,
-    pending: bool,
+    pending: bool8,
     work: @mutable u64
 ) -> u8
     requires index <= matrix.count
@@ -133,7 +133,7 @@ public machine complete(
     matrix: @mutable Matrix,
     typed: @|types|::TypedSyntaxSideTable,
     symbols: u64
-) -> bool {
+) -> bool8 {
     mutable work: u64 = MAX_MATRIX_WORK;
     transition symbols <= typed.variant_owner.length && matrix.count <= matrix.terms.length {
         true -> search(matrix, @typed.variant_owner[..symbols], 0, false, @mutable work, MAX_MATRIX_WORK),
@@ -147,10 +147,10 @@ machine search(
     matrix: @mutable Matrix,
     owners: @[u32],
     depth: u64,
-    advancing: bool,
+    advancing: bool8,
     work: @mutable u64,
     fuel: u64
-) -> bool
+) -> bool8
     terminates by fuel {
     let count: u64 = matrix.count;
     transition {
@@ -161,7 +161,7 @@ machine search(
                 true -> SATISFIED,
                 false -> classify(matrix, 0, SATISFIED, false, work)
             };
-            let back: bool = result == SATISFIED;
+            let back: bool8 = result == SATISFIED;
             let index: u64 = match back && depth > 0 {
                 true -> depth - 1,
                 false -> depth

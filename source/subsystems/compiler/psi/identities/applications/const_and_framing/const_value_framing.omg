@@ -2,7 +2,7 @@
 // Mirrors: `source-rust/subsystems/compiler/psi/identities/applications/src/const_value.rs`
 
 public data HexParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     bits: u64;
 }
 
@@ -63,7 +63,7 @@ public machine parse_canonical_lowercase_hex(
 // accepts "0", "[1-9][0-9]*", or "-[1-9][0-9]*". Rejects "+1", "-0", "00", "01", "".
 public machine is_canonical_decimal(
     spelling: @[u8]
-) -> bool {
+) -> bool8 {
     match spelling.length == 0u64 {
         true -> false,
         false ->
@@ -91,7 +91,7 @@ public machine is_canonical_decimal(
     machine all_digits(
         bytes: @[u8],
         cur: u64
-    ) -> bool
+    ) -> bool8
         requires cur <= bytes.length
         terminates by bytes.length - cur {
         transition cur < bytes.length {
@@ -108,7 +108,7 @@ public machine is_canonical_decimal(
 }
 
 public data CanonicalPieceResult [copy] {
-    ok: bool;
+    ok: bool8;
     payload_start: u64;
     payload_len: u64;
     next_offset: u64;
@@ -168,7 +168,7 @@ public machine take_canonical_piece(
                                     next_offset: 0u64
                                 },
                             false -> {
-                                let leading_zero: bool = (cur > origin) && (acc == 0u64);
+                                let leading_zero: bool8 = (cur > origin) && (acc == 0u64);
                                 match leading_zero || acc > 429496729u64 {
                                     true -> CanonicalPieceResult {
                                             ok: false,

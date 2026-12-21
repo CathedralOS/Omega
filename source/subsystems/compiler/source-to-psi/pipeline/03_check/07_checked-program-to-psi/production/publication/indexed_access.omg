@@ -42,7 +42,7 @@ machine emit_selected_element(
             }
     };
     path.count = 1;
-    let valid: bool = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], collection, @mutable path);
+    let valid: bool8 = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], collection, @mutable path);
     let root: u64 = path.root;
     transition {
         !valid || root >= program.insts.length || root >= workspace.value_places.length ->
@@ -51,7 +51,7 @@ machine emit_selected_element(
             let destination: |projection|::Place = workspace.value_places[root];
             let place: u64 = |projection|::projected_root(@workspace.input, destination, @mutable path);
             let base: |lowered_ir|::LoweredInst = program.insts[root];
-            let borrowed: bool = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
+            let borrowed: bool8 = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
                 && |typed_table|::type_kind(@typed.pool, base.type_id) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
                 @typed.pool,
                 base.type_id
@@ -150,13 +150,13 @@ machine emit_array_access(
         a == 0 || a > slot || b == 0 || b > slot -> invalid,
         _ -> {
             let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id);
-            let structural_element: bool = |projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY;
+            let structural_element: bool8 = |projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY;
             let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
             let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
                 |typed_table|::FixedArrayLength::Literal { value } -> value,
                 _ -> 0
             };
-            let fixed: bool = index.op == |lowered_ir|::OP_CONST_UINT || index.op == |lowered_ir|::OP_CONST_INT || index.op == |lowered_ir|::OP_CONST_INTEGER128;
+            let fixed: bool8 = index.op == |lowered_ir|::OP_CONST_UINT || index.op == |lowered_ir|::OP_CONST_INT || index.op == |lowered_ir|::OP_CONST_INTEGER128;
             let selector: u64 = workspace.val_remap[b - 1];
             let ty: |scalar_body|::ScalarType = workspace.val_types[b - 1];
             let fact: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, selector, @workspace.input, @workspace.changed_homes[..], state.first_op);
@@ -191,7 +191,7 @@ machine emit_array_access(
 // The read reuses the length operation's argument. No path, source or
 // selector is reconstructed from the original expression.
 machine emit_measured_read(
-    byte: bool,
+    byte: bool8,
     scalar: |scalar_body|::ScalarType,
     path: @|projection|::Projection,
     fact: |facts|::OperandFact,

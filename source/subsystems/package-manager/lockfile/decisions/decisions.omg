@@ -22,7 +22,7 @@ public machine decisions_error_message(
 public machine decisions_canonical_text_length_in_slice(
     record_source_fp: u64,
     expected_source_fp: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     decisions: @[|hd|::PolicyDecisionRow],
     decision_count: u64,
     limits: |hd|::PolicyLimits
@@ -35,7 +35,7 @@ public machine decisions_capture_policy_decisions_in_slice(
     changes_candidate_fp: u64,
     changes_fp: u64,
     resolution_comparison_fp: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     supplied: @[|hd|::PolicyDecisionRow],
     supplied_count: u64,
     limits: |hd|::PolicyLimits
@@ -60,7 +60,7 @@ public machine decisions_recover_decisions_framing_in_slice(
     remaining_body_bytes: u64,
     declared_count: u64,
     decisions: @[|hd|::PolicyDecisionRow],
-    has_exact_end_marker: bool,
+    has_exact_end_marker: bool8,
     limits: |hd|::PolicyLimits,
     maximum_owned_bytes: u64
 ) -> |hd|::RecoveryOutcome {

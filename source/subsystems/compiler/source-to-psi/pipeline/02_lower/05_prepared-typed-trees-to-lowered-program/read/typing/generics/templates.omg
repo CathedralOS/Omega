@@ -12,27 +12,27 @@ public const TPARAM_OTHER: u64 = 5u64;
 
 public data MachineTemplateMeta [copy] {
     machine_symbol: u64;
-    has_enclosing: bool;
+    has_enclosing: bool8;
     enclosing_idx: u64;
-    is_generic_template: bool;
-    in_named_law: bool;
+    is_generic_template: bool8;
+    in_named_law: bool8;
     conformance_bound_count: u64;
     tparam_start: u64;
     tparam_len: u64;
-    dispatches: bool;
-    has_result: bool;
-    has_ensures: bool;
+    dispatches: bool8;
+    has_result: bool8;
+    has_ensures: bool8;
 }
 
 public data TypeParamRow [copy] {
     symbol: u64;
     kind: u64;
     sig_id: u64;
-    is_mathematical_binder: bool;
+    is_mathematical_binder: bool8;
 }
 
 public data CallableParamLookup [copy] {
-    found: bool;
+    found: bool8;
     sig_id: u64;
 }
 
@@ -41,7 +41,7 @@ machine all_math_template_params_loop(
     start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
@@ -59,10 +59,10 @@ machine all_math_template_params_loop(
 }
 
 public machine mathematical_template(
-    mathematical: bool,
+    mathematical: bool8,
     meta: MachineTemplateMeta,
     tparams: @[TypeParamRow]
-) -> bool {
+) -> bool8 {
     match !mathematical || !meta.is_generic_template || meta.in_named_law {
         true -> false,
         false ->
@@ -78,8 +78,8 @@ machine scan_type_template_params_loop(
     start: u64,
     len: u64,
     offset: u64,
-    saw_type: bool
-) -> bool
+    saw_type: bool8
+) -> bool8
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
@@ -101,10 +101,10 @@ machine scan_type_template_params_loop(
 }
 
 public machine type_template(
-    mathematical: bool,
+    mathematical: bool8,
     meta: MachineTemplateMeta,
     tparams: @[TypeParamRow]
-) -> bool {
+) -> bool8 {
     match mathematical && meta.is_generic_template && meta.conformance_bound_count == 0u64 && meta.tparam_start <= tparams.length && meta.tparam_len <= tparams.length - meta.tparam_start {
         false -> false,
         true -> scan_type_template_params_loop(tparams, meta.tparam_start, meta.tparam_len, 0u64, false)
@@ -116,7 +116,7 @@ machine all_math_binders_loop(
     start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
@@ -136,7 +136,7 @@ machine all_type_only_params_loop(
     start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
@@ -152,10 +152,10 @@ machine all_type_only_params_loop(
 }
 
 public machine open_type_template(
-    mathematical: bool,
+    mathematical: bool8,
     meta: MachineTemplateMeta,
     tparams: @[TypeParamRow]
-) -> bool {
+) -> bool8 {
     match mathematical && meta.is_generic_template && meta.in_named_law {
         true ->
             match meta.conformance_bound_count == 0u64 && meta.tparam_start <= tparams.length && meta.tparam_len <= tparams.length - meta.tparam_start {
@@ -198,7 +198,7 @@ machine find_structural_machine_param_loop(
 }
 
 machine lookup_callable_in_machine(
-    mathematical: bool,
+    mathematical: bool8,
     meta: MachineTemplateMeta,
     tparams: @[TypeParamRow],
     param_symbol: u64
@@ -210,7 +210,7 @@ machine lookup_callable_in_machine(
 }
 
 machine scan_machines_for_callable_loop(
-    mathematical: bool,
+    mathematical: bool8,
     machines: @[MachineTemplateMeta],
     tparams: @[TypeParamRow],
     param_symbol: u64,
@@ -234,9 +234,9 @@ machine scan_machines_for_callable_loop(
 // machine index first, falling back to scanning mathematical template
 // machines only if the parent index does not directly own it.
 public machine callable_parameter(
-    mathematical: bool,
+    mathematical: bool8,
     param_symbol: u64,
-    has_parent_machine: bool,
+    has_parent_machine: bool8,
     parent_machine_idx: u64,
     machines: @[MachineTemplateMeta],
     tparams: @[TypeParamRow]
@@ -259,10 +259,10 @@ public machine callable_parameter(
 
 machine any_enclosing_dispatches_loop(
     machines: @[MachineTemplateMeta],
-    has_cur: bool,
+    has_cur: bool8,
     cur_idx: u64,
     steps: u64
-) -> bool
+) -> bool8
     terminates by steps {
     match !has_cur || steps == 0u64 || cur_idx >= machines.length {
         true -> false,
@@ -282,10 +282,10 @@ machine any_enclosing_dispatches_loop(
 public machine template_body_requires_lowering(
     machine_idx: u64,
     machines: @[MachineTemplateMeta]
-) -> bool
+) -> bool8
     requires machine_idx < machines.length {
     let meta: MachineTemplateMeta = machines[machine_idx];
-    let states_nothing: bool = !meta.has_result && !meta.has_ensures;
+    let states_nothing: bool8 = !meta.has_result && !meta.has_ensures;
     match states_nothing || meta.dispatches {
         true -> true,
         false -> any_enclosing_dispatches_loop(machines, meta.has_enclosing, meta.enclosing_idx, machines.length)

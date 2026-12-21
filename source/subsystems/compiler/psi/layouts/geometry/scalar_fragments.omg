@@ -64,7 +64,7 @@ public data LayoutTargetFactsHeader [copy] {
     pointer_alignment: u64;
     case_tag_size: u64;
     case_tag_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
 }
 
 public data RepeatedSchemaResult [copy] {
@@ -78,7 +78,7 @@ public data ScalarWindowResult [copy] {
 }
 
 public data PrivateAddressResult [copy] {
-    ok: bool;
+    ok: bool8;
     fragment: ScalarFragment;
 }
 
@@ -125,7 +125,7 @@ public machine placement_bits(
 public machine placement_eq(
     a: LayoutPlacementReport,
     b: LayoutPlacementReport
-) -> bool {
+) -> bool8 {
     match a.kind == b.kind {
         true ->
             match a.kind == PLACEMENT_AT {
@@ -152,9 +152,9 @@ public machine empty_scalar_fragment(
 public machine layout_target_facts_validate(
     profile: @[u8],
     facts: LayoutTargetFactsHeader
-) -> bool {
-    let ptr_ok: bool = facts.pointer_size > 0u64 && |geom|::is_aligned_pow2(facts.pointer_size, facts.pointer_alignment);
-    let tag_ok: bool = facts.case_tag_size > 0u64 && |geom|::is_aligned_pow2(facts.case_tag_size, facts.case_tag_alignment);
+) -> bool8 {
+    let ptr_ok: bool8 = facts.pointer_size > 0u64 && |geom|::is_aligned_pow2(facts.pointer_size, facts.pointer_alignment);
+    let tag_ok: bool8 = facts.case_tag_size > 0u64 && |geom|::is_aligned_pow2(facts.case_tag_size, facts.case_tag_alignment);
     profile.length > 0u64 && ptr_ok && tag_ok
 }
 
@@ -302,7 +302,7 @@ public machine private_address_fragment(
 machine range_greater_than(
     left: |tag|::ByteRange,
     right: |tag|::ByteRange
-) -> bool {
+) -> bool8 {
     match left.start > right.start {
         true -> true,
         _ -> left.start == right.start && left.stop > right.stop
@@ -313,7 +313,7 @@ machine ranges_prefix_is_sorted(
     ranges: @[|tag|::ByteRange],
     count: u64,
     range_index: u64
-) -> bool
+) -> bool8
     requires count <= ranges.length, range_index <= count
     terminates by count - range_index {
     transition range_index < count && range_index + 1u64 < count {
@@ -474,7 +474,7 @@ public machine validate_private_callback_placements(
             false -> verify_coverage_and_disjoint(placements.length, source_bits, source_scratch, out_destinations),
             true -> {
                 let placement: LayoutPlacementReport = placements[placement_index];
-                let width_in_u16: bool = placement.container_width <= 65535u64 && placement.destination_lsb <= 65535u64 && placement.source_lsb <= 65535u64
+                let width_in_u16: bool8 = placement.container_width <= 65535u64 && placement.destination_lsb <= 65535u64 && placement.source_lsb <= 65535u64
                     && placement.width <= 65535u64;
                 let source_end: |geom|::CheckedU64 = |geom|::checked_add_u64(placement.source_lsb, placement.width);
                 let base_bits: |geom|::CheckedU64 = |geom|::checked_mul_u64(placement.offset, 8u64);
@@ -547,7 +547,7 @@ public machine validate_private_callback_placements(
         destinations: @[|tag|::ByteRange],
         count: u64,
         range_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= destinations.length, range_index <= count
         terminates by count - range_index {
         transition range_index < count {

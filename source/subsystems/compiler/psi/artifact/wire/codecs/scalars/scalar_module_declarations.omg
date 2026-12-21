@@ -19,9 +19,9 @@ use {psi_declaration_encoding}/error.omg;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 
 public data ScalarDeclarationLayout [copy] {
-    may_block: bool;
-    local_terminates: bool;
-    envelope_terminates: bool;
+    may_block: bool8;
+    local_terminates: bool8;
+    envelope_terminates: bool8;
     // One-based scalar position. Zero means no published invocation.
     invoked_parameter: u64;
 
@@ -68,9 +68,9 @@ machine checked_row(
     pos: @mutable |cursor|::Cursor,
     identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
-    supplies_body: bool,
+    supplies_body: bool8,
     row: @mutable CheckedScalar
-) -> bool {
+) -> bool8 {
     transition byte_is(bytes, pos, 2) {
         false -> false,
         true -> {
@@ -99,7 +99,7 @@ machine checked_row(
 machine known(
     index: u32,
     count: u64
-) -> bool {
+) -> bool8 {
     index != 0 && (index as u64) < count
 }
 
@@ -108,7 +108,7 @@ machine known_parameters(
     count: u64,
     used: u64,
     param_index: u64
-) -> bool
+) -> bool8
     requires param_index <= used
     terminates by used - param_index {
     transition {
@@ -122,7 +122,7 @@ machine byte_is(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     value: u8
-) -> bool {
+) -> bool8 {
     let b: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     b.ok && b.value == value
 }
@@ -131,7 +131,7 @@ machine count_is(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     value: u32
-) -> bool {
+) -> bool8 {
     let b: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     b.ok && b.value == value
 }
@@ -140,7 +140,7 @@ machine id_is(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     value: u64
-) -> bool {
+) -> bool8 {
     let b: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     b.ok && b.value == value
 }
@@ -149,7 +149,7 @@ machine empty_lists(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -162,7 +162,7 @@ machine empty_lists(
 // until the body reader can bind the predicates to every incoming call.
 public data CallableHeader {
     case OtherShape;
-    case Checked(entry_requires: bool, local_terminates: bool, services: u64, may_block: bool);
+    case Checked(entry_requires: bool8, local_terminates: bool8, services: u64, may_block: bool8);
 }
 
 public machine callable_header(
@@ -170,7 +170,7 @@ public machine callable_header(
     pos: @mutable |cursor|::Cursor,
     index: u32,
     callable: u32,
-    supplies_body: bool,
+    supplies_body: bool8,
     expected: |prefix|::IdentitySlot
 ) -> CallableHeader {
     transition {
@@ -203,8 +203,8 @@ machine matching_custody(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     package: |cursor|::TakeRangeResult,
-    supplies_body: bool
-) -> bool {
+    supplies_body: bool8
+) -> bool8 {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     transition {
         !tag.ok -> false,
@@ -225,8 +225,8 @@ machine display_name(
     bytes: @[u8],
     name: |record|::ReadSpanResult,
     expected: |prefix|::IdentitySlot,
-    supplies_body: bool
-) -> bool {
+    supplies_body: bool8
+) -> bool8 {
     let size: u64 = expected.end -| expected.start;
     let prefix_size: u64 = name.len -| size;
     let start: u64 = name.start +| prefix_size;
@@ -245,7 +245,7 @@ machine evaluation(
     pos: @mutable |cursor|::Cursor,
     expected: |prefix|::IdentitySlot,
     package: |cursor|::TakeRangeResult,
-    supplies_body: bool
+    supplies_body: bool8
 ) -> CallableHeader {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: pos.offset };
     let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
@@ -273,7 +273,7 @@ machine service_names(
     pos: @mutable |cursor|::Cursor,
     names: @mutable [|prefix|::IdentitySlot],
     index: u64
-) -> bool
+) -> bool8
     requires index <= names.length
     terminates by names.length - index {
     transition index == names.length {
@@ -295,7 +295,7 @@ machine evaluation_flags(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     start: u64,
-    supplies_body: bool
+    supplies_body: bool8
 ) -> CallableHeader {
     let suspend: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     let blocking: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
@@ -326,7 +326,7 @@ machine same(
     a: u64,
     b: u64,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> true,
@@ -339,7 +339,7 @@ machine nonzero(
     bytes: @[u8],
     at: u64,
     end: u64
-) -> bool
+) -> bool8
     requires at <= end
     terminates by end - at {
     transition {
@@ -355,7 +355,7 @@ public machine fixed_unsigned_widths(
     bytes: @[u8],
     count: u64,
     out: @mutable [u16]
-) -> bool {
+) -> bool8 {
     fixed_unsigned_widths_at(bytes, 26, count, out)
 }
 
@@ -364,7 +364,7 @@ public machine fixed_unsigned_widths_at(
     identity_start: u64,
     count: u64,
     out: @mutable [u16]
-) -> bool {
+) -> bool8 {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: identity_start };
     transition count <= out.length {
         true -> widths(bytes, @mutable rr, count, out, 0),
@@ -377,7 +377,7 @@ public machine scalar_types(
     bytes: @[u8],
     identities: @[|prefix|::IdentitySlot],
     out: @mutable [|body|::ScalarType]
-) -> bool {
+) -> bool8 {
     identities.length <= out.length && resolved_types(bytes, identities, out, 0)
 }
 
@@ -388,7 +388,7 @@ public machine signature_matches(
     names: @[|prefix|::IdentitySlot],
     index: u64,
     expected: |body|::ScalarType
-) -> bool {
+) -> bool8 {
     transition index < names.length {
         false -> false,
         true -> {
@@ -417,7 +417,7 @@ machine scalar_identity(
 }
 
 data ReadScalarIdentity [copy] {
-    ok: bool;
+    ok: bool8;
     scalar_type: |body|::ScalarType;
 }
 
@@ -440,7 +440,7 @@ machine resolved_types(
     identities: @[|prefix|::IdentitySlot],
     out: @mutable [|body|::ScalarType],
     index: u64
-) -> bool
+) -> bool8
     requires index <= identities.length && identities.length <= out.length
     terminates by identities.length - index {
     match index == identities.length {
@@ -464,7 +464,7 @@ machine widths(
     count: u64,
     out: @mutable [u16],
     identity_index: u64
-) -> bool
+) -> bool8
     requires identity_index <= count
     terminates by count - identity_index {
     transition {
@@ -513,7 +513,7 @@ machine piece(
     at: u64,
     pattern: @[u8],
     pattern_index: u64
-) -> bool
+) -> bool8
     requires pattern_index <= pattern.length
     terminates by pattern.length - pattern_index {
     transition {
@@ -526,9 +526,9 @@ machine piece(
 public data GraphMachine [copy] {
     decl: ScalarDeclarationLayout;
     callable: u32;
-    entry_requires: bool;
+    entry_requires: bool8;
     evaluation_services: u64;
-    owns_obligations: bool;
+    owns_obligations: bool8;
     first_call: u64;
     call_count: u64;
     first_exit_edge: u64;
@@ -547,7 +547,7 @@ public data ProviderBody [copy] {
     callee: u64;
     callable: u32;
     external: |body|::ExternalCall;
-    is_process_exit: bool;
+    is_process_exit: bool8;
 }
 
 public data ScalarGraph {
@@ -558,19 +558,19 @@ public data ScalarGraph {
     process_exit_boundaries: [u64; 8];
     count: u64;
     call_count: u64;
-    has_entry_requirements: bool;
+    has_entry_requirements: bool8;
     obligation_owner_count: u32;
     rows: [GraphMachine; CATALOG_MACHINE_CAPACITY];
     sites: [|body|::CallSite; |body|::MAX_CALL_SITES];
     // Closure selection compacts rows, never the spans they own.
-    progress: [bool; |body|::MAX_CALL_SITES];
+    progress: [bool8; |body|::MAX_CALL_SITES];
 }
 
 // The wire catalog owns framing and exact EOF. Select the subset whose
 // semantics the scalar checker can discharge, including every empty section.
 public machine scalar_shape(
     c: @|catalog|::ModuleSectionCounts
-) -> bool {
+) -> bool8 {
     admissible_tables(c, false, false, false)
 }
 
@@ -579,14 +579,14 @@ public machine scalar_shape(
 // calls, synchronization and indirect dispatch remain outside this profile.
 machine admissible_tables(
     c: @|catalog|::ModuleSectionCounts,
-    selected: bool,
-    installed: bool,
-    local_records: bool
-) -> bool {
+    selected: bool8,
+    installed: bool8,
+    local_records: bool8
+) -> bool8 {
     // Only packed records own native layout rows. For a mixed inventory
     // natural_layouts checks every record in order and consumes all rows.
-    let uninstalled: bool = c.boundary_machine_count == 0 && c.boundary_envelope_count == 0 && c.service_count == 0 && c.service_schema_count == 0;
-    let declarations: bool = (installed || uninstalled) && (c.structural_type_count == 0 || local_records) && c.structural_referent_count == 0
+    let uninstalled: bool8 = c.boundary_machine_count == 0 && c.boundary_envelope_count == 0 && c.service_count == 0 && c.service_schema_count == 0;
+    let declarations: bool8 = (installed || uninstalled) && (c.structural_type_count == 0 || local_records) && c.structural_referent_count == 0
         && c.structural_domain_count == 0 && c.qualification_change_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0
         && c.calling_policy_request_count == 0 && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0
         && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count <= c.structural_type_count;
@@ -608,8 +608,8 @@ machine admissible_tables(
 // each value and jump. Other readers cannot consume qualified declarations.
 machine supported_prelude(
     c: @|catalog|::ModuleSectionCounts,
-    policies: bool
-) -> bool {
+    policies: bool8
+) -> bool8 {
     c.theorem_parameter_count == 0 && c.theorem_application_count == 0 && c.theorem_citation_count == 0 && c.indexed_theorem_count == 0 && c.mathematical_carrier_count == 0
         && c.identity_formation_count == 0 && c.scalar_float_entry_range_count == 0 && c.scalar_integer_entry_range_count == 0 && c.quotient_representation_count == 0
         && c.quotient_operation_count == 0 && c.quotient_adaptation_count == 0 && !c.folded_constant_has_target && c.folded_constant_dependency_count == 0
@@ -626,7 +626,7 @@ public machine boundary_declarations(
     boundaries: @[|access|::BoundaryMachineRow],
     envelopes: @[|ccat|::OptionalEnvelopeRow],
     identities: u64
-) -> bool {
+) -> bool8 {
     walk(boundaries, envelopes, identities, 0, 0)
 
     machine walk(
@@ -635,7 +635,7 @@ public machine boundary_declarations(
         names: u64,
         row: u64,
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= slots.length
         terminates by slots.length - slot {
         transition {
@@ -662,7 +662,7 @@ public machine bind_graph(
     root: u64,
     evidence: @[|prefix|::IdentitySlot],
     graph: @mutable ScalarGraph
-) -> bool {
+) -> bool8 {
     mutable none: [|seals|::GoalLink; 1];
     mutable empty: [ProviderBody; 1];
     bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, @none[..0], graph, false, @empty[..0]) && !graph.has_entry_requirements
@@ -672,8 +672,8 @@ public machine natural_layouts(
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
     counts: @|catalog|::ModuleSectionCounts,
-    selected: bool
-) -> bool {
+    selected: bool8
+) -> bool8 {
     counts.structural_type_count <= tables.structural_types.length && counts.native_layout_record_count <= tables.native_layouts.length && |records|::natural_inventory(
         bytes,
         @tables.structural_types[..counts.structural_type_count],
@@ -693,9 +693,9 @@ public machine bind_program_graph(
     evidence: @[|prefix|::IdentitySlot],
     checked: @[|seals|::GoalLink],
     graph: @mutable ScalarGraph,
-    local_records: bool,
+    local_records: bool8,
     bodies: @[ProviderBody]
-) -> bool {
+) -> bool8 {
     let count: u64 = counts.machine_count;
     mutable all: Selection;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
@@ -736,14 +736,14 @@ data Selection {
     count: u64;
     // Only the reachable machines must fit the scalar program.
     queue: [u64; CATALOG_MACHINE_CAPACITY];
-    seen: [bool; CATALOG_MACHINE_CAPACITY];
+    seen: [bool8; CATALOG_MACHINE_CAPACITY];
 }
 
 machine enqueue(
     selection: @mutable Selection,
     id: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     let next: u64 = selection.count;
     transition {
         id == 0 || id > count || id > selection.seen.length -> false,
@@ -764,7 +764,7 @@ machine visit(
     index: u64,
     machines: @[|catalog|::MachineEntryRow],
     descriptors: @[|ccat|::MachineDescriptorRow]
-) -> bool
+) -> bool8
     requires index <= selection.queue.length
     terminates by selection.queue.length - index {
     transition {
@@ -798,7 +798,7 @@ machine visit(
         descriptors: @[|ccat|::MachineDescriptorRow],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= selected.limit
         terminates by selected.limit - index {
         let word: u64 = index / 64;
@@ -816,7 +816,7 @@ machine visit(
         graph: @ScalarGraph,
         site: u64,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 -> true,
@@ -836,7 +836,7 @@ machine selected_seals(
     evidence: @[|prefix|::IdentitySlot],
     checked: @[|seals|::GoalLink],
     index: u64
-) -> bool
+) -> bool8
     requires index <= evidence.length
     terminates by evidence.length - index {
     transition index < evidence.length {
@@ -858,12 +858,12 @@ machine selected_seals(
 machine supported_goal(
     checked: @[|seals|::GoalLink],
     index: u64
-) -> bool {
+) -> bool8 {
     transition index < checked.length {
         true -> {
             let link: |seals|::GoalLink = checked[index];
             link.psi_operation != 0 && match link.projection_index == 0 {
-                true -> |body|::native_checked_integer(link.site.operation),
+                true -> |body|::native_checked_integer(link.site.operation) == true,
                 false -> link.site.operation == 0
             }
         },
@@ -878,7 +878,7 @@ public machine select_closure(
     checked: @[|seals|::GoalLink],
     machines: @[|catalog|::MachineEntryRow],
     descriptors: @[|ccat|::MachineDescriptorRow]
-) -> bool {
+) -> bool8 {
     mutable selection: Selection = Selection { .. };
     transition {
         graph.count > graph.rows.length || !enqueue(@mutable selection, root, graph.count) -> false,
@@ -929,7 +929,7 @@ public machine decode_declaration_graph(
     parameters: @mutable [u32],
     boundaries: @[|access|::BoundaryMachineRow],
     graph: @mutable ScalarGraph
-) -> bool {
+) -> bool8 {
     // Uniqueness depends on the number of declarations, not the largest name ID.
     // A proof declaration names either a machine or a boundary. Keep
     // the complete roster here and only put machines in the graph.
@@ -967,7 +967,7 @@ machine progress_scope(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph
-) -> bool {
+) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
     mutable owners: [u32; CATALOG_MACHINE_CAPACITY];
     // Pending evaluation conditions are not executable evidence.
@@ -979,7 +979,7 @@ machine progress_scope(
         graph: @mutable ScalarGraph,
         owners: @mutable [u32],
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -1007,7 +1007,7 @@ machine progress_scope(
         count: u64,
         component: u32,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -1032,7 +1032,7 @@ machine progress_scope(
         owners: @[u32],
         component: u32,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -1072,7 +1072,7 @@ machine declarations(
     graph: @mutable ScalarGraph,
     declared: @mutable [u64],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= declared.length
     terminates by declared.length - row_index {
     transition {
@@ -1105,7 +1105,7 @@ machine headers(
     names: @[|prefix|::IdentitySlot],
     declared: @[u64],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= declared.length
     terminates by declared.length - row_index {
     transition {
@@ -1148,7 +1148,7 @@ machine associations(
     declared: @mutable [u64],
     boundary_ids: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= declared.length
     terminates by declared.length - index {
     transition index == declared.length {
@@ -1178,7 +1178,7 @@ machine associations(
         kind: u8,
         id: u64,
         callable: u64
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = ordinal -| 1;
         let slot: u64 = index -| graph.count;
         transition {
@@ -1201,7 +1201,7 @@ machine associations(
         rows: @[|access|::BoundaryMachineRow],
         id: u64,
         callable: u64
-    ) -> bool {
+    ) -> bool8 {
         let slot: u64 = boundary_index(rows, id, 0);
         slot < rows.length && rows[slot].identity as u64 == callable
     }
@@ -1227,7 +1227,7 @@ public machine check_installations(
     graph: @mutable ScalarGraph,
     rows: @[|access|::BoundaryMachineRow],
     bodies: @[ProviderBody]
-) -> bool {
+) -> bool8 {
     // Publish only the IDs from a complete, validated installation.
     graph.process_exit_boundary_count = 0;
     rows.length == bodies.length && check_rows(graph, rows, bodies, 0, 0)
@@ -1239,7 +1239,7 @@ machine check_rows(
     bodies: @[ProviderBody],
     index: u64,
     exits: u64
-) -> bool
+) -> bool8
     requires index <= bodies.length
     terminates by bodies.length - index {
     transition {
@@ -1261,7 +1261,7 @@ machine provider_matches(
     graph: @ScalarGraph,
     row: |access|::BoundaryMachineRow,
     body: ProviderBody
-) -> bool {
+) -> bool8 {
     transition {
         body.boundary == 0 || body.boundary != row.boundary_id -> false,
         body.is_process_exit -> row.completion == |access|::BOUNDARY_COMPLETION_PROCESS_EXIT && body.callee == 0 && body.external in |body|::ExternalCall::None,
@@ -1278,7 +1278,7 @@ machine link_calls(
     rows: @[|access|::BoundaryMachineRow],
     bodies: @[ProviderBody],
     i: u64
-) -> bool
+) -> bool8
     requires i <= graph.sites.length
     terminates by graph.sites.length - i {
     transition {
@@ -1328,7 +1328,7 @@ machine proof_plan(
     pos: @mutable |cursor|::Cursor,
     count: u32,
     graph: @mutable ScalarGraph
-) -> bool {
+) -> bool8 {
     let obligations: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     transition {
         !obligations.ok || obligations.value > 1 || !byte_is(bytes, pos, 0) -> false,
@@ -1355,7 +1355,7 @@ machine obligation_owners(
     graph: @mutable ScalarGraph,
     remaining: u32,
     previous: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -1378,7 +1378,7 @@ machine plans(
     p: @mutable |cursor|::Cursor,
     count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= count
     terminates by count - row_index {
     transition {
@@ -1398,7 +1398,7 @@ machine ordinals(
     p: @mutable |cursor|::Cursor,
     count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= count
     terminates by count - row_index {
     transition {
@@ -1419,7 +1419,7 @@ machine summaries(
     graph: @mutable ScalarGraph,
     boundary_ids: @[u64],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= graph.count
     terminates by graph.count - row_index {
     transition {
@@ -1454,7 +1454,7 @@ machine summary_calls(
     boundary_ids: @[u64],
     site_index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires site_index <= end
     terminates by end - site_index {
     transition {
@@ -1495,9 +1495,9 @@ machine summary_calls(
 machine closed_reach(
     bytes: @[u8],
     roots: @[u64],
-    entry: bool,
+    entry: bool8,
     envelope: |ccat|::EnvelopeSummary
-) -> bool {
+) -> bool8 {
     let count: u64 = envelope.service_reach_count;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: envelope.service_reach_start };
     transition {
@@ -1512,7 +1512,7 @@ machine closed_reach(
         roots: @[u64],
         i: u64,
         left: u64
-    ) -> bool
+    ) -> bool8
         requires i <= roots.length
         terminates by left {
         transition left == 0 {
@@ -1566,7 +1566,7 @@ public machine evaluation_reach(
     service_count: u64,
     start: u64,
     envelope: |ccat|::EnvelopeSummary
-) -> bool {
+) -> bool8 {
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable ids: |cursor|::Cursor = |cursor|::Cursor { offset: envelope.service_reach_start };
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable p);
@@ -1591,7 +1591,7 @@ public machine evaluation_reach(
         names: @mutable [|prefix|::IdentitySlot],
         ids: @mutable |cursor|::Cursor,
         left: u64
-    ) -> bool
+    ) -> bool8
         requires left <= names.length
         terminates by left {
         transition left == 0 {
@@ -1640,7 +1640,7 @@ machine invoked_parameter(
     bytes: @[u8],
     envelope: |ccat|::EnvelopeSummary,
     services: u64,
-    selected: bool
+    selected: bool8
 ) -> u64 {
     transition {
         !selected && envelope.invocation_count != 0 -> 18446744073709551615u64,
@@ -1666,7 +1666,7 @@ machine bind_machines(
     root: u64,
     roots: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= graph.rows.length
     terminates by graph.rows.length - index {
     transition {
@@ -1736,7 +1736,7 @@ machine has_process_exit_boundary(
     graph: @ScalarGraph,
     boundary_id: u64,
     at: u64
-) -> bool
+) -> bool8
     requires at <= graph.process_exit_boundaries.length
     terminates by graph.process_exit_boundaries.length - at {
     transition {
@@ -1754,7 +1754,7 @@ machine behavior_rows(
     site_index: u64,
     end: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires site_index <= end && machine_row < graph.rows.length
     terminates by remaining {
     transition {
@@ -1797,7 +1797,7 @@ machine behavior_rows(
                                 true -> site.boundary,
                                 false -> site.callee
                             };
-                            let edge: bool = decoded.value.tag == |invocations|::ISITE_INVOKE_NO_NORMAL;
+                            let edge: bool8 = decoded.value.tag == |invocations|::ISITE_INVOKE_NO_NORMAL;
                             transition {
                                 (tag.value == 1) != (site.boundary != 0) || target == 0 || !id_is(bytes, p, target) -> false,
                                 edge && site.boundary != 0 -> false,

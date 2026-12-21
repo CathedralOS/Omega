@@ -14,7 +14,7 @@ public data InitPlace [copy] {
 public data InitRow [copy] {
     home: InitPlace;
     structural_type: u64;
-    initialized: bool;
+    initialized: bool8;
     value_kind: u64;
 }
 
@@ -24,15 +24,15 @@ public data InitTable [copy] {
 }
 
 public data ContainingMatch [copy] {
-    found: bool;
+    found: bool8;
     prefix_len: u64;
     structural_type: u64;
-    initialized: bool;
+    initialized: bool8;
     value_kind: u64;
 }
 
 public data VacancyResult [copy] {
-    has_vacancy: bool;
+    has_vacancy: bool8;
     value_kind: u64;
     structural_type: u64;
 }
@@ -42,7 +42,7 @@ public data InitRowHeader [copy] {
     path_offset: u64;
     path_len: u64;
     structural_type: u64;
-    initialized: bool;
+    initialized: bool8;
     value_kind: u64;
 }
 
@@ -51,7 +51,7 @@ machine prefix_matches_slice_loop(
     full: @[u64],
     prefix_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
     requires idx <= prefix_len
@@ -70,8 +70,8 @@ machine prefix_matches_slice_loop(
 machine check_prefix_len_ok(
     cand_len: u64,
     home_len: u64,
-    strict: bool
-) -> bool {
+    strict: bool8
+) -> bool8 {
     transition (strict) {
         true -> cand_len < home_len,
         false -> cand_len <= home_len
@@ -83,12 +83,12 @@ machine is_prefix_of_slice(
     cand_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64],
-    strict: bool
-) -> bool {
+    strict: bool8
+) -> bool8 {
     transition (cand_identity != home_identity) {
         true -> false,
         false -> {
-            let len_ok: bool = check_prefix_len_ok(cand_segments.length, home_segments.length, strict);
+            let len_ok: bool8 = check_prefix_len_ok(cand_segments.length, home_segments.length, strict);
             transition (!len_ok || cand_segments.length > home_segments.length) {
                 true -> false,
                 false -> prefix_matches_slice_loop(cand_segments, home_segments, cand_segments.length, 0u64)
@@ -102,7 +102,7 @@ machine find_containing_slice_loop(
     row_count: u64,
     home_identity: u64,
     home_segments: @[u64],
-    strict: bool,
+    strict: bool8,
     idx: u64,
     best: ContainingMatch
 ) -> ContainingMatch
@@ -117,8 +117,8 @@ machine find_containing_slice_loop(
             transition (rlen > 8u64) {
                 true -> find_containing_slice_loop(rows, row_count, home_identity, home_segments, strict, idx + 1u64, best),
                 false -> {
-                    let matches: bool = is_prefix_of_slice(row.home.opaque_identity, @row.home.segments[0u64..rlen], home_identity, home_segments, strict);
-                    let better: bool = matches && (!best.found || rlen > best.prefix_len);
+                    let matches: bool8 = is_prefix_of_slice(row.home.opaque_identity, @row.home.segments[0u64..rlen], home_identity, home_segments, strict);
+                    let better: bool8 = matches && (!best.found || rlen > best.prefix_len);
                     transition (better) {
                         true -> {
                             let next_best: ContainingMatch = ContainingMatch {
@@ -144,7 +144,7 @@ public machine find_containing_row_slice(
     row_count: u64,
     home_identity: u64,
     home_segments: @[u64],
-    strict: bool
+    strict: bool8
 ) -> ContainingMatch
     requires row_count <= rows.length {
     let none_match: ContainingMatch = ContainingMatch {
@@ -166,7 +166,7 @@ machine find_containing_csr_loop(
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64],
-    strict: bool,
+    strict: bool8,
     idx: u64,
     best: ContainingMatch
 ) -> ContainingMatch
@@ -184,8 +184,8 @@ machine find_containing_csr_loop(
                     transition (row.path_len > seg_tail.length) {
                         true -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, idx + 1u64, best),
                         false -> {
-                            let matches: bool = is_prefix_of_slice(row.opaque_identity, @seg_tail[0u64..row.path_len], home_identity, home_segments, strict);
-                            let better: bool = matches && (!best.found || row.path_len > best.prefix_len);
+                            let matches: bool8 = is_prefix_of_slice(row.opaque_identity, @seg_tail[0u64..row.path_len], home_identity, home_segments, strict);
+                            let better: bool8 = matches && (!best.found || row.path_len > best.prefix_len);
                             transition (better) {
                                 true -> {
                                     let next_best: ContainingMatch = ContainingMatch {
@@ -214,7 +214,7 @@ public machine find_containing_row_csr(
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64],
-    strict: bool
+    strict: bool8
 ) -> ContainingMatch
     requires row_count <= rows.length {
     let none_match: ContainingMatch = ContainingMatch {
@@ -235,7 +235,7 @@ public machine find_containing_row_csr(
 public machine find_containing_row(
     table: InitTable,
     home: InitPlace,
-    strict: bool
+    strict: bool8
 ) -> ContainingMatch
     requires table.len <= 8u64
     requires home.len <= 8u64 {
@@ -248,7 +248,7 @@ public machine is_zeroed_element_csr(
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64]
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     let m: ContainingMatch = find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, false);
     m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
@@ -258,7 +258,7 @@ public machine is_zeroed_element_csr(
 public machine is_zeroed_element(
     table: InitTable,
     home: InitPlace
-) -> bool
+) -> bool8
     requires table.len <= 8u64
     requires home.len <= 8u64 {
     let m: ContainingMatch = find_containing_row(table, home, false);
@@ -266,7 +266,7 @@ public machine is_zeroed_element(
 }
 
 public data ZeroByteArrayResult [copy] {
-    found: bool;
+    found: bool8;
     structural_type: u64;
     byte_length: u64;
 }
@@ -278,11 +278,11 @@ public machine resolve_zero_byte_array_csr(
     home_identity: u64,
     home_segments: @[u64],
     element_structural_type: u64,
-    is_byte_array: bool,
+    is_byte_array: bool8,
     declared_byte_length: u64
 ) -> ZeroByteArrayResult
     requires row_count <= rows.length {
-    let zeroed: bool = is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments);
+    let zeroed: bool8 = is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments);
     transition (zeroed && is_byte_array && declared_byte_length > 0u64) {
         true -> ZeroByteArrayResult {
                 found: true,
@@ -299,12 +299,12 @@ public machine resolve_zero_byte_array(
     table: InitTable,
     home: InitPlace,
     element_structural_type: u64,
-    is_byte_array: bool,
+    is_byte_array: bool8,
     declared_byte_length: u64
 ) -> ZeroByteArrayResult
     requires table.len <= 8u64
     requires home.len <= 8u64 {
-    let zeroed: bool = is_zeroed_element(table, home);
+    let zeroed: bool8 = is_zeroed_element(table, home);
     transition (zeroed && is_byte_array && declared_byte_length > 0u64) {
         true -> ZeroByteArrayResult {
                 found: true,
@@ -321,10 +321,10 @@ public machine zero_primitive_allowed_csr(
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64],
-    last_segment_is_fixed_index: bool,
-    parent_is_byte_array: bool,
+    last_segment_is_fixed_index: bool8,
+    parent_is_byte_array: bool8,
     parent_byte_length: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     transition (last_segment_is_fixed_index && home_segments.length > 0u64) {
         true -> {
@@ -353,10 +353,10 @@ public machine zero_primitive_allowed_csr(
 public machine zero_primitive_allowed(
     table: InitTable,
     home: InitPlace,
-    last_segment_is_fixed_index: bool,
-    parent_is_byte_array: bool,
+    last_segment_is_fixed_index: bool8,
+    parent_is_byte_array: bool8,
     parent_byte_length: u64
-) -> bool
+) -> bool8
     requires table.len <= 8u64
     requires home.len <= 8u64 {
     transition (last_segment_is_fixed_index && home.len > 0u64) {
@@ -415,8 +415,8 @@ public machine prepare_retirement_vacancy(
 }
 
 public data FixedArrayIndexCoverage [copy] {
-    malformed: bool;
-    covered: bool;
+    malformed: bool8;
+    covered: bool8;
 }
 
 machine fixed_array_indices_cover_extent_step(
@@ -441,7 +441,7 @@ machine fixed_array_indices_cover_extent_step(
                 true -> FixedArrayIndexCoverage { malformed: true, covered: false },
                 false -> {
                     let bit: u64 = 1u64 << element_index;
-                    let already_seen: bool = (seen_mask & bit) != 0u64;
+                    let already_seen: bool8 = (seen_mask & bit) != 0u64;
                     let next_seen_mask: u64 = seen_mask | bit;
                     transition (already_seen) {
                         true ->
@@ -478,7 +478,7 @@ public machine fixed_array_indices_cover_extent(
 }
 
 machine clear_bool_scratch_loop(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -499,7 +499,7 @@ machine fixed_array_indices_cover_scratch_step(
     entry_count: u64,
     array_length: u64,
     entry_index: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     seen_count: u64
 ) -> FixedArrayIndexCoverage
     requires entry_count <= observed_indices.length
@@ -533,7 +533,7 @@ public machine fixed_array_indices_cover_extent_with_scratch(
     observed_indices: @[u64],
     entry_count: u64,
     array_length: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> FixedArrayIndexCoverage
     requires entry_count <= observed_indices.length {
     transition (array_length == 0u64) {

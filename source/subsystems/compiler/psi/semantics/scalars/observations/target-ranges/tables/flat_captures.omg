@@ -19,14 +19,14 @@ public data FlatCaptureRow [copy] {
 }
 
 public data CaptureLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     status: u8;
     payload_id: u64;
 }
 
 public data CanonicalCaptureResult [copy] {
-    fast_path: bool;
+    fast_path: bool8;
 }
 
 public machine compare_capture_positions(
@@ -55,7 +55,7 @@ machine is_strictly_sorted(
     rows: @[FlatCaptureRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length
     requires len >= 2u64
     requires idx <= len - 1u64

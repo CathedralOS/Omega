@@ -23,7 +23,7 @@ public data CallableValuePossibilities [copy] {
 public data ReachableCallableInvocation [copy] {
     caller: u32;
     site: u64;
-    has_operation: bool;
+    has_operation: bool8;
     operation: u32;
     target_kind: u8;
     possibilities: CallableValuePossibilities;
@@ -65,27 +65,27 @@ public data ReachableInvocationSummary [copy] {
     possibilities: PossibilitiesSpan;
     caller: u32;
     operation: u32;
-    has_operation: bool;
+    has_operation: bool8;
     target_kind: u8;
 }
 
 public data PossibilitiesJoinResult [copy] {
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
 }
 
 public data PossibilitiesJoinIntoResult [copy] {
     descriptors_len: u64;
     inputs_len: u64;
     ceilings_len: u64;
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
 }
 
 data MergeSetResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 public machine possibilities_span_empty(
@@ -102,25 +102,25 @@ public machine possibilities_span_empty(
 
 public machine possibilities_span_is_resolved(
     span: PossibilitiesSpan
-) -> bool {
+) -> bool8 {
     span.descriptors_len > 0u32 && span.inputs_len == 0u32 && span.ceilings_len == 0u32
 }
 
 public machine possibilities_span_is_bottom(
     span: PossibilitiesSpan
-) -> bool {
+) -> bool8 {
     span.descriptors_len == 0u32 && span.inputs_len == 0u32 && span.ceilings_len == 0u32
 }
 
 public machine possibilities_is_resolved(
     p: CallableValuePossibilities
-) -> bool {
+) -> bool8 {
     p.descriptors_len > 0u64 && p.descriptors_len <= 16u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
 }
 
 public machine possibilities_is_bottom(
     p: CallableValuePossibilities
-) -> bool {
+) -> bool8 {
     p.descriptors_len == 0u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
 }
 
@@ -134,7 +134,7 @@ machine merge_u32_step(
     right_index: u64,
     out: @mutable [u32],
     out_count: u64,
-    changed: bool
+    changed: bool8
 ) -> MergeSetResult
     requires left_count <= left.length
     requires right_count <= right.length
@@ -206,7 +206,7 @@ machine merge_u64_step(
     right_index: u64,
     out: @mutable [u64],
     out_count: u64,
-    changed: bool
+    changed: bool8
 ) -> MergeSetResult
     requires left_count <= left.length
     requires right_count <= right.length
@@ -363,7 +363,7 @@ public machine possibilities_join(
     dst: @mutable CallableValuePossibilities,
     other: CallableValuePossibilities
 ) -> PossibilitiesJoinResult {
-    let valid_counts: bool = dst.descriptors_len <= 16u64 && dst.inputs_len <= 16u64 && dst.unresolved_ceilings_len <= 16u64 && other.descriptors_len <= 16u64
+    let valid_counts: bool8 = dst.descriptors_len <= 16u64 && dst.inputs_len <= 16u64 && dst.unresolved_ceilings_len <= 16u64 && other.descriptors_len <= 16u64
         && other.inputs_len <= 16u64 && other.unresolved_ceilings_len <= 16u64;
     transition valid_counts {
         false -> PossibilitiesJoinResult { ok: false, changed: false },
@@ -411,7 +411,7 @@ public machine possibilities_join(
 
 public machine invocation_targets_are_resolved(
     inv: ReachableCallableInvocation
-) -> bool {
+) -> bool8 {
     transition inv.selected_count == 0u64 {
         true -> false,
         false -> {
@@ -564,7 +564,7 @@ machine scan_caller_operation(
     invocations_count: u64,
     caller: u32,
     operation: u32,
-    found: bool,
+    found: bool8,
     found_index: u64
 ) -> LookupResult
     requires invocation_index <= invocations_count
@@ -638,7 +638,7 @@ public machine reachable_operation_lookup(
 
 public machine invocation_summary_targets_are_resolved(
     inv: ReachableInvocationSummary
-) -> bool {
+) -> bool8 {
     transition inv.selected_count == 0u64 {
         true -> false,
         false -> {
@@ -789,7 +789,7 @@ machine scan_summary_caller_operation(
     invocations_count: u64,
     caller: u32,
     operation: u32,
-    found: bool,
+    found: bool8,
     found_index: u64
 ) -> LookupResult
     requires invocation_index <= invocations_count

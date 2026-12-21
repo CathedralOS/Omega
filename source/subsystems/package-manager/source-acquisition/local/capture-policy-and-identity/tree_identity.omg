@@ -39,7 +39,7 @@ public machine add_directory(
 public machine begin_file(
     state: @mutable TreeIdentity,
     path: @[u8],
-    executable: bool,
+    executable: bool8,
     length: u64
 ) {
     add_path(state, path);
@@ -58,7 +58,7 @@ public machine file_chunk(
 public machine add_file(
     state: @mutable TreeIdentity,
     path: @[u8],
-    executable: bool,
+    executable: bool8,
     bytes: @[u8]
 ) {
     begin_file(state, path, executable, bytes.length);

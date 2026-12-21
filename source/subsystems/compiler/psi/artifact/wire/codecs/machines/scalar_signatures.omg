@@ -20,7 +20,7 @@ machine equal_fields(
     first: u64,
     second: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -30,14 +30,14 @@ machine equal_fields(
 }
 
 machine scalar_parameters(
-    native_admission: bool,
+    native_admission: bool8,
     qualifications: @|prelude|::QualificationRows,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     values: @mutable [|scalar|::ScalarValue],
     count: u64,
     param_index: u64
-) -> bool
+) -> bool8
     requires param_index <= count
     terminates by count - param_index {
     transition {
@@ -64,14 +64,14 @@ public machine record_parameters(
     start: u64,
     table: @mutable |inputs|::Table,
     out: @mutable |inputs|::Formals
-) -> bool {
+) -> bool8 {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     transition start == 0 {
         true -> true,
         false -> {
             let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable pos);
             out.start = start;
-            let ok: bool = n.ok && n.value > 0 && n.value <= 64 && read_record_formals(bytes, @mutable pos, table, @mutable out.span, n.value as u64);
+            let ok: bool8 = n.ok && n.value > 0 && n.value <= 64 && read_record_formals(bytes, @mutable pos, table, @mutable out.span, n.value as u64);
             out.end = pos.offset;
             ok
         }
@@ -84,7 +84,7 @@ public machine read_record_formals(
     table: @mutable |inputs|::Table,
     span: @mutable |inputs|::Span,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> true,
@@ -124,13 +124,13 @@ public machine record_declarations(
     locals: @mutable |local_records|::Locals,
     table: @mutable |inputs|::Table,
     formals: @mutable |inputs|::Formals
-) -> bool {
+) -> bool8 {
     let first: u64 = formals.span.first as u64;
     let end: u64 = first + (formals.span.count as u64);
     transition end <= table.rows.length && first <= end {
         false -> false,
         true -> {
-            let ok: bool = |local_records|::declarations(bytes, pos, records, locals, @mutable table.rows[first..end]);
+            let ok: bool8 = |local_records|::declarations(bytes, pos, records, locals, @mutable table.rows[first..end]);
             let fields: u64 = locals.parameter_fields;
             transition !ok || fields > 320 {
                 true -> false,
@@ -151,7 +151,7 @@ public machine record_signature_matches(
     identities: @[|names|::IdentitySlot],
     declared: u32,
     parameter: |inputs|::Input
-) -> bool {
+) -> bool8 {
     let storage: u64 = parameter.identity as u64;
     let index: u64 = declared as u64;
     transition {
@@ -167,7 +167,7 @@ public machine record_signature_matches(
                 _ -> 4
             };
             let head: |views|::FieldSpan = |views|::FieldSpan { offset: reference.start, length: prefix };
-            let valid: bool = match {
+            let valid: bool8 = match {
                 parameter.access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |views|::view_bytes_equal(bytes, head, "ref-write("),
                 parameter.access == |tags|::ACCESS_MUTABLE_BORROW -> |views|::view_bytes_equal(bytes, head, "ref-mut("),
                 _ -> |views|::view_bytes_equal(bytes, head, "ref(")
@@ -208,7 +208,7 @@ machine parameter_order(
     parameters: @[|inputs|::Input],
     index: u64,
     seen: u64
-) -> bool
+) -> bool8
     requires index <= types.length
     terminates by types.length - index {
     transition index == types.length {
@@ -232,7 +232,7 @@ machine parameter_order(
 }
 
 machine signature_parameters(
-    native_admission: bool,
+    native_admission: bool8,
     qualifications: @|prelude|::QualificationRows,
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
@@ -241,7 +241,7 @@ machine signature_parameters(
     values: @mutable [|scalar|::ScalarValue],
     table: @|inputs|::Table,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     let parameter: |inputs|::Formals = body.layout.parameters;
     let arity: u64 = body.parameter_count;
     let records: u64 = parameter.span.count as u64;
@@ -275,9 +275,9 @@ public machine result_origins(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
-    reference: bool,
+    reference: bool8,
     result: @mutable |inputs|::Origins
-) -> bool {
+) -> bool8 {
     result.sources = locals.return_sources;
     result.declared = |sets|::PlaceSet { .. };
     transition {
@@ -296,7 +296,7 @@ public machine result_origins(
         locals: @|local_records|::Locals,
         result: @mutable |inputs|::Origins,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -327,7 +327,7 @@ public machine supports_declaration(
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
     header: @|declaration|::CheckedMachineDeclaration
-) -> bool {
+) -> bool8 {
     let spec: @|declaration|::CheckedMachineSpecialization = @header.specialization;
     transition {
         header.published_may_suspend -> false,
@@ -346,7 +346,7 @@ public machine supports_declaration(
 }
 
 public machine signature(
-    native_admission: bool,
+    native_admission: bool8,
     operations: @mutable [|scalar|::ScalarOperation],
     qualifications: @|prelude|::QualificationRows,
     contract: |scalar|::ContractSpans,
@@ -361,7 +361,7 @@ public machine signature(
     locals: @|local_records|::Locals,
     records: @[|record_types|::StructuralRow],
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     transition {
         first >= end || id.value == 0 || !|row_fields|::byte_is(bytes, pos, 1) -> false,

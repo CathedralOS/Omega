@@ -15,37 +15,37 @@ public const RANK_INDEX: u64 = 2u64;
 public const RANK_OTHER: u64 = 3u64;
 
 public data FamilyParamSpec [copy] {
-    is_type_slot: bool;
+    is_type_slot: bool8;
     machine_param_kind: u64;
     machine_param_symbol: u64;
     applied_arg_symbol: u64;
 }
 
 public data TheoremArmRow [copy] {
-    is_transition: bool;
-    is_plain_case_arm: bool;
+    is_transition: bool8;
+    is_plain_case_arm: bool8;
     case_index: u64;
-    target_valid: bool;
-    cites_theorem: bool;
+    target_valid: bool8;
+    cites_theorem: bool8;
 }
 
 public data TheoremDispatchOutcome [copy] {
     status: u64;
     covered_cases: u64;
-    any_cited: bool;
+    any_cited: bool8;
 }
 
 machine check_param_order_loop(
     specs: @[FamilyParamSpec],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= specs.length
     terminates by specs.length - pos {
     match pos >= specs.length {
         true -> true,
         false -> {
             let s: FamilyParamSpec = specs[pos];
-            let ok: bool = match s.is_type_slot {
+            let ok: bool8 = match s.is_type_slot {
                 true -> s.machine_param_kind == PARAM_TYPE,
                 false -> s.machine_param_kind == PARAM_VALUE && s.machine_param_symbol == s.applied_arg_symbol
             };
@@ -58,13 +58,13 @@ machine check_param_order_loop(
 }
 
 public machine validate_family_theorem_signature(
-    has_parameters_span: bool,
-    has_evidence_formal: bool,
-    evidence_is_family: bool,
+    has_parameters_span: bool8,
+    has_evidence_formal: bool8,
+    evidence_is_family: bool8,
     family_arity: u64,
     specs: @[FamilyParamSpec],
     ensures_count: u64,
-    has_non_ensures_contract: bool
+    has_non_ensures_contract: bool8
 ) -> u64 {
     match !has_parameters_span {
         true -> STATUS_FOREIGN_IDENTITY,
@@ -83,9 +83,9 @@ public machine validate_family_theorem_signature(
 machine mark_arms_loop(
     arms: @[TheoremArmRow],
     pos: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     covered: u64,
-    any_cited: bool
+    any_cited: bool8
 ) -> TheoremDispatchOutcome
     requires pos <= arms.length
     requires covered <= seen.length
@@ -126,11 +126,11 @@ machine mark_arms_loop(
 }
 
 public machine validate_family_theorem_dispatch(
-    subject_names_evidence: bool,
+    subject_names_evidence: bool8,
     arms: @[TheoremArmRow],
-    seen_cases: @mutable [bool],
+    seen_cases: @mutable [bool8],
     rank_kind: u64,
-    ranked_index_is_unsigned: bool
+    ranked_index_is_unsigned: bool8
 ) -> TheoremDispatchOutcome {
     match !subject_names_evidence {
         true -> TheoremDispatchOutcome {
@@ -179,13 +179,13 @@ public data ForwardSymbolKey [copy] {
 public data ForwardVisitRow [copy] {
     symbol_key: ForwardSymbolKey;
     last_mapping_hash: u64;
-    is_active: bool;
+    is_active: bool8;
     active_instance: u64;
 }
 
 public data ForwardVisitTable [copy] {
     row_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_forward_visit_table(
@@ -196,7 +196,7 @@ public machine new_forward_visit_table(
 machine forward_symbol_keys_equal(
     left_key: ForwardSymbolKey,
     right_key: ForwardSymbolKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
 }
 
@@ -234,7 +234,7 @@ machine place_forward_slot_step(
     slot_count: u64,
     row_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -374,7 +374,7 @@ public machine forward_visit_enter_active(
     slots: @[u64],
     symbol_key: ForwardSymbolKey,
     instance: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     let found_index: u64 = find_forward_row(table, @rows[..], slots, symbol_key);
     match found_index < table.row_count && found_index < rows.length {
@@ -397,7 +397,7 @@ public machine forward_visit_leave_active(
     rows: @mutable [ForwardVisitRow],
     slots: @[u64],
     symbol_key: ForwardSymbolKey
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     let found_index: u64 = find_forward_row(table, @rows[..], slots, symbol_key);
     match found_index < table.row_count && found_index < rows.length {

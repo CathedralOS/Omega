@@ -40,7 +40,7 @@ public data BoundsEvalResult [copy] {
 }
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -117,7 +117,7 @@ machine max_i64(
 
 public machine evaluate_integer_bounds(
     steps: @[IntegerBoundStep],
-    obs_present: @[bool],
+    obs_present: @[bool8],
     obs_values: @[i64]
 ) -> BoundsEvalResult
     requires obs_present.length == obs_values.length {
@@ -129,7 +129,7 @@ public machine evaluate_integer_bounds(
 
     machine eval_single_step(
         s: IntegerBoundStep,
-        obs_present: @[bool],
+        obs_present: @[bool8],
         obs_values: @[i64]
     ) -> BoundsEvalResult
         requires obs_present.length == obs_values.length {
@@ -160,7 +160,7 @@ public machine evaluate_integer_bounds(
 
     machine eval_multi_step(
         steps: @[IntegerBoundStep],
-        obs_present: @[bool],
+        obs_present: @[bool8],
         obs_values: @[i64]
     ) -> BoundsEvalResult
         requires obs_present.length == obs_values.length {
@@ -171,7 +171,7 @@ public machine evaluate_integer_bounds(
 
     machine eval_loop(
         steps: @[IntegerBoundStep],
-        obs_present: @[bool],
+        obs_present: @[bool8],
         obs_values: @[i64],
         step_index: u64,
         st_low: @mutable [i64],

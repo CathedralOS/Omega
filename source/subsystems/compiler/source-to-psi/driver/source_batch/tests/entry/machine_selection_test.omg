@@ -24,7 +24,7 @@ public machine with_workspace<const Test: SelectionTest>()
 }
 
 machine expect(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -40,7 +40,7 @@ machine selects(
     path: @[u8],
     expected_id: u32,
     expected_symbol: u32
-) -> bool {
+) -> bool8 {
     match |selection|::named(@workspace.resolved, @workspace.program, path) {
         |selection|::Selection::Found { machine_id, symbol } -> machine_id == expected_id && symbol == expected_symbol,
         |selection|::Selection::Ambiguous -> false,
@@ -109,10 +109,10 @@ public machine test_packed_names_never_turn_a_longer_name_into_its_prefix(
     mutable lengths: [u64; 2];
     expect(|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..], @mutable starts[..], @mutable lengths[..]));
     expect(starts[0] == 0 && lengths[0] == 10 && starts[1] == 10 && lengths[1] == 11);
-    expect(|symbols|::name_equals(@workspace.resolved.names, module, @bytes[..4]));
+    expect(|symbols|::name_equals(@workspace.resolved.names, module, @bytes[..4]) == true);
     expect(bytes[4] == 58 && bytes[5] == 58 && bytes[14] == 58 && bytes[15] == 58);
-    expect(|symbols|::name_equals(@workspace.resolved.names, short, @bytes[6..10]));
-    expect(|symbols|::name_equals(@workspace.resolved.names, long, @bytes[16..]));
+    expect(|symbols|::name_equals(@workspace.resolved.names, short, @bytes[6..10]) == true);
+    expect(|symbols|::name_equals(@workspace.resolved.names, long, @bytes[16..]) == true);
 
     // A single missing byte used to produce a second "math::step".
     expect(!|selection|::pack_display_names(@workspace.resolved, @workspace.program, @mutable bytes[..20], @mutable starts[..], @mutable lengths[..]));

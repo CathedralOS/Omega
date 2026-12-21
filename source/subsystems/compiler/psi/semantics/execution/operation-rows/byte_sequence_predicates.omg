@@ -26,7 +26,7 @@ public machine byte_predicate_missing_mask(
 public machine byte_predicates_implied(
     required_mask: u8,
     established_mask: u8
-) -> bool {
+) -> bool8 {
     byte_predicate_missing_mask(required_mask, established_mask) == 0u8
 }
 
@@ -50,7 +50,7 @@ machine unique_type(
 public machine byte_predicate_carrier(
     types: @[ByteCarrierTypeRow],
     carrier_id: u64
-) -> bool {
+) -> bool8 {
     let carrier: u64 = unique_type(types, carrier_id, 0, 0);
     transition {
         carrier == 0 || carrier > types.length -> false,

@@ -20,7 +20,7 @@ public trait Stage07SourceTests {
 }
 
 machine fail_if(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -91,7 +91,7 @@ machine issue(
     buffers: @mutable EntryBuffers,
     state: u8,
     reason: @[u8]
-) -> bool {
+) -> bool8 {
     |ent|::issue_entry_metadata(@buffers.artifact, @buffers.module_view, @buffers.owners, state, reason, @mutable buffers.metadata)
 }
 
@@ -99,7 +99,7 @@ machine same_bytes(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= left.length
     terminates by left.length - index {
     transition {
@@ -212,7 +212,7 @@ machine has_message(
     metadata: @|publication|::PublishedEntryMetadata,
     message: |provenance|::TextSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = message.start as u64;
     let size: u64 = message.len as u64;
     transition start <= metadata.pool.length && size <= metadata.pool.length - start {

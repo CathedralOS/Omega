@@ -20,7 +20,7 @@ public data ExtBlockRow [copy] {
     params_len: u64;
     term_kind: u8;
     ext_kind: u8;
-    has_struct_args: bool;
+    has_struct_args: bool8;
     target1: u32;
     args1_start: u64;
     args1_len: u64;
@@ -30,13 +30,13 @@ public data ExtBlockRow [copy] {
 }
 
 data ParamLocation [copy] {
-    found: bool;
+    found: bool8;
     block_id: u32;
     position: u64;
 }
 
 public data ReceivedResult [copy] {
-    found: bool;
+    found: bool8;
     value_id: u32;
 }
 
@@ -67,7 +67,7 @@ machine formal_contains_step(
     idx: u64,
     len: u64,
     value_id: u32
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= formals.length
     terminates by len - idx {
@@ -154,15 +154,15 @@ public data TraceFrame [copy] {
     position: u64;
     next_source: u64;
     budget: u64;
-    has_origin: bool;
+    has_origin: bool8;
     origin_val: u32;
-    pending_second_branch: bool;
+    pending_second_branch: bool8;
     second_arg_val: u32;
 }
 
 public data TraceDoneEntry [copy] {
     val_id: u32;
-    found: bool;
+    found: bool8;
     origin_val: u32;
 }
 
@@ -192,7 +192,7 @@ machine trace_stack_contains_step(
     idx: u64,
     sp: u64,
     val_id: u32
-) -> bool
+) -> bool8
     requires idx <= sp && sp <= frames.length
     terminates by sp - idx {
     transition idx == sp {
@@ -218,7 +218,7 @@ machine trace_received_dfs(
     done: @mutable [TraceDoneEntry],
     done_len: u64,
     ret_phase: u64,
-    child_found: bool,
+    child_found: bool8,
     child_val: u32,
     steps_remaining: u64
 ) -> ReceivedResult
@@ -239,7 +239,7 @@ machine trace_received_dfs(
                     let top: TraceFrame = frames[top_idx];
                     transition ret_phase == 1u64 {
                         true -> {
-                            let ok: bool = child_found && (!top.has_origin || top.origin_val == child_val);
+                            let ok: bool8 = child_found && (!top.has_origin || top.origin_val == child_val);
                             transition !ok {
                                 true -> {
                                     transition done_len < done.length {
@@ -464,9 +464,9 @@ machine trace_received_dfs(
                                         },
                                         false -> {
                                             let src: ExtBlockRow = blocks[top.next_source];
-                                            let match1: bool = (src.term_kind == TERM_JUMP || src.term_kind == TERM_CONDITIONAL) && src.target1 == top.target_block_id;
-                                            let match2: bool = src.term_kind == TERM_CONDITIONAL && src.target2 == top.target_block_id;
-                                            let case_hit: bool = src.term_kind == TERM_STRUCTURAL_CASE && (src.target1 == top.target_block_id
+                                            let match1: bool8 = (src.term_kind == TERM_JUMP || src.term_kind == TERM_CONDITIONAL) && src.target1 == top.target_block_id;
+                                            let match2: bool8 = src.term_kind == TERM_CONDITIONAL && src.target2 == top.target_block_id;
+                                            let case_hit: bool8 = src.term_kind == TERM_STRUCTURAL_CASE && (src.target1 == top.target_block_id
                                                 || src.target2 == top.target_block_id);
                                             transition case_hit {
                                                 true -> {
@@ -565,7 +565,7 @@ machine trace_received_dfs(
                                                                 },
                                                                 false -> {
                                                                     let val1: u32 = arg1.value_id;
-                                                                    let both: bool = match1 && match2;
+                                                                    let both: bool8 = match1 && match2;
                                                                     let arg2: ReceivedResult = match both {
                                                                         true -> read_edge_arg(edge_args, src.args2_start, src.args2_len, top.position),
                                                                         false -> ReceivedResult { found: true, value_id: 0u32 }
@@ -848,7 +848,7 @@ machine args_match_formals_step_with_scratch(
     idx: u64,
     frames: @mutable [TraceFrame],
     done: @mutable [TraceDoneEntry]
-) -> bool
+) -> bool8
     requires idx <= formals_len
     requires formals_len <= formals.length
     requires blocks_len <=
@@ -992,9 +992,9 @@ machine validate_blocks_step_with_scratch(
 // Unbounded mirror of `validate_machine` in `external_completions.rs`, reusing
 // caller-owned `frames` and `done` scratch slices across all blocks and arguments.
 public machine validate_external_completion_machine_with_scratch(
-    has_ext_requirement: bool,
+    has_ext_requirement: bool8,
     expected_kind: u8,
-    has_struct_params: bool,
+    has_struct_params: bool8,
     formals: @[u32],
     formals_len: u64,
     blocks: @[ExtBlockRow],
@@ -1020,9 +1020,9 @@ public machine validate_external_completion_machine_with_scratch(
 
 // Mirrors `validate_machine` in `external_completions.rs`.
 public machine validate_external_completion_machine(
-    has_ext_requirement: bool,
+    has_ext_requirement: bool8,
     expected_kind: u8,
-    has_struct_params: bool,
+    has_struct_params: bool8,
     formals: @[u32],
     formals_len: u64,
     blocks: @[ExtBlockRow],

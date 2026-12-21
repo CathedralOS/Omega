@@ -25,7 +25,7 @@ public machine stream_eq(
     left: @|compact|::CompactTokenStream,
     right_source: @[u8],
     right: @|compact|::CompactTokenStream
-) -> bool {
+) -> bool8 {
     let count: u64 = left.token_len;
     let literals: u64 = left.decoded_len;
     let bytes: u64 = left.decoded_byte_len;
@@ -43,7 +43,7 @@ public machine stream_eq(
         left: @|compact|::CompactTokenStream,
         right: @|compact|::CompactTokenStream,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= |compact|::COMPACT_MAX_TOKENS
         terminates by count {
         transition {
@@ -59,7 +59,7 @@ public machine stream_eq(
         right: @|compact|::CompactTokenStream,
         index: u64,
         start: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.decoded_len && left.decoded_len <= |compact|::COMPACT_MAX_LITERALS
         terminates by left.decoded_len - index {
         transition {

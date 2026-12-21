@@ -9,7 +9,7 @@ public trait DisplayAndPackageAppsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -162,7 +162,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= left.length
     terminates by left.length - cursor {
     transition {

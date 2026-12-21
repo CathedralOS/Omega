@@ -45,7 +45,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -263,7 +263,7 @@ machine fill_constrained_chain_loop(
 }
 
 machine dirty_bool_slice_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     idx: u64
 )
     requires idx <= flags.length
@@ -389,7 +389,7 @@ public machine test_unbounded_constrained_chain_and_indexed_candidates_and_scope
             instance_base_symbol: 30u32
         }
     ];
-    mutable layout_flags: [bool; 64];
+    mutable layout_flags: [bool8; 64];
     dirty_bool_slice_loop(@mutable layout_flags[..], 0u64);
     mutable layout_syms: [u32; 4];
     mutable inst_syms: [u32; 4];
@@ -413,7 +413,7 @@ public machine test_unbounded_constrained_chain_and_indexed_candidates_and_scope
     let cap_insts: [u32; 3] = [170u32, 9000u32, 9000u32];
     mutable scope_entries: [u32; 170];
     scope_entries[0u64] = 10u32;
-    mutable in_scope_flags: [bool; 256];
+    mutable in_scope_flags: [bool8; 256];
     dirty_bool_slice_loop(@mutable in_scope_flags[..], 0u64);
 
     let prop_ok: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries_indexed(

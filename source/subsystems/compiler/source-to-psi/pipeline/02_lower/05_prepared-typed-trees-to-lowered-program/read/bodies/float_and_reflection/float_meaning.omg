@@ -33,17 +33,17 @@ public const VAL_APPLICATION: u64 = 2u64;
 
 public data FloatPrimitiveDecl [copy] {
     family: u64;
-    served: bool;
-    is_compiler_provided: bool;
-    body_is_present: bool;
-    target_matches_machine_or_entry: bool;
-    returns_float_meaning: bool;
-    has_namespace: bool;
-    any_param_const_or_mutable: bool;
+    served: bool8;
+    is_compiler_provided: bool8;
+    body_is_present: bool8;
+    target_matches_machine_or_entry: bool8;
+    returns_float_meaning: bool8;
+    has_namespace: bool8;
+    any_param_const_or_mutable: bool8;
     projection_op: u64;
     param_count: u64;
     first_param_atom: u64;
-    catalog_signature_matches: bool;
+    catalog_signature_matches: bool8;
     semantic_op_id: u64;
 }
 
@@ -56,18 +56,18 @@ public data FloatPrimitiveResult [copy] {
 
 public data FormatConstRow [copy] {
     symbol: u64;
-    is_float_format_type: bool;
-    materialization_matches: bool;
+    is_float_format_type: bool8;
+    materialization_matches: bool8;
     format_kind: u64;
 }
 
 public data FormatArgInput [copy] {
-    is_name: bool;
-    is_struct_literal: bool;
-    has_static_application: bool;
-    has_named_const: bool;
+    is_name: bool8;
+    is_struct_literal: bool8;
+    has_static_application: bool8;
+    has_named_const: bool8;
     named_const_symbol: u64;
-    has_authored_const: bool;
+    has_authored_const: bool8;
     authored_const_symbol: u64;
 }
 
@@ -84,7 +84,7 @@ public data FloatMeaningValue [copy] {
     op1: u64;
     op2: u64;
     operand_count: u64;
-    needs_formation: bool;
+    needs_formation: bool8;
 }
 
 public data InternResult [copy] {
@@ -101,9 +101,9 @@ public data MeaningIdentityResult [copy] {
 }
 
 public data WrapperGuaranteeInput [copy] {
-    is_call_expr: bool;
-    is_fixed_identity: bool;
-    subject_is_float_meaning: bool;
+    is_call_expr: bool8;
+    is_fixed_identity: bool8;
+    subject_is_float_meaning: bool8;
     left_slot: u64;
     right_slot: u64;
 }
@@ -230,7 +230,7 @@ public machine resolve_meaning_format(
     arg: FormatArgInput
 ) -> FormatResolveResult {
     let reject_res: FormatResolveResult = FormatResolveResult { status: FM_ERR_REJECT, format: FORMAT_NONE };
-    let selected_known: bool = match arg.is_name && !arg.has_static_application {
+    let selected_known: bool8 = match arg.is_name && !arg.has_static_application {
         true -> arg.has_named_const,
         false ->
             match arg.is_struct_literal {
@@ -238,7 +238,7 @@ public machine resolve_meaning_format(
                 false -> false
             }
     };
-    let bad_arg_form: bool = match arg.is_name && !arg.has_static_application {
+    let bad_arg_form: bool8 = match arg.is_name && !arg.has_static_application {
         true -> !arg.has_named_const || (arg.has_authored_const && arg.authored_const_symbol != arg.named_const_symbol),
         false -> !arg.is_struct_literal
     };
@@ -275,7 +275,7 @@ public machine resolve_meaning_format(
 machine values_equal(
     a: FloatMeaningValue,
     b: FloatMeaningValue
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.contract_id == b.contract_id && a.format == b.format && a.source_or_op0 == b.source_or_op0 && a.op1 == b.op1 && a.op2 == b.op2
         && a.operand_count == b.operand_count && a.needs_formation == b.needs_formation
 }
@@ -377,7 +377,7 @@ machine any_needs_formation_loop(
     values: @[FloatMeaningValue],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx <= count
     terminates by count - idx {

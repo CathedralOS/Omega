@@ -6,7 +6,7 @@ public trait PackageFieldPathsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -569,7 +569,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
         }
     ];
 
-    mutable active_public: [bool; 72];
+    mutable active_public: [bool8; 72];
     mutable work: [|pfp|::WorkFrame; 16];
     mutable pairs: [|pfp|::PathPair; 16];
     mutable pool: [|pfp|::PathSeg; 64];
@@ -611,7 +611,7 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
     require_true(!cyc.ok);
 
     // Undersized active_public scratch fails closed.
-    mutable tiny_active: [bool; 64];
+    mutable tiny_active: [bool8; 64];
     let bad_scratch: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
@@ -625,8 +625,8 @@ public machine test_unbounded_field_paths_and_memberships_above_64()
     require_true(!bad_scratch.ok);
 
     // Unbounded membership selection across 80 domains (domain bits >= 64).
-    mutable common_domains: [bool; 80];
-    mutable index_domains: [bool; 80];
+    mutable common_domains: [bool8; 80];
+    mutable index_domains: [bool8; 80];
     let unif_high: [|pfp|::ProjectedQual; 2] = [
         |pfp|::ProjectedQual {
             starts_with_fixed_index: false,

@@ -22,7 +22,7 @@ public data Entry [copy] {
     machine_id: u32;
     // Even a checked satisfaction edge can require inputs the direct
     // runner cannot provide. Registration decides whether that matters.
-    direct: bool;
+    direct: bool8;
 }
 
 machine name(
@@ -47,14 +47,14 @@ machine direct_clauses(
     page: @|machines|::ClausePage,
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
         first == 0 || first > page.used as u64 || first > page.items.length -> false,
         _ -> {
             let clause: |machines|::OperationalClause = page.items[first - 1];
-            let allowed: bool = match clause.kind {
+            let allowed: bool8 = match clause.kind {
                 |machines|::ClauseKind::ReachesNone -> true,
                 |machines|::ClauseKind::TerminatesQuestion -> true,
                 |machines|::ClauseKind::TerminatesBy -> true,
@@ -80,7 +80,7 @@ machine direct(
     body: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let at: u64 = (symbol as u64) -| 1;
     transition {
         symbol == 0 || at >= typed.sym_types.length || at >= typed.boundary_owner.length || typed.boundary_owner[at] != 0 -> false,
@@ -122,7 +122,7 @@ machine trait_name(
 
 data Requirement [copy] {
     symbol: u32;
-    direct: bool;
+    direct: bool8;
 }
 
 // A satisfier may promise more than its requirement. Keep the exact
@@ -135,7 +135,7 @@ machine direct_requirement(
     body: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable,
     id: u32
-) -> bool {
+) -> bool8 {
     (!signature.terminates_guarantee || body.terminates_guarantee) && |semantics|::modality_satisfies(body.block_modality, signature.block_modality)
         && |semantics|::modality_satisfies(body.suspend_modality, signature.suspend_modality) && direct(roots, generation, signature, typed, id)
 }
@@ -204,7 +204,7 @@ public machine discover(
     program: @|ir|::LoweredProgram,
     verdict: @|checking|::CheckedProgramVerdict,
     output: @mutable [Entry]
-) -> bool {
+) -> bool8 {
     transition {
         !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|ir|::is_ok(program) || !|checking|::is_admitted(verdict) ->
             false,
@@ -227,7 +227,7 @@ machine walk(
     program: @|ir|::LoweredProgram,
     output: @mutable [Entry],
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count && roots.count <= roots.items.length && roots.count <= binding.root_syms.length && roots.count <= output.length
     terminates by roots.count - index {
     transition index == roots.count {
@@ -235,7 +235,7 @@ machine walk(
         false -> {
             output[index] = Entry { .. };
             let root: |parser|::Root = roots.items[index];
-            let accepted: bool = match root {
+            let accepted: bool8 = match root {
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = binding.root_syms[index];
                     let slot: u64 = (symbol as u64) -| 1;
@@ -261,7 +261,7 @@ machine walk(
                                 body > program.machine_requirement.length || program.machine_requirement[body - 1] != target.symbol -> false,
                                 program.machines[body - 1].sym_id != symbol -> false,
                                 _ -> {
-                                    let runnable: bool = target.direct && direct(roots, binding.generation, declaration, typed, symbol) && program.machines[body - 1].param_count == 0
+                                    let runnable: bool8 = target.direct && direct(roots, binding.generation, declaration, typed, symbol) && program.machines[body - 1].param_count == 0
                                         && program.machines[body - 1].return_type == |types|::TYPE_UNIT;
                                     output[index] = Entry {
                                         root: index,

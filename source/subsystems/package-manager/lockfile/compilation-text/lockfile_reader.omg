@@ -25,7 +25,7 @@ public data LockReaderVerdict [copy] {
 }
 
 public data ParsedCanonicalIndex [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
@@ -69,7 +69,7 @@ data OccurrenceScanResult [copy] {
 
 machine is_reader_ok(
     verdict: LockReaderVerdict
-) -> bool {
+) -> bool8 {
     match verdict {
         LockReaderVerdict::Ok -> true,
         _ -> false
@@ -122,7 +122,7 @@ machine scan_target_occurrences_loop(
     occurrence_offset: u64,
     occurrence_count: u64,
     package_count: u64,
-    has_previous_package: bool,
+    has_previous_package: bool8,
     previous_package_index: u64,
     hash_count: u64
 ) -> OccurrenceScanResult
@@ -149,7 +149,7 @@ machine scan_target_occurrences_loop(
                                 identity_hash_count: hash_count
                             },
                         false -> {
-                            let reused_identity: bool = has_previous_package && previous_package_index == occurrence.package_index;
+                            let reused_identity: bool8 = has_previous_package && previous_package_index == occurrence.package_index;
                             match !reused_identity && hash_count >= MAX_SAFE_ACCUMULATED {
                                 true -> OccurrenceScanResult {
                                         verdict: LockReaderVerdict::CountLimitExceeded,
@@ -198,7 +198,7 @@ machine recover_targets_loop(
     target_count: u64,
     occurrences: @[LockOccurrenceInput],
     limits: LockRecoveryLimits,
-    has_first_target: bool,
+    has_first_target: bool8,
     first_source_graph_digest: u64,
     per_target_requests: u64,
     previous_target_profile: u64,

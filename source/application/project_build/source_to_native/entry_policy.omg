@@ -51,7 +51,7 @@ public machine project(
     imported: @|parser|::ParsedRootItems,
     binding: |vocabulary|::Binding,
     receiver: @mutable Receiver
-) -> bool {
+) -> bool8 {
     clear(receiver);
     transition binding {
         |vocabulary|::Binding::Bound { generation, provider, plan_index,.. } ->
@@ -73,7 +73,7 @@ machine project_provider(
     roots: @|parser|::ParsedRootItems,
     provider: |calling|::Policy,
     receiver: @mutable Receiver
-) -> bool {
+) -> bool8 {
     transition provider {
         |calling|::Policy::Named { conformance_index, plan_index,.. } ->
             project_named(source, source_id, generation, path, roots, conformance_index, plan_index, receiver),
@@ -84,7 +84,7 @@ machine project_provider(
 machine one_input(
     roots: @|parser|::ParsedRootItems,
     declaration: |machines|::Machine
-) -> bool {
+) -> bool8 {
     let slot: u64 = declaration.parameters.start.arena_index as u64;
     transition declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
         true -> {
@@ -104,7 +104,7 @@ machine project_named(
     index: u64,
     plan: u64,
     receiver: @mutable Receiver
-) -> bool {
+) -> bool8 {
     transition {
         index >= roots.count || index >= roots.items.length || plan >= roots.conformances.used as u64 || plan >= roots.conformances.items.length -> false,
         _ -> {
@@ -114,7 +114,7 @@ machine project_named(
                 _ -> |ids|::ident_missing()
             };
             let member: |machines|::ConformanceMember = roots.conformances.items[plan];
-            let ordinary: bool = match member {
+            let ordinary: bool8 = match member {
                 |machines|::ConformanceMember::Machine { declaration,.. } -> one_input(roots, declaration),
                 _ -> false
             };
@@ -203,7 +203,7 @@ machine encode(
     prefix: @[u8],
     alias: @[u8],
     receiver: @mutable Receiver
-) -> bool {
+) -> bool8 {
     mutable path: Text;
     start(@mutable path, prefix);
     append(@mutable path, alias);
@@ -247,7 +247,7 @@ machine record(
     declaration: @[u8],
     requirement: @[u8],
     receiver: @mutable Receiver
-) -> bool {
+) -> bool8 {
     mutable callable: Text;
     start(@mutable callable, "static-callable");
     piece(@mutable callable, declaration);

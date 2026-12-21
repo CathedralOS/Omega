@@ -73,7 +73,7 @@ data Lease [copy] {
     build_dir: |custody|::HostStatOutcome;
     state: |custody|::HostStatOutcome;
     owner: |custody|::HostStatOutcome;
-    created_owner: bool;
+    created_owner: bool8;
     pending: |custody|::HostStatOutcome;
     request: |recovery|::Request;
 }
@@ -81,20 +81,20 @@ data Lease [copy] {
 machine same(
     expected: |custody|::HostStatOutcome,
     actual: |custody|::HostStatOutcome
-) -> bool {
+) -> bool8 {
     expected.status == |custody|::HOST_OK && actual.status == |custody|::HOST_OK && expected.file_type == actual.file_type && expected.has_identity
         && actual.has_identity && |cap|::same_filesystem_object_identity(@expected.identity, @actual.identity)
 }
 
 machine regular(
     info: |custody|::HostStatOutcome
-) -> bool {
+) -> bool8 {
     info.status == |custody|::HOST_OK && info.file_type == |cap|::FILE_TYPE_REGULAR && info.has_identity
 }
 
 machine still_held(
     lease: @Lease
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks? {
     let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, ".", false);
@@ -105,8 +105,8 @@ machine still_held(
 }
 
 data Observation [copy] {
-    ok: bool;
-    present: bool;
+    ok: bool8;
+    present: bool8;
     length: u64;
     info: |custody|::HostStatOutcome;
 }
@@ -147,7 +147,7 @@ machine inspect(
     let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable workspace.declaration[..]);
     let lock: Observation = blocks? observe(@lease.root, "omega.lock", @mutable workspace.lock[..]);
     let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable workspace.proposal[..]);
-    let held: bool = blocks? still_held(lease);
+    let held: bool8 = blocks? still_held(lease);
     match {
         !held || !pending.ok || !same(lease.pending, pending.info) || pending.length > INTENT_LIMIT || lease.pending.size_bytes > INTENT_LIMIT ->
             |recovery|::Action::ChangedJournal,
@@ -195,7 +195,7 @@ machine link_valid(
 machine flush_directory(
     exact: @[u8],
     expected: |custody|::HostStatOutcome
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -218,7 +218,7 @@ machine flush_directory(
 machine try_link(
     from: @[u8],
     to: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -235,7 +235,7 @@ machine sync_directory(
     root: @|custody|::CapabilityRoot,
     name: @[u8],
     expected: |custody|::HostStatOutcome
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -252,7 +252,7 @@ machine sync_directory(
 machine link_new(
     root: @|custody|::CapabilityRoot,
     stage: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -272,8 +272,8 @@ machine preserve_mode(
     root: @|custody|::CapabilityRoot,
     name: @[u8],
     staged: |fs|::File,
-    create: bool
-) -> bool
+    create: bool8
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -313,16 +313,16 @@ machine install(
     stage: @[u8],
     staged: |custody|::HostStatOutcome,
     name: @[u8],
-    declaration: bool,
-    create: bool,
+    declaration: bool8,
+    create: bool8,
     offset: u64,
     length: u64
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     let next: |recovery|::Action = blocks? inspect(lease, workspace);
-    let authorized: bool = match next {
+    let authorized: bool8 = match next {
         |recovery|::Action::ReplaceBuild { offset as begin, length as size } -> declaration && !create && begin == offset && size == length,
         |recovery|::Action::ReplaceLock { offset as begin, length as size, create as fresh } ->
             !declaration && create == fresh && begin == offset && size == length,
@@ -336,7 +336,7 @@ machine install(
         ) {
         true -> false,
         false -> {
-            let published: bool = match create {
+            let published: bool8 = match create {
                 true -> blocks? link_new(@lease.root, stage),
                 false -> {
                     let renamed: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(@lease.root, stage, name);
@@ -353,12 +353,12 @@ machine replace(
     lease: @Lease,
     workspace: @mutable Workspace,
     name: @[u8],
-    declaration: bool,
-    create: bool,
+    declaration: bool8,
+    create: bool8,
     offset: u64,
     length: u64,
     attempt: u64
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -378,8 +378,8 @@ machine replace(
             transition {
                 opened.status == |custody|::HOST_OK -> {
                     let staged: |custody|::HostStatOutcome = blocks? |custody|::stat_open_file(opened.file);
-                    let mode_ok: bool = blocks? preserve_mode(@lease.root, name, opened.file, create);
-                    let written: bool = match regular(staged) && mode_ok {
+                    let mode_ok: bool8 = blocks? preserve_mode(@lease.root, name, opened.file, create);
+                    let written: bool8 = match regular(staged) && mode_ok {
                         true -> {
                             let write: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(
                                 opened.file,
@@ -391,20 +391,20 @@ machine replace(
                         false -> false
                     };
                     let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
-                    let installed: bool = match written && closed.status == |custody|::HOST_OK {
+                    let installed: bool8 = match written && closed.status == |custody|::HOST_OK {
                         false -> false,
                         true -> blocks? install(lease, workspace, stage, staged, name, declaration, create, offset, length)
                     };
                     let left: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, stage, false);
-                    let cleanup: bool = match same(staged, left) {
+                    let cleanup: bool8 = match same(staged, left) {
                         true -> {
                             let removed: |custody|::HostUnitOutcome = blocks? |custody|::remove_file(@lease.root, stage);
                             removed.status == |custody|::HOST_OK
                         },
                         false -> !create
                     };
-                    let project_sync: bool = blocks? sync_directory(@lease.root, ".", lease.directory);
-                    let state_sync: bool = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
+                    let project_sync: bool8 = blocks? sync_directory(@lease.root, ".", lease.directory);
+                    let state_sync: bool8 = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
                     installed && cleanup && project_sync && state_sync
                 },
                 (opened.os_error in |fs|::ErrorKind::AlreadyExists) && attempt < 255 ->
@@ -418,12 +418,12 @@ machine replace(
 machine remove_record(
     lease: @Lease,
     name: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     let removed: |custody|::HostUnitOutcome = blocks? |custody|::remove_file(@lease.root, name);
-    let synced: bool = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
+    let synced: bool8 = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
     removed.status == |custody|::HOST_OK && synced
 }
 
@@ -440,8 +440,8 @@ machine advance(
         |recovery|::Action::DifferentCommand -> Outcome::DifferentCommand,
         |recovery|::Action::InvalidJournal -> Outcome::InvalidIntent,
         |recovery|::Action::RemoveJournal -> {
-            let cleared: bool = blocks? remove_record(lease, "build/package-manager/pending");
-            let held: bool = blocks? still_held(lease);
+            let cleared: bool8 = blocks? remove_record(lease, "build/package-manager/pending");
+            let held: bool8 = blocks? still_held(lease);
             match cleared && held {
                 true -> Outcome::Recovered,
                 false -> Outcome::Unavailable
@@ -451,7 +451,7 @@ machine advance(
             transition remaining > 0 {
                 false -> Outcome::Conflict,
                 true -> {
-                    let changed: bool = match action {
+                    let changed: bool8 = match action {
                         |recovery|::Action::ReplaceBuild { offset, length } -> blocks? replace(lease, workspace, "build.omg", true, false, offset, length, 0),
                         |recovery|::Action::ReplaceLock { offset, length, create } ->
                             blocks? replace(lease, workspace, "omega.lock", false, create, offset, length, 0),
@@ -479,13 +479,13 @@ data Access [copy] {
 
 machine missing(
     info: |custody|::HostStatOutcome
-) -> bool {
+) -> bool8 {
     info.status == |custody|::HOST_ERR_OS_IO && (info.os_error in |fs|::ErrorKind::NotFound)
 }
 
 machine directory_ok(
     info: |custody|::HostStatOutcome
-) -> bool {
+) -> bool8 {
     info.status == |custody|::HOST_OK && info.file_type == |cap|::FILE_TYPE_DIRECTORY && info.has_identity
 }
 
@@ -559,7 +559,7 @@ machine acquire(
             let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager/transaction.lock", false);
             // A missing lock is normal on first use. Never manufacture
             // a new owner to resume an existing commit intent.
-            let create: bool = match missing(owner) && mode in AccessMode::Mutation {
+            let create: bool8 = match missing(owner) && mode in AccessMode::Mutation {
                 true -> missing(blocks? |custody|::stat_path(root, "build/package-manager/pending", false)),
                 false -> missing(owner)
             };
@@ -569,7 +569,7 @@ machine acquire(
                     mutable options: |cap|::OpenOptionsSpec = |cap|::default_open_options();
                     options.read = true;
                     options.write = true;
-                    options.create_new = create;
+                    options.create_new = create == true;
                     options.follow_symlinks = false;
                     let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(root, "build/package-manager/transaction.lock", @options);
                     transition opened.status == |custody|::HOST_OK {
@@ -586,7 +586,7 @@ machine acquire(
                                 ..
                             };
                             let locked: |fs|::TryLockResult = blocks? |fs|::Filesystem::try_lock(opened.file);
-                            let held: bool = blocks? still_held(@lease);
+                            let held: bool8 = blocks? still_held(@lease);
                             transition held && regular(actual) && actual.nlink == 1 && (create || same(owner, actual)) && (locked in |fs|::TryLockResult::Acquired) {
                                 true -> Access::Locked { lease: lease, file: opened.file },
                                 false -> {
@@ -626,7 +626,7 @@ machine discard_proposal(
         |record|::verify_exact_replay_bytes(@work.proposal[..before.length], @work.check[..now.length], |record|::RecordFileLimits { maximum_bytes: FILE_LIMIT }) != |record|::REC_FILE_OK ->
             Outcome::Conflict,
         _ -> {
-            let removed: bool = blocks? remove_record(lease, "build/package-manager/proposal");
+            let removed: bool8 = blocks? remove_record(lease, "build/package-manager/proposal");
             let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/proposal", false);
             transition removed && missing(current) && blocks? still_held(lease) {
                 true -> Outcome::Discarded,
@@ -658,7 +658,7 @@ machine write_state_record(
     target_name: @[u8],
     payload: @[u8],
     attempt: u64
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -679,7 +679,7 @@ machine write_state_record(
                     let write_out: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(opened.file, payload);
                     let flush_out: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(opened.file);
                     let close_out: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
-                    let renamed: bool = match write_out.status == |custody|::HOST_OK && flush_out.status == |custody|::HOST_OK && close_out.status == |custody|::HOST_OK {
+                    let renamed: bool8 = match write_out.status == |custody|::HOST_OK && flush_out.status == |custody|::HOST_OK && close_out.status == |custody|::HOST_OK {
                         false -> false,
                         true -> {
                             let rn: |custody|::HostUnitOutcome = blocks? |custody|::rename_entry(@lease.root, stage, target_name);
@@ -692,7 +692,7 @@ machine write_state_record(
                         },
                         false -> {}
                     };
-                    let synced: bool = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
+                    let synced: bool8 = blocks? sync_directory(@lease.root, "build/package-manager", lease.state);
                     renamed && synced && blocks? still_held(lease)
                 },
                 (opened.os_error in |fs|::ErrorKind::AlreadyExists) && attempt < 255 -> blocks? write_state_record(lease, target_name, payload, attempt + 1),
@@ -726,10 +726,10 @@ machine write_pending_reviews_loop(
     target_ids: @[u64],
     target_index: u64,
     source_digest: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline_digest: @[u8; 32],
     work: @mutable Workspace
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -752,7 +752,7 @@ machine write_pending_reviews_loop(
                     transition doc_len == 0u64 || doc_len > work.review_doc.length {
                         true -> false,
                         false -> {
-                            let wrote: bool = blocks? write_state_record(lease, @rel_path_buf[0u64..path_out.written], @work.review_doc[0u64..doc_len], 0u64);
+                            let wrote: bool8 = blocks? write_state_record(lease, @rel_path_buf[0u64..path_out.written], @work.review_doc[0u64..doc_len], 0u64);
                             transition wrote {
                                 false -> false,
                                 true ->
@@ -775,17 +775,17 @@ machine write_pending_reviews_loop(
 }
 
 data ReviewCollection [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     accepted_count: u64;
-    present: [bool; 8];
+    present: [bool8; 8];
     bytes: [u64; 8];
     outcomes: [u64; 8];
 }
 
 data TargetReview [copy] {
     case Failed(code: u8);
-    case Verified(outcome: u64, length: u64, edited: bool);
+    case Verified(outcome: u64, length: u64, edited: bool8);
 }
 
 // A fresh command writes the pending review. Resume requires that file and
@@ -793,9 +793,9 @@ data TargetReview [copy] {
 machine read_target_review(
     lease: @Lease,
     target_id: u64,
-    accept_all: bool,
+    accept_all: bool8,
     source_digest: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline_digest: @[u8; 32],
     work: @mutable Workspace
 ) -> TargetReview
@@ -829,7 +829,7 @@ machine read_target_review(
                                 edited: false
                             },
                         _ -> {
-                            let written: bool = blocks? write_state_record(lease, name, @work.review_rewritten[..review.edited_bytes], 0u64);
+                            let written: bool8 = blocks? write_state_record(lease, name, @work.review_rewritten[..review.edited_bytes], 0u64);
                             match written {
                                 false -> TargetReview::Failed { code: |tx_driver|::TX_ERR_REVIEW_CORRUPT },
                                 true -> TargetReview::Verified {
@@ -850,9 +850,9 @@ machine collect_review_docs_loop(
     lease: @Lease,
     target_ids: @[u64],
     target_index: u64,
-    accept_all: bool,
+    accept_all: bool8,
     source_digest: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline_digest: @[u8; 32],
     work: @mutable Workspace,
     reviews: ReviewCollection
@@ -910,10 +910,10 @@ machine execute_resume_transaction(
     requested_profiles: @[u8],
     work: @mutable Workspace,
     build_len: u64,
-    has_lock: bool,
+    has_lock: bool8,
     lock_len: u64,
     proposal_len: u64,
-    is_resume_request: bool
+    is_resume_request: bool8
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
@@ -1030,7 +1030,7 @@ machine execute_resume_transaction(
                                                         journal_out.plan_status != |tx_driver|::PLAN_READY || journal_out.journal_written == 0u64 || journal_out.journal_written > INTENT_LIMIT ->
                                                             Outcome::TransactionError { code: journal_out.error_code },
                                                         _ -> {
-                                                            let wrote_journal: bool = blocks? write_state_record(
+                                                            let wrote_journal: bool8 = blocks? write_state_record(
                                                                 lease,
                                                                 "build/package-manager/pending",
                                                                 @work.intent[0u64..journal_out.journal_written],
@@ -1050,8 +1050,8 @@ machine execute_resume_transaction(
                                                                         false -> |recovery|::Request::ResumeInstall
                                                                     };
                                                                     commit_lease.pending = pending_stat;
-                                                                    let project_sync: bool = blocks? sync_directory(@lease.root, ".", lease.directory);
-                                                                    let state_sync: bool = blocks? sync_directory(
+                                                                    let project_sync: bool8 = blocks? sync_directory(@lease.root, ".", lease.directory);
+                                                                    let state_sync: bool8 = blocks? sync_directory(
                                                                         @lease.root,
                                                                         "build/package-manager",
                                                                         lease.state
@@ -1093,7 +1093,7 @@ machine execute_fresh_transaction(
     requested_profiles: @[u8],
     work: @mutable Workspace,
     build_len: u64,
-    has_lock: bool,
+    has_lock: bool8,
     lock_len: u64,
     proposed_build_len: u64
 ) -> Outcome
@@ -1154,7 +1154,7 @@ machine execute_fresh_transaction(
                             transition !prop_out.ok || prop_out.written == 0u64 || prop_out.written > FILE_LIMIT {
                                 true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
                                 false -> {
-                                    let wrote_prop: bool = blocks? write_state_record(
+                                    let wrote_prop: bool8 = blocks? write_state_record(
                                         lease,
                                         "build/package-manager/proposal",
                                         @work.proposal[0u64..prop_out.written],
@@ -1168,7 +1168,7 @@ machine execute_fresh_transaction(
                                                 true -> |blake3|::hash(@work.lock[0u64..lock_len]),
                                                 false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
                                             };
-                                            let wrote_reviews: bool = blocks? write_pending_reviews_loop(
+                                            let wrote_reviews: bool8 = blocks? write_pending_reviews_loop(
                                                 lease,
                                                 @target_ids[0u64..targets_out.count],
                                                 0u64,
@@ -1221,7 +1221,7 @@ machine plan_build_edit_step(
     arguments: @|capture|::BuildArguments,
     work: @mutable Workspace,
     build_len: u64,
-    has_lock: bool,
+    has_lock: bool8,
     lock_len: u64,
     manual_proposal_out: @mutable [u8]
 ) -> Outcome
@@ -1430,7 +1430,7 @@ machine under_lock(
             mutable lease: Lease = held;
             lease.request = request;
             lease.pending = frozen.info;
-            let valid: bool = blocks? still_held(@lease);
+            let valid: bool8 = blocks? still_held(@lease);
             let result: Outcome = match {
                 !valid || !frozen.ok -> Outcome::Unavailable,
                 !frozen.present && request in |recovery|::Request::Discard -> blocks? discard_proposal(@lease, workspace),
@@ -1439,8 +1439,8 @@ machine under_lock(
                 request in |recovery|::Request::Begin -> Outcome::PendingPublication,
                 lease.created_owner && !(request in |recovery|::Request::Discard) -> Outcome::Unavailable,
                 _ -> {
-                    let project_sync: bool = blocks? sync_directory(root, ".", lease.directory);
-                    let state_sync: bool = blocks? sync_directory(root, "build/package-manager", lease.state);
+                    let project_sync: bool8 = blocks? sync_directory(root, ".", lease.directory);
+                    let state_sync: bool8 = blocks? sync_directory(root, "build/package-manager", lease.state);
                     match project_sync && state_sync {
                         true -> blocks? advance(@lease, workspace, 3),
                         false -> Outcome::Unavailable
@@ -1523,7 +1523,7 @@ public data AuditSnapshot [copy] {
     case Unavailable;
     case Pending;
     case Journal(length: u64);
-    case MissingBuild(has_lock: bool);
+    case MissingBuild(has_lock: bool8);
     case MissingLock;
     case OversizedLock;
     case Ready(length: u64);
@@ -1533,7 +1533,7 @@ public data AuditSnapshot [copy] {
 // the files so a concurrent first transaction invalidates the observation.
 machine unchanged(
     lease: @Lease
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks? {
     transition missing(lease.state) {
@@ -1563,7 +1563,7 @@ machine audit_pair(
             let lock: Observation = blocks? observe(@lease.root, "omega.lock", buffer);
             let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build.omg", false);
             let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
-            let valid: bool = blocks? unchanged(lease);
+            let valid: bool8 = blocks? unchanged(lease);
             match {
                 !valid -> AuditSnapshot::Unavailable,
                 !missing(journal) -> AuditSnapshot::Pending,

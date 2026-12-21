@@ -6,7 +6,7 @@ use scalar_applications.omg as sa;
 use scalar_conditions.omg as sc;
 
 public machine psi_scalars_validate_folded_plan_inputs(
-    has_target: bool,
+    has_target: bool8,
     closure_target_id: u64,
     query_target_id: u64,
     deps: @[|fc|::FoldedDep],

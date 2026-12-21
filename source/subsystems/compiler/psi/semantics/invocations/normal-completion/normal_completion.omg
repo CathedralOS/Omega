@@ -35,38 +35,38 @@ public data StructuralReturnDesc [copy] {
     result_mult: u32;
     source_type: u64;
     source_mult: u32;
-    source_copyable: bool;
-    source_owns_linear_claim: bool;
-    source_is_shared_ref: bool;
+    source_copyable: bool8;
+    source_owns_linear_claim: bool8;
+    source_is_shared_ref: bool8;
 }
 
 public data ReturnCheckInput [copy] {
     expected_kind: u32;
     expected_type: u64;
     term_kind: u32;
-    has_actual_source: bool;
+    has_actual_source: bool8;
     actual_type: u64;
     actual_access: u32;
-    actual_proved_empty: bool;
+    actual_proved_empty: bool8;
 }
 
 public data DiscardCustodyInput [copy] {
-    has_source: bool;
-    has_type_decl: bool;
+    has_source: bool8;
+    has_type_decl: bool8;
     source_access: u32;
     decl_mult: u32;
-    decl_owns_linear_claim: bool;
-    has_explicit_mult: bool;
+    decl_owns_linear_claim: bool8;
+    has_explicit_mult: bool8;
     explicit_mult: u32;
-    has_required_result_mult: bool;
+    has_required_result_mult: bool8;
     required_result_mult: u32;
-    is_carried_param: bool;
+    is_carried_param: bool8;
 }
 
 /// 1:1 port of `normal_completion::structural_return_carrier_matches`.
 public machine structural_return_carrier_matches(
     d: StructuralReturnDesc
-) -> bool {
+) -> bool8 {
     d.source_type == d.result_type && (d.source_mult == d.result_mult || (d.source_mult == MULT_AFFINE && d.result_mult == MULT_UNRESTRICTED && d.source_copyable
         && !d.source_owns_linear_claim && d.source_is_shared_ref))
 }
@@ -74,10 +74,10 @@ public machine structural_return_carrier_matches(
 /// 1:1 port of `ReturnSources::is_uninhabited_return`.
 public machine is_uninhabited_return(
     term_kind: u32,
-    has_actual_source: bool,
+    has_actual_source: bool8,
     actual_access: u32,
-    actual_proved_empty: bool
-) -> bool {
+    actual_proved_empty: bool8
+) -> bool8 {
     term_kind == TERM_RETURN_STRUCTURAL && has_actual_source && actual_access == ACCESS_OWNED && actual_proved_empty
 }
 

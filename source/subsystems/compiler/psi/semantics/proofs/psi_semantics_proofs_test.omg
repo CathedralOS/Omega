@@ -26,7 +26,7 @@ public trait PsiSemanticsProofsTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -139,7 +139,7 @@ public machine test_membership_routes_and_paths()
 }
 
 machine closed_reach_telescope_status(
-    match_length: bool
+    match_length: bool8
 ) -> u8 {
     let kinds: [u8; 2] = [|closed_reach|::PARAM_TYPE, |closed_reach|::PARAM_CONST];
     let params_ok: [|closed_reach|::TelescopeParam; 2] = [
@@ -156,7 +156,7 @@ machine closed_reach_telescope_status(
 machine complete_claims_has_duplicate_ids(
     first_type_id: u64,
     second_type_id: u64
-) -> bool {
+) -> bool8 {
     let decls: [|complete_claims|::ClaimTypeDecl; 2] = [
         |complete_claims|::ClaimTypeDecl {
             type_id: first_type_id,
@@ -183,7 +183,7 @@ machine complete_claims_has_duplicate_ids(
 }
 
 machine theorem_data_subjects_flatten(
-    include_sum: bool
+    include_sum: bool8
 ) -> |thm_subjects|::FlattenedHeader {
     let sources: [|thm_subjects|::SourceSubjectSpec; 2] = [
         |thm_subjects|::SourceSubjectSpec {
@@ -213,7 +213,7 @@ machine theorem_data_subjects_flatten(
 
 machine theorem_machine_is_noop(
     op_len: u64
-) -> bool {
+) -> bool8 {
     let blocks: [|theorems|::BlockSpec; 1] = [|theorems|::BlockSpec { id: 1u64, op_start: 0u64, op_len: op_len, term_kind: |theorems|::TERM_RETURN_UNIT, jump_edge: 0u64, jump_target: 0u64, jump_args_empty: true, cleanup_invokes_owned: false, cleanup_empty: true, extra_target_present: false, extra_target_edge: 0u64, extra_target_block: 0u64 }];
     |theorems|::machine_does_no_work(@blocks[..], 1u64)
 }
@@ -222,14 +222,14 @@ machine membership_analysis_join_count(
     second_target: u64
 ) -> u64 {
     let targets: [u64; 2] = [2u64, second_target];
-    mutable is_join: [bool; 4];
+    mutable is_join: [bool8; 4];
     |mem_analysis|::identify_join_blocks(0u64, @targets[..], @mutable is_join[..])
 }
 
 machine membership_contracts_matches_result(
     formal_id: u64,
     row_root_id: u64
-) -> bool {
+) -> bool8 {
     |mem_contracts|::is_result_subject(
         |mem_contracts|::SubjectBinding {
             kind: |mem_contracts|::BIND_SCALAR,
@@ -276,8 +276,8 @@ machine membership_inputs_binds_scalar(
 }
 
 machine membership_promises_domain_is_pure(
-    has_establishment_routes: bool
-) -> bool {
+    has_establishment_routes: bool8
+) -> bool8 {
     let domains: [|mem_promises|::DomainDecl; 1] = [|mem_promises|::DomainDecl { kind: |mem_promises|::DOM_SCALAR, id: 7u64, has_establishment_routes: has_establishment_routes, has_required_memberships: false, complete_predicate_theory: true, predicate_is_truth: false, has_byte_predicate: false, has_content_projection: false, content_projection_id: 0u64, exact_issuer_machine_id: 0u64, authorizes_boundary_id: 0u64 }];
     |mem_promises|::is_pure_predicate(@domains[..], |mem_promises|::DOM_SCALAR, 7u64)
 }
@@ -285,7 +285,7 @@ machine membership_promises_domain_is_pure(
 machine membership_validation_roster_is_canonical(
     first_subject_id: u64,
     second_subject_id: u64
-) -> bool {
+) -> bool8 {
     let rows: [|mem_validation|::RosterRow; 2] = [
         |mem_validation|::RosterRow {
             subject_kind: 0u8,

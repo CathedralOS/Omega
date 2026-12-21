@@ -22,7 +22,7 @@ public const CONTRACT_SCOPE_MERGE_OWNED: u32 = 2u32;
 
 public data MathematicalTypeNode [copy] {
     node_kind: u32;
-    has_binder: bool;
+    has_binder: bool8;
     domain_type: u32;
     codomain_type: u32;
     callee_type: u32;
@@ -318,7 +318,7 @@ public machine bind_sort_level_expression(
 public machine declaration_needs_clause_scope(
     declaration_fact_count: u32,
     nested_fact_count: u32
-) -> bool {
+) -> bool8 {
     declaration_fact_count > 0u32 || nested_fact_count > 0u32
 }
 
@@ -339,14 +339,14 @@ public machine select_contract_type_scope_mode(
 }
 
 public data MathDefScopePlan [copy] {
-    resolve_result_first: bool;
-    append_arrow_binders_in_place: bool;
-    clone_body_scope: bool;
-    resolve_body_term: bool;
+    resolve_result_first: bool8;
+    append_arrow_binders_in_place: bool8;
+    clone_body_scope: bool8;
+    resolve_body_term: bool8;
 }
 
 public data MathFieldCutoff [copy] {
-    has_any: bool;
+    has_any: bool8;
     last_index: u64;
 }
 
@@ -355,8 +355,8 @@ public data MathFieldCutoff [copy] {
     skip worklist allocation in `local_arrow_binders` / `local_arrow_binders_in_type`.
 */
 public machine math_type_needs_arrow_binder_walk(
-    is_ordinary: bool
-) -> bool {
+    is_ordinary: bool8
+) -> bool8 {
     !is_ordinary
 }
 
@@ -366,8 +366,8 @@ public machine math_type_needs_arrow_binder_walk(
     vector while preserving the rule that return types never see body-local binders.
 */
 public machine math_definition_single_scope_order(
-    has_arrow_binders: bool,
-    has_term: bool
+    has_arrow_binders: bool8,
+    has_term: bool8
 ) -> MathDefScopePlan {
     MathDefScopePlan {
         resolve_result_first: true,
@@ -378,7 +378,7 @@ public machine math_definition_single_scope_order(
 }
 
 machine find_last_math_field_step(
-    field_has_math_type: @[bool],
+    field_has_math_type: @[bool8],
     remaining: u64
 ) -> MathFieldCutoff
     requires remaining <= field_has_math_type.length
@@ -401,7 +401,7 @@ machine find_last_math_field_step(
     binders into scope once the last mathematical field has been resolved.
 */
 public machine find_last_math_field_cutoff(
-    field_has_math_type: @[bool]
+    field_has_math_type: @[bool8]
 ) -> MathFieldCutoff {
     find_last_math_field_step(field_has_math_type, field_has_math_type.length)
 }

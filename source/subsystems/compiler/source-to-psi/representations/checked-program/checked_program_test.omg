@@ -23,7 +23,7 @@ public machine with_checked_program_bufs<const Test: CheckedProgramTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -429,7 +429,7 @@ machine fill_checked_facts_80_step(
         true -> {
             // 40 distinct machines in reverse pairs so equal keys test exact stability via fact_family.
             let pair_idx: u64 = 39u64 - (index / 2u64);
-            let is_second: bool = (index % 2u64) == 1u64;
+            let is_second: bool8 = (index % 2u64) == 1u64;
             facts[index] = |cf|::CheckedFact {
                 machine_id: pair_idx as u32,
                 has_obligation: true,

@@ -7,7 +7,7 @@ public trait PsiSemanticsEvaluationScopeTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -79,7 +79,7 @@ public machine hermetic_evaluation_and_recursive_cycle_test()
     let comp_full: [|es|::RecursiveComponentRow; 1] = [|es|::RecursiveComponentRow { members_start: 0u64, members_len: 2u64, calls_start: 0u64, calls_len: 2u64 }];
     let comp_partial: [|es|::RecursiveComponentRow; 1] = [|es|::RecursiveComponentRow { members_start: 0u64, members_len: 2u64, calls_start: 0u64, calls_len: 1u64 }];
 
-    let supplied: [bool; 2] = [false, false];
+    let supplied: [bool8; 2] = [false, false];
     mutable reached: [u64; 2];
     // Fully covered mutual recursion is hermetic (0 violations)
     let ok_v: u32 = |es|::require_hermetic_evaluation(
@@ -230,7 +230,7 @@ public machine empty_evaluation_tables_test()
 machine populate_hermetic_machines_step(
     machines: @mutable [u32],
     headers: @mutable [|es|::CompilerEvaluationFactRow],
-    supplied_flags: @mutable [bool],
+    supplied_flags: @mutable [bool8],
     machine_cursor: u64,
     machine_id_u32: u32,
     machine_count: u64
@@ -245,7 +245,7 @@ machine populate_hermetic_machines_step(
     transition machine_cursor == machine_count {
         true -> {},
         false -> {
-            let is_late_supplied: bool = machine_cursor == 75u64;
+            let is_late_supplied: bool8 = machine_cursor == 75u64;
             machines[machine_cursor] = 1u32 + machine_id_u32;
             supplied_flags[machine_cursor] = is_late_supplied;
             headers[machine_cursor] = |es|::CompilerEvaluationFactRow {
@@ -301,7 +301,7 @@ public machine evaluation_scope_recurrence_and_supplied_requirements_test()
     crashes? Trap {
     mutable machines: [u32; 80];
     mutable headers: [|es|::CompilerEvaluationFactRow; 80];
-    mutable supplied_flags: [bool; 80];
+    mutable supplied_flags: [bool8; 80];
     populate_hermetic_machines_step(@mutable machines[..], @mutable headers[..], @mutable supplied_flags[..], 0u64, 0u32, 80u64);
 
     // The transient target at each edge has a distinct application identity.
@@ -388,7 +388,7 @@ public machine repeated_applications_share_queue_entries_test()
     let second: |es|::InvocationEdgeRow = |es|::InvocationEdgeRow { source_app: 2u64, target_app: 3u64, .. };
     mutable edges: [|es|::InvocationEdgeRow; 4] = [first, second, second, second];
     let machines: [u32; 0] = [];
-    let supplied: [bool; 0] = [];
+    let supplied: [bool8; 0] = [];
     let headers: [|es|::CompilerEvaluationFactRow; 0] = [];
     let components: [|es|::RecursiveComponentRow; 0] = [];
     let calls: [|es|::RecursiveCallRow; 0] = [];

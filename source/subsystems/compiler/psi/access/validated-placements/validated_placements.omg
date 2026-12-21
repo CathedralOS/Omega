@@ -55,7 +55,7 @@ public machine compute_authoritative_interpretation_id(
 
 // Mirrors `validated_placements.rs::validate_placement` 1:1.
 public machine validate_placement_summary(
-    access_valid: bool,
+    access_valid: bool8,
     layout_fingerprint: u64,
     access_identity: u64,
     access_slot_count: u64,
@@ -101,14 +101,14 @@ public machine validate_placement_summary(
 // 1. access_fields.omg
 public machine vp_is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     |af|::is_power_of_two_u64(value)
 }
 
 // 2. plan.omg
 public machine vp_access_plan_has_operation_rules(
     plan: |pl|::AccessPlanSummary
-) -> bool {
+) -> bool8 {
     |pl|::access_plan_has_operation_rules(plan)
 }
 
@@ -124,8 +124,8 @@ public machine vp_validate_transfer_range(
 // 4. resources.omg
 public machine vp_stable_permits(
     stable_capability: u8,
-    read: bool,
-    write: bool
-) -> bool {
+    read: bool8,
+    write: bool8
+) -> bool8 {
     |res|::stable_permits(stable_capability, read, write)
 }

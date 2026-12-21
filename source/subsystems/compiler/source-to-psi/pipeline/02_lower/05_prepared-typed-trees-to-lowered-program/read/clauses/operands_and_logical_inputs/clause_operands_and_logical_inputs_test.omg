@@ -292,7 +292,7 @@ public machine test_mathematical_prefix_validation()
     };
 
     // Proof body argument result verification: exact match passes, wrong type rejects.
-    mutable has_res: [bool; 8];
+    mutable has_res: [bool8; 8];
     has_res[0u64] = true;
     has_res[1u64] = true;
     mutable res_types: [u64; 8];
@@ -393,7 +393,7 @@ public machine test_mathematical_prefix_validation()
 public machine test_operands_and_logical_inputs_entrypoints_wiring()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
     crashes? Trap {
-    let m: bool = |entry|::is_mutable_reference(|inp|::ref_mutable());
+    let m: bool8 = |entry|::is_mutable_reference(|inp|::ref_mutable());
     let rec: |op|::AppliedOpRecord = |op|::AppliedOpRecord {
         decl_member: 1u64,
         decl_supplier: 2u64,

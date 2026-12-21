@@ -9,7 +9,7 @@ public trait PsiTypesValuesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -26,7 +26,7 @@ machine check_ordering_inner(
     left_index: u64,
     right_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires left_index < item_count
     requires right_index <= item_count
     requires item_count <= items.length
@@ -43,7 +43,7 @@ machine check_ordering_inner(
                     }
             };
             let actual: i8 = |pl|::resolved_segment_cmp(items[left_index], items[right_index]);
-            let eq_ok: bool = |pl|::resolved_segment_eq(items[left_index], items[right_index]) == (expected == 0i8);
+            let eq_ok: bool8 = |pl|::resolved_segment_eq(items[left_index], items[right_index]) == (expected == 0i8);
             transition actual == expected && eq_ok {
                 false -> false,
                 true -> check_ordering_inner(items, left_index, right_index + 1u64, item_count)
@@ -56,7 +56,7 @@ machine check_ordering_outer(
     items: @[|pl|::ResolvedSegment],
     left_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires left_index <= item_count
     requires item_count <= items.length
     terminates by item_count - left_index {
@@ -204,11 +204,11 @@ public machine signatures_and_opaque_storage_roundtrip_test()
     opq_ids[0u64] = 1u64;
     opq_ids[1u64] = 2u64;
     let saved: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable types[..], 3u64, @opq_ids[..], 2u64);
-    let hidden_ok: bool = saved.status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_OPAQUE && !types[0u64].has_scalar_restriction
+    let hidden_ok: bool8 = saved.status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_OPAQUE && !types[0u64].has_scalar_restriction
         && types[1u64].shape_kind == |opq|::SHAPE_OPAQUE;
 
     let restored_status: u8 = |opq|::restore_opaque_storage_shapes(saved, @mutable types[..], 3u64);
-    let restored_ok: bool = restored_status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_RECORD && types[0u64].has_scalar_restriction
+    let restored_ok: bool8 = restored_status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_RECORD && types[0u64].has_scalar_restriction
         && types[0u64].restriction_tag == 5u32 && types[1u64].shape_kind == |opq|::SHAPE_SCALAR;
 
     // Reject opaque with authored requires
@@ -247,7 +247,7 @@ public machine signatures_and_opaque_storage_roundtrip_test()
     unsorted_types[1u64].id = 10u64;
     opq_ids[0u64] = 10u64;
     let bad_unsorted: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable unsorted_types[..], 2u64, @opq_ids[..], 1u64);
-    let unsorted_untouched: bool = unsorted_types[0u64].shape_kind == |opq|::SHAPE_SCALAR && unsorted_types[1u64].shape_kind == |opq|::SHAPE_RECORD;
+    let unsorted_untouched: bool8 = unsorted_types[0u64].shape_kind == |opq|::SHAPE_SCALAR && unsorted_types[1u64].shape_kind == |opq|::SHAPE_RECORD;
 
     mutable dup_types: [|opq|::StructuralTypeRow; 2];
     dup_types[0u64] = types[0u64];
@@ -278,7 +278,7 @@ public machine signatures_and_opaque_storage_roundtrip_test()
     mutable bad_shape_saved: |opq|::SavedOpaqueShapes = hidden_again;
     bad_shape_saved.items[1u64].shape_kind = 9u8;
     let restore_bad_shape: u8 = |opq|::restore_opaque_storage_shapes(bad_shape_saved, @mutable types[..], 3u64);
-    let still_hidden: bool = types[0u64].shape_kind == |opq|::SHAPE_OPAQUE && types[1u64].shape_kind == |opq|::SHAPE_OPAQUE;
+    let still_hidden: bool8 = types[0u64].shape_kind == |opq|::SHAPE_OPAQUE && types[1u64].shape_kind == |opq|::SHAPE_OPAQUE;
 
     let clean_restore: u8 = |opq|::restore_opaque_storage_shapes(hidden_again, @mutable types[..], 3u64);
 
@@ -317,7 +317,7 @@ machine fill_opaque_fixture(
     transition idx == count {
         true -> {},
         false -> {
-            let is_even: bool = (idx % 2u64) == 0u64;
+            let is_even: bool8 = (idx % 2u64) == 0u64;
             types[idx] = |opq|::StructuralTypeRow {
                 id: idx + 1u64,
                 shape_kind: match is_even {
@@ -339,7 +339,7 @@ machine fill_opaque_fixture(
 }
 
 machine fill_bool_true(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -359,7 +359,7 @@ machine all_types_opaque(
     types: @[|opq|::StructuralTypeRow],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= types.length
     terminates by count - idx {
@@ -378,14 +378,14 @@ machine all_types_restored(
     types: @[|opq|::StructuralTypeRow],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= types.length
     terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
-            let is_even: bool = (idx % 2u64) == 0u64;
+            let is_even: bool8 = (idx % 2u64) == 0u64;
             let expected_shape: u8 = match is_even {
                 true -> |opq|::SHAPE_RECORD,
                 false -> |opq|::SHAPE_SCALAR
@@ -432,12 +432,12 @@ public machine opaque_storage_into_beyond_16_and_linear_restore_test()
     require_true(hdr_ok.status == |opq|::OPAQUE_OK && hdr_ok.len == 24u64 && all_types_opaque(@types_24[..], 0u64, 24u64));
 
     // Negative twin 2: undersized seen_slots (16 < 24) fails closed without mutating types.
-    mutable seen_16: [bool; 16];
+    mutable seen_16: [bool8; 16];
     let bad_seen: u8 = |opq|::restore_opaque_storage_shapes_into(hdr_ok, @saved_24[..], @mutable types_24[..], 24u64, @mutable seen_16[..]);
     require_true(bad_seen == |opq|::OPAQUE_ERR_BUFFER_TOO_SMALL && all_types_opaque(@types_24[..], 0u64, 24u64));
 
     // Negative twin 3: duplicate slot in saved_24 is caught in O(1) via seen_slots.
-    mutable seen_24: [bool; 24];
+    mutable seen_24: [bool8; 24];
     fill_bool_true(@mutable seen_24[..], 0u64, 24u64);
     let saved_last: |opq|::SavedOpaqueShape = saved_24[23u64];
     saved_24[23u64] = saved_24[0u64];

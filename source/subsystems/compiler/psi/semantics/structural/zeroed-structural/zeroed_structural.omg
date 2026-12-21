@@ -45,50 +45,50 @@ const FRAME_ENTER: u32 = 0u32;
 const FRAME_FINISH: u32 = 1u32;
 
 public data ZeroedFieldDesc [copy] {
-    erased: bool;
+    erased: bool8;
     kind: u32;
     structural_target: u64;
-    scalar_accepts_zero: bool;
-    byte_zero_valid: bool;
+    scalar_accepts_zero: bool8;
+    byte_zero_valid: bool8;
 }
 
 public data ZeroedTypeDesc [copy] {
     id: u64;
     shape: u32;
-    scalar_restriction_rejects_zero: bool;
-    atomic_supported_zero: bool;
-    is_byte_scalar: bool;
+    scalar_restriction_rejects_zero: bool8;
+    atomic_supported_zero: bool8;
+    is_byte_scalar: bool8;
     view_access: u32;
     element_type: u64;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     array_length: u64;
     fields_start: u64;
     fields_len: u64;
-    has_zero_case: bool;
+    has_zero_case: bool8;
     zero_case_fields_start: u64;
     zero_case_fields_len: u64;
 }
 
 public data ZeroedSumSummary [copy] {
-    valid: bool;
+    valid: bool8;
     cells: u64;
     leaves: u64;
-    has_selection: bool;
+    has_selection: bool8;
 }
 
 public data ZeroedGraphResult [copy] {
-    ok: bool;
-    valid: bool;
+    ok: bool8;
+    valid: bool8;
 }
 
 public data ZeroedSumSummaryResult [copy] {
-    ok: bool;
+    ok: bool8;
     summary: ZeroedSumSummary;
 }
 
 data PushFieldsResult [copy] {
-    ok: bool;
-    valid: bool;
+    ok: bool8;
+    valid: bool8;
     sp: u64;
 }
 
@@ -109,7 +109,7 @@ machine zero_u32_prefix(
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -142,13 +142,13 @@ machine zero_u64_prefix(
 
 public machine types_are_dense(
     types: @[ZeroedTypeDesc]
-) -> bool {
+) -> bool8 {
     scan(types, 0u64)
 
     machine scan(
         types: @[ZeroedTypeDesc],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= types.length
         terminates by types.length - idx {
         transition idx < types.length {
@@ -166,7 +166,7 @@ public machine types_are_dense(
 /// returning the first matching index, or `types.length` if absent.
 public machine find_type_position(
     types: @[ZeroedTypeDesc],
-    dense: bool,
+    dense: bool8,
     id: u64
 ) -> u64
     ensures result <= types.length {
@@ -206,9 +206,9 @@ public machine find_type_position(
 
 machine is_reference_type(
     types: @[ZeroedTypeDesc],
-    dense: bool,
+    dense: bool8,
     id: u64
-) -> bool {
+) -> bool8 {
     match dense {
         true -> {
             let pos: u64 = find_type_position(types, true, id);
@@ -224,7 +224,7 @@ machine is_reference_type(
         types: @[ZeroedTypeDesc],
         id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= types.length
         terminates by types.length - idx {
         transition idx < types.length {
@@ -240,9 +240,9 @@ machine is_reference_type(
 
 machine is_byte_element_type(
     types: @[ZeroedTypeDesc],
-    dense: bool,
+    dense: bool8,
     id: u64
-) -> bool {
+) -> bool8 {
     match dense {
         true -> {
             let pos: u64 = find_type_position(types, true, id);
@@ -258,7 +258,7 @@ machine is_byte_element_type(
         types: @[ZeroedTypeDesc],
         id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= types.length
         terminates by types.length - idx {
         transition idx < types.length {
@@ -280,9 +280,9 @@ public machine zeroed_declaration_graph_into(
     types: @[ZeroedTypeDesc],
     fields: @[ZeroedFieldDesc],
     root: u64,
-    allow_established_fields: bool,
-    modulo_references: bool,
-    declared_zeroes_only: bool,
+    allow_established_fields: bool8,
+    modulo_references: bool8,
+    declared_zeroes_only: bool8,
     state: @mutable [u32],
     stack_kind: @mutable [u32],
     stack_val: @mutable [u64]
@@ -298,7 +298,7 @@ public machine zeroed_declaration_graph_into(
     match types.length > MAX_UNBOUNDED_TYPES || state.length < types.length || stack_cap == 0u64 {
         true -> ZeroedGraphResult { ok: false, valid: false },
         _ -> {
-            let dense: bool = types_are_dense(types);
+            let dense: bool8 = types_are_dense(types);
             zero_u32_prefix(state, types.length, 0u64);
             stack_kind[0u64] = FRAME_ENTER;
             stack_val[0u64] = root;
@@ -322,13 +322,13 @@ public machine zeroed_declaration_graph_into(
 
     machine push_fields(
         types: @[ZeroedTypeDesc],
-        dense: bool,
+        dense: bool8,
         fields: @[ZeroedFieldDesc],
         start: u64,
         len: u64,
-        skip_established: bool,
-        modulo_references: bool,
-        declared_zeroes_only: bool,
+        skip_established: bool8,
+        modulo_references: bool8,
+        declared_zeroes_only: bool8,
         stack_kind: @mutable [u32],
         stack_val: @mutable [u64],
         stack_cap: u64,
@@ -458,11 +458,11 @@ public machine zeroed_declaration_graph_into(
 
     machine dfs_loop(
         types: @[ZeroedTypeDesc],
-        dense: bool,
+        dense: bool8,
         fields: @[ZeroedFieldDesc],
-        allow_established_fields: bool,
-        modulo_references: bool,
-        declared_zeroes_only: bool,
+        allow_established_fields: bool8,
+        modulo_references: bool8,
+        declared_zeroes_only: bool8,
         state: @mutable [u32],
         stack_kind: @mutable [u32],
         stack_val: @mutable [u64],
@@ -630,7 +630,7 @@ public machine zeroed_declaration_graph_into(
                                                                             _ ->
                                                                                 match decl.shape == SHAPE_FIXED_ARRAY {
                                                                                     true -> {
-                                                                                        let dz_ok: bool = !declared_zeroes_only || (decl.has_literal_length
+                                                                                        let dz_ok: bool8 = !declared_zeroes_only || (decl.has_literal_length
                                                                                             && decl.array_length > 0u64 && !is_byte_element_type(
                                                                                             types,
                                                                                             dense,
@@ -715,9 +715,9 @@ public machine zeroed_declaration_graph_into(
                                                                                         }
                                                                                     },
                                                                                     _ -> {
-                                                                                        let is_record: bool = decl.shape == SHAPE_RECORD;
-                                                                                        let is_sum: bool = decl.shape == SHAPE_SUM;
-                                                                                        let is_mixed: bool = decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
+                                                                                        let is_record: bool8 = decl.shape == SHAPE_RECORD;
+                                                                                        let is_sum: bool8 = decl.shape == SHAPE_SUM;
+                                                                                        let is_mixed: bool8 = decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                                                                                         match !is_record && !is_sum && !is_mixed {
                                                                                             true -> ZeroedGraphResult { ok: true, valid: false },
                                                                                             _ ->
@@ -856,10 +856,10 @@ public machine zeroed_declaration_graph(
     types: @[ZeroedTypeDesc],
     fields: @[ZeroedFieldDesc],
     root: u64,
-    allow_established_fields: bool,
-    modulo_references: bool,
-    declared_zeroes_only: bool
-) -> bool {
+    allow_established_fields: bool8,
+    modulo_references: bool8,
+    declared_zeroes_only: bool8
+) -> bool8 {
     match types.length > MAX_TYPES {
         true -> false,
         _ -> {
@@ -899,7 +899,7 @@ public machine element_uses_declared_zeroes(
     types: @[ZeroedTypeDesc],
     fields: @[ZeroedFieldDesc],
     element: u64
-) -> bool {
+) -> bool8 {
     zeroed_declaration_graph(types, fields, element, false, false, true)
 }
 
@@ -913,11 +913,11 @@ public machine zeroed_sum_summary_into(
     state: @mutable [u32],
     stack_kind: @mutable [u32],
     stack_val: @mutable [u64],
-    done: @mutable [bool],
-    ok_buf: @mutable [bool],
+    done: @mutable [bool8],
+    ok_buf: @mutable [bool8],
     cells_arr: @mutable [u64],
     leaves_arr: @mutable [u64],
-    sel_arr: @mutable [bool]
+    sel_arr: @mutable [bool8]
 ) -> ZeroedSumSummaryResult {
     let invalid: ZeroedSumSummary = ZeroedSumSummary {
         valid: false,
@@ -936,7 +936,7 @@ public machine zeroed_sum_summary_into(
                     match !g.valid {
                         true -> ZeroedSumSummaryResult { ok: true, summary: invalid },
                         _ -> {
-                            let dense: bool = types_are_dense(types);
+                            let dense: bool8 = types_are_dense(types);
                             let root_pos: u64 = find_type_position(types, dense, root);
                             match root_pos < types.length {
                                 false -> ZeroedSumSummaryResult { ok: true, summary: invalid },
@@ -970,19 +970,19 @@ public machine zeroed_sum_summary_into(
 
     machine accum_fields(
         types: @[ZeroedTypeDesc],
-        dense: bool,
+        dense: bool8,
         fields: @[ZeroedFieldDesc],
         start: u64,
         len: u64,
-        done: @[bool],
-        ok_buf: @[bool],
+        done: @[bool8],
+        ok_buf: @[bool8],
         cells_arr: @[u64],
         leaves_arr: @[u64],
-        sel_arr: @[bool],
+        sel_arr: @[bool8],
         offset: u64,
         acc_cells: u64,
         acc_leaves: u64,
-        acc_sel: bool
+        acc_sel: bool8
     ) -> ZeroedSumSummary
         requires types.length <= done.length
             && types.length <= ok_buf.length
@@ -1103,15 +1103,15 @@ public machine zeroed_sum_summary_into(
 
     machine try_eval_node(
         types: @[ZeroedTypeDesc],
-        dense: bool,
+        dense: bool8,
         fields: @[ZeroedFieldDesc],
         pos: u64,
-        done: @mutable [bool],
-        ok_buf: @mutable [bool],
+        done: @mutable [bool8],
+        ok_buf: @mutable [bool8],
         cells_arr: @mutable [u64],
         leaves_arr: @mutable [u64],
-        sel_arr: @mutable [bool]
-    ) -> bool
+        sel_arr: @mutable [bool8]
+    ) -> bool8
         requires pos < types.length
             && types.length <= done.length
             && types.length <= ok_buf.length
@@ -1307,16 +1307,16 @@ public machine zeroed_sum_summary_into(
 
     machine sweep(
         types: @[ZeroedTypeDesc],
-        dense: bool,
+        dense: bool8,
         fields: @[ZeroedFieldDesc],
-        done: @mutable [bool],
-        ok_buf: @mutable [bool],
+        done: @mutable [bool8],
+        ok_buf: @mutable [bool8],
         cells_arr: @mutable [u64],
         leaves_arr: @mutable [u64],
-        sel_arr: @mutable [bool],
+        sel_arr: @mutable [bool8],
         idx: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires idx <= types.length
             && types.length <= done.length
             && types.length <= ok_buf.length
@@ -1326,7 +1326,7 @@ public machine zeroed_sum_summary_into(
         terminates by types.length - idx {
         transition idx < types.length {
             true -> {
-                let c: bool = try_eval_node(types, dense, fields, idx, done, ok_buf, cells_arr, leaves_arr, sel_arr);
+                let c: bool8 = try_eval_node(types, dense, fields, idx, done, ok_buf, cells_arr, leaves_arr, sel_arr);
                 sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, idx + 1u64, changed || c)
             },
             _ -> changed
@@ -1335,13 +1335,13 @@ public machine zeroed_sum_summary_into(
 
     machine rounds(
         types: @[ZeroedTypeDesc],
-        dense: bool,
+        dense: bool8,
         fields: @[ZeroedFieldDesc],
-        done: @mutable [bool],
-        ok_buf: @mutable [bool],
+        done: @mutable [bool8],
+        ok_buf: @mutable [bool8],
         cells_arr: @mutable [u64],
         leaves_arr: @mutable [u64],
-        sel_arr: @mutable [bool],
+        sel_arr: @mutable [bool8],
         remaining: u64
     )
         requires types.length <= done.length
@@ -1352,7 +1352,7 @@ public machine zeroed_sum_summary_into(
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let changed: bool = sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, 0u64, false);
+                let changed: bool8 = sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, 0u64, false);
                 match changed {
                     true -> rounds(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, remaining - 1u64),
                     _ -> {}
@@ -1382,11 +1382,11 @@ public machine zeroed_sum_summary(
             mutable state: [u32; 32] = zero_value::<[u32; 32]>();
             mutable stack_kind: [u32; 64] = zero_value::<[u32; 64]>();
             mutable stack_val: [u64; 64] = zero_value::<[u64; 64]>();
-            mutable done: [bool; 32] = zero_value::<[bool; 32]>();
-            mutable ok_buf: [bool; 32] = zero_value::<[bool; 32]>();
+            mutable done: [bool8; 32] = zero_value::<[bool8; 32]>();
+            mutable ok_buf: [bool8; 32] = zero_value::<[bool8; 32]>();
             mutable cells_arr: [u64; 32] = zero_value::<[u64; 32]>();
             mutable leaves_arr: [u64; 32] = zero_value::<[u64; 32]>();
-            mutable sel_arr: [bool; 32] = zero_value::<[bool; 32]>();
+            mutable sel_arr: [bool8; 32] = zero_value::<[bool8; 32]>();
             let res: ZeroedSumSummaryResult = zeroed_sum_summary_into(
                 types,
                 fields,
@@ -1413,21 +1413,21 @@ public machine zeroed_sum_summary(
 public machine zeroed_byte_array_predicates_hold(
     predicates: @[u32],
     array_length: u64
-) -> bool {
+) -> bool8 {
     scan(predicates, array_length, 0u64)
 
     machine scan(
         predicates: @[u32],
         array_length: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= predicates.length
         terminates by predicates.length - idx {
         transition idx < predicates.length {
             false -> true,
             true -> {
                 let p: u32 = predicates[idx];
-                let holds: bool = match p == BPRED_VALID_UTF8 || p == BPRED_ASCII_ONLY {
+                let holds: bool8 = match p == BPRED_VALID_UTF8 || p == BPRED_ASCII_ONLY {
                     true -> true,
                     _ ->
                         match p == BPRED_NO_NUL {

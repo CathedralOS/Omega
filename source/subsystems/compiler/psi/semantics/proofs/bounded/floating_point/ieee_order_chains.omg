@@ -23,24 +23,24 @@ public data IeeeOrderEdge [copy] {
 
 machine ieee_is_positive(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IEEE_CMP_LT || kind == IEEE_CMP_LE || kind == IEEE_CMP_EQ
 }
 
 machine ieee_is_strict(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IEEE_CMP_LT
 }
 
 machine ieee_is_symmetric(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IEEE_CMP_EQ
 }
 
 data StepEndpoint [copy] {
-    valid: bool;
+    valid: bool8;
     val: u32;
 }
 
@@ -79,7 +79,7 @@ public machine check_ieee_order_chain(
                     match !ieee_is_positive(first.kind) {
                         true -> IEEE_ERR_EMPTY_CHAIN,
                         _ -> {
-                            let goal_sym: bool = ieee_is_symmetric(conclusion.kind);
+                            let goal_sym: bool8 = ieee_is_symmetric(conclusion.kind);
                             match goal_sym && !ieee_is_symmetric(first.kind) {
                                 true -> IEEE_ERR_ORDER_IN_EQUALITY_CHAIN,
                                 _ -> {
@@ -102,12 +102,12 @@ public machine check_ieee_order_chain(
 
     machine walk(
         goal: IeeeOrderEdge,
-        goal_sym: bool,
+        goal_sym: bool8,
         premises: @[IeeeOrderEdge],
         i: u64,
         fwd: StepEndpoint,
         rev: StepEndpoint,
-        strict: bool
+        strict: bool8
     ) -> u8
         requires i <= premises.length
         terminates by premises.length - i {
@@ -137,8 +137,8 @@ public machine check_ieee_order_chain(
                 }
             },
             _ -> {
-                let fwd_done: bool = fwd.valid && fwd.val == goal.right;
-                let rev_done: bool = rev.valid && rev.val == goal.left;
+                let fwd_done: bool8 = fwd.valid && fwd.val == goal.right;
+                let rev_done: bool8 = rev.valid && rev.val == goal.left;
                 match !fwd_done && !rev_done {
                     true -> IEEE_ERR_LAST_SUBJECT_MISMATCH,
                     _ ->

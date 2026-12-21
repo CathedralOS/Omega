@@ -44,7 +44,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -784,7 +784,7 @@ machine digests_equal_loop(
     a: [u8; 32],
     b: [u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 32u64
     terminates by 32u64 - idx {
     transition idx >= 32u64 {
@@ -801,7 +801,7 @@ machine digests_equal_loop(
 machine digests_equal(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     digests_equal_loop(a, b, 0u64)
 }
 

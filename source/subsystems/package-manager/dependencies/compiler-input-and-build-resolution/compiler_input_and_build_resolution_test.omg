@@ -19,7 +19,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -155,7 +155,7 @@ public machine test_fail_closed_scope_bounds_and_roles()
 }
 
 machine zero_bool_72(
-) -> [bool; 72] {
+) -> [bool8; 72] {
     [
         false,
         false,
@@ -416,7 +416,7 @@ public machine test_compute_reachable_scope_with_scratch_72_nodes()
     edges[69u64] = |cibr|::ScopeEdge { requester: 1u64, target: 70u64, is_product: false };
     edges[70u64] = |cibr|::ScopeEdge { requester: 70u64, target: 71u64, is_product: true };
 
-    mutable visited: [bool; 72] = zero_bool_72();
+    mutable visited: [bool8; 72] = zero_bool_72();
     mutable queue: [u64; 72] = zero_u64_72();
     mutable head: [u64; 72] = zero_u64_72();
     mutable next: [u64; 72] = zero_u64_72();

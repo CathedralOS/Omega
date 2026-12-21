@@ -11,7 +11,7 @@ public trait InspectionAndDiagnosticsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

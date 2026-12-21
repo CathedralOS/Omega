@@ -27,7 +27,7 @@ public data ImportAdapterDescriptor [copy] {
     structural_parameter_count: u64;
     result_kind: u8;
     result_scalar_carrier: u32;
-    serves_contained: bool;
+    serves_contained: bool8;
 }
 
 public machine validate_scalar_import_contract(
@@ -78,7 +78,7 @@ public machine enable_contained_execution(
 
 public machine adapter_serves_contained_execution(
     descriptor: ImportAdapterDescriptor
-) -> bool {
+) -> bool8 {
     descriptor.serves_contained
 }
 
@@ -87,7 +87,7 @@ machine check_scalar_argument_carriers_loop(
     actual_carriers: @[u32],
     carrier_count: u64,
     carrier_index: u64
-) -> bool
+) -> bool8
     requires carrier_count <= expected_carriers.length
     requires carrier_count <= actual_carriers.length
     requires carrier_index <= carrier_count
@@ -107,7 +107,7 @@ public machine check_scalar_arguments_match_signature(
     expected_count: u64,
     actual_carriers: @[u32],
     actual_count: u64
-) -> bool
+) -> bool8
     requires expected_count <= expected_carriers.length
     requires actual_count <= actual_carriers.length {
     match expected_count == actual_count {
@@ -119,13 +119,13 @@ public machine check_scalar_arguments_match_signature(
 // Park occurrence minting (mirrors `suspension.rs`).
 
 public data ParkOccurrenceResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     namespace_id: u64;
     visit_number: u64;
 }
 
 public machine mint_fresh_park_occurrence(
-    has_namespace: bool,
+    has_namespace: bool8,
     namespace_id: u64,
     last_visit: u64
 ) -> ParkOccurrenceResult {
@@ -196,7 +196,7 @@ machine selector_call_key_less_than(
     caller_machine_id: u64,
     operation_id: u64,
     callee_machine_id: u64
-) -> bool {
+) -> bool8 {
     match selector.caller_machine_id != caller_machine_id {
         true -> selector.caller_machine_id < caller_machine_id,
         false ->
@@ -212,14 +212,14 @@ machine selector_call_key_equals(
     caller_machine_id: u64,
     operation_id: u64,
     callee_machine_id: u64
-) -> bool {
+) -> bool8 {
     selector.caller_machine_id == caller_machine_id && selector.operation_id == operation_id && selector.callee_machine_id == callee_machine_id
 }
 
 machine selector_strictly_less_than(
     left_selector: CallObservationSelector,
     right_selector: CallObservationSelector
-) -> bool {
+) -> bool8 {
     match left_selector.caller_machine_id != right_selector.caller_machine_id {
         true -> left_selector.caller_machine_id < right_selector.caller_machine_id,
         false ->
@@ -236,7 +236,7 @@ machine selector_strictly_less_than(
 
 machine selector_has_valid_parameter_kind(
     selector: CallObservationSelector
-) -> bool {
+) -> bool8 {
     selector.parameter_kind == PARAM_KIND_SCALAR || selector.parameter_kind == PARAM_KIND_STRUCTURAL
 }
 
@@ -244,7 +244,7 @@ machine verify_selectors_strictly_sorted_loop(
     selectors: @[CallObservationSelector],
     last_pair_index: u64,
     selector_index: u64
-) -> bool
+) -> bool8
     requires last_pair_index <
     selectors.length
     requires selector_index <= last_pair_index
@@ -264,7 +264,7 @@ machine verify_selectors_strictly_sorted_loop(
 public machine verify_call_observation_selectors_unique_sorted(
     selectors: @[CallObservationSelector],
     selector_count: u64
-) -> bool
+) -> bool8
     requires selector_count <=
     selectors.length {
     match selector_count == 0u64 {

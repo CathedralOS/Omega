@@ -41,7 +41,7 @@ public trait LowerSyntaxTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -1507,7 +1507,7 @@ public machine test_declared_scalar_zero_is_a_local_store()
         spelling: @[u8],
         builtin_type: u32,
         constant: u8,
-        writable: bool
+        writable: bool8
     )
         crashes? Trap {
         mutable resolved: |rside|::ResolvedSyntaxSideTable;
@@ -2204,8 +2204,8 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 7u32);
     // Find the OP_MUL (must carry policy 2) and OP_ADD (must carry policy 0 after `as -`).
-    mutable saw_sat_mul: bool = false;
-    mutable saw_exact_add: bool = false;
+    mutable saw_sat_mul: bool8 = false;
+    mutable saw_exact_add: bool8 = false;
     check_insts(@program, 0u64, program.inst_count as u64, @mutable saw_sat_mul, @mutable saw_exact_add);
     require_ok(saw_sat_mul && saw_exact_add);
 
@@ -2233,8 +2233,8 @@ public machine test_numeric_policy_propagation_and_removal_cast()
         program: @|lpir|::LoweredProgram,
         slot: u64,
         limit: u64,
-        saw_mul: @mutable bool,
-        saw_add: @mutable bool
+        saw_mul: @mutable bool8,
+        saw_add: @mutable bool8
     )
         requires slot <= limit
         terminates by limit - slot {
@@ -2428,11 +2428,11 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
     );
     require_ok(!program.residual_requires[0]);
     require_ok(flag_local == 1u32 && x_local == 2u32);
-    let flag_ok: bool = match program.locals[0].entry_range {
+    let flag_ok: bool8 = match program.locals[0].entry_range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
         _ -> false
     };
-    let x_ok: bool = match program.locals[1].entry_range {
+    let x_ok: bool8 = match program.locals[1].entry_range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 10i128,
         _ -> false
     };
@@ -2590,10 +2590,10 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     require_ok(|lowerer|::is_ok(@program));
 
     // Verify OP_CONST_FLOAT (-2.0 f64, 0.0 f64, 1.25 f32) and upgraded OP_COLLECTION_WINDOW (@mutable [u8]).
-    mutable saw_f32_125: bool = false;
-    mutable saw_f64_neg2: bool = false;
-    mutable saw_f64_zero: bool = false;
-    mutable saw_mut_window: bool = false;
+    mutable saw_f32_125: bool8 = false;
+    mutable saw_f64_neg2: bool8 = false;
+    mutable saw_f64_zero: bool8 = false;
+    mutable saw_mut_window: bool8 = false;
     mutable idx: u64 = 0u64;
     check_insts(@program, mut_slice_ty, @mutable saw_f32_125, @mutable saw_f64_neg2, @mutable saw_f64_zero, @mutable saw_mut_window, idx);
     require_ok(saw_f32_125 && saw_f64_neg2 && saw_f64_zero && saw_mut_window);
@@ -2646,8 +2646,8 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     machine indexed_count(
         program: @|lpir|::LoweredProgram,
         slot: u64,
-        widened: bool
-    ) -> bool
+        widened: bool8
+    ) -> bool8
         requires slot <= program.insts.length
         terminates by program.insts.length - slot {
         transition {
@@ -2665,10 +2665,10 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
     machine check_insts(
         program: @|lpir|::LoweredProgram,
         mut_slice_ty: u32,
-        saw_f32_125: @mutable bool,
-        saw_f64_neg2: @mutable bool,
-        saw_f64_zero: @mutable bool,
-        saw_mut_window: @mutable bool,
+        saw_f32_125: @mutable bool8,
+        saw_f64_neg2: @mutable bool8,
+        saw_f64_zero: @mutable bool8,
+        saw_mut_window: @mutable bool8,
         index: u64
     )
         requires index <= |lpir|::MAX_LOWERED_INSTS
@@ -2899,11 +2899,11 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
 
-    mutable saw_asm: bool = false;
-    mutable saw_size_of: bool = false;
-    mutable saw_indirect: bool = false;
-    mutable saw_atomic: bool = false;
-    mutable saw_ordering: bool = false;
+    mutable saw_asm: bool8 = false;
+    mutable saw_size_of: bool8 = false;
+    mutable saw_indirect: bool8 = false;
+    mutable saw_atomic: bool8 = false;
+    mutable saw_ordering: bool8 = false;
     check_ops(@program, @mutable saw_asm, @mutable saw_size_of, @mutable saw_indirect, @mutable saw_atomic, @mutable saw_ordering, 0u64);
     require_ok(saw_asm && saw_size_of && saw_indirect && saw_atomic && saw_ordering);
 
@@ -3009,11 +3009,11 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
 
     machine check_ops(
         program: @|lpir|::LoweredProgram,
-        saw_asm: @mutable bool,
-        saw_size_of: @mutable bool,
-        saw_indirect: @mutable bool,
-        saw_atomic: @mutable bool,
-        saw_ordering: @mutable bool,
+        saw_asm: @mutable bool8,
+        saw_size_of: @mutable bool8,
+        saw_indirect: @mutable bool8,
+        saw_atomic: @mutable bool8,
+        saw_ordering: @mutable bool8,
         index: u64
     )
         requires index <= |lpir|::MAX_LOWERED_INSTS
@@ -3279,15 +3279,15 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         @mutable program
     );
     require_ok(!program.residual_requires[0]);
-    let c_ok: bool = match program.locals[0].entry_range {
+    let c_ok: bool8 = match program.locals[0].entry_range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
         _ -> false
     };
-    let b_ok: bool = match program.locals[2].entry_range {
+    let b_ok: bool8 = match program.locals[2].entry_range {
         |lpir|::EntryRange::Bounded { minimum,.. } -> minimum == 1i128,
         _ -> false
     };
-    let x_ok: bool = match program.locals[3].entry_range {
+    let x_ok: bool8 = match program.locals[3].entry_range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 255i128,
         _ -> false
     };
@@ -3307,7 +3307,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         @mutable program
     );
     require_ok(!program.residual_ensures[0]);
-    let r_ok: bool = match program.result_ranges[0] {
+    let r_ok: bool8 = match program.result_ranges[0] {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 10i128,
         _ -> false
     };
@@ -3325,7 +3325,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         @mutable program
     );
     require_ok(!program.residual_ensures[0] && program.deref_ensures[0].param_local == 1u32);
-    let d_ok: bool = match program.deref_ensures[0].range {
+    let d_ok: bool8 = match program.deref_ensures[0].range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
         _ -> false
     };
@@ -3355,11 +3355,11 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
         @mutable program
     );
-    let x_kept: bool = match program.locals[3].entry_range {
+    let x_kept: bool8 = match program.locals[3].entry_range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 255i128,
         _ -> false
     };
-    let ne_guard_ok: bool = program.guard_count == 1u64 && match program.guards[0].predicate {
+    let ne_guard_ok: bool8 = program.guard_count == 1u64 && match program.guards[0].predicate {
         |lpir|::ScalarGuard::NotEqual { subject, value } -> subject.local == 4u32 && subject.field == 0u32 && value == 5i128,
         _ -> false
     };
@@ -3491,7 +3491,7 @@ public machine test_const_value_and_conformance_spec_instances_and_plain_type_re
 
             let const_syms: [u32; 1] = [|rside|::SYMBOL_NONE];
             let const_types: [u32; 1] = [|tside|::TYPE_NONE];
-            let const_flags: [bool; 1] = [true];
+            let const_flags: [bool8; 1] = [true];
             let const_vals: [u64; 1] = [0u64];
             let const_spec: u32 = |pside|::register_application_with_consts(
                 @mutable prepared,
@@ -3697,7 +3697,7 @@ public machine test_const_generic_param_value_lowering_twins()
 
             let const_syms: [u32; 1] = [|rside|::SYMBOL_NONE];
             let const_types: [u32; 1] = [|tside|::TYPE_NONE];
-            let const_flags: [bool; 1] = [true];
+            let const_flags: [bool8; 1] = [true];
             let const_vals: [u64; 1] = [2u64];
             let spec_id: u32 = |pside|::register_application_with_consts(
                 @mutable prepared,
@@ -4334,10 +4334,10 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
 
     // Verify BuildProduct::Application emitted OP_CASE_INIT, windows_x86_64 emitted its resolved OP_CASE_INIT,
     // and Source::Git reordered repository ("https://x", 9 bytes) before revision ("abc", 3 bytes).
-    mutable saw_app_case: bool = false;
-    mutable saw_target_const: bool = false;
-    mutable saw_git_case: bool = false;
-    mutable saw_artifact_call: bool = false;
+    mutable saw_app_case: bool8 = false;
+    mutable saw_target_const: bool8 = false;
+    mutable saw_git_case: bool8 = false;
+    mutable saw_artifact_call: bool8 = false;
     scan_emitted(
         @program,
         0u64,
@@ -4402,10 +4402,10 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         win_sym: u32,
         git_sym: u32,
         art_spec: u32,
-        saw_app: @mutable bool,
-        saw_target: @mutable bool,
-        saw_git: @mutable bool,
-        saw_call: @mutable bool
+        saw_app: @mutable bool8,
+        saw_target: @mutable bool8,
+        saw_git: @mutable bool8,
+        saw_call: @mutable bool8
     )
         requires index <= program.insts.length
         terminates by program.insts.length - index {
@@ -4804,7 +4804,7 @@ public machine test_float_bounds_and_direct_result_param_equality_twins()
         @mutable program
     );
     require_ok(!program.residual_requires[0]);
-    let f32_ok: bool = match program.locals[0].entry_range {
+    let f32_ok: bool8 = match program.locals[0].entry_range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1067450368i128 && maximum == 1076887552i128,
         _ -> false
     };
@@ -4933,13 +4933,13 @@ public machine test_compound_and_alternative_requirements_keep_all_operands()
     |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(0, 2), owner, @mutable program);
     require_ok(|lpir|::is_ok(@program) && !program.residual_requires[0] && program.guard_count == 2);
     let choice: |lpir|::ScalarGuard = program.guards[0].predicate;
-    let disjunction: bool = match choice {
+    let disjunction: bool8 = match choice {
         |lpir|::ScalarGuard::Alternative { first as left, second as right, first_max, second_max } ->
             left.local == first && right.local == second && first_max == 60 && second_max == 60,
         _ -> false
     };
     let expression: |lpir|::ScalarGuard = program.guards[1].predicate;
-    let affine: bool = match expression {
+    let affine: bool8 = match expression {
         |lpir|::ScalarGuard::Affine { factor, scale, addend, comparison, endpoint,.. } ->
             factor.local == second && scale == 20 && addend.local == first && comparison == |lpir|::OP_LT && endpoint == 60,
         _ -> false
@@ -5097,7 +5097,7 @@ public machine test_boolean_application_uses_its_specialized_width()
     |pside|::init_prepared_side_table(@mutable prepared);
     let symbols: [u32; 1] = [0u32];
     let types: [u32; 1] = [0u32];
-    let flags: [bool; 1] = [true];
+    let flags: [bool8; 1] = [true];
     let values: [u64; 1] = [8u64];
     let spec: u32 = |pside|::register_application_with_consts(@mutable prepared, owner, 0, false, 1, @symbols[..], @types[..], @flags[..], @values[..]);
     require_ok(spec != |pside|::SPEC_NONE);
@@ -5159,7 +5159,7 @@ public machine test_provider_index_needs_the_owning_constant()
     |pside|::init_prepared_side_table(@mutable prepared);
     let symbols: [u32; 1] = [0u32];
     let types: [u32; 1] = [0u32];
-    let flags: [bool; 1] = [true];
+    let flags: [bool8; 1] = [true];
     let values: [u64; 1] = [7u64];
     let spec: u32 = |pside|::register_application_with_consts(@mutable prepared, owner, 0, false, 1, @symbols[..], @types[..], @flags[..], @values[..]);
     mutable bindings: |instance_types|::Substitution;
@@ -5354,7 +5354,7 @@ public machine test_closed_array_equation_requires_both_operands()
     |pside|::init_prepared_side_table(@mutable prepared);
     let symbols: [u32; 2] = [0u32, 0u32];
     let structures: [u32; 2] = [actual, 0u32];
-    let constants: [bool; 2] = [false, true];
+    let constants: [bool8; 2] = [false, true];
     let values: [u64; 2] = [0u64, 2u64];
     let spec: u32 = |pside|::register_application_with_consts(@mutable prepared, owner, 0, false, 1, @symbols[..], @structures[..], @constants[..], @values[..]);
     let row: |lpir|::LoweredMachine = |lpir|::LoweredMachine { sym_id: owner, spec_id: spec, .. };
@@ -6145,7 +6145,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
         @mutable program
     );
     require_ok(|lpir|::domain_bounds(@program, held_sym as u64).complete);
-    let held_is_true: bool = match |lpir|::domain_bounds(@program, held_sym as u64).interval {
+    let held_is_true: bool8 = match |lpir|::domain_bounds(@program, held_sym as u64).interval {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 1i128,
         _ -> false
     };
@@ -6307,8 +6307,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
         program: @|lpir|::LoweredProgram,
         idx: u64,
         remaining: u64,
-        saw_write: bool
-    ) -> bool
+        saw_write: bool8
+    ) -> bool8
         terminates by remaining
         crashes? Trap {
         transition remaining == 0u64 || idx >= program.insts.length {

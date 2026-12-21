@@ -26,6 +26,6 @@ public machine equality_and_normalization_check_content_conservation(
 public machine equality_and_normalization_propositions_match(
     retained: |normalization|::RelationRow,
     requested: |normalization|::RelationRow
-) -> bool {
+) -> bool8 {
     |normalization|::propositions_match_normalized(retained, requested)
 }

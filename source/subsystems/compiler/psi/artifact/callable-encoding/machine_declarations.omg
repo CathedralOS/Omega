@@ -38,7 +38,7 @@ public data CheckedMachineSpecialization {
     template_callable: u32;
     template_semantic_declaration: u32;
     commitment: [u8; 32];
-    has_capture: bool;
+    has_capture: bool8;
     capture: CheckedMachineCapture;
 }
 
@@ -51,9 +51,9 @@ public data CheckedMachineDeclaration {
     callable: u32;
     result_type: u32;
     contract: [u8; 32];
-    published_may_suspend: bool;
-    published_may_block: bool;
-    has_specialization: bool;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
+    has_specialization: bool8;
     specialization: CheckedMachineSpecialization;
     crypto_round: u8;
 }
@@ -72,13 +72,13 @@ public data DecodeMachineDeclResult {
 
 public machine is_zero_digest(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(digest, 0)
 
     machine scan(
         digest: @[u8; 32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 32
         terminates by 32 - index {
         transition {
@@ -122,7 +122,7 @@ machine put_u8(
 machine put_bool(
     buf: @mutable [u8],
     off: u64,
-    v: bool
+    v: bool8
 ) -> EncodeResult {
     let b: u8 = match v {
         true -> 1u8,
@@ -488,7 +488,7 @@ machine read_digest(
     bytes: @[u8],
     reader: @mutable |cursor|::Cursor,
     output: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, reader, 32);
     transition span.ok && span.start <= span.end && span.end <= bytes.length && span.end - span.start == 32 {
         false -> false,

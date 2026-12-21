@@ -55,12 +55,12 @@ public data OptimizationRollbackReceipt [copy] {
 
 public data OptimizationRollbackSettlement [copy] {
     effective: |osel|::OptimizationSelections;
-    has_receipt: bool;
+    has_receipt: bool8;
     receipt: OptimizationRollbackReceipt;
 }
 
 public data DisplayFormatResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -86,7 +86,7 @@ public machine rollback_disable_all_psi(
 
 public machine rollback_is_empty(
     rollback: OptimizationRollback
-) -> bool {
+) -> bool8 {
     |osel|::opt_selections_is_empty(rollback.requested_disabled)
 }
 
@@ -129,8 +129,7 @@ public machine rollback_scope_validate(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= PAST_RULES
-        terminates by PAST_RULES - tag
-    {
+        terminates by PAST_RULES - tag {
         transition tag <= LAST_RULE {
             true ->
                 match (bits & |cat|::opt_bit(tag)) != 0u128 {
@@ -197,8 +196,7 @@ public machine rollback_from_exact_names(
         duplicate_mask: u128
     ) -> OptimizationRollbackBuildResult
         requires name_index <= starts.length && starts.length == ends.length
-        terminates by starts.length - name_index
-    {
+        terminates by starts.length - name_index {
         transition name_index < starts.length {
             true -> {
                 let name_start: u64 = starts[name_index];
@@ -261,8 +259,7 @@ public machine rollback_from_exact_names(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= PAST_RULES
-        terminates by PAST_RULES - tag
-    {
+        terminates by PAST_RULES - tag {
         transition tag <= LAST_RULE {
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u128 {
@@ -292,14 +289,14 @@ public machine rollback_receipt_new(
 
 machine mask_is_in_catalog(
     mask: u128
-) -> bool {
+) -> bool8 {
     (mask & OPT_ALL_MASK) == mask
 }
 
 public machine rollback_receipt_is_consistent(
     receipt: OptimizationRollbackReceipt
-) -> bool {
-    let valid_masks: bool = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
+) -> bool8 {
+    let valid_masks: bool8 = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
         && mask_is_in_catalog(receipt.effective.mask);
     let removed: u128 = receipt.build_selected.mask & receipt.requested_disabled.mask;
     valid_masks && receipt.actually_disabled.mask == removed && receipt.effective.mask == (receipt.build_selected.mask ^ removed)
@@ -333,7 +330,7 @@ public machine rollback_receipt_format_display(
     receipt: OptimizationRollbackReceipt,
     output: @mutable [u8]
 ) -> DisplayFormatResult {
-    let valid_masks: bool = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
+    let valid_masks: bool8 = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
         && mask_is_in_catalog(receipt.effective.mask);
     transition !valid_masks {
         true -> DisplayFormatResult { ok: false, len: 0u64 },
@@ -360,13 +357,12 @@ public machine rollback_receipt_format_display(
     machine measure_selections(
         mask: u128,
         tag: u8,
-        emitted: bool,
+        emitted: bool8,
         acc: u64
     ) -> u64
         requires tag >= 1u8 && tag <= PAST_RULES && acc <= 1000000u64
         ensures result <= 1000000u64
-        terminates by PAST_RULES - tag
-    {
+        terminates by PAST_RULES - tag {
         transition tag <= LAST_RULE {
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u128 {
@@ -415,8 +411,7 @@ public machine rollback_receipt_format_display(
         write_offset: u64,
         source_bytes: @[u8]
     ) -> DisplayFormatResult
-        requires write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64
-    {
+        requires write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
         transition write_offset + source_bytes.length <= output.length {
             true -> {
                 copy_loop(output, write_offset, source_bytes, 0u64);
@@ -436,8 +431,7 @@ public machine rollback_receipt_format_display(
             && write_offset <= 1000000000u64
             && source_bytes.length <= 1000000u64
             && write_offset + source_bytes.length <= output.length
-        terminates by source_bytes.length - byte_index
-    {
+        terminates by source_bytes.length - byte_index {
         transition byte_index < source_bytes.length {
             true -> {
                 output[write_offset + byte_index] = source_bytes[byte_index];
@@ -463,11 +457,10 @@ public machine rollback_receipt_format_display(
         current: DisplayFormatResult,
         mask: u128,
         tag: u8,
-        emitted: bool
+        emitted: bool8
     ) -> DisplayFormatResult
         requires tag >= 1u8 && tag <= PAST_RULES
-        terminates by PAST_RULES - tag
-    {
+        terminates by PAST_RULES - tag {
         transition tag <= LAST_RULE && current.ok {
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u128 {
@@ -491,8 +484,7 @@ public machine rollback_receipt_format_display(
         current: DisplayFormatResult,
         tag: u8
     ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= LAST_RULE
-    {
+        requires tag >= 1u8 && tag <= LAST_RULE {
         let write_offset: u64 = current.len;
         let name_length: u64 = |cat|::opt_name_len(tag);
         transition current.ok && write_offset <= 1000000000u64 && name_length <= 1024u64 {
@@ -507,8 +499,7 @@ public machine rollback_receipt_format_display(
         name_length: u64,
         tag: u8
     ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= LAST_RULE && write_offset <= 1000000000u64 && name_length <= 1024u64
-    {
+        requires tag >= 1u8 && tag <= LAST_RULE && write_offset <= 1000000000u64 && name_length <= 1024u64 {
         transition write_offset + name_length <= output.length {
             true -> {
                 let wrote: u64 = |cat|::opt_name_copy(tag, @mutable output[write_offset..write_offset + name_length]);

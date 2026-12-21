@@ -70,7 +70,7 @@ public data DecodeSubject [copy] {
 
 public data DecodeBigInt [copy] {
     code: u32;
-    negative: bool;
+    negative: bool8;
     word_count: u64;
     offset: u64;
 }
@@ -170,9 +170,9 @@ public machine read_u64_le(
 // --- BigIntField encode / decode + canonical magnitude check ---
 
 public machine bigint_words_canonical(
-    negative: bool,
+    negative: bool8,
     words: @[u64]
-) -> bool {
+) -> bool8 {
     match words.length == 0u64 {
         true -> !negative,
         false -> words[words.length - 1u64] != 0u64
@@ -202,7 +202,7 @@ machine write_words_loop(
 public machine encode_bigint(
     buf: @mutable [u8],
     offset: u64,
-    negative: bool,
+    negative: bool8,
     words: @[u64]
 ) -> DecodeCursor {
     transition {
@@ -268,7 +268,7 @@ public machine decode_bigint(
                         offset: offset
                     },
                 false -> {
-                    let negative: bool = neg_b == 1u8;
+                    let negative: bool8 = neg_b == 1u8;
                     let cnt: DecodeU32 = read_u32_le(buf, offset + 1u64);
                     match cnt.code == OK {
                         false -> DecodeBigInt {

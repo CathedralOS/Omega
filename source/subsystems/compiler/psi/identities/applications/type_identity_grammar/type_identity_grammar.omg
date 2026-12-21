@@ -36,7 +36,7 @@ public data SpanResult [copy] {
 }
 
 public data SchemaCountResult [copy] {
-    matched: bool;
+    matched: bool8;
     count: u32;
 }
 
@@ -54,8 +54,8 @@ public data EditRec [copy] {
 data Frame [copy] {
     kind: u32;
     start: u64;
-    flag_a: bool;
-    flag_b: bool;
+    flag_a: bool8;
+    flag_b: bool8;
 }
 
 const VALIDATE: u8 = 0u8;
@@ -88,13 +88,13 @@ data RawValueResult [copy] {
 // ASCII token predicate matching `framing::Reader::peek_token`.
 machine is_token_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8
 }
 
 machine is_hex_lower(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
 }
 
@@ -133,7 +133,7 @@ machine slice_eq(
     b: @[u8],
     b_start: u64,
     b_end: u64
-) -> bool
+) -> bool8
     requires a_start <= a_end
     requires a_end <= a.length
     requires b_start <= b_end
@@ -152,7 +152,7 @@ machine slice_eq(
         b: @[u8],
         b_idx: u64,
         b_end: u64
-    ) -> bool
+    ) -> bool8
         requires a_idx <= a_end
         requires a_end <= a.length
         requires b_idx <= b_end
@@ -174,7 +174,7 @@ machine token_eq(
     start: u64,
     end: u64,
     pat: @[u8]
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= text.length {
     slice_eq(text, start, end, pat, 0u64, pat.length)
@@ -324,7 +324,7 @@ machine validate_digest_atom(
         idx: u64,
         end: u64,
         next_pos: u64,
-        all_zero: bool
+        all_zero: bool8
     ) -> U32Result
         requires idx <= end
         requires end <= text.length
@@ -379,10 +379,10 @@ machine parse_nominal_body(
     ensures result.position <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
     let owner_start: u64 = pos;
-    let is_pkg: bool = token_eq(text, pos, tok_end, "package-owner");
-    let is_tc_src: bool = token_eq(text, pos, tok_end, "toolchain-source-owner");
-    let is_tc: bool = token_eq(text, pos, tok_end, "toolchain-owner");
-    let is_unres: bool = token_eq(text, pos, tok_end, "unresolved-owner");
+    let is_pkg: bool8 = token_eq(text, pos, tok_end, "package-owner");
+    let is_tc_src: bool8 = token_eq(text, pos, tok_end, "toolchain-source-owner");
+    let is_tc: bool8 = token_eq(text, pos, tok_end, "toolchain-owner");
+    let is_unres: bool8 = token_eq(text, pos, tok_end, "unresolved-owner");
     match is_unres {
         true -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
         false ->
@@ -467,9 +467,9 @@ machine parse_declared_region(
     requires pos <= text.length
     ensures result.position <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
-    let is_region: bool = token_eq(text, pos, tok_end, "region");
-    let is_elided: bool = token_eq(text, pos, tok_end, "elided-region");
-    let is_unresolved: bool = token_eq(text, pos, tok_end, "unresolved-region");
+    let is_region: bool8 = token_eq(text, pos, tok_end, "region");
+    let is_elided: bool8 = token_eq(text, pos, tok_end, "elided-region");
+    let is_unresolved: bool8 = token_eq(text, pos, tok_end, "unresolved-region");
     match is_elided || is_unresolved {
         true -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: pos },
         false ->
@@ -663,7 +663,7 @@ machine run_type_parser(
                 // Parse a TypeForm at `pos`.
                 let type_start: u64 = pos;
                 let tok_end: u64 = peek_token_end(text, pos);
-                let is_constrained: bool = token_eq(text, pos, tok_end, "constrained");
+                let is_constrained: bool8 = token_eq(text, pos, tok_end, "constrained");
                 match sp >= frames.length {
                     true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: pos },
                     false -> {
@@ -1527,10 +1527,10 @@ machine run_type_parser(
                                                                                         match text[pos] != 41u8 {
                                                                                             true -> ParseResult { status: ERR_MALFORMED, position: pos },
                                                                                             false -> {
-                                                                                                let need_named_edit: bool = top.flag_a && !top.flag_b
+                                                                                                let need_named_edit: bool8 = top.flag_a && !top.flag_b
                                                                                                     && purpose == ERASE_SCHEMA;
                                                                                                 let ec: u64 = projection.edits;
-                                                                                                let span_ok: bool = !need_named_edit || (top.start <= text.length
+                                                                                                let span_ok: bool8 = !need_named_edit || (top.start <= text.length
                                                                                                     && text.length - top.start >= 7u64);
                                                                                                 match !span_ok {
                                                                                                     true -> ParseResult { status: ERR_MALFORMED, position: pos },
@@ -1792,7 +1792,7 @@ machine sort_regions(
         regions: @[RegionRec],
         count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= regions.length
         requires i >= 1u64 && i <= count
         terminates by count - i {
@@ -1903,7 +1903,7 @@ machine sort_edits(
         edits: @[EditRec],
         count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= edits.length
         requires i >= 1u64 && i <= count
         terminates by count - i {
@@ -1997,7 +1997,7 @@ machine matches_with_edits(
     target: @[u8],
     edits: @[EditRec],
     edit_count: u64
-) -> bool
+) -> bool8
     requires edit_count <= edits.length {
     walk(source, target, edits, edit_count, 0u64, 0u64, 0u64)
 
@@ -2009,7 +2009,7 @@ machine matches_with_edits(
         idx: u64,
         src_pos: u64,
         tgt_pos: u64
-    ) -> bool
+    ) -> bool8
         requires edit_count <= edits.length
         requires idx <= edit_count
         requires src_pos <= source.length
@@ -2144,8 +2144,8 @@ public machine exact_type_describes(
     declared: @[u8],
     exact: @[u8],
     edits: @mutable [EditRec]
-) -> bool {
-    let same: bool = slice_eq(declared, 0u64, declared.length, exact, 0u64, exact.length);
+) -> bool8 {
+    let same: bool8 = slice_eq(declared, 0u64, declared.length, exact, 0u64, exact.length);
     let purpose: u8 = match same {
         true -> CHECK_EXACT,
         false -> PROJECT_OWNERS
@@ -2163,7 +2163,7 @@ public machine exact_type_describes(
 public machine schema_carrier_region_count(
     declared: @[u8],
     carrier: @[u8],
-    has_first: bool,
+    has_first: bool8,
     first_region: u32,
     regions: @mutable [RegionRec],
     edits: @mutable [EditRec]
@@ -2175,7 +2175,7 @@ public machine schema_carrier_region_count(
     transition {
         parsed.status != ERR_OK || rc > regions.length || ec > edits.length || rc > 4294967295u64 -> SchemaCountResult { matched: false, count: 0u32 },
         _ -> {
-            let sequential: bool = match has_first {
+            let sequential: bool8 = match has_first {
                 false -> true,
                 true -> {
                     sort_regions(regions, rc);
@@ -2200,7 +2200,7 @@ public machine schema_carrier_region_count(
         count: u64,
         first: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= regions.length
         requires idx <= count
         terminates by count - idx {
@@ -2249,8 +2249,8 @@ public machine compiler_type_atom_span(
                                     match identity.length < 25u64 || ns > identity.length - 25u64 || ne < ns + 25u64 {
                                         true -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 },
                                         false -> {
-                                            let pfx_ok: bool = slice_eq(identity, ns, ns + 21u64, "compiler-type\\(atom\\(", 0u64, 21u64);
-                                            let sfx_ok: bool = slice_eq(identity, ne - 4u64, ne, "\\)\\)", 0u64, 4u64);
+                                            let pfx_ok: bool8 = slice_eq(identity, ns, ns + 21u64, "compiler-type\\(atom\\(", 0u64, 21u64);
+                                            let sfx_ok: bool8 = slice_eq(identity, ne - 4u64, ne, "\\)\\)", 0u64, 4u64);
                                             match pfx_ok && sfx_ok {
                                                 true -> SpanResult { status: ERR_OK, start: ns + 21u64, end: ne - 4u64 },
                                                 false -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 }

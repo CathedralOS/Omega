@@ -12,8 +12,8 @@ public const ARG_MALFORMED: u64 = 2u64;
 public data CallParamSpec [copy] {
     place_id: u64;
     structural_type: u64;
-    is_owned: bool;
-    is_scalar_array: bool;
+    is_owned: bool8;
+    is_scalar_array: bool8;
 }
 
 public data CarrierPartition [copy] {
@@ -21,7 +21,7 @@ public data CarrierPartition [copy] {
     opaque_len: u64;
     array_places: [u64; 8];
     array_len: u64;
-    skipped_boundary_prep: bool;
+    skipped_boundary_prep: bool8;
 }
 
 public data PartitionOutcome [copy] {
@@ -30,7 +30,7 @@ public data PartitionOutcome [copy] {
 }
 
 machine pick_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -58,7 +58,7 @@ machine set_u64_8(
 }
 
 machine empty_partition(
-    skipped: bool
+    skipped: bool8
 ) -> CarrierPartition {
     let z: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     CarrierPartition {
@@ -158,7 +158,7 @@ machine contains_place(
     idx: u64,
     len: u64,
     place: u64
-) -> bool
+) -> bool8
     requires idx <= MAX_CALL_PARAMS
     terminates by MAX_CALL_PARAMS - idx {
     transition (idx >= len || idx >= MAX_CALL_PARAMS) {
@@ -179,7 +179,7 @@ public machine validate_carrier_partition(
     params: [CallParamSpec; 8],
     param_count: u64,
     part: CarrierPartition
-) -> bool {
+) -> bool8 {
     transition (param_count > MAX_CALL_PARAMS || part.opaque_len > MAX_CALL_PARAMS || part.array_len > MAX_CALL_PARAMS) {
         true -> false,
         false -> {
@@ -196,7 +196,7 @@ machine params_has_place_before(
     scan_idx: u64,
     limit: u64,
     place: u64
-) -> bool
+) -> bool8
     requires limit <= MAX_CALL_PARAMS
     requires scan_idx <= limit
     terminates by limit - scan_idx {
@@ -217,7 +217,7 @@ machine validate_partition_loop(
     count: u64,
     part: CarrierPartition,
     opaque_cursor: u64
-) -> bool
+) -> bool8
     requires idx <= MAX_CALL_PARAMS
     requires count <= MAX_CALL_PARAMS
     requires opaque_cursor <= MAX_CALL_PARAMS
@@ -229,10 +229,10 @@ machine validate_partition_loop(
         false -> {
             let p: CallParamSpec = params[idx];
             let pid: u64 = p.place_id;
-            let expected_array: bool = p.is_scalar_array && p.is_owned;
-            let in_opaque: bool = contains_place(part.opaque_places, 0u64, part.opaque_len, pid);
-            let in_array: bool = contains_place(part.array_places, 0u64, part.array_len, pid);
-            let dup_param: bool = params_has_place_before(params, 0u64, idx, pid);
+            let expected_array: bool8 = p.is_scalar_array && p.is_owned;
+            let in_opaque: bool8 = contains_place(part.opaque_places, 0u64, part.opaque_len, pid);
+            let in_array: bool8 = contains_place(part.array_places, 0u64, part.array_len, pid);
+            let dup_param: bool8 = params_has_place_before(params, 0u64, idx, pid);
             transition (dup_param || in_opaque == in_array || in_array != expected_array) {
                 true -> false,
                 false -> {
@@ -264,7 +264,7 @@ public data PartitionSliceOutcome [copy] {
     status: u64;
     opaque_len: u64;
     array_len: u64;
-    skipped_boundary_prep: bool;
+    skipped_boundary_prep: bool8;
 }
 
 machine partition_call_arguments_slice_loop(
@@ -348,7 +348,7 @@ machine preflight_partition_call_arguments_slice_loop(
     opaque_len: u64,
     array_cap: u64,
     array_len: u64
-) -> bool
+) -> bool8
     requires param_count <= params.length
     requires param_index <= param_count
     requires opaque_len <= opaque_cap
@@ -455,7 +455,7 @@ machine contains_place_slice(
     entry_index: u64,
     entry_count: u64,
     place: u64
-) -> bool
+) -> bool8
     requires entry_count <= places.length
     requires entry_index <= entry_count
     terminates by entry_count - entry_index {
@@ -475,7 +475,7 @@ machine params_slice_has_place_before(
     scan_index: u64,
     limit: u64,
     place: u64
-) -> bool
+) -> bool8
     requires limit <= params.length
     requires scan_index <= limit
     terminates by limit - scan_index {
@@ -499,7 +499,7 @@ machine validate_partition_slice_loop(
     array_places: @[u64],
     array_len: u64,
     opaque_cursor: u64
-) -> bool
+) -> bool8
     requires param_count <= params.length
     requires param_index <= param_count
     requires opaque_len <= opaque_places.length
@@ -511,10 +511,10 @@ machine validate_partition_slice_loop(
         false -> {
             let param: CallParamSpec = params[param_index];
             let place_id: u64 = param.place_id;
-            let expected_array: bool = param.is_scalar_array && param.is_owned;
-            let in_opaque: bool = contains_place_slice(opaque_places, 0u64, opaque_len, place_id);
-            let in_array: bool = contains_place_slice(array_places, 0u64, array_len, place_id);
-            let dup_param: bool = params_slice_has_place_before(params, 0u64, param_index, place_id);
+            let expected_array: bool8 = param.is_scalar_array && param.is_owned;
+            let in_opaque: bool8 = contains_place_slice(opaque_places, 0u64, opaque_len, place_id);
+            let in_array: bool8 = contains_place_slice(array_places, 0u64, array_len, place_id);
+            let dup_param: bool8 = params_slice_has_place_before(params, 0u64, param_index, place_id);
             transition (dup_param || in_opaque == in_array || in_array != expected_array) {
                 true -> false,
                 false -> {
@@ -565,7 +565,7 @@ public machine validate_carrier_partition_slices(
     opaque_len: u64,
     array_places: @[u64],
     array_len: u64
-) -> bool {
+) -> bool8 {
     transition (param_count > params.length || opaque_len > opaque_places.length || array_len > array_places.length) {
         true -> false,
         false -> {

@@ -71,29 +71,29 @@ public data PrivateEntryRamMatchResult [copy] {
 }
 
 public data UnavailabilityClassification [copy] {
-    comparison_unavailable: bool;
-    unavailable_before_guest_effects: bool;
+    comparison_unavailable: bool8;
+    unavailable_before_guest_effects: bool8;
 }
 
 public data ContainmentRequestSummary [copy] {
-    artifact_matches_admission: bool;
-    has_native_provider: bool;
-    has_native_services: bool;
+    artifact_matches_admission: bool8;
+    has_native_provider: bool8;
+    has_native_services: bool8;
     filesystem_kind: u8;
-    has_output_limits: bool;
+    has_output_limits: bool8;
 }
 
 public data CohortSessionRequestSummary [copy] {
-    has_containment: bool;
-    has_explicit_entry: bool;
-    artifact_matches: bool;
-    target_matches: bool;
-    x86_flags_match: bool;
-    memory_ordering_matches: bool;
-    provisions_match: bool;
-    has_provider_proposal: bool;
-    cohort_terminal_matches: bool;
-    has_private_entry_ram: bool;
+    has_containment: bool8;
+    has_explicit_entry: bool8;
+    artifact_matches: bool8;
+    target_matches: bool8;
+    x86_flags_match: bool8;
+    memory_ordering_matches: bool8;
+    provisions_match: bool8;
+    has_provider_proposal: bool8;
+    cohort_terminal_matches: bool8;
+    has_private_entry_ram: bool8;
 }
 
 public data WorkQuantumScheduleSummary [copy] {
@@ -129,12 +129,12 @@ public machine validate_linux_cli_signature(
     scalar_parameter_count: u64,
     structural_parameter_count: u64,
     access_view_input_count: u64,
-    parameter_is_shared_borrow: bool,
-    element_view_is_shared_readable: bool,
-    element_is_shared_readable_bytes: bool
+    parameter_is_shared_borrow: bool8,
+    element_view_is_shared_readable: bool8,
+    element_is_shared_readable_bytes: bool8
 ) -> u8
     reaches none {
-    let valid_signature: bool = scalar_parameter_count == 0u64 && structural_parameter_count == 1u64 && access_view_input_count == 0u64 && parameter_is_shared_borrow
+    let valid_signature: bool8 = scalar_parameter_count == 0u64 && structural_parameter_count == 1u64 && access_view_input_count == 0u64 && parameter_is_shared_borrow
         && element_view_is_shared_readable && element_is_shared_readable_bytes;
     match valid_signature {
         true -> ENTRY_STATUS_OK_LINUX_CLI,
@@ -286,7 +286,7 @@ public machine match_private_entry_ram_recipes(
                         },
                     false -> {
                         let recipe: PrivateEntryRamRecipeSummary = recipe_list[recipe_index];
-                        let matches_invocation: bool = recipe.terminal_identity_hash == terminal_hash && recipe.machine_id == machine_id && recipe.carrier_type_id == carriers[parameter_index];
+                        let matches_invocation: bool8 = recipe.terminal_identity_hash == terminal_hash && recipe.machine_id == machine_id && recipe.carrier_type_id == carriers[parameter_index];
                         match matches_invocation {
                             false -> PrivateEntryRamMatchResult {
                                     status: ENTRY_STATUS_ERR_RECIPE_MISMATCH,
@@ -304,11 +304,11 @@ public machine match_private_entry_ram_recipes(
 // Mirrors `execution.rs::TerminalRuntimeError::{comparison_unavailable, unavailable_before_guest_effects}`.
 public machine classify_runtime_error_unavailability(
     error_class: u8,
-    is_native_provider_retirement: bool,
-    is_unsupported_interpret_error: bool
+    is_native_provider_retirement: bool8,
+    is_unsupported_interpret_error: bool8
 ) -> UnavailabilityClassification
     reaches none {
-    let comparison_unavailable: bool = match error_class == ERROR_CLASS_MISSING_PROVISION {
+    let comparison_unavailable: bool8 = match error_class == ERROR_CLASS_MISSING_PROVISION {
         true -> true,
         false ->
             match error_class == ERROR_CLASS_REQUIREMENTS || error_class == ERROR_CLASS_ARTIFACT_EXECUTION || error_class == ERROR_CLASS_INSTANCE_EXECUTION {
@@ -316,7 +316,7 @@ public machine classify_runtime_error_unavailability(
                 false -> false
             }
     };
-    let unavailable_before_guest_effects: bool = match error_class == ERROR_CLASS_INSTANCE_EXECUTION {
+    let unavailable_before_guest_effects: bool8 = match error_class == ERROR_CLASS_INSTANCE_EXECUTION {
         true -> false,
         false ->
             match error_class == ERROR_CLASS_MISSING_PROVISION && is_native_provider_retirement {
@@ -343,7 +343,7 @@ public machine validate_containment_request(
             match summary.has_native_provider || summary.has_native_services {
                 true -> CONTAINMENT_ERR_NATIVE_ACCESS,
                 false -> {
-                    let filesystem_containable: bool = summary.filesystem_kind == FILESYSTEM_UNPROVIDED || summary.filesystem_kind == FILESYSTEM_STANDARD_STREAMS_ONLY
+                    let filesystem_containable: bool8 = summary.filesystem_kind == FILESYSTEM_UNPROVIDED || summary.filesystem_kind == FILESYSTEM_STANDARD_STREAMS_ONLY
                         || summary.filesystem_kind == FILESYSTEM_MAPPED;
                     match !filesystem_containable {
                         true -> CONTAINMENT_ERR_FILESYSTEM_UNCONTAINABLE,
@@ -364,7 +364,7 @@ public machine validate_cohort_session_request(
     summary: CohortSessionRequestSummary
 ) -> u8
     reaches none {
-    let request_disagrees: bool = summary.has_containment || summary.has_explicit_entry || !summary.artifact_matches || !summary.target_matches
+    let request_disagrees: bool8 = summary.has_containment || summary.has_explicit_entry || !summary.artifact_matches || !summary.target_matches
         || !summary.x86_flags_match || !summary.memory_ordering_matches || !summary.provisions_match || summary.has_provider_proposal;
     match request_disagrees {
         true -> COHORT_ERR_REQUEST_DISAGREES,

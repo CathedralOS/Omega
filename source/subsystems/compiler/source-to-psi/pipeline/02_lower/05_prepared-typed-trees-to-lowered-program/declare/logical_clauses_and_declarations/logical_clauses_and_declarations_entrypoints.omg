@@ -17,9 +17,9 @@ public machine plan_declaration_pass(
     req_count: u64,
     pred_def_count: u64,
     conformance_count: u64,
-    has_decl_contracts: bool,
-    all_applied_self: bool,
-    has_direct_conformers: bool
+    has_decl_contracts: bool8,
+    all_applied_self: bool8,
+    has_direct_conformers: bool8
 ) -> |d|::DeclarePassPlan {
     |d|::plan_declaration_pass(
         machine_ids,
@@ -43,15 +43,15 @@ public machine merge_reference_access(
 
 public machine is_mutable_reference(
     access: u64
-) -> bool {
+) -> bool8 {
     |l|::is_mutable_reference(access)
 }
 
 public machine resolve_address_carrier(
     ctx_kind: u64,
     target_bits: u64,
-    has_binding_model: bool,
-    binding_is_mathematical: bool,
+    has_binding_model: bool8,
+    binding_is_mathematical: bool8,
     binding_bits: u64
 ) -> |l|::AddressCarrierResult {
     |l|::resolve_address_carrier(ctx_kind, target_bits, has_binding_model, binding_is_mathematical, binding_bits)

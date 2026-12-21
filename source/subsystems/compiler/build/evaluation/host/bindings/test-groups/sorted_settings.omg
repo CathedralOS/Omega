@@ -1,7 +1,7 @@
 // Both setting tables must validate the entire live prefix before writing.
 // Track the first possible replacement or insertion while checking key order.
 public data Search [copy] {
-    invalid: bool;
+    invalid: bool8;
     previous: u64;
     index: u64;
 }
@@ -12,8 +12,7 @@ public machine observe(
     key: u64,
     target: u64
 ) -> Search
-    requires seen > 0
-{
+    requires seen > 0 {
     Search {
         invalid: search.invalid || (seen > 1 && key <= search.previous),
         previous: key,

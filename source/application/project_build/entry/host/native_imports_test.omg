@@ -27,7 +27,7 @@ public trait NativeImportTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -119,8 +119,8 @@ machine declaration(
     label: @[u8],
     first: @[u8],
     second: @[u8],
-    elf: bool,
-    ordinal: bool
+    elf: bool8,
+    ordinal: bool8
 )
     crashes? Trap {
     f.writer = |wire|::writer_new();
@@ -249,7 +249,7 @@ machine write(
 machine commit(
     f: @mutable Fixture,
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let result: |tickets|::Result = |adapter|::commit(
         @mutable f.host,
         f.owner,

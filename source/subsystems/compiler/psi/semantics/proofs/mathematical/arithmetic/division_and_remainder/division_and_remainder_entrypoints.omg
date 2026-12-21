@@ -30,7 +30,7 @@ public machine eval_nat_rem(
 public machine verify_int_quot_rem_identity(
     dividend: i64,
     divisor: i64
-) -> bool {
+) -> bool8 {
     |dr|::verify_int_quot_rem_identity(dividend, divisor)
 }
 
@@ -50,7 +50,7 @@ public machine count_reachable_assumptions_from_decl_into(
     root_declaration: u32,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64,
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     term_stack: @mutable [u32],
     term_step_budget: u64,

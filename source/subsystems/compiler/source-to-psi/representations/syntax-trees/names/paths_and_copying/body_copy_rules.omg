@@ -13,13 +13,13 @@ public data SpanCopyMode [copy] {
 }
 
 public data ConstNormalizationCopyPlan [copy] {
-    copy_normalization: bool;
-    copy_authored_expression: bool;
-    copy_materialized_expression: bool;
+    copy_normalization: bool8;
+    copy_authored_expression: bool8;
+    copy_materialized_expression: bool8;
 }
 
 public machine decide_supplied_type_disposition(
-    from_lexical_binder: bool,
+    from_lexical_binder: bool8,
     alias_origin_count: u64
 ) -> SuppliedTypeDisposition {
     match !from_lexical_binder && alias_origin_count == 0u64 {
@@ -29,9 +29,9 @@ public machine decide_supplied_type_disposition(
 }
 
 public machine plan_const_normalization_copy(
-    has_normalization: bool,
-    authored_expr_valid: bool,
-    materialized_expr_valid: bool
+    has_normalization: bool8,
+    authored_expr_valid: bool8,
+    materialized_expr_valid: bool8
 ) -> ConstNormalizationCopyPlan {
     match has_normalization {
         false -> ConstNormalizationCopyPlan {
@@ -50,7 +50,7 @@ public machine plan_const_normalization_copy(
 
 public machine choose_span_copy_mode(
     count: u64,
-    transforms_elements: bool
+    transforms_elements: bool8
 ) -> SpanCopyMode {
     match count == 0u64 {
         true -> SpanCopyMode::SkipEmpty,
@@ -66,13 +66,13 @@ public machine choose_span_copy_mode(
 public machine needs_static_name_lookup(
     exact_sub_count: u64,
     scoped_arg_count: u64
-) -> bool {
+) -> bool8 {
     exact_sub_count > 0u64 || scoped_arg_count > 0u64
 }
 
 public machine name_expression_needs_application_remap(
-    has_application: bool
-) -> bool {
+    has_application: bool8
+) -> bool8 {
     has_application
 }
 
@@ -134,7 +134,7 @@ public machine append_statement_handle(
     destination: @mutable [|rel|::PageHandle],
     generation: u32,
     statement: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let start: |rel|::PageHandle = row.span.start;
     transition {
         row.written >= row.span.count || statement.arena_index == 0u32 -> false,
@@ -223,7 +223,7 @@ public machine copy_expression_handle_list(
         row: @mutable [|rel|::PageHandle],
         copies: @[ExpressionCopy],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= source.length && source.length <= row.length
         terminates by source.length - index {
         transition index < source.length {
@@ -270,7 +270,7 @@ public machine copy_match_captures(
         row: @mutable [|rel|::PageHandle],
         copies: @[MatchSubjectCopy],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= source.length && source.length <= row.length
         terminates by source.length - index {
         transition index < source.length {
@@ -329,7 +329,7 @@ public machine copy_match_arms(
         copied_patterns: @[|rel|::PageHandleSpan],
         expression_copies: @[ExpressionCopy],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= source.length && source.length <= row.length && source.length == copied_patterns.length
         terminates by source.length - index {
         transition index < source.length {
@@ -388,7 +388,7 @@ public machine copy_struct_field_span(
         row: @mutable [|values|::TableStructLiteralField],
         copies: @[ExpressionCopy],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= source.length && source.length <= row.length
         terminates by source.length - index {
         transition index < source.length {
@@ -436,18 +436,18 @@ public machine copy_match_fields(
         row: @mutable [|values|::TableMatchField],
         expression_copies: @[ExpressionCopy],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= source.length && source.length <= row.length
         terminates by source.length - index {
         transition index < source.length {
             false -> true,
             true -> {
                 mutable field: |values|::TableMatchField = source[index];
-                let resolved: bool = match field.action {
+                let resolved: bool8 = match field.action {
                     |values|::MatchFieldAction::Equal { value } -> {
                         let copied: |rel|::PageHandle = copied_expression(expression_copies, value);
                         // The binding reads field.action, so check the source before replacing it.
-                        let valid: bool = value.arena_index == 0u32 || copied.arena_index != 0u32;
+                        let valid: bool8 = value.arena_index == 0u32 || copied.arena_index != 0u32;
                         field.action = |values|::MatchFieldAction::Equal { value: copied };
                         valid
                     },

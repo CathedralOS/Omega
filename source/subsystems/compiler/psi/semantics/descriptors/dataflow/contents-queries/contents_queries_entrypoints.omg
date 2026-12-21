@@ -31,7 +31,7 @@ public machine cq_original_descriptor(
 // 3. target_replacement_policy.omg
 public machine cq_evaluate_replacement_targets(
     targets: @[|fptr|::PayloadTargetKey],
-    incoming_is_symbolic: bool
+    incoming_is_symbolic: bool8
 ) -> |trp|::ReplacementDecision {
     |trp|::evaluate_replacement_targets(targets, incoming_is_symbolic)
 }

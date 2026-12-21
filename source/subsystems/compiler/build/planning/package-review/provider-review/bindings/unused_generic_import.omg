@@ -26,7 +26,7 @@ public data Lookup [copy] {
 machine valid_text(
     span: |custody|::TextSpan,
     text: @[u8]
-) -> bool {
+) -> bool8 {
     span.len > 0 && span.start <= text.length && span.len <= text.length - span.start
 }
 

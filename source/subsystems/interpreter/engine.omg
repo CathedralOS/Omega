@@ -74,9 +74,9 @@ public data CapturedExecution [copy] {
     event: RunEvent;
     stdout_length: u64;
     stderr_length: u64;
-    stdout_overflow: bool;
-    stderr_overflow: bool;
-    can_exit: bool;
+    stdout_overflow: bool8;
+    stderr_overflow: bool8;
+    can_exit: bool8;
 }
 
 data ValueDecl [copy] {
@@ -193,13 +193,13 @@ machine read_u128_le(
 // here even when its projection in the module report has no obligations.
 machine direct_operation(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == 33u8 || tag == 34u8 || tag == 39u8 || tag == 41u8 || tag == 50u8
 }
 
 machine local_operation(
     tag: u8
-) -> bool {
+) -> bool8 {
     transition {
         tag == 45u8 || tag == 65u8 || tag == 99u8 || tag == 153u8 -> true,
         tag == 58u8 || tag == 59u8 || tag == 60u8 || tag == 86u8 || tag == 100u8 || tag == 106u8 -> true,
@@ -218,7 +218,7 @@ machine local_operation(
 
 machine local_terminator(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == 2u8 || tag == 4u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 18u8
 }
 
@@ -230,12 +230,12 @@ data OperationSite [copy] {
     tag: u8;
     payload: u64;
     trailer_offset: u64;
-    crossing: bool;
-    has_scalar: bool;
+    crossing: bool8;
+    has_scalar: bool8;
     scalar_id: u64;
     scalar_type: |places|::ScalarTypeWire;
     scalar_qualifications: u64;
-    has_place: bool;
+    has_place: bool8;
     place_id: u64;
     place_type: u64;
     multiplicity: u8;
@@ -316,7 +316,7 @@ machine admitted_operation(
     site: OperationSite,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow]
-) -> bool {
+) -> bool8 {
     transition {
         site.status != |codec|::CODEC_OK || site.crossing -> false,
         site.tag == 139u8 -> !site.has_place && |dispatch|::scalar_payload(semantic, site.payload, site.trailer_offset),
@@ -419,7 +419,7 @@ machine skip_ops_for_index(
             let site: OperationSite = read_operation(reader, semantic);
             // The package's synthetic handler tests also build this index.
             // Only admitted_operation can authorize actual dispatch.
-            let synthetic: bool = site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8;
+            let synthetic: bool8 = site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8;
             transition {
                 site.status != |codec|::CODEC_OK -> site.status,
                 site.crossing -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -433,7 +433,7 @@ machine skip_ops_for_index(
 
 machine supported_request(
     site: OperationSite
-) -> bool {
+) -> bool8 {
     transition {
         site.tag != 35 || site.crossing -> false,
         site.has_place ->
@@ -451,7 +451,7 @@ machine index_request(
     site: OperationSite,
     calls: @[|requests|::Site],
     seen: @mutable u64
-) -> bool {
+) -> bool8 {
     let at: u64 = $seen;
     transition {
         !supported_request(site) -> false,
@@ -476,7 +476,7 @@ machine index_request(
 machine read_block_count(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    is_entry: bool
+    is_entry: bool8
 ) -> |wire|::ReadU32Result {
     let status: u8 = match {
         |machine_body|::skip_value_declarations_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -686,7 +686,7 @@ machine shared_byte_type(
 
 machine is_shared_bytes(
     carrier: |sfield|::ByteSequenceCarrierRecord
-) -> bool {
+) -> bool8 {
     carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW
 }
 
@@ -753,7 +753,7 @@ machine index_case_list_loop(
     owner_type_id: u64,
     vm: @mutable |st|::InterpreterState,
     slot: u64,
-    first: bool,
+    first: bool8,
     remaining: u64
 ) -> u8
     requires slot < vm.zero_shapes.length
@@ -951,7 +951,7 @@ data ZeroFrame [copy] {
     cursor: u64;
     prior_cases: u64;
     prior_byte_fields: u64;
-    materialize_input: bool;
+    materialize_input: bool8;
 }
 
 data ZeroStep [copy] {
@@ -1045,7 +1045,7 @@ machine next_zero_step(
                         false -> ZeroStep::Invalid,
                         true -> {
                             let child: u64 = vm.field_target_types[index];
-                            let payload: bool = index >= shape.payload_start;
+                            let payload: bool8 = index >= shape.payload_start;
                             let base: |st|::PathKey = match payload {
                                 true -> |st|::path_append(frame.path, |st|::SEG_KIND_CASE, shape.case_id),
                                 false -> frame.path
@@ -1084,8 +1084,8 @@ machine establish_zero_cases(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     home: |st|::PlaceBinding,
-    materialize_input: bool
-) -> bool {
+    materialize_input: bool8
+) -> bool8 {
     mutable frames: [ZeroFrame; 9];
     frames[0] = ZeroFrame {
         type_id: home.type_id,
@@ -1104,7 +1104,7 @@ machine establish_zero_cases(
         frames: @mutable [ZeroFrame; 9],
         depth: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires depth < frames.length
         terminates by remaining {
         transition remaining == 0 {
@@ -1197,7 +1197,7 @@ machine lookup_elem_target_type(
 machine is_handle_type(
     stypes: @[|structural|::StructuralRow],
     type_id: u64
-) -> bool {
+) -> bool8 {
     let lu: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0u64);
     transition lu.found && lu.index < stypes.length {
         false -> false,
@@ -1218,7 +1218,7 @@ machine bind_value_decl_params_loop(
     vm: @mutable |st|::InterpreterState,
     idx: u64,
     total: u64
-) -> bool
+) -> bool8
     requires idx <= total
     terminates by total - idx {
     transition idx >= total {
@@ -1248,7 +1248,7 @@ machine parameter_type_matches(
     stypes: @[|structural|::StructuralRow],
     binding: |st|::PlaceBinding,
     formal: u64
-) -> bool {
+) -> bool8 {
     transition {
         binding.type_id == 0 || formal == 0 -> false,
         binding.kind != |st|::PLACE_ELEM_VIEW -> binding.type_id == formal,
@@ -1276,10 +1276,10 @@ machine bind_struct_param_rows_loop(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    call: bool,
+    call: bool8,
     idx: u64,
     total: u64
-) -> bool
+) -> bool8
     requires idx <= total
     terminates by total - idx {
     transition idx >= total {
@@ -1320,9 +1320,9 @@ machine bind_struct_param_rows_loop(
                     // Keep the caller's projected type and borrow mode. A formal
                     // declaration cannot supply missing type evidence or upgrade a loan.
                     let b: |st|::PlaceBinding = vm.tmp_places[idx];
-                    let matches: bool = (pos.value as u64) == idx && b.access == acc.value && parameter_type_matches(semantic, vm, stypes, b, ty_id.value)
+                    let matches: bool8 = (pos.value as u64) == idx && b.access == acc.value && parameter_type_matches(semantic, vm, stypes, b, ty_id.value)
                         && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK;
-                    let bound: bool = match {
+                    let bound: bool8 = match {
                         !matches -> false,
                         call -> |st|::bind_argument(vm, place_id.value, b, mult.value),
                         _ -> |st|::frame_set_place(vm, place_id.value, b)
@@ -1344,10 +1344,10 @@ machine enter_block(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     target_block_id: u64,
-    is_entry: bool,
+    is_entry: bool8,
     in_scalars: u64,
     in_structs: u64
-) -> bool {
+) -> bool8 {
     transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
         false -> false,
         true -> {
@@ -1424,8 +1424,8 @@ machine push_call_frame(
     callee_machine_id: u64,
     in_scalars: u64,
     in_structs: u64,
-    no_normal: bool
-) -> bool {
+    no_normal: bool8
+) -> bool8 {
     let found: |st|::IndexLookupResult = |st|::find_machine_index(machines, callee_machine_id);
     transition found.found && found.index < machines.length && vm.frame_depth < |st|::MAX_CALL_DEPTH {
         false -> false,
@@ -1457,7 +1457,7 @@ machine push_call_frame(
             let cells: u64 = vm.cell_count;
             let cases: u64 = vm.case_count;
             let fields: u64 = vm.byte_field_count;
-            let bound: bool = bind_arguments(semantic, stypes, vm, m, in_scalars, in_structs);
+            let bound: bool8 = bind_arguments(semantic, stypes, vm, m, in_scalars, in_structs);
             // A refused call must not leave a partially bound callee active.
             match bound {
                 true -> true,
@@ -1482,7 +1482,7 @@ machine push_call_frame(
         m: |catalog|::MachineEntryRow,
         in_scalars: u64,
         in_structs: u64
-    ) -> bool {
+    ) -> bool8 {
         mutable pr: |wire|::WireReader = |wire|::WireReader { offset: m.contract.parameters_start };
         let pcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable pr, semantic);
         transition pcnt.status == |codec|::CODEC_OK && (pcnt.value as u64) == in_scalars {
@@ -1515,14 +1515,14 @@ machine push_call_frame(
 // The host can request fresh storage, never an alias into a previous run.
 // A zero type selects the ordinary nullary application path.
 public data RecordInputs [copy] {
-    has_scalar: bool;
+    has_scalar: bool8;
     scalar: |st|::ScalarFieldOverride;
     // A zero field ID means absent. A present field can hold an empty list.
     sequence_field_id: u64;
 }
 
 data EntryInput [copy] {
-    linux_cli: bool;
+    linux_cli: bool8;
     record_type: u64;
     // A nonzero context selects two owned arguments with a structural return.
     context_type: u64;
@@ -1536,8 +1536,8 @@ machine accepts_structural_entry(
     entry: |catalog|::MachineEntryRow,
     boundaries: @[|access_calling|::BoundaryMachineRow],
     calls: @[|requests|::Site],
-    with_context: bool
-) -> bool {
+    with_context: bool8
+) -> bool8 {
     let parameters: u64 = match with_context {
         true -> 2,
         false -> 1
@@ -1562,7 +1562,7 @@ machine accepts_structural_entry(
     machine structural(
         order: @mutable |wire|::WireReader,
         semantic: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let kind: |wire|::ReadU8Result = |wire|::read_u8(order, semantic);
         kind.status == |codec|::CODEC_OK && kind.value == |callable|::PARAMETER_KIND_STRUCTURAL
     }
@@ -1577,7 +1577,7 @@ data RecordShape [copy] {
 machine record_shape(
     stypes: @[|structural|::StructuralRow],
     record_type: u64,
-    owned: bool
+    owned: bool8
 ) -> RecordShape {
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, record_type, 0);
     transition {
@@ -1627,7 +1627,7 @@ machine entry_parameter(
     machine empty_qualifications(
         reader: @mutable |wire|::WireReader,
         semantic: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let direct: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
         let projected: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
         let additional: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
@@ -1658,8 +1658,8 @@ machine bind_owned_parameters(
     entry: |catalog|::MachineEntryRow,
     inputs: @[|access_calling|::AccessViewInputRow],
     input: @mutable EntryInput,
-    from_signature: bool
-) -> bool {
+    from_signature: bool8
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
     let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
     transition {
@@ -1722,7 +1722,7 @@ machine stage_context(
     stypes: @[|structural|::StructuralRow],
     type_id: u64,
     vm: @mutable |st|::InterpreterState
-) -> bool {
+) -> bool8 {
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0);
     transition {
         !row.found || row.index >= stypes.length || row.index >= vm.zero_shapes.length -> false,
@@ -1730,7 +1730,7 @@ machine stage_context(
         _ -> {
             let shape: u8 = stypes[row.index].header.shape.shape_tag;
             let fields: |st|::ZeroShape = vm.zero_shapes[row.index];
-            let opaque: bool = shape == |stype|::TAG_OPAQUE;
+            let opaque: bool8 = shape == |stype|::TAG_OPAQUE;
             transition {
                 !opaque && shape != |stype|::TAG_RECORD_AUTHORED && shape != |stype|::TAG_RECORD_PACKED -> false,
                 fields.fields_start != fields.fields_end -> false,
@@ -1784,7 +1784,7 @@ machine launch_entry(
                 false -> INIT_ERR_MALFORMED
             },
         _ -> {
-            let owned: bool = input.context_type != 0;
+            let owned: bool8 = input.context_type != 0;
             let count: u64 = match owned {
                 true -> 2,
                 false -> 1
@@ -1802,7 +1802,7 @@ machine launch_entry(
                 ..
             };
             vm.tmp_places[0] = home;
-            let zeroed: [bool; 1] = [true];
+            let zeroed: [bool8; 1] = [true];
             let fields: RecordInputs = input.contents;
             transition {
                 fields.sequence_field_id == 0 && (spans.length != 0 || bytes.length != 0) -> INIT_ERR_MALFORMED,
@@ -1906,7 +1906,7 @@ machine index_entry(
     tables: @|catalog|::ModuleCatalogTables,
     work_budget: u64,
     input: @mutable EntryInput,
-    from_signature: bool,
+    from_signature: bool8,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     calls: @[|requests|::Site],
@@ -1953,14 +1953,20 @@ machine index_entry(
                                 true -> linux_cli_element(semantic, stypes, entry_m, @tables.access_view_inputs[..access_count]),
                                 false -> 0
                             };
-                            let owned: bool = from_signature || input.context_type != 0;
-                            let bound: bool = !owned || (!input.linux_cli && calls.length == 0 && summary.counts.boundary_machine_count == 0 && access_count <= tables.access_view_inputs.length
-                                && bind_owned_parameters(semantic, entry_m, @tables.access_view_inputs[..access_count], input, from_signature));
+                            let owned: bool8 = from_signature || input.context_type != 0;
+                            let bound: bool8 = !owned || (!input.linux_cli && calls.length == 0 && summary.counts.boundary_machine_count == 0
+                                && access_count <= tables.access_view_inputs.length && bind_owned_parameters(
+                                semantic,
+                                entry_m,
+                                @tables.access_view_inputs[..access_count],
+                                input,
+                                from_signature
+                            ));
                             let shape: RecordShape = match input.record_type == 0 {
                                 true -> RecordShape::Plain,
                                 false -> record_shape(stypes, input.record_type, input.context_type != 0)
                             };
-                            let admissible: bool = match {
+                            let admissible: bool8 = match {
                                 !bound -> false,
                                 input.linux_cli && (cli_element == 0 || input.record_type != 0 || input.contents.has_scalar || input.contents.sequence_field_id != 0 || calls.length != 0) ->
                                     false,
@@ -2027,7 +2033,7 @@ machine eval_scalar_ids_loop(
     vm: @mutable |st|::InterpreterState,
     idx: u64,
     total: u64
-) -> bool
+) -> bool8
     requires idx <= total
     terminates by total - idx {
     transition idx >= total {
@@ -2142,7 +2148,7 @@ machine eval_operand_path(
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
     start_type: u64,
-    whole: bool
+    whole: bool8
 ) -> PathRead {
     let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     match cnt.status != |codec|::CODEC_OK || cnt.value as u64 > |st|::MAX_PATH_DEPTH || (whole && cnt.value != 0) {
@@ -2162,13 +2168,13 @@ machine eval_operand_path(
 machine same_scalar_type(
     left: |vals|::ScalarVal,
     right: |vals|::ScalarVal
-) -> bool {
+) -> bool8 {
     left.tag != |vals|::VAL_UNIT && left.tag == right.tag && left.sign == right.sign && left.width_bits == right.width_bits
 }
 
 machine scalar_field_path(
     parent: |st|::PathKey,
-    payload: bool,
+    payload: bool8,
     identity: u64
 ) -> |st|::PathKey {
     let tag: u8 = match payload {
@@ -2209,7 +2215,7 @@ machine eval_canonical_path(
         path: |st|::PathKey,
         current: u64,
         selected: u64,
-        saw_case: bool,
+        saw_case: bool8,
         leaf: u64,
         expected: |vals|::ScalarVal
     ) -> PathRead
@@ -2306,7 +2312,7 @@ machine eval_structural_argument(
 machine permits_argument(
     granted: u8,
     requested: u8
-) -> bool {
+) -> bool8 {
     |tags|::decode_structural_access_tag(requested).status == |codec|::CODEC_OK && (granted == |tags|::ACCESS_OWNED || granted == requested || (granted == |tags|::ACCESS_MUTABLE_BORROW
         && requested != |tags|::ACCESS_OWNED))
 }
@@ -2318,7 +2324,7 @@ machine eval_structural_argument_with_access(
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
     required_access: u8,
-    whole: bool
+    whole: bool8
 ) -> StructArgRead {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
@@ -2427,7 +2433,7 @@ machine eval_structural_arguments_loop(
     vm: @mutable |st|::InterpreterState,
     idx: u64,
     total: u64
-) -> bool
+) -> bool8
     requires idx <= total
     terminates by total - idx {
     transition idx >= total {
@@ -2621,7 +2627,7 @@ machine exec_record_fields_loop(
     case_id: u64,
     common_fields: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
@@ -2636,7 +2642,7 @@ machine exec_record_fields_loop(
                 false -> {
                     // Mixed constructors list common fields before the selected
                     // payload. Scalar case arguments are read from the parent.
-                    let payload: bool = case_id != 0 && common_fields == 0;
+                    let payload: bool8 = case_id != 0 && common_fields == 0;
                     let ident: u64 = match payload {
                         true -> resolve_case_field_identity(vm, owner_type, case_id, fid.value),
                         false -> resolve_case_field_identity(vm, owner_type, 0, fid.value)
@@ -2678,8 +2684,8 @@ machine exec_record_fields_loop(
                             match sa.status != |codec|::CODEC_OK {
                                 true -> false,
                                 false -> {
-                                    let copied: bool = |st|::copy_payload(vm, sa.binding.root_id, sa.binding.path, root_id, fpath);
-                                    let stored: bool = match copied && (sa.binding.kind == |st|::PLACE_BYTES_SEMANTIC || sa.binding.kind == |st|::PLACE_BYTES_ARENA) {
+                                    let copied: bool8 = |st|::copy_payload(vm, sa.binding.root_id, sa.binding.path, root_id, fpath);
+                                    let stored: bool8 = match copied && (sa.binding.kind == |st|::PLACE_BYTES_SEMANTIC || sa.binding.kind == |st|::PLACE_BYTES_ARENA) {
                                         true -> |st|::byte_field_set(vm, root_id, fpath, sa.binding),
                                         false -> copied
                                     };
@@ -2722,7 +2728,7 @@ machine exec_scalar_case_fields_loop(
     owner_type: u64,
     case_id: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
@@ -2759,7 +2765,7 @@ machine exec_scalar_array_loop(
     root_id: u64,
     idx: u64,
     total: u64
-) -> bool
+) -> bool8
     requires idx <= total
     terminates by total - idx {
     transition idx >= total {
@@ -2805,7 +2811,7 @@ machine frame_contains(
     machines: @[|catalog|::MachineEntryRow],
     vm: @|st|::InterpreterState,
     end_offset: u64
-) -> bool {
+) -> bool8 {
     transition frame.machine_idx < machines.length {
         false -> false,
         true -> {
@@ -3006,10 +3012,10 @@ machine exec_op_payload(
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
     tag: u8,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64,
     pres_ty: u64,
     multiplicity: u8
@@ -3469,8 +3475,8 @@ machine exec_op_payload(
                 false -> yield_op(RunEvent::Malformed { code: 56u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
-                    let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
-                    let ok_fields: bool = exec_scalar_case_fields_loop(r, semantic, vm, rid, pres_ty, cid.value, fcnt.value as u64);
+                    let ok_case: bool8 = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
+                    let ok_fields: bool8 = exec_scalar_case_fields_loop(r, semantic, vm, rid, pres_ty, cid.value, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
@@ -3500,9 +3506,9 @@ machine exec_op_payload(
                 false -> yield_op(RunEvent::Malformed { code: 58u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
-                    let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
+                    let ok_case: bool8 = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let owner: |st|::IndexLookupResult = find_structural_row_loop(stypes, pres_ty, 0);
-                    let ok_fields: bool = match owner.found && owner.index < vm.zero_shapes.length {
+                    let ok_fields: bool8 = match owner.found && owner.index < vm.zero_shapes.length {
                         false -> false,
                         true -> {
                             let shape: |st|::ZeroShape = vm.zero_shapes[owner.index];
@@ -3573,7 +3579,7 @@ machine exec_op_payload(
                 false -> yield_op(RunEvent::Malformed { code: 62u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
-                    let ok_f: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, pres_ty, 0, 0, fcnt.value as u64);
+                    let ok_f: bool8 = exec_record_fields_loop(r, semantic, stypes, vm, rid, pres_ty, 0, 0, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
@@ -3599,7 +3605,7 @@ machine exec_op_payload(
                 false -> yield_op(RunEvent::Malformed { code: 64u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
-                    let ok_e: bool = exec_scalar_array_loop(r, semantic, vm, rid, 0u64, ecnt.value as u64);
+                    let ok_e: bool8 = exec_scalar_array_loop(r, semantic, vm, rid, 0u64, ecnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
                         access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
@@ -3664,7 +3670,7 @@ machine exec_op_payload(
             transition right.status == |codec|::CODEC_OK && has_sres && |places|::boolean_width(sres_ty) != 0 {
                 false -> yield_op(RunEvent::Malformed { code: 66u8 }),
                 true -> {
-                    let eq: bool = |st|::place_bytes_equal(semantic, vm, left.binding, left.binding.len, right.binding, right.binding.len);
+                    let eq: bool8 = |st|::place_bytes_equal(semantic, vm, left.binding, left.binding.len, right.binding, right.binding.len);
                     match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, eq)) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 67u8 })
@@ -3792,7 +3798,7 @@ machine exec_cpu_supports(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
-    has_boolean_result: bool,
+    has_boolean_result: bool8,
     result_id: u64
 ) -> OpOutcome {
     let architecture: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
@@ -3852,8 +3858,8 @@ machine exec_subslice_op(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    is_element_view: bool,
-    has_pres: bool,
+    is_element_view: bool8,
+    has_pres: bool8,
     pres_id: u64,
     multiplicity: u8
 ) -> OpOutcome {
@@ -3907,7 +3913,7 @@ machine exec_subslice_op(
                                 true -> {
                                     let next_len: u64 = |elem_views|::element_view_len(sliced.view);
                                     mutable updated: |st|::PlaceBinding = sa.binding;
-                                    let writable: bool = sliced.view.access == |elem_views|::ACCESS_MUTABLE_BORROW;
+                                    let writable: bool8 = sliced.view.access == |elem_views|::ACCESS_MUTABLE_BORROW;
                                     updated.access = match writable {
                                         true -> |tags|::ACCESS_MUTABLE_BORROW,
                                         false -> |tags|::ACCESS_SHARED_BORROW
@@ -3937,7 +3943,7 @@ machine exec_ieee_float_fma(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -3989,7 +3995,7 @@ machine exec_ieee_float_compare(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -4004,8 +4010,8 @@ machine exec_ieee_float_compare(
     };
     let left_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, left_id.value);
     let right_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, right_id.value);
-    let both_f32: bool = left_val.val.tag == |vals|::VAL_FLOAT32 && right_val.val.tag == |vals|::VAL_FLOAT32;
-    let both_f64: bool = left_val.val.tag == |vals|::VAL_FLOAT64 && right_val.val.tag == |vals|::VAL_FLOAT64;
+    let both_f32: bool8 = left_val.val.tag == |vals|::VAL_FLOAT32 && right_val.val.tag == |vals|::VAL_FLOAT32;
+    let both_f64: bool8 = left_val.val.tag == |vals|::VAL_FLOAT64 && right_val.val.tag == |vals|::VAL_FLOAT64;
     transition right_id.status == |codec|::CODEC_OK && comparison_tag.value <= |num_imp|::CMP_GREATER_OR_EQUAL && left_val.found && right_val.found
             && has_sres && |places|::boolean_width(sres_ty) != 0 && (both_f32 || both_f64) {
         false -> yield_op(RunEvent::Malformed { code: 152u8 }),
@@ -4014,7 +4020,7 @@ machine exec_ieee_float_compare(
                 true -> |ni|::FLOAT_FORMAT_F32,
                 false -> |ni|::FLOAT_FORMAT_F64
             };
-            let verdict: bool = |num_imp|::compare_floats(
+            let verdict: bool8 = |num_imp|::compare_floats(
                 |vals|::scalar_to_numeric_scalar(left_val.val),
                 |vals|::scalar_to_numeric_scalar(right_val.val),
                 float_format,
@@ -4032,7 +4038,7 @@ machine exec_float_result_policy(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -4079,26 +4085,26 @@ machine exec_float_result_policy(
 
 machine atomic_load_ordering_legal(
     ordering_tag: u8
-) -> bool {
+) -> bool8 {
     ordering_tag == 1u8 || ordering_tag == 2u8 || ordering_tag == 5u8
 }
 
 machine atomic_store_ordering_legal(
     ordering_tag: u8
-) -> bool {
+) -> bool8 {
     ordering_tag == 1u8 || ordering_tag == 3u8 || ordering_tag == 5u8
 }
 
 machine atomic_rmw_ordering_legal(
     ordering_tag: u8
-) -> bool {
+) -> bool8 {
     ordering_tag >= 1u8 && ordering_tag <= 5u8
 }
 
 machine atomic_cmpxchg_ordering_legal(
     failure_ordering: u8,
     success_ordering: u8
-) -> bool {
+) -> bool8 {
     match success_ordering {
         1u8 -> failure_ordering == 1u8,
         2u8 -> failure_ordering == 1u8 || failure_ordering == 2u8,
@@ -4127,11 +4133,11 @@ machine exec_atomic_access_op(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    is_restricted: bool,
-    has_sres: bool,
+    is_restricted: bool8,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64
 ) -> OpOutcome {
     let obligation_status: u8 = match is_restricted {
@@ -4167,7 +4173,7 @@ machine exec_atomic_access_op(
             match event_tag.value {
                 1u8 -> {
                     let ordering: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
-                    let legal: bool = ordering.status == |codec|::CODEC_OK && atomic_load_ordering_legal(ordering.value);
+                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_load_ordering_legal(ordering.value);
                     let outcome: |atomics|::AtomicOutcome = |atomics|::execute_atomic_u64(
                         |atomics|::ACCESS_OWNED,
                         legal,
@@ -4199,7 +4205,7 @@ machine exec_atomic_access_op(
                         false -> |wire|::ReadU8Result { status: val_id.status, value: 0u8 }
                     };
                     let val_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
-                    let legal: bool = ordering.status == |codec|::CODEC_OK && atomic_store_ordering_legal(ordering.value) && val_lookup.found;
+                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_store_ordering_legal(ordering.value) && val_lookup.found;
                     let outcome: |atomics|::AtomicOutcome = |atomics|::execute_atomic_u64(
                         |atomics|::ACCESS_OWNED,
                         legal,
@@ -4231,7 +4237,7 @@ machine exec_atomic_access_op(
                     };
                     let op_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, op_id.value);
                     let atomic_op: u64 = atomic_rmw_op_from_wire(rmw_tag.value);
-                    let legal: bool = ordering.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && op_lookup.found && atomic_op != 0u64;
+                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && op_lookup.found && atomic_op != 0u64;
                     let outcome: |atomics|::AtomicOutcome = |atomics|::execute_atomic_u64(
                         |atomics|::ACCESS_OWNED,
                         legal,
@@ -4261,7 +4267,7 @@ machine exec_atomic_access_op(
                         false -> |wire|::ReadU8Result { status: val_id.status, value: 0u8 }
                     };
                     let val_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
-                    let legal: bool = ordering.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && val_lookup.found;
+                    let legal: bool8 = ordering.status == |codec|::CODEC_OK && atomic_rmw_ordering_legal(ordering.value) && val_lookup.found;
                     let outcome: |atomics|::AtomicOutcome = |atomics|::execute_atomic_u64(
                         |atomics|::ACCESS_OWNED,
                         legal,
@@ -4302,7 +4308,7 @@ machine exec_atomic_access_op(
                     };
                     let exp_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, exp_id.value);
                     let rep_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, rep_id.value);
-                    let legal: bool = fail_ord.status == |codec|::CODEC_OK && atomic_cmpxchg_ordering_legal(fail_ord.value, succ_ord.value) && exp_lookup.found
+                    let legal: bool8 = fail_ord.status == |codec|::CODEC_OK && atomic_cmpxchg_ordering_legal(fail_ord.value, succ_ord.value) && exp_lookup.found
                         && rep_lookup.found;
                     let outcome: |atomics|::AtomicOutcome = |atomics|::execute_atomic_u64(
                         |atomics|::ACCESS_OWNED,
@@ -4317,7 +4323,7 @@ machine exec_atomic_access_op(
                     transition outcome.status == |atomics|::ATOMIC_OK && has_sres {
                         false -> yield_op(RunEvent::Malformed { code: 169u8 }),
                         true -> {
-                            let wrote_ok: bool = match outcome.wrote_cell {
+                            let wrote_ok: bool8 = match outcome.wrote_cell {
                                 false -> true,
                                 true -> |st|::cell_set(vm, place_lookup.binding.root_id, full_path, rep_lookup.val)
                             };
@@ -4375,7 +4381,7 @@ machine exec_byte_sequence_predicate_op(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -4415,7 +4421,7 @@ machine exec_byte_sequence_concat(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64,
     pres_ty: u64
 ) -> OpOutcome {
@@ -4506,7 +4512,7 @@ machine exec_byte_sequence_store(
 machine unsigned_result_type(
     ty: |places|::ScalarTypeWire,
     bits: u16
-) -> bool {
+) -> bool8 {
     ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_UNSIGNED && ty.width_bits == bits
 }
 
@@ -4520,7 +4526,7 @@ machine read_byte_field(
     vm: @|st|::InterpreterState,
     place: @|wire|::ReadU64Result,
     home: @|st|::PlaceLookupResult,
-    view_store: bool
+    view_store: bool8
 ) -> PathRead {
     let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     transition place.status == |codec|::CODEC_OK && home.found {
@@ -4549,7 +4555,7 @@ machine readable_byte_home(
     stypes: @[|structural|::StructuralRow],
     semantic: @[u8],
     ty: u64
-) -> bool {
+) -> bool8 {
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, ty, 0);
     transition {
         !row.found || row.index >= stypes.length -> false,
@@ -4568,7 +4574,7 @@ machine byte_leaf(
     ty: u64,
     prefix: |st|::PathKey,
     leaf: u64,
-    view_store: bool
+    view_store: bool8
 ) -> PathRead {
     let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     let owner: u64 = unwrap_ref_type_loop(stypes, ty, 8);
@@ -4590,7 +4596,7 @@ machine exec_struct_byte_field_store(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    unit_result: bool
+    unit_result: bool8
 ) -> OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
@@ -4605,7 +4611,7 @@ machine exec_struct_byte_field_store(
     };
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
     let len_lookup: |st|::ScalarLookupResult = view_count(vm, len_id.value);
-    let store_valid: bool = |bs_fstore|::byte_field_store_check(|bs_fstore|::ByteFieldStoreInput {
+    let store_valid: bool8 = |bs_fstore|::byte_field_store_check(|bs_fstore|::ByteFieldStoreInput {
         dest_place: dest_id.value,
         src_place: src_id.value,
         source_is_claimed: false,
@@ -4650,7 +4656,7 @@ machine exec_struct_byte_field_length(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    valid_result: bool,
+    valid_result: bool8,
     sres_id: u64
 ) -> OpOutcome {
     let src_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
@@ -4673,7 +4679,7 @@ machine exec_struct_byte_field_byte_store(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    unit_result: bool
+    unit_result: bool8
 ) -> OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
@@ -4716,7 +4722,7 @@ machine exec_struct_byte_field_read(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    valid_result: bool,
+    valid_result: bool8,
     sres_id: u64
 ) -> OpOutcome {
     let src_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
@@ -4755,7 +4761,7 @@ machine exec_struct_byte_view_field_store(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    unit_result: bool
+    unit_result: bool8
 ) -> OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
@@ -4789,8 +4795,8 @@ machine exec_elem_view_read(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    projected_element: bool,
-    has_sres: bool,
+    projected_element: bool8,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -4987,7 +4993,7 @@ machine exec_elem_view_fixed_array(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64,
     pres_ty: u64
 ) -> OpOutcome {
@@ -5034,8 +5040,8 @@ machine exec_collection_length(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    fixed_array: bool,
-    has_sres: bool,
+    fixed_array: bool8,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -5069,7 +5075,7 @@ machine exec_move_struct_field(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64,
     pres_ty: u64
 ) -> OpOutcome {
@@ -5119,7 +5125,7 @@ machine exec_move_struct_field(
                         cap: ext,
                         path: |st|::empty_path()
                     };
-                    let copied: bool = |st|::copy_payload(vm, src_lookup.binding.root_id, source_path, fresh_root, |st|::empty_path());
+                    let copied: bool8 = |st|::copy_payload(vm, src_lookup.binding.root_id, source_path, fresh_root, |st|::empty_path());
                     match copied && |st|::frame_set_place(vm, pres_id, binding) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 208u8 })
@@ -5138,7 +5144,7 @@ machine exec_struct_array_elements_loop(
     root_id: u64,
     element_index: u64,
     total_elements: u64
-) -> bool
+) -> bool8
     requires element_index <= total_elements
     terminates by total_elements - element_index {
     transition element_index >= total_elements {
@@ -5149,8 +5155,8 @@ machine exec_struct_array_elements_loop(
                 true -> false,
                 false -> {
                     let elem_prefix: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, element_index);
-                    let copied: bool = |st|::copy_payload(vm, elem_arg.binding.root_id, elem_arg.binding.path, root_id, elem_prefix);
-                    let stored: bool = match copied && (elem_arg.binding.kind == |st|::PLACE_BYTES_SEMANTIC || elem_arg.binding.kind == |st|::PLACE_BYTES_ARENA) {
+                    let copied: bool8 = |st|::copy_payload(vm, elem_arg.binding.root_id, elem_arg.binding.path, root_id, elem_prefix);
+                    let stored: bool8 = match copied && (elem_arg.binding.kind == |st|::PLACE_BYTES_SEMANTIC || elem_arg.binding.kind == |st|::PLACE_BYTES_ARENA) {
                         true -> |st|::byte_field_set(vm, root_id, elem_prefix, elem_arg.binding),
                         false -> copied
                     };
@@ -5169,7 +5175,7 @@ machine exec_establish_struct_array(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64,
     pres_ty: u64
 ) -> OpOutcome {
@@ -5179,7 +5185,7 @@ machine exec_establish_struct_array(
         true -> {
             let root_id: u64 = |st|::fresh_root_id(vm);
             let total: u64 = elem_count.value as u64;
-            let copied: bool = exec_struct_array_elements_loop(r, semantic, stypes, vm, root_id, 0u64, total);
+            let copied: bool8 = exec_struct_array_elements_loop(r, semantic, stypes, vm, root_id, 0u64, total);
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
@@ -5205,10 +5211,10 @@ machine convert_f16_lanes_loop(
     src_path: |st|::PathKey,
     src_offset: u64,
     dst_root: u64,
-    to_single: bool,
+    to_single: bool8,
     lane_index: u64,
     lane_count: u64
-) -> bool
+) -> bool8
     requires lane_index <= lane_count
     terminates by lane_count - lane_index {
     transition lane_index >= lane_count {
@@ -5238,7 +5244,7 @@ machine exec_packed_float_unary(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64,
     pres_ty: u64
 ) -> OpOutcome {
@@ -5261,7 +5267,7 @@ machine exec_packed_float_unary(
             match selector.value {
                 21u8 -> {
                     let dst_root: u64 = |st|::fresh_root_id(vm);
-                    let ok_lanes: bool = convert_f16_lanes_loop(
+                    let ok_lanes: bool8 = convert_f16_lanes_loop(
                         vm,
                         source_arg.binding.root_id,
                         source_arg.binding.path,
@@ -5289,7 +5295,7 @@ machine exec_packed_float_unary(
                 },
                 22u8 -> {
                     let dst_root: u64 = |st|::fresh_root_id(vm);
-                    let ok_lanes: bool = convert_f16_lanes_loop(
+                    let ok_lanes: bool8 = convert_f16_lanes_loop(
                         vm,
                         source_arg.binding.root_id,
                         source_arg.binding.path,
@@ -5317,7 +5323,7 @@ machine exec_packed_float_unary(
                 },
                 23u8 -> {
                     let dst_root: u64 = |st|::fresh_root_id(vm);
-                    let ok_lanes: bool = convert_f16_lanes_loop(
+                    let ok_lanes: bool8 = convert_f16_lanes_loop(
                         vm,
                         source_arg.binding.root_id,
                         source_arg.binding.path,
@@ -5345,7 +5351,7 @@ machine exec_packed_float_unary(
                 },
                 24u8 -> {
                     let dst_root: u64 = |st|::fresh_root_id(vm);
-                    let ok_lanes: bool = convert_f16_lanes_loop(
+                    let ok_lanes: bool8 = convert_f16_lanes_loop(
                         vm,
                         source_arg.binding.root_id,
                         source_arg.binding.path,
@@ -5494,7 +5500,7 @@ machine exec_struct_field_read(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -5588,7 +5594,7 @@ machine exec_struct_field_store(
 machine same_layout(
     left: |st|::ScalarViewLayout,
     right: |st|::ScalarViewLayout
-) -> bool {
+) -> bool8 {
     left.element_bytes != 0 && left.element_bytes == right.element_bytes && left.tag == right.tag && left.sub_tag == right.sub_tag
 }
 
@@ -5597,7 +5603,7 @@ machine establish_stored_reference(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_result: bool,
+    has_result: bool8,
     result: u64,
     reference: u64,
     multiplicity: u8
@@ -5677,7 +5683,7 @@ machine exec_rebind_struct_arg(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64
 ) -> OpOutcome {
     let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
@@ -5696,8 +5702,8 @@ machine exec_store_struct_field(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_result: bool,
-    replace: bool
+    has_result: bool8,
+    replace: bool8
 ) -> OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
@@ -5723,7 +5729,7 @@ machine exec_store_struct_field(
     transition sa.status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> yield_op(RunEvent::Malformed { code: 88u8 }),
         true -> {
-            let rebind_handle: bool = pr.path.len == 0u8 && fid.value == 0u64 && pl.binding.path.len == 0u8 && (is_handle_type(stypes, pl.binding.type_id)
+            let rebind_handle: bool8 = pr.path.len == 0u8 && fid.value == 0u64 && pl.binding.path.len == 0u8 && (is_handle_type(stypes, pl.binding.type_id)
                 || sa.binding.kind != |st|::PLACE_HOME);
             match rebind_handle {
                 true ->
@@ -5738,7 +5744,7 @@ machine exec_store_struct_field(
                         false -> |st|::path_append(parent, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, fid.value))
                     };
                     let depth: u64 = (pl.binding.path.len as u64) + (pr.path.len as u64);
-                    let complete: bool = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);
+                    let complete: bool8 = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);
                     match complete && |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 89u8 })
@@ -5862,8 +5868,8 @@ machine resolve_field_layouts_loop(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     idx: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires idx <= |st|::MAX_FIELD_MAP
     terminates by |st|::MAX_FIELD_MAP - idx {
     transition idx >= vm.field_map_count || idx >= |st|::MAX_FIELD_MAP {
@@ -5903,7 +5909,7 @@ machine resolve_field_layouts(
     transition remaining == 0u64 {
         true -> {},
         false -> {
-            let changed: bool = resolve_field_layouts_loop(semantic, stypes, vm, 0u64, false);
+            let changed: bool8 = resolve_field_layouts_loop(semantic, stypes, vm, 0u64, false);
             match changed {
                 false -> {},
                 true -> resolve_field_layouts(semantic, stypes, vm, remaining - 1u64)
@@ -5954,7 +5960,7 @@ machine bind_whole_representation(
     };
     let target: |st|::ScalarViewLayout = resolved_view_layout(semantic, stypes, vm, whole.type_id, |st|::MAX_PATH_DEPTH);
     let depth: u64 = source.path.len as u64;
-    let converted: bool = source.layout.backing_bytes != 0u8;
+    let converted: bool8 = source.layout.backing_bytes != 0u8;
     let original: |st|::ScalarViewLayout = match {
         converted -> source.layout,
         depth >= |st|::MAX_PATH_DEPTH -> |st|::plain_layout(),
@@ -6078,7 +6084,7 @@ machine exec_establish_elem_view(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64,
     access: u8
 ) -> OpOutcome {
@@ -6180,8 +6186,8 @@ machine exec_struct_leaf_copy(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    canonical: bool,
-    has_pres: bool,
+    canonical: bool8,
+    has_pres: bool8,
     pres_id: u64,
     pres_ty: u64
 ) -> OpOutcome {
@@ -6219,7 +6225,7 @@ machine exec_struct_leaf_copy(
                 },
                 false -> StructArgRead { status: |codec|::CODEC_OK, binding: |st|::empty_place() }
             };
-            let copy_view: bool = field.found || (pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME);
+            let copy_view: bool8 = field.found || (pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME);
             transition {
                 selected.status != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 147u8 }),
                 selected.binding.kind == |st|::PLACE_BYTES_ARENA ->
@@ -6281,7 +6287,7 @@ machine exec_struct_leaf_copy(
                                 cap: copy_len,
                                 path: |st|::empty_path()
                             };
-                            let copied: bool = |st|::copy_payload(vm, pl.binding.root_id, source.path, rid, |st|::empty_path());
+                            let copied: bool8 = |st|::copy_payload(vm, pl.binding.root_id, source.path, rid, |st|::empty_path());
                             match copied && |st|::frame_set_place(vm, pres_id, b) {
                                 true -> cont_op(),
                                 false -> yield_op(RunEvent::Malformed { code: 148u8 })
@@ -6303,14 +6309,14 @@ machine exec_call_op(
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
     tag: u8,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64
 ) -> OpOutcome
     requires fidx < |st|::MAX_CALL_DEPTH {
-    let has_scalars: bool = tag != 41u8;
-    let has_structs: bool = tag != 33u8;
+    let has_scalars: bool8 = tag != 41u8;
+    let has_structs: bool8 = tag != 33u8;
     let callee_id: |wire|::ReadU64Result = match tag == 139u8 {
         true -> |dispatch|::target (r, semantic, @summary.counts, tables, vm, has_sres),
         false -> |wire|::read_id(r, semantic)
@@ -6319,12 +6325,12 @@ machine exec_call_op(
         true -> yield_op(RunEvent::Malformed { code: 90u8 }),
         false -> {
             mutable in_sc: u64 = 0u64;
-            let sc_ok: bool = match has_scalars {
+            let sc_ok: bool8 = match has_scalars {
                 false -> true,
                 true -> {
                     let cnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
                     in_sc = cnt.value as u64;
-                    let ev: bool = cnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, in_sc);
+                    let ev: bool8 = cnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, in_sc);
                     let t1: u8 = match ev {
                         true -> |machine_body|::skip_scalar_terms_pub(r, semantic),
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
@@ -6337,7 +6343,7 @@ machine exec_call_op(
                 }
             };
             mutable in_st: u64 = 0u64;
-            let st_ok: bool = match sc_ok {
+            let st_ok: bool8 = match sc_ok {
                 false -> false,
                 true ->
                     match has_structs {
@@ -6372,7 +6378,7 @@ machine exec_numeric_boundary(
     realization: |num_imp|::NumericRealization,
     scalar_count: u64,
     struct_count: u64,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> OpOutcome {
@@ -6408,10 +6414,10 @@ machine exec_c_numeric_boundary(
     c_numeric_kind: u8,
     scalar_count: u64,
     struct_count: u64,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64
 ) -> OpOutcome {
     transition {
@@ -6486,7 +6492,7 @@ machine exec_c_numeric_boundary(
 }
 
 data CallCounts [copy] {
-    ok: bool;
+    ok: bool8;
     scalars: u64;
     structural: u64;
 }
@@ -6532,9 +6538,9 @@ machine stage_request(
                         site.has_scalar -> |tags|::CALL_RESULT_SCALAR,
                         _ -> |tags|::CALL_RESULT_UNIT
                     };
-                    let affine: bool = site.has_place && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
-                    let scoped: bool = affine && |resident|::target (stypes, site.place_type) != 0;
-                    let result_ok: bool = match {
+                    let affine: bool8 = site.has_place && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
+                    let scoped: bool8 = affine && |resident|::target (stypes, site.place_type) != 0;
+                    let result_ok: bool8 = match {
                         !affine -> |requests|::accepts_result(semantic, row, tag, site.place_type),
                         !|requests|::result_matches(semantic, row, tag, site.place_type, site.multiplicity, scoped) -> false,
                         scoped -> |resident|::release_distance(semantic, after, remaining -| 1, site.place_id) != 0,
@@ -6590,12 +6596,12 @@ machine evaluate_boundary_arguments(
     vm: @mutable |st|::InterpreterState
 ) -> CallCounts {
     let scnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
-    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
+    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
     let stcnt: |wire|::ReadU32Result = match sc_ok {
         true -> |wire|::read_u32(r, semantic),
         false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
     };
-    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
     CallCounts {
         ok: st_ok,
         scalars: scnt.value as u64,
@@ -6612,9 +6618,9 @@ machine call_provider(
     fidx: u64,
     machine_id: u64,
     counts: CallCounts,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64
 ) -> OpOutcome
     requires fidx < |st|::MAX_CALL_DEPTH {
@@ -6637,10 +6643,10 @@ machine exec_boundary_call_op(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
-    has_sres: bool,
+    has_sres: bool8,
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire,
-    has_pres: bool,
+    has_pres: bool8,
     pres_id: u64
 ) -> OpOutcome
     requires fidx < |st|::MAX_CALL_DEPTH {
@@ -6664,7 +6670,7 @@ machine exec_boundary_call_op(
                     let arg0_scalar_lo: u64 = vm.tmp_scalars[0u64].lo;
                     transition {
                         host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE -> {
-                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
+                            let staged: bool8 = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 1i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStdout { length: staged_len }),
@@ -6672,7 +6678,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE_LINE -> {
-                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
+                            let staged: bool8 = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 1i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStdout { length: staged_len }),
@@ -6693,7 +6699,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE -> {
-                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
+                            let staged: bool8 = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 2i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStderr { length: staged_len }),
@@ -6701,7 +6707,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE_LINE -> {
-                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
+                            let staged: bool8 = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 2i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStderr { length: staged_len }),
@@ -6827,7 +6833,7 @@ machine exec_successor_edge(
                         true -> |wire|::read_u32(r, semantic),
                         false -> |wire|::ReadU32Result { status: target.status, value: 0u32 }
                     };
-                    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
+                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
                     let s1: u8 = match sc_ok {
                         true -> |machine_body|::skip_scalar_terms_pub(r, semantic),
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
@@ -6840,7 +6846,7 @@ machine exec_successor_edge(
                         true -> |wire|::read_u32(r, semantic),
                         false -> |wire|::ReadU32Result { status: s2, value: 0u32 }
                     };
-                    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+                    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
                     transition st_ok {
                         false -> yield_op(RunEvent::Malformed { code: 110u8 }),
                         true ->
@@ -6865,7 +6871,7 @@ machine eval_case_field_payloads_loop(
     active_case: u64,
     idx: u64,
     total: u64
-) -> bool
+) -> bool8
     requires idx <= total
     terminates by total - idx {
     transition idx >= total {
@@ -6925,7 +6931,7 @@ machine exec_structural_case_arms(
                                 true -> charged,
                                 false -> {
                                     let fcnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
-                                    let f_ok: bool = fcnt.status == |codec|::CODEC_OK && eval_case_field_payloads_loop(
+                                    let f_ok: bool8 = fcnt.status == |codec|::CODEC_OK && eval_case_field_payloads_loop(
                                         r,
                                         semantic,
                                         vm,
@@ -6940,7 +6946,7 @@ machine exec_structural_case_arms(
                                         true -> |wire|::read_u32(r, semantic),
                                         false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
                                     };
-                                    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(
+                                    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(
                                         r,
                                         semantic,
                                         stypes,
@@ -7194,7 +7200,7 @@ machine exec_terminator(
                                         true -> |wire|::read_u32(@mutable r, semantic),
                                         false -> |wire|::ReadU32Result { status: callee.status, value: 0u32 }
                                     };
-                                    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(
+                                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(
                                         @mutable r,
                                         semantic,
                                         vm,
@@ -7213,7 +7219,7 @@ machine exec_terminator(
                                         true -> |wire|::read_u32(@mutable r, semantic),
                                         false -> |wire|::ReadU32Result { status: t2, value: 0u32 }
                                     };
-                                    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(
+                                    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(
                                         @mutable r,
                                         semantic,
                                         stypes,
@@ -7266,7 +7272,7 @@ machine digest_matches_hex_loop(
     digest_bytes: @[u8; 32],
     hex: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires hex.length == 64u64, idx <= 32u64
     terminates by 32u64 - idx {
     transition idx >= 32u64 {
@@ -7286,7 +7292,7 @@ public machine verify_trusted_manifest(
     artifact: @[u8],
     summary: @|mi|::ModuleSummary,
     hex: @[u8]
-) -> bool
+) -> bool8
     requires hex.length == 64u64 {
     mutable enc: |digest|::DomainDigestEncoder;
     mutable manifest: |loading|::TerminalArtifactManifest;
@@ -7565,7 +7571,7 @@ machine index_record_value(
     tables: @|catalog|::ModuleCatalogTables,
     work_budget: u64,
     vm: @mutable |st|::InterpreterState
-) -> bool {
+) -> bool8 {
     let calls: [|requests|::Site; 0] = [];
     let spans: [|views|::FieldSpan; 0] = [];
     mutable entry: IndexedEntry;
@@ -7621,7 +7627,7 @@ machine bind_record_value(
     prepared: |st|::PreparedRecord,
     root: u64,
     vm: @mutable |st|::InterpreterState
-) -> bool {
+) -> bool8 {
     let machines: u64 = summary.counts.machine_count;
     let types: u64 = summary.counts.structural_type_count;
     transition {
@@ -7940,7 +7946,7 @@ public machine resume_record_with_requests(
 }
 
 machine supplied(
-    ok: bool
+    ok: bool8
 ) -> OpOutcome {
     match ok {
         true -> cont_op(),
@@ -8067,7 +8073,7 @@ machine resume_reply(
 // continuation. All launchers share target selection and provider installation.
 data BoundStart [copy] {
     case Refused(event: RunEvent);
-    case Started(summary: |mi|::ModuleSummary, first: RunEvent, can_exit: bool);
+    case Started(summary: |mi|::ModuleSummary, first: RunEvent, can_exit: bool8);
 }
 
 machine first_event(
@@ -8153,7 +8159,7 @@ machine same_fingerprint(
     left: @[u8; 32],
     right: @[u8; 32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= 32
     terminates by 32 - index {
     transition {

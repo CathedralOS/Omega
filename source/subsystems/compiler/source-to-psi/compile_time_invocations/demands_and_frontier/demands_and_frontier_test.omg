@@ -21,8 +21,8 @@ data TestClosureScratch {
     worklist_scratch: [|demand_types|::SymbolKey; 32];
     header_scratch: [|demand_types|::SymbolKey; 16];
     supplied_methods: [|demand_types|::SuppliedMethodPair; 16];
-    visited_slots: [bool; 8];
-    visited_specializations: [bool; 8];
+    visited_slots: [bool8; 8];
+    visited_specializations: [bool8; 8];
     selected_output: [|demand_types|::SymbolKey; 32];
     expanded_supplies: [|demand_types|::SupplyRecord; 8];
 }
@@ -40,7 +40,7 @@ data TestFrontierScratch {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -75,7 +75,7 @@ machine make_span(
 
 machine demand_refusal_is_stale(
     refusal: |demand_types|::DemandRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         |demand_types|::DemandRefusal::StaleSourceDeclaration -> true,
@@ -85,7 +85,7 @@ machine demand_refusal_is_stale(
 
 machine demand_refusal_is_lost_owner(
     refusal: |demand_types|::DemandRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         |demand_types|::DemandRefusal::LostOwningDeclaration -> true,
@@ -95,7 +95,7 @@ machine demand_refusal_is_lost_owner(
 
 machine demand_refusal_is_invalid_subject(
     refusal: |demand_types|::DemandRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         |demand_types|::DemandRefusal::InvalidSubjectDeclaration -> true,
@@ -105,7 +105,7 @@ machine demand_refusal_is_invalid_subject(
 
 machine demand_refusal_is_missing_source_file(
     refusal: |demand_types|::DemandRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         |demand_types|::DemandRefusal::MissingDeclarationSourceFile -> true,
@@ -115,7 +115,7 @@ machine demand_refusal_is_missing_source_file(
 
 machine typed_refusal_is_invalid_requester(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::InvalidRequesterOrigin -> true,
@@ -125,7 +125,7 @@ machine typed_refusal_is_invalid_requester(
 
 machine typed_refusal_is_missing_caller(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::MissingGeneratedCaller -> true,
@@ -135,7 +135,7 @@ machine typed_refusal_is_missing_caller(
 
 machine typed_refusal_is_duplicate_caller(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::DuplicateGeneratedCaller -> true,
@@ -2083,7 +2083,7 @@ machine populate_80_authority_packages(
     packages: @mutable [u64],
     grants: @mutable [|frontier_engine|::AuthorityGrantEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 80u64
     terminates by 80u64 - idx {
     transition idx < 80u64 {

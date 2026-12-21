@@ -57,16 +57,16 @@ public data LifetimeAnchorCheck [copy] {
     expected_access: u8;
     output_access: u8;
     selected_access: u8;
-    dependency_is_stored_path: bool;
-    relative_has_referent_step: bool;
-    relative_prefix_matches_anchor: bool;
+    dependency_is_stored_path: bool8;
+    relative_has_referent_step: bool8;
+    relative_prefix_matches_anchor: bool8;
 }
 
 // Mirrors `storage::reference::access_covers`.
 public machine ref_access_covers(
     available_access: u8,
     requested_access: u8
-) -> bool
+) -> bool8
     reaches none {
     match available_access <= REF_ACCESS_WRITE_ONLY_BORROW && requested_access <= REF_ACCESS_WRITE_ONLY_BORROW {
         false -> false,
@@ -96,7 +96,7 @@ public machine validate_storage_buffer_reference_selection(
     match buffer_kind == STORAGE_BUFFER_SCALAR || buffer_kind == STORAGE_BUFFER_STRUCTURAL {
         false -> REF_STAGE_ERR_BYTE_VIEW_DISALLOWED,
         true -> {
-            let valid_borrow_target: bool = requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_MUTABLE_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW;
+            let valid_borrow_target: bool8 = requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_MUTABLE_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW;
             match ref_access_covers(available_access, requested_access) && valid_borrow_target {
                 true -> REF_STAGE_OK,
                 false -> REF_STAGE_ERR_ACCESS_EXCEEDED
@@ -120,7 +120,7 @@ public machine find_unique_captured_reference_source(
         argument_index: u64,
         identity_token: u64,
         scan_index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_index: u64
     ) -> ReferenceSourceLookupResult
         requires scan_index <= entries.length
@@ -173,14 +173,14 @@ public machine check_reference_output_lifetime_anchor(
     check: LifetimeAnchorCheck
 ) -> u8
     reaches none {
-    let argument_and_access_match: bool = check.dependency_argument_index == check.request_source_argument_index && ref_access_covers(
+    let argument_and_access_match: bool8 = check.dependency_argument_index == check.request_source_argument_index && ref_access_covers(
         check.expected_access,
         check.output_access
     );
     match !argument_and_access_match {
         true -> REF_STAGE_ERR_ANCHOR_MISMATCH,
         false -> {
-            let path_matches: bool = match check.dependency_is_stored_path {
+            let path_matches: bool8 = match check.dependency_is_stored_path {
                 false -> !check.relative_has_referent_step && check.selected_access != REF_ACCESS_OWNED,
                 true -> check.relative_has_referent_step && check.relative_prefix_matches_anchor
             };
@@ -196,14 +196,14 @@ public machine check_reference_output_lifetime_anchor(
 // an address-only reference update must preserve the exact stored scalar
 // interpretation and cannot leave a primitive referent without a scalar loan.
 public machine validate_address_only_reference_write(
-    referent_is_primitive: bool,
-    has_old_scalar: bool,
+    referent_is_primitive: bool8,
+    has_old_scalar: bool8,
     old_scalar_type_id: u32,
-    has_new_scalar: bool,
+    has_new_scalar: bool8,
     new_scalar_type_id: u32
 ) -> u8
     reaches none {
-    let scalars_equal: bool = match has_old_scalar != has_new_scalar {
+    let scalars_equal: bool8 = match has_old_scalar != has_new_scalar {
         true -> false,
         false ->
             match has_old_scalar {
@@ -258,28 +258,28 @@ public data SortedCasePrefixEntry [copy] {
 }
 
 public data CasePrefixLookupResult [copy] {
-    found: bool;
+    found: bool8;
     case_id: u64;
 }
 
 public data LifetimeDependencyEntry [copy] {
     argument_index: u64;
     expected_access: u8;
-    is_stored_path: bool;
-    parameter_exists: bool;
+    is_stored_path: bool8;
+    parameter_exists: bool8;
     parameter_access: u8;
-    tip_is_reference: bool;
+    tip_is_reference: bool8;
     tip_access: u8;
-    projection_live: bool;
-    relative_prefix_matches_anchor: bool;
+    projection_live: bool8;
+    relative_prefix_matches_anchor: bool8;
 }
 
 public data RequiredNormalQualificationRow [copy] {
     argument_index: u64;
-    under_output_path: bool;
-    starts_with_referent: bool;
-    is_whole_after_referent: bool;
-    is_active_after_referent: bool;
+    under_output_path: bool8;
+    starts_with_referent: bool8;
+    is_whole_after_referent: bool8;
+    is_active_after_referent: bool8;
     relative_path_hash: u64;
     domain_id: u64;
 }
@@ -290,7 +290,7 @@ public data ProjectedQualificationEntry [copy] {
 }
 
 public data OpaqueLeafDescriptor [copy] {
-    is_opaque: bool;
+    is_opaque: bool8;
     declaration_id: u64;
     canonical_path_hash: u64;
     destination_id: u64;
@@ -365,7 +365,7 @@ public machine find_unique_structural_buffer_for_binding(
         argument_index: u64,
         identity_token: u64,
         index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_index: u64
     ) -> BufferLookupResult
         requires index <= buffers.length
@@ -378,7 +378,7 @@ public machine find_unique_structural_buffer_for_binding(
                 },
             true -> {
                 let entry: StructuralBufferDescriptor = buffers[index];
-                let hit: bool = entry.buffer_kind == STORAGE_BUFFER_STRUCTURAL && entry.argument_index == argument_index && entry.identity_token == identity_token;
+                let hit: bool8 = entry.buffer_kind == STORAGE_BUFFER_STRUCTURAL && entry.argument_index == argument_index && entry.identity_token == identity_token;
                 match hit {
                     false -> scan(buffers, argument_index, identity_token, index + 1u64, has_match, matched_index),
                     true ->
@@ -398,7 +398,7 @@ public machine find_unique_structural_buffer_for_binding(
 public machine accumulate_structural_buffer_requests(
     buffers: @[StructuralBufferDescriptor],
     bindings: @[BindingIdentityEntry],
-    has_declared_outputs: bool
+    has_declared_outputs: bool8
 ) -> RequestTotalsResult
     reaches none {
     match !has_declared_outputs {
@@ -478,7 +478,7 @@ public machine find_unique_reference_request_for_path(
         requests: @[ReferenceReplacementRequest],
         output_path_hash: u64,
         index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_index: u64
     ) -> RequestLookupResult
         requires index <= requests.length
@@ -511,7 +511,7 @@ public machine find_unique_reference_request_for_path(
 // Mirrors `reference_outputs.rs:105-116, 132-137`: checks destination reference
 // endpoint access, mutable destination binding access, and source access coverage.
 public machine validate_reference_output_endpoint_and_source_access(
-    endpoint_is_reference: bool,
+    endpoint_is_reference: bool8,
     endpoint_access: u8,
     output_access: u8,
     binding_access: u8,
@@ -519,7 +519,7 @@ public machine validate_reference_output_endpoint_and_source_access(
     selected_access: u8
 ) -> u8
     reaches none {
-    let valid_output_borrow: bool = output_access == REF_ACCESS_SHARED_BORROW || output_access == REF_ACCESS_MUTABLE_BORROW || output_access == REF_ACCESS_WRITE_ONLY_BORROW;
+    let valid_output_borrow: bool8 = output_access == REF_ACCESS_SHARED_BORROW || output_access == REF_ACCESS_MUTABLE_BORROW || output_access == REF_ACCESS_WRITE_ONLY_BORROW;
     match !endpoint_is_reference || !valid_output_borrow || endpoint_access != output_access || binding_access != REF_ACCESS_MUTABLE_BORROW {
         true -> REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS,
         false ->
@@ -551,7 +551,7 @@ public machine sort_source_case_prefixes(
         cases: @[SortedCasePrefixEntry],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= cases.length && index >= 1u64 && index <= count
         terminates by count - index {
         transition index < count {
@@ -700,7 +700,7 @@ public machine match_reference_output_dependencies(
     request_source_argument_index: u64,
     output_access: u8,
     selected_access: u8,
-    relative_has_referent_step: bool
+    relative_has_referent_step: bool8
 ) -> u8
     reaches none {
     scan_dependencies(dependencies, captures, request_source_argument_index, output_access, selected_access, relative_has_referent_step, 0u64, false)
@@ -709,7 +709,7 @@ public machine match_reference_output_dependencies(
         captures: @[CapturedReferenceEntry],
         argument_index: u64,
         index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_access: u8
     ) -> ReferenceSourceLookupResult
         requires index <= captures.length
@@ -746,9 +746,9 @@ public machine match_reference_output_dependencies(
         request_source_argument_index: u64,
         output_access: u8,
         selected_access: u8,
-        relative_has_referent_step: bool,
+        relative_has_referent_step: bool8,
         index: u64,
-        anchor_matched: bool
+        anchor_matched: bool8
     ) -> u8
         requires index <= dependencies.length
         terminates by dependencies.length - index {
@@ -767,7 +767,7 @@ public machine match_reference_output_dependencies(
                         match capture.status != REF_STAGE_OK {
                             true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
                             false -> {
-                                let dep_valid: bool = match dep.is_stored_path {
+                                let dep_valid: bool8 = match dep.is_stored_path {
                                     true ->
                                         dep.tip_is_reference && dep.tip_access != REF_ACCESS_OWNED && dep.expected_access != REF_ACCESS_OWNED
                                             && ref_access_covers(dep.tip_access, dep.expected_access) && dep.projection_live,
@@ -780,7 +780,7 @@ public machine match_reference_output_dependencies(
                                 match !dep_valid {
                                     true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
                                     false -> {
-                                        let this_matches: bool = check_reference_output_lifetime_anchor(LifetimeAnchorCheck {
+                                        let this_matches: bool8 = check_reference_output_lifetime_anchor(LifetimeAnchorCheck {
                                             dependency_argument_index: dep.argument_index,
                                             request_source_argument_index: request_source_argument_index,
                                             expected_access: dep.expected_access,
@@ -817,7 +817,7 @@ public machine match_reference_output_dependencies(
 // projected memberships are present on the selected source.
 public machine validate_reference_output_normal_memberships(
     selected_access: u8,
-    normal_qualifications_preserved: bool,
+    normal_qualifications_preserved: bool8,
     destination_argument_index: u64,
     required_rows: @[RequiredNormalQualificationRow],
     actual_whole_domains: @[u64],
@@ -837,7 +837,7 @@ public machine validate_reference_output_normal_memberships(
         domains: @[u64],
         domain_id: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= domains.length
         terminates by domains.length - index {
         transition index < domains.length {
@@ -855,7 +855,7 @@ public machine validate_reference_output_normal_memberships(
         relative_path_hash: u64,
         domain_id: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition index < rows.length {
@@ -936,7 +936,7 @@ public machine find_unique_opaque_reference_destination(
         declaration_id: u64,
         output_path_hash: u64,
         index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_destination: u64
     ) -> DestinationLeafLookupResult
         requires index <= leaves.length
@@ -952,7 +952,7 @@ public machine find_unique_opaque_reference_destination(
                 },
             true -> {
                 let leaf: OpaqueLeafDescriptor = leaves[index];
-                let hit: bool = leaf.is_opaque && leaf.declaration_id == declaration_id && leaf.canonical_path_hash == output_path_hash;
+                let hit: bool8 = leaf.is_opaque && leaf.declaration_id == declaration_id && leaf.canonical_path_hash == output_path_hash;
                 match hit {
                     false -> scan(leaves, declaration_id, output_path_hash, index + 1u64, has_match, matched_destination),
                     true ->

@@ -13,8 +13,8 @@ use outcome_ensures_validation.omg as oev;
 
 public machine contracts_is_signature_clause_boundary(
     token_kind: u32,
-    is_operand: bool
-) -> bool {
+    is_operand: bool8
+) -> bool8 {
     let tokens: [|scf|::ClauseToken; 1] = [|scf|::ClauseToken { kind: token_kind, numeric_value: 0u64, is_operand: is_operand }];
     |scf|::is_signature_clause_boundary(@tokens[..], 0u64)
 }
@@ -38,12 +38,12 @@ public machine contracts_classify_machine_clause_word(
 }
 
 public machine contracts_validate_reaches_clause_transition(
-    already_installation_bound: bool,
+    already_installation_bound: bool8,
     existing_reach_count: u32,
-    has_less_equal: bool,
-    starts_with_none: bool,
-    at_boundary_after_none: bool,
-    at_boundary_after_header: bool
+    has_less_equal: bool8,
+    starts_with_none: bool8,
+    at_boundary_after_none: bool8,
+    at_boundary_after_header: bool8
 ) -> u32 {
     |ec|::validate_reaches_clause_transition(
         already_installation_bound,
@@ -69,9 +69,9 @@ public machine contracts_scan_ambiguous_outcome_ensures_guard(
 }
 
 public machine contracts_validate_terminates_clause_state(
-    is_question_form: bool,
-    already_saw_question: bool,
-    already_saw_ranking: bool
+    is_question_form: bool8,
+    already_saw_question: bool8,
+    already_saw_ranking: bool8
 ) -> u32 {
     |oev|::validate_terminates_clause_state(is_question_form, already_saw_question, already_saw_ranking)
 }

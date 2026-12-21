@@ -90,7 +90,7 @@ public data StorageResolutionKind [copy] {
 
 public machine collapse_storage_alternatives(
     distinct_origin_count: u64,
-    has_unavailable_reason: bool
+    has_unavailable_reason: bool8
 ) -> StorageResolutionKind
     reaches none {
     transition distinct_origin_count == 0u64 {
@@ -121,10 +121,10 @@ public data FlowLocation [copy] {
 // A checked family keeps the original variable's lifetime. A single opaque
 // projection also keeps that variable without granting address authority.
 public machine classify_flow_location(
-    ends_with_unknown_contents: bool,
-    packet_resolved: bool,
+    ends_with_unknown_contents: bool8,
+    packet_resolved: bool8,
     resolution: StorageResolutionKind,
-    family_valid: bool
+    family_valid: bool8
 ) -> FlowLocation
     reaches none {
     transition ends_with_unknown_contents {
@@ -160,7 +160,7 @@ public data StorageAlternativesSummary [copy] {
 // for every distinct origin even when there are no duplicates.
 public machine dedup_storage_alternatives(
     origins: @mutable [u64],
-    has_unavailable_reason: bool
+    has_unavailable_reason: bool8
 ) -> StorageAlternativesSummary
     ensures result.unique_count <= origins.length {
     let count: u64 = compact_origins(origins, 0u64, 0u64);

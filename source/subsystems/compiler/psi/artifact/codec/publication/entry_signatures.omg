@@ -11,7 +11,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use publication/closed_module.omg as closed;
 
 public data Formals [copy] {
-    checked_extent: bool;
+    checked_extent: bool8;
     count: u64;
     identities: [u64; 4];
     declared: [u8; 32];
@@ -23,8 +23,8 @@ public data Parameter [copy] {
 }
 
 public data Signature [copy] {
-    checked_extent: bool;
-    physical: bool;
+    checked_extent: bool8;
+    physical: bool8;
     parameter_count: u64;
     parameters: [Parameter; 4];
     result_type: |wire|::ByteSpan;
@@ -179,7 +179,7 @@ machine attach_layouts(
     storage: Formals,
     first: @mutable Signature,
     second: @mutable Signature
-) -> bool {
+) -> bool8 {
     let count: |wire|::ReadU32 = |wire|::read_u32_le(surface, offset);
     transition count.code == |wire|::OK && count.value == 2 {
         false -> false,
@@ -206,9 +206,9 @@ machine bind(
     names: @[|wire|::ByteSpan],
     row: |method_body|::Decoded,
     formals: Formals,
-    physical: bool,
+    physical: bool8,
     output: @mutable Signature
-) -> bool {
+) -> bool8 {
     let result_id: u64 = row.result_type as u64;
     mutable types: [u32; 4];
     transition {
@@ -239,7 +239,7 @@ machine parameters(
     formals: Formals,
     output: @mutable Signature,
     ordinal: u64
-) -> bool
+) -> bool8
     requires ordinal <= 4
     terminates by 4 - ordinal {
     transition {
@@ -274,7 +274,7 @@ public machine include_pair(
     catalog: @mutable Catalog,
     pool: @[u8],
     pair: Pair
-) -> bool {
+) -> bool8 {
     pair.first.id != 0 && pair.first.id < pair.second.id && pair.first.physical != pair.second.physical && include(catalog, pool, pair.first, 0)
         && include(catalog, pool, pair.second, 0)
 }
@@ -284,7 +284,7 @@ machine include(
     pool: @[u8],
     key: Signature,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= 256
     terminates by 256 - slot {
     transition {
@@ -314,7 +314,7 @@ machine agrees(
     pool: @[u8],
     left: Signature,
     right: Signature
-) -> bool {
+) -> bool8 {
     left.physical == right.physical && left.checked_extent == right.checked_extent && left.parameter_count == right.parameter_count && same(
         pool,
         left.requirement,
@@ -331,7 +331,7 @@ machine parameters_agree(
     left: Signature,
     right: Signature,
     ordinal: u64
-) -> bool
+) -> bool8
     requires ordinal <= 4
     terminates by 4 - ordinal {
     transition {
@@ -347,6 +347,6 @@ machine same(
     pool: @[u8],
     left: |wire|::ByteSpan,
     right: |wire|::ByteSpan
-) -> bool {
+) -> bool8 {
     left.len != 0 && left.len == right.len && |wire|::spans_equal_loop(pool, left.start, right.start, left.len)
 }

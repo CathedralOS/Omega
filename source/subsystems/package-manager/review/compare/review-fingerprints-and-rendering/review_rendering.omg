@@ -32,7 +32,7 @@ public data RenderBuf [copy] {
     bytes: [u8; 160];
     len: u64;
     temp_hex_allocs: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data LineageRenderInput [copy] {
@@ -612,7 +612,7 @@ machine push_word_build(
 
 machine push_purpose(
     buf: @mutable RenderBuf,
-    is_build: bool
+    is_build: bool8
 ) {
     transition (is_build) {
         true -> {
@@ -626,7 +626,7 @@ machine push_purpose(
 
 machine push_optional_profile(
     buf: @mutable RenderBuf,
-    has_profile: bool,
+    has_profile: bool8,
     profile: ShortToken
 ) {
     transition (has_profile) {
@@ -641,20 +641,20 @@ machine push_optional_profile(
 
 machine git_fields_valid(
     git_fields: u64
-) -> bool {
+) -> bool8 {
     git_fields == GIT_FIELDS_POSITIONAL || git_fields == GIT_FIELDS_LABELLED
 }
 
 machine transport_valid(
     transport: u64
-) -> bool {
+) -> bool8 {
     transport == TRANSPORT_HTTPS || transport == TRANSPORT_SSH || transport == TRANSPORT_SCP
 }
 
 machine lineage_input_valid(
     lineage: LineageRenderInput,
     git_fields: u64
-) -> bool {
+) -> bool8 {
     transition (lineage.kind == LINEAGE_GIT) {
         true -> transport_valid(lineage.transport) && git_fields_valid(git_fields),
         false ->
@@ -665,7 +665,7 @@ machine lineage_input_valid(
 
 machine resolution_kind_valid(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == RESOLUTION_GIT || kind == RESOLUTION_BUNDLED || kind == RESOLUTION_WORKSPACE || kind == RESOLUTION_EXTERNAL_LOCAL
 }
 
@@ -827,7 +827,7 @@ machine push_non_git_resolution_kind(
 
 machine lineage_tokens_valid(
     lineage: LineageRenderInput
-) -> bool {
+) -> bool8 {
     transition {
         lineage.kind == LINEAGE_GITHUB -> lineage.field_a.len <= 8u64 && lineage.field_b.len <= 8u64,
         lineage.kind == LINEAGE_GIT -> lineage.field_a.len <= 8u64 && lineage.field_b.len <= 8u64 && lineage.field_c.len <= 8u64 && lineage.field_d.len <= 8u64,
@@ -885,9 +885,9 @@ machine measure_source_lineage(
 public machine render_checked_context(
     buf: @mutable RenderBuf,
     prefix: ShortToken,
-    is_build: bool,
+    is_build: bool8,
     target: ShortToken,
-    has_profile: bool,
+    has_profile: bool8,
     profile: ShortToken
 ) {
     transition (!buf.overflow && prefix.len <= 8u64 && target.len <= 8u64 && (!has_profile || profile.len <= 8u64) && buf.len <= 160u64) {

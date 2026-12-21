@@ -11,7 +11,7 @@ public machine sc_service_has_unique_declaration(
     services: @[|svc|::ServiceDeclaration],
     len: u64,
     id: u64
-) -> bool
+) -> bool8
     requires len <= services.length {
     |svc|::service_has_unique_declaration(services, len, id)
 }
@@ -19,9 +19,9 @@ public machine sc_service_has_unique_declaration(
 // 2. non_observation.omg
 public machine sc_write_only_bytes(
     carrier_kind: u8,
-    has_access: bool,
+    has_access: bool8,
     access: u8
-) -> bool {
+) -> bool8 {
     |nonobs|::write_only_bytes(carrier_kind, has_access, access)
 }
 
@@ -33,9 +33,9 @@ public machine sc_requires_checked_non_observation_slice(
     cases: @[|nonobs|::CaseSummary],
     fields: @[|nonobs|::FieldSummary],
     pending: @mutable [u64],
-    visited_dense: @mutable [bool],
+    visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64]
-) -> bool
+) -> bool8
     requires params_len <= params.length
     requires types_len <= types.length
     reaches none {
@@ -72,7 +72,7 @@ public machine sc_join_service_schemas_slice(
 
 // 4. reach_applications.omg
 public machine sc_resolve_reach_parameter_slot(
-    has_capture: bool,
+    has_capture: bool8,
     capture_count: u64,
     local_count: u64,
     position: u64
@@ -83,6 +83,6 @@ public machine sc_resolve_reach_parameter_slot(
 public machine sc_reach_arg_same_identity(
     a: |reach|::ClosedReachArg,
     b: |reach|::ClosedReachArg
-) -> bool {
+) -> bool8 {
     |reach|::reach_arg_same_identity(a, b)
 }

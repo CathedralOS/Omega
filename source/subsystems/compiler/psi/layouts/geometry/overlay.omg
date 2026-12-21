@@ -12,12 +12,12 @@ public data FieldBits [copy] {
     start: BitPos;
     end: BitPos;
     field: u64;
-    has_group: bool;
+    has_group: bool8;
     group: u64;
 }
 
 public data ConflictResult [copy] {
-    found: bool;
+    found: bool8;
     first: u64;
     second: u64;
 }
@@ -38,7 +38,7 @@ public machine bit_pos_u64(
 public machine bit_pos_lt(
     left: BitPos,
     right: BitPos
-) -> bool {
+) -> bool8 {
     match left.hi < right.hi {
         true -> true,
         _ -> left.hi == right.hi && left.lo < right.lo
@@ -48,7 +48,7 @@ public machine bit_pos_lt(
 public machine bit_pos_eq(
     left: BitPos,
     right: BitPos
-) -> bool {
+) -> bool8 {
     left.hi == right.hi && left.lo == right.lo
 }
 
@@ -84,7 +84,7 @@ public machine field_bits_grouped(
 machine span_greater_than(
     left: FieldBits,
     right: FieldBits
-) -> bool {
+) -> bool8 {
     match bit_pos_lt(right.start, left.start) {
         true -> true,
         _ -> bit_pos_eq(left.start, right.start) && bit_pos_lt(right.end, left.end)
@@ -94,7 +94,7 @@ machine span_greater_than(
 machine spans_are_sorted(
     bits: @[FieldBits],
     span_index: u64
-) -> bool
+) -> bool8
     requires span_index <= bits.length
     terminates by bits.length - span_index {
     transition span_index < bits.length && span_index + 1u64 < bits.length {
@@ -244,8 +244,8 @@ public machine conflicting_fields(
                 transition bit_pos_lt(second_span.start, first_span.end) {
                     false -> ConflictResult { found: false, first: 0u64, second: 0u64 },
                     true -> {
-                        let second_non_empty: bool = bit_pos_lt(second_span.start, second_span.end);
-                        let same_group: bool = first_span.has_group && second_span.has_group && first_span.group == second_span.group;
+                        let second_non_empty: bool8 = bit_pos_lt(second_span.start, second_span.end);
+                        let same_group: bool8 = first_span.has_group && second_span.has_group && first_span.group == second_span.group;
                         transition second_non_empty && (first_span.field == second_span.field || !same_group) {
                             true -> ConflictResult {
                                     found: true,

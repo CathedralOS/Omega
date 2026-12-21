@@ -8,7 +8,7 @@ public trait CatalogAndAcceptedTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -1301,7 +1301,7 @@ machine fill_reverse_observations(
 machine verify_projected_thirty(
     projected: @[|cv|::ProjectedCatalogDependency],
     idx: u64
-) -> bool
+) -> bool8
     requires 30u64 <= projected.length && idx <= 30u64
     terminates by 30u64 - idx {
     transition idx == 30u64 {

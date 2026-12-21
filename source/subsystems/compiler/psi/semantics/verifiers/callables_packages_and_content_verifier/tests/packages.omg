@@ -38,7 +38,7 @@ public data Fixture [copy] {
     // 2. package-construction inputs.
     construction_schema_witness_count: u64;
     construction_witnesses: [u64; 2];
-    construction_witness_resolved: [bool; 2];
+    construction_witness_resolved: [bool8; 2];
     construction_witness_count: u64;
     construction_abstract_types: [u64; 2];
     construction_abstract_type_count: u64;
@@ -66,7 +66,7 @@ public data Fixture [copy] {
     opening_projection: |package_opening|::ProjectionCheckInput;
     opening_invocation_arg: |package_opening|::OpenedInvocationArg;
     opening_witness_preserve_op: |package_versions|::WitnessPreserveOp;
-    opening_same_block: bool;
+    opening_same_block: bool8;
     opening_read_ordinal: u32;
     opening_use_ordinal: u32;
     opening_between_ops: [|package_versions|::BetweenOpRow; 2];
@@ -74,26 +74,26 @@ public data Fixture [copy] {
 
     // 5. package-restoration inputs.
     restoration_field_opening: |restoration_fields|::FieldOpeningInput;
-    restoration_schemas_empty: bool;
-    restoration_is_release_ref_hidden_field: bool;
+    restoration_schemas_empty: bool8;
+    restoration_is_release_ref_hidden_field: bool8;
     restoration_event_kind: u8;
-    restoration_has_checked_store_type: bool;
+    restoration_has_checked_store_type: bool8;
     restoration_storage_uses: [|restoration_fields|::StorageUseRow; 2];
     restoration_storage_use_count: u64;
-    restoration_path_empty: bool;
-    restoration_has_hidden_member: bool;
+    restoration_path_empty: bool8;
+    restoration_has_hidden_member: bool8;
     restoration_member_access: u8;
-    restoration_member_has_runtime_index: bool;
+    restoration_member_has_runtime_index: bool8;
     restoration_member_record: u64;
     restoration_establish_sites: [|restoration_homes|::EstablishSiteRow; 2];
     restoration_establish_site_count: u64;
-    restoration_path_ends_with_referent: bool;
-    restoration_carrier_has_field_tail: bool;
+    restoration_path_ends_with_referent: bool8;
+    restoration_carrier_has_field_tail: bool8;
     restoration_location_root: u64;
     restoration_call_write_args: [|restoration_homes|::CallWriteArgRow; 2];
     restoration_call_write_arg_count: u64;
-    restoration_homes_found: bool;
-    restoration_any_home_runtime_index: bool;
+    restoration_homes_found: bool8;
+    restoration_any_home_runtime_index: bool8;
 
     // 6. package-subjects-and-owned inputs.
     owned_write_spec: |package_owned|::OwnedWriteSpec;
@@ -111,7 +111,7 @@ public data Fixture [copy] {
     witness_pool_count: u64;
     witness_use_opening_index: u64;
     witness_use_operation_id: u64;
-    witness_use_copy_observed: bool;
+    witness_use_copy_observed: bool8;
     witness_opened_list: [u64; 2];
     witness_opened_list_count: u64;
     witness_known_types: [u64; 4];
@@ -532,7 +532,7 @@ public machine check_catalog_construction_and_paths(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.catalog_type_count <= bundle.catalog_types.length && bundle.catalog_schema_count <= bundle.catalog_schemas.length
+    let bounds_ok: bool8 = bundle.catalog_type_count <= bundle.catalog_types.length && bundle.catalog_schema_count <= bundle.catalog_schemas.length
         && bundle.catalog_opening_count <= bundle.catalog_openings.length && bundle.catalog_site_count <= bundle.catalog_sites.length && bundle.catalog_witness_id_count <= bundle.catalog_witness_ids.length
         && bundle.catalog_opened_witness_count <= bundle.catalog_opened_witnesses.length && bundle.catalog_subst_pair_count <= bundle.catalog_subst_pairs.length
         && bundle.catalog_op_check_count <= bundle.catalog_op_checks.length && bundle.construction_witness_count <= bundle.construction_witness_resolved.length
@@ -547,10 +547,10 @@ public machine check_catalog_construction_and_paths(
         true -> {
             mutable bindings: [|package_catalog|::TypePair; 2];
             mutable projected: [|package_catalog|::ProjectedOrigin; 2];
-            mutable active_public: [bool; 4];
+            mutable active_public: [bool8; 4];
             mutable field_path_work: [|package_field_paths|::WorkFrame; 16];
-            mutable common_domains: [bool; 64];
-            mutable index_domains: [bool; 64];
+            mutable common_domains: [bool8; 64];
+            mutable index_domains: [bool8; 64];
             let cfg: |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig = |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig {
                 construction_schema_witness_count: bundle.construction_schema_witness_count,
                 construction_machine_id: bundle.construction_machine_id,
@@ -596,14 +596,14 @@ public machine check_opening_restoration_and_owned(
     bundle: @Fixture
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.opening_between_op_count <= bundle.opening_between_ops.length && bundle.restoration_storage_use_count <= bundle.restoration_storage_uses.length
+    let bounds_ok: bool8 = bundle.opening_between_op_count <= bundle.opening_between_ops.length && bundle.restoration_storage_use_count <= bundle.restoration_storage_uses.length
         && bundle.restoration_establish_site_count <= bundle.restoration_establish_sites.length && bundle.restoration_call_write_arg_count <= bundle.restoration_call_write_args.length;
     transition bounds_ok {
         false -> {
             crash Trap;
         },
         true -> {
-            mutable owned_seen: [bool; 16];
+            mutable owned_seen: [bool8; 16];
             let cfg: |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig = |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig {
                 opening_projection: bundle.opening_projection,
                 opening_invocation_arg: bundle.opening_invocation_arg,
@@ -651,7 +651,7 @@ public machine check_witnesses_and_supply(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.witness_schema_count <= bundle.witness_schemas.length && bundle.witness_opening_count <= bundle.witness_openings.length
+    let bounds_ok: bool8 = bundle.witness_schema_count <= bundle.witness_schemas.length && bundle.witness_opening_count <= bundle.witness_openings.length
         && bundle.witness_pool_count <= bundle.witness_pool.length && bundle.witness_opened_list_count <= bundle.witness_opened_list.length && bundle.witness_known_type_count <= bundle.witness_known_types.length
         && bundle.witness_param_count <= bundle.witness_required_params.length && bundle.witness_param_count <= bundle.witness_supplied_params.length
         && bundle.supply_service_count <= bundle.supply_services.length && bundle.supply_call_edge_count <= bundle.supply_call_edges.length && bundle.supply_machine_count <= bundle.supply_machine_initial_rows.length
@@ -662,7 +662,7 @@ public machine check_witnesses_and_supply(
             crash Trap;
         },
         true -> {
-            mutable supply_owned_seen: [bool; 4];
+            mutable supply_owned_seen: [bool8; 4];
             let cfg: |packages_and_supply_verifier|::PackageWitnessesAndSupplyScalarConfig = |packages_and_supply_verifier|::PackageWitnessesAndSupplyScalarConfig {
                 witness_use_opening_index: bundle.witness_use_opening_index,
                 witness_use_operation_id: bundle.witness_use_operation_id,

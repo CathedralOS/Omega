@@ -9,7 +9,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 
 public data ClosedChain {
-    visited: [bool; |imports|::IMPORT_CAPACITY];
+    visited: [bool8; |imports|::IMPORT_CAPACITY];
 }
 
 public data Selection [copy] {
@@ -26,11 +26,11 @@ public data Selection [copy] {
 public machine select_slices(
     path: @[u8],
     slot: u64,
-    entries: @[bool],
+    entries: @[bool8],
     files: @[|custody|::SourceFile],
     pool: @[u8],
     request_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> Selection {
     transition {
         request_count != 0 -> Selection::NeedsJoin,
@@ -53,7 +53,7 @@ public machine select_slices(
 public machine select(
     path: @[u8],
     slot: u64,
-    entries: @[bool],
+    entries: @[bool8],
     files: @[|custody|::SourceFile],
     pool: @[u8],
     request_count: u64,

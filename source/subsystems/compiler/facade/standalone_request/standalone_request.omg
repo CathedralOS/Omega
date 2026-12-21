@@ -61,7 +61,7 @@ public const GIT_TRANSPORT_SSH_URL: u8 = 1u8;
 public const GIT_TRANSPORT_SCP_LIKE: u8 = 2u8;
 
 public data RequestEnvelope [copy] {
-    complete: bool;
+    complete: bool8;
     error_offset: u64;
     subject_start: u64;
     subject_end: u64;
@@ -72,9 +72,9 @@ public data RequestEnvelope [copy] {
 public data RequestStructureResult [copy] {
     // Phases 3–5 can use the subject ranges even if phase 6 failed.
     // Only complete requests expose invocation fields.
-    subject_complete: bool;
-    complete: bool;
-    has_malformed_offset: bool;
+    subject_complete: bool8;
+    complete: bool8;
+    has_malformed_offset: bool8;
     malformed_offset: u64;
     subject_end: u64;
     commitment_start: u64;
@@ -115,7 +115,7 @@ public data PackageOrigin [copy] {
 // All offsets refer to the original request. A local Build carries
 // just the core revision. A default Build carries both revisions.
 public data PackageHeader [copy] {
-    complete: bool;
+    complete: bool8;
     malformed_offset: u64;
     owner_kind: u32;
     build_offset: u64;
@@ -128,12 +128,12 @@ public data PackageHeader [copy] {
 }
 
 public data OcoutEncodeResult [copy] {
-    encoded: bool;
+    encoded: bool8;
     length: u64;
 }
 
 data CursorState [copy] {
-    ok: bool;
+    ok: bool8;
     cursor: u64;
     section_end: u64;
     malformed_offset: u64;
@@ -267,7 +267,7 @@ public machine scalar_resource_default_limit(
 public machine scalar_resource_limit_allowed(
     resource_code: u32,
     selected_limit: u64
-) -> bool
+) -> bool8
     reaches none {
     match scalar_resource_space(resource_code) == SPACE_UNASSIGNED {
         true -> false,
@@ -791,7 +791,7 @@ machine take_lineage(
 // Path and payload are half-open ranges in the request. A directory
 // has an empty payload. A link's payload describes its target.
 public data SnapshotRow [copy] {
-    complete: bool;
+    complete: bool8;
     malformed_offset: u64;
     kind: u32;
     path_start: u64;
@@ -1020,7 +1020,7 @@ machine walk_package_rows(
 // Purpose belongs to each dependency edge. Build and Product can
 // bind the same alias independently.
 public data DependencyEdge [copy] {
-    complete: bool;
+    complete: bool8;
     malformed_offset: u64;
     requester: u32;
     scope: u32;
@@ -1281,20 +1281,20 @@ public machine encode_ocout_frame(
     requested_amount: u64
 ) -> OcoutEncodeResult
     reaches none {
-    let tag_valid: bool = outcome_tag >= HALT_REJECT && outcome_tag <= HALT_INTERNAL_FAILURE;
-    let space_valid: bool = coordinate_space <= SPACE_CANONICAL_SOURCE;
-    let code_space_matches: bool = match outcome_tag {
+    let tag_valid: bool8 = outcome_tag >= HALT_REJECT && outcome_tag <= HALT_INTERNAL_FAILURE;
+    let space_valid: bool8 = coordinate_space <= SPACE_CANONICAL_SOURCE;
+    let code_space_matches: bool8 = match outcome_tag {
         1u8 -> reject_code_space(outcome_code) == coordinate_space,
         2u8 -> scalar_resource_space(outcome_code) == coordinate_space && scalar_resource_limit_allowed(outcome_code, selected_limit),
         3u8 -> internal_code_space(outcome_code) == coordinate_space,
         _ -> false
     };
-    let coordinate_valid: bool = primary_coordinate <= OCREQ_INT32_MAX && (coordinate_space != SPACE_NONE || primary_coordinate == 0u64);
-    let scalars_valid: bool = match outcome_tag == HALT_INCOMPLETE {
+    let coordinate_valid: bool8 = primary_coordinate <= OCREQ_INT32_MAX && (coordinate_space != SPACE_NONE || primary_coordinate == 0u64);
+    let scalars_valid: bool8 = match outcome_tag == HALT_INCOMPLETE {
         true -> selected_limit < OCREQ_INT32_MAX && requested_amount <= OCREQ_INT32_MAX,
         _ -> selected_limit == 0u64 && requested_amount == 0u64
     };
-    let ordinals_valid: bool = (package_ordinal as u64) <= OCREQ_INT32_MAX && (unit_ordinal as u64) <= OCREQ_INT32_MAX && (coordinate_space == SPACE_CANONICAL_SOURCE
+    let ordinals_valid: bool8 = (package_ordinal as u64) <= OCREQ_INT32_MAX && (unit_ordinal as u64) <= OCREQ_INT32_MAX && (coordinate_space == SPACE_CANONICAL_SOURCE
         || (package_ordinal == 0u32 && unit_ordinal == 0u32));
     let frame_length: u64 = match coordinate_space == SPACE_CANONICAL_SOURCE {
         true -> OCOUT_SOURCE_FRAME_BYTES,

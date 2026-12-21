@@ -18,30 +18,30 @@ public const DOMAIN_ALIAS_ERR_FORBIDDEN_CLAUSES: u8 = 2u8;
 
 public data MemberCoordinateEntry [copy] {
     name_hash: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
 }
 
 public data PublicTraitRequirementCheckInput [copy] {
-    is_boundary_trait: bool;
-    has_default_realization: bool;
+    is_boundary_trait: bool8;
+    has_default_realization: bool8;
     admitted_same_stack_bytes: u64;
-    service_reach_is_installation_bound: bool;
-    has_service_reach: bool;
+    service_reach_is_installation_bound: bool8;
+    has_service_reach: bool8;
     source_parameter_count: u64;
-    has_return_type: bool;
-    has_root_borrow: bool;
-    has_projected_borrow: bool;
-    has_empty_projected_result: bool;
+    has_return_type: bool8;
+    has_root_borrow: bool8;
+    has_projected_borrow: bool8;
+    has_empty_projected_result: bool8;
 }
 
 public data PublicDomainAliasInput [copy] {
     constituent_count: u64;
-    has_issuance: bool;
-    has_access_plan: bool;
-    has_classification: bool;
+    has_issuance: bool8;
+    has_access_plan: bool8;
+    has_classification: bool8;
     semantic_role_count: u64;
-    has_predicate_presence: bool;
+    has_predicate_presence: bool8;
     predicate_fact_count: u64;
 }
 
@@ -52,7 +52,7 @@ public machine matches_normalized_lifetime_partition(
     lifetime_arguments: @[u32],
     partition: @[u32],
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= lifetime_arguments.length
     requires entry_count <= partition.length {
     mutable first_seen: [u32; 32] = [
@@ -98,7 +98,7 @@ public machine matches_normalized_lifetime_partition(
         first_seen: @mutable [u32],
         entry_index: u64,
         next_fresh: u64
-    ) -> bool
+    ) -> bool8
         requires entry_count <= lifetime_arguments.length
         requires entry_count <= partition.length
         requires entry_index <= entry_count
@@ -113,7 +113,7 @@ public machine matches_normalized_lifetime_partition(
                 let class_index: u64 = partition[entry_index] as u64;
                 transition class_index == next_fresh {
                     true -> {
-                        let duplicate_found: bool = match next_fresh <= first_seen.length {
+                        let duplicate_found: bool8 = match next_fresh <= first_seen.length {
                             true -> slice_contains_u32(@first_seen[..], next_fresh, argument_ordinal, 0u64),
                             false -> slice_contains_u32(lifetime_arguments, entry_index, argument_ordinal, 0u64)
                         };
@@ -183,7 +183,7 @@ public machine matches_normalized_lifetime_partition(
         limit: u64,
         target: u32,
         probe_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= values.length
         requires probe_index <= limit
         terminates by limit - probe_index {
@@ -245,7 +245,7 @@ public machine find_earliest_duplicate_coordinate(
             NO_DUPLICATE_FOUND
         },
         false -> {
-            let initial_has_identity: bool = entries[0u64].has_identity;
+            let initial_has_identity: bool8 = entries[0u64].has_identity;
             let initial_identity: u64 = entries[0u64].identity;
             scan_entries(entries, entry_count, 1u64, true, true, initial_has_identity, initial_identity)
         }
@@ -255,9 +255,9 @@ public machine find_earliest_duplicate_coordinate(
         entries: @[MemberCoordinateEntry],
         entry_count: u64,
         entry_index: u64,
-        names_ascending: bool,
-        identities_ascending: bool,
-        has_previous_identity: bool,
+        names_ascending: bool8,
+        identities_ascending: bool8,
+        has_previous_identity: bool8,
         previous_identity: u64
     ) -> u64
         requires entry_count <= entries.length
@@ -271,8 +271,8 @@ public machine find_earliest_duplicate_coordinate(
             true -> {
                 let current: MemberCoordinateEntry = entries[entry_index];
                 let previous_name: u64 = entries[entry_index - 1u64].name_hash;
-                let next_names_ascending: bool = names_ascending && previous_name < current.name_hash;
-                let name_duplicated: bool = match next_names_ascending {
+                let next_names_ascending: bool8 = names_ascending && previous_name < current.name_hash;
+                let name_duplicated: bool8 = match next_names_ascending {
                     true -> false,
                     false ->
                         match previous_name == current.name_hash {
@@ -285,11 +285,11 @@ public machine find_earliest_duplicate_coordinate(
                         entry_index
                     },
                     false -> {
-                        let next_identities_ascending: bool = match current.has_identity {
+                        let next_identities_ascending: bool8 = match current.has_identity {
                             false -> identities_ascending,
                             true -> identities_ascending && (!has_previous_identity || previous_identity < current.identity)
                         };
-                        let identity_duplicated: bool = match current.has_identity {
+                        let identity_duplicated: bool8 = match current.has_identity {
                             false -> false,
                             true ->
                                 match next_identities_ascending {
@@ -306,7 +306,7 @@ public machine find_earliest_duplicate_coordinate(
                                 entry_index
                             },
                             false -> {
-                                let next_has_identity: bool = has_previous_identity || current.has_identity;
+                                let next_has_identity: bool8 = has_previous_identity || current.has_identity;
                                 let next_previous_identity: u64 = match current.has_identity {
                                     true -> current.identity,
                                     false -> previous_identity
@@ -333,7 +333,7 @@ public machine find_earliest_duplicate_coordinate(
         prefix_count: u64,
         target_name_hash: u64,
         probe_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix_count <= entries.length
         requires probe_index <= prefix_count
         terminates by prefix_count - probe_index {
@@ -359,7 +359,7 @@ public machine find_earliest_duplicate_coordinate(
         prefix_count: u64,
         target_identity: u64,
         probe_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix_count <= entries.length
         requires probe_index <= prefix_count
         terminates by prefix_count - probe_index {
@@ -433,7 +433,7 @@ public machine validate_public_trait_requirement_rules(
         position_count: u64,
         parameter_count: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires position_count <= positions.length
         requires entry_index <= position_count
         terminates by position_count - entry_index {
@@ -443,8 +443,8 @@ public machine validate_public_trait_requirement_rules(
             },
             true -> {
                 let current_position: u32 = positions[entry_index];
-                let in_bounds: bool = (current_position as u64) < parameter_count;
-                let ascending: bool = match entry_index > 0u64 {
+                let in_bounds: bool8 = (current_position as u64) < parameter_count;
+                let ascending: bool8 = match entry_index > 0u64 {
                     false -> true,
                     true -> positions[entry_index - 1u64] < current_position
                 };
@@ -470,7 +470,7 @@ public machine validate_public_domain_alias_constraints(
             DOMAIN_ALIAS_ERR_EMPTY_CONSTITUENTS
         },
         false -> {
-            let has_forbidden: bool = input.has_issuance || input.has_access_plan || input.has_classification || input.semantic_role_count > 0u64
+            let has_forbidden: bool8 = input.has_issuance || input.has_access_plan || input.has_classification || input.semantic_role_count > 0u64
                 || input.has_predicate_presence || input.predicate_fact_count > 0u64;
             match has_forbidden {
                 true -> DOMAIN_ALIAS_ERR_FORBIDDEN_CLAUSES,

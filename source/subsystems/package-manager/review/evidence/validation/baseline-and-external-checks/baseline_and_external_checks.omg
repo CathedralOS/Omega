@@ -85,8 +85,8 @@ public data DangerousCapabilityRow [copy] {
 public data AuthoritySlackRow [copy] {
     service_identity: u64;
     authority_class: u8;
-    declared_contains_service: bool;
-    realized_contains_service: bool;
+    declared_contains_service: bool8;
+    realized_contains_service: bool8;
 }
 
 public data CarriedTypeRow [copy] {
@@ -97,7 +97,7 @@ public data CarriedTypeRow [copy] {
 
 public data OwnerOperatorRow [copy] {
     coordinate_identity: u64;
-    is_boundary: bool;
+    is_boundary: bool8;
     type_parameter_start: u64;
     type_parameter_count: u64;
 }
@@ -105,7 +105,7 @@ public data OwnerOperatorRow [copy] {
 public machine validate_baseline_headers(
     header: BaselineHeaderSummary
 ) -> u8 {
-    let aligned: bool = header.callables_package == header.package_identity && header.callables_target == header.target_profile && header.providers_package == header.package_identity
+    let aligned: bool8 = header.callables_package == header.package_identity && header.callables_target == header.target_profile && header.providers_package == header.package_identity
         && header.providers_target == header.target_profile && header.terminal_package == header.package_identity && header.terminal_target == header.target_profile
         && header.representation_package == header.package_identity && header.representation_target == header.target_profile;
     match !aligned {
@@ -179,7 +179,7 @@ public machine validate_external_supply_associations(
         transition supply_index < supplies.length {
             true -> {
                 let supply: ExternalSupplyRow = supplies[supply_index];
-                let duplicate: bool = match supply_index > 0u64 {
+                let duplicate: bool8 = match supply_index > 0u64 {
                     true -> supplies[supply_index - 1u64].callable_identity == supply.callable_identity,
                     _ -> false
                 };
@@ -191,14 +191,14 @@ public machine validate_external_supply_associations(
                             true -> BASELINE_ERROR_MISSING_EXTERNAL_CALLABLE,
                             _ -> {
                                 let callable: BaselineCallableRow = callables[callable_slot];
-                                let surface_ok: bool = callable.supply == SUPPLY_EXTERNAL_REALIZATION && (callable.role == ROLE_PUBLIC || callable.role == ROLE_PRIVATE_EXTERNAL);
+                                let surface_ok: bool8 = callable.supply == SUPPLY_EXTERNAL_REALIZATION && (callable.role == ROLE_PUBLIC || callable.role == ROLE_PRIVATE_EXTERNAL);
                                 match !surface_ok {
                                     true -> BASELINE_ERROR_EXTERNAL_SURFACE_MISMATCH,
                                     _ ->
                                         match callable.target_context_digest != supply.target_context_digest || callable.signature_digest != supply.signature_digest {
                                             true -> BASELINE_ERROR_EXTERNAL_SIGNATURE_MISMATCH,
                                             _ -> {
-                                                let requirement_ok: bool = match supply.requirement_kind {
+                                                let requirement_ok: bool8 = match supply.requirement_kind {
                                                     0u8 ->
                                                         callable.conformance_count == 1u16 && callable.conformance_digest == supply.requirement_digest
                                                             && callable.operator_count == 0u16,
@@ -271,7 +271,7 @@ public machine validate_external_supply_associations(
 machine contains_sorted_u64(
     values: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     binary_search(values, target, 0u64, values.length)
 
     machine binary_search(
@@ -279,7 +279,7 @@ machine contains_sorted_u64(
         target: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= values.length && remaining_span <= values.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -311,7 +311,7 @@ machine contains_sorted_dangerous_capability(
     capabilities: @[DangerousCapabilityRow],
     authority_class: u8,
     service_identity: u64
-) -> bool {
+) -> bool8 {
     binary_search(capabilities, authority_class, service_identity, 0u64, capabilities.length)
 
     machine binary_search(
@@ -320,7 +320,7 @@ machine contains_sorted_dangerous_capability(
         service_identity: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= capabilities.length && remaining_span <= capabilities.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -331,11 +331,11 @@ machine contains_sorted_dangerous_capability(
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         let row: DangerousCapabilityRow = capabilities[middle_index];
-                        let matches: bool = row.authority_class == authority_class && row.service_identity == service_identity;
+                        let matches: bool8 = row.authority_class == authority_class && row.service_identity == service_identity;
                         match matches {
                             true -> true,
                             _ -> {
-                                let less_than: bool = row.authority_class < authority_class || (row.authority_class == authority_class && row.service_identity < service_identity);
+                                let less_than: bool8 = row.authority_class < authority_class || (row.authority_class == authority_class && row.service_identity < service_identity);
                                 match less_than {
                                     true -> binary_search(capabilities, authority_class, service_identity, middle_index + 1u64, tail_span - 1u64),
                                     _ -> binary_search(capabilities, authority_class, service_identity, low_index, half_span)
@@ -400,7 +400,7 @@ public machine validate_dangerous_capabilities_and_slack(
                             true -> advance_audit_cursor(service_audits, row.service_identity, audit_cursor),
                             _ -> audit_cursor
                         };
-                        let missing_audit: bool = row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && (next_audit_cursor >= service_audits.length
+                        let missing_audit: bool8 = row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && (next_audit_cursor >= service_audits.length
                             || service_audits[next_audit_cursor] != row.service_identity);
                         match missing_audit {
                             true -> BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT,
@@ -478,7 +478,7 @@ public machine validate_carried_type_dependencies(
                 match row.owner_package == package_identity {
                     true -> BASELINE_ERROR_CARRIED_TYPE_OWNER,
                     _ -> {
-                        let conflict: bool = match row_index > 0u64 {
+                        let conflict: bool8 = match row_index > 0u64 {
                             true -> {
                                 let prior: CarriedTypeRow = carried_types[row_index - 1u64];
                                 (prior.owner_package == row.owner_package && prior.declaration_identity == row.declaration_identity) || (prior.owner_package == row.owner_package

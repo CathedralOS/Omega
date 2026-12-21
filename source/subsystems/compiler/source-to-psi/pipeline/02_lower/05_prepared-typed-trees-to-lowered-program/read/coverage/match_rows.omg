@@ -15,7 +15,7 @@ use read/coverage/coverage_subjects.omg as guards;
 public data Dispatch [copy] {
     subjects: |rel|::PageHandleSpan;
     arms: |rel|::PageHandleSpan;
-    terminal: bool;
+    terminal: bool8;
 }
 
 // One ordered row of selectors over the original captures. Predicates
@@ -33,7 +33,7 @@ public data Row {
     count: u64;
     value: |rel|::PageHandle;
     refusal: u8;
-    finite: bool;
+    finite: bool8;
     guard: |guards|::Test;
 }
 
@@ -41,7 +41,7 @@ machine valid(
     table: @|exprs|::ExpressionTable,
     expression: |rel|::PageHandle,
     generation: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = expression.arena_index as u64;
     index > 0 && expression.generation == generation && index <= table.count && index <= table.nodes.length
 }
@@ -78,8 +78,8 @@ machine valid_fields(
     fields: |rel|::PageHandleSpan,
     generation: u32,
     remaining: u32,
-    tested: bool
-) -> bool
+    tested: bool8
+) -> bool8
     terminates by remaining {
     transition remaining > 0 {
         false -> true,
@@ -138,7 +138,7 @@ machine captures_subject(
     tables: @|trees|::SyntaxTreeTables,
     pattern: u64,
     subject: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     transition pattern < tables.statements.dispatches.patterns.length {
         false -> false,
         true -> {
@@ -187,7 +187,7 @@ machine select_head(
     subject: |rel|::PageHandle,
     axis: u32,
     head: |rel|::PageHandle,
-    destructure: bool,
+    destructure: bool8,
     row: @mutable Row
 ) {
     let symbol: u32 = head_symbol(resolved, head);
@@ -256,8 +256,8 @@ machine components(
                 |exprs|::MatchPattern::Wildcard -> {},
                 |exprs|::MatchPattern::Value { value } -> select_head(@tables.expressions, resolved, typed, subject, offset, value, false, row),
                 |exprs|::MatchPattern::Destructure { pattern } -> {
-                    let tested: bool = pattern.condition.arena_index != 0;
-                    let guarded: bool = pattern.guard.arena_index != 0;
+                    let tested: bool8 = pattern.condition.arena_index != 0;
+                    let guarded: bool8 = pattern.guard.arena_index != 0;
                     match {
                         pattern.proof_selectors.count != 0 -> {
                             row.refusal = |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
@@ -298,7 +298,7 @@ machine established(
     condition: |rel|::PageHandle,
     row: @Row,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let symbol: u32 = head_symbol(resolved, condition);
     let id: u64 = condition.arena_index as u64;
@@ -308,7 +308,7 @@ machine established(
         !(table.nodes[id - 1] in |exprs|::ExpressionNode::Name) -> false,
         _ -> {
             let selector: Selector = row.selectors[remaining - 1];
-            let known: bool = match selector {
+            let known: bool8 = match selector {
                 Selector::Boolean { subject, tag,.. } -> {
                     let at: u64 = subject.arena_index as u64;
                     tag == 2 && at > 0 && at <= table.nodes.length && (table.nodes[at - 1] in |exprs|::ExpressionNode::Name) && head_symbol(resolved, subject) == symbol
@@ -329,8 +329,8 @@ data Arm [copy] {
     patterns: |rel|::PageHandleSpan;
     guard: |rel|::PageHandle;
     value: |rel|::PageHandle;
-    unit: bool;
-    valid: bool;
+    unit: bool8;
+    valid: bool8;
 }
 
 machine arm_at(
@@ -390,7 +390,7 @@ machine true_guard(
     tables: @|trees|::SyntaxTreeTables,
     dispatch: Dispatch,
     condition: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     dispatch.terminal && valid(@tables.expressions, condition, dispatch.arms.start.generation) && boolean_pattern(@tables.expressions, condition) == 2
 }
 
@@ -462,7 +462,7 @@ public machine boolean_decision(
     tables: @|trees|::SyntaxTreeTables,
     dispatch: Dispatch,
     row: @Row
-) -> bool {
+) -> bool8 {
     let tag: u8 = first_boolean(row);
     transition dispatch.subjects.count == 1 && dispatch.arms.count == 2 && row.count == 1 && tag != 0 {
         false -> false,
@@ -492,7 +492,7 @@ public machine boolean_decision(
 // when the negative arm was written first.
 public machine negative_first(
     row: @Row
-) -> bool {
+) -> bool8 {
     first_boolean(row) == 1
 }
 
@@ -501,7 +501,7 @@ public machine covered(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch
-) -> bool {
+) -> bool8 {
     mutable matrix: |coverage|::Matrix = zero_value::<|coverage|::Matrix>();
     mutable row: Row;
     collect(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix)
@@ -536,7 +536,7 @@ machine collect(
     remaining: u32,
     row: @mutable Row,
     matrix: @mutable |coverage|::Matrix
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64),
@@ -572,7 +572,7 @@ machine bind_guard(
     test: |guards|::Test,
     matrix: @mutable |coverage|::Matrix,
     axis: u64
-) -> bool
+) -> bool8
     requires axis <= |exprs|::SUBJECT_CAPTURE_CAPACITY
     terminates by |exprs|::SUBJECT_CAPTURE_CAPACITY - axis {
     transition {
@@ -596,7 +596,7 @@ machine bind(
     row: @Row,
     remaining: u64,
     matrix: @mutable |coverage|::Matrix
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> {
@@ -606,7 +606,7 @@ machine bind(
         remaining > row.selectors.length -> false,
         _ -> {
             let selector: Selector = row.selectors[remaining - 1];
-            let ok: bool = match selector {
+            let ok: bool8 = match selector {
                 Selector::Boolean { axis, tag,.. } -> |coverage|::constrain(matrix, axis, 0, tag as u32),
                 Selector::Variant { axis, symbol,.. } -> {
                     let id: u64 = symbol as u64;

@@ -33,7 +33,7 @@ public data FnvTableState [copy] {
 }
 
 public data FnvLookupResult [copy] {
-    found: bool;
+    found: bool8;
     value_id: u32;
     bucket_index: u64;
 }
@@ -45,7 +45,7 @@ public data FnvInsertResult [copy] {
 }
 
 public data FnvRehashResult [copy] {
-    ok: bool;
+    ok: bool8;
     state: FnvTableState;
 }
 
@@ -66,7 +66,7 @@ public machine fnv_table_init(
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool
+) -> bool8
     ensures !result || value >= 2u64 {
     value >= 2u64 && (value & (value - 1u64)) == 0u64
 }
@@ -77,7 +77,7 @@ machine span_bytes_equal(
     left_len: u64,
     right_start: u64,
     right_len: u64
-) -> bool {
+) -> bool8 {
     match left_len == right_len && left_len <= source_pool.length && left_start <= source_pool.length - left_len && right_start <= source_pool.length - right_len {
         false -> false,
         true ->
@@ -91,7 +91,7 @@ machine span_bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index {
         transition byte_index < left.length {
@@ -221,7 +221,7 @@ public machine fnv_table_insert(
     machine exceeds_load_threshold(
         entry_count: u64,
         capacity: u64
-    ) -> bool
+    ) -> bool8
         requires capacity <= 4294967295u64 {
         match entry_count >= capacity {
             true -> true,
@@ -314,7 +314,7 @@ public machine fnv_table_rehash_into(
         true -> FnvRehashResult { ok: false, state: fnv_table_init() },
         false -> {
             mutable next_state: FnvTableState = fnv_table_init();
-            let ok: bool = rehash_step(
+            let ok: bool8 = rehash_step(
                 @mutable next_state,
                 old_buckets,
                 old_dirty_buckets,
@@ -343,7 +343,7 @@ public machine fnv_table_rehash_into(
         new_table: @mutable [FnvBucketEntry],
         new_dirty: @mutable [u32],
         dirty_index: u64
-    ) -> bool
+    ) -> bool8
         requires dirty_count <= old_dirty.length && dirty_index <= dirty_count
         terminates by dirty_count - dirty_index {
         transition dirty_index < dirty_count {

@@ -115,7 +115,7 @@ machine fill(
 machine transfer(
     dst: @mutable [u8],
     old: @Buffer
-) -> bool {
+) -> bool8 {
     let src: @[u8] = |run|::Run::as_slice::<u8 in Placement, u8>(@old.storage);
     transition src.length < dst.length {
         true -> {
@@ -147,7 +147,7 @@ machine grow(
                 },
                 Allocation::Ready { buffer as fresh } -> {
                     mutable larger: Buffer = move fresh;
-                    let copied: bool = transfer(|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage), @buffer);
+                    let copied: bool8 = transfer(|run|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable larger.storage), @buffer);
                     release(move buffer);
                     transition copied {
                         true -> Allocation::Ready { buffer: move larger },
@@ -317,7 +317,7 @@ public machine read(
 // Query the open file so path replacement cannot change the owner input.
 public machine read_source(
     path: @[u8],
-    executable: @mutable bool
+    executable: @mutable bool8
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?

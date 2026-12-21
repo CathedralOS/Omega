@@ -140,7 +140,7 @@ public data WalkRefusal [copy] {
 }
 
 public data OriginLookup [copy] {
-    found: bool;
+    found: bool8;
     origin_id: u64;
 }
 
@@ -148,7 +148,7 @@ public machine walk_refusal_new(
     error_kind: u64,
     site_kind: u64,
     site_id: u64,
-    at_join: bool
+    at_join: bool8
 ) -> WalkRefusal {
     let reason: u64 = match error_kind {
         1u64 -> reason_unestablished(),
@@ -182,7 +182,7 @@ public machine walk_refusal_new(
 
 public machine walk_refusal_origin(
     refusal: WalkRefusal,
-    has_sources: bool,
+    has_sources: bool8,
     op_origins: @[u64],
     op_count: u64,
     edge_origins: @[u64],
@@ -209,15 +209,15 @@ public machine walk_refusal_origin(
 
 // Machine scheduling slot (machine IDs are dense 0..count for flat indexing).
 public data MachineSpec [copy] {
-    has_advance: bool;
-    reads_known: bool;
+    has_advance: bool8;
+    reads_known: bool8;
     read_start: u64;
     read_len: u64;
     apply_outcome: u64;
 }
 
 public data ScheduleSummary [copy] {
-    used_wave_mode: bool;
+    used_wave_mode: bool8;
     wave_count: u64;
     replan_count: u64;
     stale_scans: u64;
@@ -231,7 +231,7 @@ public data ScheduleSummary [copy] {
 public const MAX_SCHEDULE_COUNT: u64 = 1073741823u64;
 
 public data PlanApplyIntoResult [copy] {
-    ok: bool;
+    ok: bool8;
     summary: ScheduleSummary;
 }
 
@@ -240,7 +240,7 @@ public machine can_wave_schedule(
     count: u64,
     workers: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= specs.length
     terminates by specs.length - idx {
     match (count >= 2u64) && (workers > 1u64) {
@@ -261,18 +261,18 @@ public machine can_wave_schedule(
 
 machine reads_all_ready(
     deps: @[u64],
-    unapplied: @[bool],
+    unapplied: @[bool8],
     self_id: u64,
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires pos <= deps.length
     terminates by deps.length - pos {
     match (pos < end) && (pos < deps.length) {
         false -> true,
         true -> {
             let dep: u64 = deps[pos];
-            let dep_ready: bool = match dep == self_id {
+            let dep_ready: bool8 = match dep == self_id {
                 true -> true,
                 false ->
                     match dep < unapplied.length {
@@ -290,17 +290,17 @@ machine reads_all_ready(
 
 machine reads_any_mutated(
     deps: @[u64],
-    mutated: @[bool],
+    mutated: @[bool8],
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires pos <= deps.length
     terminates by deps.length - pos {
     match (pos < end) && (pos < deps.length) {
         false -> false,
         true -> {
             let dep: u64 = deps[pos];
-            let hit: bool = match dep < mutated.length {
+            let hit: bool8 = match dep < mutated.length {
                 true -> mutated[dep],
                 false -> false
             };
@@ -320,7 +320,7 @@ public data PartitionCounts [copy] {
 machine partition_wave_loop(
     specs: @[MachineSpec],
     deps: @[u64],
-    unapplied: @[bool],
+    unapplied: @[bool8],
     remaining: @[u64],
     rem_len: u64,
     pos: u64,
@@ -345,7 +345,7 @@ machine partition_wave_loop(
         false -> PartitionCounts { wave_len: wave_len, next_len: next_len },
         true -> {
             let slot: u64 = remaining[pos];
-            let ready: bool = match slot < specs.length {
+            let ready: bool8 = match slot < specs.length {
                 true -> {
                     let spec: MachineSpec = specs[slot];
                     match spec.reads_known {
@@ -400,7 +400,7 @@ machine copy_u64_slice(
     src: @[u64],
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= dst.length
     terminates by dst.length - pos {
     match (pos < len) && (pos < dst.length) && (pos < src.length) {
@@ -415,7 +415,7 @@ machine copy_u64_slice(
 machine count_stale_in_wave(
     specs: @[MachineSpec],
     deps: @[u64],
-    mutated: @[bool],
+    mutated: @[bool8],
     wave: @[u64],
     wave_len: u64,
     pos: u64,
@@ -427,7 +427,7 @@ machine count_stale_in_wave(
         false -> acc,
         true -> {
             let slot: u64 = wave[pos];
-            let is_stale: bool = match slot < specs.length {
+            let is_stale: bool8 = match slot < specs.length {
                 true -> {
                     let spec: MachineSpec = specs[slot];
                     match spec.reads_known {
@@ -462,8 +462,8 @@ machine apply_wave_loop(
     wave: @[u64],
     wave_len: u64,
     pos: u64,
-    unapplied: @mutable [bool],
-    mutated: @mutable [bool],
+    unapplied: @mutable [bool8],
+    mutated: @mutable [bool8],
     applied: u64,
     committed: u64,
     dirty: u64,
@@ -512,8 +512,8 @@ machine init_wave_state(
     count: u64,
     pos: u64,
     remaining: @mutable [u64],
-    unapplied: @mutable [bool]
-) -> bool
+    unapplied: @mutable [bool8]
+) -> bool8
     requires pos <= remaining.length
     terminates by remaining.length - pos {
     match (pos < count) && (pos < remaining.length) && (pos < unapplied.length) {
@@ -533,8 +533,8 @@ machine run_wave_schedule_loop(
     rem_len: u64,
     wave: @mutable [u64],
     next: @mutable [u64],
-    unapplied: @mutable [bool],
-    mutated: @mutable [bool],
+    unapplied: @mutable [bool8],
+    mutated: @mutable [bool8],
     mutated_total: u64,
     wave_count: u64,
     replan_count: u64,
@@ -644,17 +644,17 @@ machine run_wave_schedule_loop(
 machine advance_entry_usable(
     spec: MachineSpec,
     deps: @[u64],
-    changed: @[bool],
+    changed: @[bool8],
     changed_count: u64,
     slot: u64
-) -> bool {
+) -> bool8 {
     match spec.has_advance {
         false -> false,
         true ->
             match changed_count == 0u64 {
                 true -> true,
                 false -> {
-                    let self_unchanged: bool = match slot < changed.length {
+                    let self_unchanged: bool8 = match slot < changed.length {
                         true -> !changed[slot],
                         false -> true
                     };
@@ -678,7 +678,7 @@ public data SeqEpochResult [copy] {
     committed: u64;
     dirty: u64;
     mutated_added: u64;
-    broke_for_callers: bool;
+    broke_for_callers: bool8;
 }
 
 machine seq_in_place_prefix(
@@ -686,7 +686,7 @@ machine seq_in_place_prefix(
     deps: @[u64],
     count: u64,
     ordinal: u64,
-    changed: @mutable [bool],
+    changed: @mutable [bool8],
     changed_count: u64,
     applied: u64,
     committed: u64,
@@ -767,7 +767,7 @@ machine seq_borrowed_round(
     deps: @[u64],
     count: u64,
     ordinal: u64,
-    changed: @mutable [bool],
+    changed: @mutable [bool8],
     changed_count: u64,
     replans: u64,
     applied: u64,
@@ -793,7 +793,7 @@ machine seq_borrowed_round(
             },
         true -> {
             let spec: MachineSpec = specs[ordinal];
-            let usable: bool = advance_entry_usable(spec, deps, @changed[..], changed_count, ordinal);
+            let usable: bool8 = advance_entry_usable(spec, deps, @changed[..], changed_count, ordinal);
             let next_replans: u64 = match usable {
                 true -> replans,
                 false -> replans + 1u64
@@ -833,7 +833,7 @@ machine run_sequential_loop(
     deps: @[u64],
     count: u64,
     ordinal: u64,
-    changed: @mutable [bool],
+    changed: @mutable [bool8],
     changed_count: u64,
     replan_count: u64,
     applied_count: u64,
@@ -943,7 +943,7 @@ machine run_sequential_loop(
 }
 
 machine zero_bool_scratch_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -959,7 +959,7 @@ machine zero_bool_scratch_loop(
 }
 
 machine empty_schedule_summary(
-    used_wave_mode: bool
+    used_wave_mode: bool8
 ) -> ScheduleSummary {
     ScheduleSummary {
         used_wave_mode: used_wave_mode,
@@ -986,8 +986,8 @@ public machine plan_then_apply_from_advance_outcomes_into(
     remaining_scratch: @mutable [u64],
     wave_scratch: @mutable [u64],
     next_scratch: @mutable [u64],
-    unapplied_scratch: @mutable [bool],
-    mutated_scratch: @mutable [bool]
+    unapplied_scratch: @mutable [bool8],
+    mutated_scratch: @mutable [bool8]
 ) -> PlanApplyIntoResult {
     match count > specs.length || count > MAX_SCHEDULE_COUNT {
         true -> PlanApplyIntoResult { ok: false, summary: empty_schedule_summary(false) },
@@ -1067,8 +1067,8 @@ public machine plan_then_apply_from_advance_outcomes(
     mutable remaining: [u64; 16];
     mutable wave: [u64; 16];
     mutable next: [u64; 16];
-    mutable unapplied: [bool; 16];
-    mutable mutated: [bool; 16];
+    mutable unapplied: [bool8; 16];
+    mutable mutated: [bool8; 16];
     let res: PlanApplyIntoResult = plan_then_apply_from_advance_outcomes_into(
         specs,
         deps,
@@ -1087,12 +1087,12 @@ public machine plan_then_apply_from_advance_outcomes(
 // tracking changed machines in O(1) without O(N^2) sorted-vector shifts.
 
 public data ChangedMachineSet [copy] {
-    any_changed: bool;
+    any_changed: bool8;
     changed_count: u64;
 }
 
 public data ChangedMarkOutcome [copy] {
-    inserted: bool;
+    inserted: bool8;
     new_count: u64;
 }
 
@@ -1140,7 +1140,7 @@ public machine changed_machine_contains(
     set: ChangedMachineSet,
     words: @[u64],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     match !set.any_changed || machine_id == 0u64 {
         true -> false,
         false -> {
@@ -1159,7 +1159,7 @@ machine is_sorted_deps_loop(
     buf: @[u64],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= buf.length
     requires pos <= count
     terminates by count - pos {
@@ -1305,7 +1305,7 @@ public machine dedup_sorted_deps(
     match count <= 1u64 {
         true -> count,
         false -> {
-            let sorted: bool = is_sorted_deps_loop(@deps[..], count, 1u64);
+            let sorted: bool8 = is_sorted_deps_loop(@deps[..], count, 1u64);
             match sorted {
                 true -> {},
                 false -> {
@@ -1327,7 +1327,7 @@ public data CsrWaveScheduleSummary [copy] {
 
 machine append_active_scc_members_loop(
     scc_values: @[u64],
-    is_active: @[bool],
+    is_active: @[bool8],
     member_cursor: u64,
     member_end: u64,
     wave_values: @mutable [u64],
@@ -1418,7 +1418,7 @@ machine expand_frontier_loop(
     scc_values: @[u64],
     scc_caller_offsets: @[u64],
     scc_caller_values: @[u64],
-    is_active: @[bool],
+    is_active: @[bool8],
     frontier: @[u64],
     frontier_len: u64,
     frontier_cursor: u64,
@@ -1515,7 +1515,7 @@ machine schedule_csr_waves_rounds(
     scc_values: @[u64],
     scc_caller_offsets: @[u64],
     scc_caller_values: @[u64],
-    is_active: @[bool],
+    is_active: @[bool8],
     remaining_callees: @mutable [u64],
     frontier: @mutable [u64],
     frontier_len: u64,
@@ -1591,7 +1591,7 @@ public machine schedule_csr_scc_waves(
     scc_values: @[u64],
     scc_caller_offsets: @[u64],
     scc_caller_values: @[u64],
-    is_active: @[bool],
+    is_active: @[bool8],
     remaining_callees: @mutable [u64],
     frontier: @mutable [u64],
     next_frontier: @mutable [u64],

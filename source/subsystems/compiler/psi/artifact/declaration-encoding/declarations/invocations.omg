@@ -82,7 +82,7 @@ public data ResolvedPathSegWire [copy] {
     tag: u8;
     u64_a: u64;
     u64_b: u64;
-    has_scalar: bool;
+    has_scalar: bool8;
     stored_scalar: |pl|::ScalarTypeWire;
 }
 
@@ -146,13 +146,13 @@ public data ActualTypePair [copy] {
 
 public data CallableInvocationWire [copy] {
     site: CallableSiteWire;
-    has_operation: bool;
+    has_operation: bool8;
     operation: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary: u64;
     position_block: u64;
     position_index: u32;
-    has_successor: bool;
+    has_successor: bool8;
     successor: u32;
     target: InvocationTargetWire;
     scalar_arguments: [u64; 4];
@@ -1747,7 +1747,7 @@ machine inv_bytes_equal_loop(
     b: @[u8],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= a.length && len <= b.length
     terminates by len - idx {
     transition idx < len {

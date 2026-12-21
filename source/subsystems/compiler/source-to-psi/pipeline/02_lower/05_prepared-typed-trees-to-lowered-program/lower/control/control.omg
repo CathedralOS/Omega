@@ -24,26 +24,26 @@ public machine flat_scratch_bit_is_set(
     word_count: u64,
     block_idx: u64,
     bit: u64
-) -> bool {
+) -> bool8 {
     |ag|::flat_scratch_bit_is_set(in_init, word_count, block_idx, bit)
 }
 
 public machine outcome_invalidates_callers(
     outcome: u8
-) -> bool {
+) -> bool8 {
     |mo|::outcome_invalidates_callers(outcome)
 }
 
 public machine outcome_invalidates_self(
     outcome: u8
-) -> bool {
+) -> bool8 {
     |mo|::outcome_invalidates_self(outcome)
 }
 
 public machine speculative_plan_is_stale(
     read_mask: u64,
-    read_set_known: bool,
+    read_set_known: bool8,
     mutated_callers_mask: u64
-) -> bool {
+) -> bool8 {
     |mo|::speculative_plan_is_stale(read_mask, read_set_known, mutated_callers_mask)
 }

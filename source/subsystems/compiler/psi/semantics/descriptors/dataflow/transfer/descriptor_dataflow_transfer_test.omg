@@ -8,7 +8,7 @@ public trait DescriptorDataflowTransferTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -23,7 +23,7 @@ machine check_write(
     entries: @mutable [|ot|::WriteDestination],
     count: u64,
     location: |ot|::Location4,
-    strong: bool,
+    strong: bool8,
     parameter: u64,
     expected: |ot|::InsertStatus
 ) -> u64
@@ -264,7 +264,7 @@ public machine test_in_place_compaction_and_last_write_wins()
 machine ready_with(
     batch: |ot|::UpdateBatch,
     expected: u64
-) -> bool {
+) -> bool8 {
     match batch {
         |ot|::UpdateBatch::Ready { count as written } -> written == expected,
         |ot|::UpdateBatch::InvalidLocation -> false
@@ -422,7 +422,7 @@ public machine test_invalid_assignment_runs()
 
     machine invalid(
         batch: |ot|::UpdateBatch
-    ) -> bool {
+    ) -> bool8 {
         match batch {
             |ot|::UpdateBatch::InvalidLocation -> true,
             _ -> false

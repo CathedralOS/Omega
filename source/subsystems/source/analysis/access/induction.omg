@@ -15,22 +15,22 @@ const DENSE_BITSET_WORDS: u64 = 64u64;
 public data TransferEdge [copy] {
     result_value_id: u64;
     source_value_id: u64;
-    unit_step: bool;
+    unit_step: bool8;
 }
 
 public data PendingStep [copy] {
     value_id: u64;
-    stepped: bool;
+    stepped: bool8;
 }
 
 public data SeenPair [copy] {
-    without_step: bool;
-    with_step: bool;
+    without_step: bool8;
+    with_step: bool8;
 }
 
 public data CycleScalarOp [copy] {
     op_kind: u8;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_value_id: u64;
     left_value_id: u64;
     right_value_id: u64;
@@ -48,7 +48,7 @@ public data CollectTransfersOutcome [copy] {
 }
 
 public data StepsOutcome [copy] {
-    found: bool;
+    found: bool8;
     peak_scratch_bytes: u64;
 }
 
@@ -67,7 +67,7 @@ public machine binary_search_u64(
     low: u64,
     high: u64,
     target: u64
-) -> bool
+) -> bool8
     requires low <= high
     requires high <= sorted_values.length
     terminates by high - low {
@@ -89,7 +89,7 @@ machine u64_non_decreasing_loop(
     values: @[u64],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires index <= count
     terminates by count - index {
@@ -198,7 +198,7 @@ machine sort_u64_slice(
 machine transfer_less(
     left: TransferEdge,
     right: TransferEdge
-) -> bool {
+) -> bool8 {
     match left.result_value_id != right.result_value_id {
         true -> left.result_value_id < right.result_value_id,
         false ->
@@ -213,7 +213,7 @@ machine transfers_non_decreasing_loop(
     edges: @[TransferEdge],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= edges.length
     requires index <= count
     terminates by count - index {
@@ -433,7 +433,7 @@ machine dense_bitset_contains(
     base_id: u64,
     span: u64,
     value_id: u64
-) -> bool
+) -> bool8
     requires words.length == DENSE_BITSET_WORDS
     requires span < DENSE_BITSET_SPAN {
     transition value_id < base_id {
@@ -469,7 +469,7 @@ machine collect_unit_step_edges_single(
         true -> edge_count,
         false -> {
             let operation: CycleScalarOp = ops[cursor];
-            let is_add_or_sub: bool = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
+            let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
             transition is_add_or_sub && operation.has_scalar_result && operation.right_value_id == unit_value_id {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
@@ -506,7 +506,7 @@ machine collect_unit_step_edges_dense(
         true -> edge_count,
         false -> {
             let operation: CycleScalarOp = ops[cursor];
-            let is_add_or_sub: bool = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
+            let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
             transition is_add_or_sub && operation.has_scalar_result && dense_bitset_contains(unit_bits, base_id, span, operation.right_value_id) {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
@@ -541,7 +541,7 @@ machine collect_unit_step_edges(
         true -> edge_count,
         false -> {
             let operation: CycleScalarOp = ops[cursor];
-            let is_add_or_sub: bool = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
+            let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
             transition is_add_or_sub && operation.has_scalar_result && binary_search_u64(units, 0u64, unit_count, operation.right_value_id) {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
@@ -729,7 +729,7 @@ machine clear_seen_pairs(
 }
 
 data ExpandEdgesOutcome [copy] {
-    found: bool;
+    found: bool8;
     pending_count: u64;
 }
 
@@ -738,7 +738,7 @@ machine expand_value_edges(
     cursor: u64,
     edge_count: u64,
     target_value_id: u64,
-    stepped: bool,
+    stepped: bool8,
     index_value_id: u64,
     pending: @mutable [PendingStep],
     pending_count: u64
@@ -751,7 +751,7 @@ machine expand_value_edges(
         true -> ExpandEdgesOutcome { found: false, pending_count: pending_count },
         false -> {
             let edge: TransferEdge = edges[cursor];
-            let advanced: bool = stepped || edge.unit_step;
+            let advanced: bool8 = stepped || edge.unit_step;
             transition {
                 edge.result_value_id != target_value_id -> ExpandEdgesOutcome { found: false, pending_count: pending_count },
                 stepped && edge.unit_step ->
@@ -768,7 +768,7 @@ machine expand_value_edges(
 }
 
 data SearchLoopOutcome [copy] {
-    found: bool;
+    found: bool8;
     peak_pending: u64;
 }
 
@@ -799,7 +799,7 @@ machine search_induction_loop(
                     search_induction_loop(edges, edge_count, index_value_id, pending, top_index, updated_peak, seen, remaining_steps - 1u64),
                 _ -> {
                     let seen_pair: SeenPair = seen[start];
-                    let already_visited: bool = match current.stepped {
+                    let already_visited: bool8 = match current.stepped {
                         true -> seen_pair.with_step,
                         _ -> seen_pair.without_step
                     };

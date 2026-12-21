@@ -31,14 +31,14 @@ public machine incoming_key(
 machine target_key_eq(
     left: PayloadTargetKey,
     right: PayloadTargetKey
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.location_id == right.location_id && left.completed_cut == right.completed_cut
 }
 
 machine target_key_lt(
     left: PayloadTargetKey,
     right: PayloadTargetKey
-) -> bool {
+) -> bool8 {
     transition {
         left.kind != right.kind -> (left.kind < right.kind),
         left.location_id != right.location_id -> (left.location_id < right.location_id),
@@ -133,13 +133,13 @@ public machine target_set_insert(
 
 public machine target_set_has_frozen(
     targets: @[PayloadTargetKey]
-) -> bool {
+) -> bool8 {
     scan(targets, 0u64)
 
     machine scan(
         targets: @[PayloadTargetKey],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= targets.length
         terminates by targets.length - index {
         transition {
@@ -249,7 +249,7 @@ machine merge_origins(
 machine redundant(
     previous: ReplacementValue,
     installed: ReplacementValue
-) -> bool {
+) -> bool8 {
     match previous {
         ReplacementValue::Unknown -> false,
         ReplacementValue::Known { origins as pending } ->
@@ -293,7 +293,7 @@ public machine omit_redundant_replacement(
         transfer: TransferPair,
         start: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires start <= derivations.length && span <= derivations.length - start
         terminates by span {
         transition span == 0u64 {
@@ -412,7 +412,7 @@ machine remove_replacement(
 // replacing the current slot. A failed preparation publishes neither range.
 public data ContentsInstallation [copy] {
     case InvalidTarget;
-    case Ready(storage_end: u64, incoming_end: u64, contents_invalidated: bool);
+    case Ready(storage_end: u64, incoming_end: u64, contents_invalidated: bool8);
 }
 
 // Consume the occupied rows. Sorted maps without frozen entries need no
@@ -426,7 +426,7 @@ public machine prepare_contents_installation(
         entries: @mutable [PayloadReplacementEntry],
         index: u64,
         count: u64,
-        invalidated: bool
+        invalidated: bool8
     ) -> ContentsInstallation
         requires count <= index && index <= entries.length
         terminates by entries.length - index {

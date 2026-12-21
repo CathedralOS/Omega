@@ -10,7 +10,7 @@ public trait PsiSemanticsAccessRamTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -395,7 +395,7 @@ public machine nested_ram_resident_test()
 machine prefix_is(
     prefix: |aro|::PrefixMatch,
     expected: u64
-) -> bool {
+) -> bool8 {
     match prefix {
         |aro|::PrefixMatch::Selected { length } -> length == expected,
         _ -> false
@@ -404,7 +404,7 @@ machine prefix_is(
 
 machine invalid_prefix(
     prefix: |aro|::PrefixMatch
-) -> bool {
+) -> bool8 {
     match prefix {
         |aro|::PrefixMatch::Invalid -> true,
         _ -> false
@@ -880,7 +880,7 @@ public machine test_wired_all_access_ram_entrypoints()
 
     let no_steps: [|aro|::PrefixStep; 0] = [];
     let pm: |aro|::PrefixMatch = |entry|::access_ram_select_descriptor_prefix(@no_steps[..], 0u64, 0u64);
-    let is_invalid: bool = match pm {
+    let is_invalid: bool8 = match pm {
         |aro|::PrefixMatch::Invalid -> true,
         _ -> false
     };

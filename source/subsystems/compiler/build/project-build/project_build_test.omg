@@ -6,11 +6,10 @@ public trait CompilerProjectBuildTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -35,7 +34,7 @@ machine sample_inputs(
     source_digest: u64,
     identity_digest: u64,
     root_package: u64,
-    has_name: bool,
+    has_name: bool8,
     name_hash: u64
 ) -> |project_build|::PackageCompilationInputsSummary {
     |project_build|::PackageCompilationInputsSummary {
@@ -119,8 +118,7 @@ machine empty_recorded_dependency(
 
 public machine test_default_planning_services_and_refusals()
     satisfies CompilerProjectBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let default_grants: |project_build|::PlanningServiceGrants = |project_build|::default_planning_service_grants();
     let query_refusal: |project_build|::BuildFailureRecord = |project_build|::default_services_query_dependencies(default_grants);
     require_true(query_refusal.status == |project_build|::BUILD_ERR_NO_QUERY_SERVICE);
@@ -161,8 +159,7 @@ public machine test_default_planning_services_and_refusals()
 
 public machine test_settled_dependency_graph_custody_and_opening()
     satisfies CompilerProjectBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let own_inputs: |project_build|::PackageCompilationInputsSummary = sample_inputs(700u64, 701u64, 702u64, true, 703u64);
     let foreign_inputs: |project_build|::PackageCompilationInputsSummary = sample_inputs(999u64, 701u64, 702u64, true, 703u64);
     let entry_only_eval: |project_build|::EvaluatedBuildSummary = |project_build|::EvaluatedBuildSummary {
@@ -326,8 +323,7 @@ public machine test_settled_dependency_graph_custody_and_opening()
 
 public machine test_finish_successor_directory_switching_and_cycle_rejection()
     satisfies CompilerProjectBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_capture: |project_build|::CapturedLocalSourceSummary = sample_capture(100u64, 200u64, 300u64);
     let child_capture: |project_build|::CapturedLocalSourceSummary = sample_capture(110u64, 210u64, 310u64);
     let wrong_selection_capture: |project_build|::CapturedLocalSourceSummary = sample_capture(100u64, 200u64, 999u64);
@@ -625,8 +621,7 @@ public machine test_finish_successor_directory_switching_and_cycle_rejection()
 
 public machine test_returned_stage_completion_invariants_and_retain_preparations()
     satisfies CompilerProjectBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let preparation_stages: [|project_build|::BuildStageRecord; 2] = [
         |project_build|::BuildStageRecord {
             entry_path_hash: 101u64,
@@ -955,8 +950,7 @@ public machine test_returned_stage_completion_invariants_and_retain_preparations
 
 public machine test_interpret_activation_loop_context_timings_and_dependency_registration()
     satisfies CompilerProjectBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issued_requests: [|project_build|::IssuedBuildRequestSummary; 4] = [
         |project_build|::IssuedBuildRequestSummary {
             is_dependency_request: false,
@@ -1225,8 +1219,7 @@ public machine test_interpret_activation_loop_context_timings_and_dependency_reg
 
 public machine test_recursive_planning_chain_success_cycle_and_issuer_refusal()
     satisfies CompilerProjectBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let capture_zero: |project_build|::CapturedLocalSourceSummary = sample_capture(10u64, 100u64, 1000u64);
     let capture_one: |project_build|::CapturedLocalSourceSummary = sample_capture(20u64, 200u64, 2000u64);
     let capture_foreign: |project_build|::CapturedLocalSourceSummary = sample_capture(99u64, 999u64, 9999u64);
@@ -1492,8 +1485,7 @@ public machine test_recursive_planning_chain_success_cycle_and_issuer_refusal()
 
 public machine test_fail_closed_atomicity_and_tag_validation()
     satisfies CompilerProjectBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cap: |project_build|::CapturedLocalSourceSummary = sample_capture(1u64, 2u64, 3u64);
     let eval_grants: [|project_build|::ProgramLaunchGrantSummary; 2] = [
         |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 101u64, executable_digest: 1001u64 },

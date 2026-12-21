@@ -26,7 +26,7 @@ data PropFrame [copy] {
     start: u64;
     len: u64;
     next_i: u64;
-    saw_unknown: bool;
+    saw_unknown: bool8;
     conclusion_id: u32;
     prem_truth: u8;
 }
@@ -53,7 +53,7 @@ public machine guard_limit(
 machine scalar_types_match(
     a: |bud|::ScalarNode,
     b: |bud|::ScalarNode
-) -> bool {
+) -> bool8 {
     a.type_kind == b.type_kind && a.bit_width == b.bit_width
 }
 
@@ -104,7 +104,7 @@ machine eval_ordered_scalar_cmp(
                 transition rv.status == |int_eval|::EVAL_OK {
                     true -> {
                         let ord: u8 = |bn|::bi_cmp(lv.value, rv.value);
-                        let matched: bool = match prop_kind {
+                        let matched: bool8 = match prop_kind {
                             3u8 -> ord == |bn|::CMP_EQ,
                             4u8 -> ord == |bn|::CMP_LT,
                             _ -> ord != |bn|::CMP_GT
@@ -140,7 +140,7 @@ machine eval_math_cmp(
     let cmp: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(eval, maths, scalars, wide_pool, val_stack, left_id, right_id);
     match cmp.status {
         0u8 -> {
-            let matched: bool = match prop_kind {
+            let matched: bool8 = match prop_kind {
                 6u8 -> cmp.ordering == |bn|::CMP_EQ,
                 7u8 -> cmp.ordering == |bn|::CMP_LT,
                 _ -> cmp.ordering != |bn|::CMP_GT
@@ -414,7 +414,7 @@ public machine closed_guard(
         transition res.truth != |ieee|::TRI_UNKNOWN && res.truth != frame.identity {
             true -> WalkStep { mode: WALK_DELIVER, fp: top_index, next_id: 0u32, res: res },
             _ -> {
-                let next_unknown: bool = frame.saw_unknown || res.truth == |ieee|::TRI_UNKNOWN;
+                let next_unknown: bool8 = frame.saw_unknown || res.truth == |ieee|::TRI_UNKNOWN;
                 transition frame.next_i < frame.len && frame.start <= prop_children.length && frame.next_i < prop_children.length - frame.start {
                     true -> {
                         let next_child: u32 = prop_children[frame.start + frame.next_i];
@@ -506,7 +506,7 @@ public machine closed_guard(
 
 public machine closed_predicates_admits_literal_bits(
     bits: u64
-) -> bool {
+) -> bool8 {
     |bud|::admits_literal_bits(bits)
 }
 
@@ -517,7 +517,7 @@ public machine closed_predicates_guard_ok(
 }
 
 public machine closed_predicates_tri_from_bool(
-    v: bool
+    v: bool8
 ) -> u8 {
     |ieee|::tri_from_bool(v)
 }

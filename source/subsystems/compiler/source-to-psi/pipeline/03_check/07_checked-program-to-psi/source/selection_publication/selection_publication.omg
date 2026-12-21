@@ -17,7 +17,7 @@ public const SP_ERR_NOT_FOUND: u8 = 6u8;
 public data SymbolKey [copy] {
     arena_index: u32;
     generation: u32;
-    valid: bool;
+    valid: bool8;
 }
 
 public data SymbolRowEntry [copy] {
@@ -31,16 +31,16 @@ public data SymbolInsertResult [copy] {
 }
 
 public data SymbolLookupResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data SymbolOriginNode [copy] {
     kind: u8;
-    has_origin: bool;
+    has_origin: bool8;
     origin_index: u32;
     origin_generation: u32;
-    valid: bool;
+    valid: bool8;
 }
 
 public data WrittenDeclResult [copy] {
@@ -55,7 +55,7 @@ public data DeclSpanEntry [copy] {
 }
 
 public data SpanLookupResult [copy] {
-    found: bool;
+    found: bool8;
     span_start: u64;
     span_len: u64;
 }
@@ -73,9 +73,9 @@ public data ReqValidateResult [copy] {
 }
 
 public data BuildSelectionKey [copy] {
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
-    is_slot: bool;
+    is_slot: bool8;
     symbol_index: u32;
     symbol_generation: u32;
     app_id: u64;
@@ -87,7 +87,7 @@ public data ReachedBoundaryRow [copy] {
     slot_generation: u32;
     req_index: u32;
     req_generation: u32;
-    has_app: bool;
+    has_app: bool8;
     app_trait_id: u64;
     app_template_index: u32;
     app_template_generation: u32;
@@ -102,7 +102,7 @@ public data ExplicitBuildResult [copy] {
 machine sym_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.valid == b.valid && a.arena_index == b.arena_index && a.generation == b.generation
 }
 
@@ -306,7 +306,7 @@ public machine lookup_source_span(
 machine req_key_eq(
     a: RequirementSelectionEntry,
     b: RequirementSelectionEntry
-) -> bool {
+) -> bool8 {
     a.caller == b.caller && a.contract_id == b.contract_id && a.implementation == b.implementation
 }
 
@@ -357,7 +357,7 @@ public machine validate_and_dedup_sorted_requirements(
 machine key_matches_requirement(
     sel: BuildSelectionKey,
     req: ReachedBoundaryRow
-) -> bool {
+) -> bool8 {
     match sel.is_slot {
         true ->
             sel.symbol_index == req.slot_index && sel.symbol_generation == req.slot_generation && (sel.app_id == 0u64 || (req.has_app && sel.app_id == req.app_trait_id)),
@@ -369,17 +369,17 @@ machine key_matches_requirement(
 
 machine any_selection_matches_req(
     selections: @[BuildSelectionKey],
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     req: ReachedBoundaryRow,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= selections.length
     terminates by selections.length - idx {
     transition idx < selections.length {
         true -> {
             let s: BuildSelectionKey = selections[idx];
-            let target_ok: bool = !s.has_target || (has_target && s.target_id == target_id);
+            let target_ok: bool8 = !s.has_target || (has_target && s.target_id == target_id);
             match target_ok && key_matches_requirement(s, req) {
                 true -> true,
                 _ -> any_selection_matches_req(selections, has_target, target_id, req, idx + 1u64)
@@ -394,7 +394,7 @@ machine contains_u64(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= arr.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -410,7 +410,7 @@ machine contains_u64(
 machine explicit_build_loop(
     declared: @[ReachedBoundaryRow],
     selections: @[BuildSelectionKey],
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     idx: u64,
     out: @mutable [u64],
@@ -445,7 +445,7 @@ machine explicit_build_loop(
 public machine explicit_build_requirements(
     declared: @[ReachedBoundaryRow],
     selections: @[BuildSelectionKey],
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     out: @mutable [u64]
 ) -> ExplicitBuildResult {

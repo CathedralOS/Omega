@@ -14,7 +14,7 @@ public trait EnginePolicyTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -28,7 +28,7 @@ machine check(
 machine incomplete(
     result: |policy|::Result,
     expected: |policy|::Reason
-) -> bool {
+) -> bool8 {
     match result {
         |policy|::Result::Incomplete { group, reason } ->
             group == 1 && match expected {
@@ -48,7 +48,7 @@ public machine test_every_selected_satisfier_needs_a_supported_contract()
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
     rows[1].event_ordinal = 1;
     rows[1].requirement_symbol_id = 11;
-    mutable selected: [bool; 2] = [false, true];
+    mutable selected: [bool8; 2] = [false, true];
     mutable entries: [|tests|::Entry; 2];
     entries[0].symbol = 1;
     entries[0].requirement = 11;
@@ -74,7 +74,7 @@ public machine test_psi_keeps_selected_entries_even_when_one_engine_is_disabled(
     rows[0].requirement_symbol_id = 9;
     rows[1].event_ordinal = 1;
     rows[1].requirement_symbol_id = 11;
-    mutable selected: [bool; 2] = [true, true];
+    mutable selected: [bool8; 2] = [true, true];
     mutable entries: [|tests|::Entry; 2];
     entries[0].symbol = 1;
     entries[0].direct = true;
@@ -104,7 +104,7 @@ public machine test_comparison_schedules_permitted_engines_and_psi_cannot_satisf
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
     rows[1].event_ordinal = 1;
     rows[1].requirement_symbol_id = 11;
-    let selected: [bool; 2] = [false, true];
+    let selected: [bool8; 2] = [false, true];
     mutable entries: [|tests|::Entry; 1];
     entries[0].requirement = 11;
     entries[0].symbol = 2;
@@ -157,7 +157,7 @@ public machine test_cross_target_keeps_psi_and_records_missing_required_native()
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
     rows[1].event_ordinal = 1;
     rows[1].requirement_symbol_id = 11;
-    mutable selected: [bool; 2] = [false, true];
+    mutable selected: [bool8; 2] = [false, true];
     mutable entries: [|tests|::Entry; 1];
     entries[0].requirement = 11;
     let host: u8 = |targets|::PROFILE_LINUX_ARM64;
@@ -198,7 +198,7 @@ public machine test_later_unsupported_inputs_stop_both_runners_before_execution(
     rows[0].requirement_symbol_id = 9;
     rows[1].event_ordinal = 1;
     rows[1].requirement_symbol_id = 11;
-    mutable selected: [bool; 2] = [true, true];
+    mutable selected: [bool8; 2] = [true, true];
     mutable entries: [|tests|::Entry; 2];
     entries[0].symbol = 1;
     entries[0].direct = true;
@@ -238,7 +238,7 @@ public machine test_later_unsupported_inputs_stop_both_runners_before_execution(
 machine same(
     actual: @[u8],
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     |text|::source_bytes_eq(
         actual,
         |text|::SourceByteRange { start: 0, end: actual.length },

@@ -9,8 +9,8 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
 
 public data OperandFact [copy] {
-    is_const: bool;
-    has_bounds: bool;
+    is_const: bool8;
+    has_bounds: bool8;
     lo_neg: u8;
     lo_mag: u64;
     hi_neg: u8;
@@ -23,8 +23,8 @@ public data OperandFact [copy] {
 }
 
 data Witness [copy] {
-    known: bool;
-    constant: bool;
+    known: bool8;
+    constant: bool8;
     endpoint: i128;
 }
 
@@ -35,7 +35,7 @@ machine witness(
     maximum: i128
 ) -> Witness {
     mutable checked: Witness = checked_endpoint(fact, bound.upper, minimum, maximum);
-    let proves: bool = match {
+    let proves: bool8 = match {
         bound.strict -> checked.endpoint < bound.limit,
         bound.upper -> checked.endpoint <= bound.limit,
         _ -> checked.endpoint >= bound.limit
@@ -46,7 +46,7 @@ machine witness(
 
 machine checked_endpoint(
     fact: OperandFact,
-    upper: bool,
+    upper: bool8,
     minimum: i128,
     maximum: i128
 ) -> Witness {
@@ -196,7 +196,7 @@ machine scalar_leaf(
 machine relation(
     writer: @mutable Payload,
     bound: |goal|::ScalarBound,
-    closed: bool,
+    closed: bool8,
     endpoint: i128
 ) {
     let id: u64 = match {
@@ -321,10 +321,10 @@ machine premises(
     part: |goal|::ScalarClause,
     arithmetic_spec: Witness,
     bounds_spec: Witness,
-    constants: bool
+    constants: bool8
 ) {
-    let first: bool = arithmetic_spec.constant == constants;
-    let second: bool = part.pair && bounds_spec.constant == constants;
+    let first: bool8 = arithmetic_spec.constant == constants;
+    let second: bool8 = part.pair && bounds_spec.constant == constants;
     count(
         writer,
         match {
@@ -351,7 +351,7 @@ machine begin_bound_proof(
     fact: Witness,
     index: u64
 ) {
-    let upper_first: bool = bound.upper && !fact.constant;
+    let upper_first: bool8 = bound.upper && !fact.constant;
     match upper_first {
         true -> {
             tag(writer, 4);
@@ -435,7 +435,7 @@ machine math_operation(
 machine arithmetic_shape(
     scalar_type: |goal|::IntegerTypeMeta,
     operation_kind: u8,
-    same: bool
+    same: bool8
 ) -> u8 {
     match operation_kind {
         3 -> |goal|::exact_add_goal_shape(scalar_type, true, true, false, false),
@@ -448,7 +448,7 @@ machine division(
     scalar_type: |goal|::IntegerTypeMeta,
     operation: u8
 ) -> |goal|::DivisionGoal {
-    let exact: bool = operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER;
+    let exact: bool8 = operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER;
     match operation >= |wire|::OP_EXACT_INTEGER_DIVIDE && operation <= |wire|::OP_SATURATING_INTEGER_REMAINDER {
         true -> |goal|::fixed_division_goal(scalar_type, exact),
         false -> |goal|::DivisionGoal { .. }
@@ -479,7 +479,7 @@ machine address_goal(
     site: |evidence|::IntegerSite,
     result: |scalar|::ScalarType,
     right: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     let left: |scalar|::ScalarType = integer_type(site.first.sign, site.first.width);
     let meta: |goal|::IntegerTypeMeta = model_type(result);
     let shape: u8 = match site.operation {
@@ -549,7 +549,7 @@ machine unsigned_maximum(
 public machine encode_goal(
     writer: @mutable Payload,
     site: |evidence|::IntegerSite
-) -> bool {
+) -> bool8 {
     let scalar_type: |scalar|::ScalarType = integer_type(site.sign, site.width);
     let source: |scalar|::ScalarType = integer_type(site.last.sign, site.last.width);
     let meta: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
@@ -619,7 +619,7 @@ public machine encode(
     right: u64,
     left_side: OperandFact,
     right_side: OperandFact
-) -> bool {
+) -> bool8 {
     let meta: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
     let math: u8 = math_operation(operation);
     writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
@@ -642,7 +642,7 @@ public machine encode(
         divisor: OperandFact,
         goal_question: |goal|::DivisionGoal,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 3
         terminates by 3 - index {
         let part: |goal|::ScalarClause = match index {
@@ -728,7 +728,7 @@ machine literal(
     value: i128
 ) {
     tag(writer, 1);
-    let negative: bool = value < 0;
+    let negative: bool8 = value < 0;
     let magnitude: i128 = match negative {
         true -> 0i128 -% value,
         false -> value
@@ -748,7 +748,7 @@ machine operand(
     writer: @mutable Payload,
     id: u64,
     value: i128,
-    closed: bool
+    closed: bool8
 ) {
     match closed {
         true -> literal(writer, value),
@@ -763,8 +763,8 @@ machine operand(
 machine comparison(
     writer: @mutable Payload,
     arithmetic_spec: Arithmetic,
-    upper: bool,
-    closed: bool
+    upper: bool8,
+    closed: bool8
 ) {
     tag(writer, 16); // IntegerMathLessOrEqual
     match upper {
@@ -835,11 +835,11 @@ machine arithmetic_goal(
 machine definitions(
     writer: @mutable Payload,
     arithmetic_spec: Arithmetic,
-    indexed: bool
+    indexed: bool8
 ) {
     let left: u64 = writer.left;
     let right: u64 = writer.right;
-    let first_left: bool = right == 0 || left <= right;
+    let first_left: bool8 = right == 0 || left <= right;
     let scalar_type: |scalar|::ScalarType = writer.carrier;
     emit(writer, indexed, 0, first_left, scalar_type, arithmetic_spec);
     match arithmetic_spec.definitions == 2 {
@@ -850,9 +850,9 @@ machine definitions(
 
     machine emit(
         writer: @mutable Payload,
-        indexed: bool,
+        indexed: bool8,
         index: u64,
-        left: bool,
+        left: bool8,
         scalar_type: |scalar|::ScalarType,
         arithmetic_spec: Arithmetic
     ) {
@@ -885,7 +885,7 @@ machine definitions(
 machine prove_bound(
     writer: @mutable Payload,
     arithmetic_spec: Arithmetic,
-    upper: bool,
+    upper: bool8,
     base: u32
 ) {
     tag(writer, 2);
@@ -980,11 +980,11 @@ machine operand_bound(
     writer: @mutable Payload,
     bounds_spec: ArithmeticBounds,
     operation_kind: u8,
-    upper: bool,
+    upper: bool8,
     item_index: u32
 ) {
-    let left: bool = item_index == 0 || (operation_kind == 5 && item_index == 1);
-    let high: bool = upper != ((operation_kind == 4 && !left) || (operation_kind == 5 && (item_index == 1 || item_index == 3)));
+    let left: bool8 = item_index == 0 || (operation_kind == 5 && item_index == 1);
+    let high: bool8 = upper != ((operation_kind == 4 && !left) || (operation_kind == 5 && (item_index == 1 || item_index == 3)));
     let value: i128 = match {
         left && high -> bounds_spec.hi_left,
         left -> bounds_spec.lo_left,
@@ -1004,7 +1004,7 @@ machine operand_bounds(
     writer: @mutable Payload,
     bounds_spec: ArithmeticBounds,
     operation_kind: u8,
-    upper: bool,
+    upper: bool8,
     premise_count: u32,
     use_as: BoundUse,
     item_index: u32
@@ -1053,7 +1053,7 @@ machine direct_witness(
     writer: @mutable Payload,
     root: u64,
     target: Arithmetic,
-    upper: bool,
+    upper: bool8,
     premise: u32
 ) {
     // A zero root selects the sum limit. Other roots are Psi values.
@@ -1085,8 +1085,8 @@ machine correlated_arithmetic(
     writer: @mutable Payload,
     identity: u64,
     arithmetic_spec: Arithmetic
-) -> bool {
-    let sum: bool = arithmetic_spec.op == 3;
+) -> bool8 {
+    let sum: bool8 = arithmetic_spec.op == 3;
     let root: u64 = match sum {
         true -> 0,
         false -> writer.right
@@ -1130,7 +1130,7 @@ machine affine_bound(
     writer: @mutable Payload,
     arithmetic_spec: Arithmetic,
     bounds_spec: ArithmeticBounds,
-    upper: bool,
+    upper: bool8,
     premise_count: u32,
     base: u32
 ) {
@@ -1217,15 +1217,15 @@ machine bounded_arithmetic(
     identity: u64,
     arithmetic_spec: Arithmetic,
     bounds_spec: ArithmeticBounds
-) -> bool {
-    let both: bool = arithmetic_spec.shape == |goal|::PROP_BOTH_BOUNDS;
-    let upper: bool = arithmetic_spec.shape == |goal|::PROP_UPPER_ONLY;
+) -> bool8 {
+    let both: bool8 = arithmetic_spec.shape == |goal|::PROP_BOTH_BOUNDS;
+    let upper: bool8 = arithmetic_spec.shape == |goal|::PROP_UPPER_ONLY;
     let premise_count: u32 = match arithmetic_spec.op == 5 {
         true -> 4,
         false -> 2
     };
     let stride: u32 = premise_count +% 4;
-    let second: bool = both && arithmetic_spec.op != 5;
+    let second: bool8 = both && arithmetic_spec.op != 5;
     writer.cursor.ok = true;
     arithmetic_goal(writer, arithmetic_spec);
     count(
@@ -1273,8 +1273,8 @@ machine arithmetic(
     scalar_type: |goal|::IntegerTypeMeta,
     left: OperandFact,
     right: OperandFact
-) -> bool {
-    let same: bool = writer.left == writer.right;
+) -> bool8 {
+    let same: bool8 = writer.left == writer.right;
     let shape: u8 = arithmetic_shape(scalar_type, operation_kind, same);
     let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(scalar_type);
     let left_min_witness: Witness = checked_endpoint(left, false, bounds.minimum, bounds.maximum);
@@ -1341,7 +1341,7 @@ machine arithmetic(
             word(writer, identity);
             short(writer, 11);
             let stride: u32 = arithmetic_spec.definitions +% 2;
-            let both: bool = shape == |goal|::PROP_BOTH_BOUNDS;
+            let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
             count(
                 writer,
                 match both {
@@ -1370,7 +1370,7 @@ machine arithmetic(
 // width - 1. Both are typed scalar comparisons. A left shift appends
 // bounds on the mathematical result to that same flat conjunction.
 data RangeGoal [copy] {
-    formed: bool;
+    formed: bool8;
     scalar_count: u32;
     first: |goal|::ScalarBound;
     second: |goal|::ScalarBound;
@@ -1382,7 +1382,7 @@ data RangeGoal [copy] {
 machine scalar_range(
     shape: u8,
     limit: i128,
-    strict: bool
+    strict: bool8
 ) -> RangeGoal {
     let lower: |goal|::ScalarBound = |goal|::ScalarBound { .. };
     let upper: |goal|::ScalarBound = |goal|::ScalarBound { upper: true, strict: strict, limit: limit, .. };
@@ -1435,7 +1435,7 @@ machine index_range(
 public machine encode_index_goal(
     writer: @mutable Payload,
     index: |scalar|::RuntimeIndex
-) -> bool {
+) -> bool8 {
     let question_spec: RangeGoal = index_range(index.carrier, index.value, index.extent);
     writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
     writer.carrier = index.carrier;
@@ -1456,7 +1456,7 @@ public machine encode_index(
     index: u64,
     extent: u64,
     fact: OperandFact
-) -> bool {
+) -> bool8 {
     writer.cursor = |bytes|::WriteResult { .. };
     writer.carrier = scalar_type;
     writer.right = index;
@@ -1501,7 +1501,7 @@ public machine encode_shift(
     right: u64,
     left_side: OperandFact,
     right_side: OperandFact
-) -> bool {
+) -> bool8 {
     writer.cursor = |bytes|::WriteResult { .. };
     writer.carrier = count_type;
     writer.left = left;
@@ -1590,7 +1590,7 @@ machine encode_bounded_shift_left(
     right_upper: i128,
     min_result: i128,
     max_result: i128
-) -> bool {
+) -> bool8 {
     let count_type: |scalar|::ScalarType = writer.carrier;
     let value_type: |scalar|::ScalarType = question_spec.value_type;
     let conjunct_count: u32 = question_spec.scalar_count +% question_spec.math_count;
@@ -1689,7 +1689,7 @@ machine encode_bounded_shift_left(
         count_high: i128,
         min_result: i128,
         max_result: i128,
-        upper: bool,
+        upper: bool8,
         start: u32
     ) {
         let value_type: |scalar|::ScalarType = goal_range.value_type;
@@ -1763,7 +1763,7 @@ machine encode_bounded_shift_left(
         output_writer: @mutable Payload,
         count_type: |scalar|::ScalarType,
         target: Arithmetic,
-        upper: bool,
+        upper: bool8,
         premise: u32
     ) {
         let value_type: |scalar|::ScalarType = output_writer.carrier;
@@ -1866,7 +1866,7 @@ machine encode_range(
     identity: u64,
     range_spec: RangeGoal,
     fact: OperandFact
-) -> bool {
+) -> bool8 {
     let scalar_type: |scalar|::ScalarType = writer.carrier;
     let target_bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(scalar_type));
     let first_witness: Witness = witness(fact, range_spec.first, target_bounds.minimum, target_bounds.maximum);
@@ -1996,7 +1996,7 @@ public machine encode_cast(
     target: |scalar|::ScalarType,
     operand: u64,
     fact: OperandFact
-) -> bool {
+) -> bool8 {
     writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
     writer.carrier = source;
     writer.left = operand;
@@ -2006,8 +2006,8 @@ public machine encode_cast(
     let domain: |goal|::FixedBounds = |goal|::fixed_bounds(input);
     let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(output);
     let shape: u8 = |goal|::exact_cast_goal_shape(input, output);
-    let both: bool = shape == |goal|::PROP_BOTH_BOUNDS;
-    let upper: bool = shape == |goal|::PROP_UPPER_ONLY;
+    let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
+    let upper: bool8 = shape == |goal|::PROP_UPPER_ONLY;
     let first: |goal|::ScalarBound = |goal|::ScalarBound {
         left: true,
         upper: upper,
@@ -2106,7 +2106,7 @@ public data ScalarContractProp [copy] {
 }
 
 public data CarrierRange [copy] {
-    valid: bool;
+    valid: bool8;
     minimum: i128;
     maximum: i128;
 }
@@ -2132,7 +2132,7 @@ machine u64_le_less_at(
     first: u64,
     second: u64,
     shift: u64
-) -> bool
+) -> bool8
     requires shift <= 64u64
     terminates by 64u64 - shift {
     transition shift >= 64u64 {
@@ -2155,7 +2155,7 @@ machine canonical_contract_prop(
 ) -> ScalarContractProp {
     // Canonical Equality puts the lexicographically smaller encoded ScalarTerm first:
     // Value (tag 1) precedes Integer (tag 3), and two Values order by little-endian u64 ID.
-    let swap_eq: bool = prop.relation_tag == SCALAR_PROP_EQUAL && ((prop.left_value_id == 0u64 && prop.right_value_id != 0u64) || (prop.left_value_id != 0u64
+    let swap_eq: bool8 = prop.relation_tag == SCALAR_PROP_EQUAL && ((prop.left_value_id == 0u64 && prop.right_value_id != 0u64) || (prop.left_value_id != 0u64
         && prop.right_value_id != 0u64 && u64_le_less_at(prop.right_value_id, prop.left_value_id, 0u64)));
     match swap_eq {
         false -> prop,
@@ -2174,10 +2174,10 @@ machine canonical_contract_prop(
 public machine encode_scalar_contract_prop(
     writer: @mutable Payload,
     prop: ScalarContractProp
-) -> bool {
+) -> bool8 {
     let bounds: |goal|::FixedBounds = scalar_carrier_bounds(prop.carrier);
-    let left_ok: bool = prop.left_value_id != 0u64 || (prop.left_literal >= bounds.minimum && prop.left_literal <= bounds.maximum);
-    let right_ok: bool = prop.right_value_id != 0u64 || (prop.right_literal >= bounds.minimum && prop.right_literal <= bounds.maximum);
+    let left_ok: bool8 = prop.left_value_id != 0u64 || (prop.left_literal >= bounds.minimum && prop.left_literal <= bounds.maximum);
+    let right_ok: bool8 = prop.right_value_id != 0u64 || (prop.right_literal >= bounds.minimum && prop.right_literal <= bounds.maximum);
     transition {
         prop.relation_tag < SCALAR_PROP_EQUAL || prop.relation_tag > SCALAR_PROP_LESS_OR_EQUAL -> false,
         prop.carrier.tag != |places|::SCALAR_INTEGER || !bounds.valid -> false,
@@ -2245,7 +2245,7 @@ machine encode_props_into_pool(
     lengths: @mutable [u64],
     order: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires props.length <= starts.length && props.length <= lengths.length && props.length <= order.length
     requires index <= props.length && pool_position <= pool.length
     terminates by props.length - index {
@@ -2253,7 +2253,7 @@ machine encode_props_into_pool(
         false -> true,
         true -> {
             scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-            let encoded: bool = encode_scalar_contract_prop(scratch, props[index]);
+            let encoded: bool8 = encode_scalar_contract_prop(scratch, props[index]);
             let size: u64 = scratch.cursor.next_pos;
             match encoded && size > 0u64 && size <= scratch.bytes.length && size <= pool.length - pool_position {
                 false -> false,
@@ -2419,7 +2419,7 @@ machine has_duplicate_prop_order(
     order: @[u64],
     proposition_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires proposition_count <= starts.length
         && proposition_count <= lengths.length
         && proposition_count <= order.length
@@ -2501,11 +2501,11 @@ public machine write_contract_requires_list_with_scratch(
             |bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable scratch: Payload;
-            let encoded_ok: bool = encode_props_into_pool(props, @mutable scratch, pool, 0u64, starts, lengths, order, 0u64);
+            let encoded_ok: bool8 = encode_props_into_pool(props, @mutable scratch, pool, 0u64, starts, lengths, order, 0u64);
             match !encoded_ok {
                 true -> |bytes|::WriteResult { ok: false, next_pos: offset },
                 false -> {
-                    let order_ok: bool = match proposition_count <= 1u64 {
+                    let order_ok: bool8 = match proposition_count <= 1u64 {
                         true -> true,
                         false -> {
                             let state: u8 = classify_prop_order(@pool[..], @starts[..], @lengths[..], @order[..], proposition_count, 0u64);
@@ -2587,7 +2587,7 @@ machine write_contract_ensures_loop(
         true -> |bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
             scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-            let encoded: bool = encode_scalar_contract_prop(scratch, props[index]);
+            let encoded: bool8 = encode_scalar_contract_prop(scratch, props[index]);
             let size: u64 = scratch.cursor.next_pos;
             transition encoded && size > 0u64 && size <= scratch.bytes.length {
                 false -> |bytes|::WriteResult { ok: false, next_pos: offset },

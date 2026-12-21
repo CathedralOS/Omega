@@ -7,7 +7,7 @@ public trait PsiSemanticsArrivalStorageTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {

@@ -31,7 +31,7 @@ public data SumVariantSpec [copy] {
 public data PayloadFieldSpec [copy] {
     field_symbol: u32;
     type_ref: u32;
-    is_erased: bool;
+    is_erased: bool8;
 }
 
 public data ActiveCasePlan [copy] {
@@ -48,7 +48,7 @@ public data CaseInfoFieldSlot [copy] {
 }
 
 public data CaseInfoSchemaResult [copy] {
-    valid: bool;
+    valid: bool8;
     slot_0: u32;
     slot_1: u32;
     slot_2: u32;
@@ -63,7 +63,7 @@ public data ActiveCasesPlanResult [copy] {
     case_count: u64;
     live_field_count: u64;
     arm_count: u64;
-    uses_empty_fallback: bool;
+    uses_empty_fallback: bool8;
     refused_case_count: u64;
 }
 
@@ -112,7 +112,7 @@ machine resolve_case_info_loop(
                     },
                 true -> {
                     let bit: u8 = 1u8 << k;
-                    let dup: bool = (seen_mask & bit) != 0u8;
+                    let dup: bool8 = (seen_mask & bit) != 0u8;
                     transition dup {
                         true ->
                             CaseInfoSchemaResult {
@@ -184,7 +184,7 @@ public machine resolve_case_info_schema(
 
 data FilterPayloadResult [copy] {
     new_live_len: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine filter_live_payload_fields(
@@ -255,7 +255,7 @@ machine build_active_case_plans(
             let v: SumVariantSpec = variants[cursor];
             let f_start: u64 = v.field_start as u64;
             let f_len: u64 = v.field_len as u64;
-            let bounds_ok: bool = f_start <= all_fields.length && f_len <= all_fields.length - f_start;
+            let bounds_ok: bool8 = f_start <= all_fields.length && f_len <= all_fields.length - f_start;
             transition bounds_ok {
                 false -> BuildCasesResult {
                         err_kind: AC_ERR_MEMBER_MISMATCH,
@@ -298,12 +298,12 @@ machine build_active_case_plans(
 
 // 1:1 port of Stage 04 `active_cases::expand` validation and plan synthesis.
 public machine plan_active_cases_dispatch(
-    has_lexical_owner: bool,
+    has_lexical_owner: bool8,
     callable_param_count: u64,
     static_arg_count: u64,
     value_arg_count: u64,
-    same_package_sum: bool,
-    is_sum_shape: bool,
+    same_package_sum: bool8,
+    is_sum_shape: bool8,
     schema_member_count: u64,
     case_info_fields: @[CaseInfoFieldSlot],
     variants: @[SumVariantSpec],
@@ -335,7 +335,7 @@ public machine plan_active_cases_dispatch(
                         refused_case_count: 0u64
                     },
                 true -> {
-                    let static_ok: bool = static_arg_count == 3u64 || static_arg_count == 4u64;
+                    let static_ok: bool8 = static_arg_count == 3u64 || static_arg_count == 4u64;
                     transition static_ok {
                         false ->
                             ActiveCasesPlanResult {
@@ -434,7 +434,7 @@ public machine plan_active_cases_dispatch(
                                                                                         refused_case_count: 0u64
                                                                                     },
                                                                                 true -> {
-                                                                                    let is_empty: bool = variants.length == 0u64;
+                                                                                    let is_empty: bool8 = variants.length == 0u64;
                                                                                     let arms: u64 = match is_empty {
                                                                                         true -> 1u64,
                                                                                         false -> variants.length

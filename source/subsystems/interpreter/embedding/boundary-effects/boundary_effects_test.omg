@@ -12,7 +12,7 @@ public trait InterpreterEmbeddingBoundaryEffectsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -318,7 +318,7 @@ public machine test_boundary_result_custody_preflight_and_commit()
         }
     ];
     mutable pending_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable visited_flags: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable visited_flags: [bool8; 8] = [false, false, false, false, false, false, false, false];
 
     require_true(|br|::is_literal_scalar_array(@types[..], 1u64));
     require_true(!|br|::is_literal_scalar_array(@types[..], 2u64));
@@ -1477,11 +1477,11 @@ public machine test_boundary_byte_writeback_and_component_views()
         |bb|::BYTE_BINDING_MUTABLE_FIELD,
         |bb|::BYTE_BINDING_MUTABLE_ARRAY
     ];
-    let ok_present: [bool; 3] = [true, false, true];
+    let ok_present: [bool8; 3] = [true, false, true];
     require_true(|bb|::validate_take_component_byte_views(clean_spec, @ok_kinds[..], @ok_present[..]) == |bb|::COMPONENT_VIEWS_OK);
 
     // Negative twin: present MutableField binding is refused for component transport.
-    let bad_present: [bool; 3] = [true, true, true];
+    let bad_present: [bool8; 3] = [true, true, true];
     require_true(|bb|::validate_take_component_byte_views(clean_spec, @ok_kinds[..], @bad_present[..]) == |bb|::COMPONENT_VIEWS_ERR_UNSUPPORTED_BINDING);
 
     // Negative twin: any element_view companion present is refused.
@@ -2589,7 +2589,7 @@ public machine test_boundary_results_buffers_loans_storage_and_processor_hardeni
     ];
     let bad_fields: [|br|::StructuralFieldEntry; 1] = [|br|::StructuralFieldEntry { field_kind: 99u32, child_type_index: 0u64 }];
     mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 4] = [false, false, false, false];
     require_true(|br|::requires_materialized_host_custody(@bad_types[..], @bad_fields[..], 0u64, @mutable pending[..], @mutable visited[..], 8u64));
     require_true(|br|::requires_materialized_host_custody(@bad_types[..], @bad_fields[..], 1u64, @mutable pending[..], @mutable visited[..], 8u64));
 
@@ -3070,7 +3070,7 @@ public machine test_predicate_subgraph_float_operands_custody_and_processor_targ
     ];
     let empty_fields: [|br|::StructuralFieldEntry; 0] = [];
     mutable pending: [u64; 8];
-    mutable visited: [bool; 8];
+    mutable visited: [bool8; 8];
     require_true(!|br|::is_literal_scalar_array(@overflow_and_cyclic_types[..], 0u64));
     require_true(|br|::requires_materialized_host_custody(
         @overflow_and_cyclic_types[..],
@@ -3227,7 +3227,7 @@ public machine test_mixed_sum_and_inline_atomic_host_custody()
         |br|::StructuralFieldEntry { field_kind: 10u32, child_type_index: 0u64 }
     ];
     mutable pending_types: [u64; 8];
-    mutable visited_types: [bool; 8];
+    mutable visited_types: [bool8; 8];
 
     require_true(!|br|::requires_materialized_host_custody(
         @structural_types[..],

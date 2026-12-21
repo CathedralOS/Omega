@@ -35,7 +35,7 @@ machine verify_sorted_intervals_loop(
     interval_count: u64,
     interval_index: u64,
     layout_byte_size: u64,
-    has_previous_end: bool,
+    has_previous_end: bool8,
     previous_end: u64
 ) -> u8
     requires interval_count <= sorted_intervals.length
@@ -97,7 +97,7 @@ public data SemanticFieldRequest [copy] {
 }
 
 data PlacementLookup [copy] {
-    found: bool;
+    found: bool8;
     placement_index: u64;
 }
 
@@ -105,7 +105,7 @@ machine verify_placements_strictly_sorted_loop(
     placements: @[FieldPlacementEntry],
     last_pair_index: u64,
     placement_index: u64
-) -> bool
+) -> bool8
     requires last_pair_index < placements.length
     requires placement_index <= last_pair_index
     terminates by last_pair_index - placement_index {
@@ -202,7 +202,7 @@ machine request_key_seen_before(
     scan_index: u64,
     limit_index: u64,
     target_path_key: u64
-) -> bool
+) -> bool8
     requires limit_index <= requests.length
     requires scan_index <= limit_index
     terminates by limit_index - scan_index {
@@ -275,7 +275,7 @@ public machine match_sorted_field_placements(
 
 public data ServiceOwnerEntry [copy] {
     service_id: u64;
-    has_package_owner: bool;
+    has_package_owner: bool8;
     package_owner_hash: u64;
 }
 
@@ -303,7 +303,7 @@ machine verify_service_owners_match_loop(
 public machine validate_native_service_reach(
     additional_service_count: u64,
     delegation_mode: u8,
-    owning_service_has_package_owner: bool,
+    owning_service_has_package_owner: bool8,
     owning_package_owner_hash: u64,
     reached_closure_members: @[ServiceOwnerEntry],
     reached_member_count: u64

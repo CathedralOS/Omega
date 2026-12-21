@@ -20,12 +20,12 @@ data Pass [copy] {
     case Bodies;
     case Requested;
     case Records;
-    case Machines(declarations: bool);
+    case Machines(declarations: bool8);
 }
 
 machine declares(
     phase: Pass
-) -> bool {
+) -> bool8 {
     match phase {
         Pass::Declarations -> true,
         Pass::Machines { declarations } -> declarations,
@@ -192,7 +192,7 @@ machine prepare_roots(
     transition index < roots.count && |pside|::is_ok(prepared) {
         false -> {},
         true -> {
-            let declarations: bool = declares(phase);
+            let declarations: bool8 = declares(phase);
             let root: |parser|::Root = roots.items[index];
             match root {
                 _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
@@ -302,7 +302,7 @@ machine prepare_roots(
         typed: @|tside|::TypedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
-        boundary: bool,
+        boundary: bool8,
         phase: Pass,
         offset: u32,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -415,7 +415,7 @@ machine take_body(
     symbol: u32,
     phase: Pass,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     transition {
         !|pside|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
@@ -464,7 +464,7 @@ machine check_callback_premises(
                                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, requirement),
                                         _ -> {
                                             let declaration: |machine_decl|::Machine = roots.signatures.items[slot];
-                                            let covered: bool = covers_call(
+                                            let covered: bool8 = covers_call(
                                                 roots,
                                                 resolved,
                                                 requirement,
@@ -505,7 +505,7 @@ machine check_callback_premises(
         declaration: |machine_decl|::Machine,
         clauses: |rel|::PageHandleSpan,
         node: |exprs|::ExpressionNode
-    ) -> bool {
+    ) -> bool8 {
         match node {
             |exprs|::ExpressionNode::Call { value } ->
                 covers_memberships(roots, resolved, requirement, declaration, value.arguments, clauses, declaration.clauses.count),
@@ -546,14 +546,14 @@ machine covers_memberships(
     arguments: |rel|::PageHandleSpan,
     caller: |rel|::PageHandleSpan,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> true,
         false -> {
             let generation: u32 = roots.tables.text.sources[0].generation;
             let entry: |machine_decl|::Precondition = |machine_decl|::precondition_at(@roots.clauses, declaration.clauses, generation, remaining - 1);
-            let covered: bool = match entry {
+            let covered: bool8 = match entry {
                 |machine_decl|::Precondition::Invalid -> false,
                 |machine_decl|::Precondition::Requires { facts } ->
                     check_facts(roots, resolved, requirement, declaration.parameters, arguments, caller, facts, facts.count),
@@ -576,14 +576,14 @@ machine covers_memberships(
         caller: |rel|::PageHandleSpan,
         facts: |rel|::PageHandleSpan,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let slot: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
             remaining == 0 -> true,
             slot >= roots.clauses.facts.length || slot >= resolved.fact_syms.length -> false,
             _ -> {
-                let covered: bool = covers_fact(
+                let covered: bool8 = covers_fact(
                     roots,
                     resolved,
                     requirement,
@@ -610,7 +610,7 @@ machine covers_memberships(
         caller: |rel|::PageHandleSpan,
         domain: u32,
         fact: |machine_decl|::ProofFact
-    ) -> bool {
+    ) -> bool8 {
         match fact {
             |machine_decl|::ProofFact::Expression { .. } -> true,
             |machine_decl|::ProofFact::Membership { test } -> {
@@ -644,7 +644,7 @@ machine covers_memberships(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         fact: |machine_decl|::ProofFact,
         symbol: u32
-    ) -> bool {
+    ) -> bool8 {
         match fact {
             |machine_decl|::ProofFact::Membership { test } -> test.domain_arguments.count == 0 && direct_name(roots, resolved, test.value) == symbol,
             _ -> false
@@ -674,7 +674,7 @@ machine covers_memberships(
         remaining: u32,
         domain: u32,
         symbol: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let index: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
@@ -697,13 +697,13 @@ machine covers_memberships(
         remaining: u32,
         domain: u32,
         symbol: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let index: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
         transition {
             remaining == 0 || index >= roots.clauses.facts.length || index >= resolved.fact_syms.length -> false,
             _ -> {
-                let found: bool = resolved.fact_syms[index] == domain && same_subject(roots, resolved, roots.clauses.facts[index], symbol);
+                let found: bool8 = resolved.fact_syms[index] == domain && same_subject(roots, resolved, roots.clauses.facts[index], symbol);
                 transition found {
                     true -> true,
                     false -> matches_fact(roots, resolved, facts, remaining - 1, domain, symbol)
@@ -869,7 +869,7 @@ public machine prepare_forwarding_call(
     site: |rel|::PageHandle,
     output: @mutable [PreparedPage],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> bool
+) -> bool8
     requires 3 <= output.length {
     let call: u64 = site.arena_index as u64;
     transition {
@@ -1047,7 +1047,7 @@ public machine unpack(
     start: u64,
     count: u64,
     page: @mutable PreparedPage
-) -> bool {
+) -> bool8 {
     let block: u64 = index / |batch|::RANGES_PER_BLOCK;
     transition {
         block >= blocks.length || count > page.calls.length -> false,
@@ -1076,7 +1076,7 @@ machine read_rows(
     start: u64,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -1105,7 +1105,7 @@ machine write_rows(
     start: u64,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {

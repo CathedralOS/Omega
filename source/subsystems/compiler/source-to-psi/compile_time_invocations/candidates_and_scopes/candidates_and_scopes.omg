@@ -13,16 +13,16 @@ public const SCOPE_ERR_CAPACITY: u8 = 2u8;
 
 public data MachineDesc [copy] {
     symbol: u32;
-    is_reflect_callable: bool;
+    is_reflect_callable: bool8;
     state_start: u32;
     state_count: u32;
 }
 
 public data DataDefDesc [copy] {
     symbol: u32;
-    is_layout_storage_data: bool;
-    has_generic_instance: bool;
-    instance_is_generic: bool;
+    is_layout_storage_data: bool8;
+    has_generic_instance: bool8;
+    instance_is_generic: bool8;
     instance_base_symbol: u32;
 }
 
@@ -34,21 +34,21 @@ public data TypeRefDesc [copy] {
 }
 
 public data CandidateCounts [copy] {
-    ok: bool;
+    ok: bool8;
     layout_count: u64;
     instance_count: u64;
 }
 
 public data SpecializedEntryDesc [copy] {
-    in_source: bool;
+    in_source: bool8;
     template_symbol: u32;
     closed_symbol: u32;
 }
 
 public data ProviderSelectionDesc [copy] {
-    applied: bool;
-    operand_valid: bool;
-    has_impl: bool;
+    applied: bool8;
+    operand_valid: bool8;
+    has_impl: bool8;
     impl_decl: u32;
     impl_encoding: u64;
     operand_owner: u32;
@@ -71,7 +71,7 @@ machine contains_sym(
     syms: @[u32],
     len: u64,
     needle: u32
-) -> bool
+) -> bool8
     requires len <= syms.length {
     match len == 0u64 {
         true -> false,
@@ -87,7 +87,7 @@ machine contains_sym(
         len: u64,
         needle: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= syms.length && idx <= len
         terminates by len - idx {
         match idx >= len {
@@ -165,7 +165,7 @@ public machine collect_reflect_callable_targets(
 }
 
 data CollectSymsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -267,7 +267,7 @@ public machine candidates_may_match(
     instance_count: u64,
     nodes: @[TypeRefDesc],
     start_ref: u32
-) -> bool
+) -> bool8
     requires layout_count <= layout_syms.length && instance_count <= instance_syms.length {
     match layout_count == 0u64 {
         true -> false,
@@ -310,7 +310,7 @@ public machine candidates_may_match(
 }
 
 public data ReflectTargetsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -391,7 +391,7 @@ public machine collect_reflect_callable_targets_checked(
 }
 
 machine clear_bool_flags_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     idx: u64
 )
     requires idx <= flags.length
@@ -408,9 +408,9 @@ machine clear_bool_flags_loop(
 machine sym_in_indexed_set(
     syms: @[u32],
     len: u64,
-    flags: @[bool],
+    flags: @[bool8],
     needle: u32
-) -> bool
+) -> bool8
     requires len <= syms.length {
     let idx: u64 = needle as u64;
     match idx < flags.length {
@@ -424,7 +424,7 @@ machine sym_in_indexed_set(
 // and falls back to `contains_sym` only for symbols outside `is_layout_flags`.
 public machine build_layout_storage_candidates_indexed(
     defs: @[DataDefDesc],
-    is_layout_flags: @mutable [bool],
+    is_layout_flags: @mutable [bool8],
     out_layout_syms: @mutable [u32],
     out_instance_syms: @mutable [u32]
 ) -> CandidateCounts
@@ -464,7 +464,7 @@ public machine build_layout_storage_candidates_indexed(
 
     machine collect_layout_data(
         defs: @[DataDefDesc],
-        is_layout_flags: @mutable [bool],
+        is_layout_flags: @mutable [bool8],
         out_syms: @mutable [u32],
         idx: u64,
         out_len: u64
@@ -502,7 +502,7 @@ public machine build_layout_storage_candidates_indexed(
         defs: @[DataDefDesc],
         layout_syms: @[u32],
         layout_count: u64,
-        is_layout_flags: @[bool],
+        is_layout_flags: @[bool8],
         out_insts: @mutable [u32],
         idx: u64,
         out_len: u64
@@ -689,7 +689,7 @@ public machine propagate_specialized_scope_entries_indexed(
     captured_instances: @[u32],
     scope_entries: @mutable [u32],
     initial_count: u64,
-    in_scope_flags: @mutable [bool]
+    in_scope_flags: @mutable [bool8]
 ) -> ScopePropOutcome
     requires initial_count <= scope_entries.length
     ensures result.entry_count <= scope_entries.length {
@@ -708,7 +708,7 @@ public machine propagate_specialized_scope_entries_indexed(
     machine seed_flags(
         scope_entries: @[u32],
         count: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64
     )
         requires count <= scope_entries.length && idx <= count
@@ -731,7 +731,7 @@ public machine propagate_specialized_scope_entries_indexed(
     machine apply_specialized(
         entries: @[SpecializedEntryDesc],
         scope_entries: @mutable [u32],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         count: u64,
         idx: u64
     ) -> ScopePropOutcome
@@ -778,7 +778,7 @@ public machine propagate_specialized_scope_entries_indexed(
         end_idx: u64,
         idx: u64,
         scope_entries: @mutable [u32],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         count: u64
     ) -> ScopePropOutcome
         requires end_idx <= captured_instances.length && idx <= end_idx && count <= scope_entries.length
@@ -815,7 +815,7 @@ public machine propagate_specialized_scope_entries_indexed(
         captures: @[CapturedAppDesc],
         captured_instances: @[u32],
         scope_entries: @mutable [u32],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         count: u64,
         c_idx: u64
     ) -> ScopePropOutcome
@@ -852,7 +852,7 @@ public machine propagate_specialized_scope_entries_indexed(
         captures: @[CapturedAppDesc],
         captured_instances: @[u32],
         scope_entries: @mutable [u32],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         count: u64,
         p_idx: u64
     ) -> ScopePropOutcome

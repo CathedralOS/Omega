@@ -17,7 +17,7 @@ machine selected(
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
     text: @|retained|::SyntaxTextOwner
-) -> bool {
+) -> bool8 {
     build.has_package_identity && file.has_package_identity && |provenance|::package_key_is_valid(build.package_identity) && |provenance|::package_key_eq(
         build.package_identity,
         file.package_identity
@@ -32,7 +32,7 @@ machine checked(
     owner: u32,
     symbol: u32,
     boundary_owner: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     let outer: u64 = (owner as u64) -| 1;
     transition {
@@ -86,7 +86,7 @@ machine requirement(
     definition: |machines|::TraitDefinition,
     signatures: @|machines|::MachinePage,
     names: @[|ids|::Identifier],
-    boundary: bool
+    boundary: bool8
 ) -> Requirement {
     let outer: u64 = (owner as u64) -| 1;
     let slot: u64 = (symbol as u64) -| 1;
@@ -101,7 +101,7 @@ machine requirement(
         !checked(product, typed, root, owner, symbol, expected) || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
         product.symbol_kind[outer] != |symbols|::KIND_TRAIT || product.symbol_parent[slot] != owner -> Requirement::Invalid,
         |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[slot], |symbols|::KIND_STATE) != symbol -> Requirement::Invalid,
-        definition.is_boundary != boundary || product.symbol_is_boundary_trait[outer] != boundary || definition.is_public != product.symbol_is_public[outer] ->
+        definition.is_boundary != (boundary == true) || product.symbol_is_boundary_trait[outer] != (boundary == true) || definition.is_public != product.symbol_is_public[outer] ->
             Requirement::Invalid,
         product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 -> Requirement::Invalid,
         definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> Requirement::Invalid,
@@ -131,12 +131,12 @@ machine matches(
     slot: u64,
     declaration: |machines|::Machine,
     names: @[|ids|::Identifier],
-    boundary: bool
-) -> bool {
+    boundary: bool8
+) -> bool8 {
     let path: |syntax|::PageHandleSpan = declaration.path;
     let at: u64 = (path.start.arena_index as u64) -| 1;
     transition {
-        slot >= |symbols|::MAX_SYMBOLS || declaration.boundary != boundary || path.count != 1 -> false,
+        slot >= |symbols|::MAX_SYMBOLS || declaration.boundary != (boundary == true) || path.count != 1 -> false,
         path.start.generation != generation || path.start.arena_index == 0 || at >= names.length -> false,
         _ -> {
             let span: |syntax|::SyntaxSourceSpan = product.machine_name_spans[slot];

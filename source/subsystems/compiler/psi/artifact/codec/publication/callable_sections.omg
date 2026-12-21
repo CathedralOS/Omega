@@ -14,11 +14,11 @@ use publication/publication_lists.omg;
 data ProofCallable [copy] {
     identity: u32;
     package_key: [u8; 32];
-    supplies_body: bool;
-    may_suspend: bool;
-    may_block: bool;
-    local_terminates: bool;
-    entry_requires: bool;
+    supplies_body: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
+    local_terminates: bool8;
+    entry_requires: bool8;
 }
 
 machine proof_callable(
@@ -155,7 +155,7 @@ machine write_checked_decls(
                             let ofirst: u64 = spec.first_param_order as u64;
                             let ocnt: u64 = spec.param_order_count as u64;
                             mutable mixed_types: [u32; 64];
-                            let filled: bool = input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
+                            let filled: bool8 = input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
                                 && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && ofirst <= input.machine_param_order_count
                                 && ocnt <= input.machine_param_order_count - ofirst && ocnt <= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS && fill_decl_mixed_param_types(
                                 input,
@@ -205,7 +205,7 @@ machine write_checked_decls(
         scalar_off: u64,
         struct_off: u64,
         out_types: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires order_off <= order_count, order_count <= out_types.length
         requires order_first <= input.machine_param_order_count, order_count <= input.machine_param_order_count - order_first
         requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
@@ -351,7 +351,7 @@ machine write_callable_headers(
                         _ -> w1
                     };
                     let count: u64 = input.interfaces.entry_count;
-                    let installed: bool = row.supplies_body && |interfaces|::policy_member(@input.interfaces, ordinal + 1, count);
+                    let installed: bool8 = row.supplies_body && |interfaces|::policy_member(@input.interfaces, ordinal + 1, count);
                     let package: u8 = match installed {
                         true -> 0,
                         false -> 1

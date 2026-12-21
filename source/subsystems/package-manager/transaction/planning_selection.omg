@@ -37,7 +37,7 @@ machine to_ascii_lower(
 
 machine starts_with_file_scheme(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     match text.length < 7u64 {
         true -> false,
         false ->
@@ -50,7 +50,7 @@ machine contains_scheme_sep_step(
     text: @[u8],
     limit: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     match index >= limit {
@@ -71,8 +71,8 @@ machine contains_scp_at_colon_step(
     text: @[u8],
     count: u64,
     index: u64,
-    saw_at: bool
-) -> bool
+    saw_at: bool8
+) -> bool8
     requires index <= count
     terminates by count - index {
     match index >= count || index >= text.length {
@@ -93,8 +93,8 @@ machine contains_scp_at_colon_step(
 
 public machine is_network_source(
     text: @[u8]
-) -> bool {
-    let has_url_scheme: bool = match text.length < 3u64 {
+) -> bool8 {
+    let has_url_scheme: bool8 = match text.length < 3u64 {
         true -> false,
         false -> contains_scheme_sep_step(text, text.length - 2u64, 0u64) && !starts_with_file_scheme(text)
     };
@@ -109,7 +109,7 @@ machine contains_u64_step(
     count: u64,
     index: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     match index >= count || index >= items.length {
@@ -123,7 +123,7 @@ machine contains_u64_step(
 }
 
 data AliasCollectResult [copy] {
-    overflow: bool;
+    overflow: bool8;
     count: u64;
 }
 
@@ -315,7 +315,7 @@ machine has_alias_edge_step(
     edges: @[DepEdgeRow],
     index: u64,
     query_alias: u32
-) -> bool
+) -> bool8
     requires index <= edges.length
     terminates by edges.length - index {
     transition index < edges.length {
@@ -336,7 +336,7 @@ machine alias_selects_pkg_step(
     index: u64,
     query_alias: u32,
     candidate_pkg: u64
-) -> bool
+) -> bool8
     requires index <= edges.length
     terminates by edges.length - index {
     transition index < edges.length {
@@ -359,7 +359,7 @@ machine earlier_query_produces_pkg_step(
     current_index: u64,
     prev_index: u64,
     candidate_pkg: u64
-) -> bool
+) -> bool8
     requires current_index <= query_ids.length
     requires prev_index <= current_index
     terminates by current_index - prev_index {
@@ -367,7 +367,7 @@ machine earlier_query_produces_pkg_step(
         false -> false,
         true -> {
             let prev_query: u32 = query_ids[prev_index];
-            let matched: bool = match has_alias_edge_step(root_pkg, edges, 0u64, prev_query) {
+            let matched: bool8 = match has_alias_edge_step(root_pkg, edges, 0u64, prev_query) {
                 true -> alias_selects_pkg_step(root_pkg, edges, 0u64, prev_query, candidate_pkg),
                 false -> {
                     let named: NameMatch = find_unique_named_pkg_step(root_pkg, packages, packages.length, 0u64, prev_query, 0u64, 0u64);

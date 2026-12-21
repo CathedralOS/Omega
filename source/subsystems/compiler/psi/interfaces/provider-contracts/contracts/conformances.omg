@@ -65,7 +65,7 @@ public data ConformanceRow [copy] {
     family_tuple_len: u64;
     requirement_text: u64;
     realization_text: u64;
-    has_realization_callable: bool;
+    has_realization_callable: bool8;
     realization_callable_text: u64;
 }
 

@@ -51,11 +51,11 @@ public machine bv_build_aggregate_plan_with_scratch(
     fields: @[|ap|::AggregateFieldDecl],
     cases: @[|ap|::AggregateCaseDecl],
     root_decl_index: u64,
-    allow_cases: bool,
+    allow_cases: bool8,
     out_nodes: @mutable [|ap|::AggregatePlanNode],
     out_identity_table: @mutable |ap|::IdentityNodeTable,
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     step_budget: u64
 ) -> |ap|::AggregatePlanResult
@@ -118,13 +118,13 @@ public machine bv_validate_aggregate_scalar_fields_with_scratch(
     cases: @[|ap|::AggregateCaseDecl],
     root_decl_index: u64,
     value_structural_type_id: u64,
-    has_result_case: bool,
+    has_result_case: bool8,
     selected_case_id: u64,
     supplied_fields: @mutable [|ap|::SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[|ap|::CanonicalPathSegment],
     pending_decl: @mutable [u64],
-    pending_finish: @mutable [bool],
+    pending_finish: @mutable [bool8],
     active_ids: @mutable [u64],
     expected_leaves: @mutable [|ap|::ExpectedScalarLeaf],
     expected_segments: @mutable [|ap|::CanonicalPathSegment],
@@ -132,7 +132,7 @@ public machine bv_validate_aggregate_scalar_fields_with_scratch(
     path_stack: @mutable [|ap|::CanonicalPathSegment],
     plan_step_budget: u64,
     expand_step_budget: u64
-) -> bool
+) -> bool8
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length {

@@ -13,7 +13,7 @@ public trait Stage06StorageTests {
 }
 
 machine fail_if(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -388,7 +388,7 @@ public machine test_propagate_exposed_regions_csr()
     satisfies Stage06StorageTests::run
     crashes? Trap {
     // Flow graph: 0 -> 1 -> 2 (target slot 0), 1 -> 3 (irrelevant), 0 -> 4 (target slot 1).
-    let relevant: [bool; 5] = [true, true, true, false, true];
+    let relevant: [bool8; 5] = [true, true, true, false, true];
     let target_slot: [u64; 5] = [
         |lt|::NO_TARGET_SLOT,
         |lt|::NO_TARGET_SLOT,
@@ -525,7 +525,7 @@ public machine test_reaching_key_open_table()
         query_tag: 0u64,
         has_window: false
     };
-    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable occupied: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable keys: [|lt|::ReachingKeySummary; 8] = [zero, zero, zero, zero, zero, zero, zero, zero];
     mutable addresses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
@@ -739,7 +739,7 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
     satisfies Stage06StorageTests::run
     crashes? Trap {
     // 1. propagate_exposed_regions_csr: stack overflow, output overflow, OOB successor, malformed CSR.
-    let relevant: [bool; 3] = [true, true, true];
+    let relevant: [bool8; 3] = [true, true, true];
     let target_slot: [u64; 3] = [0u64, 1u64, 2u64];
     let good_offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
     let good_targets: [u64; 2] = [1u64, 2u64];

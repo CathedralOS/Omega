@@ -30,8 +30,8 @@ public data PackageFieldOwnerRow [copy] {
 }
 
 public data PackageWitnessRow [copy] {
-    is_determined: bool;
-    is_unsized: bool;
+    is_determined: bool8;
+    is_unsized: bool8;
 }
 
 machine clamp_u64_to_u32(
@@ -147,15 +147,15 @@ public machine validate_package_construction(
         active_case_symbol: u32,
         fields: @[PackageFieldOwnerRow],
         field_index: u64
-    ) -> bool
+    ) -> bool8
         requires field_index <= fields.length
         terminates by fields.length - field_index {
         transition field_index >= fields.length {
             true -> true,
             false -> {
                 let row: PackageFieldOwnerRow = fields[field_index];
-                let direct_owner: bool = row.field_parent_symbol == declaration_symbol;
-                let variant_owner: bool = active_case_symbol != COHORT_ABSENT && row.field_parent_symbol == active_case_symbol && row.field_grandparent_symbol == declaration_symbol;
+                let direct_owner: bool8 = row.field_parent_symbol == declaration_symbol;
+                let variant_owner: bool8 = active_case_symbol != COHORT_ABSENT && row.field_parent_symbol == active_case_symbol && row.field_grandparent_symbol == declaration_symbol;
                 match direct_owner || variant_owner {
                     false -> false,
                     true -> verify_fields(declaration_symbol, active_case_symbol, fields, field_index + 1u64)

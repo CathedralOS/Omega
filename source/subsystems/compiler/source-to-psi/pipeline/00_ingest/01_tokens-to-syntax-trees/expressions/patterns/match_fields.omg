@@ -41,7 +41,7 @@ public machine parse(
     pending: @mutable Pending,
     frame: @mutable |arms|::Frame,
     first: u64,
-    after_field: bool
+    after_field: bool8
 ) -> Result {
     fields(source, stream, cursor, pending, frame, first, after_field, |tokens|::COMPACT_MAX_TOKENS)
 }
@@ -53,7 +53,7 @@ machine fields(
     pending: @mutable Pending,
     frame: @mutable |arms|::Frame,
     first: u64,
-    after_field: bool,
+    after_field: bool8,
     remaining: u64
 ) -> Result
     terminates by remaining {
@@ -108,7 +108,7 @@ machine field(
                         |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
                         |input|::IdentifierResult::Taken { member as binding, rest as after } -> {
                             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, target.pos);
-                            let waive: bool = |keywords|::lexeme_equals(|text|::spelling(source, name), "_");
+                            let waive: bool8 = |keywords|::lexeme_equals(|text|::spelling(source, name), "_");
                             let action: |values|::MatchFieldAction = match waive {
                                 true -> |values|::MatchFieldAction::Waive,
                                 false -> |values|::MatchFieldAction::Bind { binding: binding }
@@ -143,7 +143,7 @@ public machine append(
     pending: @mutable Pending,
     member: |ids|::Identifier,
     action: |values|::MatchFieldAction
-) -> bool {
+) -> bool8 {
     let index: u64 = pending.used;
     transition index < pending.items.length {
         false -> false,
@@ -164,7 +164,7 @@ public machine publish(
     frame: @mutable |arms|::Frame,
     pending: @mutable Pending,
     first: u64
-) -> bool {
+) -> bool8 {
     let head: |rel|::PageHandle = frame.decomposition.head;
     let end: u64 = pending.used;
     let base: u32 = table.match_field_count;
@@ -178,7 +178,7 @@ public machine publish(
             let duplicate: |tokens|::TokenSpan = frame.duplicate;
             // Tuple fields and selectors share a local duplicate check.
             // The completed row saves each subject at its own offset.
-            let tuple: bool = frame.phase in |arms|::Phase::TuplePattern;
+            let tuple: bool8 = frame.phase in |arms|::Phase::TuplePattern;
             let saved: |rel|::PageHandle = match tuple {
                 true -> |rel|::PageHandle { .. },
                 false -> |bindings|::save_subject(table, frame.subjects.start, head)
@@ -222,7 +222,7 @@ machine copy_fields(
     base: u32,
     items: @[|values|::TableMatchField],
     index: u64
-) -> bool
+) -> bool8
     requires index <= items.length, items.length <= output.length
     terminates by items.length - index {
     transition {
@@ -246,7 +246,7 @@ machine bind_field(
     saved: |rel|::PageHandle,
     member_id: u32,
     action: |values|::MatchFieldAction
-) -> bool {
+) -> bool8 {
     transition action {
         |values|::MatchFieldAction::Bind { binding } -> {
             let span: |rel|::SyntaxSpan = binding.source_span.span;
@@ -273,7 +273,7 @@ machine bind_row_fields(
     fields: @[|values|::TableMatchField],
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -291,7 +291,7 @@ public machine bind_row(
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= |values|::MATCH_ARM_CAPACITY
     terminates by |values|::MATCH_ARM_CAPACITY - offset {
     let first: u64 = frame.row_start as u64;
@@ -302,14 +302,14 @@ public machine bind_row(
         offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || subject == 0 || first + offset - 1 >= table.patterns.length -> false,
         _ -> {
             let component: |values|::MatchPattern = table.patterns[first + offset - 1];
-            let bound: bool = match component {
+            let bound: bool8 = match component {
                 |values|::MatchPattern::Destructure { pattern } -> {
                     let capture: |rel|::PageHandle = |rel|::PageHandle {
                         arena_index: (subject + offset) as u32,
                         generation: frame.subjects.start.generation
                     };
                     mutable updated: |values|::TableDestructurePattern = pattern;
-                    let success: bool = bind_component(source, table, pending, frame, @mutable updated, capture);
+                    let success: bool8 = bind_component(source, table, pending, frame, @mutable updated, capture);
                     match success && first + offset > 0 && first + offset - 1 < table.patterns.length {
                         true -> {
                             table.patterns[first + offset - 1] = |values|::MatchPattern::Destructure { pattern: updated };
@@ -335,7 +335,7 @@ public machine bind_component(
     frame: @mutable |arms|::Frame,
     pattern: @mutable |values|::TableDestructurePattern,
     capture: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let binding: u64 = pattern.subject_binding.arena_index as u64;
     let saved: |rel|::PageHandle = |bindings|::save_subject(table, capture, pattern.head);
     transition {
@@ -377,9 +377,9 @@ public machine bind_name(
     saved: |rel|::PageHandle,
     member_id: u32,
     name: |tokens|::TokenSpan
-) -> bool {
+) -> bool8 {
     let base: u64 = frame.binding_base;
-    let evidence: bool = saved.arena_index == 0 && member_id == 0;
+    let evidence: bool8 = saved.arena_index == 0 && member_id == 0;
     transition {
         base > field_end || field_end > pending.bound || pending.bound > pending.bindings.length -> false,
         // An enclosing binding may be shadowed. Only this arm can conflict.

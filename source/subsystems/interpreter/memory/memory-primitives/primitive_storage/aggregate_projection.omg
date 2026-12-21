@@ -20,7 +20,7 @@ public const MAX_PROJECTION_FRAGMENTS: u64 = 8u64;
 public const MAX_GEOMETRY_FRAGMENTS: u64 = 16u64;
 
 public data BitMaskOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     mask: u64;
 }
 
@@ -30,14 +30,14 @@ public data AggregateGeometryFragment [copy] {
     logical_scalar_type: u8;
     bit_offset: u64;
     bit_length: u8;
-    is_tag_byte: bool;
-    addressable_cell: bool;
+    is_tag_byte: bool8;
+    addressable_cell: bool8;
 }
 
 public data AggregateProjectionPlan [copy] {
     stored_scalar_type: u8;
     logical_scalar_type: u8;
-    shared: bool;
+    shared: bool8;
     fragments: [|ps|::PrimitiveStorageFragment; 8];
     fragment_count: u64;
 }
@@ -59,7 +59,7 @@ public data ProjectionReadOutcome [copy] {
 
 public data PendingValueOutcome [copy] {
     status: u8;
-    from_staged_write: bool;
+    from_staged_write: bool8;
     raw_bits: u64;
 }
 
@@ -111,7 +111,7 @@ public data SliceProjectionPlanOutcome [copy] {
     status: u8;
     stored_scalar_type: u8;
     logical_scalar_type: u8;
-    shared: bool;
+    shared: bool8;
     fragment_count: u64;
 }
 
@@ -187,7 +187,7 @@ machine min_bit_offset(
 
 data CollectFragmentsState [copy] {
     status: u8;
-    shared: bool;
+    shared: bool8;
     fragment_count: u64;
     covered_bits: u64;
     covered_mask: u64;
@@ -198,11 +198,11 @@ machine collect_geometry_fragments_slice_loop(
     geometry_count: u64,
     first_bit: u64,
     end_bit: u64,
-    writing: bool,
+    writing: bool8,
     geometry_index: u64,
     out_fragments: @mutable [|ps|::PrimitiveStorageFragment],
     fragment_count: u64,
-    shared: bool,
+    shared: bool8,
     covered_bits: u64,
     covered_mask: u64
 ) -> CollectFragmentsState
@@ -233,7 +233,7 @@ machine collect_geometry_fragments_slice_loop(
                     },
                 false -> {
                     let fragment_end: u64 = geometry.bit_offset + fragment_width;
-                    let overlaps: bool = geometry.bit_offset < end_bit && first_bit < fragment_end;
+                    let overlaps: bool8 = geometry.bit_offset < end_bit && first_bit < fragment_end;
                     match !overlaps {
                         true ->
                             collect_geometry_fragments_slice_loop(
@@ -288,7 +288,7 @@ machine collect_geometry_fragments_slice_loop(
                                                     let source_bit_offset: u64 = overlap_start - geometry.bit_offset;
                                                     let destination_bit_offset: u64 = overlap_start - first_bit;
                                                     let stored_bits: u64 = |ps|::scalar_bit_width(geometry.stored_scalar_type) as u64;
-                                                    let fits_fragment: bool = selected_length > 0u64 && selected_length <= 64u64 && source_bit_offset < 64u64
+                                                    let fits_fragment: bool8 = selected_length > 0u64 && selected_length <= 64u64 && source_bit_offset < 64u64
                                                         && destination_bit_offset < 64u64 && source_bit_offset <= stored_bits && selected_length <= stored_bits - source_bit_offset
                                                         && selected_length <= 64u64 - destination_bit_offset;
                                                     match !fits_fragment {
@@ -331,7 +331,7 @@ machine collect_geometry_fragments_slice_loop(
                                                                                 destination_bit_offset: destination_bit_offset as u8,
                                                                                 bit_length: selected_length as u8
                                                                             };
-                                                                            let next_shared: bool = shared || geometry.is_tag_byte;
+                                                                            let next_shared: bool8 = shared || geometry.is_tag_byte;
                                                                             collect_geometry_fragments_slice_loop(
                                                                                 geometry_fragments,
                                                                                 geometry_count,
@@ -371,7 +371,7 @@ public machine aggregate_projection_storage_into(
     logical_scalar_type: u8,
     byte_offset: u64,
     byte_length: u64,
-    writing: bool,
+    writing: bool8,
     geometry_fragments: @[AggregateGeometryFragment],
     geometry_count: u64,
     out_fragments: @mutable [|ps|::PrimitiveStorageFragment]
@@ -379,7 +379,7 @@ public machine aggregate_projection_storage_into(
     requires geometry_count <= geometry_fragments.length
     ensures result.fragment_count <= out_fragments.length {
     let expected_bytes: u64 = |ps|::reference_storage_byte_width(stored_scalar_type);
-    let wrong_width: bool = expected_bytes == 0u64 || expected_bytes != byte_length;
+    let wrong_width: bool8 = expected_bytes == 0u64 || expected_bytes != byte_length;
     match wrong_width || !|ps|::scalar_view_compatible(stored_scalar_type, logical_scalar_type) {
         true ->
             SliceProjectionPlanOutcome {
@@ -479,7 +479,7 @@ public machine aggregate_projection_storage(
     logical_scalar_type: u8,
     byte_offset: u64,
     byte_length: u64,
-    writing: bool,
+    writing: bool8,
     geometry_fragments: @[AggregateGeometryFragment],
     geometry_count: u64
 ) -> AggregateProjectionOutcome {
@@ -724,7 +724,7 @@ machine stage_projection_fragments_slice_loop(
     fragments: @[|ps|::PrimitiveStorageFragment],
     fragment_count: u64,
     encoded_bits: u64,
-    guest_mutable: bool,
+    guest_mutable: bool8,
     array_length: u64,
     fragment_index: u64
 ) -> SliceStageOutcome
@@ -747,7 +747,7 @@ machine stage_projection_fragments_slice_loop(
                         write_count: write_count
                     },
                 false -> {
-                    let is_full_overwrite: bool = fragment.source_bit_offset == 0u8 && fragment.bit_length == stored_bits;
+                    let is_full_overwrite: bool8 = fragment.source_bit_offset == 0u8 && fragment.bit_length == stored_bits;
                     let existing_outcome: PendingValueOutcome = match is_full_overwrite {
                         true -> PendingValueOutcome {
                                 status: PROJECTION_OK,
@@ -818,7 +818,7 @@ public machine stage_projection_slices(
     fragment_count: u64,
     value_bits: u64,
     value_scalar_type: u8,
-    guest_mutable: bool,
+    guest_mutable: bool8,
     array_length: u64
 ) -> SliceStageOutcome
     requires write_count <= writes.length
@@ -873,7 +873,7 @@ public machine stage_projection(
     plan: @AggregateProjectionPlan,
     value_bits: u64,
     value_scalar_type: u8,
-    guest_mutable: bool,
+    guest_mutable: bool8,
     array_length: u64
 ) -> u8 {
     match writes.write_count > |ps|::MAX_STAGED_WRITES || cells.cell_count > |ps|::MAX_STORAGE_CELLS || plan.fragment_count > MAX_PROJECTION_FRAGMENTS {

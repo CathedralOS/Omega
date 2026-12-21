@@ -80,7 +80,7 @@ public data NativeValueLayoutResult [copy] {
 
 public machine validate_sponsor_timeout_ms(
     timeout_millis: u64
-) -> bool {
+) -> bool8 {
     timeout_millis > 0u64 && timeout_millis <= MAX_SPONSOR_TIMEOUT_MS
 }
 
@@ -115,7 +115,7 @@ public machine dynamic_library_extension_for_format(
 public machine validate_install_request(
     adapter_ordinal: u64,
     installed_adapter_count: u64,
-    digest_matches: bool,
+    digest_matches: bool8,
     parameter_count: u64,
     remaining_packet_bytes: u64,
     result_marker: u8,
@@ -163,7 +163,7 @@ public machine validate_attach_request(
 public machine validate_call_parameter_carrier(
     carrier_tag: u8,
     expected_referent_kind: u8
-) -> bool {
+) -> bool8 {
     match carrier_tag {
         0u8 -> expected_referent_kind == REFERENT_NONE,
         1u8 -> expected_referent_kind == REFERENT_FIXED,
@@ -176,7 +176,7 @@ public machine validate_provider_reference_address(
     address: u64,
     extent: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     match address == 0u64 || alignment == 0u64 {
         true -> false,
         false -> (address % alignment == 0u64) && extent <= 18446744073709551615u64 - address
@@ -184,7 +184,7 @@ public machine validate_provider_reference_address(
 }
 
 public machine validate_provider_reference_read(
-    slot_live: bool,
+    slot_live: bool8,
     slot_adapter_id: u64,
     requested_adapter_id: u64,
     byte_offset: u64,
@@ -202,10 +202,10 @@ public machine validate_provider_reference_read(
 }
 
 public machine validate_provider_reference_release(
-    slot_live: bool,
+    slot_live: bool8,
     slot_adapter_id: u64,
     requested_adapter_id: u64
-) -> bool {
+) -> bool8 {
     slot_live && slot_adapter_id == requested_adapter_id
 }
 
@@ -213,7 +213,7 @@ public machine validate_provider_reference_release(
 
 public machine validate_unix_private_descriptor(
     raw_fd: i32,
-    socket_is_stream: bool
+    socket_is_stream: bool8
 ) -> u8 {
     match raw_fd < MINIMUM_PRIVATE_FD {
         true -> CHANNEL_FD_ERR_NOT_PRIVATE,
@@ -241,17 +241,17 @@ public machine clamp_windows_pipe_timeout_millis(
 public machine authenticate_windows_pipe_peer(
     actual_process_id: u32,
     expected_process_id: u32
-) -> bool {
+) -> bool8 {
     actual_process_id == expected_process_id
 }
 
 public machine classify_overlapped_completion(
-    started_synchronously: bool,
-    error_is_io_pending: bool,
-    wait_signaled: bool,
-    wait_timed_out: bool,
-    result_is_broken_pipe: bool,
-    result_succeeded: bool
+    started_synchronously: bool8,
+    error_is_io_pending: bool8,
+    wait_signaled: bool8,
+    wait_timed_out: bool8,
+    result_is_broken_pipe: bool8,
+    result_succeeded: bool8
 ) -> u8 {
     match !started_synchronously && !error_is_io_pending {
         true ->
@@ -283,7 +283,7 @@ public machine classify_overlapped_completion(
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
@@ -322,14 +322,14 @@ public machine validate_native_value_layout(
 public machine validate_native_value_initialize(
     provided_length: u64,
     logical_extent: u64
-) -> bool {
+) -> bool8 {
     provided_length == logical_extent
 }
 
 machine scan_no_interior_nul_loop(
     text_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= text_bytes.length
     terminates by text_bytes.length - byte_index {
     transition {
@@ -344,6 +344,6 @@ machine scan_no_interior_nul_loop(
 
 public machine validate_c_string_has_no_interior_nul(
     text_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan_no_interior_nul_loop(text_bytes, 0u64)
 }

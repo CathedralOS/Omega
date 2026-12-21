@@ -7,26 +7,26 @@ public const RETIRE_MALFORMED: u8 = 2u8;
 
 public data FrontierDeltaEntry [copy] {
     entry_id: u64;
-    is_added: bool;
+    is_added: bool8;
 }
 
 public data DeltaSearchResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
-    is_added: bool;
+    is_added: bool8;
 }
 
 public data FrontierMutationResult [copy] {
-    changed: bool;
+    changed: bool8;
     new_delta_count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 // Sorted two-pointer disjointness check mirroring `CleanupHomes::new` (`linear_homes` vs `structural_values`).
 public machine verify_homes_disjoint(
     linear_places: @[u64],
     structural_places: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     merge_disjoint(linear_places, structural_places, 0u64, 0u64)
 
@@ -53,7 +53,7 @@ public machine verify_homes_disjoint(
         structural_places: @[u64],
         linear_index: u64,
         structural_index: u64
-    ) -> bool
+    ) -> bool8
         requires linear_index <= linear_places.length && structural_index <= structural_places.length
         terminates by linear_places.length - linear_index {
         transition linear_index < linear_places.length {
@@ -77,15 +77,15 @@ public machine verify_homes_disjoint(
 // Mirrors `CleanupHomes::retire` + `retiring_structural_home`:
 // retiring a home requires exactly one live home (either structural/linear or packed scalar array).
 public machine classify_retire_home(
-    has_structural_value: bool,
-    has_linear_home: bool,
-    is_removed_structural: bool,
-    has_packed_array: bool,
-    is_retired_packed_array: bool
+    has_structural_value: bool8,
+    has_linear_home: bool8,
+    is_removed_structural: bool8,
+    has_packed_array: bool8,
+    is_retired_packed_array: bool8
 ) -> u8
     reaches none {
-    let packed_live: bool = has_packed_array && !is_retired_packed_array;
-    let structural_live: bool = !is_removed_structural && (has_structural_value || has_linear_home);
+    let packed_live: bool8 = has_packed_array && !is_retired_packed_array;
+    let structural_live: bool8 = !is_removed_structural && (has_structural_value || has_linear_home);
     match structural_live == packed_live {
         true -> RETIRE_MALFORMED,
         false ->
@@ -100,7 +100,7 @@ machine binary_search_u64(
     sorted_entries: @[u64],
     entry_count: u64,
     target_entry_id: u64
-) -> bool
+) -> bool8
     requires entry_count <= sorted_entries.length
     reaches none {
     search_range(sorted_entries, entry_count, target_entry_id, 0u64, entry_count)
@@ -111,7 +111,7 @@ machine binary_search_u64(
         target_entry_id: u64,
         low_index: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires entry_count <= sorted_entries.length && low_index <= entry_count && span <= entry_count - low_index
         terminates by span {
         transition span == 0u64 {
@@ -197,7 +197,7 @@ public machine frontier_contains(
     delta_entries: @[FrontierDeltaEntry],
     delta_count: u64,
     target_entry_id: u64
-) -> bool
+) -> bool8
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
     reaches none {
     let delta_lookup: DeltaSearchResult = find_delta_entry(delta_entries, delta_count, target_entry_id);
@@ -375,13 +375,13 @@ public machine frontier_discard(
 
 public data FrontierMergeResult [copy] {
     merged_count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 data MergeCursor [copy] {
     delta_index: u64;
     out_count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 // Mirrors `CleanupFrontier::entries` and `ProjectedTransfers::commit`:

@@ -247,14 +247,14 @@ public data OwnedCleanupTypeDecl [copy] {
     type_id: u64;
     identity_id: u64;
     multiplicity: u64;
-    has_nominal_cleanup: bool;
+    has_nominal_cleanup: bool8;
     nominal_cleanup_machine_id: u64;
     nominal_cleanup_declaration_identity_id: u64;
 }
 
 public data OwnedCleanupMachineDecl [copy] {
     machine_id: u64;
-    result_is_unit: bool;
+    result_is_unit: bool8;
     scalar_parameter_count: u64;
     structural_parameter_count: u64;
     first_param_position: u64;
@@ -264,15 +264,15 @@ public data OwnedCleanupMachineDecl [copy] {
     erased_scalar_count: u64;
     erased_proof_count: u64;
     requires_clause_count: u64;
-    has_published_writes: bool;
-    published_writes_empty: bool;
+    has_published_writes: bool8;
+    published_writes_empty: bool8;
 }
 
 public data CatalogTargetResult [copy] {
     refusal: OwnedCleanupRefusal;
     target_slot: u64;
     requires_clause_count: u64;
-    published_writes_empty: bool;
+    published_writes_empty: bool8;
 }
 
 public data PlaceInternNode [copy] {
@@ -293,12 +293,12 @@ public data CleanupActionInput [copy] {
     block_index: u64;
     edge_id: u64;
     action_ordinal: u64;
-    is_invoke_owned: bool;
+    is_invoke_owned: bool8;
     structural_type_id: u64;
     cleanup_machine_id: u64;
     subject_place_id: u64;
     subject_root_exact_place_id: u64;
-    subject_has_place_type: bool;
+    subject_has_place_type: bool8;
     subject_access: u64;
     subject_path_start: u64;
     subject_path_len: u64;
@@ -354,9 +354,9 @@ public data OwnedCleanupWrite [copy] {
 
 public data UnknownContentsRow [copy] {
     kind: u64;
-    has_permission_path: bool;
-    mutable_accessible: bool;
-    write_only_accessible: bool;
+    has_permission_path: bool8;
+    mutable_accessible: bool8;
+    write_only_accessible: bool8;
 }
 
 public data ContentsStepRow [copy] {
@@ -366,22 +366,22 @@ public data ContentsStepRow [copy] {
 
 public data AccessFormationOpRow [copy] {
     operation_id: u64;
-    is_establish_access_without_resident: bool;
-    source_has_type: bool;
+    is_establish_access_without_resident: bool8;
+    source_has_type: bool8;
     source_place: |cln|::BackingPlace;
-    source_path_is_typed: bool;
+    source_path_is_typed: bool8;
 }
 
 public data DescriptorSourceOriginRow [copy] {
     kind: u64;
     source_place_id: u64;
-    source_has_type: bool;
-    source_path_is_typed: bool;
+    source_has_type: bool8;
+    source_path_is_typed: bool8;
     projection_status: u64;
     projection_detail: u64;
     projection_path_start: u64;
     projection_path_len: u64;
-    has_enclosing_storage: bool;
+    has_enclosing_storage: bool8;
     enclosing_path_start: u64;
     enclosing_path_len: u64;
     incoming_slot_backing: |cln|::BackingPlace;
@@ -390,56 +390,56 @@ public data DescriptorSourceOriginRow [copy] {
     incoming_steps_root: u64;
     incoming_steps_start: u64;
     incoming_steps_len: u64;
-    incoming_param_ref_fallback_valid: bool;
+    incoming_param_ref_fallback_valid: bool8;
     provider_debt_start: u64;
     provider_debt_len: u64;
     origin_machine_id: u64;
     origin_operation_id: u64;
     origin_place_id: u64;
-    origin_place_has_type: bool;
-    origin_place_is_reference: bool;
+    origin_place_has_type: bool8;
+    origin_place_is_reference: bool8;
 }
 
 public data DescriptorCallOriginRow [copy] {
     kind: u64;
     source_place_id: u64;
-    source_has_type: bool;
-    source_path_is_typed: bool;
+    source_has_type: bool8;
+    source_path_is_typed: bool8;
     projection_status: u64;
     projection_detail: u64;
     projection_path_start: u64;
     projection_path_len: u64;
-    has_enclosing_storage: bool;
+    has_enclosing_storage: bool8;
     enclosing_path_start: u64;
     enclosing_path_len: u64;
     origin_machine_id: u64;
     origin_operation_id: u64;
     origin_place_id: u64;
-    origin_place_has_type: bool;
-    origin_place_is_reference: bool;
+    origin_place_has_type: bool8;
+    origin_place_is_reference: bool8;
 }
 
 public data CarriedViewSlotRow [copy] {
     carrier_shape: u64;
     access_opt: u64;
-    projection_accessible: bool;
+    projection_accessible: bool8;
     captured_location: |cln|::BackingPlace;
     origin_start: u64;
     origin_len: u64;
 }
 
 public data CarriedReferenceSlotRow [copy] {
-    is_reference_shape: bool;
+    is_reference_shape: bool8;
     access: u64;
-    projection_accessible: bool;
+    projection_accessible: bool8;
     captured_location: |cln|::BackingPlace;
-    has_direct_backing: bool;
+    has_direct_backing: bool8;
     direct_backing: |cln|::BackingPlace;
     family_status: u64;
     family_detail: u64;
     family_origin_start: u64;
     family_origin_len: u64;
-    has_provider_footprint: bool;
+    has_provider_footprint: bool8;
     provider_origin_start: u64;
     provider_origin_len: u64;
 }
@@ -450,15 +450,15 @@ public data WriteCeilingActionInput [copy] {
     structural_type_id: u64;
     cleanup_machine_id: u64;
     subject_access: u64;
-    subject_has_type: bool;
-    subject_has_inline_storage: bool;
+    subject_has_type: bool8;
+    subject_has_inline_storage: bool8;
     subject_location: |cln|::BackingPlace;
-    has_view_inventory: bool;
+    has_view_inventory: bool8;
     view_unknown_start: u64;
     view_unknown_len: u64;
     view_slot_start: u64;
     view_slot_len: u64;
-    has_ref_inventory: bool;
+    has_ref_inventory: bool8;
     ref_unknown_start: u64;
     ref_unknown_len: u64;
     ref_slot_start: u64;
@@ -473,7 +473,7 @@ public data BackingPathResult [copy] {
 
 public data OptionalBackingResult [copy] {
     refusal: OwnedCleanupRefusal;
-    found: bool;
+    found: bool8;
     backing: |cln|::BackingPlace;
     segment_count: u64;
 }
@@ -498,10 +498,10 @@ public data CleanupRosterRow [copy] {
 public data OwnedObligationSlot [copy] {
     place: |cln|::BackingPlace;
     ownership_state: u64;
-    requires_cleanup_on_exit: bool;
-    requires_cleanup_on_crash: bool;
-    requires_cleanup_on_unwind: bool;
-    has_open_restoration_window: bool;
+    requires_cleanup_on_exit: bool8;
+    requires_cleanup_on_crash: bool8;
+    requires_cleanup_on_unwind: bool8;
+    has_open_restoration_window: bool8;
 }
 
 public data RouteDisposalResult [copy] {
@@ -511,16 +511,16 @@ public data RouteDisposalResult [copy] {
 
 public data GenericStorageTypeRow [copy] {
     type_id: u64;
-    is_type_parameter: bool;
+    is_type_parameter: bool8;
     identity_id: u64;
     declaration_identity_id: u64;
     multiplicity: u64;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_nominal_cleanup: bool;
-    has_quotient_carrier: bool;
-    has_scalar_restriction: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
     requires_count: u64;
 }
 
@@ -737,7 +737,7 @@ public machine resolve_catalog_target(
     structural_type_id: u64,
     cleanup_machine_id: u64,
     subject_access: u64,
-    reject_erased_formals: bool
+    reject_erased_formals: bool8
 ) -> CatalogTargetResult
     requires type_count <= types.length
     requires type_count <= type_slots.length
@@ -770,7 +770,7 @@ public machine resolve_catalog_target(
                                                     match type_decl.has_nominal_cleanup {
                                                         false -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_NO_SELECTED_CONSUMER),
                                                         true -> {
-                                                            let carrier_matches: bool = type_decl.nominal_cleanup_machine_id == cleanup_machine_id
+                                                            let carrier_matches: bool8 = type_decl.nominal_cleanup_machine_id == cleanup_machine_id
                                                                 && type_decl.nominal_cleanup_declaration_identity_id == type_decl.identity_id
                                                                 && subject_access == |eff|::ACCESS_OWNED;
                                                             match carrier_matches {
@@ -784,7 +784,7 @@ public machine resolve_catalog_target(
                                                                                 DETAIL_CLEANUP_PARAM_ARITY_MISMATCH
                                                                             ),
                                                                         true -> {
-                                                                            let sig_compatible: bool = target_decl.result_is_unit && target_decl.scalar_parameter_count == 0u64
+                                                                            let sig_compatible: bool8 = target_decl.result_is_unit && target_decl.scalar_parameter_count == 0u64
                                                                                 && target_decl.first_param_position == 0u64 && target_decl.first_param_structural_type == type_decl.type_id
                                                                                 && target_decl.first_param_access == |eff|::ACCESS_OWNED && target_decl.first_param_multiplicity == type_decl.multiplicity;
                                                                             match sig_compatible {
@@ -795,7 +795,7 @@ public machine resolve_catalog_target(
                                                                                         DETAIL_CLEANUP_INCOMPATIBLE_TARGET_SIG
                                                                                     ),
                                                                                 true -> {
-                                                                                    let has_erased: bool = target_decl.erased_scalar_count > 0u64
+                                                                                    let has_erased: bool8 = target_decl.erased_scalar_count > 0u64
                                                                                         || target_decl.erased_proof_count > 0u64;
                                                                                     match reject_erased_formals && has_erased {
                                                                                         true ->
@@ -854,7 +854,7 @@ machine validate_inline_segments_step(
         false -> refusal_ok(),
         true -> {
             let segment_kind: u64 = segments[path_start + offset].kind;
-            let inline_allowed: bool = segment_kind == |cln|::SEG_FIELD || segment_kind == |cln|::SEG_CASE || segment_kind == |cln|::SEG_FIXED_INDEX;
+            let inline_allowed: bool8 = segment_kind == |cln|::SEG_FIELD || segment_kind == |cln|::SEG_CASE || segment_kind == |cln|::SEG_FIXED_INDEX;
             match inline_allowed {
                 false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
                 true -> validate_inline_segments_step(machine_id, segments, path_start, path_len, offset + 1u64)
@@ -866,7 +866,7 @@ machine validate_inline_segments_step(
 // 1:1 port of `owned_cleanup.rs::subject_path`.
 public machine validate_subject_inline_path(
     machine_id: u64,
-    has_place_type: bool,
+    has_place_type: bool8,
     segments: @[|cln|::PathSeg],
     path_start: u64,
     path_len: u64
@@ -944,7 +944,7 @@ machine lookup_exact_place_step(
 public machine lookup_exact_place(
     machine_id: u64,
     root_exact_place_id: u64,
-    has_place_type: bool,
+    has_place_type: bool8,
     segments: @[|cln|::PathSeg],
     path_start: u64,
     path_len: u64,
@@ -1044,7 +1044,7 @@ machine intern_actual_place_step(
 public machine intern_actual_place(
     machine_id: u64,
     root_exact_place_id: u64,
-    has_place_type: bool,
+    has_place_type: bool8,
     segments: @[|cln|::PathSeg],
     path_start: u64,
     path_len: u64,
@@ -1100,7 +1100,7 @@ machine has_any_invoke_owned_step(
     actions: @[CleanupActionInput],
     action_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires action_count <= actions.length
     requires step_index <= action_count
     terminates by action_count - step_index {
@@ -1131,7 +1131,7 @@ machine count_cleanup_invocations_step(
         false -> matched_count,
         true -> {
             let row: CleanupInvocationRow = invocations[step_index];
-            let is_match: bool = row.machine_id == machine_id && row.edge_id == edge_id && row.action_ordinal == action_ordinal;
+            let is_match: bool8 = row.machine_id == machine_id && row.edge_id == edge_id && row.action_ordinal == action_ordinal;
             let next_matched: u64 = match is_match {
                 true -> matched_count + 1u64,
                 false -> matched_count
@@ -1742,13 +1742,13 @@ public machine resolve_cleanup_argument_backing(
     caller_machine_id: u64,
     edge_id: u64,
     source_place_id: u64,
-    source_has_type: bool,
-    source_path_is_typed: bool,
+    source_has_type: bool8,
+    source_path_is_typed: bool8,
     projection_status: u64,
     projection_detail: u64,
     projection_path_start: u64,
     projection_path_len: u64,
-    has_enclosing_storage: bool,
+    has_enclosing_storage: bool8,
     enclosing_path_start: u64,
     enclosing_path_len: u64,
     input_segments: @[|cln|::PathSeg],
@@ -1945,7 +1945,7 @@ public machine resolve_incoming_view_write_backing(
     incoming_steps_root: u64,
     incoming_steps_start: u64,
     incoming_steps_len: u64,
-    incoming_param_ref_fallback_valid: bool,
+    incoming_param_ref_fallback_valid: bool8,
     contents_steps: @[ContentsStepRow],
     input_segments: @[|cln|::PathSeg],
     output_segments: @mutable [|cln|::PathSeg],
@@ -2098,9 +2098,9 @@ public machine resolve_local_native_reference_backing(
     edge_id: u64,
     origin_machine_id: u64,
     place_id: u64,
-    place_has_type: bool,
-    place_is_reference: bool,
-    path_is_typed: bool,
+    place_has_type: bool8,
+    place_is_reference: bool8,
+    path_is_typed: bool8,
     projection_status: u64,
     projection_detail: u64,
     projection_path_start: u64,
@@ -2284,9 +2284,9 @@ public machine resolve_local_access_formation_backing(
     origin_machine_id: u64,
     origin_operation_id: u64,
     place_id: u64,
-    place_has_type: bool,
-    place_is_reference: bool,
-    path_is_typed: bool,
+    place_has_type: bool8,
+    place_is_reference: bool8,
+    path_is_typed: bool8,
     projection_status: u64,
     projection_detail: u64,
     projection_path_start: u64,
@@ -3081,7 +3081,7 @@ machine process_carried_view_slots_step(
                         segment_count
                     ),
                 false -> {
-                    let is_view_carrier: bool = slot.carrier_shape == VIEW_CARRIER_BORROWED_BYTE || slot.carrier_shape == VIEW_CARRIER_BOUNDED_BYTE
+                    let is_view_carrier: bool8 = slot.carrier_shape == VIEW_CARRIER_BORROWED_BYTE || slot.carrier_shape == VIEW_CARRIER_BOUNDED_BYTE
                         || slot.carrier_shape == VIEW_CARRIER_ELEMENT_VIEW;
                     match is_view_carrier {
                         false ->
@@ -3105,7 +3105,7 @@ machine process_carried_view_slots_step(
                                         segment_count: segment_count
                                     },
                                 false -> {
-                                    let writable_view: bool = slot.access_opt == OPT_ACCESS_MUTABLE_BORROW || slot.access_opt == OPT_ACCESS_WRITE_ONLY_BORROW;
+                                    let writable_view: bool8 = slot.access_opt == OPT_ACCESS_MUTABLE_BORROW || slot.access_opt == OPT_ACCESS_WRITE_ONLY_BORROW;
                                     match writable_view && slot.projection_accessible {
                                         false ->
                                             process_carried_view_slots_step(
@@ -3678,7 +3678,7 @@ machine process_carried_reference_slots_step(
                                                                         cap_with_ref.segment_count
                                                                     ),
                                                                 false -> {
-                                                                    let use_provider: bool = slot.family_status == FAMILY_ERR && slot.has_provider_footprint;
+                                                                    let use_provider: bool8 = slot.family_status == FAMILY_ERR && slot.has_provider_footprint;
                                                                     match slot.family_status == FAMILY_ERR && !slot.has_provider_footprint {
                                                                         true ->
                                                                             CollectWritesResult {
@@ -4258,7 +4258,7 @@ machine init_edge_entry_points_step(
     edge_count: u64,
     step_index: u64,
     entry_points: @mutable [|cln|::CleanupPoint],
-    seen_edges: @mutable [bool]
+    seen_edges: @mutable [bool8]
 ) -> u64
     requires edge_count <= caller_edges.length
     requires edge_count <= entry_points.length
@@ -4309,7 +4309,7 @@ machine apply_cleanup_rosters_step(
     roster_count: u64,
     step_index: u64,
     entry_points: @mutable [|cln|::CleanupPoint],
-    seen_edges: @mutable [bool]
+    seen_edges: @mutable [bool8]
 ) -> OwnedCleanupRefusal
     requires edge_count <= caller_edges.length
     requires edge_count <= entry_points.length
@@ -4370,7 +4370,7 @@ public machine compute_edge_entry_points(
     rosters: @[CleanupRosterRow],
     roster_count: u64,
     entry_points: @mutable [|cln|::CleanupPoint],
-    seen_edges: @mutable [bool]
+    seen_edges: @mutable [bool8]
 ) -> OwnedCleanupRefusal
     requires edge_count <= caller_edges.length
     requires edge_count <= entry_points.length
@@ -4387,7 +4387,7 @@ public machine compute_edge_entry_points(
 machine route_requires_disposal(
     slot: OwnedObligationSlot,
     route_kind: u64
-) -> bool {
+) -> bool8 {
     match route_kind == ROUTE_NORMAL_EXIT {
         true -> slot.requires_cleanup_on_exit,
         false ->
@@ -4405,7 +4405,7 @@ machine edge_vacates_place_step(
     watched: |cln|::BackingPlace,
     segments: @[|cln|::PathSeg],
     step_index: u64
-) -> bool
+) -> bool8
     requires write_count <= cleanup_writes.length
     requires step_index <= write_count
     terminates by write_count - step_index {
@@ -4413,7 +4413,7 @@ machine edge_vacates_place_step(
         false -> false,
         true -> {
             let row: |cln|::CleanupWriteRow = cleanup_writes[step_index];
-            let covers_vacate: bool = row.edge == edge_id && row.content == |cln|::CONTENT_VACATED && !row.only_carrier_above_referent && |cln|::backing_definitely_contains(
+            let covers_vacate: bool8 = row.edge == edge_id && row.content == |cln|::CONTENT_VACATED && !row.only_carrier_above_referent && |cln|::backing_definitely_contains(
                 row.backing,
                 watched,
                 segments
@@ -4452,7 +4452,7 @@ machine verify_route_disposal_step(
                 edge: edge_id,
                 action_ordinal: 0u64
             };
-            let window_closed: bool = match slot.has_open_restoration_window {
+            let window_closed: bool8 = match slot.has_open_restoration_window {
                 false -> true,
                 true ->
                     |cln|::cleanup_at_point(cleanup_writes, write_count, |cln|::ASKED_WINDOW, slot.place, block_id, edge_point, segments) == |cln|::REACHED_CLOSED
@@ -4464,7 +4464,7 @@ machine verify_route_disposal_step(
                         failing_slot_index: slot_index
                     },
                 true -> {
-                    let must_dispose: bool = route_requires_disposal(slot, route_kind);
+                    let must_dispose: bool8 = route_requires_disposal(slot, route_kind);
                     match !must_dispose || slot.ownership_state == OWNED_STATE_CONSUMED || slot.ownership_state == OWNED_STATE_DISPOSED {
                         true ->
                             verify_route_disposal_step(
@@ -4480,7 +4480,7 @@ machine verify_route_disposal_step(
                                 segments
                             ),
                         false -> {
-                            let vacated: bool = edge_vacates_place_step(cleanup_writes, write_count, edge_id, slot.place, segments, 0u64);
+                            let vacated: bool8 = edge_vacates_place_step(cleanup_writes, write_count, edge_id, slot.place, segments, 0u64);
                             match vacated {
                                 true ->
                                     verify_route_disposal_step(
@@ -4553,7 +4553,7 @@ machine check_empty_generic_storage_step(
     types: @[GenericStorageTypeRow],
     type_count: u64,
     step_index: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_id: u64
 ) -> OwnedCleanupRefusal
     requires type_count <= types.length
@@ -4579,7 +4579,7 @@ machine types_strictly_ordered_step(
     types: @[GenericStorageTypeRow],
     type_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires type_count <= types.length
     requires step_index <= type_count
     terminates by type_count - step_index {
@@ -4603,7 +4603,7 @@ machine sources_strictly_ordered_step(
     sources: @[GenericStorageSourceRow],
     source_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires source_count <= sources.length
     requires step_index <= source_count
     terminates by source_count - step_index {
@@ -4759,7 +4759,7 @@ machine sorted_has_adjacent_duplicate_step(
     values: @[u64],
     count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires step_index <= count
     terminates by count - step_index {
@@ -4784,7 +4784,7 @@ machine binary_search_u64_step(
     needle: u64,
     low_index: u64,
     high_index: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted.length
     terminates by high_index - low_index {
@@ -4820,7 +4820,7 @@ machine binary_search_source_carrier_step(
     needle: u64,
     low_index: u64,
     high_index: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index
     requires high_index <= sources.length
     terminates by high_index - low_index {
@@ -4927,11 +4927,11 @@ machine validate_generic_sources_step(
         false -> refusal_ok(),
         true -> {
             let source: GenericStorageSourceRow = sources[step_index];
-            let binder_matches: bool = match source.ordinal < binder_count {
+            let binder_matches: bool8 = match source.ordinal < binder_count {
                 true -> binders[source.ordinal] == source.parameter_id,
                 false -> false
             };
-            let binder_valid: bool = source.parameter_id > 0u64 && binder_matches;
+            let binder_valid: bool8 = source.parameter_id > 0u64 && binder_matches;
             match binder_valid {
                 false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, 1u64, CONSTRUCT_MACHINE, 1u64, DETAIL_GENERIC_CHANGED_BINDER),
                 true -> {
@@ -4940,7 +4940,7 @@ machine validate_generic_sources_step(
                         false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, 1u64, CONSTRUCT_MACHINE, 1u64, DETAIL_GENERIC_LOST_CARRIER),
                         true -> {
                             let row: GenericStorageTypeRow = types[row_slot];
-                            let row_intact: bool = row.is_type_parameter && source.identity_id > 0u64 && row.identity_id == source.identity_id
+                            let row_intact: bool8 = row.is_type_parameter && source.identity_id > 0u64 && row.identity_id == source.identity_id
                                 && row.declaration_identity_id == row.identity_id && row.multiplicity == source.multiplicity && !row.owns_linear_claim
                                 && !row.no_code_affine_cleanup && !row.descriptor_cleanup && !row.has_nominal_cleanup && !row.has_quotient_carrier
                                 && !row.has_scalar_restriction && row.requires_count == 0u64;
@@ -4960,7 +4960,7 @@ machine check_unbacked_type_params_step(
     types: @[GenericStorageTypeRow],
     type_count: u64,
     step_index: u64,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     sources: @[GenericStorageSourceRow],
     source_count: u64,
     sorted_carriers: @[u64]
@@ -4977,7 +4977,7 @@ machine check_unbacked_type_params_step(
             match row.is_type_parameter {
                 false -> check_unbacked_type_params_step(types, type_count, step_index + 1u64, use_sorted_scratch, sources, source_count, sorted_carriers),
                 true -> {
-                    let is_backed: bool = match use_sorted_scratch {
+                    let is_backed: bool8 = match use_sorted_scratch {
                         true -> binary_search_u64_step(sorted_carriers, row.type_id, 0u64, source_count),
                         false -> binary_search_source_carrier_step(sources, row.type_id, 0u64, source_count)
                     };
@@ -5011,7 +5011,7 @@ public machine validate_generic_storage_declared(
             match types_strictly_ordered_step(types, type_count, 0u64) {
                 false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, 1u64, CONSTRUCT_MACHINE, 1u64, DETAIL_GENERIC_UNORDERED_TYPES),
                 true -> {
-                    let already_sorted: bool = sources_strictly_ordered_step(sources, source_count, 0u64);
+                    let already_sorted: bool8 = sources_strictly_ordered_step(sources, source_count, 0u64);
                     match already_sorted {
                         true -> {
                             let source_check: OwnedCleanupRefusal = validate_generic_sources_step(

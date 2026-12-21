@@ -13,7 +13,7 @@ public trait ScalarMachineBodyTests {
 }
 
 public machine require_true(
-    value: bool
+    value: bool8
 )
     ensures value
     crashes? Trap {
@@ -194,7 +194,7 @@ public machine test_rust_machine_selection_and_runtime_calls()
 
     machine read_runtime(
         data: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         mutable types: [u32; 1];
         mutable params: [|body|::ScalarValue; 1];
         mutable ops: [|body|::ScalarOperation; 2];
@@ -382,7 +382,7 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
         sites: @[|body|::CallSite],
         ops: @mutable [|body|::ScalarOperation],
         table: @mutable |body|::ScalarBlocks,
-        native: bool
+        native: bool8
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
         mutable parameters: [|body|::ScalarValue; 0];
@@ -620,7 +620,7 @@ public machine test_operation_preserves_each_proof_bundle_byte()
         expected: @[u8; 32],
         actual: @[u8; 32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 32
         terminates by 32 - index {
         transition {

@@ -81,19 +81,19 @@ public const MAX_TARGETS: u64 = 8;
 // =========================================================================
 
 public data SettledRegistration [copy] {
-    has_network: bool;
+    has_network: bool8;
     network_ptr_id: u64;
     granted_programs_mask: u64;
     directories_hash: u64;
-    has_delegated_fs: bool;
+    has_delegated_fs: bool8;
     delegated_fs_hash: u64;
 }
 
 public machine settled_registration_matches(
     prior: SettledRegistration,
     backing: SettledRegistration
-) -> bool {
-    let same_net: bool = match prior.has_network && backing.has_network {
+) -> bool8 {
+    let same_net: bool8 = match prior.has_network && backing.has_network {
         true -> {
             prior.network_ptr_id == backing.network_ptr_id
         },
@@ -101,7 +101,7 @@ public machine settled_registration_matches(
             !prior.has_network && !backing.has_network
         }
     };
-    let same_fs: bool = match prior.has_delegated_fs && backing.has_delegated_fs {
+    let same_fs: bool8 = match prior.has_delegated_fs && backing.has_delegated_fs {
         true -> {
             prior.delegated_fs_hash == backing.delegated_fs_hash
         },
@@ -116,7 +116,7 @@ public machine settled_registration_matches(
 public machine require_programs_satisfied(
     used_mask: u64,
     granted_mask: u64
-) -> bool {
+) -> bool8 {
     (granted_mask & used_mask) == granted_mask
 }
 
@@ -127,8 +127,8 @@ public data SettledSourceEntry [copy] {
     product_and_obs_hash: u64;
     registration_count: u64;
     handoff_mask: u64;
-    has_graph: bool;
-    has_live_source: bool;
+    has_graph: bool8;
+    has_live_source: bool8;
 }
 
 public data RememberSettledResult [copy] {
@@ -226,14 +226,14 @@ public machine remember_settled(
 public data StagedGrants [copy] {
     network_kind: u8;
     network_peer_id: u64;
-    program_launch: bool;
+    program_launch: bool8;
 }
 
 public machine staged_grants_admits(
     grants: StagedGrants,
     op_kind: u8,
     peer_id: u64
-) -> bool {
+) -> bool8 {
     transition op_kind == OP_SEND_DATAGRAM || op_kind == OP_RECV_DATAGRAM {
         true -> {
             grants.network_kind == NET_GRANTED_PEER && grants.network_peer_id == peer_id
@@ -272,7 +272,7 @@ public data Alias [copy] {
 public data IssuedDepRequest [copy] {
     purpose: u8;
     alias: Alias;
-    forwarded: bool;
+    forwarded: bool8;
 }
 
 // One row per issued dependency in registration order. Keep a reference
@@ -281,10 +281,10 @@ public data SuccessorBinding [copy] {
     prepared_index: u64;
     // Explicit names borrow the issuer's text, defaults borrow the
     // package name retained by the selected preparation.
-    explicit: bool;
+    explicit: bool8;
     name: |views|::FieldSpan;
-    supply_library: bool;
-    retain_input: bool;
+    supply_library: bool8;
+    retain_input: bool8;
 }
 
 public data SuccessorInputsSummary [copy] {
@@ -392,14 +392,14 @@ machine alias_seen_loop(
     purpose: u8,
     spelling: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= issued.length, issued.length <= bindings.length
     terminates by issued.length - idx {
     transition idx < issued.length {
         false -> false,
         true -> {
             let prior: SuccessorBinding = bindings[idx];
-            let same: bool = match prior.explicit {
+            let same: bool8 = match prior.explicit {
                 true -> |views|::view_bytes_equal(aliases, prior.name, spelling),
                 false -> |views|::view_bytes_equal(names, prior.name, spelling)
             };
@@ -417,7 +417,7 @@ machine is_demanded_loop(
     purpose: u8,
     ordinal: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires demand_count <= demands.length, idx <= demand_count
     terminates by demand_count - idx {
     transition idx < demand_count {
@@ -434,7 +434,7 @@ machine is_demanded_loop(
 
 machine count_if(
     count: u64,
-    include: bool,
+    include: bool8,
     next_index: u64
 ) -> u64
     requires count < next_index
@@ -472,7 +472,7 @@ machine join_registrations(
             },
         false -> {
             let request: IssuedDepRequest = issued[index];
-            let product: bool = request.purpose == PURPOSE_PRODUCT;
+            let product: bool8 = request.purpose == PURPOSE_PRODUCT;
             let ordinal: u64 = match product {
                 true -> products,
                 false -> index - products
@@ -486,8 +486,8 @@ machine join_registrations(
                 Alias::Declared -> declared,
                 Alias::Explicit { name as supplied } -> supplied
             };
-            let explicit: bool = request.alias in Alias::Explicit;
-            let duplicate: bool = match explicit {
+            let explicit: bool8 = request.alias in Alias::Explicit;
+            let duplicate: bool8 = match explicit {
                 true -> alias_seen_loop(@issued[..index], @bindings[..index], aliases, names, request.purpose, read_name(aliases, name), 0),
                 false -> alias_seen_loop(@issued[..index], @bindings[..index], aliases, names, request.purpose, read_name(names, name), 0)
             };
@@ -498,8 +498,8 @@ machine join_registrations(
                     SuccessorInputsSummary { err: ERR_INVALID_STAGED_NAME, .. },
                 duplicate -> SuccessorInputsSummary { err: ERR_DUPLICATE_STAGED_ALIAS, .. },
                 _ -> {
-                    let supply: bool = request.forwarded || product;
-                    let retain: bool = product || is_demanded_loop(demands, demands.length, request.purpose, ordinal, 0);
+                    let supply: bool8 = request.forwarded || product;
+                    let retain: bool8 = product || is_demanded_loop(demands, demands.length, request.purpose, ordinal, 0);
                     bindings[index] = SuccessorBinding {
                         prepared_index: row,
                         explicit: explicit,
@@ -558,8 +558,8 @@ public machine validate_successor_inputs(
 
 public data ReviewTargetRecord [copy] {
     target_id: u32;
-    has_root_custody: bool;
-    root_is_external_local: bool;
+    has_root_custody: bool8;
+    root_is_external_local: bool8;
     requested_root_id: u64;
     lineage_root_id: u64;
     lineage_context_id: u64;
@@ -569,26 +569,26 @@ public data ReviewTargetRecord [copy] {
     recorded_changes_fp: u64;
     recorded_compiler_id: u64;
     resolution_comparison_fp: u64;
-    all_required_accepted: bool;
+    all_required_accepted: bool8;
 }
 
 public data PublicationCheckInput [copy] {
     tx_project_root_id: u64;
     stage_live_root_id: u64;
     stage_requested_root_id: u64;
-    stage_replacement_is_build_omg: bool;
+    stage_replacement_is_build_omg: bool8;
     stage_expected_digest: u64;
     replacement_expected_digest: u64;
     stage_replacement_digest: u64;
     replacement_actual_digest: u64;
     planned_root_id: u64;
-    before_lock_matches_accepted: bool;
+    before_lock_matches_accepted: bool8;
     before_build_digest: u64;
     stage_normalized_content_digest: u64;
     current_compiler_id: u64;
     maximum_targets: u64;
-    live_dependencies_unchanged: bool;
-    live_root_unchanged: bool;
+    live_dependencies_unchanged: bool8;
+    live_root_unchanged: bool8;
 }
 
 machine target_in_reviews_loop(
@@ -596,7 +596,7 @@ machine target_in_reviews_loop(
     review_count: u64,
     target_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires review_count <= reviews.length, idx <= review_count
     terminates by review_count - idx {
     transition idx < review_count {
@@ -614,7 +614,7 @@ machine reviews_have_duplicate_target_loop(
     reviews: @[ReviewTargetRecord],
     review_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires review_count <= reviews.length, idx <= review_count
     terminates by review_count - idx {
     transition idx < review_count {
@@ -633,7 +633,7 @@ machine check_no_dropped_targets_loop(
     reviews: @[ReviewTargetRecord],
     review_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires accepted_count <= accepted_targets.length, review_count <= reviews.length, idx <= accepted_count
     terminates by accepted_count - idx {
     transition idx < accepted_count {
@@ -679,7 +679,7 @@ machine verify_reviews_loop(
         false -> STATUS_OK,
         true -> {
             let r: ReviewTargetRecord = reviews[idx];
-            let staged_ok: bool = r.has_root_custody && r.root_is_external_local && r.requested_root_id == inp.stage_requested_root_id && r.lineage_root_id == inp.stage_live_root_id
+            let staged_ok: bool8 = r.has_root_custody && r.root_is_external_local && r.requested_root_id == inp.stage_requested_root_id && r.lineage_root_id == inp.stage_live_root_id
                 && r.lineage_context_id == r.request_context_id && r.root_content_digest == inp.stage_normalized_content_digest;
             match staged_ok {
                 false -> ERR_STAGED_REVIEW_MISMATCH,
@@ -708,7 +708,7 @@ public machine verify_reviewed_package_publication(
     review_count: u64
 ) -> u8
     requires accepted_count <= accepted_targets.length, review_count <= reviews.length {
-    let assoc_ok: bool = inp.tx_project_root_id == inp.stage_live_root_id && inp.stage_replacement_is_build_omg && inp.stage_expected_digest == inp.replacement_expected_digest
+    let assoc_ok: bool8 = inp.tx_project_root_id == inp.stage_live_root_id && inp.stage_replacement_is_build_omg && inp.stage_expected_digest == inp.replacement_expected_digest
         && inp.stage_replacement_digest == inp.replacement_actual_digest;
     transition !assoc_ok {
         true -> ERR_ASSOCIATION_MISMATCH,
@@ -775,7 +775,7 @@ machine discover_check_root_loop(
     ancestor_entries: @[u8],
     count: u64,
     idx: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected_depth: u64
 ) -> DiscoverRootResult
     requires count <= ancestor_entries.length, idx <= count

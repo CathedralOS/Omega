@@ -33,9 +33,9 @@ public const DEF_MISSING_ERR: u8 = 3u8;
 public data DbTypeRow [copy] {
     type_id: u32;
     shape: u8;
-    has_requires: bool;
-    has_scalar_restriction: bool;
-    has_zero_case: bool;
+    has_requires: bool8;
+    has_scalar_restriction: bool8;
+    has_zero_case: bool8;
     child_type: u32;
     literal_len: u64;
     fields_start: u64;
@@ -92,7 +92,7 @@ machine bsearch_db_type_step(
 machine db_types_strictly_sorted(
     types: @[DbTypeRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= types.length
     terminates by types.length - idx {
     transition types.length <= 1u64 {
@@ -167,10 +167,10 @@ machine zero_defaults_loop_3color(
     stack: @mutable [DfsFrame],
     marks: @mutable [u8],
     sp: u64,
-    has_pending: bool,
+    has_pending: bool8,
     pending_carrier: u32,
     budget: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length && types.length <= marks.length
     terminates by budget {
     transition budget == 0u64 {
@@ -253,7 +253,7 @@ machine zero_defaults_loop_3color(
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    let compound: bool = row.shape == DB_SHAPE_RECORD || (row.shape == DB_SHAPE_SUM
+                                                                    let compound: bool8 = row.shape == DB_SHAPE_RECORD || (row.shape == DB_SHAPE_SUM
                                                                         && row.has_zero_case);
                                                                     transition !compound {
                                                                         true -> false,
@@ -369,7 +369,7 @@ public machine zero_defaults_supported_with_scratch(
     carrier: u32,
     stack: @mutable [DfsFrame],
     marks: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition !db_types_strictly_sorted(types, 0u64) {
         true -> false,
         false -> {
@@ -390,7 +390,7 @@ public machine zero_defaults_supported(
     types: @[DbTypeRow],
     fields: @[DbFieldRow],
     carrier: u32
-) -> bool {
+) -> bool8 {
     mutable stack: [DfsFrame; 64];
     mutable marks: [u8; 64];
     zero_defaults_supported_with_scratch(types, fields, carrier, @mutable stack[..], @mutable marks[..])
@@ -406,9 +406,9 @@ machine type_has_defaults_loop_3color(
     stack: @mutable [DfsFrame],
     marks: @mutable [u8],
     sp: u64,
-    has_pending: bool,
+    has_pending: bool8,
     pending_type: u32,
-    acc_found: bool,
+    acc_found: bool8,
     budget: u64
 ) -> u8
     requires sp <= stack.length && types.length <= marks.length
@@ -433,8 +433,8 @@ machine type_has_defaults_loop_3color(
                                             transition row.shape > DB_SHAPE_OTHER {
                                                 true -> DEF_MISSING_ERR,
                                                 false -> {
-                                                    let next_found: bool = acc_found || row.has_requires;
-                                                    let is_arr: bool = row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL || row.shape == DB_SHAPE_FIXED_ARRAY_SYMBOLIC;
+                                                    let next_found: bool8 = acc_found || row.has_requires;
+                                                    let is_arr: bool8 = row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL || row.shape == DB_SHAPE_FIXED_ARRAY_SYMBOLIC;
                                                     transition is_arr {
                                                         true -> {
                                                             transition sp < stack.length {

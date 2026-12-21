@@ -55,10 +55,10 @@ public const CONTENTS_RES_ERR_INCOMPLETE: u8 = 4u8;
 
 public data CandidateLifetimeRow [copy] {
     obligation_id: u32;
-    authorized_at: bool;
-    surviving_at: bool;
-    live_at: bool;
-    all_authorized_empty: bool;
+    authorized_at: bool8;
+    surviving_at: bool8;
+    live_at: bool8;
+    all_authorized_empty: bool8;
 }
 
 public data CandidateScanResult [copy] {
@@ -70,7 +70,7 @@ public data CandidateScanResult [copy] {
 machine scan_candidates_loop(
     rows: @[CandidateLifetimeRow],
     idx: u64,
-    has_parent: bool,
+    has_parent: bool8,
     parent_id: u32,
     alt_count: u64,
     joined_count: u64
@@ -156,17 +156,17 @@ public machine classify_candidate_lifetimes(
 }
 
 public data ProviderOriginRow [copy] {
-    is_provider: bool;
-    has_invocations: bool;
-    projection_indirect: bool;
-    projection_path_empty: bool;
+    is_provider: bool8;
+    has_invocations: bool8;
+    projection_indirect: bool8;
+    projection_path_empty: bool8;
 }
 
 machine classify_provider_batch_loop(
     origins: @[ProviderOriginRow],
     idx: u64,
-    any_empty_inv: bool,
-    any_bad_proj: bool
+    any_empty_inv: bool8,
+    any_bad_proj: bool8
 ) -> u8
     requires idx <= origins.length
     terminates by origins.length - idx {
@@ -187,8 +187,8 @@ machine classify_provider_batch_loop(
             match row.is_provider {
                 false -> PROV_BATCH_NOT_ALL_PROVIDER,
                 true -> {
-                    let next_empty: bool = any_empty_inv || !row.has_invocations;
-                    let next_bad: bool = any_bad_proj || row.projection_indirect || !row.projection_path_empty;
+                    let next_empty: bool8 = any_empty_inv || !row.has_invocations;
+                    let next_bad: bool8 = any_bad_proj || row.projection_indirect || !row.projection_path_empty;
                     classify_provider_batch_loop(origins, idx + 1u64, next_empty, next_bad)
                 }
             }
@@ -208,12 +208,12 @@ public machine classify_provider_origin_batch(
 }
 
 public data StoredAnchorSpec [copy] {
-    output_exists: bool;
+    output_exists: bool8;
     output_access: u8;
     destination_param: u32;
     output_path_hash: u64;
     dep_count: u64;
-    dep_is_stored: bool;
+    dep_is_stored: bool8;
     dep_argument_index: u32;
     dep_path_hash: u64;
 }
@@ -221,7 +221,7 @@ public data StoredAnchorSpec [copy] {
 // 1:1 port of `stored_output_replaces_its_anchor`.
 public machine stored_output_replaces_its_anchor(
     spec: StoredAnchorSpec
-) -> bool {
+) -> bool8 {
     spec.output_exists && spec.output_access == ACCESS_MUTABLE_BORROW && spec.dep_count == 1u64 && spec.dep_is_stored && spec.dep_argument_index == spec.destination_param
         && spec.dep_path_hash == spec.output_path_hash
 }
@@ -229,7 +229,7 @@ public machine stored_output_replaces_its_anchor(
 public machine access_admits_referent(
     requested: u8,
     granted: u8
-) -> bool {
+) -> bool8 {
     match requested {
         1u8 -> granted == ACCESS_SHARED_BORROW || granted == ACCESS_MUTABLE_BORROW,
         2u8 -> granted == ACCESS_MUTABLE_BORROW,
@@ -239,13 +239,13 @@ public machine access_admits_referent(
 }
 
 public data ExclusiveProviderOriginSpec [copy] {
-    is_stored_output: bool;
+    is_stored_output: bool8;
     stored_anchor: StoredAnchorSpec;
-    result_path_empty: bool;
-    is_access_view: bool;
-    all_debts_shared: bool;
-    all_debts_shared_or_admitted: bool;
-    boundary_has_post_guarantees: bool;
+    result_path_empty: bool8;
+    is_access_view: bool8;
+    all_debts_shared: bool8;
+    all_debts_shared_or_admitted: bool8;
+    boundary_has_post_guarantees: bool8;
     granted_access: u8;
 }
 
@@ -253,12 +253,12 @@ public data ExclusiveProviderOriginSpec [copy] {
 public machine check_exclusive_provider_origin(
     access: u8,
     spec: ExclusiveProviderOriginSpec
-) -> bool {
+) -> bool8 {
     match spec.is_stored_output {
         true -> access == ACCESS_MUTABLE_BORROW && stored_output_replaces_its_anchor(spec.stored_anchor),
         false -> {
-            let reborrows_writable: bool = spec.result_path_empty && !spec.boundary_has_post_guarantees && spec.all_debts_shared_or_admitted;
-            let allowed_shape: bool = spec.is_access_view || spec.all_debts_shared || reborrows_writable;
+            let reborrows_writable: bool8 = spec.result_path_empty && !spec.boundary_has_post_guarantees && spec.all_debts_shared_or_admitted;
+            let allowed_shape: bool8 = spec.is_access_view || spec.all_debts_shared || reborrows_writable;
             allowed_shape && access_admits_referent(access, spec.granted_access)
         }
     }
@@ -267,12 +267,12 @@ public machine check_exclusive_provider_origin(
 public data IncomingViewOriginRow [copy] {
     kind: u8;
     query_key: u64;
-    projection_valid: bool;
-    exact_location: bool;
-    steps_inline_valid: bool;
-    owner_is_linear_borrowing_opaque: bool;
-    has_borrowed_descriptor_shape: bool;
-    has_prefix_borrowed_shape: bool;
+    projection_valid: bool8;
+    exact_location: bool8;
+    steps_inline_valid: bool8;
+    owner_is_linear_borrowing_opaque: bool8;
+    has_borrowed_descriptor_shape: bool8;
+    has_prefix_borrowed_shape: bool8;
 }
 
 public data IncomingViewQueryResult [copy] {
@@ -283,7 +283,7 @@ public data IncomingViewQueryResult [copy] {
 machine incoming_view_query_loop(
     origins: @[IncomingViewOriginRow],
     idx: u64,
-    has_original: bool,
+    has_original: bool8,
     original_key: u64
 ) -> IncomingViewQueryResult
     requires idx <= origins.length
@@ -297,7 +297,7 @@ machine incoming_view_query_loop(
         },
         true -> {
             let row: IncomingViewOriginRow = origins[idx];
-            let recognized: bool = (row.kind == VIEW_ORIG_ARGUMENT || row.kind == VIEW_ORIG_OWNER_BACKING || row.kind == VIEW_ORIG_INCOMING_SLOT
+            let recognized: bool8 = (row.kind == VIEW_ORIG_ARGUMENT || row.kind == VIEW_ORIG_OWNER_BACKING || row.kind == VIEW_ORIG_INCOMING_SLOT
                 || row.kind == VIEW_ORIG_INCOMING_CONTENTS) && row.projection_valid;
             match recognized {
                 false -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_UNIDENTIFIED, query_key: 0u64 },
@@ -306,8 +306,8 @@ machine incoming_view_query_loop(
                     match row.steps_inline_valid {
                         false -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_UNIDENTIFIED, query_key: 0u64 },
                         true -> {
-                            let allows_ref_steps: bool = row.kind == VIEW_ORIG_INCOMING_SLOT || row.kind == VIEW_ORIG_INCOMING_CONTENTS;
-                            let shape_valid: bool = match row.exact_location {
+                            let allows_ref_steps: bool8 = row.kind == VIEW_ORIG_INCOMING_SLOT || row.kind == VIEW_ORIG_INCOMING_CONTENTS;
+                            let shape_valid: bool8 = match row.exact_location {
                                 true -> {
                                     match row.kind == VIEW_ORIG_OWNER_BACKING {
                                         true -> row.owner_is_linear_borrowing_opaque,
@@ -341,7 +341,7 @@ public machine incoming_view_query_validate(
 }
 
 public data SingleLoanSourceResult [copy] {
-    ok: bool;
+    ok: bool8;
     source_kind: u8;
     loan_id: u32;
 }
@@ -381,11 +381,11 @@ public data ContentsClassification [copy] {
 machine scan_open_storage_targets_loop(
     targets: @[ContentsTargetRow],
     idx: u64,
-    has_agreed: bool,
+    has_agreed: bool8,
     agreed_kind: u8,
     agreed_loan: u32,
     loan_count: u64,
-    ambiguous: bool
+    ambiguous: bool8
 ) -> ContentsClassification
     requires idx <= targets.length
     requires loan_count <= idx
@@ -437,7 +437,7 @@ machine scan_open_storage_targets_loop(
                 true -> loan_count + 1u64,
                 false -> loan_count
             };
-            let differs: bool = has_agreed && (agreed_kind != row.resolved_source_kind || (row.resolved_source_kind == LOAN_SRC_LOAN && agreed_loan != row.resolved_loan_id));
+            let differs: bool8 = has_agreed && (agreed_kind != row.resolved_source_kind || (row.resolved_source_kind == LOAN_SRC_LOAN && agreed_loan != row.resolved_loan_id));
             scan_open_storage_targets_loop(targets, idx + 1u64, true, row.resolved_source_kind, row.resolved_loan_id, next_loans, ambiguous || differs)
         }
     }
@@ -447,7 +447,7 @@ machine all_targets_have_kind_loop(
     targets: @[ContentsTargetRow],
     expected_kind: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= targets.length
     terminates by targets.length - idx {
     match idx < targets.length {

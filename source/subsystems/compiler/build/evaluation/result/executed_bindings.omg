@@ -40,7 +40,7 @@ public machine retain(
     owner: |tickets|::Owner,
     publication_names: @|symbols|::NamePool,
     output: @mutable Executed
-) -> bool {
+) -> bool8 {
     clear(output);
     transition {
         !|tickets|::returned_to(host, owner) -> false,
@@ -61,10 +61,9 @@ machine collect(
     names: @|symbols|::NamePool,
     output: @mutable Executed,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= host.committed
-    terminates by host.committed - cursor
-{
+    terminates by host.committed - cursor {
     transition {
         cursor == host.committed -> true,
         cursor >= host.executed.length || cursor >= output.rows.length -> false,

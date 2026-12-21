@@ -22,13 +22,13 @@ public data ServiceAuditPropagationVerdict [copy] {
 }
 
 public data ReservePolicyBytesResult [copy] {
-    ok: bool;
+    ok: bool8;
     total_bytes: u64;
 }
 
 public data DependencyHandoffRecord [copy] {
-    present: bool;
-    in_closure: bool;
+    present: bool8;
+    in_closure: bool8;
     custody_resolution_id: u64;
     review_resolution_id: u64;
     bundle_package_identity: u64;
@@ -37,7 +37,7 @@ public data DependencyHandoffRecord [copy] {
     bundle_source_commitment: u64;
     review_source_commitment: u64;
     review_handoff_commitment: u64;
-    has_component_description: bool;
+    has_component_description: bool8;
     component_description_package: u64;
 }
 
@@ -80,14 +80,14 @@ public machine validate_dependency_build_handoff(
                     match required_purpose != OCC_PURPOSE_PRODUCT && required_purpose != OCC_PURPOSE_BUILD {
                         true -> HandoffCheckVerdict::BuildHandoffCustodyMismatch,
                         false -> {
-                            let is_product: bool = required_purpose == OCC_PURPOSE_PRODUCT;
-                            let custody_mismatch: bool = record.review_resolution_id != record.custody_resolution_id || record.bundle_package_identity != dependency_identity
+                            let is_product: bool8 = required_purpose == OCC_PURPOSE_PRODUCT;
+                            let custody_mismatch: bool8 = record.review_resolution_id != record.custody_resolution_id || record.bundle_package_identity != dependency_identity
                                 || record.bundle_purpose != required_purpose || record.bundle_source_commitment != record.review_handoff_commitment
                                 || (is_product && record.bundle_source_commitment != record.review_source_commitment);
                             match custody_mismatch {
                                 true -> HandoffCheckVerdict::BuildHandoffCustodyMismatch,
                                 false -> {
-                                    let description_mismatch: bool = is_product && record.bundle_target_profile == consumer_checked_target && record.has_component_description
+                                    let description_mismatch: bool8 = is_product && record.bundle_target_profile == consumer_checked_target && record.has_component_description
                                         && record.component_description_package != dependency_identity;
                                     match description_mismatch {
                                         true -> HandoffCheckVerdict::BuildHandoffCustodyMismatch,
@@ -126,7 +126,7 @@ machine needs_service_audit_update_loop(
     review_index: u64,
     review_count: u64,
     root_audit_digest: u64
-) -> bool
+) -> bool8
     requires review_count <= reviews.length && review_index <= review_count
     terminates by review_count - review_index {
     transition review_index >= review_count {
@@ -269,8 +269,8 @@ public data BundledReviewEnvelopeSlices [copy] {
 }
 
 public data BundledReviewOccurrenceMatch [copy] {
-    restricted_build_requests_empty: bool;
-    preparations_empty: bool;
+    restricted_build_requests_empty: bool8;
+    preparations_empty: bool8;
     record_package_identity: u64;
     expected_package_identity: u64;
     record_package_name_digest: u64;
@@ -283,18 +283,18 @@ public data BundledReviewOccurrenceMatch [copy] {
     expected_purpose: u8;
     handoff_target: u64;
     expected_target: u64;
-    handoff_has_exec_profile: bool;
+    handoff_has_exec_profile: bool8;
     handoff_exec_profile: u64;
-    expected_has_exec_profile: bool;
+    expected_has_exec_profile: bool8;
     expected_exec_profile: u64;
     handoff_source_commitment: u64;
     record_handoff_commitment: u64;
     record_source_commitment: u64;
-    observation_summary_matches: bool;
-    handoff_has_selection_obs: bool;
-    build_has_obs_summary: bool;
-    selection_obs_matches_build: bool;
-    semantic_bindings_match: bool;
+    observation_summary_matches: bool8;
+    handoff_has_selection_obs: bool8;
+    build_has_obs_summary: bool8;
+    selection_obs_matches_build: bool8;
+    semantic_bindings_match: bool8;
     policy_package: u64;
     policy_target: u64;
 }
@@ -305,40 +305,40 @@ public data RetainedReviewEntry [copy] {
 }
 
 public data RetainedReviewLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data RetainedReviewUpsert [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 // Mirrors `bundled_review_store.rs::is_eligible_bundled_review_evaluated` +
 // `compute_review_store_key` context eligibility gates.
 public machine is_eligible_bundled_review_context(
-    restricted_build_requests_empty: bool,
-    preparations_empty: bool,
-    snapshot_is_activation: bool,
-    is_bundled_lineage: bool,
-    is_bundled_resolution: bool
-) -> bool {
+    restricted_build_requests_empty: bool8,
+    preparations_empty: bool8,
+    snapshot_is_activation: bool8,
+    is_bundled_lineage: bool8,
+    is_bundled_resolution: bool8
+) -> bool8 {
     restricted_build_requests_empty && preparations_empty && snapshot_is_activation && is_bundled_lineage && is_bundled_resolution
 }
 
 // Mirrors `bundled_review_store.rs::matches_occurrence` 1:1.
 public machine matches_bundled_review_occurrence(
     m: BundledReviewOccurrenceMatch
-) -> bool {
-    let eligible: bool = m.restricted_build_requests_empty && m.preparations_empty;
-    let id_ok: bool = m.record_package_identity == m.expected_package_identity && m.record_package_name_digest == m.expected_package_name_digest
+) -> bool8 {
+    let eligible: bool8 = m.restricted_build_requests_empty && m.preparations_empty;
+    let id_ok: bool8 = m.record_package_identity == m.expected_package_identity && m.record_package_name_digest == m.expected_package_name_digest
         && m.record_resolution_digest == m.expected_resolution_digest;
-    let exec_ok: bool = m.handoff_has_exec_profile == m.expected_has_exec_profile && (!m.handoff_has_exec_profile || m.handoff_exec_profile == m.expected_exec_profile);
-    let is_product: bool = m.expected_purpose == OCC_PURPOSE_PRODUCT;
-    let handoff_ok: bool = m.handoff_package == m.inputs_root && m.handoff_purpose == m.expected_purpose && m.handoff_target == m.expected_target
+    let exec_ok: bool8 = m.handoff_has_exec_profile == m.expected_has_exec_profile && (!m.handoff_has_exec_profile || m.handoff_exec_profile == m.expected_exec_profile);
+    let is_product: bool8 = m.expected_purpose == OCC_PURPOSE_PRODUCT;
+    let handoff_ok: bool8 = m.handoff_package == m.inputs_root && m.handoff_purpose == m.expected_purpose && m.handoff_target == m.expected_target
         && exec_ok && m.handoff_source_commitment == m.record_handoff_commitment && (!is_product || m.record_handoff_commitment == m.record_source_commitment);
-    let obs_ok: bool = m.observation_summary_matches && (!m.handoff_has_selection_obs || (m.build_has_obs_summary && m.selection_obs_matches_build));
-    let policy_ok: bool = m.policy_package == m.inputs_root && m.policy_target == m.expected_target;
+    let obs_ok: bool8 = m.observation_summary_matches && (!m.handoff_has_selection_obs || (m.build_has_obs_summary && m.selection_obs_matches_build));
+    let policy_ok: bool8 = m.policy_package == m.inputs_root && m.policy_target == m.expected_target;
     eligible && id_ok && handoff_ok && obs_ok && m.semantic_bindings_match && policy_ok
 }
 
@@ -432,7 +432,7 @@ machine bytes32_match_at_loop(
     buf: @[u8],
     buf_pos: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires buf_pos <= buf.length && idx <= 32u64
     terminates by 32u64 - idx {
     transition idx < 32u64 {
@@ -506,7 +506,7 @@ public machine decode_bundled_review_envelope(
     transition bytes.length < BUNDLED_REVIEW_HEADER_LEN + 16u64 {
         true -> bad_header,
         false -> {
-            let magic_ok: bool = bytes[0u64] == 79u8 && bytes[1u64] == 77u8 && bytes[2u64] == 71u8 && bytes[3u64] == 82u8 && bytes[4u64] == 69u8
+            let magic_ok: bool8 = bytes[0u64] == 79u8 && bytes[1u64] == 77u8 && bytes[2u64] == 71u8 && bytes[3u64] == 82u8 && bytes[4u64] == 69u8
                 && bytes[5u64] == 86u8 && bytes[6u64] == 48u8 && bytes[7u64] == 49u8;
             match magic_ok {
                 false -> bad_header,
@@ -575,7 +575,7 @@ public machine decode_bundled_review_envelope(
 
 // Mirrors `bundled_review_store.rs::RetainedReviews::{lookup_slot, get, insert}`.
 data ReviewSlotLookup [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 

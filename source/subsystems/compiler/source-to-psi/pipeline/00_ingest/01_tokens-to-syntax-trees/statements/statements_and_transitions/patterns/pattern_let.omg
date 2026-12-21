@@ -15,7 +15,7 @@ public machine bind(
     head: |spans|::PageHandle,
     initializer: |spans|::PageHandle,
     span: |spans|::SyntaxSourceSpan
-) -> bool {
+) -> bool8 {
     let generation: u32 = initializer.generation;
     let subject: |spans|::PageHandle = match rooted_in_name(@table.expressions, initializer) {
         true -> initializer,
@@ -42,7 +42,7 @@ public machine bind(
 machine local(
     table: @mutable |flow|::StatementTable,
     binding: |flow|::TableLocalData
-) -> bool {
+) -> bool8 {
     let index: u32 = table.count;
     transition binding.name.kind != |ids|::IDENT_KIND_MISSING && index < 4294967295u32 && (index as u64) < table.statements.length {
         false -> false,
@@ -59,7 +59,7 @@ machine local(
 machine rooted_in_name(
     table: @|values|::ExpressionTable,
     handle: |spans|::PageHandle
-) -> bool
+) -> bool8
     terminates by handle.arena_index {
     let id: u64 = handle.arena_index as u64;
     transition id > 0 && id <= table.nodes.length {
@@ -118,7 +118,7 @@ machine projections(
     subject: |spans|::PageHandle,
     index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires index <= end
     terminates by end - index {
     transition {
@@ -126,7 +126,7 @@ machine projections(
         index >= table.expressions.match_fields.length -> false,
         _ -> {
             let row: |values|::TableMatchField = table.expressions.match_fields[index];
-            let ok: bool = match row.action {
+            let ok: bool8 = match row.action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let member: |values|::TableMemberExpression = |values|::TableMemberExpression {
                         receiver: subject,

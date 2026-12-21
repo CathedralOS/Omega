@@ -69,18 +69,18 @@ public const PROP_TRUTH: u64 = 0u64;
 
 public data IssuerRoute [copy] {
     route_key: u64;
-    declaration_id_present: bool;
-    callable_id_present: bool;
+    declaration_id_present: bool8;
+    callable_id_present: bool8;
 }
 
 public data DomainDecl [copy] {
     id: u64;
     carrier: u64;
-    prereqs_well_formed: bool;
-    complete_predicate_theory: bool;
-    closure_complete: bool;
-    has_predicate: bool;
-    predicate_closed: bool;
+    prereqs_well_formed: bool8;
+    complete_predicate_theory: bool8;
+    closure_complete: bool8;
+    has_predicate: bool8;
+    predicate_closed: bool8;
     route_start: u64;
     route_count: u64;
 }
@@ -100,7 +100,7 @@ public data BoundaryParam [copy] {
 public data BoundaryQualClause [copy] {
     argument_index: u32;
     domain_id: u64;
-    has_resolved_carrier: bool;
+    has_resolved_carrier: bool8;
     resolved_carrier: u64;
 }
 
@@ -109,14 +109,14 @@ public data BoundaryDecl [copy] {
     identity: u64;
     kind: u8;
     role: u8;
-    owner_id_present: bool;
-    has_attachment: bool;
+    owner_id_present: bool8;
+    has_attachment: bool8;
     attachment_type: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_structural_type: u64;
-    param_order_valid: bool;
-    service_reach_is_installation_bound: bool;
-    has_owning_service: bool;
+    param_order_valid: bool8;
+    service_reach_is_installation_bound: bool8;
+    has_owning_service: bool8;
     owning_service: u64;
     scalar_param_start: u64;
     scalar_param_count: u64;
@@ -140,8 +140,8 @@ public data BoundaryDecl [copy] {
 
 public data MachineDecl [copy] {
     id: u64;
-    result_accepted: bool;
-    has_erased_formals: bool;
+    result_accepted: bool8;
+    has_erased_formals: bool8;
     scalar_param_start: u64;
     scalar_param_count: u64;
     struct_param_start: u64;
@@ -161,16 +161,16 @@ public data ProviderSigParam [copy] {
 public data ProviderCandidate [copy] {
     receiving_application: u64;
     declaration_application: u64;
-    receiving_app_present: bool;
-    declaration_app_present: bool;
+    receiving_app_present: bool8;
+    declaration_app_present: bool8;
     recv_region_start: u64;
     recv_region_count: u64;
     requirement_identity: u64;
-    source_req_present: bool;
-    source_cand_present: bool;
+    source_req_present: bool8;
+    source_cand_present: bool8;
     provider_identity: u64;
     candidate_identity: u64;
-    provider_decl_present: bool;
+    provider_decl_present: bool8;
     boundary_id: u64;
     candidate_id: u64;
     sig_param_start: u64;
@@ -180,7 +180,7 @@ public data ProviderCandidate [copy] {
 }
 
 data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -188,7 +188,7 @@ machine contains_u64(
     items: @[u64],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -204,7 +204,7 @@ machine contains_u64(
 machine has_structural_type(
     known_types: @[u64],
     type_id: u64
-) -> bool {
+) -> bool8 {
     contains_u64(known_types, type_id, 0u64)
 }
 
@@ -212,7 +212,7 @@ public machine has_service(
     services: @[|svc|::ServiceDeclarationRow],
     service_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= services.length
     terminates by services.length - idx {
     match idx >= services.length {
@@ -303,9 +303,9 @@ machine check_routes_strictly_increasing(
     routes: @[IssuerRoute],
     start: u64,
     rem: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_key: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -331,7 +331,7 @@ machine check_route_identities(
     routes: @[IssuerRoute],
     start: u64,
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -465,9 +465,9 @@ machine slice_is_strictly_increasing(
     items: @[u64],
     start: u64,
     rem: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -495,7 +495,7 @@ machine slices_equal_u64(
     b: @[u64],
     b_start: u64,
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -520,7 +520,7 @@ machine slice_contains_u64(
     start: u64,
     rem: u64,
     needle: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> false,
@@ -541,7 +541,7 @@ machine sorted_slice_contains_u64(
     low: u64,
     span: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires low <= items.length && span <= items.length - low
     terminates by span {
     transition span == 0u64 {
@@ -572,7 +572,7 @@ machine all_in_ceiling(
     ceil: @[u64],
     ceil_start: u64,
     ceil_count: u64
-) -> bool
+) -> bool8
     requires ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start
     terminates by rem {
     match rem == 0u64 {
@@ -599,7 +599,7 @@ machine all_covered_by_union(
     upper: @[u64],
     upper_start: u64,
     upper_count: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -633,7 +633,7 @@ machine reach_union_matches_ceiling(
     ceil: @[u64],
     ceil_start: u64,
     ceil_count: u64
-) -> bool {
+) -> bool8 {
     // Fast path: empty fixed reach and strictly increasing upper bound.
     match fixed_count == 0u64 {
         true ->
@@ -660,7 +660,7 @@ machine reach_union_matches_ceiling_general(
     ceil: @[u64],
     ceil_start: u64,
     ceil_count: u64
-) -> bool {
+) -> bool8 {
     // sorted_dedup(fixed U upper) == ceil iff ceil is strictly increasing and set-equal to fixed U upper.
     match ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start {
         false -> false,
@@ -945,16 +945,16 @@ machine validate_boundary_tail(
 
 public machine valid_installation_reach(
     kind: u8,
-    installation_bound: bool,
+    installation_bound: bool8,
     fixed_count: u64
-) -> bool {
+) -> bool8 {
     !installation_bound || (kind == BOUNDARY_KIND_TRAIT && fixed_count == 0)
 }
 
 public machine validate_service_owner(
     services: @[|svc|::ServiceDeclarationRow],
     kind: u8,
-    present: bool,
+    present: bool8,
     owner: u64
 ) -> u32 {
     transition {
@@ -986,21 +986,21 @@ public machine validate_boundary_machine(
                     match boundary.owner_id_present {
                         false -> ERR_BOUNDARY_OWNER_IDENTITY,
                         true -> {
-                            let attach_kind_ok: bool = match boundary.has_attachment {
+                            let attach_kind_ok: bool8 = match boundary.has_attachment {
                                 false -> true,
                                 true -> boundary.kind == BOUNDARY_KIND_MACHINE
                             };
                             match attach_kind_ok {
                                 false -> ERR_BOUNDARY_INVALID_ATTACHMENT,
                                 true -> {
-                                    let attach_type_ok: bool = match boundary.has_attachment {
+                                    let attach_type_ok: bool8 = match boundary.has_attachment {
                                         false -> true,
                                         true -> has_structural_type(known_types, boundary.attachment_type)
                                     };
                                     match attach_type_ok {
                                         false -> ERR_BOUNDARY_UNKNOWN_ATTACHMENT,
                                         true -> {
-                                            let result_type_ok: bool = match boundary.has_structural_result {
+                                            let result_type_ok: bool8 = match boundary.has_structural_result {
                                                 false -> true,
                                                 true -> has_structural_type(known_types, boundary.result_structural_type)
                                             };
@@ -1063,7 +1063,7 @@ machine struct_params_match(
     m_params: @[BoundaryParam],
     m_start: u64,
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -1094,7 +1094,7 @@ machine all_truth_in_slice(
     props: @[u64],
     start: u64,
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> start <= props.length,
@@ -1117,7 +1117,7 @@ machine all_non_truth_contained(
     haystack: @[u64],
     h_start: u64,
     h_count: u64
-) -> bool
+) -> bool8
     terminates by n_rem {
     match n_rem == 0u64 {
         true -> true,
@@ -1206,7 +1206,7 @@ machine validate_provider_scalar_clauses(
     machine_ensures: @[u64]
 ) -> u32 {
     // Fast path: empty boundary scalar_requires -> machine may only carry Truth obligations.
-    let reqs_ok: bool = match boundary.scalar_req_count == 0u64 {
+    let reqs_ok: bool8 = match boundary.scalar_req_count == 0u64 {
         true -> all_truth_in_slice(machine_checked_reqs, machine_decl.checked_req_start, machine_decl.checked_req_count),
         false ->
             all_non_truth_contained(
@@ -1240,10 +1240,10 @@ machine validate_provider_scalar_clauses(
 }
 
 machine all_present_bool(
-    flags: @[bool],
+    flags: @[bool8],
     start: u64,
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -1315,7 +1315,7 @@ machine check_provider_sig_params(
 
 machine check_provider_receiving_app(
     candidate: ProviderCandidate,
-    recv_region_present: @[bool]
+    recv_region_present: @[bool8]
 ) -> u32 {
     match candidate.receiving_application == 0u64 {
         true ->
@@ -1374,7 +1374,7 @@ machine check_provider_identities(
 
 public machine validate_provider_candidate(
     candidate: ProviderCandidate,
-    recv_region_present: @[bool],
+    recv_region_present: @[bool8],
     boundaries: @[BoundaryDecl],
     machines: @[MachineDecl],
     known_types: @[u64],
@@ -1408,7 +1408,7 @@ public machine validate_provider_candidate(
                                 true -> ERR_PROVIDER_UNKNOWN_BOUNDARY,
                                 false -> {
                                     let boundary: BoundaryDecl = boundaries[b_lookup.index];
-                                    let trait_ok: bool = match candidate.receiving_application == 0u64 {
+                                    let trait_ok: bool8 = match candidate.receiving_application == 0u64 {
                                         true -> true,
                                         false -> boundary.kind == BOUNDARY_KIND_TRAIT
                                     };

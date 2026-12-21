@@ -16,7 +16,7 @@ public trait Stage07ProviderSupplyTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

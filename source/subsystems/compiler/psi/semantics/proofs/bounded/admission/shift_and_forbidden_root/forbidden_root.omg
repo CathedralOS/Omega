@@ -10,19 +10,19 @@ public data AffineStep [copy] {
 }
 
 public data AffineForm [copy] {
-    ok: bool;
+    ok: bool8;
     coeff: i64;
     offset: i64;
 }
 
 public data RootSolveResult [copy] {
-    ok: bool;
-    has_root: bool;
+    ok: bool8;
+    has_root: bool8;
     root: i64;
 }
 
 public data ForbiddenRootResult [copy] {
-    ok: bool;
+    ok: bool8;
     err_code: u8;
     div_coeff: i64;
     div_offset: i64;
@@ -31,7 +31,7 @@ public data ForbiddenRootResult [copy] {
     forbidden_count: u8;
     forbidden_0: i64;
     forbidden_1: i64;
-    is_falsehood: bool;
+    is_falsehood: bool8;
 }
 
 // Error codes:
@@ -245,7 +245,7 @@ public machine check_correlated_forbidden_roots(
                                                 is_falsehood: false
                                             },
                                         false -> {
-                                            let has_r0: bool = zero_root.has_root && zero_root.root >= interval_lo && zero_root.root <= interval_hi;
+                                            let has_r0: bool8 = zero_root.has_root && zero_root.root >= interval_lo && zero_root.root <= interval_hi;
                                             let div_at_neg1: AffineForm = match neg1_root.has_root && neg1_root.root >= interval_lo && neg1_root.root <= interval_hi {
                                                 true -> eval_affine(div_form.coeff, div_form.offset, neg1_root.root),
                                                 false -> AffineForm { ok: true, coeff: 0i64, offset: 0i64 }
@@ -265,7 +265,7 @@ public machine check_correlated_forbidden_roots(
                                                         is_falsehood: false
                                                     },
                                                 false -> {
-                                                    let has_r1: bool = neg1_root.has_root && neg1_root.root >= interval_lo && neg1_root.root <= interval_hi
+                                                    let has_r1: bool8 = neg1_root.has_root && neg1_root.root >= interval_lo && neg1_root.root <= interval_hi
                                                         && div_at_neg1.coeff == carrier_min;
                                                     let count: u8 = match has_r0 {
                                                         true ->

@@ -62,8 +62,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[i] = src[i];
@@ -71,6 +70,7 @@ machine copy_bytes(
         },
         _ -> done()
     }
+
     machine done() {
     }
 }
@@ -78,16 +78,15 @@ machine copy_bytes(
 // Rejects `\t` (9), `\n` (10), `\r` (13) in `omega-components.tsv` requirement fields.
 public machine requirement_is_tsv_safe(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     scan(text, 0u64)
 
     machine scan(
         s: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         transition i < s.length {
             true ->
                 match s[i] == 9u8 || s[i] == 10u8 || s[i] == 13u8 {
@@ -125,8 +124,7 @@ public machine format_component_export_index(
     ) -> u8
         requires limit <= rows.length
         requires j <= limit
-        terminates by limit - j
-    {
+        terminates by limit - j {
         transition j < limit {
             true ->
                 match rows[j].locator_hash == loc {
@@ -147,8 +145,7 @@ public machine format_component_export_index(
         out: @mutable [u8],
         pos: u64
     ) -> FormatIndexResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
             false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: pos },
             true ->
@@ -165,7 +162,7 @@ public machine format_component_export_index(
     machine span_is_tsv_safe(
         pool: @[u8],
         s: TextSpan
-    ) -> bool {
+    ) -> bool8 {
         match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
             true -> requirement_is_tsv_safe(@pool[s.start..s.start + s.len]),
             _ -> false
@@ -194,8 +191,7 @@ public machine format_component_export_index(
     ) -> FormatIndexResult
         requires i <= rows.length
         requires pos <= out.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let r: ComponentExportRow = rows[i];
@@ -262,10 +258,9 @@ public machine check_companion_files(
         comp_names: @[TextSpan],
         pool: @[u8],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= comp_names.length
-        terminates by comp_names.length - j
-    {
+        terminates by comp_names.length - j {
         transition j < comp_names.length {
             true -> {
                 let s: TextSpan = comp_names[j];
@@ -283,10 +278,9 @@ public machine check_companion_files(
         pool: @[u8],
         name: @[u8],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= comp_names.length
-        terminates by comp_names.length - j
-    {
+        terminates by comp_names.length - j {
         transition j < comp_names.length {
             true -> {
                 let s: TextSpan = comp_names[j];
@@ -310,11 +304,10 @@ public machine check_companion_files(
         hash: u64,
         j: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= comps.length
         requires j <= limit
-        terminates by limit - j
-    {
+        terminates by limit - j {
         transition j < limit {
             true -> {
                 let s: TextSpan = comps[j].filename;
@@ -339,8 +332,7 @@ public machine check_companion_files(
         i: u64
     ) -> u8
         requires i <= comps.length
-        terminates by comps.length - i
-    {
+        terminates by comps.length - i {
         transition i < comps.length {
             true -> {
                 let c: CompanionFileRow = comps[i];
@@ -367,7 +359,7 @@ public machine check_companion_files(
 public machine check_alpha_tape_staging(
     tape_len: u64,
     component_count: u64,
-    executable_mode: bool
+    executable_mode: bool8
 ) -> u8 {
     |alpha|::check_alpha_tape_staging(tape_len, component_count, executable_mode)
 }
@@ -375,7 +367,7 @@ public machine check_alpha_tape_staging(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     |cw|::bytes_eq(a, b)
 }
 

@@ -44,7 +44,7 @@ public data NominalIdentityRef [copy] {
 
 public data ServiceIdentityRef [copy] {
     declaration: NominalIdentityRef;
-    has_application: bool;
+    has_application: bool8;
     application: |ren|::TextSpan;
 }
 
@@ -63,10 +63,10 @@ public data SlackUseEntry [copy] {
 
 public data SelectedProviderBindingRow [copy] {
     requirement_index: u64;
-    has_provider_decl: bool;
+    has_provider_decl: bool8;
     provider_decl: NominalIdentityRef;
     provider_type_text: |ren|::TextSpan;
-    has_realization: bool;
+    has_realization: bool8;
     realization: NominalIdentityRef;
 }
 
@@ -87,8 +87,8 @@ public data CallPathSlice [copy] {
 public data NativeExecutionOperationRow [copy] {
     callable: NominalIdentityRef;
     requirement_index: u64;
-    loads_native_image: bool;
-    executes_foreign_code: bool;
+    loads_native_image: bool8;
+    executes_foreign_code: bool8;
     call_path_offset: u64;
     call_path_count: u64;
 }
@@ -111,7 +111,7 @@ public data UnsafeOriginRow [copy] {
 public data UnsafeAdmissionPathRow [copy] {
     admission_kind: u8;
     alias: |ren|::TextSpan;
-    has_requester: bool;
+    has_requester: bool8;
     requester_digest: [u8; 32];
     target_digest: [u8; 32];
     call_step_offset: u64;
@@ -491,15 +491,15 @@ machine emit_matching_provider_rows(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8],
     row_index: u64,
-    found_any: bool
-) -> bool
+    found_any: bool8
+) -> bool8
     requires row_index <= providers.length
     reaches none
     terminates by providers.length - row_index {
     transition row_index < providers.length && !out.failed {
         true -> {
             let row: SelectedProviderBindingRow = providers[row_index];
-            let next_found: bool = match row.requirement_index == target_req {
+            let next_found: bool8 = match row.requirement_index == target_req {
                 true -> {
                     _ = |prep|::bounded_push(out, buf, "      selected provider ");
                     match row.has_provider_decl {
@@ -595,15 +595,15 @@ machine emit_matching_native_bindings(
     target_req: u64,
     pool: @[u8],
     binding_index: u64,
-    found_any: bool
-) -> bool
+    found_any: bool8
+) -> bool8
     requires binding_index <= bindings.length
     reaches none
     terminates by bindings.length - binding_index {
     transition binding_index < bindings.length && !out.failed {
         true -> {
             let item: NativeBindingRow = bindings[binding_index];
-            let next_found: bool = match item.requirement_index == target_req {
+            let next_found: bool8 = match item.requirement_index == target_req {
                 true -> {
                     emit_native_binding_detail(out, buf, item, pool);
                     true
@@ -733,7 +733,7 @@ machine render_native_execution_inner(
                                 }
                         };
                         _ = |prep|::bounded_push(inner_out, inner_buf, "]\n");
-                        let p_reported: bool = emit_matching_provider_rows(
+                        let p_reported: bool8 = emit_matching_provider_rows(
                             inner_out,
                             inner_buf,
                             all_providers,
@@ -743,7 +743,7 @@ machine render_native_execution_inner(
                             0u64,
                             false
                         );
-                        let b_reported: bool = emit_matching_native_bindings(
+                        let b_reported: bool8 = emit_matching_native_bindings(
                             inner_out,
                             inner_buf,
                             all_bindings,
@@ -786,14 +786,14 @@ machine atom_in_slice(
     pool: @[u8],
     target: |ren|::TextSpan,
     atom_index: u64
-) -> bool
+) -> bool8
     requires atom_index <= atoms.length
     reaches none
     terminates by atoms.length - atom_index {
     transition atom_index < atoms.length {
         true -> {
             let item: |ren|::TextSpan = atoms[atom_index];
-            let matches_item: bool = match item.start <= pool.length && item.len <= pool.length - item.start && target.start <= pool.length && target.len <= pool.length - target.start {
+            let matches_item: bool8 = match item.start <= pool.length && item.len <= pool.length - item.start && target.start <= pool.length && target.len <= pool.length - target.start {
                 true -> |ren|::bytes_eq(@pool[item.start..item.start + item.len], @pool[target.start..target.start + target.len]),
                 false -> false
             };
@@ -810,7 +810,7 @@ machine all_unsafe_dependency_targets_present(
     edges: @[UnsafeDependencyEdgeRow],
     display_entries: @[|prep|::PackageDisplayEntry],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= edges.length
     reaches none
     terminates by edges.length - edge_index {

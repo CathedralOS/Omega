@@ -53,10 +53,10 @@ public data PathSliceRow [copy] {
 
 public data DescriptorAccessInput [copy] {
     param_access: u64;
-    is_ref_shape: bool;
+    is_ref_shape: bool8;
     ref_access: u64;
-    has_erased_lifetimes: bool;
-    is_stored: bool;
+    has_erased_lifetimes: bool8;
+    is_stored: bool8;
     stored_access: u64;
     value_access: u64;
 }
@@ -66,14 +66,14 @@ public data BoundaryDepRow [copy] {
     argument_index: u64;
     path_hash: u64;
     access: u64;
-    leaf_valid: bool;
+    leaf_valid: bool8;
 }
 
 public data BoundaryRefOutputRow [copy] {
     dest_param: u64;
     path_hash: u64;
     access: u64;
-    leaf_valid: bool;
+    leaf_valid: bool8;
     dep_start: u64;
     dep_len: u64;
 }
@@ -101,7 +101,7 @@ machine family_path_covers_loop(
     act_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off == len {
@@ -114,7 +114,7 @@ machine family_path_covers_loop(
                     let ai: u64 = act_start + off;
                     let p: PathSegmentRow = segs[pi];
                     let a: PathSegmentRow = segs[ai];
-                    let same: bool = (p.kind == a.kind && p.value == a.value) || (p.kind == SEG_ALL_ELEMENTS && a.kind == SEG_FIXED_INDEX);
+                    let same: bool8 = (p.kind == a.kind && p.value == a.value) || (p.kind == SEG_ALL_ELEMENTS && a.kind == SEG_FIXED_INDEX);
                     match same {
                         false -> false,
                         true -> family_path_covers_loop(segs, pat_start, act_start, len, off + 1u64)
@@ -128,7 +128,7 @@ public machine family_path_covers(
     segs: @[PathSegmentRow],
     pattern: PathSliceRow,
     actual: PathSliceRow
-) -> bool {
+) -> bool8 {
     match pattern.len == actual.len {
         false -> false,
         true -> family_path_covers_loop(segs, pattern.start, actual.start, pattern.len, 0u64)
@@ -165,7 +165,7 @@ machine check_each_leaf_unique_loop(
     declared: @[PathSliceRow],
     leaves: @[PathSliceRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= leaves.length
     terminates by leaves.length - idx {
     match idx == leaves.length {
@@ -183,7 +183,7 @@ machine any_leaf_covered_by_loop(
     pattern: PathSliceRow,
     leaves: @[PathSliceRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= leaves.length
     terminates by leaves.length - idx {
     match idx == leaves.length {
@@ -201,7 +201,7 @@ machine check_each_declared_used_loop(
     declared: @[PathSliceRow],
     leaves: @[PathSliceRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= declared.length
     terminates by declared.length - idx {
     match idx == declared.length {
@@ -218,7 +218,7 @@ public machine check_declared_result_leaf_coverage(
     segs: @[PathSegmentRow],
     declared: @[PathSliceRow],
     leaves: @[PathSliceRow],
-    has_family: bool,
+    has_family: bool8,
     expected_count: u64
 ) -> u64 {
     match !has_family && leaves.length != expected_count {
@@ -278,7 +278,7 @@ machine has_dup_dest_before_loop(
     path_hash: u64,
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= outputs.length
     terminates by limit - idx {
     match idx == limit {
@@ -299,7 +299,7 @@ machine has_dup_dep_before_loop(
     limit: u64,
     off: u64,
     target: BoundaryDepRow
-) -> bool
+) -> bool8
     requires off <= limit
     terminates by limit - off {
     match off == limit {
@@ -416,8 +416,8 @@ machine check_ref_outputs_loop(
 }
 
 public machine validate_declared_reference_outputs(
-    is_lease_get_mut: bool,
-    covers_writable: bool,
+    is_lease_get_mut: bool8,
+    covers_writable: bool8,
     param_accesses: @[u64],
     outputs: @[BoundaryRefOutputRow],
     deps: @[BoundaryDepRow]
@@ -482,10 +482,10 @@ machine check_lifetime_inputs_loop(
 }
 
 public machine validate_result_lifetime_frontier(
-    has_result_regions: bool,
-    has_declared_lifetimes: bool,
-    result_is_structural: bool,
-    result_has_borrowed_storage: bool,
+    has_result_regions: bool8,
+    has_declared_lifetimes: bool8,
+    result_is_structural: bool8,
+    result_has_borrowed_storage: bool8,
     group_count: u64,
     param_accesses: @[u64],
     inputs: @[BoundaryDepRow]
@@ -515,7 +515,7 @@ public machine validate_result_lifetime_frontier(
 machine access_admits_referent(
     requested: u64,
     ceiling: u64
-) -> bool {
+) -> bool8 {
     match requested == ACCESS_SHARED_BORROW {
         true -> ceiling == ACCESS_SHARED_BORROW || ceiling == ACCESS_MUTABLE_BORROW,
         false ->
@@ -531,14 +531,14 @@ machine anchor_admits_origin_loop(
     origin: ProviderOriginRow,
     output_access: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= anchors.length
     terminates by anchors.length - idx {
     match idx == anchors.length {
         true -> false,
         false -> {
             let a: ProviderAnchorRow = anchors[idx];
-            let ok: bool = match origin.kind == ORIGIN_PARAM {
+            let ok: bool8 = match origin.kind == ORIGIN_PARAM {
                 true ->
                     a.kind == ORIGIN_PARAM && a.position == origin.position && a.path_hash == origin.path_hash && access_admits_referent(
                         output_access,
@@ -577,8 +577,8 @@ machine check_provider_origins_loop(
 }
 
 public machine validate_provider_output_origins(
-    keeps_its_input: bool,
-    preserves_storage: bool,
+    keeps_its_input: bool8,
+    preserves_storage: bool8,
     anchors: @[ProviderAnchorRow],
     origins: @[ProviderOriginRow],
     output_access: u64

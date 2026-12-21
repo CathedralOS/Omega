@@ -208,7 +208,7 @@ public machine translate_preview2_set_times(
 
 // Mirrors `wasi_p2.rs::write_p2_unit_result`: encodes 8-byte CABI `result<_, error-code>`.
 public machine encode_preview2_unit_result(
-    is_error: bool,
+    is_error: bool8,
     wasi_errno: i32,
     output_buffer: @mutable [u8]
 )
@@ -239,7 +239,7 @@ public machine encode_preview2_wall_clock(
 
 // Mirrors `wasi_p2.rs::FsReadDirectoryEntry`: encodes 20-byte CABI `result<option<directory-entry>, error-code>`.
 public machine encode_preview2_directory_entry_result(
-    has_entry: bool,
+    has_entry: bool8,
     wasi_filetype: u8,
     name_pointer: u32,
     name_length: u32,
@@ -312,20 +312,20 @@ public const WASI_P2_STREAM_READ_CLOSED: u8 = 1u8;
 public const WASI_P2_STREAM_READ_FAILED: u8 = 2u8;
 
 public data Preview2CliHandleResult [copy] {
-    ok: bool;
+    ok: bool8;
     handle: u32;
 }
 
 public data Preview2DescriptorAccess [copy] {
-    read: bool;
-    write: bool;
+    read: bool8;
+    write: bool8;
 }
 
 machine p2_bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires idx <= left.length
     terminates by left.length - idx {
@@ -342,7 +342,7 @@ machine p2_bytes_equal_loop(
 machine p2_bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> p2_bytes_equal_loop(left, right, 0u64),
         false -> false
@@ -630,7 +630,7 @@ public machine encode_preview2_preopen_entry(
 
 // Mirrors `StreamBlockingWriteAndFlush` 12-byte return area (`ok: [0, 0, 0]`, `err: [1, 0, err_h]`).
 public machine encode_preview2_stream_write_result(
-    is_error: bool,
+    is_error: bool8,
     error_handle: u32,
     output_buffer: @mutable [u8]
 )
@@ -683,7 +683,7 @@ public machine encode_preview2_stream_read_result(
 
 // Mirrors `FsOpenAt` and `FsReadDirectory` 8-byte `result<handle, error-code>` return area.
 public machine encode_preview2_fs_handle_result(
-    is_error: bool,
+    is_error: bool8,
     wasi_errno: i32,
     handle: u32,
     output_buffer: @mutable [u8]
@@ -704,7 +704,7 @@ public machine encode_preview2_fs_handle_result(
 
 // Mirrors `FsRead` 16-byte `result<(list<u8>, bool), error-code>` return area.
 public machine encode_preview2_fs_read_result(
-    is_error: bool,
+    is_error: bool8,
     wasi_errno: i32,
     src_ptr: u32,
     bytes_read: u32,
@@ -735,7 +735,7 @@ public machine encode_preview2_fs_read_result(
 
 // Mirrors `FsWrite` 16-byte `result<filesize, error-code>` return area (64-bit aligned slots).
 public machine encode_preview2_fs_write_result(
-    is_error: bool,
+    is_error: bool8,
     wasi_errno: i32,
     written_bytes: u64,
     output_buffer: @mutable [u8]
@@ -767,7 +767,7 @@ public machine encode_preview2_fs_stat_error(
 
 // Mirrors `FsReadlinkAt` 12-byte `result<string, error-code>` return area.
 public machine encode_preview2_readlink_result(
-    is_error: bool,
+    is_error: bool8,
     wasi_errno: i32,
     target_ptr: u32,
     target_len: u32,
@@ -814,7 +814,7 @@ public machine decode_preview2_open_descriptor_flags(
 // Mirrors `FsStatAt` path-flags symlink-follow bit (`1 = symlink-follow`).
 public machine decode_preview2_stat_follow_symlinks(
     path_flags: i32
-) -> bool
+) -> bool8
     reaches none {
     (path_flags & 1i32) != 0i32
 }

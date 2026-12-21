@@ -13,14 +13,14 @@ public const TERM_VAR: u32 = 2u32;
 public const TERM_NOT_VAR: u32 = 3u32;
 
 public data BoolConds [copy] {
-    feasible: bool;
+    feasible: bool8;
     present: u64;
     values: u64;
 }
 
 public data BoolTerm [copy] {
     kind: u32;
-    const_val: bool;
+    const_val: bool8;
     var_bit: u64;
 }
 
@@ -32,9 +32,9 @@ public data EdgeBinding [copy] {
 public data FlowEdgeDesc [copy] {
     src: u64;
     dst: u64;
-    dst_is_block_entry: bool;
-    has_predicate: bool;
-    pred_polarity: bool;
+    dst_is_block_entry: bool8;
+    has_predicate: bool8;
+    pred_polarity: bool8;
     pred_term: BoolTerm;
     bindings_start: u64;
     bindings_len: u64;
@@ -51,7 +51,7 @@ public data ReachSet [copy] {
 }
 
 public data FrontierResult [copy] {
-    compatible: bool;
+    compatible: bool8;
     frontier: u64;
 }
 
@@ -73,7 +73,7 @@ public machine empty_conds(
 public machine require_term(
     conds: BoolConds,
     term: BoolTerm,
-    polarity: bool
+    polarity: bool8
 ) -> BoolConds {
     match !conds.feasible {
         true -> conds,
@@ -94,14 +94,14 @@ public machine require_term(
     machine require_var_term(
         conds: BoolConds,
         var_bit: u64,
-        req_val: bool
+        req_val: bool8
     ) -> BoolConds {
         match var_bit >= 64u64 {
             true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
             _ -> {
                 let bit: u64 = bit_u64(var_bit);
-                let already: bool = (conds.present & bit) != 0u64;
-                let prev_val: bool = (conds.values & bit) != 0u64;
+                let already: bool8 = (conds.present & bit) != 0u64;
+                let prev_val: bool8 = (conds.values & bit) != 0u64;
                 match already && prev_val != req_val {
                     true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
                     _ -> {
@@ -143,7 +143,7 @@ public machine before_edge(
     bindings: @[EdgeBinding],
     after: BoolConds
 ) -> BoolConds {
-    let bad_bindings: bool = edge.dst_is_block_entry && (edge.bindings_start > bindings.length || edge.bindings_len > bindings.length - edge.bindings_start);
+    let bad_bindings: bool8 = edge.dst_is_block_entry && (edge.bindings_start > bindings.length || edge.bindings_len > bindings.length - edge.bindings_start);
     match !after.feasible || edge.src >= positions.length || edge.dst >= positions.length || bad_bindings {
         true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
         _ -> {
@@ -231,7 +231,7 @@ public machine bitset_words_needed(
 machine bitset_test(
     words: @[u64],
     idx: u64
-) -> bool {
+) -> bool8 {
     let w: u64 = idx / 64u64;
     let b: u64 = idx % 64u64;
     match w < words.length {
@@ -243,7 +243,7 @@ machine bitset_test(
 machine bitset_set(
     words: @mutable [u64],
     idx: u64
-) -> bool {
+) -> bool8 {
     let w: u64 = idx / 64u64;
     let b: u64 = idx % 64u64;
     match w < words.length {
@@ -279,7 +279,7 @@ machine clear_u64_prefix(
 }
 
 machine clear_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -305,19 +305,19 @@ public machine predecessors_backward_slices(
     positions: @[PositionDesc],
     edges: @[FlowEdgeDesc],
     bindings: @[EdgeBinding],
-    has_any_predicates: bool,
+    has_any_predicates: bool8,
     query: u64,
     out_positions_bits: @mutable [u64],
     out_edges_bits: @mutable [u64],
     conds_scratch: @mutable [BoolConds],
-    in_queue_scratch: @mutable [bool],
+    in_queue_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let n: u64 = positions.length;
     let m: u64 = edges.length;
     let pos_words: u64 = bitset_words_needed(n);
     let edge_words: u64 = bitset_words_needed(m);
-    let bad_dims: bool = n == 0u64 || n > 100000000u64 || query >= n || out_positions_bits.length < pos_words || out_edges_bits.length < edge_words
+    let bad_dims: bool8 = n == 0u64 || n > 100000000u64 || query >= n || out_positions_bits.length < pos_words || out_edges_bits.length < edge_words
         || conds_scratch.length < n || in_queue_scratch.length < n || queue_scratch.length < n;
     match bad_dims || !edges_in_bounds(edges, n, 0u64) {
         true -> false,
@@ -358,7 +358,7 @@ public machine predecessors_backward_slices(
         edges: @[FlowEdgeDesc],
         pos_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= edges.length
         terminates by edges.length - idx {
         transition idx < edges.length {
@@ -376,7 +376,7 @@ public machine predecessors_backward_slices(
     machine edges_have_predicate(
         edges: @[FlowEdgeDesc],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= edges.length
         terminates by edges.length - idx {
         transition idx < edges.length {
@@ -431,7 +431,7 @@ public machine predecessors_backward_slices(
         queue: @mutable [u64],
         head: u64,
         tail: u64
-    ) -> bool
+    ) -> bool8
         requires head <= tail && tail <= queue.length
         terminates by queue.length - head {
         transition head < tail {
@@ -449,7 +449,7 @@ public machine predecessors_backward_slices(
 
     machine enqueue_ring(
         n: u64,
-        in_queue: @mutable [bool],
+        in_queue: @mutable [bool8],
         queue: @mutable [u64],
         head: u64,
         count: u64,
@@ -484,7 +484,7 @@ public machine predecessors_backward_slices(
         out_positions_bits: @mutable [u64],
         out_edges_bits: @mutable [u64],
         conds: @mutable [BoolConds],
-        in_queue: @mutable [bool],
+        in_queue: @mutable [bool8],
         queue: @mutable [u64],
         head: u64,
         count: u64,
@@ -542,7 +542,7 @@ public machine predecessors_backward_slices(
                                 ),
                             _ -> {
                                 _ = bitset_set(out_edges_bits, idx);
-                                let newly_seen: bool = bitset_set(out_positions_bits, e.src);
+                                let newly_seen: bool8 = bitset_set(out_positions_bits, e.src);
                                 let next_count: u64 = match newly_seen {
                                     true -> {
                                         conds[e.src] = arrival;
@@ -588,12 +588,12 @@ public machine predecessors_backward_slices(
         out_positions_bits: @mutable [u64],
         out_edges_bits: @mutable [u64],
         conds: @mutable [BoolConds],
-        in_queue: @mutable [bool],
+        in_queue: @mutable [bool8],
         queue: @mutable [u64],
         head: u64,
         count: u64,
         rem_pops: u64
-    ) -> bool
+    ) -> bool8
         requires positions.length > 0u64
             && positions.length <= 100000000u64
             && positions.length <= conds.length
@@ -662,7 +662,7 @@ public machine predecessors_backward(
     positions: @[PositionDesc],
     edges: @[FlowEdgeDesc],
     bindings: @[EdgeBinding],
-    has_any_predicates: bool,
+    has_any_predicates: bool8,
     query: u64
 ) -> ReachSet {
     match positions.length > MAX_POSITIONS || edges.length > MAX_EDGES || query >= positions.length {
@@ -671,7 +671,7 @@ public machine predecessors_backward(
             mutable out_pos: [u64; 1];
             mutable out_edges: [u64; 1];
             mutable conds: [BoolConds; 32];
-            mutable in_queue: [bool; 32];
+            mutable in_queue: [bool8; 32];
             mutable queue: [u64; 32];
             match predecessors_backward_slices(
                     positions,
@@ -704,15 +704,15 @@ public machine compatible_frontier_slices(
     prev_pos_bits: @[u64],
     prev_edge_bits: @[u64],
     out_frontier_bits: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let pos_words: u64 = bitset_words_needed(pos_count);
     let edge_words: u64 = bitset_words_needed(edges.length);
-    let bad_dims: bool = cur_pos_bits.length < pos_words || prev_pos_bits.length < pos_words || out_frontier_bits.length < pos_words || cur_edge_bits.length < edge_words
+    let bad_dims: bool8 = cur_pos_bits.length < pos_words || prev_pos_bits.length < pos_words || out_frontier_bits.length < pos_words || cur_edge_bits.length < edge_words
         || prev_edge_bits.length < edge_words;
     match bad_dims || !edges_endpoints_valid(edges, pos_count, 0u64) {
         true -> false,
         _ -> {
-            let stray: bool = has_stray_bits(cur_edge_bits, edges.length, 0u64) || has_stray_bits(prev_edge_bits, edges.length, 0u64);
+            let stray: bool8 = has_stray_bits(cur_edge_bits, edges.length, 0u64) || has_stray_bits(prev_edge_bits, edges.length, 0u64);
             match stray || !edges_compatible(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, 0u64) {
                 true -> false,
                 _ -> {
@@ -728,7 +728,7 @@ public machine compatible_frontier_slices(
         edges: @[FlowEdgeDesc],
         pos_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= edges.length
         terminates by edges.length - idx {
         transition idx < edges.length {
@@ -747,7 +747,7 @@ public machine compatible_frontier_slices(
         words: @[u64],
         valid_count: u64,
         word_idx: u64
-    ) -> bool
+    ) -> bool8
         requires word_idx <= words.length
         terminates by words.length - word_idx {
         transition word_idx < words.length {
@@ -778,17 +778,17 @@ public machine compatible_frontier_slices(
         prev_pos_bits: @[u64],
         prev_edge_bits: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= edges.length
         terminates by edges.length - idx {
         transition idx < edges.length {
             false -> true,
             true -> {
                 let e: FlowEdgeDesc = edges[idx];
-                let cur_has_e: bool = bitset_test(cur_edge_bits, idx);
-                let prev_has_e: bool = bitset_test(prev_edge_bits, idx);
-                let cur_has_t: bool = bitset_test(cur_pos_bits, e.dst);
-                let prev_has_t: bool = bitset_test(prev_pos_bits, e.dst);
+                let cur_has_e: bool8 = bitset_test(cur_edge_bits, idx);
+                let prev_has_e: bool8 = bitset_test(prev_edge_bits, idx);
+                let cur_has_t: bool8 = bitset_test(cur_pos_bits, e.dst);
+                let prev_has_t: bool8 = bitset_test(prev_pos_bits, e.dst);
                 match (cur_has_e && prev_has_t && !prev_has_e) || (prev_has_e && cur_has_t && !cur_has_e) {
                     true -> false,
                     _ -> edges_compatible(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, idx + 1u64)
@@ -811,7 +811,7 @@ public machine compatible_frontier_slices(
             false -> {},
             true -> {
                 let e: FlowEdgeDesc = edges[idx];
-                let is_frontier: bool = bitset_test(prev_pos_bits, e.src) && bitset_test(cur_pos_bits, e.src) && bitset_test(cur_edge_bits, idx)
+                let is_frontier: bool8 = bitset_test(prev_pos_bits, e.src) && bitset_test(cur_pos_bits, e.src) && bitset_test(cur_edge_bits, idx)
                     && !bitset_test(prev_pos_bits, e.dst);
                 match is_frontier {
                     true -> {

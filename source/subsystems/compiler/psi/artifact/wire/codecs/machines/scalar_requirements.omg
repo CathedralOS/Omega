@@ -30,7 +30,7 @@ public machine read_obligations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     ids: @mutable Obligations
-) -> bool {
+) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     ids.count = count.value as u64;
     transition {
@@ -48,7 +48,7 @@ public machine read_obligations(
         pos: @mutable |cursor|::Cursor,
         prior: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -82,7 +82,7 @@ public data Term [copy] {
     // Exact unsigned scale and offset before any result conversion.
     case Affine(id: u64, width: u16, scale: u64, offset: u64);
     case Remainder(id: u64, divisor: u64);
-    case Additive(left: Operand, right: Operand, subtract: bool);
+    case Additive(left: Operand, right: Operand, subtract: bool8);
     case Widened(id: u64, width: u16);
     // A range established by a linked call is not a value identity.
     case Returned(index: u64);
@@ -102,7 +102,7 @@ public machine operand_id(
 machine same_operand(
     a: Operand,
     b: Operand
-) -> bool {
+) -> bool8 {
     match a {
         Operand::Value { id } -> id != 0 && id == operand_id(b),
         Operand::Widened { id, width } ->
@@ -382,7 +382,7 @@ machine widening(
     operation: u8,
     source: |scalar|::ScalarType,
     target: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     let from: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     let to: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     let child: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
@@ -396,7 +396,7 @@ machine extension(
     reader: @mutable |wire|::WireReader,
     stored: |scalar|::ScalarType,
     ty: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     let op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     op.status == |err|::CODEC_OK && widening(bytes, reader, op.value, stored, ty)
 }
@@ -449,7 +449,7 @@ machine binary(
         left: Operand,
         right: Operand
     ) -> Term {
-        let reverse: bool = left in Operand::Constant;
+        let reverse: bool8 = left in Operand::Constant;
         let value: Operand = match reverse {
             true -> right,
             false -> left
@@ -580,7 +580,7 @@ public machine before(
     first: u64,
     second: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     first < second && second < end && end <= bytes.length && less(bytes, first, second, second, end)
 
     machine less(
@@ -589,7 +589,7 @@ public machine before(
         split: u64,
         b: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires a <= split && split <= b && b <= end && end <= bytes.length
         terminates by end - b {
         transition {
@@ -618,7 +618,7 @@ public machine read(
 data MathOperand [copy] {
     value: Term;
     carrier: |scalar|::ScalarType;
-    needs_fit: bool;
+    needs_fit: bool8;
 }
 
 machine math_value(
@@ -788,7 +788,7 @@ public machine comparison(
         row.tag >= |proposition|::MATH_EQUAL && row.tag <= |proposition|::MATH_LESS_OR_EQUAL -> {
             let left: MathOperand = math_operand(@bytes[row.operands.left..row.operands.right], locals, formals);
             let right: MathOperand = math_operand(@bytes[row.operands.right..row.end], locals, formals);
-            let equality: bool = row.tag == |proposition|::MATH_EQUAL;
+            let equality: bool8 = row.tag == |proposition|::MATH_EQUAL;
             let relation: u8 = row.tag - |proposition|::MATH_EQUAL + |proposition|::EQUAL;
             transition {
                 left.value in Term::Invalid || right.value in Term::Invalid -> Comparison { .. },
@@ -842,7 +842,7 @@ public machine comparison(
 public machine same(
     a: Term,
     b: Term
-) -> bool {
+) -> bool8 {
     transition a {
         Term::Invalid -> false,
         Term::Returned { .. } -> false,
@@ -890,7 +890,7 @@ public machine same(
 // Both terms have already been checked against the comparison carrier.
 public machine closed_comparison(
     goal: Comparison
-) -> bool {
+) -> bool8 {
     let flip: u64 = match goal.ty.signed {
         true -> 9223372036854775808u64,
         false -> 0
@@ -914,7 +914,7 @@ public machine closed_comparison(
 public machine proved(
     caller: @Conditions,
     goal: Comparison
-) -> bool {
+) -> bool8 {
     transition {
         goal.relation == |proposition|::TRUTH -> true,
         goal.left in Term::Invalid || goal.right in Term::Invalid || goal.relation == 0 -> false,
@@ -927,14 +927,14 @@ public machine proved(
         caller: @Conditions,
         remaining: u64,
         goal: Comparison
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || remaining > caller.rows.length -> false,
             _ -> {
                 let fact: Comparison = caller.rows[remaining - 1];
-                let ordered: bool = same(fact.left, goal.left) && same(fact.right, goal.right);
-                let reversed: bool = fact.relation == |proposition|::EQUAL && same(fact.left, goal.right) && same(fact.right, goal.left);
+                let ordered: bool8 = same(fact.left, goal.left) && same(fact.right, goal.right);
+                let reversed: bool8 = fact.relation == |proposition|::EQUAL && same(fact.left, goal.right) && same(fact.right, goal.left);
                 transition {
                     fact.relation == 0 -> false,
                     |scalar|::same_type(goal.ty, fact.ty) && (fact.relation == goal.relation || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed) ->

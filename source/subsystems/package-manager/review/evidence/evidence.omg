@@ -49,14 +49,14 @@ use validation/public_and_callable_validation.omg as dir_pcv;
 
 public machine ev_keys_unique_u64(
     keys: @[u64]
-) -> bool {
+) -> bool8 {
     let res: |ev_call|::UniqueKeyScanResult = |ev_call|::keys_are_unique_u64(keys);
     res.unique
 }
 
 public machine ev_parse_canonical_u32_ordinal(
     buf: @[u8]
-) -> bool {
+) -> bool8 {
     |ev_mem|::parse_canonical_u32_ordinal(buf)
 }
 
@@ -71,14 +71,14 @@ public machine ev_bound_max_depth(
 
 public machine ev_is_valid_row_kind_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     |ev_rows|::is_valid_row_kind_tag(tag)
 }
 
 public machine ev_enc_baseline_push_u8_ok(
     max_bytes: u64,
     value: u8
-) -> bool
+) -> bool8
     requires max_bytes <= 16u64 {
     mutable buf: |enc_base|::WireBuf = |enc_base|::wire_buf_new(max_bytes);
     |enc_base|::wire_push_u8(@mutable buf, value);
@@ -89,7 +89,7 @@ public machine ev_enc_baseline_slice_push_u8_ok(
     max_bytes: u64,
     out: @mutable [u8],
     value: u8
-) -> bool {
+) -> bool8 {
     mutable st: |enc_base|::WireSliceState = |enc_base|::wire_slice_new(max_bytes);
     |enc_base|::wire_slice_push_u8(@mutable st, out, value);
     st.status == |enc_base|::ENC_OK && st.len == 1u64
@@ -106,7 +106,7 @@ public machine ev_enc_baseline_encode_domain_uses_slice(
 public machine ev_enc_decl_append_byte_ok(
     max_bytes: u64,
     value: u8
-) -> bool {
+) -> bool8 {
     mutable encoder: |enc_decl|::ReviewEncoder = |enc_decl|::encoder_init_bounded(max_bytes);
     |enc_decl|::encoder_append_byte(@mutable encoder, value);
     !encoder.exceeded && encoder.output_len == 1u64
@@ -116,7 +116,7 @@ public machine ev_enc_decl_slice_append_byte_ok(
     max_bytes: u64,
     out: @mutable [u8],
     value: u8
-) -> bool {
+) -> bool8 {
     mutable encoder: |enc_decl|::ReviewSliceEncoder = |enc_decl|::slice_encoder_init_bounded(max_bytes);
     |enc_decl|::slice_encoder_append_byte(@mutable encoder, out, value);
     !encoder.exceeded && encoder.output_len == 1u64
@@ -125,14 +125,14 @@ public machine ev_enc_decl_slice_append_byte_ok(
 public machine ev_enc_frame_reader_finish_ok(
     input_len: u64,
     max_bytes: u64
-) -> bool {
+) -> bool8 {
     let state: |enc_frame|::BoundedReaderState = |enc_frame|::reader_new(input_len, max_bytes, 64u64, 64u64, 128u64, 16u64);
     |enc_frame|::reader_finish(state, input_len) == 0u8
 }
 
 public machine ev_enc_policy_row_kind_valid(
     kind: u8
-) -> bool {
+) -> bool8 {
     |enc_rows|::is_valid_row_kind(kind)
 }
 
@@ -147,7 +147,7 @@ public machine ev_enc_policy_row_slice_builder_finish(
 
 public machine ev_rec_clauses_cursor_finish_ok(
     len: u64
-) -> bool
+) -> bool8
     requires len <= 64u64 {
     mutable bytes: [u8; 64];
     let cursor: |rec_cl|::ByteCursor = |rec_cl|::cursor_new(bytes, len);
@@ -157,13 +157,13 @@ public machine ev_rec_clauses_cursor_finish_ok(
 public machine ev_rec_clauses_slice_cursor_finish_ok(
     bytes: @[u8],
     pos: u64
-) -> bool {
+) -> bool8 {
     |rec_cl|::slice_cursor_finish(bytes, pos) == |rec_cl|::REC_OK
 }
 
 public machine ev_rec_terminal_cursor_finish_ok(
     len: u64
-) -> bool
+) -> bool8
     requires len <= 128u64 {
     mutable bytes: [u8; 128];
     let cursor: |rec_term|::RecCursor = |rec_term|::cursor_new(bytes, len);
@@ -173,7 +173,7 @@ public machine ev_rec_terminal_cursor_finish_ok(
 public machine ev_rec_terminal_slice_cursor_finish_ok(
     bytes: @[u8],
     pos: u64
-) -> bool {
+) -> bool8 {
     |rec_term|::slice_cursor_finish(bytes, pos) == |rec_term|::REC_OK
 }
 
@@ -187,7 +187,7 @@ public machine ev_val_baseline_headers_ok(
     package_identity: u64,
     callables_package: u64,
     schema_version: u16
-) -> bool {
+) -> bool8 {
     let header: |val_base|::BaselineHeaderSummary = |val_base|::BaselineHeaderSummary {
         package_identity: package_identity,
         callables_package: callables_package,
@@ -214,7 +214,7 @@ public machine ev_val_inventory_omitted_callback_count(
 public machine ev_val_provider_normalized_lifetime_partition(
     partition: @[u32],
     count: u64
-) -> bool
+) -> bool8
     requires count <= partition.length {
     |val_prov|::is_normalized_lifetime_partition(partition, count)
 }
@@ -223,7 +223,7 @@ public machine ev_val_public_matches_lifetime_partition(
     arguments: @[u32],
     partition: @[u32],
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= arguments.length && entry_count <= partition.length {
     |val_pub|::matches_normalized_lifetime_partition(arguments, partition, entry_count)
 }
@@ -232,7 +232,7 @@ public machine ev_val_representation_target_ok(
     profile: u8,
     pointer_size: u16,
     pointer_alignment: u16
-) -> bool {
+) -> bool8 {
     let target: |val_rep|::RepresentationTarget = |val_rep|::RepresentationTarget {
         profile: profile,
         architecture: 0u8,
@@ -246,20 +246,20 @@ public machine ev_val_representation_target_ok(
 public machine ev_val_shapes_sorted_subset_u32(
     subset: @[u32],
     superset: @[u32]
-) -> bool {
+) -> bool8 {
     |val_shape|::sorted_subset_u32(subset, superset)
 }
 
 public machine ev_val_sig_matches_lifetime_partition(
     arguments: @[u32],
     partition: @[u32]
-) -> bool {
+) -> bool8 {
     |val_sig|::matches_normalized_lifetime_partition(arguments, partition)
 }
 
 public machine ev_dir_is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     |dir_car|::is_power_of_two_u64(value)
 }
 
@@ -267,7 +267,7 @@ public machine ev_dir_validate_shape_graph_into(
     shapes: @[|dir_car|::BoundaryShape],
     fields: @[|dir_car|::BoundaryShapeField],
     param_roots: @[u16],
-    has_result: bool,
+    has_result: bool8,
     result_root: u16,
     colors: @mutable [u8],
     occupied: @mutable [|dir_car|::ByteSpan],
@@ -283,7 +283,7 @@ public machine ev_dir_validate_calling_native_formal_correspondence_into(
     semantic_formals: @[|dir_car|::SemanticFormalSummary],
     native_params: @[|dir_car|::NativeParamSummary],
     callback_binder_count: u64,
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32,
     formal_counts: @mutable [u16]
 ) -> u8 {
@@ -328,13 +328,13 @@ public machine ev_dir_policy_reader_init(
 
 public machine ev_dir_row_kind_requires_runtime_consent(
     kind: u8
-) -> bool {
+) -> bool8 {
     |dir_pr|::row_kind_requires_runtime_consent(kind)
 }
 
 public machine ev_dir_primitive_is_integer(
     primitive_type: u8
-) -> bool {
+) -> bool8 {
     |dir_rce|::primitive_is_integer(primitive_type)
 }
 
@@ -394,13 +394,13 @@ public machine ev_dir_validate_structural_boolean_with_scratch(
 
 public machine ev_dir_is_power_of_two_u32(
     value: u32
-) -> bool {
+) -> bool8 {
     |dir_rps|::is_power_of_two_u32(value)
 }
 
 public machine ev_dir_label_is_valid(
     value: @[u8]
-) -> bool {
+) -> bool8 {
     |dir_tem|::label_is_valid(value)
 }
 
@@ -445,7 +445,7 @@ public machine ev_dir_binary_search_u64_slice(
     start: u64,
     len: u64,
     needle: u64
-) -> bool {
+) -> bool8 {
     |dir_bv|::binary_search_u64_slice(pool, start, len, needle)
 }
 
@@ -459,9 +459,9 @@ public machine ev_dir_policy_row_accepted_entry(
 public machine ev_dir_matches_owner(
     owner_kind: u8,
     owner_pkg: u64,
-    has_expected_pkg: bool,
+    has_expected_pkg: bool8,
     expected_pkg: u64
-) -> bool {
+) -> bool8 {
     |dir_pbv|::matches_owner(owner_kind, owner_pkg, has_expected_pkg, expected_pkg)
 }
 
@@ -469,6 +469,6 @@ public machine ev_dir_crash_guards_contain_truth(
     guards: @[|dir_pcv|::CrashGuardSummary],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     |dir_pcv|::crash_guards_contain_truth(guards, start, len)
 }

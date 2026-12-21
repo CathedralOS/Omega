@@ -6,13 +6,13 @@ use write_targets_and_overwrites.omg as wto;
 
 public machine tracks_views(
     kind: u64
-) -> bool {
+) -> bool8 {
     |sk|::tracks_views(kind)
 }
 
 public machine tracks_references(
     kind: u64
-) -> bool {
+) -> bool8 {
     |sk|::tracks_references(kind)
 }
 
@@ -30,9 +30,9 @@ public machine entry_inventory_scope(
 }
 
 public machine entry_template_admitted(
-    is_shared_input: bool,
-    has_symbolic_array: bool
-) -> bool {
+    is_shared_input: bool8,
+    has_symbolic_array: bool8
+) -> bool8 {
     |sk|::entry_template_admitted(is_shared_input, has_symbolic_array)
 }
 
@@ -63,7 +63,7 @@ public machine sseg_repr_view(
 public machine destination_overwrites_resident_slices(
     dest: @[|wto|::StructSeg],
     res: @[|wto|::StructSeg]
-) -> bool {
+) -> bool8 {
     |wto|::destination_overwrites_resident_slices(dest, res)
 }
 
@@ -72,7 +72,7 @@ public machine write_target_contains_slices(
     outer_segs: @[u64],
     inner: |wto|::WriteTargetHeader,
     inner_segs: @[u64]
-) -> bool {
+) -> bool8 {
     |wto|::write_target_contains_slices(outer, outer_segs, inner, inner_segs)
 }
 
@@ -90,7 +90,7 @@ public machine step_referent(
 public machine path_is_writable_slice(
     root_access: u64,
     steps: @[|wto|::PathAccessStep]
-) -> bool {
+) -> bool8 {
     |wto|::path_is_writable_slice(root_access, steps)
 }
 
@@ -98,7 +98,7 @@ public machine path_is_writable(
     root_access: u64,
     steps: [|wto|::PathAccessStep; 8],
     len: u64
-) -> bool
+) -> bool8
     requires len <= 8u64 {
     |wto|::path_is_writable(root_access, steps, len)
 }

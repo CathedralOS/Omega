@@ -20,9 +20,9 @@ public const CANDIDATE_KIND_CONFORMANCE_ROW: u32 = 1u32;
 public const CANDIDATE_KIND_ORDINARY_MACHINE: u32 = 2u32;
 
 public data UnreceivedCarrierCandidate [copy] {
-    has_type_parameters: bool;
-    has_data_owner: bool;
-    has_declaration_owner: bool;
+    has_type_parameters: bool8;
+    has_data_owner: bool8;
+    has_declaration_owner: bool8;
     parameter_count: u32;
     return_type: u32;
     bare_carrier_identity: u32;
@@ -40,22 +40,22 @@ public data OverloadCandidateRow [copy] {
     formal_count: u32;
     result_dispatch_set: u32;
     type_parameter_count: u32;
-    has_invalid_owner: bool;
-    formals_depend_on_own_binders: bool;
+    has_invalid_owner: bool8;
+    formals_depend_on_own_binders: bool8;
 }
 
 public data FormalParamRow [copy] {
     type_identity: u32;
     fixed_nominal_head: u32;
-    is_numeric_scalar_destination: bool;
-    is_boolean_destination: bool;
+    is_numeric_scalar_destination: bool8;
+    is_boolean_destination: bool8;
 }
 
 public data CallArgumentRow [copy] {
     inferred_type_identity: u32;
     fixed_nominal_head: u32;
-    has_anonymous_numeric_results: bool;
-    is_contextual_truth: bool;
+    has_anonymous_numeric_results: bool8;
+    is_contextual_truth: bool8;
 }
 
 public data OverloadSelectionResult [copy] {
@@ -70,7 +70,7 @@ public data OverloadGroupEntry [copy] {
 }
 
 public data DuplicateOverloadResult [copy] {
-    found: bool;
+    found: bool8;
     earliest_ordinal: u32;
     callable_identity: u32;
 }
@@ -81,15 +81,15 @@ public data TraitParentEdge [copy] {
 }
 
 public data CompatibilityCheck [copy] {
-    compatible: bool;
-    used_anonymous: bool;
+    compatible: bool8;
+    used_anonymous: bool8;
 }
 
 machine scan_unreceived_carrier(
     candidates: @[UnreceivedCarrierCandidate],
     argument_count: u32,
     cursor: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected_return: u32,
     selected_carrier: u32
 ) -> UnreceivedCarrierResult
@@ -104,11 +104,11 @@ machine scan_unreceived_carrier(
         },
         false -> {
             let row: UnreceivedCarrierCandidate = candidates[cursor];
-            let disallowed_owner: bool = row.has_type_parameters || row.has_data_owner || row.has_declaration_owner;
+            let disallowed_owner: bool8 = row.has_type_parameters || row.has_data_owner || row.has_declaration_owner;
             transition disallowed_owner {
                 true -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT },
                 false -> {
-                    let eligible: bool = (row.parameter_count == argument_count) && (row.return_type != CALL_SEL_ABSENT);
+                    let eligible: bool8 = (row.parameter_count == argument_count) && (row.return_type != CALL_SEL_ABSENT);
                     transition eligible {
                         false -> scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, has_selected, selected_return, selected_carrier),
                         true -> {
@@ -148,7 +148,7 @@ machine scan_excluded_by_operand(
     arguments: @[CallArgumentRow],
     formal_start: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires formal_start <= formals.length
     requires cursor <= arguments.length
     terminates by arguments.length - cursor {
@@ -162,7 +162,7 @@ machine scan_excluded_by_operand(
                     let formal_idx: u64 = formal_start + cursor;
                     let formal: FormalParamRow = formals[formal_idx];
                     let arg: CallArgumentRow = arguments[cursor];
-                    let mismatch: bool = (formal.fixed_nominal_head != CALL_SEL_ABSENT) && (arg.fixed_nominal_head != CALL_SEL_ABSENT) && (arg.fixed_nominal_head != formal.fixed_nominal_head);
+                    let mismatch: bool8 = (formal.fixed_nominal_head != CALL_SEL_ABSENT) && (arg.fixed_nominal_head != CALL_SEL_ABSENT) && (arg.fixed_nominal_head != formal.fixed_nominal_head);
                     transition mismatch {
                         true -> true,
                         false -> scan_excluded_by_operand(formals, arguments, formal_start, cursor + 1u64)
@@ -177,7 +177,7 @@ machine candidate_excluded_by_operand(
     formals: @[FormalParamRow],
     arguments: @[CallArgumentRow],
     formal_start: u32
-) -> bool {
+) -> bool8 {
     let start: u64 = formal_start as u64;
     transition start > formals.length {
         true -> false,
@@ -191,8 +191,8 @@ public machine match_call_argument(
     formal: FormalParamRow,
     argument: CallArgumentRow
 ) -> CompatibilityCheck {
-    let anonymous: bool = argument.has_anonymous_numeric_results && formal.is_numeric_scalar_destination;
-    let compatible: bool = match argument.is_contextual_truth {
+    let anonymous: bool8 = argument.has_anonymous_numeric_results && formal.is_numeric_scalar_destination;
+    let compatible: bool8 = match argument.is_contextual_truth {
         true -> formal.is_boolean_destination,
         false -> anonymous || (argument.inferred_type_identity != CALL_SEL_ABSENT && argument.inferred_type_identity == formal.type_identity)
     };
@@ -204,7 +204,7 @@ machine scan_candidate_compatibility(
     arguments: @[CallArgumentRow],
     formal_start: u64,
     cursor: u64,
-    used_anonymous: bool
+    used_anonymous: bool8
 ) -> CompatibilityCheck
     requires formal_start <= formals.length
     requires cursor <= arguments.length
@@ -243,16 +243,16 @@ machine check_candidate_compatibility(
 // current choice, replaces it, or ends the search with a conflict.
 data OverloadRequest [copy] {
     expected_dispatch: u32;
-    explicit_arity_present: bool;
+    explicit_arity_present: bool8;
     explicit_arity: u32;
-    is_trait_receiver: bool;
+    is_trait_receiver: bool8;
 }
 
 public data OverloadScan [copy] {
     selection: OverloadSelectionResult;
-    used_anonymous: bool;
+    used_anonymous: bool8;
     generic_requirement: u32;
-    has_concrete_alternative: bool;
+    has_concrete_alternative: bool8;
 }
 
 machine no_selection(
@@ -319,7 +319,7 @@ machine consider_overload(
     request: OverloadRequest,
     scan: OverloadScan
 ) -> OverloadScan {
-    let generic: bool = row.type_parameter_count > 0;
+    let generic: bool8 = row.type_parameter_count > 0;
     transition {
         (row.formal_count as u64) != arguments.length || row.result_dispatch_set != request.expected_dispatch -> scan,
         row.has_invalid_owner || row.target_symbol == CALL_SEL_ABSENT -> stop_selection(OVERLOAD_STATUS_UNRESOLVED),
@@ -381,9 +381,9 @@ public machine select_call_overload(
     formals: @[FormalParamRow],
     arguments: @[CallArgumentRow],
     expected_dispatch: u32,
-    explicit_arity_present: bool,
+    explicit_arity_present: bool8,
     explicit_arity: u32,
-    is_trait_receiver: bool
+    is_trait_receiver: bool8
 ) -> OverloadSelectionResult {
     let request: OverloadRequest = OverloadRequest {
         expected_dispatch: expected_dispatch,
@@ -399,7 +399,7 @@ machine scan_bucket_identity(
     cursor: u64,
     end: u64,
     identity: u32
-) -> bool
+) -> bool8
     requires cursor <= end
     requires end <= entries.length
     terminates by end - cursor {
@@ -418,9 +418,9 @@ machine scan_duplicate_overloads(
     entries: @[OverloadGroupEntry],
     cursor: u64,
     bucket_start: u64,
-    has_bucket: bool,
+    has_bucket: bool8,
     bucket_key: u32,
-    found: bool,
+    found: bool8,
     earliest_ordinal: u32,
     dup_identity: u32
 ) -> DuplicateOverloadResult
@@ -435,12 +435,12 @@ machine scan_duplicate_overloads(
             },
         false -> {
             let row: OverloadGroupEntry = entries[cursor];
-            let same_bucket: bool = has_bucket && (row.bucket_key == bucket_key);
-            let is_valid_id: bool = row.callable_identity != CALL_SEL_ABSENT;
-            let better_ordinal: bool = !found || (row.ordinal < earliest_ordinal);
+            let same_bucket: bool8 = has_bucket && (row.bucket_key == bucket_key);
+            let is_valid_id: bool8 = row.callable_identity != CALL_SEL_ABSENT;
+            let better_ordinal: bool8 = !found || (row.ordinal < earliest_ordinal);
             transition same_bucket {
                 true -> {
-                    let is_dup: bool = is_valid_id && better_ordinal && scan_bucket_identity(entries, bucket_start, cursor, row.callable_identity);
+                    let is_dup: bool8 = is_valid_id && better_ordinal && scan_bucket_identity(entries, bucket_start, cursor, row.callable_identity);
                     transition is_dup {
                         true -> scan_duplicate_overloads(entries, cursor + 1u64, bucket_start, true, row.bucket_key, true, row.ordinal, row.callable_identity),
                         false -> scan_duplicate_overloads(entries, cursor + 1u64, bucket_start, true, row.bucket_key, found, earliest_ordinal, dup_identity)
@@ -464,7 +464,7 @@ machine scan_slice_u32(
     cursor: u64,
     count: u64,
     target: u32
-) -> bool
+) -> bool8
     requires cursor <= count
     requires count <= values.length
     terminates by count - cursor {
@@ -495,12 +495,12 @@ machine expand_trait_edges(
         true -> visited_count,
         false -> {
             let edge: TraitParentEdge = edges[edge_cursor];
-            let matches: bool = (edge.trait_symbol == current_trait) && (edge.parent_symbol != CALL_SEL_ABSENT);
+            let matches: bool8 = (edge.trait_symbol == current_trait) && (edge.parent_symbol != CALL_SEL_ABSENT);
             transition matches {
                 false -> expand_trait_edges(edges, current_trait, edge_cursor + 1u64, visited_out, visited_count),
                 true -> {
-                    let already: bool = scan_slice_u32(@visited_out[..], 0u64, visited_count, edge.parent_symbol);
-                    let can_push: bool = !already && (visited_count < visited_out.length);
+                    let already: bool8 = scan_slice_u32(@visited_out[..], 0u64, visited_count, edge.parent_symbol);
+                    let can_push: bool8 = !already && (visited_count < visited_out.length);
                     transition can_push {
                         true -> {
                             visited_out[visited_count] = edge.parent_symbol;

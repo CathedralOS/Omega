@@ -19,14 +19,14 @@ public const ENTRY_MATCH_AMBIGUOUS_SUFFIX: u8 = 3u8;
 
 public data BoundaryClassificationResult [copy] {
     binding_kind: u8;
-    records_assumption: bool;
-    records_coverage_gap: bool;
+    records_assumption: bool8;
+    records_coverage_gap: bool8;
 }
 
 public data MachineNameMatchCandidate [copy] {
     machine_identity: u64;
-    matches_exact: bool;
-    matches_suffix: bool;
+    matches_exact: bool8;
+    matches_suffix: bool8;
 }
 
 public data EntryResolutionResult [copy] {
@@ -35,12 +35,12 @@ public data EntryResolutionResult [copy] {
 }
 
 public machine classify_outgoing_boundary(
-    has_imported_component: bool,
-    has_local_adapter: bool,
+    has_imported_component: bool8,
+    has_local_adapter: bool8,
     plan_binding_kind: u8,
-    has_replaceable_selection: bool,
-    has_native_binding: bool,
-    service_reach_is_installation_bound: bool
+    has_replaceable_selection: bool8,
+    has_native_binding: bool8,
+    service_reach_is_installation_bound: bool8
 ) -> BoundaryClassificationResult {
     match has_imported_component {
         true -> BoundaryClassificationResult {
@@ -123,7 +123,7 @@ machine resolve_named_entry_step(
     candidates: @[MachineNameMatchCandidate],
     candidate_count: u64,
     candidate_index: u64,
-    has_exact: bool,
+    has_exact: bool8,
     exact_machine: u64,
     suffix_count: u8,
     suffix_machine: u64
@@ -131,8 +131,7 @@ machine resolve_named_entry_step(
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
     requires suffix_count <= 2u8
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     match candidate_index < candidate_count {
         true -> {
             let candidate: MachineNameMatchCandidate = candidates[candidate_index];
@@ -196,8 +195,7 @@ public machine resolve_named_entry_single_pass(
     candidates: @[MachineNameMatchCandidate],
     candidate_count: u64
 ) -> EntryResolutionResult
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     resolve_named_entry_step(candidates, candidate_count, 0u64, false, 0u64, 0u8, 0u64)
 }
 
@@ -207,7 +205,7 @@ public machine is_complete_empty_bound(
     service_count: u64,
     port_write_count: u64,
     register_access_count: u64
-) -> bool {
+) -> bool8 {
     coverage_gap_count == 0u64 && operation_count == 0u64 && service_count == 0u64 && port_write_count == 0u64 && register_access_count == 0u64
 }
 
@@ -224,12 +222,11 @@ machine classify_u64_order_loop(
     values: @[u64],
     count: u64,
     idx: u64,
-    saw_dup: bool
+    saw_dup: bool8
 ) -> u8
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false ->
             match saw_dup {
@@ -258,8 +255,7 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -296,8 +292,7 @@ machine build_u64_heap(
 )
     requires heap_size <= values.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -313,8 +308,7 @@ machine extract_u64_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -332,8 +326,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -353,8 +346,7 @@ machine dedup_sorted_u64_loop(
     requires read_idx <= count
     requires write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx < count {
         false -> write_idx,
         true -> {
@@ -384,8 +376,7 @@ public machine sort_dedup_u64(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count > 1u64 {
         false -> count,
         true -> {
@@ -410,11 +401,10 @@ machine visited_contains_u64(
     visited_len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires visited_len <= visited.length
     requires idx <= visited_len
-    terminates by visited_len - idx
-{
+    terminates by visited_len - idx {
     match idx < visited_len {
         false -> false,
         true ->
@@ -426,7 +416,7 @@ machine visited_contains_u64(
 }
 
 public data ServiceClosureResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -441,8 +431,7 @@ machine push_parents_to_stack(
     requires offset <= len
     requires sp <= stack.length
     ensures result.count <= stack.length
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> ServiceClosureResult { ok: true, count: sp },
         false ->
@@ -471,8 +460,7 @@ machine collect_closure_dfs(
     requires visited_len <= visited.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 {
         true -> ServiceClosureResult { ok: true, count: out_len },
         false ->
@@ -545,8 +533,7 @@ public machine collect_service_closure_ids(
     budget: u64
 ) -> ServiceClosureResult
     requires out_len <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match root_id < services.length && out_len < out.length {
         false -> ServiceClosureResult { ok: false, count: out_len },
         true -> {

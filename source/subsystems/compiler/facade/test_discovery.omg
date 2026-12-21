@@ -7,7 +7,7 @@ public const ENTRY_CAPACITY: u64 = |driver|::ENTRY_CAPACITY;
 public data Entry [copy] {
     requirement: u32;
     symbol: u32;
-    direct: bool;
+    direct: bool8;
 }
 
 public data Discovery [copy] {

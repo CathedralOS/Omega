@@ -25,26 +25,25 @@ public trait BuildConsentTests {
 public data ConsentTestFn = machine(bufs: @mutable ConsentTestBufs) crashes? Trap;
 
 public machine with_consent_bufs<const Test: ConsentTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ConsentTestBufs;
     Test(@mutable bufs);
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -53,8 +52,7 @@ public machine test_network_scope_validation_and_canonical_loopback(
     bufs: @mutable ConsentTestBufs
 )
     satisfies BuildConsentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid IPv4 loopback with 0-byte payload limit.
     let p_v4_lo: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 0u16);
     require_true(p_v4_lo.err == |req|::PEER_OK);
@@ -165,8 +163,7 @@ public machine test_network_peer_record_storage_wire_roundtrip(
     bufs: @mutable ConsentTestBufs
 )
     satisfies BuildConsentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // IPv4 wire layout check: tag(0) + seq(4) + 127.0.0.1 + port(8080 = 0x1f90) + max(512 = 0x0200).
     let p4: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 512u16);
     require_true(p4.err == |req|::PEER_OK);
@@ -239,8 +236,7 @@ public machine test_assigning_product_target_preserves_grants_and_profile(
     bufs: @mutable ConsentTestBufs
 )
     satisfies BuildConsentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable base_bounds: |req|::RestrictedBuildBounds;
     base_bounds.required_outputs = |req|::TextRange { start: 0u64, end: 11u64 };
     base_bounds.artifact_only = true;

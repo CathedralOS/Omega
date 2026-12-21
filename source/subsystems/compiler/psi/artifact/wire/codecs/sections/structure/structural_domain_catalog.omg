@@ -39,18 +39,18 @@ public data StructuralDomainRow [copy] {
     end: u64;
     id: u64;
     semantic_domain: u64;
-    has_required_memberships: bool;
+    has_required_memberships: bool8;
     required_membership_count: u64;
-    complete_predicate_theory: bool;
+    complete_predicate_theory: bool8;
     identity: u32;
     carrier: u64;
     subject_identity: u32;
-    has_predicate: bool;
+    has_predicate: bool8;
     byte_predicate_mask: u8;
-    has_content_projection: bool;
-    has_establishment_routes: bool;
+    has_content_projection: bool8;
+    has_establishment_routes: bool8;
     route_count: u64;
-    has_access_policy: bool;
+    has_access_policy: bool8;
 }
 
 public data DomainCatalogResult [copy] {
@@ -67,13 +67,13 @@ public data EstablishmentRouteWire [copy] {
 
 machine is_valid_byte_predicate_mask(
     mask: u8
-) -> bool {
+) -> bool8 {
     mask == BYTE_PREDICATE_NONE || mask == BYTE_PREDICATE_VALID_UTF8 || mask == BYTE_PREDICATE_NO_NUL || mask == BYTE_PREDICATE_ASCII_ONLY || mask == BYTE_PREDICATE_NON_EMPTY
 }
 
 machine is_valid_route_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == ROUTE_CHECKED_REQUIREMENT || tag == ROUTE_EXACT_MACHINE || tag == ROUTE_BOUNDARY_REQUIREMENT
 }
 
@@ -87,13 +87,13 @@ public machine encode_structural_domain_minimal(
     buffer: @mutable [u8],
     domain_id: u64,
     semantic_domain: u64,
-    has_required_memberships: bool,
+    has_required_memberships: bool8,
     required_memberships: @[u64],
     identity: u32,
     carrier: u64,
     subject_identity: u32,
     byte_predicate_mask: u8,
-    has_establishment_routes: bool,
+    has_establishment_routes: bool8,
     establishment_routes: @[EstablishmentRouteWire]
 ) -> u8 {
     let start_offset: u64 = writer.offset;
@@ -936,7 +936,7 @@ machine decode_operand_structural_path(
         path_reader: @mutable |wire|::WireReader,
         path_bytes: @[u8],
         remaining_segments: u64,
-        saw_forbidden_segment: bool
+        saw_forbidden_segment: bool8
     ) -> u8
         terminates by remaining_segments {
         match remaining_segments == 0u64 {
@@ -954,7 +954,7 @@ machine decode_operand_structural_path(
                         match segment_result.status == |codec|::CODEC_OK {
                             false -> segment_result.status,
                             true -> {
-                                let is_forbidden: bool = tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS;
+                                let is_forbidden: bool8 = tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS;
                                 decode_operand_path_segments(path_reader, path_bytes, remaining_segments - 1u64, saw_forbidden_segment || is_forbidden)
                             }
                         }
@@ -1037,7 +1037,7 @@ machine read_atomic_permissions_any(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_flags: u64,
-    any_flag_set: bool
+    any_flag_set: bool8
 ) -> |wire|::ReadBoolResult
     terminates by remaining_flags {
     match remaining_flags == 0u64 {
@@ -1055,10 +1055,10 @@ machine read_atomic_permissions_any(
 // Mirrors access_vocabulary::ObservationDemand::from_stored_permissions.
 machine validate_observation_family_permissions(
     observation_family: u8,
-    allows_read: bool,
-    allows_take: bool,
-    allows_write: bool,
-    allows_any_atomic: bool
+    allows_read: bool8,
+    allows_take: bool8,
+    allows_write: bool8,
+    allows_any_atomic: bool8
 ) -> u8 {
     transition {
         observation_family == OBSERVATION_FAMILY_STABLE || observation_family == OBSERVATION_FAMILY_STABLE_SWAP ->

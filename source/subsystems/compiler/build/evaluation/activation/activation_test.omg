@@ -17,11 +17,10 @@ public trait BuildEvaluationActivationTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -32,8 +31,7 @@ machine require_true(
 
 public machine test_dependency_source_join_and_demanded_lookup()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requests: [|source_join|::DependencyRequestSummary; 3] = [
         |source_join|::DependencyRequestSummary {
             is_dependency_request: true,
@@ -322,8 +320,7 @@ public machine test_dependency_source_join_and_demanded_lookup()
 
 public machine test_preparation_artifact_only_successor_and_native_exports()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let selections_mixed: [|preparation|::ProductSelectionSummary; 2] = [
         |preparation|::ProductSelectionSummary {
             operation: |preparation|::BUILD_OPERATION_NATIVE_BINDING,
@@ -406,8 +403,7 @@ public machine test_preparation_artifact_only_successor_and_native_exports()
 
 public machine test_project_destination_and_provider_installation()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_APPLICATION));
     require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
     require_true(!|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE));
@@ -472,8 +468,7 @@ public machine test_project_destination_and_provider_installation()
 
 public machine test_activation_lifecycle_and_project_coordinator()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let step_done: |lifecycle_and_coordinator|::ActivationStepTransition = |lifecycle_and_coordinator|::advance_activation_state(
         |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
         |lifecycle_and_coordinator|::INTERPRETER_STATUS_COMPLETE_UNIT,
@@ -548,8 +543,7 @@ public machine test_activation_lifecycle_and_project_coordinator()
 
 public machine test_build_arguments_retain_ordered_contents_on_the_selected_receiver()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust-emitted rows 2 through 5 for the byte view, element views and
     // Receiver<'storage> { other: u64; arguments: @'storage[@'storage[u8]]; }.
     // Retain the original field IDs and the two field names used for lookup.
@@ -633,8 +627,7 @@ public machine test_build_arguments_retain_ordered_contents_on_the_selected_rece
 
 public machine test_proof_default_uses_the_selected_record_and_leaf()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust-emitted packed records Policy { other: bool; index_expansion_terms: u64; }
     // and Receiver { unrelated: u64; proof: Policy; }. Keep the declaration
     // IDs and descriptors and the four field names used by these rows.
@@ -691,8 +684,7 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
 
 public machine test_collect_accepted_build_bodies_filters_visibility_instantiation_and_scope()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable owner_digest: [u8; 32];
     owner_digest[0u64] = 3u8;
     owner_digest[31u64] = 3u8;
@@ -794,8 +786,7 @@ public machine test_collect_accepted_build_bodies_filters_visibility_instantiati
 
 public machine test_wired_all_activation_entrypoints()
     satisfies BuildEvaluationActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. arguments + proof_policy (empty semantic tables return Absent cleanly)
     let empty_bytes: [u8; 0] = [];
     let empty_ids: [|prefix|::IdentitySlot; 0] = [];
@@ -812,13 +803,13 @@ public machine test_wired_all_activation_entrypoints()
         @mutable empty_vals[..],
         @mutable empty_back[..]
     );
-    let iv_absent: bool = match iv {
+    let iv_absent: bool8 = match iv {
         |arguments|::InitialValues::Absent -> true,
         _ -> false
     };
     require_true(iv_absent);
     let pp: |proof_policy|::ProofPolicyOverride = |act_ep|::act_default_proof_policy_override(@empty_bytes[..], @empty_ids[..], @empty_recs[..], 1u64);
-    let pp_absent: bool = match pp {
+    let pp_absent: bool8 = match pp {
         |proof_policy|::ProofPolicyOverride::Absent -> true,
         _ -> false
     };

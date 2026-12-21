@@ -28,7 +28,7 @@ public data OwnedCleanupInvocation [copy] {
 
 public data CleanupModuleInvocationSummary [copy] {
     callee: u64;
-    has_required_contract: bool;
+    has_required_contract: bool8;
     structural_argument_count: u64;
     subject: StructuralArgumentRef;
     claim_transfers: |borrows|::Span;

@@ -54,10 +54,10 @@ public data SourceLineageView [copy] {
     // Bundled: a=directory, digest=library
     // Workspace: a=member_path
     // ExternalLocal: a=canonical_absolute_path
-    has_a: bool;
+    has_a: bool8;
     a: TextSpan;
     b: TextSpan;
-    has_port: bool;
+    has_port: bool8;
     port: u16;
     c: TextSpan;
     digest: [u8; 32];
@@ -75,7 +75,7 @@ public data ResolutionView [copy] {
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         _ -> scan(a, b, 0u64)
@@ -85,7 +85,7 @@ public machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         terminates by a.length - i {
         transition i < a.length {
@@ -184,7 +184,7 @@ machine has_remaining_capacity(
     written_len: u64,
     buffer_len: u64,
     needed_bytes: u64
-) -> bool {
+) -> bool8 {
     written_len <= buffer_len && needed_bytes <= buffer_len - written_len
 }
 
@@ -457,7 +457,7 @@ public machine writer_push_quoted(
 }
 
 machine measure_opt_quoted(
-    present: bool,
+    present: bool8,
     pool: @[u8],
     sp: TextSpan
 ) -> RenderMeasureResult {
@@ -472,7 +472,7 @@ machine measure_opt_quoted(
 }
 
 machine measure_opt_u16(
-    present: bool,
+    present: bool8,
     value: u16
 ) -> u64
     ensures result <= 26u64 {
@@ -485,7 +485,7 @@ machine measure_opt_u16(
 machine push_opt_quoted(
     w: @mutable TextWriter,
     buf: @mutable [u8],
-    present: bool,
+    present: bool8,
     pool: @[u8],
     sp: TextSpan
 ) -> u8 {
@@ -514,7 +514,7 @@ machine push_opt_quoted(
 machine push_opt_u16(
     w: @mutable TextWriter,
     buf: @mutable [u8],
-    present: bool,
+    present: bool8,
     value: u16
 ) -> u8 {
     let p_none: [u8; 4] = "None";
@@ -539,7 +539,7 @@ public machine measure_checked_context(
     prefix: @[u8],
     purpose: u8,
     target_name: @[u8],
-    has_exec: bool,
+    has_exec: bool8,
     exec_name: @[u8]
 ) -> RenderMeasureResult {
     match purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD {
@@ -570,7 +570,7 @@ public machine render_checked_context(
     prefix: @[u8],
     purpose: u8,
     target_name: @[u8],
-    has_exec: bool,
+    has_exec: bool8,
     exec_name: @[u8]
 ) -> u8 {
     let measured: RenderMeasureResult = measure_checked_context(prefix, purpose, target_name, has_exec, exec_name);
@@ -654,7 +654,7 @@ public machine measure_source_lineage(
                     )
             },
         2u8 -> {
-            let git_tags_ok: bool = (git_fields == GIT_FIELDS_POSITIONAL || git_fields == GIT_FIELDS_LABELLED) && lineage.git_transport <= GIT_TRANSPORT_SCP;
+            let git_tags_ok: bool8 = (git_fields == GIT_FIELDS_POSITIONAL || git_fields == GIT_FIELDS_LABELLED) && lineage.git_transport <= GIT_TRANSPORT_SCP;
             match !git_tags_ok {
                 true -> RenderMeasureResult { status: RENDER_ERR_INVALID_INPUT, bytes: 0u64 },
                 _ ->
@@ -771,7 +771,7 @@ public machine render_source_lineage(
                             let lbl_host: [u8; 5] = "host ";
                             let lbl_port: [u8; 5] = "port ";
                             let lbl_path: [u8; 5] = "path ";
-                            let labelled: bool = git_fields == GIT_FIELDS_LABELLED;
+                            let labelled: bool8 = git_fields == GIT_FIELDS_LABELLED;
                             match lineage.b.start <= pool.length && lineage.b.len <= pool.length - lineage.b.start && lineage.c.start <= pool.length
                                     && lineage.c.len <= pool.length - lineage.c.start {
                                 false -> RENDER_ERR_CAPACITY,
@@ -961,7 +961,7 @@ public machine measure_resolution(
     prefix: @[u8],
     res: @ResolutionView
 ) -> RenderMeasureResult {
-    let valid: bool = res.kind <= RES_EXTERNAL_LOCAL && (res.kind != RES_GIT || (res.commit_len <= 32u64 && res.tree_len <= 32u64));
+    let valid: bool8 = res.kind <= RES_EXTERNAL_LOCAL && (res.kind != RES_GIT || (res.commit_len <= 32u64 && res.tree_len <= 32u64));
     match !valid {
         true -> RenderMeasureResult { status: RENDER_ERR_INVALID_INPUT, bytes: 0u64 },
         _ -> {

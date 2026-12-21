@@ -7,7 +7,7 @@ use model/structural_qualifications.omg as sq;
 use model/default_requirements.omg as dr;
 
 public data ContainerLengthResult [copy] {
-    has_container: bool;
+    has_container: bool8;
     len: u64;
 }
 
@@ -202,7 +202,7 @@ public machine unauthorized_routed_domain(
 public machine default_req_eq(
     a: |sq|::DefaultRequirement,
     b: |sq|::DefaultRequirement
-) -> bool {
+) -> bool8 {
     a.root == b.root && a.path_start == b.path_start && a.path_len == b.path_len && |sq|::default_requirement_same_clause(a, b)
 }
 
@@ -211,7 +211,7 @@ public machine req_list_contains_loop(
     count: u64,
     target: |sq|::DefaultRequirement,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= reqs.length
     terminates by reqs.length - idx {
     transition (idx >= count || idx >= reqs.length) {
@@ -329,7 +329,7 @@ public machine displayed_container_length(
     path: @[|sq|::PathSegment],
     start: u64,
     len: u64,
-    strict: bool
+    strict: bool8
 ) -> ContainerLengthResult {
     transition (!strict) {
         true -> ContainerLengthResult { has_container: true, len: len },
@@ -348,7 +348,7 @@ public machine relative_crosses_boundary_loop(
     start: u64,
     total_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= total_len
     terminates by total_len - idx {
     transition (idx >= total_len || start >= path.length || total_len > path.length - start) {
@@ -368,7 +368,7 @@ public machine owner_demand(
     start: u64,
     total_len: u64,
     prefix_len: u64,
-    changes_member: bool
+    changes_member: bool8
 ) -> u8 {
     transition ((changes_member || prefix_len < total_len) && (prefix_len >= total_len || !relative_crosses_boundary_loop(path, start, total_len, prefix_len))) {
         true -> |dr|::DEMAND_PARTIAL_WRITE,
@@ -385,7 +385,7 @@ public machine path_has_fixed_range_with_projected_loop(
     proj_len: u64,
     decl_paths: @[|sq|::PathSegment],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len || start >= path.length || len > path.length - start) {
@@ -415,7 +415,7 @@ public machine check_window_element_domains_ok(
     path: @[|sq|::PathSegment],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     transition (root_m.projected_len == 0u64) {
         true -> true,
         false -> !path_has_fixed_range_with_projected_loop(path, start, len, projected, root_m.projected_start, root_m.projected_len, decl_paths, 0u64)

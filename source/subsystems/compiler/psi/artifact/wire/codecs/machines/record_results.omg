@@ -80,7 +80,7 @@ machine bind(
     block: u64,
     source: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length && source > 0 && source <= locals.slots.length
     terminates by fields.length - index {
     let home: |homes|::Place = locals.slots[source - 1];
@@ -109,7 +109,7 @@ machine publish(
     fields: @[|predicates|::Field],
     output: @mutable [|ranges|::ScalarInterval],
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length
     terminates by fields.length - index {
     transition {

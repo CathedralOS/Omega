@@ -6,8 +6,8 @@
 use affine_frontier.omg as af;
 
 public data CompleteComponentPrefix [copy] {
-    ok: bool;
-    has_component: bool;
+    ok: bool8;
+    has_component: bool8;
     prefix: |af|::PathKey;
     linear_claims_under_prefix: u64;
 }
@@ -35,7 +35,7 @@ machine count_claims(
     index: u64,
     place: u64,
     prefix: |af|::PathKey,
-    has_component: bool,
+    has_component: bool8,
     whole_count: u64,
     component_count: u64
 ) -> CompleteComponentPrefix
@@ -60,7 +60,7 @@ machine count_claims(
             count_claims(claims, index + 1u64, place, prefix, has_component, whole_count, component_count),
         _ -> {
             let path: |af|::PathKey = claims[index].path;
-            let covered: bool = has_component && !(path.len < prefix.len && |af|::path_starts_with(prefix, path));
+            let covered: bool8 = has_component && !(path.len < prefix.len && |af|::path_starts_with(prefix, path));
             transition {
                 claims[index].multiplicity != |af|::MULT_LINEAR -> count_claims(claims, index + 1u64, place, prefix, covered, whole_count, component_count),
                 covered && |af|::path_starts_with(path, prefix) ->

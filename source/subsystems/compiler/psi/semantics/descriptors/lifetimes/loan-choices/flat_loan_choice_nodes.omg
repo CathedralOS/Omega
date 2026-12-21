@@ -24,7 +24,7 @@ public data FlatLoanChoiceEntry [copy] {
 }
 
 public data FlatLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -35,7 +35,7 @@ public data FlatInsertResult [copy] {
 }
 
 public data FlatTakeRootResult [copy] {
-    found: bool;
+    found: bool8;
     entry: FlatLoanChoiceEntry;
     new_len: u64;
 }
@@ -74,7 +74,7 @@ machine nodes_strictly_sorted_step(
     nodes: @[FlatLoanChoiceEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= len && len <= nodes.length
     terminates by len - idx {
     transition idx < len {
@@ -90,7 +90,7 @@ machine nodes_strictly_sorted_step(
 machine nodes_strictly_sorted(
     nodes: @[FlatLoanChoiceEntry],
     len: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     match len <= 1u64 {
         true -> true,
@@ -250,7 +250,7 @@ public machine take_root_loan_choice(
 public machine flat_includes_incoming(
     nodes: @[FlatLoanChoiceEntry],
     len: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     scan(nodes, len, 0u64)
 
@@ -258,7 +258,7 @@ public machine flat_includes_incoming(
         xs: @[FlatLoanChoiceEntry],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= xs.length
         requires idx <= n
         terminates by n - idx {
@@ -279,8 +279,8 @@ public machine verify_flat_inductive_grounding(
     nodes: @[FlatLoanChoiceEntry],
     len: u64,
     arrival_sources: @[LoanChoiceKey],
-    grounded: @mutable [bool]
-) -> bool
+    grounded: @mutable [bool8]
+) -> bool8
     requires len <= nodes.length
     requires len <= grounded.length {
     match nodes_strictly_sorted(nodes, len) {
@@ -295,7 +295,7 @@ public machine verify_flat_inductive_grounding(
     machine init_base(
         xs: @[FlatLoanChoiceEntry],
         n: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64
     )
         reaches none
@@ -320,9 +320,9 @@ public machine verify_flat_inductive_grounding(
         xs: @[FlatLoanChoiceEntry],
         n: u64,
         slice: @[LoanChoiceKey],
-        flags: @[bool],
+        flags: @[bool8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= xs.length
         requires n <= flags.length
         requires idx <= slice.length
@@ -343,17 +343,17 @@ public machine verify_flat_inductive_grounding(
         xs: @[FlatLoanChoiceEntry],
         n: u64,
         srcs: @[LoanChoiceKey],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires n <= xs.length
         requires n <= flags.length
         requires idx <= n
         terminates by n - idx {
         match idx < n {
             true -> {
-                let step_changed: bool = match !flags[idx] && xs[idx].node_kind == |lc|::NODE_KIND_ARRIVALS {
+                let step_changed: bool8 = match !flags[idx] && xs[idx].node_kind == |lc|::NODE_KIND_ARRIVALS {
                     true -> {
                         let s: u64 = xs[idx].arrival_start;
                         let c: u64 = xs[idx].arrival_count;
@@ -387,7 +387,7 @@ public machine verify_flat_inductive_grounding(
         xs: @[FlatLoanChoiceEntry],
         n: u64,
         srcs: @[LoanChoiceKey],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         rounds: u64
     )
         reaches none
@@ -408,10 +408,10 @@ public machine verify_flat_inductive_grounding(
     }
 
     machine all_grounded(
-        flags: @[bool],
+        flags: @[bool8],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= flags.length
         requires idx <= n
         terminates by n - idx {
@@ -446,7 +446,7 @@ machine target_position_less_than(
     left_ordinal: u32,
     right_block_id: u64,
     right_ordinal: u32
-) -> bool {
+) -> bool8 {
     match left_block_id != right_block_id {
         true -> left_block_id < right_block_id,
         false -> left_ordinal < right_ordinal
@@ -457,7 +457,7 @@ machine is_predecessor_edges_sorted(
     edges: @[FlowPredecessorEdge],
     edge_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length && idx <= edge_count
     terminates by edge_count - idx {
     transition idx < edge_count {
@@ -1055,7 +1055,7 @@ machine edges_nondecreasing_step(
     edges: @[FlowPredecessorEdge],
     edge_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= edge_count && edge_count <= edges.length
     terminates by edge_count - idx {
     transition idx < edge_count {
@@ -1076,7 +1076,7 @@ machine edges_nondecreasing_step(
 machine edges_nondecreasing_by_target(
     edges: @[FlowPredecessorEdge],
     edge_count: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length {
     match edge_count <= 1u64 {
         true -> true,
@@ -1253,7 +1253,7 @@ public machine finalize_sorted_loan_choices(
         rows: @[FlatLoanChoiceEntry],
         limit: u64,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
         terminates by limit - row_index {
         transition row_index < limit {

@@ -23,10 +23,10 @@ public machine write(
     entry: @[u8],
     rows: @[|output|::Directory],
     portable_manifest: @[u8],
-    floor_only: bool,
-    verify: bool,
-    windows: bool
-) -> bool
+    floor_only: bool8,
+    verify: bool8,
+    windows: bool8
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
@@ -44,7 +44,7 @@ public machine write(
 
 machine refused(
     path: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     report_error(path, "")
 }
@@ -52,7 +52,7 @@ machine refused(
 machine report_error(
     path: @[u8],
     detail: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     |err|::ErrorConsole::write("cannot write compile report to `");
     |err|::ErrorConsole::write(path);
@@ -70,10 +70,10 @@ machine write_path(
     entry: @[u8],
     rows: @[|output|::Directory],
     portable_manifest: @[u8],
-    floor_only: bool,
-    verify: bool,
-    windows: bool
-) -> bool
+    floor_only: bool8,
+    verify: bool8,
+    windows: bool8
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates? {
@@ -95,10 +95,10 @@ machine publish(
     entry: @[u8],
     rows: @[|output|::Directory],
     portable_manifest: @[u8],
-    floor_only: bool,
-    verify: bool,
-    windows: bool
-) -> bool
+    floor_only: bool8,
+    verify: bool8,
+    windows: bool8
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
@@ -106,7 +106,7 @@ machine publish(
     transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
-            let written: bool = blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, 0);
+            let written: bool8 = blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, 0);
             let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
             match written && closed in |fs|::UnitResult::Ok {
                 true -> true,
@@ -121,11 +121,11 @@ machine write_rows(
     entry: @[u8],
     rows: @[|output|::Directory],
     portable_manifest: @[u8],
-    floor_only: bool,
-    verify: bool,
-    windows: bool,
+    floor_only: bool8,
+    verify: bool8,
+    windows: bool8,
     index: u64
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates?
@@ -146,10 +146,10 @@ machine write_row(
     entry: @[u8],
     row: @|output|::Directory,
     portable_manifest: @[u8],
-    floor_only: bool,
-    verify: bool,
-    windows: bool
-) -> bool
+    floor_only: bool8,
+    verify: bool8,
+    windows: bool8
+) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates? {
@@ -194,9 +194,9 @@ machine write_check(
     entry: @[u8],
     target: u8,
     selected_files: u64,
-    floor_only: bool,
-    verify: bool
-) -> bool
+    floor_only: bool8,
+    verify: bool8
+) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates? {
@@ -264,7 +264,7 @@ machine write_psi(
     psi_path: @[u8],
     target: u8,
     portable_manifest: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates? {
@@ -299,8 +299,8 @@ machine write_native(
     file: |fs|::File,
     directory: @[u8],
     target: u8,
-    windows: bool
-) -> bool
+    windows: bool8
+) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates? {

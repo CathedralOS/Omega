@@ -23,7 +23,7 @@ public data Role [copy] {
 machine current(
     session: @|installed|::Session,
     index: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = session.groups.count;
     let activation: u64 = session.last_activation;
     transition {

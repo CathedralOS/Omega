@@ -59,7 +59,7 @@ machine stage_label(
 
 public machine stage_is_valid(
     stage_id: u16
-) -> bool {
+) -> bool8 {
     stage_id >= 1u16 && stage_id <= STAGE_COUNT
 }
 
@@ -105,7 +105,7 @@ public machine stage_matches_label(
     buf: @[u8],
     buf_off: u64,
     buf_len: u64
-) -> bool {
+) -> bool8 {
     let label: @[u8] = stage_label(stage_id);
     transition buf_len != 0u64 && buf_len == label.length && buf_off <= buf.length && label.length <= buf.length - buf_off {
         true -> equal(label, buf, buf_off, 0u64),
@@ -117,7 +117,7 @@ public machine stage_matches_label(
         buf: @[u8],
         start: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= buf.length, label.length <= buf.length - start, idx <= label.length
         reaches none
         terminates by label.length - idx {

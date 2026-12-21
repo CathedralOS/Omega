@@ -25,7 +25,7 @@ machine strictly_increasing_step(
     keys: @[u64],
     bound: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= bound
     terminates by bound - index {
     match index >= bound || index >= keys.length {
@@ -45,7 +45,7 @@ machine strictly_increasing_step(
 public machine validate_strictly_increasing_keys(
     keys: @[u64],
     count: u64
-) -> bool {
+) -> bool8 {
     match count > keys.length {
         true -> false,
         false -> strictly_increasing_step(keys, count, 0u64)
@@ -76,7 +76,7 @@ machine binary_search_u64_step(
     lo: u64,
     span: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires lo <= sorted.length && span <= sorted.length - lo
     terminates by span {
     match span == 0u64 {
@@ -108,7 +108,7 @@ machine slice_contains_u64(
     len: u64,
     index: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires len <= values.length && index <= len
     terminates by len - index {
     transition index < len {
@@ -139,7 +139,7 @@ machine match_resume_step(
         true -> matched_len,
         false -> {
             let pkg: u64 = accepted_pkgs[index];
-            let already_matched: bool = slice_contains_u64(@out_matched[..], matched_len, 0u64, pkg);
+            let already_matched: bool8 = slice_contains_u64(@out_matched[..], matched_len, 0u64, pkg);
             let next_len: u64 = match !already_matched && binary_search_u64_step(requested_keys, 0u64, requested_bound, pkg) {
                 true ->
                     match matched_len >= out_matched.length {
@@ -157,10 +157,10 @@ machine match_resume_step(
 }
 
 public machine match_resume_updates(
-    has_refresh: bool,
+    has_refresh: bool8,
     requested_keys: @[u64],
     requested_count: u64,
-    has_accepted: bool,
+    has_accepted: bool8,
     accepted_pkgs: @[u64],
     accepted_count: u64,
     out_matched: @mutable [u64]
@@ -254,7 +254,7 @@ machine binary_search_u64_index(
 }
 
 machine clear_bools(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     bound: u64,
     idx: u64
 )
@@ -275,7 +275,7 @@ machine match_resume_indexed_step(
     accepted_pkgs: @[u64],
     accepted_bound: u64,
     index: u64,
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     out_matched: @mutable [u64],
     matched_len: u64
 ) -> u64
@@ -315,13 +315,13 @@ machine match_resume_indexed_step(
 // (at least `requested_count` entries; dirty flags are cleared internally) instead of
 // O(R) linear scans over `out_matched` per accepted package. Preserves discovery order.
 public machine match_resume_updates_indexed(
-    has_refresh: bool,
+    has_refresh: bool8,
     requested_keys: @[u64],
     requested_count: u64,
-    has_accepted: bool,
+    has_accepted: bool8,
     accepted_pkgs: @[u64],
     accepted_count: u64,
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     out_matched: @mutable [u64]
 ) -> ResumeMatchResult {
     match !has_refresh {

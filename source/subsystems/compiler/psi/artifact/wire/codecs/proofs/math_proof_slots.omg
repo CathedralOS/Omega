@@ -36,7 +36,7 @@ public data MpOpSlotInput [copy] {
     op_id: u64;
     callee_id: u64;
     callee_decl_hash: u64;
-    has_math: bool;
+    has_math: bool8;
     formals_sig: u64;
     actuals_len: u32;
     formals_len: u32;
@@ -50,11 +50,11 @@ public data MpBlockInput [copy] {
     term_kind: u8;
     edge_a: u64;
     target_a: u64;
-    has_math_a: bool;
+    has_math_a: bool8;
     actuals_a: u32;
     edge_b: u64;
     target_b: u64;
-    has_math_b: bool;
+    has_math_b: bool8;
     actuals_b: u32;
 }
 
@@ -104,7 +104,7 @@ public data MpSlotScratch {
     actual_len: u64;
     expected_slots: [MpSlotRecord; 32];
     expected_len: u64;
-    matched: [bool; 32];
+    matched: [bool8; 32];
 }
 
 // The slab can end at byte 256. Links store row index + 1 (1..32),
@@ -131,8 +131,8 @@ public data MpBindModulesResult [copy] {
 }
 
 data MpCollectResult [copy] {
-    ok: bool;
-    overflow: bool;
+    ok: bool8;
+    overflow: bool8;
     len: u64;
 }
 
@@ -216,7 +216,7 @@ machine mp_bytes_eq_slice(
     a: @[u8],
     b: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && byte_index <= a.length
     reaches none
     terminates by a.length - byte_index {
@@ -269,7 +269,7 @@ machine mp_probe_chain_slice(
             let row_index: u64 = link - 1u64;
             transition row_index < count && row_index < row_hashes.length && row_index < previous.length && row_index + 1u64 < row_offsets.length {
                 true -> {
-                    let hit: bool = match row_hashes[row_index] == hash {
+                    let hit: bool8 = match row_hashes[row_index] == hash {
                         true -> {
                             let start: u64 = row_offsets[row_index];
                             let end: u64 = row_offsets[row_index + 1u64];
@@ -382,7 +382,7 @@ machine mp_probe_chain(
             let row_index: u64 = (link as u64) - 1u64;
             transition row_index < interner.count && row_index < MP_MAX_ITEMS {
                 true -> {
-                    let hit: bool = match interner.row_hashes[row_index] == hash {
+                    let hit: bool8 = match interner.row_hashes[row_index] == hash {
                         true -> {
                             let start: u64 = interner.row_offsets[row_index] as u64;
                             let end: u64 = interner.row_offsets[row_index + 1u64] as u64;
@@ -1061,7 +1061,7 @@ machine mp_collect_edge_slot_slice(
     kind: u8,
     edge_id: u64,
     target_id: u64,
-    has_math: bool,
+    has_math: bool8,
     actuals_len: u32,
     out: @mutable [MpSlotRecord],
     out_len: u64
@@ -1293,7 +1293,7 @@ machine mp_collect_machines_slice(
 }
 
 machine mp_clear_matched_slice(
-    matched: @mutable [bool],
+    matched: @mutable [bool8],
     i: u64,
     limit: u64
 )
@@ -1312,7 +1312,7 @@ machine mp_clear_matched_slice(
 machine mp_bind_slot_pair(
     a: MpSlotRecord,
     b: MpSlotRecord
-) -> bool
+) -> bool8
     reaches none {
     a.target_machine == b.target_machine && a.target_block == b.target_block && a.owner_decl_hash == b.owner_decl_hash && a.callee_decl_hash == b.callee_decl_hash
         && a.owner_formals_sig == b.owner_formals_sig && a.callee_formals_sig == b.callee_formals_sig && a.block_formals_sig == b.block_formals_sig
@@ -1323,7 +1323,7 @@ machine mp_bind_slot_pair(
 machine mp_bind_all_slots_slice(
     actual_slots: @[MpSlotRecord],
     expected_slots: @[MpSlotRecord],
-    matched: @mutable [bool],
+    matched: @mutable [bool8],
     i: u64,
     n: u64
 ) -> u8
@@ -1368,7 +1368,7 @@ public machine mp_collect_and_bind_modules_slice(
     u64_buf2: @mutable [u64],
     actual_slots: @mutable [MpSlotRecord],
     expected_slots: @mutable [MpSlotRecord],
-    matched: @mutable [bool]
+    matched: @mutable [bool8]
 ) -> MpBindModulesResult
     reaches none {
     let c1: u8 = mp_check_carriers_slice(actual_identities, actual_carriers, u32_buf, u64_buf, 0u64, 0u64, 0u64);
@@ -1491,7 +1491,7 @@ public machine mp_collect_and_bind_modules(
 }
 
 public data MpCarrierLookup [copy] {
-    found: bool;
+    found: bool8;
     carrier_key_hash: u64;
 }
 
@@ -1510,7 +1510,7 @@ machine mp_carrier_id_sorted(
     rows: @[MpCarrierRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= rows.length
     requires len >= 2u64
@@ -1762,7 +1762,7 @@ machine mp_theorems_sorted(
     rows: @[MpIndexedTheoremRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     reaches none
     requires len <= rows.length
     requires len >= 2u64
@@ -1912,7 +1912,7 @@ machine mp_theorem_lower_bound(
 public machine mp_verify_indexed_theorems(
     actual: @[MpIndexedTheoremRow],
     expected_sorted: @mutable [MpIndexedTheoremRow],
-    matched: @mutable [bool]
+    matched: @mutable [bool8]
 ) -> u8
     reaches none
     requires expected_sorted.length <= matched.length {
@@ -1937,7 +1937,7 @@ public machine mp_verify_indexed_theorems(
     }
 
     machine clear_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         len: u64,
         idx: u64
     )
@@ -1998,7 +1998,7 @@ public machine mp_verify_indexed_theorems(
     machine verify_loop(
         actual: @[MpIndexedTheoremRow],
         expected: @[MpIndexedTheoremRow],
-        matched: @mutable [bool],
+        matched: @mutable [bool8],
         len: u64,
         idx: u64
     ) -> u8
@@ -2015,7 +2015,7 @@ public machine mp_verify_indexed_theorems(
                 match row.evidence_pos >= row.param_count || row.type_hash == 0u64 || row.semantic_hash == 0u64 || row.callable_hash == 0u64 {
                     true -> MP_ERR_SOURCE_CARRIER,
                     false -> {
-                        let same_pos_start: bool = match mp_theorem_key_cmp(expected[idx], row) == 0i8 {
+                        let same_pos_start: bool8 = match mp_theorem_key_cmp(expected[idx], row) == 0i8 {
                             true ->
                                 match idx == 0u64 {
                                     true -> true,
@@ -2072,7 +2072,7 @@ public machine mp_verify_indexed_theorems(
 public machine mp_check_grants_sorted(
     closure: @[u32],
     granted: @[u32]
-) -> bool
+) -> bool8
     reaches none {
     step(closure, granted, 0u64, 0u64)
 
@@ -2081,7 +2081,7 @@ public machine mp_check_grants_sorted(
         granted: @[u32],
         ci: u64,
         gi: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires ci <= closure.length
         requires gi <= granted.length

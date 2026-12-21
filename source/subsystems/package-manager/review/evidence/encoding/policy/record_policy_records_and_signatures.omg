@@ -47,7 +47,7 @@ public data BoundaryValueLocationRecord [copy] {
     register_code: u16;
     stack_byte_offset: u32;
     value_byte_offset: u32;
-    has_copy_stack_offset: bool;
+    has_copy_stack_offset: bool8;
     copy_stack_byte_offset: u32;
     byte_size: u32;
     alignment: u16;
@@ -89,11 +89,11 @@ public data TerminalServiceMethodHeader [copy] {
     schema_argument_count: u64;
     calling_plan_count: u64;
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
 }
 
 public data ServiceParameterFormatResult [copy] {
-    ok: bool;
+    ok: bool8;
     written_length: u64;
 }
 
@@ -123,7 +123,7 @@ public machine calling_plan_lifetime_scope(
 
 public machine is_power_of_two_u32(
     value: u32
-) -> bool
+) -> bool8
     reaches none {
     value > 0u32 && (value & (value - 1u32)) == 0u32
 }
@@ -132,8 +132,8 @@ public machine validate_representation_target_summary(
     summary: RepresentationTargetSummary
 ) -> u8
     reaches none {
-    let valid_pointer: bool = (summary.pointer_byte_size == 4u32 || summary.pointer_byte_size == 8u32) && summary.pointer_alignment == summary.pointer_byte_size;
-    let valid_max_align: bool = is_power_of_two_u32(summary.max_scalar_alignment) && summary.max_scalar_alignment >= summary.pointer_alignment;
+    let valid_pointer: bool8 = (summary.pointer_byte_size == 4u32 || summary.pointer_byte_size == 8u32) && summary.pointer_alignment == summary.pointer_byte_size;
+    let valid_max_align: bool8 = is_power_of_two_u32(summary.max_scalar_alignment) && summary.max_scalar_alignment >= summary.pointer_alignment;
     match valid_pointer && valid_max_align {
         true -> RECORD_VALID_OK,
         false -> RECORD_ERR_INVALID_TARGET_ALIGNMENT
@@ -144,8 +144,8 @@ public machine validate_boundary_value_shape(
     shape: BoundaryValueShapeRecord
 ) -> u8
     reaches none {
-    let align_ok: bool = is_power_of_two_u32(shape.alignment as u32);
-    let class_ok: bool = match shape.value_class {
+    let align_ok: bool8 = is_power_of_two_u32(shape.alignment as u32);
+    let class_ok: bool8 = match shape.value_class {
         5u8 -> shape.hfa_member_count >= 1u8 && shape.hfa_member_count <= 4u8,
         6u8 -> shape.sysv_first_class <= SYSV_EIGHTBYTE_SSE && shape.sysv_second_class <= SYSV_EIGHTBYTE_SSE,
         _ -> shape.value_class <= VALUE_CLASS_SYSTEM_V_AGGREGATE
@@ -273,7 +273,7 @@ public machine format_service_parameter_identity(
 public machine matches_service_parameter_identity(
     candidate_bytes: @[u8],
     ordinal: u64
-) -> bool
+) -> bool8
     reaches none {
     mutable expected_buffer: [u8; 96];
     let formatted: ServiceParameterFormatResult = format_service_parameter_identity(ordinal, @mutable expected_buffer[0u64..96u64]);
@@ -286,7 +286,7 @@ public machine matches_service_parameter_identity(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index
         reaches none {
@@ -306,11 +306,11 @@ public machine validate_terminal_service_method_telescope(
     service_static_param_count: u64,
     method_header: TerminalServiceMethodHeader,
     schema_lifetime_arguments: @[u32],
-    parameter_identities_match: bool,
-    result_identity_matches: bool
+    parameter_identities_match: bool8,
+    result_identity_matches: bool8
 ) -> u8
     reaches none {
-    let counts_match: bool = method_header.schema_lifetime_parameter_count == service_lifetime_count && method_header.application_lifetime_parameter_count == 0u32
+    let counts_match: bool8 = method_header.schema_lifetime_parameter_count == service_lifetime_count && method_header.application_lifetime_parameter_count == 0u32
         && method_header.schema_argument_count == service_static_param_count && !(service_static_param_count > 0u64 && method_header.calling_plan_count > 0u64)
         && parameter_identities_match && result_identity_matches;
     match !counts_match || schema_lifetime_arguments.length != (service_lifetime_count as u64) {
@@ -325,7 +325,7 @@ public machine validate_terminal_service_method_telescope(
     machine is_identity_lifetime_sequence(
         lifetimes: @[u32],
         position_index: u64
-    ) -> bool
+    ) -> bool8
         requires position_index <= lifetimes.length
         terminates by lifetimes.length - position_index
         reaches none {
@@ -367,7 +367,7 @@ public machine baseline_total_policy_entries(
 
 public machine nominal_identity_is_resolved(
     identity: |enc|::NominalIdentityRecord
-) -> bool
+) -> bool8
     reaches none {
     (identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE) && identity.path_length > 0u64
 }

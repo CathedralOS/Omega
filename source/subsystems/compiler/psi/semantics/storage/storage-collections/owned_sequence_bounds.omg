@@ -9,12 +9,12 @@ public const SEQ_ERR_CAPACITY: u8 = 4u8;
 
 public data SeqTypeRow [copy] {
     type_id: u64;
-    is_owned_element_view: bool;
+    is_owned_element_view: bool8;
 }
 
 public data EstablishArrayOp [copy] {
-    machine_included: bool;
-    has_structural_result: bool;
+    machine_included: bool8;
+    has_structural_result: bool8;
     result_type_id: u64;
     element_count: u64;
 }
@@ -52,7 +52,7 @@ machine has_dup_type_inner(
     types: @[SeqTypeRow],
     target_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= types.length
     terminates by types.length - idx {
     transition (idx == types.length) {
@@ -69,7 +69,7 @@ machine has_dup_type_inner(
 machine has_dup_type_loop(
     types: @[SeqTypeRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= types.length
     terminates by types.length - idx {
     transition (idx == types.length) {
@@ -87,9 +87,9 @@ machine scan_ops_loop(
     types: @[SeqTypeRow],
     ops: @[EstablishArrayOp],
     idx: u64,
-    has_bound: @mutable [bool],
+    has_bound: @mutable [bool8],
     max_bound: @mutable [u64],
-    any_bound: bool
+    any_bound: bool8
 ) -> SeqBoundsResult
     requires has_bound.length == types.length
     requires max_bound.length == types.length
@@ -139,7 +139,7 @@ machine scan_ops_loop(
 
 machine collect_bounds_loop(
     types: @[SeqTypeRow],
-    has_bound: @[bool],
+    has_bound: @[bool8],
     max_bound: @[u64],
     idx: u64,
     out: @mutable [SeqBoundRow],
@@ -174,7 +174,7 @@ machine is_sorted_bounds_loop(
     rows: @[SeqBoundRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires idx <= count
     terminates by count - idx {
@@ -276,7 +276,7 @@ machine sort_bound_rows_heapsort(
 }
 
 machine clear_scratch_loop(
-    has_bound: @mutable [bool],
+    has_bound: @mutable [bool8],
     max_bound: @mutable [u64],
     idx: u64
 )
@@ -294,7 +294,7 @@ machine clear_scratch_loop(
 }
 
 machine count_bounds_loop(
-    has_bound: @[bool],
+    has_bound: @[bool8],
     idx: u64,
     acc: u64
 ) -> u64
@@ -316,7 +316,7 @@ machine count_bounds_loop(
 public machine closed_owned_sequence_bounds(
     types: @[SeqTypeRow],
     ops: @[EstablishArrayOp],
-    has_bound: @mutable [bool],
+    has_bound: @mutable [bool8],
     max_bound: @mutable [u64],
     out: @mutable [SeqBoundRow]
 ) -> SeqBoundsResult

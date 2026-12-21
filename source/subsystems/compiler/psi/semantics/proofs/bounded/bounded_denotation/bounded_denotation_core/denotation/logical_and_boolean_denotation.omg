@@ -64,7 +64,7 @@ public data LogicalTable {
     logical_entries: [LogicalEntry; 64];
     logical_len: u64;
     logical_buckets: [u32; 128];
-    term_present: [bool; 64];
+    term_present: [bool8; 64];
     term_handles: [u32; 64];
     next_key: u32;
 }
@@ -72,11 +72,11 @@ public data LogicalTable {
 public data LogicalInternResult [copy] {
     status: u8;
     key: u32;
-    existed: bool;
+    existed: bool8;
 }
 
 public data LogicalTermLookup [copy] {
-    found: bool;
+    found: bool8;
     term: u32;
 }
 
@@ -107,10 +107,10 @@ public data BoolTermNode [copy] {
 }
 
 public data BoolDeclSpec [copy] {
-    is_assumption: bool;
-    is_int_cmp: bool;
-    is_ieee_cmp: bool;
-    is_bool_eq_def: bool;
+    is_assumption: bool8;
+    is_int_cmp: bool8;
+    is_ieee_cmp: bool8;
+    is_bool_eq_def: bool8;
     type_handle: u32;
     body_handle: u32;
 }
@@ -129,15 +129,15 @@ public data BooleanEvalResult [copy] {
 }
 
 public data FirstAtomResult [copy] {
-    found: bool;
+    found: bool8;
     atom_handle: u32;
     remaining_budget: u64;
 }
 
 public data ComplementMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     subject_handle: u32;
-    negated_true: bool;
+    negated_true: bool8;
 }
 
 // =========================================================================
@@ -147,7 +147,7 @@ public data ComplementMatchResult [copy] {
 machine logical_kind_eq(
     a: LogicalKind,
     b: LogicalKind
-) -> bool {
+) -> bool8 {
     match a {
         LogicalKind::Conjunction ->
             match b {
@@ -228,7 +228,7 @@ machine min_u64(
 public machine logical_table_intern_atom_into(
     atom_ids: @mutable [u32],
     atom_keys: @mutable [u32],
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     counts: @mutable LogicalTableCounts,
     atom_id: u32
@@ -304,7 +304,7 @@ machine pool_slice_equals(
     start: u64,
     children: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires start <= pool.length
     requires children.length <= pool.length - start
     requires idx <= children.length
@@ -344,13 +344,13 @@ public machine logical_table_intern_logical_into(
     key_pool: @mutable [u32],
     logical_entries: @mutable [LogicalEntry],
     logical_buckets: @mutable [u32],
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     counts: @mutable LogicalTableCounts,
     kind: LogicalKind,
     children: @[u32]
 ) -> LogicalInternResult {
-    let valid_arity: bool = match kind {
+    let valid_arity: bool8 = match kind {
         LogicalKind::Implication -> children.length == 2u64,
         _ -> children.length >= 2u64
     };
@@ -385,7 +385,7 @@ public machine logical_table_intern_logical_into(
         key_pool: @mutable [u32],
         logical_entries: @mutable [LogicalEntry],
         logical_buckets: @mutable [u32],
-        term_present: @mutable [bool],
+        term_present: @mutable [bool8],
         term_handles: @mutable [u32],
         counts: @mutable LogicalTableCounts,
         term_cap: u64,
@@ -517,7 +517,7 @@ public machine logical_table_intern_logical(
 }
 
 public machine logical_table_get_term_slice(
-    term_present: @[bool],
+    term_present: @[bool8],
     term_handles: @[u32],
     syntax_key: u32
 ) -> LogicalTermLookup {
@@ -536,11 +536,11 @@ public machine logical_table_get_term(
 }
 
 public machine logical_table_publish_term_into(
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     syntax_key: u32,
     term_handle: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = syntax_key as u64;
     match idx < term_present.length && idx < term_handles.length {
         true ->
@@ -560,7 +560,7 @@ public machine logical_table_publish_term(
     table: @mutable LogicalTable,
     syntax_key: u32,
     term_handle: u32
-) -> bool {
+) -> bool8 {
     logical_table_publish_term_into(@mutable table.term_present[..], @mutable table.term_handles[..], syntax_key, term_handle)
 }
 
@@ -589,7 +589,7 @@ public machine denote_logical_dag_into(
     key_pool: @mutable [u32],
     logical_entries: @mutable [LogicalEntry],
     logical_buckets: @mutable [u32],
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     counts: @mutable LogicalTableCounts,
     nodes: @[LogicalPropNode],
@@ -597,7 +597,7 @@ public machine denote_logical_dag_into(
     root_node: u32,
     next_term_id: u32,
     budget: u64,
-    work_is_close: @mutable [bool],
+    work_is_close: @mutable [bool8],
     work_arg0: @mutable [u32],
     work_arg1: @mutable [u32],
     val_keys: @mutable [u32],
@@ -647,7 +647,7 @@ public machine denote_logical_dag_into(
         edges: @[u32],
         start: u64,
         end_offset: u64,
-        work_is_close: @mutable [bool],
+        work_is_close: @mutable [bool8],
         work_arg0: @mutable [u32],
         work_arg1: @mutable [u32],
         work_cap: u64,
@@ -676,12 +676,12 @@ public machine denote_logical_dag_into(
         key_pool: @mutable [u32],
         logical_entries: @mutable [LogicalEntry],
         logical_buckets: @mutable [u32],
-        term_present: @mutable [bool],
+        term_present: @mutable [bool8],
         term_handles: @mutable [u32],
         counts: @mutable LogicalTableCounts,
         nodes: @[LogicalPropNode],
         edges: @[u32],
-        work_is_close: @mutable [bool],
+        work_is_close: @mutable [bool8],
         work_arg0: @mutable [u32],
         work_arg1: @mutable [u32],
         work_cap: u64,
@@ -711,7 +711,7 @@ public machine denote_logical_dag_into(
                     true -> make_denote_result(LOGICAL_ERR_BUDGET, 0u32, 0u32, hits, synth),
                     false -> {
                         let top: u64 = wsp - 1u64;
-                        let is_close: bool = work_is_close[top];
+                        let is_close: bool8 = work_is_close[top];
                         let a0: u32 = work_arg0[top];
                         let a1: u32 = work_arg1[top];
                         match is_close {
@@ -806,8 +806,8 @@ public machine denote_logical_dag_into(
                                             false -> {
                                                 let c_start: u64 = node.child_start as u64;
                                                 let c_count: u64 = node.child_count as u64;
-                                                let valid_kind: bool = node.node_kind == 1u8 || node.node_kind == 2u8 || node.node_kind == 3u8;
-                                                let valid_arity: bool = match node.node_kind == 3u8 {
+                                                let valid_kind: bool8 = node.node_kind == 1u8 || node.node_kind == 2u8 || node.node_kind == 3u8;
+                                                let valid_arity: bool8 = match node.node_kind == 3u8 {
                                                     true -> c_count == 2u64,
                                                     false -> c_count >= 2u64
                                                 };
@@ -981,7 +981,7 @@ public machine denote_logical_dag(
         logical_len: table.logical_len,
         next_key: table.next_key
     };
-    mutable work_is_close: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable work_is_close: [bool8; 64] = zero_value::<[bool8; 64]>();
     mutable work_arg0: [u32; 64] = zero_value::<[u32; 64]>();
     mutable work_arg1: [u32; 64] = zero_value::<[u32; 64]>();
     mutable val_keys: [u32; 64] = zero_value::<[u32; 64]>();
@@ -1024,7 +1024,7 @@ public machine neutral_atom_is_two(
     decls: @[BoolDeclSpec],
     two_handle: u32,
     atom: u32
-) -> bool {
+) -> bool8 {
     unwind(nodes, decls, two_handle, atom, nodes.length, nodes.length)
 
     machine peel_pis(
@@ -1032,7 +1032,7 @@ public machine neutral_atom_is_two(
         two_handle: u32,
         ty: u32,
         apps: u64
-    ) -> bool
+    ) -> bool8
         terminates by apps {
         transition apps > 0u64 {
             true -> {
@@ -1053,7 +1053,7 @@ public machine neutral_atom_is_two(
         cur: u32,
         max_depth: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires rem <= max_depth
         terminates by rem {
         transition rem > 0u64 {
@@ -1113,9 +1113,9 @@ public machine boolean_eval_into(
         nodes: @[BoolTermNode],
         decls: @[BoolDeclSpec],
         two_handle: u32,
-        evaluating: bool,
+        evaluating: bool8,
         cur: u32,
-        lit_val: bool,
+        lit_val: bool8,
         cont_kind: @mutable [u8],
         cont_a: @mutable [u32],
         cont_b: @mutable [u32],
@@ -1253,7 +1253,7 @@ public machine boolean_eval_into(
                                         },
                                     5u8 -> {
                                         let fn_idx: u64 = n.c0 as u64;
-                                        let is_bool_eq: bool = match fn_idx < nodes.length && nodes[fn_idx].tag == BTERM_APPLY {
+                                        let is_bool_eq: bool8 = match fn_idx < nodes.length && nodes[fn_idx].tag == BTERM_APPLY {
                                             true -> {
                                                 let inner_fn: u64 = nodes[fn_idx].c0 as u64;
                                                 match inner_fn < nodes.length && nodes[inner_fn].tag == BTERM_CONSTANT {
@@ -1384,7 +1384,7 @@ public machine first_boolean_atom_into(
                 let top: u64 = sp - 1u64;
                 let cur: u32 = stack[top];
                 let ev: BooleanEvalResult = boolean_eval_into(nodes, decls, two_handle, cur, rem, cont_kind, cont_a, cont_b);
-                let is_blocked: bool = match ev.kind {
+                let is_blocked: bool8 = match ev.kind {
                     BooleanEvalKind::Blocked -> neutral_atom_is_two(nodes, decls, two_handle, ev.blocked_handle),
                     _ -> false
                 };
@@ -1515,12 +1515,12 @@ public machine boolean_negation_complement_match(
                         true -> {
                             let dom: BoolTermNode = nodes[dom_idx];
                             let cod: BoolTermNode = nodes[cod_idx];
-                            let cod_is_false: bool = cod.tag == BTERM_ID && cod.c0 == two_handle && cod.c1 == two_zero_handle && cod.c2 == two_one_handle;
-                            let dom_matches: bool = dom.tag == BTERM_ID && dom.c0 == two_handle && dom.c1 == g.c1;
+                            let cod_is_false: bool8 = cod.tag == BTERM_ID && cod.c0 == two_handle && cod.c1 == two_zero_handle && cod.c2 == two_one_handle;
+                            let dom_matches: bool8 = dom.tag == BTERM_ID && dom.c0 == two_handle && dom.c1 == g.c1;
                             match cod_is_false && dom_matches {
                                 true -> {
-                                    let neg_true: bool = dom.c2 == two_one_handle && g.c2 == two_zero_handle;
-                                    let neg_false: bool = dom.c2 == two_zero_handle && g.c2 == two_one_handle;
+                                    let neg_true: bool8 = dom.c2 == two_one_handle && g.c2 == two_zero_handle;
+                                    let neg_false: bool8 = dom.c2 == two_zero_handle && g.c2 == two_one_handle;
                                     match neg_true || neg_false {
                                         true -> ComplementMatchResult { matched: true, subject_handle: g.c1, negated_true: neg_true },
                                         false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }

@@ -9,26 +9,26 @@
 //   4 = Violation (mistyped argument or visibility/selection failure)
 
 public data ByteObservationCall [copy] {
-    is_byte_observation: bool;
+    is_byte_observation: bool8;
     predicate_id: u64;
-    signature_ok: bool;
+    signature_ok: bool8;
     arg_count: u64;
-    lent_ok: bool;
-    is_borrow_expr: bool;
-    unify_regions_ok: bool;
-    unify_type_ok: bool;
-    arg_agrees: bool;
-    has_fixed_array_slice_rejection: bool;
+    lent_ok: bool8;
+    is_borrow_expr: bool8;
+    unify_regions_ok: bool8;
+    unify_type_ok: bool8;
+    arg_agrees: bool8;
+    has_fixed_array_slice_rejection: bool8;
 }
 
 public data ByteObservationClauseCall [copy] {
-    is_byte_observation: bool;
+    is_byte_observation: bool8;
     predicate_id: u64;
-    visible_ok: bool;
-    direct_selection_ok: bool;
-    applies_nothing_ok: bool;
+    visible_ok: bool8;
+    direct_selection_ok: bool8;
+    applies_nothing_ok: bool8;
     forbidden_metadata_mask: u64;
-    signature_ok: bool;
+    signature_ok: bool8;
     arg_count: u64;
     arg_handle: u64;
 }
@@ -37,7 +37,7 @@ public data ByteObsOutcome [copy] {
     status: u64;
     predicate_id: u64;
     arg_handle: u64;
-    loaded_signature: bool;
+    loaded_signature: bool8;
 }
 
 public machine byte_observation(

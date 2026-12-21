@@ -23,7 +23,7 @@ public data OverlayFieldSpec [copy] {
 
 public data FieldValueEntry [copy] {
     field_id: u32;
-    known: bool;
+    known: bool8;
     value: u64;
 }
 
@@ -37,7 +37,7 @@ public data OverlayMemberRow [copy] {
 public machine direct_bit_address(
     byte_offset: u64,
     width_bits: u64,
-    little_endian: bool,
+    little_endian: bool8,
     bit: u64
 ) -> u64
     requires byte_offset <= 1000000u64

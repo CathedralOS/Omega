@@ -83,7 +83,7 @@ public const CONTRACT_UNOP_BITWISE_NOT: u8 = 2u8;
 
 public machine validate_contract_expression_depth(
     depth: u64,
-    handle_is_valid: bool
+    handle_is_valid: bool8
 ) -> u8 {
     match depth > CONTRACT_MAX_DEPTH || !handle_is_valid {
         true -> CONTRACT_ERR_INVALID_OR_DEEP,
@@ -93,7 +93,7 @@ public machine validate_contract_expression_depth(
 
 public data StaticBinderEntry [copy] {
     symbol_id: u32;
-    is_const_or_value: bool;
+    is_const_or_value: bool8;
     type_ref_id: u32;
 }
 
@@ -115,8 +115,7 @@ machine find_static_binder(
     idx: u64
 ) -> u64
     requires idx <= statics.length
-    terminates by statics.length - idx
-{
+    terminates by statics.length - idx {
     transition idx < statics.length {
         true ->
             match statics[idx].symbol_id == symbol_id {
@@ -133,8 +132,7 @@ machine find_param_binder(
     idx: u64
 ) -> u64
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         true ->
             match params[idx].symbol_id == symbol_id {
@@ -150,18 +148,18 @@ machine find_param_binder(
 // reserved_result_of -> const_declaration -> out-of-scope error.
 public machine resolve_contract_name_binding(
     owner_symbol: u32,
-    has_subject: bool,
+    has_subject: bool8,
     subject_symbol: u32,
     subject_type_ref: u32,
-    has_subject_field: bool,
+    has_subject_field: bool8,
     subject_field_type_ref: u32,
     statics: @[StaticBinderEntry],
     params: @[ParamBinderEntry],
-    has_result: bool,
+    has_result: bool8,
     result_type_ref: u32,
     name_symbol: u32,
     reserved_result_of: u32,
-    has_const_decl: bool,
+    has_const_decl: bool8,
     const_decl_type_ref: u32
 ) -> NameResolutionResult {
     match has_subject && subject_symbol != 0u32 && name_symbol == subject_symbol {
@@ -270,12 +268,12 @@ public machine resolve_contract_name_binding(
 
 // Mirrors `contracts.rs::builtin_operator`.
 public machine validate_builtin_contract_operator(
-    is_logical_and_or: bool,
-    has_operator_spelling: bool,
-    has_builtin_spelled_meaning: bool,
-    is_arithmetic: bool,
-    has_core_integer_result: bool,
-    has_anonymous_numeric_results: bool
+    is_logical_and_or: bool8,
+    has_operator_spelling: bool8,
+    has_builtin_spelled_meaning: bool8,
+    is_arithmetic: bool8,
+    has_core_integer_result: bool8,
+    has_anonymous_numeric_results: bool8
 ) -> u8 {
     match is_logical_and_or {
         true -> CONTRACT_OK,
@@ -304,7 +302,7 @@ public machine validate_contract_match_arm(
     capture_count: u64,
     pattern_component_count: u64,
     proof_selector_count: u64,
-    all_field_symbols_valid: bool
+    all_field_symbols_valid: bool8
 ) -> u8 {
     match pattern_component_count != 0u64 && pattern_component_count != capture_count {
         true -> CONTRACT_ERR_MATCH_ARM_ARITY,
@@ -332,8 +330,7 @@ machine rev_find_capture(
     rem: u64
 ) -> u64
     requires rem <= stack.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         true -> {
             let idx: u64 = rem - 1u64;
@@ -348,11 +345,11 @@ machine rev_find_capture(
 
 // Mirrors `contracts.rs::scoped_expression_in` (`ExpressionNode::SavedSubject`).
 public machine resolve_saved_match_subject(
-    capture_is_valid: bool,
+    capture_is_valid: bool8,
     capture_id: u32,
     match_subjects: @[u32],
-    is_case_component: bool,
-    has_pattern_head: bool
+    is_case_component: bool8,
+    has_pattern_head: bool8
 ) -> SavedSubjectResolution {
     match !capture_is_valid {
         true -> SavedSubjectResolution { status: CONTRACT_ERR_INVALID_CAPTURE, subject_depth: 0u32 },
@@ -408,7 +405,7 @@ public data ContractExprNode [copy] {
 
 public data MathIntCheckResult [copy] {
     status: u8;
-    is_math_int: bool;
+    is_math_int: bool8;
 }
 
 // Mirrors `contracts.rs::mathematical_integer` using a 128-frame stack wrapper
@@ -449,8 +446,7 @@ public machine expr_is_mathematical_integer_with_scratch(
         budget: u64
     ) -> MathIntCheckResult
         requires top <= st.length
-        terminates by budget
-    {
+        terminates by budget {
         transition top == 0u64 {
             true -> MathIntCheckResult { status: CONTRACT_OK, is_math_int: false },
             _ ->
@@ -505,11 +501,11 @@ public machine validate_contract_arithmetic_binary_operator(
     operator_kind: u8,
     left_carrier: u8,
     right_carrier: u8,
-    fixed_int_widths_match: bool
+    fixed_int_widths_match: bool8
 ) -> ContractCarrierVerdict {
-    let is_arith: bool = operator_kind == CONTRACT_BINOP_ADD || operator_kind == CONTRACT_BINOP_SUB || operator_kind == CONTRACT_BINOP_MUL || operator_kind == CONTRACT_BINOP_DIV
+    let is_arith: bool8 = operator_kind == CONTRACT_BINOP_ADD || operator_kind == CONTRACT_BINOP_SUB || operator_kind == CONTRACT_BINOP_MUL || operator_kind == CONTRACT_BINOP_DIV
         || operator_kind == CONTRACT_BINOP_MOD;
-    let is_bitwise: bool = operator_kind == CONTRACT_BINOP_BIT_AND || operator_kind == CONTRACT_BINOP_BIT_OR || operator_kind == CONTRACT_BINOP_BIT_XOR
+    let is_bitwise: bool8 = operator_kind == CONTRACT_BINOP_BIT_AND || operator_kind == CONTRACT_BINOP_BIT_OR || operator_kind == CONTRACT_BINOP_BIT_XOR
         || operator_kind == CONTRACT_BINOP_SHL || operator_kind == CONTRACT_BINOP_SHR;
     match !is_arith && !is_bitwise {
         true -> ContractCarrierVerdict {
@@ -578,21 +574,21 @@ public machine validate_contract_unary_operator(
 // resolved domains matching the subject base type, rejecting private non-toolchain
 // domains on public callables.
 public machine validate_callable_domain_membership_clause(
-    is_callable_scope: bool,
+    is_callable_scope: bool8,
     domain_arg_count: u32,
-    value_is_simple_name: bool,
-    unique_domain_match: bool,
-    target_is_domain_item: bool,
+    value_is_simple_name: bool8,
+    unique_domain_match: bool8,
+    target_is_domain_item: bool8,
     domain_type_param_count: u32,
     domain_index_arg_count: u32,
-    domain_is_alias: bool,
-    domain_source_selected: bool,
-    callable_is_public: bool,
-    domain_is_public: bool,
-    domain_is_toolchain: bool,
-    target_type_matches_subject: bool
+    domain_is_alias: bool8,
+    domain_source_selected: bool8,
+    callable_is_public: bool8,
+    domain_is_public: bool8,
+    domain_is_toolchain: bool8,
+    target_type_matches_subject: bool8
 ) -> u8 {
-    let basic_invalid: bool = !is_callable_scope || domain_arg_count != 0u32 || !value_is_simple_name || !unique_domain_match || !target_is_domain_item
+    let basic_invalid: bool8 = !is_callable_scope || domain_arg_count != 0u32 || !value_is_simple_name || !unique_domain_match || !target_is_domain_item
         || domain_type_param_count != 0u32 || domain_index_arg_count != 0u32 || domain_is_alias || !domain_source_selected || !target_type_matches_subject;
     match basic_invalid {
         true -> CONTRACT_ERR_INVALID_MEMBERSHIP,
@@ -608,29 +604,29 @@ public machine validate_callable_domain_membership_clause(
 // retains calls to same-package checked Boolean root machines in callable
 // contracts, rejecting private callees named from public contracts.
 public machine validate_callable_machine_predicate_call(
-    is_callable_scope: bool,
-    has_receiver: bool,
+    is_callable_scope: bool8,
+    has_receiver: bool8,
     lifetime_arg_count: u32,
     machine_arg_count: u32,
     evidence_arg_count: u32,
-    unique_machine_match: bool,
-    callee_bodyless: bool,
-    callee_boundary: bool,
+    unique_machine_match: bool8,
+    callee_bodyless: bool8,
+    callee_boundary: bool8,
     callee_type_param_count: u32,
     callee_lifetime_param_count: u32,
     callee_satisfies_count: u32,
     callee_conformance_bound_count: u32,
-    public_contract: bool,
-    callee_is_public: bool,
-    callee_source_selected: bool,
-    callee_is_toolchain: bool,
-    callee_has_package_identity: bool,
-    return_is_bool: bool,
+    public_contract: bool8,
+    callee_is_public: bool8,
+    callee_source_selected: bool8,
+    callee_is_toolchain: bool8,
+    callee_has_package_identity: bool8,
+    return_is_bool: bool8,
     actual_arg_count: u64,
     formal_param_count: u64,
-    all_params_non_const_non_mutable_compatible: bool
+    all_params_non_const_non_mutable_compatible: bool8
 ) -> u8 {
-    let shape_invalid: bool = !is_callable_scope || has_receiver || lifetime_arg_count != 0u32 || machine_arg_count != 0u32 || evidence_arg_count != 0u32
+    let shape_invalid: bool8 = !is_callable_scope || has_receiver || lifetime_arg_count != 0u32 || machine_arg_count != 0u32 || evidence_arg_count != 0u32
         || !unique_machine_match || callee_bodyless || callee_boundary || callee_type_param_count != 0u32 || callee_lifetime_param_count != 0u32
         || callee_satisfies_count != 0u32 || callee_conformance_bound_count != 0u32 || !callee_source_selected || callee_is_toolchain || !callee_has_package_identity
         || actual_arg_count != formal_param_count || !all_params_non_const_non_mutable_compatible;
@@ -652,12 +648,12 @@ public machine validate_callable_machine_predicate_call(
 // admits scalar `self` and record `self.field` predicate receivers; all other
 // receivers fail closed.
 public machine validate_domain_predicate_receiver(
-    is_self: bool,
-    has_field: bool,
-    field_exists_on_target: bool,
-    operand_is_scalar: bool
+    is_self: bool8,
+    has_field: bool8,
+    field_exists_on_target: bool8,
+    operand_is_scalar: bool8
 ) -> u8 {
-    let valid_receiver: bool = is_self && operand_is_scalar && (!has_field || field_exists_on_target);
+    let valid_receiver: bool8 = is_self && operand_is_scalar && (!has_field || field_exists_on_target);
     match valid_receiver {
         true -> CONTRACT_OK,
         false -> CONTRACT_ERR_INVALID_DOMAIN_RECEIVER

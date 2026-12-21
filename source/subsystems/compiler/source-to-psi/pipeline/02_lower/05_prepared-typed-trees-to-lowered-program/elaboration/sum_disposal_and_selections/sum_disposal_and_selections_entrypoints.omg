@@ -23,14 +23,14 @@ public machine lookup_machine_by_realization_symbol(
 
 public machine should_probe_static_providers(
     static_provider_count: u64
-) -> bool {
+) -> bool8 {
     |psv|::should_probe_static_providers(static_provider_count)
 }
 
 public machine propagate_case_cleanup_types(
     types: @[|sdr|::StructuralTypeSummary],
     fields: @[|sdr|::StructuralFieldEdge],
-    type_flags: @mutable [bool]
+    type_flags: @mutable [bool8]
 ) -> |sdr|::CleanupReachabilityResult {
     |sdr|::propagate_case_cleanup_types(types, fields, type_flags)
 }
@@ -38,7 +38,7 @@ public machine propagate_case_cleanup_types(
 public machine propagate_case_cleanup_types_csr(
     types: @[|sdr|::StructuralTypeSummary],
     fields: @[|sdr|::StructuralFieldEdge],
-    type_flags: @mutable [bool],
+    type_flags: @mutable [bool8],
     offsets: @mutable [u64],
     cursors: @mutable [u64],
     parent_targets: @mutable [u64],
@@ -48,8 +48,8 @@ public machine propagate_case_cleanup_types_csr(
 }
 
 public machine should_scan_sum_disposal(
-    has_subset_filter: bool,
+    has_subset_filter: bool8,
     allowed_count: u64
-) -> bool {
+) -> bool8 {
     |sdr|::should_scan_sum_disposal(has_subset_filter, allowed_count)
 }

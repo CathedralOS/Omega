@@ -8,7 +8,7 @@ public trait Stage07PublicationProviderSupplyTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -188,7 +188,7 @@ public machine test_unplanned_demands_and_boundary_classification()
     require_true(|validation|::check_unplanned_boundary(true, numeric_row) == |validation|::BOUNDARY_NUMERIC_INTRINSIC);
 
     let accessor_ops: [u32; 2] = [3u32, 6u32];
-    mutable accessor_bitmap: [bool; 8];
+    mutable accessor_bitmap: [bool8; 8];
     |validation|::build_generated_accessor_bitmap(@accessor_ops[..], @mutable accessor_bitmap[..]);
     require_true(!|validation|::is_generated_accessor_from_bitmap(@accessor_bitmap[..], 1u32));
     require_true(|validation|::is_generated_accessor_from_bitmap(@accessor_bitmap[..], 3u32));
@@ -362,7 +362,7 @@ public machine test_single_pass_choose_supply_and_fixed_point_reachability()
     let empty_callbacks: [|validation|::CallbackApplicationRow; 1] = [|validation|::CallbackApplicationRow { entry_admitted: true, has_boundary: true, body_machine_id: |validation|::NO_INDEX }];
     let empty_origins: [u8; 1] = [|validation|::ACTIVATION_ORIGIN_CALLER];
     let empty_family: [|validation|::SymbolIdentity; 1] = [|validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 }];
-    let accessor_bitmap: [bool; 6];
+    let accessor_bitmap: [bool8; 6];
     let explicit_boundary_ids: [u32; 1] = [0u32];
 
     mutable declared_index_by_boundary: [u32; 6];
@@ -370,9 +370,9 @@ public machine test_single_pass_choose_supply_and_fixed_point_reachability()
     |resolution|::build_declared_boundary_index(@declared_requirements[..], @mutable declared_index_by_boundary[..]);
     |resolution|::build_declaration_boundary_index(@boundary_declarations[..], @mutable declaration_index_by_boundary[..]);
 
-    mutable scratch_visited_machines: [bool; 8];
+    mutable scratch_visited_machines: [bool8; 8];
     mutable scratch_machine_queue: [u32; 8];
-    mutable scratch_visited_boundaries: [bool; 8];
+    mutable scratch_visited_boundaries: [bool8; 8];
     mutable scratch_resolved_machine_by_boundary: [u32; 8];
     mutable scratch_supplies: [|resolution|::ProviderSupplyCandidate; 8];
     mutable out_demanded_requirements: [|resolution|::DemandedRequirementRow; 8];
@@ -725,7 +725,7 @@ public machine test_choose_supply_and_prepare_fail_closed_on_invalid_tags_and_ov
     let callbacks: [|validation|::CallbackApplicationRow; 0] = [];
     let origins: [u8; 0] = [];
     let decls: [|validation|::BoundaryDeclarationRow; 0] = [];
-    let accessor_bitmap: [bool; 0] = [];
+    let accessor_bitmap: [bool8; 0] = [];
     let declared_reqs: [|validation|::ReachedBoundaryRequirement; 0] = [];
     let source_syms: [|validation|::SymbolIdentity; 0] = [];
     let roots: [u32; 2] = [0u32, 1u32];
@@ -738,9 +738,9 @@ public machine test_choose_supply_and_prepare_fail_closed_on_invalid_tags_and_ov
     let nat_binds: [|resolution|::NativeBindingRow; 0] = [];
     let fam_coords: [|validation|::SymbolIdentity; 0] = [];
     let cap_entries: [|validation|::NumericSupportEntry; 0] = [];
-    mutable visited_machines: [bool; 2] = [false, false];
+    mutable visited_machines: [bool8; 2] = [false, false];
     mutable tiny_queue: [u32; 1] = [0u32];
-    mutable visited_boundaries: [bool; 1] = [false];
+    mutable visited_boundaries: [bool8; 1] = [false];
     mutable resolved_by_boundary: [u32; 1] = [|validation|::NO_INDEX];
     mutable supplies_buf: [|resolution|::ProviderSupplyCandidate; 1];
     mutable out_reqs: [|resolution|::DemandedRequirementRow; 1];

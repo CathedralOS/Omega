@@ -15,13 +15,13 @@ public data EncodableSegment [copy] {
     u32_payload: u32;
     u64_a: u64;
     u64_b: u64;
-    has_scalar: bool;
+    has_scalar: bool8;
     scalar_byte: u8;
 }
 
 public machine segment_tag_is_valid(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte == TAG_FIELD || byte == TAG_FIXED_INDEX || byte == TAG_REFERENT || byte == TAG_FIXED_RANGE || byte == TAG_RUNTIME_INDEX || byte == TAG_CASE
         || byte == TAG_REPRESENTATION_VIEW || byte == TAG_ALL_ELEMENTS
 }

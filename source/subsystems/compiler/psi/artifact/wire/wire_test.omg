@@ -22,7 +22,7 @@ public trait PsiArtifactWireTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -545,7 +545,7 @@ public machine test_semantic_prefix()
     mutable slots: [|prefix|::IdentitySlot; 6];
     mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000 };
     let result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
-    let ok: bool = match result {
+    let ok: bool8 = match result {
         |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
             match entry {
                 |prefix|::CallableEntry::Boundary { id } -> (id == 5 && identity_start == 26 && identity_count == 3 && next == 40),
@@ -714,7 +714,7 @@ machine same_prefix(
     expected: @[u8],
     actual: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= actual.length
     terminates by actual.length - byte_index {
     transition {
@@ -726,18 +726,18 @@ machine same_prefix(
 
 machine machine_header_matches(
     record: @[u8],
-    requires_entry: bool,
-    terminates_locally: bool
-) -> bool {
+    requires_entry: bool8,
+    terminates_locally: bool8
+) -> bool8 {
     matches_header(record, true, requires_entry, terminates_locally)
 }
 
 machine matches_header(
     record: @[u8],
-    supplies_body: bool,
-    requires_entry: bool,
-    terminates_locally: bool
-) -> bool {
+    supplies_body: bool8,
+    requires_entry: bool8,
+    terminates_locally: bool8
+) -> bool8 {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
     match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, supplies_body, |prefix|::IdentitySlot { start: 4, end: 5 }) {
         |scalar_scope|::CallableHeader::Checked { entry_requires, local_terminates,.. } ->
@@ -913,7 +913,7 @@ public machine test_package_callable_header()
 
     machine boundary_header_matches(
         record: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         matches_header(record, false, false, true)
     }
 }
@@ -1020,7 +1020,7 @@ public machine test_declaration_graph_obligation_owners()
     machine read_scope(
         input: @[u8],
         output: @mutable |scalar_scope|::ScalarGraph
-    ) -> bool {
+    ) -> bool8 {
         mutable parameters: [u32; 1];
         mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
         let names: [|prefix|::IdentitySlot; 2] = [
@@ -1090,7 +1090,7 @@ machine check_call_location(
         input: @[u8],
         catalog_tables: @|catalog|::ModuleCatalogTables,
         output: @mutable |scalar_scope|::ScalarGraph
-    ) -> bool {
+    ) -> bool8 {
         mutable parameters: [u32; 1];
         let names: [|prefix|::IdentitySlot; 2] = [
             |prefix|::IdentitySlot { start: 4, end: 4 },
@@ -1201,7 +1201,7 @@ machine check_boundary_scope(
     machine read(
         input: @[u8],
         output: @mutable |scalar_scope|::ScalarGraph
-    ) -> bool {
+    ) -> bool8 {
         mutable parameters: [u32; 1];
         mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
         let names: [|prefix|::IdentitySlot; 3] = [

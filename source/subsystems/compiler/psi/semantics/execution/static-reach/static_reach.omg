@@ -23,7 +23,7 @@ public data ReachTerm [copy] {
 }
 
 public data OpTerm [copy] {
-    concrete: bool;
+    concrete: bool8;
     params: u64;
 }
 
@@ -42,15 +42,15 @@ public data ReachSubFrame [copy] {
 }
 
 public data OpSubFrame [copy] {
-    concrete: bool;
+    concrete: bool8;
     params: u64;
     astart: u64;
     alen: u64;
 }
 
 public data MachineStaticDesc [copy] {
-    reach_fixed: bool;
-    op_fixed: bool;
+    reach_fixed: bool8;
+    op_fixed: bool8;
     init_reach: ReachTerm;
     init_suspend: OpTerm;
     init_block: OpTerm;
@@ -86,7 +86,7 @@ public machine bit_u64(
 
 public machine op_possible(
     term: OpTerm
-) -> bool {
+) -> bool8 {
     term.concrete || term.params != 0u64
 }
 
@@ -117,11 +117,11 @@ public const REACH_CEILING_MASK: u64 = 18446744073709551615u64;
 data ExpandOut [copy] {
     next_sp: u64;
     out_params: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine clear_bools(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -248,7 +248,7 @@ public machine substitute_reach_into(
     args_start: u64,
     args_len: u64,
     stack: @mutable [ReachSubFrame],
-    used_args: @mutable [bool]
+    used_args: @mutable [bool8]
 ) -> ReachTerm {
     match stack.length == 0u64 || used_args.length < args.length || args.length == REACH_CEILING_MASK {
         true -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
@@ -271,7 +271,7 @@ public machine substitute_reach_into(
         alen: u64,
         pmask: u64,
         stack: @mutable [ReachSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         sp: u64,
         req: u64,
         out_params: u64
@@ -319,7 +319,7 @@ public machine substitute_reach_into(
         published: @[ReachTerm],
         args: @[ReachArg],
         stack: @mutable [ReachSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         sp: u64,
         acc_concrete: u64,
         acc_params: u64,
@@ -372,7 +372,7 @@ public machine substitute_reach(
     args_len: u64
 ) -> ReachTerm {
     mutable stack: [ReachSubFrame; 64] = zero_value::<[ReachSubFrame; 64]>();
-    mutable used_args: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable used_args: [bool8; 64] = zero_value::<[bool8; 64]>();
     substitute_reach_into(published, root_term, args, args_start, args_len, @mutable stack[..], @mutable used_args[..])
 }
 
@@ -385,7 +385,7 @@ public machine substitute_operational_into(
     args_start: u64,
     args_len: u64,
     stack: @mutable [OpSubFrame],
-    used_args: @mutable [bool]
+    used_args: @mutable [bool8]
 ) -> OpTerm {
     match stack.length == 0u64 || used_args.length < args.length || args.length == REACH_CEILING_MASK {
         true -> OpTerm { concrete: true, params: 0u64 },
@@ -408,7 +408,7 @@ public machine substitute_operational_into(
         alen: u64,
         pmask: u64,
         stack: @mutable [OpSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         sp: u64,
         req: u64,
         out_params: u64
@@ -456,7 +456,7 @@ public machine substitute_operational_into(
         published: @[OpTerm],
         args: @[ReachArg],
         stack: @mutable [OpSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         sp: u64,
         acc_params: u64,
         steps_left: u64
@@ -511,7 +511,7 @@ public machine substitute_operational(
     args_len: u64
 ) -> OpTerm {
     mutable stack: [OpSubFrame; 64] = zero_value::<[OpSubFrame; 64]>();
-    mutable used_args: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable used_args: [bool8; 64] = zero_value::<[bool8; 64]>();
     substitute_operational_into(published, root_term, args, args_start, args_len, @mutable stack[..], @mutable used_args[..])
 }
 
@@ -529,7 +529,7 @@ machine apply_declared_axis(
     term: OpTerm,
     axis: u32,
     declared: u32,
-    conservative: bool
+    conservative: bool8
 ) -> OpTerm {
     match (axis == 2u32 || axis == 3u32) && declared == DECL_FALSE {
         true -> OpTerm { concrete: false, params: 0u64 },
@@ -560,8 +560,8 @@ public machine derive_static_reach_into(
     out_diverge: @mutable [OpTerm],
     reach_stack: @mutable [ReachSubFrame],
     op_stack: @mutable [OpSubFrame],
-    used_args: @mutable [bool]
-) -> bool {
+    used_args: @mutable [bool8]
+) -> bool8 {
     match machines.length > MAX_UNBOUNDED_MACHINES || out_reach.length < machines.length || out_suspend.length < machines.length || out_block.length < machines.length
             || out_trap.length < machines.length || out_abort.length < machines.length || out_diverge.length < machines.length || reach_stack.length == 0u64
             || op_stack.length == 0u64 || used_args.length < args.length {
@@ -645,7 +645,7 @@ public machine derive_static_reach_into(
         args: @[ReachArg],
         published: @[ReachTerm],
         reach_stack: @mutable [ReachSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         start: u64,
         len: u64,
         offset: u64,
@@ -697,7 +697,7 @@ public machine derive_static_reach_into(
         args: @[ReachArg],
         published: @[OpTerm],
         op_stack: @mutable [OpSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         axis_bit: u32,
         start: u64,
         len: u64,
@@ -801,7 +801,7 @@ public machine derive_static_reach_into(
     machine op_eq(
         a: OpTerm,
         b: OpTerm
-    ) -> bool {
+    ) -> bool8 {
         a.concrete == b.concrete && a.params == b.params
     }
 
@@ -809,7 +809,7 @@ public machine derive_static_reach_into(
         machines: @[MachineStaticDesc],
         contribs: @[ContribDesc],
         args: @[ReachArg],
-        conservative: bool,
+        conservative: bool8,
         out_reach: @mutable [ReachTerm],
         out_suspend: @mutable [OpTerm],
         out_block: @mutable [OpTerm],
@@ -818,10 +818,10 @@ public machine derive_static_reach_into(
         out_diverge: @mutable [OpTerm],
         reach_stack: @mutable [ReachSubFrame],
         op_stack: @mutable [OpSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         idx: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires machines.length <= out_reach.length
             && machines.length <= out_suspend.length
             && machines.length <= out_block.length
@@ -834,7 +834,7 @@ public machine derive_static_reach_into(
             false -> changed,
             true -> {
                 let m: MachineStaticDesc = machines[idx];
-                let c_reach: bool = match m.reach_fixed {
+                let c_reach: bool8 = match m.reach_fixed {
                     true -> false,
                     _ -> {
                         let next_r: ReachTerm = fold_reach(
@@ -858,7 +858,7 @@ public machine derive_static_reach_into(
                         }
                     }
                 };
-                let c_ops: bool = match m.op_fixed {
+                let c_ops: bool8 = match m.op_fixed {
                     true -> false,
                     _ -> {
                         let zero_op: OpTerm = OpTerm { concrete: false, params: 0u64 };
@@ -892,7 +892,7 @@ public machine derive_static_reach_into(
                             m.decl_diverge,
                             false
                         );
-                        let diff: bool = !op_eq(out_suspend[idx], s0) || !op_eq(out_block[idx], s1) || !op_eq(out_trap[idx], s2) || !op_eq(out_abort[idx], s3)
+                        let diff: bool8 = !op_eq(out_suspend[idx], s0) || !op_eq(out_block[idx], s1) || !op_eq(out_trap[idx], s2) || !op_eq(out_abort[idx], s3)
                             || !op_eq(out_diverge[idx], s4);
                         out_suspend[idx] = s0;
                         out_block[idx] = s1;
@@ -927,7 +927,7 @@ public machine derive_static_reach_into(
         machines: @[MachineStaticDesc],
         contribs: @[ContribDesc],
         args: @[ReachArg],
-        conservative: bool,
+        conservative: bool8,
         out_reach: @mutable [ReachTerm],
         out_suspend: @mutable [OpTerm],
         out_block: @mutable [OpTerm],
@@ -936,7 +936,7 @@ public machine derive_static_reach_into(
         out_diverge: @mutable [OpTerm],
         reach_stack: @mutable [ReachSubFrame],
         op_stack: @mutable [OpSubFrame],
-        used_args: @mutable [bool],
+        used_args: @mutable [bool8],
         prev_rem: u64
     )
         requires machines.length <= MAX_UNBOUNDED_MACHINES
@@ -947,7 +947,7 @@ public machine derive_static_reach_into(
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
         terminates by prev_rem {
-        let changed: bool = sweep_machines(
+        let changed: bool8 = sweep_machines(
             machines,
             contribs,
             args,
@@ -1022,8 +1022,8 @@ public machine derive_static_reach(
         && out_diverge.length >= machines.length {
     mutable reach_stack: [ReachSubFrame; 64] = zero_value::<[ReachSubFrame; 64]>();
     mutable op_stack: [OpSubFrame; 64] = zero_value::<[OpSubFrame; 64]>();
-    mutable used_args: [bool; 64] = zero_value::<[bool; 64]>();
-    let ok: bool = derive_static_reach_into(
+    mutable used_args: [bool8; 64] = zero_value::<[bool8; 64]>();
+    let ok: bool8 = derive_static_reach_into(
         machines,
         contribs,
         args,
@@ -1101,7 +1101,7 @@ machine binary_search_u64(
     target: u64,
     low_index: u64,
     high_index: u64
-) -> bool
+) -> bool8
     requires count <= sorted.length
     requires low_index <= high_index
     requires high_index <= count
@@ -1142,7 +1142,7 @@ machine binary_search_u64(
 
 public data UnionResult [copy] {
     written: u64;
-    capacity_error: bool;
+    capacity_error: bool8;
 }
 
 // Advance both cursors on equal IDs. The capacity probe uses the same
@@ -1154,7 +1154,7 @@ machine merge_service_rows(
     left_cursor: u64,
     right_cursor: u64,
     written: u64,
-    write: bool
+    write: bool8
 ) -> UnionResult
     requires left_cursor <= left.length && right_cursor <= right.length
     requires written <= output.length
@@ -1205,7 +1205,7 @@ public machine union_sorted_u64(
     ensures result.written <= output.length {
     let left_row: @[u64] = @left[0u64..left_count];
     let right_row: @[u64] = @right[0u64..right_count];
-    let fits: bool = match left_count <= output.length && right_count <= output.length {
+    let fits: bool8 = match left_count <= output.length && right_count <= output.length {
         false -> false,
         true -> right_count <= output.length - left_count || !merge_service_rows(left_row, right_row, output, 0u64, 0u64, 0u64, false).capacity_error
     };
@@ -1269,7 +1269,7 @@ machine param_catalog_contains(
     target: StaticParamSpec,
     low_index: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires catalog_count <= catalog.length
     requires low_index <= catalog_count
     requires remaining_span <= catalog_count - low_index
@@ -1308,9 +1308,9 @@ machine param_catalog_contains(
 machine machine_id_exists(
     machines: @[u64],
     machine_count: u64,
-    dense_machines: bool,
+    dense_machines: bool8,
     target_machine: u64
-) -> bool
+) -> bool8
     requires machine_count <= machines.length {
     match dense_machines {
         true -> target_machine > 0u64 && target_machine - 1u64 < machine_count,
@@ -1321,7 +1321,7 @@ machine machine_id_exists(
 machine validate_actuals_loop(
     machines: @[u64],
     machine_count: u64,
-    dense_machines: bool,
+    dense_machines: bool8,
     catalog: @[StaticParamSpec],
     catalog_count: u64,
     actuals: @[CallbackActualSpec],
@@ -1337,7 +1337,7 @@ machine validate_actuals_loop(
         true -> VALIDATE_ARGS_OK,
         false -> {
             let current: CallbackActualSpec = actuals[cursor];
-            let order_ok: bool = match cursor > 0u64 {
+            let order_ok: bool8 = match cursor > 0u64 {
                 true -> {
                     let previous: CallbackActualSpec = actuals[cursor - 1u64];
                     previous.owner_machine != current.owner_machine || previous.parameter_slot < current.parameter_slot || (previous.parameter_slot == current.parameter_slot
@@ -1374,7 +1374,7 @@ machine validate_actuals_loop(
 public machine validate_callback_arguments(
     machines: @[u64],
     machine_count: u64,
-    dense_machines: bool,
+    dense_machines: bool8,
     catalog: @[StaticParamSpec],
     catalog_count: u64,
     actuals: @[CallbackActualSpec],

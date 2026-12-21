@@ -6,7 +6,7 @@ public trait ReferenceEndsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -42,8 +42,8 @@ public machine test_block_graph_cycles_and_dead_tail_cutoff()
             dst_ord: 2u64
         }
     ];
-    mutable in_cycle: [bool; 3] = [false, false, false];
-    mutable unsafe_block: [bool; 3] = [false, false, false];
+    mutable in_cycle: [bool8; 3] = [false, false, false];
+    mutable unsafe_block: [bool8; 3] = [false, false, false];
     mutable visits: [|re|::BlockVisit; 3];
     mutable successors: [|re|::BlockSuccessor; 3];
     let graph: |re|::BlockGraphResult = |re|::analyze_block_graph(
@@ -91,7 +91,7 @@ public machine test_block_graph_cycles_and_dead_tail_cutoff()
 machine optional_edge(
     source: u64,
     target: u64,
-    enabled: bool
+    enabled: bool8
 ) -> |re|::FlowEdgeSpec {
     match enabled {
         true -> |re|::FlowEdgeSpec {
@@ -111,7 +111,7 @@ machine optional_edge(
 
 machine check_three_block_graphs(
     mask: u64
-) -> bool
+) -> bool8
     requires mask <= 64u64
     terminates by 64u64 - mask {
     transition mask < 64u64 {
@@ -127,8 +127,8 @@ machine check_three_block_graphs(
             ];
             mutable visits: [|re|::BlockVisit; 3];
             mutable successors: [|re|::BlockSuccessor; 6];
-            mutable in_cycle: [bool; 3];
-            mutable unsafe_block: [bool; 3];
+            mutable in_cycle: [bool8; 3];
+            mutable unsafe_block: [bool8; 3];
             let graph: |re|::BlockGraphResult = |re|::analyze_block_graph(
                 @ids[..],
                 @edges[..],
@@ -138,11 +138,11 @@ machine check_three_block_graphs(
                 @mutable successors[..]
             );
             // The only simple cycles are the two triangles and three pairs.
-            let triangle: bool = (mask & 7u64) == 7u64 || (mask & 56u64) == 56u64;
-            let first_second: bool = (mask & 9u64) == 9u64;
-            let second_third: bool = (mask & 18u64) == 18u64;
-            let third_first: bool = (mask & 36u64) == 36u64;
-            let acyclic: bool = !(triangle || first_second || second_third || third_first);
+            let triangle: bool8 = (mask & 7u64) == 7u64 || (mask & 56u64) == 56u64;
+            let first_second: bool8 = (mask & 9u64) == 9u64;
+            let second_third: bool8 = (mask & 18u64) == 18u64;
+            let third_first: bool8 = (mask & 36u64) == 36u64;
+            let acyclic: bool8 = !(triangle || first_second || second_third || third_first);
             transition graph.is_acyclic == acyclic && in_cycle[0] == (triangle || first_second || third_first) && in_cycle[1] == (triangle || first_second
                     || second_third) && in_cycle[2] == (triangle || second_third || third_first) {
                 true -> check_three_block_graphs(mask + 1u64),
@@ -195,8 +195,8 @@ public machine test_sparse_cycles_and_reused_traversal_storage()
             dst_ord: 1u64
         }
     ];
-    mutable in_cycle: [bool; 4];
-    mutable unsafe_block: [bool; 4];
+    mutable in_cycle: [bool8; 4];
+    mutable unsafe_block: [bool8; 4];
     mutable visits: [|re|::BlockVisit; 4];
     mutable successors: [|re|::BlockSuccessor; 5];
     let graph: |re|::BlockGraphResult = |re|::analyze_block_graph(
@@ -248,12 +248,12 @@ public machine test_live_parents_reuse_slots_across_cycles_and_shared_paths()
     ];
     mutable slots: [|re|::LiveSlot; 7];
     mutable previous_parent: [u64; 8];
-    mutable live: [bool; 7] = [false, false, false, false, true, false, true];
+    mutable live: [bool8; 7] = [false, false, false, false, true, false, true];
     |re|::propagate_live_deps(@dependencies[..], @mutable live[..], 7u64, @mutable slots[..], @mutable previous_parent[..]);
     assert_true(live[0] && live[1] && live[2] && live[3] && live[4] && !live[5] && live[6]);
 
     // The old edge from 4 to 3 must disappear, even with the same buffers.
-    mutable other: [bool; 5] = [false, false, false, false, true];
+    mutable other: [bool8; 5] = [false, false, false, false, true];
     |re|::propagate_live_deps(@dependencies[..5], @mutable other[..], 5u64, @mutable slots[..], @mutable previous_parent[..]);
     assert_true(other[0] && other[1] && other[2] && !other[3] && other[4]);
 }
@@ -266,16 +266,16 @@ public machine test_live_dep_propagation_and_kahn_ordering()
         |re|::DepPair { child_idx: 2u64, parent_idx: 1u64 },
         |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
     ];
-    mutable live: [bool; 3] = [false, false, true];
+    mutable live: [bool8; 3] = [false, false, true];
     mutable live_slots: [|re|::LiveSlot; 3];
     mutable previous_parent: [u64; 2];
     |re|::propagate_live_deps(@chain_deps[..], @mutable live[..], 3u64, @mutable live_slots[..], @mutable previous_parent[..]);
     assert_true(live[0u64] && live[1u64] && live[2u64]);
 
     // Ordering: child 2 must end before parent 1, parent 1 before parent 0 -> [2, 1, 0].
-    mutable sel: [bool; 3] = [true, true, true];
+    mutable sel: [bool8; 3] = [true, true, true];
     mutable indeg: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable emitted: [bool; 3] = [false, false, false];
+    mutable emitted: [bool8; 3] = [false, false, false];
     mutable out: [u64; 3] = [0u64, 0u64, 0u64];
     let ord_ok: |re|::OrderResult = |re|::order_reference_ends(
         3u64,
@@ -289,7 +289,7 @@ public machine test_live_dep_propagation_and_kahn_ordering()
     assert_true(out[0u64] == 2u64 && out[1u64] == 1u64 && out[2u64] == 0u64);
 
     // Parent pruning: if child 2 is NOT selected, parents 1 and 0 are pruned too -> 0 emitted.
-    mutable sel_prune: [bool; 3] = [true, true, false];
+    mutable sel_prune: [bool8; 3] = [true, true, false];
     let ord_prune: |re|::OrderResult = |re|::order_reference_ends(
         3u64,
         @mutable sel_prune[..],
@@ -305,7 +305,7 @@ public machine test_live_dep_propagation_and_kahn_ordering()
         |re|::DepPair { child_idx: 0u64, parent_idx: 1u64 },
         |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
     ];
-    mutable sel_cyc: [bool; 2] = [true, true];
+    mutable sel_cyc: [bool8; 2] = [true, true];
     let ord_cyc: |re|::OrderResult = |re|::order_reference_ends(
         2u64,
         @mutable sel_cyc[..],
@@ -320,7 +320,7 @@ public machine test_live_dep_propagation_and_kahn_ordering()
 machine optional_dependency(
     child: u64,
     parent: u64,
-    enabled: bool
+    enabled: bool8
 ) -> |re|::DepPair {
     // A parent outside the candidate set has no effect on ordering.
     let target: u64 = match enabled {
@@ -332,7 +332,7 @@ machine optional_dependency(
 
 machine check_release_orders(
     mask: u64
-) -> bool
+) -> bool8
     requires mask <= 512u64
     terminates by 512u64 - mask {
     transition mask < 512u64 {
@@ -346,14 +346,14 @@ machine check_release_orders(
                 optional_dependency(2u64, 1u64, (mask & 16u64) != 0u64),
                 optional_dependency(0u64, 2u64, (mask & 32u64) != 0u64)
             ];
-            mutable linear_selected: [bool; 3] = [
+            mutable linear_selected: [bool8; 3] = [
                 (mask & 64u64) != 0u64,
                 (mask & 128u64) != 0u64,
                 (mask & 256u64) != 0u64
             ];
-            mutable heap_selected: [bool; 3] = [linear_selected[0], linear_selected[1], linear_selected[2]];
+            mutable heap_selected: [bool8; 3] = [linear_selected[0], linear_selected[1], linear_selected[2]];
             mutable in_degree: [u64; 3];
-            mutable emitted: [bool; 3];
+            mutable emitted: [bool8; 3];
             mutable linear_order: [u64; 3];
             mutable slots: [|re|::ReleaseSlot; 3];
             mutable previous_parent: [u64; 6];
@@ -361,7 +361,7 @@ machine check_release_orders(
             mutable heap_order: [u64; 3];
             // With every child in range, retaining a live child and pruning
             // its ancestors must yield complementary live and release sets.
-            mutable live: [bool; 3] = [!linear_selected[0], !linear_selected[1], !linear_selected[2]];
+            mutable live: [bool8; 3] = [!linear_selected[0], !linear_selected[1], !linear_selected[2]];
             mutable live_slots: [|re|::LiveSlot; 3];
             |re|::propagate_live_deps(@dependencies[..], @mutable live[..], 3u64, @mutable live_slots[..], @mutable previous_parent[..]);
             let linear: |re|::OrderResult = |re|::order_reference_ends(
@@ -372,7 +372,7 @@ machine check_release_orders(
                 @mutable emitted[..],
                 @mutable linear_order[..]
             );
-            let same_liveness: bool = live[0] != linear_selected[0] && live[1] != linear_selected[1] && live[2] != linear_selected[2];
+            let same_liveness: bool8 = live[0] != linear_selected[0] && live[1] != linear_selected[1] && live[2] != linear_selected[2];
             let heap: |re|::OrderResult = |re|::order_reference_ends_heap(
                 3u64,
                 @mutable heap_selected[..],
@@ -382,8 +382,8 @@ machine check_release_orders(
                 @mutable ready_heap[..],
                 @mutable heap_order[..]
             );
-            let same_selection: bool = linear_selected[0] == heap_selected[0] && linear_selected[1] == heap_selected[1] && linear_selected[2] == heap_selected[2];
-            let same_order: bool = (linear.emitted_count < 1u64 || linear_order[0] == heap_order[0]) && (linear.emitted_count < 2u64 || linear_order[1] == heap_order[1])
+            let same_selection: bool8 = linear_selected[0] == heap_selected[0] && linear_selected[1] == heap_selected[1] && linear_selected[2] == heap_selected[2];
+            let same_order: bool8 = (linear.emitted_count < 1u64 || linear_order[0] == heap_order[0]) && (linear.emitted_count < 2u64 || linear_order[1] == heap_order[1])
                 && (linear.emitted_count < 3u64 || linear_order[2] == heap_order[2]);
             transition linear.status == heap.status && linear.emitted_count == heap.emitted_count && same_liveness && same_selection && same_order {
                 true -> check_release_orders(mask + 1u64),
@@ -412,9 +412,9 @@ public machine test_heap_kahn_ordering_and_pruning()
         |re|::DepPair { child_idx: 3u64, parent_idx: 1u64 },
         |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
     ];
-    mutable selected_linear: [bool; 6] = [true, true, true, true, true, true];
+    mutable selected_linear: [bool8; 6] = [true, true, true, true, true, true];
     mutable in_degree_linear: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable emitted_linear: [bool; 6] = [false, false, false, false, false, false];
+    mutable emitted_linear: [bool8; 6] = [false, false, false, false, false, false];
     mutable order_linear: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let linear_result: |re|::OrderResult = |re|::order_reference_ends(
         6u64,
@@ -425,7 +425,7 @@ public machine test_heap_kahn_ordering_and_pruning()
         @mutable order_linear[..]
     );
 
-    mutable selected_heap: [bool; 6] = [true, true, true, true, true, true];
+    mutable selected_heap: [bool8; 6] = [true, true, true, true, true, true];
     mutable release_slots: [|re|::ReleaseSlot; 6];
     mutable previous_parent: [u64; 7];
     mutable ready_heap: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -452,7 +452,7 @@ public machine test_heap_kahn_ordering_and_pruning()
         |re|::DepPair { child_idx: 0u64, parent_idx: 1u64 },
         |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
     ];
-    mutable selected_cycle: [bool; 2] = [true, true];
+    mutable selected_cycle: [bool8; 2] = [true, true];
     let heap_cycle: |re|::OrderResult = |re|::order_reference_ends_heap(
         2u64,
         @mutable selected_cycle[..],
@@ -475,7 +475,7 @@ public machine test_heap_kahn_ordering_and_pruning()
         |re|::DepPair { child_idx: 6u64, parent_idx: 2u64 },
         |re|::DepPair { child_idx: 6u64, parent_idx: 3u64 }
     ];
-    mutable selected_retained: [bool; 6] = [true, true, true, true, true, true];
+    mutable selected_retained: [bool8; 6] = [true, true, true, true, true, true];
     let pruned: |re|::OrderResult = |re|::order_reference_ends_heap(
         6u64,
         @mutable selected_retained[..],
@@ -756,7 +756,7 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
     // 61-key prime-slot table filled to 100% load (past legacy 24/32 caps) with dirty slot scratch.
     mutable meta: |re|::ResolvedSegmentSliceMeta = |re|::resolved_segment_slice_meta_init();
     mutable keys: [|re|::SegmentKey; 61];
-    mutable has_resolved: [bool; 61];
+    mutable has_resolved: [bool8; 61];
     mutable resolved_tags: [u64; 61];
     mutable slots: [u64; 61];
     fill_dirty_slots(@mutable slots[..], 0u64);
@@ -856,7 +856,7 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
     machine insert_range(
         m: @mutable |re|::ResolvedSegmentSliceMeta,
         ks: @mutable [|re|::SegmentKey],
-        hr: @mutable [bool],
+        hr: @mutable [bool8],
         rt: @mutable [u64],
         sl: @mutable [u64],
         step: u64,
@@ -870,7 +870,7 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
             true -> {
                 let seg_id: u64 = step + 1u64;
                 let key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: seg_id, seg1: seg_id * 7u64 + 1u64 };
-                let has_res: bool = (seg_id & 1u64) == 1u64;
+                let has_res: bool8 = (seg_id & 1u64) == 1u64;
                 assert_true(|re|::resolved_segment_insert_slices(m, ks, hr, rt, sl, key, has_res, seg_id * 11u64));
                 assert_true(!|re|::resolved_segment_insert_slices(m, ks, hr, rt, sl, key, false, 0u64));
                 insert_range(m, ks, hr, rt, sl, step + 1u64, limit)
@@ -881,7 +881,7 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
     machine verify_range(
         m: @|re|::ResolvedSegmentSliceMeta,
         ks: @[|re|::SegmentKey],
-        hr: @[bool],
+        hr: @[bool8],
         rt: @[u64],
         sl: @[u64],
         step: u64,
@@ -895,7 +895,7 @@ public machine test_resolved_segment_slices_prime_full_load_and_fail_closed()
             true -> {
                 let seg_id: u64 = step + 1u64;
                 let key: |re|::SegmentKey = |re|::SegmentKey { seg_len: 3u64, seg0: seg_id, seg1: seg_id * 7u64 + 1u64 };
-                let has_res: bool = (seg_id & 1u64) == 1u64;
+                let has_res: bool8 = (seg_id & 1u64) == 1u64;
                 let hit: |re|::ResolvedSegmentHit = |re|::resolved_segment_lookup_slices(m, ks, hr, rt, sl, key);
                 assert_true(hit.found && hit.has_resolved == has_res && hit.resolved_tag == seg_id * 11u64);
                 verify_range(m, ks, hr, rt, sl, step + 1u64, limit)

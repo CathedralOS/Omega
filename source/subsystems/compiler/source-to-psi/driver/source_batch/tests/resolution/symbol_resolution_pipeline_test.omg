@@ -15,7 +15,7 @@ public trait SymbolResolutionTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -71,7 +71,7 @@ machine contains(
     bindings: @[u32],
     symbol: u32,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         symbol == 0 || remaining == 0 || remaining > bindings.length -> false,
@@ -193,7 +193,7 @@ public machine test_callback_relation_resolves_borrowed_subject_and_result()
         resolved: @|side|::ResolvedSyntaxSideTable,
         binder: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || remaining > |side|::MAX_EXPR_SYMS -> false,

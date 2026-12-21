@@ -30,9 +30,9 @@ public const DISJUNCTION: u8 = 10;
 public data Operands [copy] {
     left: u64;
     right: u64;
-    boolean: bool;
+    boolean: bool8;
     carrier: u32;
-    address: bool;
+    address: bool8;
 }
 
 public data Statement [copy] {
@@ -49,7 +49,7 @@ public data Statement [copy] {
 // A zero value means the terms do not form Value(Boolean) == Boolean.
 public data BooleanTest [copy] {
     value: u64;
-    expected: bool;
+    expected: bool8;
 }
 
 public machine read_boolean_test(
@@ -396,7 +396,7 @@ machine decode_scalar_term_row(
                         true -> integer_type.status,
                         false -> {
                             let negative_result: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                            let unsigned_integer: bool = integer_type.value.sub_tag == 2u8 || integer_type.value.sub_tag == 3u8 || integer_type.value.sub_tag == 5u8;
+                            let unsigned_integer: bool8 = integer_type.value.sub_tag == 2u8 || integer_type.value.sub_tag == 3u8 || integer_type.value.sub_tag == 5u8;
                             transition {
                                 negative_result.status != |codec|::CODEC_OK -> negative_result.status,
                                 negative_result.value && unsigned_integer -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
@@ -1069,7 +1069,7 @@ public machine matches_children(
     parent: Statement,
     first: u64,
     expected: @[Statement]
-) -> bool {
+) -> bool8 {
     transition {
         parent.status != |codec|::CODEC_OK || parent.rows > |wire|::U32_MAX_U64 || first > parent.children || expected.length > parent.children - first -> false,
         expected.length == 0 -> true,
@@ -1079,7 +1079,7 @@ public machine matches_children(
             table.row_count = parent.rows as u32;
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: parent.start };
             let handles: u64 = parent.end - parent.children * 4;
-            let skipped: bool = match first == 0 {
+            let skipped: bool8 = match first == 0 {
                 true -> true,
                 false -> {
                     // The previous child's root is the last row before this child.
@@ -1100,7 +1100,7 @@ public machine matches_children(
         ends: @mutable |wire|::WireReader,
         expected: @[Statement],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= expected.length
         terminates by expected.length - index {
         transition index < expected.length {
@@ -1125,10 +1125,10 @@ public machine matches_children(
         reader: @mutable |wire|::WireReader,
         table: @mutable |term_table|::TermTableStack,
         remaining: u64,
-        compare: bool,
+        compare: bool8,
         pos: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> pos == end,

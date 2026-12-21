@@ -188,7 +188,7 @@ public data NumericType [copy] {
 }
 
 public data OptNumericType [copy] {
-    some: bool;
+    some: bool8;
     value: NumericType;
 }
 
@@ -199,7 +199,7 @@ public data NumericResult [copy] {
 
 public data FloatBuiltinRow [copy] {
     arity: u64;
-    valid: bool;
+    valid: bool8;
     tag: u8;
     result_kind: u8;
 }
@@ -213,12 +213,12 @@ public data NumericIntrinsic [copy] {
 }
 
 public data OptNumericIntrinsic [copy] {
-    some: bool;
+    some: bool8;
     value: NumericIntrinsic;
 }
 
 public data NumericSignature [copy] {
-    valid: bool;
+    valid: bool8;
     operand: NumericType;
     operand_count: u64;
     result: NumericResult;
@@ -226,7 +226,7 @@ public data NumericSignature [copy] {
 }
 
 public data EncodedNumericIntrinsic [copy] {
-    ok: bool;
+    ok: bool8;
     bytes: [u8; 24];
 }
 
@@ -254,20 +254,20 @@ public machine numeric_type_f64(
 
 public machine numeric_type_is_float(
     t: NumericType
-) -> bool {
+) -> bool8 {
     t.kind == NUMERIC_TYPE_F32 || t.kind == NUMERIC_TYPE_F64
 }
 
 machine valid_integer_type(
     operand: NumericType
-) -> bool {
+) -> bool8 {
     operand.kind == NUMERIC_TYPE_INTEGER && |ic|::fixed_int_new(operand.carrier.sign, operand.carrier.width).some
 }
 
 public machine numeric_type_eq(
     a: NumericType,
     b: NumericType
-) -> bool {
+) -> bool8 {
     match a.kind == b.kind {
         false -> false,
         true ->
@@ -281,7 +281,7 @@ public machine numeric_type_eq(
 public machine numeric_result_eq(
     a: NumericResult,
     b: NumericResult
-) -> bool {
+) -> bool8 {
     match a.kind == b.kind {
         false -> false,
         true ->
@@ -337,14 +337,14 @@ public machine numeric_type_canonical_encoding(
 machine tail_zero_10(
     bytes: @[u8],
     start: u64
-) -> bool
+) -> bool8
     requires bytes.length == 10u64 && start <= 10u64 {
     loop_z(bytes, start)
 
     machine loop_z(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires bytes.length == 10u64 && byte_index <= 10u64
         terminates by 10u64 - byte_index {
         transition byte_index < 10u64 {
@@ -591,7 +591,7 @@ machine pool_eq(
     start: u64,
     len: u64,
     name: @[u8]
-) -> bool
+) -> bool8
     requires start <= pool.length && len <= pool.length - start {
     match name.length == len {
         true -> loop_cmp(pool, start, name, 0u64),
@@ -603,7 +603,7 @@ machine pool_eq(
         start: u64,
         name: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length && name.length <= pool.length - start && byte_index <= name.length
         terminates by name.length - byte_index {
         transition byte_index < name.length {
@@ -790,7 +790,7 @@ public machine numeric_intrinsic_conversion(
 public machine numeric_intrinsic_eq(
     a: NumericIntrinsic,
     b: NumericIntrinsic
-) -> bool {
+) -> bool8 {
     match numeric_intrinsic_signature(a).valid && a.kind == b.kind && a.op_tag == b.op_tag && a.format == b.format {
         false -> false,
         true ->
@@ -943,10 +943,10 @@ public machine numeric_intrinsic_signature(
     machine sig_conversion(
         intrinsic: NumericIntrinsic
     ) -> NumericSignature {
-        let src_ok: bool = numeric_type_is_float(intrinsic.source) || valid_integer_type(intrinsic.source);
-        let dst_ok: bool = numeric_type_is_float(intrinsic.target) || valid_integer_type(intrinsic.target);
-        let dom_ok: bool = intrinsic.op_tag == |arith|::ARITH_EXACT || intrinsic.op_tag == |arith|::ARITH_SATURATING || intrinsic.op_tag == |arith|::ARITH_TRAPPING;
-        let invalid: bool = intrinsic.format != 0u8 || !src_ok || !dst_ok || !dom_ok || numeric_type_eq(intrinsic.source, intrinsic.target) || (!numeric_type_is_float(intrinsic.source)
+        let src_ok: bool8 = numeric_type_is_float(intrinsic.source) || valid_integer_type(intrinsic.source);
+        let dst_ok: bool8 = numeric_type_is_float(intrinsic.target) || valid_integer_type(intrinsic.target);
+        let dom_ok: bool8 = intrinsic.op_tag == |arith|::ARITH_EXACT || intrinsic.op_tag == |arith|::ARITH_SATURATING || intrinsic.op_tag == |arith|::ARITH_TRAPPING;
+        let invalid: bool8 = intrinsic.format != 0u8 || !src_ok || !dst_ok || !dom_ok || numeric_type_eq(intrinsic.source, intrinsic.target) || (!numeric_type_is_float(intrinsic.source)
             && !numeric_type_is_float(intrinsic.target)) || (numeric_type_is_float(intrinsic.target) && intrinsic.op_tag != |arith|::ARITH_EXACT);
         match invalid {
             true -> invalid_signature(intrinsic),
@@ -965,9 +965,9 @@ public machine numeric_intrinsic_signature(
 public machine numeric_signature_accepts(
     sig: NumericSignature,
     parameters: @[OptNumericType],
-    result_some: bool,
+    result_some: bool8,
     result: NumericResult
-) -> bool {
+) -> bool8 {
     match sig.valid && parameters.length == sig.operand_count && result_some && numeric_result_eq(result, sig.result) {
         false -> false,
         true -> check_params(sig.operand, parameters, 0u64)
@@ -977,7 +977,7 @@ public machine numeric_signature_accepts(
         expected: NumericType,
         parameters: @[OptNumericType],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index <= parameters.length
         terminates by parameters.length - param_index {
         transition param_index < parameters.length {
@@ -1087,14 +1087,14 @@ public machine numeric_intrinsic_canonical_encoding(
 machine tail_zero_24(
     bytes: @[u8],
     start: u64
-) -> bool
+) -> bool8
     requires bytes.length == 24u64 && start <= 24u64 {
     loop_z(bytes, start)
 
     machine loop_z(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires bytes.length == 24u64 && byte_index <= 24u64
         terminates by 24u64 - byte_index {
         transition byte_index < 24u64 {

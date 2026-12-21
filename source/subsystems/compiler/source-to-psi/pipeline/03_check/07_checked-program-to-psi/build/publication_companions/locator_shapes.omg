@@ -37,11 +37,11 @@ public const FIELD_STORAGE_UNSUPPORTED: u32 = 3u32;
 
 public data StructuralTypeDescriptor [copy] {
     structural_type_id: u32;
-    owns_linear_claim: bool;
-    has_quotient_carrier: bool;
+    owns_linear_claim: bool8;
+    has_quotient_carrier: bool8;
     shape_kind: u32;
     array_element_type_id: u32;
-    array_has_literal_extent: bool;
+    array_has_literal_extent: bool8;
     field_start: u32;
     field_count: u32;
     case_start: u32;
@@ -49,14 +49,14 @@ public data StructuralTypeDescriptor [copy] {
 }
 
 public data StructuralFieldDescriptor [copy] {
-    is_erased: bool;
-    has_label: bool;
+    is_erased: bool8;
+    has_label: bool8;
     storage_kind: u32;
     child_structural_type_id: u32;
 }
 
 public data StructuralCaseDescriptor [copy] {
-    has_label: bool;
+    has_label: bool8;
     field_start: u32;
     field_count: u32;
 }
@@ -97,8 +97,7 @@ public machine verify_structural_type_table_unique(
         type_index: u64
     ) -> u32
         requires type_index <= rows.length
-        terminates by rows.length - type_index
-    {
+        terminates by rows.length - type_index {
         transition type_index == 0u64 || type_index >= rows.length {
             true -> SHAPE_OK,
             false -> {
@@ -127,8 +126,7 @@ machine find_structural_type_slot(
     ) -> u64
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> rows.length,
             false -> {
@@ -250,8 +248,7 @@ public machine validate_native_locator_shape(
         stack_depth: u64,
         remaining_steps: u64
     ) -> u32
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> SHAPE_OK,
             false -> {
@@ -532,8 +529,7 @@ public machine collect_unique_native_formations(
         scan_index: u64
     ) -> u64
         requires scan_index <= retained.length
-        terminates by retained.length - scan_index
-    {
+        terminates by retained.length - scan_index {
         transition scan_index >= retained_count || scan_index >= retained.length {
             true -> retained_count,
             false -> {
@@ -552,8 +548,7 @@ public machine collect_unique_native_formations(
         retained_count: u64
     ) -> NativeFormationCollectionResult
         requires incoming_index <= incoming.length
-        terminates by incoming.length - incoming_index
-    {
+        terminates by incoming.length - incoming_index {
         transition incoming_index >= incoming.length {
             true -> NativeFormationCollectionResult { status: SHAPE_OK, unique_formation_count: retained_count },
             false -> {

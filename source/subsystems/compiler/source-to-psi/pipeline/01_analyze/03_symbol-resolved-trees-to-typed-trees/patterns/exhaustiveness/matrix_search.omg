@@ -6,15 +6,15 @@
 public data FiniteAxis [copy] {
     subject_id: u32;
     epoch: u32;
-    is_bool: bool;
+    is_bool: bool8;
     arity: u64;
 }
 
 public data ArmConstraint [copy] {
     arm_id: u32;
     axis_idx: u64;
-    is_bool: bool;
-    expected_bool: bool;
+    is_bool: bool8;
+    expected_bool: bool8;
     variant_mask: u64;
 }
 
@@ -32,7 +32,7 @@ public data ClauseNode [copy] {
     kind: u8;
     left: u64;
     right: u64;
-    bool_val: bool;
+    bool_val: bool8;
     case_id: u32;
     type_a: u32;
     type_b: u32;
@@ -49,13 +49,13 @@ machine bit_for_u64(
 
 machine any_zero_arity(
     axes: @[FiniteAxis]
-) -> bool {
+) -> bool8 {
     walk(axes, axes.length)
 
     machine walk(
         axes: @[FiniteAxis],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= axes.length
         terminates by remaining {
         transition remaining > 0u64 {
@@ -132,7 +132,7 @@ machine eval_arm(
         assignment: @[u64],
         unassigned: u64,
         remaining: u64,
-        decided: bool
+        decided: bool8
     ) -> u8
         requires end_b <= constraints.length
         requires remaining <= end_b
@@ -153,7 +153,7 @@ machine eval_arm(
                         match val == unassigned {
                             true -> walk(constraints, end_b, assignment, unassigned, remaining - 1u64, false),
                             false -> {
-                                let ok: bool = match c.is_bool {
+                                let ok: bool8 = match c.is_bool {
                                     true -> (val != 0u64) == c.expected_bool,
                                     false -> (c.variant_mask & bit_for_u64(val)) != 0u64
                                 };
@@ -186,7 +186,7 @@ machine eval_all_arms(
         assignment: @[u64],
         unassigned: u64,
         remaining: u64,
-        any_pending: bool
+        any_pending: bool8
     ) -> u8
         requires remaining <= arm_ranges.length
         terminates by remaining {
@@ -203,7 +203,7 @@ machine eval_all_arms(
                 match status == 2u8 {
                     true -> 2u8,
                     false -> {
-                        let next_pending: bool = any_pending || status == 1u8;
+                        let next_pending: bool8 = any_pending || status == 1u8;
                         walk(arm_ranges, constraints, assignment, unassigned, remaining - 1u64, next_pending)
                     }
                 }

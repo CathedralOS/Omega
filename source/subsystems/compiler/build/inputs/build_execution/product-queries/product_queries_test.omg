@@ -6,19 +6,19 @@ public trait ProductQueriesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -27,8 +27,7 @@ machine require_true(
 // `resolved_edges`, and `validate_frontier`.
 public machine test_product_query_dependencies_and_custody()
     satisfies ProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Alias pool: "first"(0..5), "second"(5..11), "kit"(11..14), "library"(14..21), "other_alias"(21..32)
     let pool: [u8; 32] = "firstsecondkitlibraryother_alias";
 
@@ -191,8 +190,7 @@ public machine test_product_query_dependencies_and_custody()
 
 public machine test_fail_closed_tags_spans_duplicates_and_same_graph_conflicts()
     satisfies ProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 8] = "kitlibxy";
     let dep_kit: |pq|::QueryDependencyRow = |pq|::QueryDependencyRow {
         alias_start: 0u64,
@@ -259,8 +257,7 @@ public machine test_fail_closed_tags_spans_duplicates_and_same_graph_conflicts()
 
 public machine test_wired_product_queries_entrypoints()
     satisfies ProductQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_rows: [|pq|::GraphPackageCustodyRow; 0] = [];
     require_true(|pq|::check_shared_source_consistency(@empty_rows[..]) == |pq|::QUERY_OK);
 

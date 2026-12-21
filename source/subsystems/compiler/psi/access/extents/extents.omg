@@ -86,7 +86,7 @@ public data ExtentRights [copy] {
 
 public machine extent_identity_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= EXT_ID_TAG_COUNT
 }
 
@@ -233,8 +233,8 @@ public machine extent_interpretation_write(
         false -> EXT_ERR_ZERO_IDENTITY,
         true -> {
             let saved_pos: u64 = w.pos;
-            let fits_buf: bool = saved_pos <= out.length && 40u64 <= out.length - saved_pos;
-            let fits_limit: bool = saved_pos <= w.limits.bytes && 40u64 <= w.limits.bytes - saved_pos;
+            let fits_buf: bool8 = saved_pos <= out.length && 40u64 <= out.length - saved_pos;
+            let fits_limit: bool8 = saved_pos <= w.limits.bytes && 40u64 <= w.limits.bytes - saved_pos;
             match fits_buf && fits_limit {
                 false -> EXT_ERR_RECORD,
                 true -> {
@@ -280,7 +280,7 @@ public machine extent_interpretation_read(
                 },
                 _ -> {
                     mutable comm: [u8; 32] = zero_commitment();
-                    let ok: bool = read_bytes32(r, bytes, @mutable comm, 0u64);
+                    let ok: bool8 = read_bytes32(r, bytes, @mutable comm, 0u64);
                     match ok {
                         true ->
                             ExtentInterpretationResult {
@@ -305,7 +305,7 @@ public machine extent_interpretation_read(
         src: @[u8],
         dst: @mutable [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -336,7 +336,7 @@ public machine extent_rights_init(
 
 public machine extent_rights_is_canonical(
     set: @ExtentRights
-) -> bool {
+) -> bool8 {
     match set.count <= EXTENT_RIGHTS_MAX {
         false -> false,
         true -> check_order(set, 0u64)
@@ -345,7 +345,7 @@ public machine extent_rights_is_canonical(
     machine check_order(
         s: @ExtentRights,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires s.count <= EXTENT_RIGHTS_MAX, idx <= s.count
         terminates by s.count - idx {
         transition idx < s.count {
@@ -457,7 +457,7 @@ public machine extent_rights_insert(
 public machine extent_rights_contains(
     set: @ExtentRights,
     right_id: u64
-) -> bool {
+) -> bool8 {
     match set.count > 0u64 && set.count <= EXTENT_RIGHTS_MAX && extent_rights_is_canonical(set) {
         true -> {
             let first: u64 = set.rights[0u64];
@@ -493,7 +493,7 @@ public machine extent_rights_contains(
         target: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= rs.length && span <= rs.length - lo
         terminates by span {
         transition span > 0u64 {
@@ -531,7 +531,7 @@ public machine extent_rights_contains(
 public machine extent_rights_contains_all(
     supplied: @ExtentRights,
     required: @ExtentRights
-) -> bool {
+) -> bool8 {
     match supplied.count <= EXTENT_RIGHTS_MAX && required.count <= EXTENT_RIGHTS_MAX && required.count <= supplied.count && extent_rights_is_canonical(supplied)
             && extent_rights_is_canonical(required) {
         true -> walk(supplied, required, 0u64, 0u64),
@@ -543,7 +543,7 @@ public machine extent_rights_contains_all(
         req: @ExtentRights,
         si: u64,
         ri: u64
-    ) -> bool
+    ) -> bool8
         requires sup.count <= 64u64 && req.count <= 64u64 && si <= sup.count && ri <= req.count
         terminates by 128u64 - si - ri {
         transition ri < req.count {
@@ -576,7 +576,7 @@ public machine extent_rights_intersect(
     a: @ExtentRights,
     b: @ExtentRights,
     out: @mutable ExtentRights
-) -> bool {
+) -> bool8 {
     match a.count <= EXTENT_RIGHTS_MAX && b.count <= EXTENT_RIGHTS_MAX && extent_rights_is_canonical(a) && extent_rights_is_canonical(b) {
         true -> {
             let written: u64 = walk(a, b, 0u64, 0u64, out, 0u64);
@@ -623,12 +623,12 @@ public machine extent_rights_intersect(
 
 public machine loan_polarity_is_valid(
     polarity: u8
-) -> bool {
+) -> bool8 {
     polarity == LOAN_POLARITY_SHARED || polarity == LOAN_POLARITY_EXCLUSIVE
 }
 
 public machine loan_polarity_is_exclusive(
     polarity: u8
-) -> bool {
+) -> bool8 {
     polarity == LOAN_POLARITY_EXCLUSIVE
 }

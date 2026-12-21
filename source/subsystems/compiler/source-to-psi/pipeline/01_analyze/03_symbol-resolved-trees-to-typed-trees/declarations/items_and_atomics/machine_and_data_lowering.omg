@@ -20,37 +20,37 @@ public const CLEANUP_SUBJECT_NAMED_NULLARY: u8 = 1u8;
 public const CLEANUP_SUBJECT_GENERIC_PARAMETERS: u8 = 2u8;
 
 public data GenericDataOriginCheck [copy] {
-    template_source_backed: bool;
+    template_source_backed: bool8;
     template_symbol: u32;
     closed_owner_symbol: u32;
     machine_symbol: u32;
     machine_attached_data: u32;
-    template_found: bool;
-    owner_found: bool;
-    template_has_nested_origin: bool;
-    spans_match: bool;
-    visibility_and_mode_match: bool;
-    machine_has_type_params: bool;
-    owner_generic_base_matches_template_data: bool;
+    template_found: bool8;
+    owner_found: bool8;
+    template_has_nested_origin: bool8;
+    spans_match: bool8;
+    visibility_and_mode_match: bool8;
+    machine_has_type_params: bool8;
+    owner_generic_base_matches_template_data: bool8;
 }
 
 public data BodyCompletionCheck [copy] {
-    source_is_complete: bool;
-    typed_is_deferred: bool;
-    symbols_match: bool;
+    source_is_complete: bool8;
+    typed_is_deferred: bool8;
+    symbols_match: bool8;
     source_owned_count: u32;
     typed_owned_count: u32;
-    all_owned_match_and_uninit: bool;
+    all_owned_match_and_uninit: bool8;
     source_conformance_count: u32;
     typed_conformance_count: u32;
     source_state_count: u32;
     retained_state_count: u32;
-    has_implementation_witness: bool;
+    has_implementation_witness: bool8;
 }
 
 public data BodyCompletionOutcome [copy] {
     status: u8;
-    needs_ranking_view_scan: bool;
+    needs_ranking_view_scan: bool8;
     new_states_to_lower: u32;
 }
 
@@ -66,11 +66,11 @@ public data DataParameterPartition [copy] {
 public machine validate_generic_data_derivation(
     check: GenericDataOriginCheck
 ) -> u8 {
-    let any_origin: bool = check.template_source_backed || check.template_symbol != 0u32 || check.closed_owner_symbol != 0u32;
+    let any_origin: bool8 = check.template_source_backed || check.template_symbol != 0u32 || check.closed_owner_symbol != 0u32;
     transition !any_origin {
         true -> DERIVATION_NONE,
         false -> {
-            let valid: bool = check.template_source_backed && check.template_symbol != 0u32 && check.closed_owner_symbol != 0u32 && check.machine_attached_data == check.closed_owner_symbol
+            let valid: bool8 = check.template_source_backed && check.template_symbol != 0u32 && check.closed_owner_symbol != 0u32 && check.machine_attached_data == check.closed_owner_symbol
                 && check.template_found && check.owner_found && check.template_symbol != check.machine_symbol && !check.template_has_nested_origin
                 && check.spans_match && check.visibility_and_mode_match && !check.machine_has_type_params && check.owner_generic_base_matches_template_data;
             match valid {
@@ -132,7 +132,7 @@ public machine validate_machine_body_completion(
 // The package pass reads and writes backwards from the end, so neither
 // pass needs a separate index buffer or a fixed parameter limit.
 machine collect_public_parameters(
-    is_some_type: @[bool],
+    is_some_type: @[bool8],
     source_indices: @mutable [u64],
     source_index: u64,
     public_count: u64
@@ -156,7 +156,7 @@ machine collect_public_parameters(
 }
 
 machine collect_package_parameters(
-    is_some_type: @[bool],
+    is_some_type: @[bool8],
     source_indices: @mutable [u64],
     remaining: u64,
     package_start: u64
@@ -178,9 +178,9 @@ machine collect_package_parameters(
 // The public prefix supplies the cleanup subject. The remaining indices
 // select the separate package span of hidden SomeType witnesses.
 public machine partition_data_type_parameters(
-    is_some_type: @[bool],
+    is_some_type: @[bool8],
     source_indices: @mutable [u64],
-    has_generic_instance: bool
+    has_generic_instance: bool8
 ) -> DataParameterPartition
     requires is_some_type.length <= source_indices.length {
     let public_count: u64 = collect_public_parameters(is_some_type, source_indices, 0, 0);
@@ -210,9 +210,9 @@ public const CALL_SEL_SINGLE: u8 = 1u8;
 public const CALL_SEL_COUNT_ERROR: u8 = 2u8;
 
 public data HeaderLoweringPlan [copy] {
-    needs_enclosing_parameters: bool;
-    needs_conformance_bounds: bool;
-    clones_implementation_witness: bool;
+    needs_enclosing_parameters: bool8;
+    needs_conformance_bounds: bool8;
+    clones_implementation_witness: bool8;
 }
 
 public data ProofOutputCallSelection [copy] {
@@ -224,7 +224,7 @@ public data ProofOutputCallSelection [copy] {
 // boundless top-level machines skip `lower_conformance_bounds`, and deferred
 // headers leave `implementation_witness` empty without cloning the source witness.
 public machine plan_machine_header_fast_paths(
-    has_lexical_parent: bool,
+    has_lexical_parent: bool8,
     own_bounds_count: u32
 ) -> HeaderLoweringPlan {
     HeaderLoweringPlan {
@@ -240,8 +240,8 @@ public machine plan_machine_header_fast_paths(
 public machine decide_owned_data_update(
     retained_symbol: u32,
     source_symbol: u32,
-    retained_has_init: bool,
-    source_has_init: bool
+    retained_has_init: bool8,
+    source_has_init: bool8
 ) -> u8 {
     transition retained_symbol != source_symbol || retained_has_init {
         true -> OWNED_UPDATE_MISMATCH,
@@ -255,13 +255,13 @@ public machine decide_owned_data_update(
 
 // Mirrors `declarations/items/state.rs::proof_output_call_requires_execution`.
 public machine proof_output_call_requires_execution(
-    is_direct_call: bool,
-    target_found: bool,
-    return_type_is_none: bool,
-    is_checked_body: bool,
+    is_direct_call: bool8,
+    target_found: bool8,
+    return_type_is_none: bool8,
+    is_checked_body: bool8,
     state_count: u32,
     statement_count: u32
-) -> bool {
+) -> bool8 {
     transition !is_direct_call || !target_found {
         true -> true,
         false -> {
@@ -273,8 +273,8 @@ public machine proof_output_call_requires_execution(
 // Mirrors `declarations/items/state.rs::proof_output_runtime_call` scalar
 // occurrence tracking (avoids heap-allocating a call-occurrences Vec).
 public machine classify_proof_output_call_selection(
-    is_runtime_call: bool,
-    is_compiler_synthesized: bool,
+    is_runtime_call: bool8,
+    is_compiler_synthesized: bool8,
     call_occurrence_count: u32,
     single_occurrence: u32
 ) -> ProofOutputCallSelection {

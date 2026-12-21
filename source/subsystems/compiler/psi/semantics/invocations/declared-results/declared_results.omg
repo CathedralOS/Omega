@@ -75,7 +75,7 @@ public data TypeRow [copy] {
     id: u64;
     shape: u64;
     access: u64;
-    has_access: bool;
+    has_access: bool8;
     inner_type: u64;
     field_start: u64;
     field_len: u64;
@@ -87,7 +87,7 @@ public data FieldRow [copy] {
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -95,7 +95,7 @@ public data RegionCheckResult [copy] {
     status: u64;
     argument_index: u64;
     access: u64;
-    append_referent: bool;
+    append_referent: bool8;
 }
 
 public data GroupValidationResult [copy] {
@@ -122,7 +122,7 @@ public data GroupedRange [copy] {
 }
 
 public data GroupSignatureResult [copy] {
-    ok: bool;
+    ok: bool8;
     group_count: u64;
 }
 
@@ -130,7 +130,7 @@ public data GroupSignatureResult [copy] {
 public machine admits_referent(
     needed: u64,
     supplied: u64
-) -> bool {
+) -> bool8 {
     match needed == ACCESS_SHARED {
         true -> supplied == ACCESS_SHARED || supplied == ACCESS_MUTABLE,
         false ->
@@ -151,7 +151,7 @@ machine path_is_static_loop(
     start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -173,7 +173,7 @@ machine path_is_static_loop(
 public machine declared_lifetime_path_is_static(
     segs: @[PathSeg],
     path: PathSlice
-) -> bool {
+) -> bool8 {
     match path.start <= segs.length && path.len <= segs.length - path.start {
         false -> false,
         true -> path_is_static_loop(segs, path.start, path.len, 0u64)
@@ -372,8 +372,8 @@ machine cmp_group(
     a: LifetimeGroupRow,
     b: LifetimeGroupRow
 ) -> u64 {
-    let inputs_ok: bool = a.input_start <= inputs.length && a.input_len <= inputs.length - a.input_start && b.input_start <= inputs.length && b.input_len <= inputs.length - b.input_start;
-    let results_ok: bool = a.result_start <= results.length && a.result_len <= results.length - a.result_start && b.result_start <= results.length
+    let inputs_ok: bool8 = a.input_start <= inputs.length && a.input_len <= inputs.length - a.input_start && b.input_start <= inputs.length && b.input_len <= inputs.length - b.input_start;
+    let results_ok: bool8 = a.result_start <= results.length && a.result_len <= results.length - a.result_start && b.result_start <= results.length
         && b.result_len <= results.length - b.result_start;
     match inputs_ok && results_ok {
         false -> CMP_INVALID,
@@ -403,7 +403,7 @@ machine check_groups_strictly_sorted_loop(
     results: @[PathSlice],
     groups: @[LifetimeGroupRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= groups.length
     terminates by groups.length - idx {
     match groups.length > 1u64 && idx < groups.length - 1u64 {
@@ -433,7 +433,7 @@ machine check_inputs_canonical_and_static_loop(
                 true -> {
                     let idx: u64 = start + off;
                     let row: LifetimeInputRow = inputs[idx];
-                    let order_ok: bool = match off == 0u64 {
+                    let order_ok: bool8 = match off == 0u64 {
                         true -> true,
                         false -> {
                             let prev_idx: u64 = idx - 1u64;
@@ -443,8 +443,8 @@ machine check_inputs_canonical_and_static_loop(
                     match order_ok {
                         false -> STATUS_ERR_MEMBER_ORDER,
                         true -> {
-                            let borrowed_access: bool = row.access == ACCESS_SHARED || row.access == ACCESS_MUTABLE || row.access == ACCESS_WRITE_ONLY;
-                            let static_ok: bool = match row.kind == INPUT_REFERENT {
+                            let borrowed_access: bool8 = row.access == ACCESS_SHARED || row.access == ACCESS_MUTABLE || row.access == ACCESS_WRITE_ONLY;
+                            let static_ok: bool8 = match row.kind == INPUT_REFERENT {
                                 true -> borrowed_access,
                                 false -> row.kind == INPUT_STORED && borrowed_access && declared_lifetime_path_is_static(segs, row.path)
                             };
@@ -476,7 +476,7 @@ machine check_results_canonical_and_static_loop(
                 true -> {
                     let idx: u64 = start + off;
                     let path: PathSlice = results[idx];
-                    let order_ok: bool = match off == 0u64 {
+                    let order_ok: bool8 = match off == 0u64 {
                         true -> true,
                         false -> {
                             let prev_idx: u64 = idx - 1u64;
@@ -600,7 +600,7 @@ machine path_tip_loop(
     len: u64,
     off: u64,
     cur_type: u64,
-    allow_all_elements: bool
+    allow_all_elements: bool8
 ) -> LookupU64
     requires off <= len
     terminates by len - off {
@@ -698,7 +698,7 @@ public machine output_leaf_access(
             },
         true -> {
             let row: TypeRow = types[tip.value];
-            let is_borrowed_leaf: bool = row.shape == SHAPE_REFERENCE || ((row.shape == SHAPE_ELEMENT_VIEW || row.shape == SHAPE_BORROWED_BYTE_VIEW
+            let is_borrowed_leaf: bool8 = row.shape == SHAPE_REFERENCE || ((row.shape == SHAPE_ELEMENT_VIEW || row.shape == SHAPE_BORROWED_BYTE_VIEW
                 || row.shape == SHAPE_BOUNDED_BYTE_VIEW) && row.has_access);
             match is_borrowed_leaf {
                 false -> RegionCheckResult {
@@ -799,7 +799,7 @@ public machine declared_region_with_access(
                                                         append_referent: true
                                                     },
                                                 false -> {
-                                                    let ok_view: bool = (srow.shape == SHAPE_ELEMENT_VIEW || srow.shape == SHAPE_BORROWED_BYTE_VIEW
+                                                    let ok_view: bool8 = (srow.shape == SHAPE_ELEMENT_VIEW || srow.shape == SHAPE_BORROWED_BYTE_VIEW
                                                         || srow.shape == SHAPE_BOUNDED_BYTE_VIEW) && srow.has_access && srow.access == input.access;
                                                     match ok_view || srow.shape == SHAPE_BORROWING_OPAQUE {
                                                         true ->
@@ -836,7 +836,7 @@ machine group_contains_path_loop(
     len: u64,
     target: PathSlice,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -861,7 +861,7 @@ machine find_unique_group_for_leaf_loop(
     groups: @[LifetimeGroupRow],
     leaf: PathSlice,
     idx: u64,
-    found: bool,
+    found: bool8,
     found_idx: u64
 ) -> RegionCheckResult
     requires idx <= groups.length
@@ -1007,7 +1007,7 @@ public machine validate_declared_frontier(
 data GroupCopyProgress [copy] {
     next_source_index: u64;
     next_output_pos: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine advance_inputs_lt_loop(
@@ -1058,7 +1058,7 @@ machine copy_dedup_inputs_loop(
                     },
                 true -> {
                     let key: u64 = sig_inputs[input_cursor].input_key;
-                    let is_duplicate: bool = match out_pos > out_start {
+                    let is_duplicate: bool8 = match out_pos > out_start {
                         false -> false,
                         true -> {
                             let prev_pos: u64 = out_pos - 1u64;
@@ -1115,7 +1115,7 @@ machine copy_dedup_results_loop(
                     },
                 true -> {
                     let key: u64 = sig_results[result_cursor].path_key;
-                    let is_duplicate: bool = match out_pos > out_start {
+                    let is_duplicate: bool8 = match out_pos > out_start {
                         false -> false,
                         true -> {
                             let prev_pos: u64 = out_pos - 1u64;

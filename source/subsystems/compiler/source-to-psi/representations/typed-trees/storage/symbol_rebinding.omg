@@ -28,7 +28,7 @@ public machine rebinding_init(
 }
 
 public data RebindInsertOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     previous: u64;
 }
 
@@ -123,7 +123,7 @@ machine order_by_source_less(
     pairs: @[SymbolPair],
     left_idx: u64,
     right_idx: u64
-) -> bool {
+) -> bool8 {
     match left_idx < pairs.length && right_idx < pairs.length {
         false -> left_idx < right_idx,
         true -> {
@@ -296,7 +296,7 @@ machine dedup_first_wins_order(
         true -> {
             let prev_slot: u64 = order[write_count - 1u64];
             let curr_slot: u64 = order[read_index];
-            let same_source: bool = prev_slot < pairs.length && curr_slot < pairs.length && pairs[prev_slot].source == pairs[curr_slot].source;
+            let same_source: bool8 = prev_slot < pairs.length && curr_slot < pairs.length && pairs[prev_slot].source == pairs[curr_slot].source;
             match same_source {
                 true -> dedup_first_wins_order(pairs, order, count, read_index + 1u64, write_count),
                 false -> {
@@ -339,7 +339,7 @@ public machine rebinding_finalize_first_wins_slices(
     pairs: @mutable [SymbolPair],
     count: @mutable u64,
     sorted_order: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let n: u64 = $count;
     match n <= pairs.length && n <= sorted_order.length {
         false -> false,

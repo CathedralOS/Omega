@@ -138,28 +138,28 @@ public data LockSourceCatalogVerifyResult [copy] {
 }
 
 data WriteCursor [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
 data LineSplit [copy] {
-    found: bool;
+    found: bool8;
     line_end: u64;
     next_offset: u64;
 }
 
 data SpaceSplit [copy] {
-    found: bool;
+    found: bool8;
     space_pos: u64;
 }
 
 data U64ParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data SectionReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     payload_offset: u64;
     payload_length: u64;
     next_offset: u64;
@@ -267,7 +267,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -284,7 +284,7 @@ machine bytes_equal_loop(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> bytes_equal_loop(left, right, 0u64)
@@ -437,7 +437,7 @@ machine encode_occurrences_loop(
             let acc_len: u64 = occ.acceptance_length;
             let comp_off: u64 = occ.compilation_offset;
             let comp_len: u64 = occ.compilation_length;
-            let valid_occ: bool = occ.purpose <= PURPOSE_BUILD && occ.execution_target_id <= MAX_TARGET_ID && occ.checked_target_id >= TARGET_ALPHA_BOOTSTRAP
+            let valid_occ: bool8 = occ.purpose <= PURPOSE_BUILD && occ.execution_target_id <= MAX_TARGET_ID && occ.checked_target_id >= TARGET_ALPHA_BOOTSTRAP
                 && occ.checked_target_id <= MAX_TARGET_ID && acc_off <= payload_pool.length && acc_len <= payload_pool.length - acc_off && acc_len <= MAXIMUM_POLICY_TEXT_BYTES
                 && comp_off <= payload_pool.length && comp_len <= payload_pool.length - comp_off && comp_len <= MAXIMUM_POLICY_TEXT_BYTES;
             transition !valid_occ {
@@ -490,7 +490,7 @@ machine encode_targets_loop(
             let dec_len: u64 = tgt.decisions_length;
             let occ_off: u64 = tgt.occurrence_offset;
             let occ_cnt: u64 = tgt.occurrence_count;
-            let valid_tgt: bool = tgt.target_id >= TARGET_ALPHA_BOOTSTRAP && tgt.target_id <= MAX_TARGET_ID && src_off <= payload_pool.length
+            let valid_tgt: bool8 = tgt.target_id >= TARGET_ALPHA_BOOTSTRAP && tgt.target_id <= MAX_TARGET_ID && src_off <= payload_pool.length
                 && src_len <= payload_pool.length - src_off && src_len <= MAXIMUM_SOURCE_BYTES && dec_off <= payload_pool.length && dec_len <= payload_pool.length - dec_off
                 && dec_len <= MAXIMUM_DECISION_BYTES && occ_off <= occurrences.length && occ_cnt <= occurrences.length - occ_off;
             transition !valid_tgt {
@@ -524,7 +524,7 @@ machine check_targets_order_loop(
             transition cur_id < TARGET_ALPHA_BOOTSTRAP || cur_id > MAX_TARGET_ID {
                 true -> LOCK_WIRE_ERR_TARGET_MISMATCH,
                 false -> {
-                    let order_ok: bool = match target_index == 0u64 {
+                    let order_ok: bool8 = match target_index == 0u64 {
                         true -> true,
                         false -> targets[target_index - 1u64].target_id < cur_id
                     };
@@ -1057,7 +1057,7 @@ machine parse_occ_targets(
             transition extra_sp.found {
                 true -> invalid_occ_header(LOCK_WIRE_ERR_INVALID_FRAMING),
                 false -> {
-                    let exec_is_none: bool = bytes_equal(exec_tok, "none");
+                    let exec_is_none: bool8 = bytes_equal(exec_tok, "none");
                     let exec_id: u64 = match exec_is_none {
                         true -> TARGET_NONE,
                         false -> parse_target_profile_identity(exec_tok)
@@ -1257,7 +1257,7 @@ machine recover_targets_loop(
                                 occ_used: occ_used
                             },
                         false -> {
-                            let order_ok: bool = match target_index == 0u64 {
+                            let order_ok: bool8 = match target_index == 0u64 {
                                 true -> true,
                                 false -> targets_out[target_index - 1u64].target_id < tgt_id
                             };
@@ -1500,7 +1500,7 @@ machine verify_targets_loop(
     offset: u64,
     target_index: u64,
     target_count: u64,
-    has_prev_target: bool,
+    has_prev_target: bool8,
     prev_target_id: u64,
     occ_used: u64,
     occ_capacity: u64,
@@ -1535,7 +1535,7 @@ machine verify_targets_loop(
                                 occ_used: occ_used
                             },
                         false -> {
-                            let order_ok: bool = match has_prev_target {
+                            let order_ok: bool8 = match has_prev_target {
                                 false -> true,
                                 true -> prev_target_id < tgt_id
                             };
@@ -1958,7 +1958,7 @@ public machine verify_recovered_target_source_with_catalog(
                         false -> {
                             let pkg_count: u64 = src_res.header.package_count;
                             let occ_count: u64 = target_record.occurrence_count;
-                            let occ_exceeds_two_purposes: bool = match occ_count > pkg_count {
+                            let occ_exceeds_two_purposes: bool8 = match occ_count > pkg_count {
                                 false -> false,
                                 true -> occ_count - pkg_count > pkg_count
                             };

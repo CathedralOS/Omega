@@ -30,7 +30,7 @@ public data CrashRouteBucketRow [copy] {
 
 public data CallableBodyRow [copy] {
     declaration_id: u32;
-    is_machine: bool;
+    is_machine: bool8;
     machine_id: u64;
 }
 
@@ -45,7 +45,7 @@ machine scan_emitted_body_step(
     len: u64,
     root_decl: u32,
     found_count: u64,
-    first_is_machine: bool,
+    first_is_machine: bool8,
     first_machine_id: u64
 ) -> UniqueBodyLookup
     requires idx <= len
@@ -93,9 +93,9 @@ machine check_alts_order_step(
     idx: u64,
     end: u64,
     len: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_key: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= alts.length
     terminates by end - idx {
@@ -103,8 +103,8 @@ machine check_alts_order_step(
         true -> true,
         false -> {
             let g: CrashRouteGuardRow = alts[idx];
-            let order_ok: bool = !has_prev || prev_key < g.order_key;
-            let truth_ok: bool = g.kind != GUARD_TRUTH || len == 1u64;
+            let order_ok: bool8 = !has_prev || prev_key < g.order_key;
+            let truth_ok: bool8 = g.kind != GUARD_TRUTH || len == 1u64;
             transition order_ok && truth_ok && g.kind <= GUARD_PRED_BAD_SHIFT {
                 false -> false,
                 true -> check_alts_order_step(alts, idx + 1u64, end, len, true, g.order_key)
@@ -118,9 +118,9 @@ machine check_buckets_well_formed_step(
     idx: u64,
     len: u64,
     alts: @[CrashRouteGuardRow],
-    has_prev: bool,
+    has_prev: bool8,
     prev_cause: u8
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= buckets.length
     terminates by len - idx {
@@ -128,14 +128,14 @@ machine check_buckets_well_formed_step(
         true -> true,
         false -> {
             let b: CrashRouteBucketRow = buckets[idx];
-            let cause_ok: bool = !has_prev || prev_cause < b.cause;
+            let cause_ok: bool8 = !has_prev || prev_cause < b.cause;
             transition cause_ok && b.alts_len > 0u64 && b.alts_start <= alts.length {
                 false -> false,
                 true -> {
                     transition b.alts_len <= alts.length - b.alts_start {
                         false -> false,
                         true -> {
-                            let alts_ok: bool = check_alts_order_step(alts, b.alts_start, b.alts_start + b.alts_len, b.alts_len, false, 0u64);
+                            let alts_ok: bool8 = check_alts_order_step(alts, b.alts_start, b.alts_start + b.alts_len, b.alts_len, false, 0u64);
                             transition alts_ok {
                                 false -> false,
                                 true -> check_buckets_well_formed_step(buckets, idx + 1u64, len, alts, true, b.cause)
@@ -152,7 +152,7 @@ machine check_operands_formed_alts_step(
     alts: @[CrashRouteGuardRow],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= alts.length
     terminates by end - idx {
@@ -173,7 +173,7 @@ machine check_operands_formed_step(
     idx: u64,
     len: u64,
     alts: @[CrashRouteGuardRow]
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= buckets.length
     terminates by len - idx {

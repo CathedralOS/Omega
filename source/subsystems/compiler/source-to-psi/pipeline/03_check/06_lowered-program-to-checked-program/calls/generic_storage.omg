@@ -22,12 +22,12 @@ public data StructuralTypeRow [copy] {
     requires_count: u32;
     shape: u8;
     multiplicity: u8;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_nominal_cleanup: bool;
-    has_quotient_carrier: bool;
-    has_scalar_restriction: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
 }
 
 public data GenericStorageSource [copy] {
@@ -35,13 +35,13 @@ public data GenericStorageSource [copy] {
     storage_type_id: u32;
     parameter_id: u32;
     ordinal: u32;
-    parameter_valid: bool;
-    identity_non_empty: bool;
+    parameter_valid: bool8;
+    identity_non_empty: bool8;
     multiplicity: u8;
 }
 
 data FindRow [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -49,7 +49,7 @@ machine check_structural_types_ordered(
     i: u64,
     count: u64,
     types: @[StructuralTypeRow]
-) -> bool
+) -> bool8
     requires i <= count
     requires count <= types.length
     terminates by count - i {
@@ -114,7 +114,7 @@ machine has_earlier_duplicate_carrier(
     limit: u64,
     carrier_id: u32,
     sources: @[GenericStorageSource]
-) -> bool
+) -> bool8
     requires j <= limit
     requires limit <= sources.length
     terminates by limit - j {
@@ -134,7 +134,7 @@ machine check_unique_carriers(
     i: u64,
     count: u64,
     sources: @[GenericStorageSource]
-) -> bool
+) -> bool8
     requires i <= count
     requires count <= sources.length
     terminates by count - i {
@@ -155,7 +155,7 @@ machine sources_contain_carrier(
     count: u64,
     carrier_id: u32,
     sources: @[GenericStorageSource]
-) -> bool
+) -> bool8
     requires i <= count
     requires count <= sources.length
     terminates by count - i {
@@ -190,7 +190,7 @@ machine validate_sources_loop(
         false -> {
             let src: GenericStorageSource = sources[i];
             let ord_u64: u64 = src.ordinal as u64;
-            let binder_matches: bool = match src.parameter_valid && ord_u64 < binder_count {
+            let binder_matches: bool8 = match src.parameter_valid && ord_u64 < binder_count {
                 true -> generic_binders[ord_u64] == src.parameter_id,
                 false -> false
             };
@@ -202,7 +202,7 @@ machine validate_sources_loop(
                         true -> GENERIC_ERR_LOST_CARRIER,
                         false -> {
                             let row: StructuralTypeRow = types[found.index];
-                            let bad_shape_or_perms: bool = row.shape != SHAPE_TYPE_PARAMETER || !src.identity_non_empty || row.identity_hash != src.identity_hash
+                            let bad_shape_or_perms: bool8 = row.shape != SHAPE_TYPE_PARAMETER || !src.identity_non_empty || row.identity_hash != src.identity_hash
                                 || row.declaration_identity_hash != row.identity_hash || row.multiplicity != src.multiplicity || row.owns_linear_claim
                                 || row.no_code_affine_cleanup || row.descriptor_cleanup || row.has_nominal_cleanup || row.has_quotient_carrier
                                 || row.has_scalar_restriction || row.requires_count != 0u32;
@@ -224,7 +224,7 @@ machine verify_all_type_params_backed(
     source_count: u64,
     types: @[StructuralTypeRow],
     sources: @[GenericStorageSource]
-) -> bool
+) -> bool8
     requires i <= type_count
     requires type_count <= types.length
     requires source_count <= sources.length

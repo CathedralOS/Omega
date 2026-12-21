@@ -10,7 +10,7 @@ public const BP_ALL_MASK: u8 = 15u8;
 // A domain names one primitive observation, not a set of observations.
 public machine bp_is_predicate_bit(
     bit: u8
-) -> bool {
+) -> bool8 {
     bit == BP_VALID_UTF8 || bit == BP_NO_NUL || bit == BP_ASCII_ONLY || bit == BP_NON_EMPTY
 }
 
@@ -19,7 +19,7 @@ public data ByteSequencePredicateSet [copy] {
 }
 
 public data OptBytePredicateSet [copy] {
-    some: bool;
+    some: bool8;
     set: ByteSequencePredicateSet;
 }
 
@@ -61,7 +61,7 @@ public machine bp_set_missing(
 public machine bp_set_implies(
     set: ByteSequencePredicateSet,
     required: ByteSequencePredicateSet
-) -> bool {
+) -> bool8 {
     bp_set_missing(set, required).bits == 0u8
 }
 
@@ -87,19 +87,19 @@ public machine bp_set_concatenation(
 // Full RFC 3629 UTF-8 validity check.
 public machine bytes_is_valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0u64)
 
     machine is_cont(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         b >= 128u8 && b <= 191u8
     }
 
     machine scan(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
@@ -133,7 +133,7 @@ public machine bytes_is_valid_utf8(
                                                     true -> {
                                                         let b1: u8 = bytes[second_index];
                                                         let b2: u8 = bytes[third_index];
-                                                        let b1_ok: bool = match b0 == 224u8 {
+                                                        let b1_ok: bool8 = match b0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             _ ->
                                                                 match b0 == 237u8 {
@@ -168,7 +168,7 @@ public machine bytes_is_valid_utf8(
                                                                         let b1: u8 = bytes[second_index];
                                                                         let b2: u8 = bytes[third_index];
                                                                         let b3: u8 = bytes[fourth_index];
-                                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                                        let b1_ok: bool8 = match b0 == 240u8 {
                                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                                             _ ->
                                                                                 match b0 == 244u8 {
@@ -207,16 +207,16 @@ public machine bp_set_holding(
     machine scan_ascii_nul(
         bytes: @[u8],
         byte_index: u64,
-        ascii: bool,
-        no_nul: bool
+        ascii: bool8,
+        no_nul: bool8
     ) -> ByteSequencePredicateSet
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 let b: u8 = bytes[byte_index];
-                let next_ascii: bool = ascii && b < 128u8;
-                let next_no_nul: bool = no_nul && b != 0u8;
+                let next_ascii: bool8 = ascii && b < 128u8;
+                let next_no_nul: bool8 = no_nul && b != 0u8;
                 scan_ascii_nul(bytes, byte_index + 1u64, next_ascii, next_no_nul)
             },
             _ -> finish(bytes, ascii, no_nul)
@@ -225,10 +225,10 @@ public machine bp_set_holding(
 
     machine finish(
         bytes: @[u8],
-        ascii: bool,
-        no_nul: bool
+        ascii: bool8,
+        no_nul: bool8
     ) -> ByteSequencePredicateSet {
-        let utf8: bool = match ascii {
+        let utf8: bool8 = match ascii {
             true -> true,
             _ -> bytes_is_valid_utf8(bytes)
         };
@@ -255,7 +255,7 @@ public machine bp_set_holding(
 public machine bp_set_holds_for(
     set: ByteSequencePredicateSet,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let actual: ByteSequencePredicateSet = bp_set_holding(bytes);
     bp_set_implies(actual, set)
 }

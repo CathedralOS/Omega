@@ -13,7 +13,7 @@ public trait ProofAndCrashCatalogTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -31,7 +31,7 @@ machine write_repeated_byte_loop(
     fill_byte: u8,
     written_index: u64,
     byte_count: u64
-) -> bool
+) -> bool8
     requires written_index <= byte_count
     terminates by byte_count - written_index {
     match written_index == byte_count {

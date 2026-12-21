@@ -37,9 +37,9 @@ public const STORE_ERR_CANNOT_DISCARD: u8 = 2u8;
 public data StructuralTypeRow [copy] {
     type_id: u32;
     shape: u8;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    is_copyable: bool;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    is_copyable: bool8;
     element_type_id: u32;
     fields_start: u64;
     fields_len: u64;
@@ -47,7 +47,7 @@ public data StructuralTypeRow [copy] {
 
 public data StructuralFieldRow [copy] {
     field_kind: u8;
-    is_erased: bool;
+    is_erased: bool8;
     structural_type_id: u32;
 }
 
@@ -55,7 +55,7 @@ public data PlaceDeclRow [copy] {
     place_id: u32;
     type_id: u32;
     multiplicity: u8;
-    has_result_claims: bool;
+    has_result_claims: bool8;
 }
 
 public data StoreOpRow [copy] {
@@ -65,7 +65,7 @@ public data StoreOpRow [copy] {
 }
 
 data TypeLookup [copy] {
-    unique: bool;
+    unique: bool8;
     index: u64;
 }
 
@@ -82,7 +82,7 @@ public data WalkFrame [copy] {
     type_pos: u64;
     next_field: u64;
     end_field: u64;
-    is_array_pending: bool;
+    is_array_pending: bool8;
     array_elem_type_id: u32;
 }
 
@@ -133,7 +133,7 @@ machine find_unique_type_step(
 // Evaluates leaf shapes directly; returns 0=false, 1=true, 2=composite.
 machine classify_leaf_disposable(
     type_row: StructuralTypeRow,
-    descriptor_cleanup: bool
+    descriptor_cleanup: bool8
 ) -> u8 {
     transition type_row.shape == SHAPE_OPAQUE {
         true -> {
@@ -186,13 +186,13 @@ machine disposable_dfs_step(
     types: @[StructuralTypeRow],
     types_len: u64,
     fields: @[StructuralFieldRow],
-    descriptor_cleanup: bool,
+    descriptor_cleanup: bool8,
     frames: @mutable [WalkFrame],
     stack_depth: u64,
     visit_marks: @mutable [u8],
     remaining_edges: u64,
     remaining_pushes: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length
     requires types_len <= visit_marks.length
     requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_STORE_FRAMES
@@ -561,10 +561,10 @@ public machine discardable_store_value_with_scratch(
     fields: @[StructuralFieldRow],
     root_type_id: u32,
     multiplicity: u8,
-    has_claims: bool,
+    has_claims: bool8,
     frames: @mutable [WalkFrame],
     visit_marks: @mutable [u8]
-) -> bool
+) -> bool8
     requires types_len <= types.length {
     transition has_claims {
         true -> false,
@@ -575,7 +575,7 @@ public machine discardable_store_value_with_scratch(
                 true -> {
                     let root_position: u64 = type_lookup.index;
                     let decl: StructuralTypeRow = types[root_position];
-                    let mult_ok: bool = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && (decl.no_code_affine_cleanup || decl.descriptor_cleanup));
+                    let mult_ok: bool8 = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && (decl.no_code_affine_cleanup || decl.descriptor_cleanup));
                     transition !mult_ok {
                         true -> false,
                         false -> {
@@ -668,8 +668,8 @@ public machine discardable_store_value(
     fields: @[StructuralFieldRow],
     root_type_id: u32,
     multiplicity: u8,
-    has_claims: bool
-) -> bool
+    has_claims: bool8
+) -> bool8
     requires types_len <= types.length {
     mutable frames: [WalkFrame; 32];
     mutable visit_marks: [u8; 128];
@@ -708,7 +708,7 @@ machine slice_contains_u32_step(
     item_cursor: u64,
     items_len: u64,
     target: u32
-) -> bool
+) -> bool8
     requires item_cursor <= items_len
     requires items_len <= items.length
     terminates by items_len - item_cursor {
@@ -772,8 +772,8 @@ machine validate_stores_step_with_scratch(
                                 false -> STORE_ERR_SOURCE_DECLARATION,
                                 true -> {
                                     let place_decl: PlaceDeclRow = decls[place_lookup.index];
-                                    let has_entry_claim: bool = slice_contains_u32_step(entry_claimed_places, 0u64, entry_claims_len, store_row.value_place_id);
-                                    let ok: bool = discardable_store_value_with_scratch(
+                                    let has_entry_claim: bool8 = slice_contains_u32_step(entry_claimed_places, 0u64, entry_claims_len, store_row.value_place_id);
+                                    let ok: bool8 = discardable_store_value_with_scratch(
                                         types,
                                         types_len,
                                         fields,

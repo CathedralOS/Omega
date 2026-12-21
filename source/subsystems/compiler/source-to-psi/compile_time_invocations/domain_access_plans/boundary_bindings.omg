@@ -171,7 +171,7 @@ machine visible_params_match_loop(
     offset: u64,
     ordinal: u64,
     param_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none
     requires visible_start <= visible_params.length && visible_length <= visible_params.length - visible_start
     requires offset <= visible_length
@@ -205,7 +205,7 @@ machine scan_binding_sig_params_loop(
     params_start: u64,
     params_length: u64,
     param_offset: u64,
-    scan_all: bool,
+    scan_all: bool8,
     visible_params: @[|demanded|::ParameterOccurrence],
     visible_start: u64,
     visible_length: u64,
@@ -235,7 +235,7 @@ machine scan_binding_sig_params_loop(
         false -> {},
         true -> {
             let param: |demanded|::ParameterRecord = params[params_start + param_offset];
-            let include_param: bool = scan_all || visible_params_match_loop(visible_params, visible_start, visible_length, 0u64, param_offset, param.symbol);
+            let include_param: bool8 = scan_all || visible_params_match_loop(visible_params, visible_start, visible_length, 0u64, param_offset, param.symbol);
             match include_param {
                 true -> {
                     |data_domains|::scan_logical_input_type(
@@ -335,7 +335,7 @@ machine scan_binding_fallback_sigs_loop(
     visible_params: @[|demanded|::ParameterOccurrence],
     visible_start: u64,
     visible_length: u64,
-    scan_binding_trait: @mutable bool,
+    scan_binding_trait: @mutable bool8,
     candidates: @mutable [|demanded|::CandidateDomain],
     candidate_index: @[|demanded|::CandidateIndexEntry],
     candidate_count: u64,
@@ -362,7 +362,7 @@ machine scan_binding_fallback_sigs_loop(
         false -> {},
         true -> {
             let signature: |demanded|::TraitSignatureRecord = trait_sigs[sigs_start + sig_offset];
-            let scan_all: bool = |demanded|::signature_requires_all_parameters(expr_nodes, proof_facts, params, contracts, signature);
+            let scan_all: bool8 = |demanded|::signature_requires_all_parameters(expr_nodes, proof_facts, params, contracts, signature);
             match scan_all {
                 true -> {
                     $scan_binding_trait = true;
@@ -503,7 +503,7 @@ machine scan_bindings_loop(
         true -> {
             let binding: |demanded|::BoundaryEntryBinding = bindings[binding_index];
             |live_candidates|::push_pending_root(pending_roots, pending_count, binding.implementation);
-            mutable scan_binding_trait: bool = binding.visible_params_length > 0u64;
+            mutable scan_binding_trait: bool8 = binding.visible_params_length > 0u64;
             let machine_index: u64 = |declaration_lookup|::find_machine_by_symbol_or_state_loop(machines, states, binding.implementation, 0u64);
             match machine_index < machines.length && |reflection|::symbol_key_equal(machines[machine_index].symbol, binding.implementation) && machines[machine_index].states_length > 0u64
                     && machines[machine_index].states_start < states.length {
@@ -566,7 +566,7 @@ machine scan_bindings_loop(
             match sig_index < trait_sigs.length {
                 true -> {
                     let signature: |demanded|::TraitSignatureRecord = trait_sigs[sig_index];
-                    let scan_all: bool = |demanded|::signature_requires_all_parameters(expr_nodes, proof_facts, params, contracts, signature);
+                    let scan_all: bool8 = |demanded|::signature_requires_all_parameters(expr_nodes, proof_facts, params, contracts, signature);
                     match scan_all {
                         true -> {
                             scan_binding_trait = true;

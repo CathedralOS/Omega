@@ -36,33 +36,33 @@ public const READ_DISPATCH_EXACT: u8 = 3u8;
 public const READ_DISPATCH_SHARED_OBSERVATION: u8 = 4u8;
 
 public data PrimitiveEstablishInput [copy] {
-    has_structural_result: bool;
-    local_type_matches_result: bool;
-    producer_matches_operation: bool;
-    place_already_occupied: bool;
-    shape_is_primitive_scalar: bool;
-    scalar_matches_expected: bool;
-    scalar_belongs_to_type: bool;
-    has_restriction: bool;
-    scalar_satisfies_restriction: bool;
+    has_structural_result: bool8;
+    local_type_matches_result: bool8;
+    producer_matches_operation: bool8;
+    place_already_occupied: bool8;
+    shape_is_primitive_scalar: bool8;
+    scalar_matches_expected: bool8;
+    scalar_belongs_to_type: bool8;
+    has_restriction: bool8;
+    scalar_satisfies_restriction: bool8;
 }
 
 public data ScalarFieldCarrierInput [copy] {
     view_tip_kind: u8;
-    view_backing_matches_carrier: bool;
-    view_observed_logical_matches: bool;
-    view_projection_split_ok: bool;
-    field_found: bool;
-    field_is_atomic: bool;
-    field_has_scalar_type: bool;
-    field_scalar_matches_stored: bool;
+    view_backing_matches_carrier: bool8;
+    view_observed_logical_matches: bool8;
+    view_projection_split_ok: bool8;
+    field_found: bool8;
+    field_is_atomic: bool8;
+    field_has_scalar_type: bool8;
+    field_scalar_matches_stored: bool8;
     namespace_suffix_len: u64;
-    namespace_suffix_0_is_case: bool;
+    namespace_suffix_0_is_case: bool8;
 }
 
 public data ScalarFieldReadCoercionResult [copy] {
     status: u8;
-    needs_reference_observation: bool;
+    needs_reference_observation: bool8;
 }
 
 public data ReadPrimitiveArgRouteResult [copy] {
@@ -79,15 +79,15 @@ public data ReadStorageDispatchInput [copy] {
     expected_scalar_type: u8;
     storage_scalar_type: u8;
     endpoint_kind: u8;
-    projection_logical_matches: bool;
-    has_encoding: bool;
-    encoding_view_differs_from_source: bool;
-    cell_present: bool;
-    scalar_is_integer: bool;
-    view_byte_in_bounds: bool;
-    read_value_belongs_to_type: bool;
-    read_value_matches_scalar_type: bool;
-    shared_view: bool;
+    projection_logical_matches: bool8;
+    has_encoding: bool8;
+    encoding_view_differs_from_source: bool8;
+    cell_present: bool8;
+    scalar_is_integer: bool8;
+    view_byte_in_bounds: bool8;
+    read_value_belongs_to_type: bool8;
+    read_value_matches_scalar_type: bool8;
+    shared_view: bool8;
 }
 
 public data ReadStorageDispatchOutcome [copy] {
@@ -97,11 +97,11 @@ public data ReadStorageDispatchOutcome [copy] {
 
 public data BlockPlaceEntry [copy] {
     block_id: u64;
-    is_block_parameter: bool;
+    is_block_parameter: bool8;
     place_id: u64;
-    block_dominates_target: bool;
-    has_live_affine_discard: bool;
-    has_live_claim: bool;
+    block_dominates_target: bool8;
+    has_live_affine_discard: bool8;
+    has_live_claim: bool8;
 }
 
 public data ReenteredRetirementOutcome [copy] {
@@ -115,7 +115,7 @@ public machine validate_primitive_establishment(
     input: PrimitiveEstablishInput
 ) -> u8
     reaches none {
-    let ok: bool = input.has_structural_result && input.local_type_matches_result && input.producer_matches_operation && !input.place_already_occupied
+    let ok: bool8 = input.has_structural_result && input.local_type_matches_result && input.producer_matches_operation && !input.place_already_occupied
         && input.shape_is_primitive_scalar && input.scalar_matches_expected && input.scalar_belongs_to_type && (!input.has_restriction || input.scalar_satisfies_restriction);
     match ok {
         true -> PSO_OK,
@@ -138,7 +138,7 @@ public machine validate_scalar_field_at_carrier(
             match input.view_tip_kind == VIEW_TIP_OTHER {
                 true -> PSO_ERR_MALFORMED,
                 false -> {
-                    let agg_bad: bool = input.view_tip_kind == VIEW_TIP_AGGREGATE_SCALAR && (!input.view_backing_matches_carrier || !input.view_observed_logical_matches);
+                    let agg_bad: bool8 = input.view_tip_kind == VIEW_TIP_AGGREGATE_SCALAR && (!input.view_backing_matches_carrier || !input.view_observed_logical_matches);
                     match agg_bad {
                         true -> PSO_ERR_MALFORMED,
                         false ->
@@ -154,7 +154,7 @@ public machine validate_scalar_field_at_carrier(
                                                     match !input.field_has_scalar_type {
                                                         true -> PSO_NOT_APPLICABLE,
                                                         false -> {
-                                                            let ns_ok: bool = input.namespace_suffix_len == 0u64 || (input.namespace_suffix_len == 1u64
+                                                            let ns_ok: bool8 = input.namespace_suffix_len == 0u64 || (input.namespace_suffix_len == 1u64
                                                                 && input.namespace_suffix_0_is_case);
                                                             match !input.field_scalar_matches_stored || !ns_ok {
                                                                 true -> PSO_ERR_MALFORMED,
@@ -173,10 +173,10 @@ public machine validate_scalar_field_at_carrier(
 
 // Mirrors `operations.rs::scalar_field_projection_read` value coercion checks (lines 204-220).
 public machine validate_scalar_field_read_coercion(
-    stored_value_present: bool,
-    value_matches_observed_stored_type: bool,
-    callable_structural_widens: bool,
-    observed_stored_matches_requested: bool
+    stored_value_present: bool8,
+    value_matches_observed_stored_type: bool8,
+    callable_structural_widens: bool8,
+    observed_stored_matches_requested: bool8
 ) -> ScalarFieldReadCoercionResult
     reaches none {
     match !stored_value_present {
@@ -201,14 +201,14 @@ public machine validate_scalar_field_read_coercion(
 // Mirrors `operations.rs::read_primitive_argument` (lines 281-324).
 public machine validate_read_primitive_argument_route(
     argument_access: u8,
-    combined_path_is_empty: bool,
-    is_owned_structural_parameter: bool,
-    current_matches_completed: bool,
-    current_type_matches_param: bool,
-    param_shape_is_expected_scalar: bool
+    combined_path_is_empty: bool8,
+    is_owned_structural_parameter: bool8,
+    current_matches_completed: bool8,
+    current_type_matches_param: bool8,
+    param_shape_is_expected_scalar: bool8
 ) -> ReadPrimitiveArgRouteResult
     reaches none {
-    let access_ok: bool = argument_access == ACCESS_OWNED || argument_access == ACCESS_SHARED_BORROW || argument_access == ACCESS_MUTABLE_BORROW;
+    let access_ok: bool8 = argument_access == ACCESS_OWNED || argument_access == ACCESS_SHARED_BORROW || argument_access == ACCESS_MUTABLE_BORROW;
     match !access_ok {
         true -> ReadPrimitiveArgRouteResult { status: PSO_ERR_MALFORMED, route: 0u8 },
         false ->
@@ -225,13 +225,13 @@ public machine validate_read_primitive_argument_route(
 
 // Mirrors `operations.rs::read_primitive_storage` CaseTagByte LE/BE extraction (lines 381-409).
 public machine extract_case_tag_byte(
-    is_resolved_target_sum: bool,
-    case_owner_matches: bool,
+    is_resolved_target_sum: bool8,
+    case_owner_matches: bool8,
     tag_byte_size: u64,
     byte_index: u64,
-    case_tag_found: bool,
+    case_tag_found: bool8,
     tag_value: u64,
-    is_little_endian: bool
+    is_little_endian: bool8
 ) -> CaseTagByteOutcome
     reaches none {
     match !is_resolved_target_sum || !case_owner_matches || !case_tag_found || tag_byte_size == 0u64 || tag_byte_size > 8u64 || byte_index >= tag_byte_size {
@@ -468,9 +468,9 @@ machine validate_utf8_write_loop(
 public machine validate_utf8_primitive_write(
     bytes: @[u8],
     length: u64,
-    path_ends_with_fixed_index: bool,
-    array_is_literal_fixed_array: bool,
-    replacement_is_u8: bool,
+    path_ends_with_fixed_index: bool8,
+    array_is_literal_fixed_array: bool8,
+    replacement_is_u8: bool8,
     written_index: u64,
     replacement: u8
 ) -> u8
@@ -485,9 +485,9 @@ public machine validate_utf8_primitive_write(
 // Mirrors `operations.rs::commit_primitive_store` endpoint checks (lines 626-675).
 public machine validate_commit_primitive_store_endpoint(
     endpoint_kind: u8,
-    owned_array_backing_present: bool,
-    scalar_field_cell_present: bool,
-    scalar_is_unsigned_byte: bool
+    owned_array_backing_present: bool8,
+    scalar_field_cell_present: bool8,
+    scalar_is_unsigned_byte: bool8
 ) -> u8
     reaches none {
     match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
@@ -541,7 +541,7 @@ machine collect_reentered_retirements_loop(
             },
         true -> {
             let e: BlockPlaceEntry = entries[index];
-            let should_retire: bool = (e.block_id == target_block_id && !e.is_block_parameter) || (e.block_id != target_block_id && !e.block_dominates_target);
+            let should_retire: bool8 = (e.block_id == target_block_id && !e.is_block_parameter) || (e.block_id != target_block_id && !e.block_dominates_target);
             match !should_retire {
                 true -> collect_reentered_retirements_loop(target_block_id, entries, entry_count, index + 1u64, out_retired_places, written),
                 false ->
@@ -571,7 +571,7 @@ machine collect_reentered_retirements_loop(
 
 // Mirrors `operations.rs::retire_reentered_results` (lines 703-782).
 public machine collect_and_check_reentered_retirements(
-    target_block_exists: bool,
+    target_block_exists: bool8,
     target_block_id: u64,
     entries: @[BlockPlaceEntry],
     entry_count: u64,

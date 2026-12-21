@@ -147,7 +147,7 @@ public machine prepare_integer_families_from(
                     retained_len: ret_len,
                     failed_site: site as u32
                 };
-                let is_family_generic: bool = node.tag == TY_GENERIC && node.lifetime_len == 0u32 && node.arg_len == 1u32;
+                let is_family_generic: bool8 = node.tag == TY_GENERIC && node.lifetime_len == 0u32 && node.arg_len == 1u32;
                 match {
                     node.tag > TY_CALLABLE -> invalid_handle,
                     !is_family_generic -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),

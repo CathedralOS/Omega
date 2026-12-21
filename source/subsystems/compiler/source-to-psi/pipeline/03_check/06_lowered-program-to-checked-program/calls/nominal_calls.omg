@@ -34,8 +34,8 @@ public data MachineRosterRow [copy] {
     total_parameter_count: u32;
     value_parameter_count: u32;
     result_structural_type: u32;
-    has_structural_result: bool;
-    has_record_index_compat_obligation: bool;
+    has_structural_result: bool8;
+    has_record_index_compat_obligation: bool8;
 }
 
 // Formal structural parameter descriptor for a machine.
@@ -59,7 +59,7 @@ public data EmittedCallSiteRow [copy] {
     callee_machine: u32;
     actual_result_type: u32;
     site_kind: u8;
-    has_actual_result: bool;
+    has_actual_result: bool8;
 }
 
 // Actual structural argument passed at one call site position.
@@ -80,10 +80,10 @@ public data NominalCallRow [copy] {
     actual_type: u32;
     site_kind: u8;
     pos_kind: u8;
-    actual_app_valid: bool;
-    expected_app_valid: bool;
-    nominal_type_matches: bool;
-    same_family_transport: bool;
+    actual_app_valid: bool8;
+    expected_app_valid: bool8;
+    nominal_type_matches: bool8;
+    same_family_transport: bool8;
 }
 
 // Const-argument binding referencing a callee parameter ordinal.
@@ -99,7 +99,7 @@ public data NominalValidationResult [copy] {
 }
 
 data SearchIdx [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -188,7 +188,7 @@ machine check_machines_ordered(
     i: u64,
     count: u64,
     machines: @[MachineRosterRow]
-) -> bool
+) -> bool8
     requires i <= count
     requires count <= machines.length
     terminates by count - i {
@@ -213,7 +213,7 @@ machine check_nominal_types_ordered(
     i: u64,
     count: u64,
     types: @[NominalTypePair]
-) -> bool
+) -> bool8
     requires i <= count
     requires count <= types.length
     terminates by count - i {
@@ -238,7 +238,7 @@ machine check_nominal_calls_ordered(
     i: u64,
     count: u64,
     rows: @[NominalCallRow]
-) -> bool
+) -> bool8
     requires i <= count
     requires count <= rows.length
     terminates by count - i {
@@ -327,7 +327,7 @@ machine contains_nominal_type(
     hi: u64,
     target: NominalTypePair,
     types: @[NominalTypePair]
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= types.length
     terminates by hi - lo {
@@ -360,7 +360,7 @@ machine callee_has_nominal_type(
     hi: u64,
     owner_machine: u32,
     types: @[NominalTypePair]
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= types.length
     terminates by hi - lo {
@@ -428,7 +428,7 @@ machine site_has_nominal_call(
     site_kind: u8,
     site_id: u32,
     rows: @[NominalCallRow]
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= rows.length
     terminates by hi - lo {
@@ -499,7 +499,7 @@ machine machine_has_structural_param_type(
     start: u64,
     target_ty: u32,
     formals: @[StructuralFormalRow]
-) -> bool
+) -> bool8
     requires i <= count
     requires start <= formals.length
     requires count <= formals.length - start
@@ -548,7 +548,7 @@ machine verify_nominal_types_backed(
                     },
                 false -> {
                     let m: MachineRosterRow = machines[found.index];
-                    let in_params: bool = match m.structural_params_start <= formals.length {
+                    let in_params: bool8 = match m.structural_params_start <= formals.length {
                         true ->
                             match m.structural_params_count <= formals.length - m.structural_params_start {
                                 true ->
@@ -557,7 +557,7 @@ machine verify_nominal_types_backed(
                             },
                         false -> false
                     };
-                    let in_result: bool = m.has_structural_result && m.result_structural_type == pair.structural_type;
+                    let in_result: bool8 = m.has_structural_result && m.result_structural_type == pair.structural_type;
                     match (in_params || in_result) && m.value_parameter_count > 0u32 {
                         true -> verify_nominal_types_backed(i + 1u64, type_count, machine_count, types, machines, formals),
                         false ->
@@ -580,7 +580,7 @@ machine any_const_arg_below_start(
     start_idx: u64,
     min_param: u32,
     const_args: @[ConstArgBindingRow]
-) -> bool
+) -> bool8
     requires i <= count
     requires start_idx <= const_args.length
     requires count <= const_args.length - start_idx
@@ -604,10 +604,10 @@ machine validate_one_position(
     callee: MachineRosterRow,
     pos_kind: u8,
     pos_ordinal: u32,
-    has_actual: bool,
+    has_actual: bool8,
     actual_type: u32,
     formal_type: u32,
-    presentation_matches: bool,
+    presentation_matches: bool8,
     type_count: u64,
     call_count: u64,
     nominal_types: @[NominalTypePair],
@@ -620,7 +620,7 @@ machine validate_one_position(
         owner_machine: callee.machine_id,
         structural_type: formal_type
     };
-    let required: bool = contains_nominal_type(0u64, type_count, req_pair, nominal_types);
+    let required: bool8 = contains_nominal_type(0u64, type_count, req_pair, nominal_types);
     let found: SearchIdx = find_nominal_call(0u64, call_count, caller.machine_id, site_kind, site_id, pos_kind, pos_ordinal, nominal_calls);
     match !found.found {
         true ->
@@ -640,7 +640,7 @@ machine validate_one_position(
                             },
                         false -> {
                             let start_param: u32 = callee.total_parameter_count - callee.value_parameter_count;
-                            let bad_const_arg: bool = match row.const_args_start <= const_args.length {
+                            let bad_const_arg: bool8 = match row.const_args_start <= const_args.length {
                                 true ->
                                     match row.const_args_count <= const_args.length - row.const_args_start {
                                         true -> any_const_arg_below_start(0u64, row.const_args_count, row.const_args_start, start_param, const_args),
@@ -648,7 +648,7 @@ machine validate_one_position(
                                     },
                                 false -> true
                             };
-                            let bad_row: bool = !required || row.callee != callee.machine_id || row.expected_type != formal_type || !has_actual
+                            let bad_row: bool8 = !required || row.callee != callee.machine_id || row.expected_type != formal_type || !has_actual
                                 || actual_type != row.actual_type || !presentation_matches || bad_const_arg || !row.actual_app_valid || !row.expected_app_valid
                                 || !row.nominal_type_matches || (row.same_family_transport && !caller.has_record_index_compat_obligation);
                             match bad_row {
@@ -687,7 +687,7 @@ machine validate_site_params(
         true -> SiteOutcome { status: NOMINAL_OK, observed: observed },
         false -> {
             let formal: StructuralFormalRow = formals[callee.structural_params_start + p_idx];
-            let has_arg: bool = match p_idx < site.actual_args_count && site.actual_args_start <= actual_args.length {
+            let has_arg: bool8 = match p_idx < site.actual_args_count && site.actual_args_start <= actual_args.length {
                 true -> p_idx < actual_args.length - site.actual_args_start,
                 false -> false
             };
@@ -695,7 +695,7 @@ machine validate_site_params(
                 true -> actual_args[site.actual_args_start + p_idx].actual_tip_type,
                 false -> 0u32
             };
-            let pres_ok: bool = match has_arg {
+            let pres_ok: bool8 = match has_arg {
                 true -> actual_args[site.actual_args_start + p_idx].access_kind == formal.access_kind,
                 false -> false
             };
@@ -793,8 +793,8 @@ machine validate_caller_sites(
                     },
                 false -> {
                     let callee: MachineRosterRow = machines[found_callee.index];
-                    let has_callee_types: bool = callee_has_nominal_type(0u64, type_count, callee.machine_id, nominal_types);
-                    let has_site_rows: bool = site_has_nominal_call(0u64, call_count, caller.machine_id, site.site_kind, site.site_id, nominal_calls);
+                    let has_callee_types: bool8 = callee_has_nominal_type(0u64, type_count, callee.machine_id, nominal_types);
+                    let has_site_rows: bool8 = site_has_nominal_call(0u64, call_count, caller.machine_id, site.site_kind, site.site_id, nominal_calls);
                     match !has_callee_types && !has_site_rows {
                         true ->
                             validate_caller_sites(
@@ -859,7 +859,7 @@ machine validate_caller_sites(
                                                     let res_outcome: SiteOutcome = match callee.has_structural_result {
                                                         false -> SiteOutcome { status: NOMINAL_OK, observed: 0u64 },
                                                         true -> {
-                                                            let pres_ok: bool = site.has_actual_result && site.actual_result_presentation_hash == callee.result_presentation_hash;
+                                                            let pres_ok: bool8 = site.has_actual_result && site.actual_result_presentation_hash == callee.result_presentation_hash;
                                                             validate_one_position(
                                                                 caller,
                                                                 site.site_kind,
@@ -970,7 +970,7 @@ machine walk_callers(
             },
         false -> {
             let caller: MachineRosterRow = machines[m_idx];
-            let s_ok: bool = match caller.call_sites_start <= sites.length {
+            let s_ok: bool8 = match caller.call_sites_start <= sites.length {
                 true -> caller.call_sites_count <= sites.length - caller.call_sites_start,
                 false -> false
             };

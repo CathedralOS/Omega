@@ -22,7 +22,7 @@ public data SlotLengthEntry [copy] {
 }
 
 public data LengthLookup [copy] {
-    found: bool;
+    found: bool8;
     length: u64;
 }
 
@@ -35,7 +35,7 @@ public data LengthsMutOutcome [copy] {
 public data SummaryContext [copy] {
     machine_id: u64;
     depth: u64;
-    has_enclosing: bool;
+    has_enclosing: bool8;
     enclosing_serial: u64;
 }
 
@@ -43,14 +43,14 @@ public data SummaryArg [copy] {
     bound: |wa|::WorkBound;
     transfer_origin: u64;
     successor_serial: u64;
-    present: bool;
-    has_transfer: bool;
+    present: bool8;
+    has_transfer: bool8;
     transfer_step: i8;
-    has_successor: bool;
+    has_successor: bool8;
 }
 
 public data SummaryLength [copy] {
-    present: bool;
+    present: bool8;
     length: u64;
 }
 
@@ -61,14 +61,14 @@ public data SummaryRecord [copy] {
     len_count: u64;
     lengths: [SummaryLength; 8];
     channels: |wa|::WorkChannels;
-    occupied: bool;
-    traversed: bool;
+    occupied: bool8;
+    traversed: bool8;
 }
 
 public data SummaryLookup [copy] {
     channels: |wa|::WorkChannels;
-    hit: bool;
-    traversed: bool;
+    hit: bool8;
+    traversed: bool8;
 }
 
 machine binary_search_slot(
@@ -121,7 +121,7 @@ public machine lengths_argument(
     entries: @[SlotLengthEntry],
     count: u64,
     slot_id: u64,
-    path_empty: bool,
+    path_empty: bool8,
     access: u8
 ) -> LengthLookup
     requires count <= entries.length {
@@ -170,14 +170,14 @@ public machine lengths_set(
     entries: @mutable [SlotLengthEntry],
     count: u64,
     slot_id: u64,
-    has_length: bool,
+    has_length: bool8,
     length: u64,
     fuel: |wa|::FuelState
 ) -> LengthsMutOutcome
     requires count <= entries.length
     ensures result.count <= entries.length {
     let pos: u64 = binary_search_slot(entries, 0u64, count, slot_id);
-    let found: bool = pos < count && entries[pos].slot_id == slot_id;
+    let found: bool8 = pos < count && entries[pos].slot_id == slot_id;
     transition found {
         true -> {
             transition has_length {
@@ -282,14 +282,14 @@ public machine summary_context_slot(
 machine context_equal(
     a: SummaryContext,
     b: SummaryContext
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.depth == b.depth && a.has_enclosing == b.has_enclosing && (!a.has_enclosing || a.enclosing_serial == b.enclosing_serial)
 }
 
 machine summary_arg_equal(
     a: SummaryArg,
     b: SummaryArg
-) -> bool {
+) -> bool8 {
     transition a.present != b.present {
         true -> false,
         false -> {
@@ -309,7 +309,7 @@ machine args_equal_step(
     b: @[SummaryArg],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= a.length
     requires count <= b.length
     requires idx <= count
@@ -330,7 +330,7 @@ machine summary_lengths_equal_step(
     b: @[SummaryLength],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= a.length
     requires count <= b.length
     requires idx <= count
@@ -352,7 +352,7 @@ machine args_fit_storage_budget(
     args: @[SummaryArg],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= args.length
     requires idx <= count
     terminates by count - idx {
@@ -421,8 +421,8 @@ public machine summary_remember(
     lengths: @[SummaryLength],
     len_count: u64,
     channels: |wa|::WorkChannels,
-    traversed: bool
-) -> bool
+    traversed: bool8
+) -> bool8
     requires arg_count <= args.length
     requires len_count <= lengths.length {
     transition table.length == 0u64 || arg_count > SUMMARY_MAX_PARAMS || len_count > SUMMARY_MAX_PARAMS {

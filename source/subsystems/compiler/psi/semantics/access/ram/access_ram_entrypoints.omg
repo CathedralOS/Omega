@@ -8,7 +8,7 @@ use flat_origin_index.omg as foi;
 public machine access_ram_admits_borrow(
     result_access: u8,
     source_access: u8
-) -> bool {
+) -> bool8 {
     |arc|::access_admits_borrow(result_access, source_access)
 }
 

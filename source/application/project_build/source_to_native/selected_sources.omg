@@ -6,7 +6,7 @@ use {build_inputs_package_selection_and_generated}/package_selection_and_contrac
 use {backend_target}/target_profile.omg as targets;
 
 public machine count(
-    implicit: bool,
+    implicit: bool8,
     build_files: u64,
     product_files: u64,
     imports: @|catalog|::EntryImports,
@@ -28,12 +28,12 @@ public machine count(
     transition {
         build == 0 || product_files == 0 || mask == 0 || imports.count > imports.edges.length -> 0,
         _ -> {
-            let firmware: bool = (mask & |contracts|::contract_bit(|contracts|::CONTRACT_UEFI_X64)) != 0;
+            let firmware: bool8 = (mask & |contracts|::contract_bit(|contracts|::CONTRACT_UEFI_X64)) != 0;
             mutable roots: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
             let end: u64 = collect(imports, firmware, @mutable roots[..], 0, 0);
             mutable chosen: |catalog|::SelectionHeader;
-            mutable active: [bool; |catalog|::FILE_COUNT];
-            mutable expanded: [bool; |catalog|::FILE_COUNT];
+            mutable active: [bool8; |catalog|::FILE_COUNT];
+            mutable expanded: [bool8; |catalog|::FILE_COUNT];
             mutable edges: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
             let header: |catalog|::EntryImportsHeader = |catalog|::EntryImportsHeader { count: end, .. };
             match |catalog|::closure_slices(header, @roots[..], 0, @mutable chosen, @mutable active[..], @mutable edges[..], @mutable expanded[..], true) {
@@ -49,8 +49,8 @@ public machine count(
 // the compiler's implicit core vocabulary (assembly/toolchain.rs).
 machine entry_root(
     path: @[u8],
-    firmware: bool
-) -> bool {
+    firmware: bool8
+) -> bool8 {
     |targets|::bytes_eq(path, "language/core/hardware/assembly.omg") || |targets|::bytes_eq(path, "language/core/hardware/code_layout.omg") || |targets|::bytes_eq(
         path,
         "language/core/collections/indexing.omg"
@@ -66,7 +66,7 @@ machine entry_root(
 // counted local files once per owner, regardless of how many aliases name them.
 machine collect(
     imports: @|catalog|::EntryImports,
-    firmware: bool,
+    firmware: bool8,
     roots: @mutable [|catalog|::Occurrence],
     index: u64,
     used: u64
@@ -76,7 +76,7 @@ machine collect(
     transition {
         used >= roots.length -> used,
         index < |catalog|::FILE_COUNT -> {
-            let keep: bool = entry_root(|catalog|::unit_path(index), firmware);
+            let keep: bool8 = entry_root(|catalog|::unit_path(index), firmware);
             match keep {
                 true -> {
                     roots[used] = |catalog|::Occurrence { target: |catalog|::Target::Installed { slot: index }, .. };

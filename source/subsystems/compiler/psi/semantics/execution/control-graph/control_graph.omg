@@ -34,13 +34,13 @@ public const INVOC_BYPASSED: u32 = 1u32;
 public const INVOC_REQUIRED: u32 = 2u32;
 
 public data BeforeInvocation [copy] {
-    enters: bool;
-    returns: bool;
+    enters: bool8;
+    returns: bool8;
 }
 
 public data DirectBlockSummary [copy] {
     call_mask: u64;
-    returns: bool;
+    returns: bool8;
     succ_mask: u64;
 }
 
@@ -98,7 +98,7 @@ public machine validate_control_graph(
     count: u64
 ) -> u32
     requires count <= MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length {
-    let dup: bool = match count < 2u64 {
+    let dup: bool8 = match count < 2u64 {
         true -> false,
         _ -> has_duplicate(sorted_block_ids, count, 1u64)
     };
@@ -131,7 +131,7 @@ public machine validate_control_graph(
         ids: @[u64],
         count: u64,
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= ids.length && block_index >= 1u64 && block_index <= count
         terminates by count - block_index {
         transition block_index < count {
@@ -188,7 +188,7 @@ public machine validate_control_graph(
         succ_masks: @[u64],
         count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= MAX_BLOCKS && count <= succ_masks.length && i <= count
         terminates by count - i {
         transition i < count {
@@ -227,8 +227,8 @@ public machine eval_body_before_invocation(
         summaries: @[BeforeInvocation],
         machine_count: u64,
         m: u64,
-        enters: bool,
-        all_return: bool
+        enters: bool8,
+        all_return: bool8
     ) -> BeforeInvocation
         requires machine_count <= MAX_BLOCKS && machine_count <= summaries.length && m <= machine_count
         terminates by machine_count - m {
@@ -254,8 +254,8 @@ public machine eval_body_before_invocation(
         visited: u64,
         b: u64,
         next_frontier: u64,
-        enters: bool,
-        returns: bool
+        enters: bool8,
+        returns: bool8
     ) -> BeforeInvocation
         requires block_count <= MAX_BLOCKS && block_count <=
         blocks.length && machine_count <= MAX_BLOCKS && machine_count <= summaries.length && b <= block_count
@@ -267,8 +267,8 @@ public machine eval_body_before_invocation(
                     _ -> {
                         let blk: DirectBlockSummary = blocks[b];
                         let cr: BeforeInvocation = check_calls(blk.call_mask, summaries, machine_count, 0u64, false, true);
-                        let next_enters: bool = enters || cr.enters;
-                        let next_returns: bool = match cr.returns {
+                        let next_enters: bool8 = enters || cr.enters;
+                        let next_returns: bool8 = match cr.returns {
                             true -> returns || blk.returns,
                             _ -> returns
                         };
@@ -321,8 +321,8 @@ public machine eval_body_before_invocation(
         machine_count: u64,
         frontier: u64,
         visited: u64,
-        enters: bool,
-        returns: bool,
+        enters: bool8,
+        returns: bool8,
         iter: u64
     ) -> BeforeInvocation
         requires block_count <= MAX_BLOCKS && block_count <=
@@ -529,7 +529,7 @@ public machine csr_build_incoming(
 }
 
 machine csr_zero_bool_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     limit: u64,
     slot_index: u64
 )
@@ -550,7 +550,7 @@ machine csr_push_unreached_edges_loop(
     block_count: u64,
     edge_cursor: u64,
     edge_end: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending_stack: @mutable [u64],
     stack_length: u64
 ) -> u64
@@ -585,7 +585,7 @@ machine csr_reach_drain_loop(
     target_offsets: @[u64],
     target_slots: @[u64],
     block_count: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending_stack: @mutable [u64],
     stack_length: u64,
     reached_count: u64,
@@ -665,7 +665,7 @@ public machine csr_reachable_from(
     target_slots: @[u64],
     block_count: u64,
     entry_index: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending_stack: @mutable [u64]
 ) -> u64
     requires block_count < target_offsets.length
@@ -685,14 +685,14 @@ public machine csr_validate_control_graph(
     target_offsets: @[u64],
     target_slots: @[u64],
     block_count: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending_stack: @mutable [u64]
 ) -> u32 {
     match block_count == 0u64 || block_count > sorted_block_ids.length || block_count >= target_offsets.length || block_count > reached.length
             || block_count > pending_stack.length {
         true -> ERR_MISSING_ENTRY,
         false -> {
-            let bad_ids: bool = match block_count < 2u64 {
+            let bad_ids: bool8 = match block_count < 2u64 {
                 true -> false,
                 false -> has_duplicate_or_unsorted(sorted_block_ids, block_count, 1u64)
             };
@@ -742,7 +742,7 @@ public machine csr_validate_control_graph(
         ids: @[u64],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= ids.length && idx >= 1u64 && idx <= count
         terminates by count - idx {
         transition idx < count {
@@ -793,7 +793,7 @@ machine csr_offsets_valid(
     edge_len: u64,
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count < offsets.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -811,7 +811,7 @@ machine has_oob_target(
     count: u64,
     edge_idx: u64,
     edge_end: u64
-) -> bool
+) -> bool8
     requires edge_idx <= edge_end && edge_end <= slots.length
     terminates by edge_end - edge_idx {
     transition edge_idx < edge_end {
@@ -832,7 +832,7 @@ public machine csr_reachable_avoiding(
     block_count: u64,
     entry_index: u64,
     excluded: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending_stack: @mutable [u64]
 ) -> u64
     requires block_count < target_offsets.length
@@ -868,7 +868,7 @@ public machine csr_reachable_avoiding(
 /// acyclic CFGs skip Kosaraju transpose + Pass 2.
 public data PostorderCycleResult [copy] {
     finished_count: u64;
-    has_back_edge: bool;
+    has_back_edge: bool8;
 }
 
 machine csr_zero_u8_loop(
@@ -897,7 +897,7 @@ machine csr_postorder_cycle_step_loop(
     stack_depth: u64,
     finished_out: @mutable [u64],
     finished_count: u64,
-    has_back_edge: bool,
+    has_back_edge: bool8,
     remaining_steps: u64
 ) -> PostorderCycleResult
     requires block_count < target_offsets.length
@@ -942,7 +942,7 @@ machine csr_postorder_cycle_step_loop(
                     transition {
                         target >= block_count -> PostorderCycleResult { finished_count: 0, has_back_edge: false },
                         visit_state[target] != 0 -> {
-                            let cyclic: bool = has_back_edge || visit_state[target] == 1;
+                            let cyclic: bool8 = has_back_edge || visit_state[target] == 1;
                             csr_postorder_cycle_step_loop(
                                 target_offsets,
                                 target_slots,
@@ -1050,20 +1050,20 @@ public data MachineBlockIndexRange [copy] {
 }
 
 public data BlockIndexRegisterOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_pool_len: u64;
 }
 
 public data BlockIndexLookupOutcome [copy] {
-    registered: bool;
-    found: bool;
+    registered: bool8;
+    found: bool8;
     block_slot: u32;
 }
 
 public machine block_index_pool_init(
     ranges: @mutable [MachineBlockIndexRange],
     machine_count: u64
-) -> bool {
+) -> bool8 {
     transition machine_count <= ranges.length {
         false -> false,
         true -> {
@@ -1117,7 +1117,7 @@ public machine block_index_pool_register(
     machine entry_less(
         a: MachineBlockIndexEntry,
         b: MachineBlockIndexEntry
-    ) -> bool {
+    ) -> bool8 {
         a.block_id < b.block_id || (a.block_id == b.block_id && a.block_slot < b.block_slot)
     }
 
@@ -1142,7 +1142,7 @@ public machine block_index_pool_register(
         arr: @[MachineBlockIndexEntry],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= arr.length && idx >= 1u64 && idx <= count
         terminates by count - idx {
         transition idx < count {

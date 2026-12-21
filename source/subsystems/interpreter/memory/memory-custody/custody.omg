@@ -27,10 +27,10 @@ public const WINDOW_PROJ_MALFORMED: u8 = 2u8;
 
 public data LiveClaimRow [copy] {
     claim_id: u64;
-    has_place: bool;
+    has_place: bool8;
     place: u64;
     path: |af|::PathKey;
-    has_multiplicity: bool;
+    has_multiplicity: bool8;
     multiplicity: u8;
 }
 
@@ -40,7 +40,7 @@ public data ClaimTable [copy] {
 }
 
 public data ClaimLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -53,7 +53,7 @@ public data EntryClaimSpec [copy] {
     claim_id: u64;
     input_place: u64;
     path: |af|::PathKey;
-    is_active: bool;
+    is_active: bool8;
 }
 
 public data ContentEntryClaimSpec [copy] {
@@ -64,7 +64,7 @@ public data ContentEntryClaimSpec [copy] {
 public data StructuralParamSpec [copy] {
     place: u64;
     multiplicity: u8;
-    has_value: bool;
+    has_value: bool8;
 }
 
 public data StructuralArgSpec [copy] {
@@ -77,7 +77,7 @@ public data ClaimTransferSpec [copy] {
     claim_id: u64;
     argument_index: u64;
     path: |af|::PathKey;
-    is_active: bool;
+    is_active: bool8;
 }
 
 public data ResultClaimBindingSpec [copy] {
@@ -128,19 +128,19 @@ public data WindowProjectionOutcome [copy] {
 }
 
 public data FixedIndexStepOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     element_type: u64;
     index: u64;
     length: u64;
 }
 
 public data PathStripResult [copy] {
-    matched: bool;
+    matched: bool8;
     suffix: |af|::PathKey;
 }
 
 public data PathConcatResult [copy] {
-    ok: bool;
+    ok: bool8;
     combined: |af|::PathKey;
 }
 
@@ -322,8 +322,8 @@ machine shift_claims_left_loop(
 }
 
 public data ClaimInsertOutcome [copy] {
-    ok: bool;
-    existed: bool;
+    ok: bool8;
+    existed: bool8;
     table: ClaimTable;
 }
 
@@ -370,7 +370,7 @@ public machine claim_table_or_insert(
 }
 
 public data ClaimRemoveOutcome [copy] {
-    found: bool;
+    found: bool8;
     removed: LiveClaimRow;
     table: ClaimTable;
 }
@@ -425,7 +425,7 @@ machine place_is_claimed_loop(
     count: u64,
     place: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     requires index <= count
     terminates by count - index
@@ -446,7 +446,7 @@ machine place_is_claimed_loop(
 public machine place_is_claimed(
     table: ClaimTable,
     place: u64
-) -> bool
+) -> bool8
     reaches none {
     match table.count <= MAX_CLAIMS {
         false -> false,
@@ -455,7 +455,7 @@ public machine place_is_claimed(
 }
 
 data ParamLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -594,7 +594,7 @@ machine bsearch_sorted_entry_claim_loop(
     low: u64,
     span: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     requires low <= entries.length
     requires span <= entries.length - low
     terminates by span
@@ -628,7 +628,7 @@ public machine contains_sorted_entry_claim(
     entries: @[EntryClaimSpec],
     entry_count: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     reaches none {
     match entry_count == 0u64 {
@@ -678,7 +678,7 @@ machine transfers_have_duplicate_inner(
     count: u64,
     claim_id: u64,
     j: u64
-) -> bool
+) -> bool8
     requires count <= transfers.length
     requires j <= count
     terminates by count - j
@@ -697,7 +697,7 @@ machine transfers_have_duplicate_outer(
     transfers: @[ClaimTransferSpec],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= transfers.length
     requires i <= count
     terminates by count - i
@@ -718,7 +718,7 @@ machine validate_callee_entries_loop(
     callee_params: @[StructuralParamSpec],
     param_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires entry_count <= callee_entry_claims.length
     requires param_count <= callee_params.length
     requires index <= entry_count
@@ -749,7 +749,7 @@ machine entry_claim_exists_for_param_path_loop(
     place: u64,
     path: |af|::PathKey,
     index: u64
-) -> bool
+) -> bool8
     requires entry_count <= callee_entry_claims.length
     requires index <= entry_count
     terminates by entry_count - index
@@ -775,7 +775,7 @@ machine validate_transfers_against_caller_loop(
     entry_count: u64,
     caller_claims: ClaimTable,
     index: u64
-) -> bool
+) -> bool8
     requires transfer_count <= transfers.length
     requires param_count <= callee_params.length
     requires entry_count <= callee_entry_claims.length
@@ -793,7 +793,7 @@ machine validate_transfers_against_caller_loop(
                     match !entry_claim_exists_for_param_path_loop(callee_entry_claims, entry_count, param.place, tr.path, 0u64) {
                         true -> false,
                         false -> {
-                            let held: bool = claim_table_find(caller_claims, tr.claim_id).found;
+                            let held: bool8 = claim_table_find(caller_claims, tr.claim_id).found;
                             match tr.is_active {
                                 false ->
                                     match held {
@@ -892,7 +892,7 @@ machine check_per_argument_counts_loop(
     transfers: @[ClaimTransferSpec],
     transfer_count: u64,
     arg_index: u64
-) -> bool
+) -> bool8
     requires param_count <= callee_params.length
     requires entry_count <= callee_entry_claims.length
     requires transfer_count <= transfers.length
@@ -914,14 +914,14 @@ machine check_per_argument_counts_loop(
 }
 
 data MatchEntryClaimResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
 machine find_unmatched_active_entry_loop(
     callee_entry_claims: @[EntryClaimSpec],
     entry_count: u64,
-    matched_flags: @[bool],
+    matched_flags: @[bool8],
     place: u64,
     suffix: |af|::PathKey,
     index: u64
@@ -951,7 +951,7 @@ machine apply_active_transfers_loop(
     transfer_count: u64,
     callee_entry_claims: @[EntryClaimSpec],
     entry_count: u64,
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     index: u64,
     remaining: ClaimTable,
     callee_claims: ClaimTable
@@ -1076,7 +1076,7 @@ machine remaining_overlaps_owned_arg_inner(
     arg_place: u64,
     arg_path: |af|::PathKey,
     index: u64
-) -> bool
+) -> bool8
     requires claim_count <= entries.length
     requires index <= claim_count
     terminates by claim_count - index
@@ -1098,7 +1098,7 @@ machine remaining_overlaps_any_owned_arg_loop(
     caller_args: @[StructuralArgSpec],
     arg_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires arg_count <= caller_args.length
     requires index <= arg_count
     terminates by arg_count - index
@@ -1222,7 +1222,7 @@ public machine transfer_claims(
                             match !check_per_argument_counts_loop(callee_params, param_count, callee_entry_claims, entry_count, transfers, transfer_count, 0u64) {
                                 true -> mismatch,
                                 false -> {
-                                    mutable matched_flags: [bool; 16] = zero_value::<[bool; 16]>();
+                                    mutable matched_flags: [bool8; 16] = zero_value::<[bool8; 16]>();
                                     let applied: TransferClaimsOutcome = apply_active_transfers_loop(
                                         caller_args,
                                         callee_params,
@@ -1279,7 +1279,7 @@ machine returned_claims_have_dup_inner(
     count: u64,
     claim_id: u64,
     j: u64
-) -> bool
+) -> bool8
     requires count <= returned.length
     requires j <= count
     terminates by count - j
@@ -1298,7 +1298,7 @@ machine returned_claims_have_dup_outer(
     returned: @[ResultClaimBindingSpec],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= returned.length
     requires i <= count
     terminates by count - i
@@ -1343,7 +1343,7 @@ machine find_unique_returned_claim_loop(
         true -> {
             let ret: ResultClaimBindingSpec = returned_claims[index];
             let held: ClaimLookup = claim_table_find(callee_claims, ret.claim_id);
-            let is_hit: bool = |af|::path_eq(ret.path, target_path) && held.found && held.index < MAX_CLAIMS && callee_claims.entries[held.index].has_place
+            let is_hit: bool8 = |af|::path_eq(ret.path, target_path) && held.found && held.index < MAX_CLAIMS && callee_claims.entries[held.index].has_place
                 && callee_claims.entries[held.index].place == source_place && |af|::path_eq(callee_claims.entries[held.index].path, ret.path);
             match !is_hit {
                 true ->
@@ -1388,7 +1388,7 @@ machine rebind_result_claims_loop(
     binding_count: u64,
     returned_claims: @[ResultClaimBindingSpec],
     returned_count: u64,
-    consumed_flags: @mutable [bool],
+    consumed_flags: @mutable [bool8],
     index: u64,
     rebound: ClaimTable
 ) -> ClaimTableOutcome
@@ -1470,7 +1470,7 @@ public machine rebind_structural_result_claims(
                 table: caller_claims
             },
         false -> {
-            mutable consumed: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable consumed: [bool8; 16] = zero_value::<[bool8; 16]>();
             rebind_result_claims_loop(
                 callee_claims,
                 source_place,
@@ -1567,7 +1567,7 @@ machine arg_supplies_qualification_loop(
     path: |af|::PathKey,
     domain: u64,
     index: u64
-) -> bool
+) -> bool8
     requires qual_count <= quals.length
     requires index <= qual_count
     terminates by qual_count - index
@@ -1648,8 +1648,8 @@ public machine validate_boundary_requirements(
 
 // Mirrors `custody.rs::retiring_structural_home`.
 public machine retiring_structural_home(
-    structural_present: bool,
-    packed_present: bool
+    structural_present: bool8,
+    packed_present: bool8
 ) -> u8
     reaches none {
     match structural_present {
@@ -1672,7 +1672,7 @@ machine has_live_loan_loop(
     opaque_identity: u64,
     value_path: |af|::PathKey,
     index: u64
-) -> bool
+) -> bool8
     requires referent_count <= referents.length
     requires index <= referent_count
     terminates by referent_count - index
@@ -1695,7 +1695,7 @@ public machine has_live_loan(
     referent_count: u64,
     opaque_identity: u64,
     value_path: |af|::PathKey
-) -> bool
+) -> bool8
     requires referent_count <= referents.length
     reaches none {
     has_live_loan_loop(referents, referent_count, opaque_identity, value_path, 0u64)
@@ -1704,9 +1704,9 @@ public machine has_live_loan(
 // Mirrors `custody.rs::windows::owned_window_projection`.
 public machine owned_window_projection(
     root_place: u64,
-    path_contains_referent: bool,
-    is_element_view_root: bool,
-    is_mutable_borrow_param: bool,
+    path_contains_referent: bool8,
+    is_element_view_root: bool8,
+    is_mutable_borrow_param: bool8,
     value_opaque_identity: u64,
     value_path: |af|::PathKey,
     hole_opaque_identity: u64,
@@ -1747,10 +1747,10 @@ public machine owned_window_projection(
 
 // Mirrors `custody.rs::fixed_index_step`.
 public machine fixed_index_step(
-    is_literal_fixed_array: bool,
+    is_literal_fixed_array: bool8,
     element_type: u64,
     array_length: u64,
-    segment_is_fixed_index: bool,
+    segment_is_fixed_index: bool8,
     segment_index: u64
 ) -> FixedIndexStepOutcome
     reaches none {
@@ -1768,7 +1768,7 @@ public machine fixed_index_step(
 machine stage_window_store_claims_loop(
     snapshot: ClaimTable,
     snapshot_count: u64,
-    dest_is_owned: bool,
+    dest_is_owned: bool8,
     dest_place: u64,
     dest_path: |af|::PathKey,
     value_place: u64,
@@ -1881,7 +1881,7 @@ machine stage_window_store_claims_loop(
 // Mirrors `custody.rs::windows::stage_window_store_claims`.
 public machine stage_window_store_claims(
     claims: ClaimTable,
-    dest_is_owned: bool,
+    dest_is_owned: bool8,
     dest_place: u64,
     dest_path: |af|::PathKey,
     value_place: u64,
@@ -1950,9 +1950,9 @@ machine fill_u32_custody_loop(
 }
 
 machine fill_bool_custody_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
-    val: bool,
+    val: bool8,
     idx: u64
 )
     requires count <= buf.length && idx <= count
@@ -2102,7 +2102,7 @@ machine count_and_validate_transfers_intrusive_loop(
     caller_claim_count: u64,
     actual_counts: @mutable [u32],
     idx: u64
-) -> bool
+) -> bool8
     requires transfer_count <= transfers.length && idx <= transfer_count
     requires param_count <= callee_params.length && param_count <= actual_counts.length
     requires entry_count <= callee_entry_claims.length && caller_claim_count <= caller_claims_sorted.length
@@ -2174,7 +2174,7 @@ machine counts_equal_u32_loop(
     actual_counts: @[u32],
     param_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires param_count <= expected_counts.length && param_count <= actual_counts.length && idx <= param_count
     terminates by param_count - idx
     reaches none {
@@ -2194,7 +2194,7 @@ machine claim_first_unmatched_expected_node(
     entry_count: u64,
     expected_nodes: @[ExpectedEntryNode],
     node_count: u64,
-    expected_matched: @mutable [bool],
+    expected_matched: @mutable [bool8],
     suffix: |af|::PathKey,
     cursor: u32,
     budget: u64
@@ -2254,7 +2254,7 @@ machine apply_transfers_intrusive_loop(
     expected_head: @[u32],
     expected_nodes: @[ExpectedEntryNode],
     node_count: u64,
-    expected_matched: @mutable [bool],
+    expected_matched: @mutable [bool8],
     matched_callee_claims: @mutable [LiveClaimRow],
     idx: u64,
     written: u64
@@ -2385,7 +2385,7 @@ public machine match_transfer_claims_intrusive(
     expected_head: @mutable [u32],
     expected_tail: @mutable [u32],
     expected_nodes: @mutable [ExpectedEntryNode],
-    expected_matched: @mutable [bool],
+    expected_matched: @mutable [bool8],
     matched_callee_claims: @mutable [LiveClaimRow]
 ) -> IntrusiveTransferMatchOutcome
     reaches none {
@@ -2481,13 +2481,13 @@ public machine match_transfer_claims_intrusive(
 // =========================================================================
 
 public data ClaimSliceInsertOutcome [copy] {
-    ok: bool;
-    existed: bool;
+    ok: bool8;
+    existed: bool8;
     count: u64;
 }
 
 public data ClaimSliceRemoveOutcome [copy] {
-    found: bool;
+    found: bool8;
     removed: LiveClaimRow;
     count: u64;
 }
@@ -2619,7 +2619,7 @@ public machine place_is_claimed_slice(
     entries: @[LiveClaimRow],
     entry_count: u64,
     place: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     reaches none {
     place_is_claimed_loop(entries, entry_count, place, 0u64)
@@ -2736,7 +2736,7 @@ machine entry_claim_id_seen_earlier_loop(
     limit: u64,
     claim_id: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires limit <= entry_claims.length
     requires cursor <= limit
     terminates by limit - cursor
@@ -2756,7 +2756,7 @@ machine content_claim_id_seen_earlier_loop(
     limit: u64,
     claim_id: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires limit <= content_claims.length
     requires cursor <= limit
     terminates by limit - cursor
@@ -2827,7 +2827,7 @@ machine preflight_bind_content_claims_slice_loop(
     spec_index: u64,
     needed_count: u64,
     out_capacity: u64
-) -> bool
+) -> bool8
     requires entry_count <= entry_claims.length
     requires content_count <= content_claims.length
     requires spec_index <= content_count
@@ -2838,7 +2838,7 @@ machine preflight_bind_content_claims_slice_loop(
         false -> true,
         true -> {
             let claim_id: u64 = content_claims[spec_index].claim_id;
-            let already_present: bool = entry_claim_id_seen_earlier_loop(entry_claims, entry_count, claim_id, 0u64) || content_claim_id_seen_earlier_loop(
+            let already_present: bool8 = entry_claim_id_seen_earlier_loop(entry_claims, entry_count, claim_id, 0u64) || content_claim_id_seen_earlier_loop(
                 content_claims,
                 spec_index,
                 claim_id,
@@ -2940,7 +2940,7 @@ machine find_unique_returned_claim_slice_loop(
         true -> {
             let returned: ResultClaimBindingSpec = returned_claims[returned_index];
             let held: ClaimLookup = find_claim_in_sorted_slice(callee_entries, callee_count, returned.claim_id);
-            let is_hit: bool = |af|::path_eq(returned.path, target_path) && held.found && held.index < callee_count && callee_entries[held.index].has_place
+            let is_hit: bool8 = |af|::path_eq(returned.path, target_path) && held.found && held.index < callee_count && callee_entries[held.index].has_place
                 && callee_entries[held.index].place == source_place && |af|::path_eq(callee_entries[held.index].path, returned.path);
             match !is_hit {
                 true ->
@@ -2988,7 +2988,7 @@ machine rebind_result_claims_slice_loop(
     binding_count: u64,
     returned_claims: @[ResultClaimBindingSpec],
     returned_count: u64,
-    consumed_flags: @mutable [bool],
+    consumed_flags: @mutable [bool8],
     binding_index: u64,
     caller_entries: @mutable [LiveClaimRow],
     caller_count: u64
@@ -3070,7 +3070,7 @@ machine result_binding_claim_seen_earlier_loop(
     limit: u64,
     claim_id: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires limit <= result_bindings.length
     requires cursor <= limit
     terminates by limit - cursor
@@ -3094,11 +3094,11 @@ machine preflight_rebind_result_claims_slice_loop(
     binding_count: u64,
     returned_claims: @[ResultClaimBindingSpec],
     returned_count: u64,
-    consumed_flags: @mutable [bool],
+    consumed_flags: @mutable [bool8],
     binding_index: u64,
     caller_entries: @[LiveClaimRow],
     caller_count: u64
-) -> bool
+) -> bool8
     requires callee_count <= callee_entries.length
     requires binding_count <= result_bindings.length
     requires returned_count <= returned_claims.length
@@ -3131,12 +3131,8 @@ machine preflight_rebind_result_claims_slice_loop(
                     match !held.found || held.index >= callee_count || !callee_entries[held.index].has_multiplicity || callee_entries[held.index].multiplicity != expected_multiplicity {
                         true -> false,
                         false -> {
-                            let duplicate_in_caller: bool = find_claim_in_sorted_slice(caller_entries, caller_count, binding.claim_id).found || result_binding_claim_seen_earlier_loop(
-                                result_bindings,
-                                binding_index,
-                                binding.claim_id,
-                                0u64
-                            );
+                            let duplicate_in_caller: bool8 = find_claim_in_sorted_slice(caller_entries, caller_count, binding.claim_id).found
+                                || result_binding_claim_seen_earlier_loop(result_bindings, binding_index, binding.claim_id, 0u64);
                             match duplicate_in_caller {
                                 true -> false,
                                 false -> {
@@ -3178,7 +3174,7 @@ public machine rebind_structural_result_claims_slice(
     binding_count: u64,
     returned_claims: @[ResultClaimBindingSpec],
     returned_count: u64,
-    consumed_flags: @mutable [bool]
+    consumed_flags: @mutable [bool8]
 ) -> ClaimSliceOutcome
     requires caller_count <= caller_entries.length
     requires callee_count <= callee_entries.length
@@ -3197,7 +3193,7 @@ public machine rebind_structural_result_claims_slice(
             },
         false -> {
             fill_bool_custody_loop(consumed_flags, returned_count, false, 0u64);
-            let preflight_ok: bool = preflight_rebind_result_claims_slice_loop(
+            let preflight_ok: bool8 = preflight_rebind_result_claims_slice_loop(
                 callee_entries,
                 callee_count,
                 source_place,
@@ -3303,7 +3299,7 @@ machine receipt_claim_seen_loop(
     limit: u64,
     claim_id: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires limit <= receipts.length
     requires cursor <= limit
     terminates by limit - cursor
@@ -3323,7 +3319,7 @@ machine claim_row_overlaps_owned_args_loop(
     arg_count: u64,
     row: LiveClaimRow,
     arg_cursor: u64
-) -> bool
+) -> bool8
     requires arg_count <= caller_args.length
     requires arg_cursor <= arg_count
     terminates by arg_count - arg_cursor
@@ -3348,7 +3344,7 @@ machine preflight_completion_receipts_slice_loop(
     receipts: @[CompletionReceiptSpec],
     receipt_count: u64,
     receipt_index: u64
-) -> bool
+) -> bool8
     requires caller_count <= caller_entries.length
     requires arg_count <= caller_args.length
     requires receipt_count <= receipts.length
@@ -3403,7 +3399,7 @@ machine preflight_uncompleted_claims_overlap_owned_args_loop(
     receipts: @[CompletionReceiptSpec],
     receipt_count: u64,
     claim_index: u64
-) -> bool
+) -> bool8
     requires caller_count <= caller_entries.length
     requires arg_count <= caller_args.length
     requires receipt_count <= receipts.length
@@ -3458,7 +3454,7 @@ public machine complete_claims_slice(
     requires receipt_count <= receipts.length
     ensures result.count <= caller_entries.length
     reaches none {
-    let receipts_valid: bool = preflight_completion_receipts_slice_loop(
+    let receipts_valid: bool8 = preflight_completion_receipts_slice_loop(
         @caller_entries[..],
         caller_count,
         caller_args,
@@ -3487,7 +3483,7 @@ public machine complete_claims_slice(
 machine stage_window_store_claims_slice_loop(
     snapshot_entries: @[LiveClaimRow],
     snapshot_count: u64,
-    dest_is_owned: bool,
+    dest_is_owned: bool8,
     dest_place: u64,
     dest_path: |af|::PathKey,
     value_place: u64,
@@ -3608,7 +3604,7 @@ machine matching_snapshot_has_claim_id_range_loop(
     value_place: u64,
     value_path: |af|::PathKey,
     target_claim_id: u64
-) -> bool
+) -> bool8
     requires start_index <= end_index
     requires end_index <= snapshot_entries.length
     terminates by end_index - start_index
@@ -3617,7 +3613,7 @@ machine matching_snapshot_has_claim_id_range_loop(
         false -> false,
         true -> {
             let row: LiveClaimRow = snapshot_entries[start_index];
-            let matches_window: bool = row.has_place && row.place == value_place && |af|::path_starts_with(row.path, value_path);
+            let matches_window: bool8 = row.has_place && row.place == value_place && |af|::path_starts_with(row.path, value_path);
             match matches_window && row.claim_id == target_claim_id {
                 true -> true,
                 false -> matching_snapshot_has_claim_id_range_loop(snapshot_entries, start_index + 1u64, end_index, value_place, value_path, target_claim_id)
@@ -3635,7 +3631,7 @@ machine preflight_window_earlier_migrated_overlap_loop(
     current_claim_id: u64,
     target_path: |af|::PathKey,
     cursor: u64
-) -> bool
+) -> bool8
     requires limit <= snapshot_entries.length
     requires cursor <= limit
     terminates by limit - cursor
@@ -3645,7 +3641,7 @@ machine preflight_window_earlier_migrated_overlap_loop(
         true -> {
             let row: LiveClaimRow = snapshot_entries[cursor];
             let stripped: PathStripResult = path_strip_prefix(row.path, value_path);
-            let active_earlier: bool = row.has_place && row.place == value_place && stripped.matched && row.claim_id != current_claim_id && !matching_snapshot_has_claim_id_range_loop(
+            let active_earlier: bool8 = row.has_place && row.place == value_place && stripped.matched && row.claim_id != current_claim_id && !matching_snapshot_has_claim_id_range_loop(
                 snapshot_entries,
                 cursor + 1u64,
                 limit,
@@ -3697,7 +3693,7 @@ machine preflight_window_unmigrated_overlap_loop(
     value_path: |af|::PathKey,
     target_path: |af|::PathKey,
     claim_cursor: u64
-) -> bool
+) -> bool8
     requires claim_count <= claim_entries.length
     requires removed_limit <= snapshot_entries.length
     requires claim_cursor <= claim_count
@@ -3707,7 +3703,7 @@ machine preflight_window_unmigrated_overlap_loop(
         false -> false,
         true -> {
             let held: LiveClaimRow = claim_entries[claim_cursor];
-            let overlaps_dest: bool = held.has_place && held.place == dest_place && |af|::path_may_overlap(held.path, target_path);
+            let overlaps_dest: bool8 = held.has_place && held.place == dest_place && |af|::path_may_overlap(held.path, target_path);
             match overlaps_dest && !matching_snapshot_has_claim_id_range_loop(snapshot_entries, 0u64, removed_limit, value_place, value_path, held.claim_id) {
                 true -> true,
                 false ->
@@ -3784,7 +3780,7 @@ machine preflight_stage_window_store_claims_slice_loop(
                             match !joined.ok {
                                 true -> CUSTODY_ERR_CAPACITY,
                                 false -> {
-                                    let overlaps_earlier: bool = preflight_window_earlier_migrated_overlap_loop(
+                                    let overlaps_earlier: bool8 = preflight_window_earlier_migrated_overlap_loop(
                                         snapshot_entries,
                                         snapshot_index,
                                         dest_path,
@@ -3794,7 +3790,7 @@ machine preflight_stage_window_store_claims_slice_loop(
                                         joined.combined,
                                         0u64
                                     );
-                                    let overlaps_unmigrated: bool = preflight_window_unmigrated_overlap_loop(
+                                    let overlaps_unmigrated: bool8 = preflight_window_unmigrated_overlap_loop(
                                         claim_entries,
                                         claim_count,
                                         snapshot_entries,
@@ -3808,7 +3804,7 @@ machine preflight_stage_window_store_claims_slice_loop(
                                     match overlaps_earlier || overlaps_unmigrated {
                                         true -> CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
                                         false -> {
-                                            let already_in_table: bool = find_claim_in_sorted_slice(claim_entries, claim_count, row.claim_id).found
+                                            let already_in_table: bool8 = find_claim_in_sorted_slice(claim_entries, claim_count, row.claim_id).found
                                                 || matching_snapshot_has_claim_id_range_loop(
                                                 snapshot_entries,
                                                 0u64,
@@ -3856,7 +3852,7 @@ public machine stage_window_store_claims_slice(
     snapshot_count: u64,
     claim_entries: @mutable [LiveClaimRow],
     claim_count: u64,
-    dest_is_owned: bool,
+    dest_is_owned: bool8,
     dest_place: u64,
     dest_path: |af|::PathKey,
     value_place: u64,
@@ -3914,7 +3910,7 @@ public machine stage_window_store_claims_slice(
 }
 
 machine clear_matched_flags_slice_loop(
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     flag_cursor: u64,
     flag_count: u64
 )
@@ -3941,7 +3937,7 @@ machine validate_transfers_against_caller_slice_loop(
     caller_entries: @[LiveClaimRow],
     caller_count: u64,
     transfer_cursor: u64
-) -> bool
+) -> bool8
     requires transfer_count <= transfers.length
     requires param_count <= callee_params.length
     requires entry_count <= callee_entry_claims.length
@@ -3960,7 +3956,7 @@ machine validate_transfers_against_caller_slice_loop(
                     match !entry_claim_exists_for_param_path_loop(callee_entry_claims, entry_count, param.place, transfer_spec.path, 0u64) {
                         true -> false,
                         false -> {
-                            let held: bool = find_claim_in_sorted_slice(caller_entries, caller_count, transfer_spec.claim_id).found;
+                            let held: bool8 = find_claim_in_sorted_slice(caller_entries, caller_count, transfer_spec.claim_id).found;
                             match transfer_spec.is_active {
                                 false ->
                                     match held {
@@ -4011,7 +4007,7 @@ machine apply_active_transfers_slice_loop(
     transfer_count: u64,
     callee_entry_claims: @[EntryClaimSpec],
     entry_count: u64,
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     transfer_cursor: u64,
     caller_entries: @mutable [LiveClaimRow],
     remaining_count: u64,
@@ -4212,10 +4208,10 @@ machine attach_content_claims_after_transfer_slice_loop(
 machine matched_entry_claim_id_seen_loop(
     callee_entry_claims: @[EntryClaimSpec],
     entry_count: u64,
-    matched_flags: @[bool],
+    matched_flags: @[bool8],
     claim_id: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires entry_count <= callee_entry_claims.length
     requires entry_count <= matched_flags.length
     requires cursor <= entry_count
@@ -4236,7 +4232,7 @@ machine active_transfer_has_claim_id_loop(
     transfer_count: u64,
     claim_id: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires transfer_count <= transfers.length
     requires cursor <= transfer_count
     terminates by transfer_count - cursor
@@ -4263,7 +4259,7 @@ machine preflight_active_transfers_slice_loop(
     transfer_count: u64,
     callee_entry_claims: @[EntryClaimSpec],
     entry_count: u64,
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     transfer_cursor: u64,
     callee_needed: u64,
     callee_capacity: u64
@@ -4402,7 +4398,7 @@ machine preflight_surviving_caller_overlap_loop(
     transfers: @[ClaimTransferSpec],
     transfer_count: u64,
     claim_cursor: u64
-) -> bool
+) -> bool8
     requires caller_count <= caller_entries.length
     requires arg_count <= caller_args.length
     requires transfer_count <= transfers.length
@@ -4446,13 +4442,13 @@ machine preflight_surviving_caller_overlap_loop(
 machine preflight_content_claims_capacity_slice_loop(
     callee_entry_claims: @[EntryClaimSpec],
     entry_count: u64,
-    matched_flags: @[bool],
+    matched_flags: @[bool8],
     callee_content_claims: @[ContentEntryClaimSpec],
     content_count: u64,
     content_cursor: u64,
     callee_needed: u64,
     callee_capacity: u64
-) -> bool
+) -> bool8
     requires entry_count <= callee_entry_claims.length
     requires entry_count <= matched_flags.length
     requires content_count <= callee_content_claims.length
@@ -4464,7 +4460,7 @@ machine preflight_content_claims_capacity_slice_loop(
         false -> true,
         true -> {
             let claim_id: u64 = callee_content_claims[content_cursor].claim_id;
-            let skipped_or_present: bool = contains_sorted_entry_claim(callee_entry_claims, entry_count, claim_id) || matched_entry_claim_id_seen_loop(
+            let skipped_or_present: bool8 = contains_sorted_entry_claim(callee_entry_claims, entry_count, claim_id) || matched_entry_claim_id_seen_loop(
                 callee_entry_claims,
                 entry_count,
                 matched_flags,
@@ -4518,7 +4514,7 @@ public machine transfer_claims_slice(
     callee_content_claims: @[ContentEntryClaimSpec],
     content_count: u64,
     callee_entries: @mutable [LiveClaimRow],
-    matched_flags: @mutable [bool]
+    matched_flags: @mutable [bool8]
 ) -> TransferClaimsSliceOutcome
     requires caller_count <= caller_entries.length
     requires arg_count <= caller_args.length

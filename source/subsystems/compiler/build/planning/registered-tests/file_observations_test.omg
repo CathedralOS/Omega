@@ -14,8 +14,7 @@ public trait FileObservationsTests {
 
 public machine test_group_selection_requires_each_positive_filter_and_applies_exclusions()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text: @[u8] = "A::runB::runC::runfastslowFastA::run";
     let a: |sel|::Text = |sel|::Text { start: 0, end: 6 };
     let b: |sel|::Text = |sel|::Text { start: 6, end: 12 };
@@ -57,27 +56,26 @@ public machine test_group_selection_requires_each_positive_filter_and_applies_ex
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_sorted_file_observations_and_comparison()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "a.txt"(0..5) + "disk.img"(5..13) + "z.bin"(13..18) + "hello"(18..23) + "hellX"(23..28)
     let pool: [u8; 28] = "a.txtdisk.imgz.binhellohellX";
     let path_a: |fo|::ByteSpan = |fo|::ByteSpan { start: 0u64, len: 5u64 };
@@ -235,8 +233,7 @@ public machine test_sorted_file_observations_and_comparison()
 
 public machine test_registered_engine_planning()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_MACOS_ARM64));
     require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_WASM32_WASI_P2));
     require_true(!|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_UEFI_X64));
@@ -321,8 +318,7 @@ public machine test_registered_engine_planning()
 
 public machine test_riscv_psi_needs_no_native_host_or_private_adapter()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ordinary: |pw|::PlannedEnginesResult = plan(false);
     require_true(ordinary.psi_scheduled && ordinary.has_native_destination && !ordinary.native_scheduled);
     require_true(ordinary.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_CROSS_TARGET);
@@ -330,7 +326,7 @@ public machine test_riscv_psi_needs_no_native_host_or_private_adapter()
     require_true(!private.psi_scheduled && private.psi_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS);
 
     machine plan(
-        filesystem: bool
+        filesystem: bool8
     ) -> |pw|::PlannedEnginesResult {
         |pw|::plan_test_engines(
             |pw|::TARGET_PROFILE_LINUX_RISCV64,
@@ -347,8 +343,7 @@ public machine test_riscv_psi_needs_no_native_host_or_private_adapter()
 
 public machine test_wasmtime_trap_stderr()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let trap_stderr: [u8; 66] = "guest\nError: failed to run a.wasm\nCaused by:\n  0: wasm trap: trap\n";
     let trap_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, false);
     require_true(trap_result.status == |pw|::WASMTIME_STDERR_TRAP && trap_result.truncate_offset == 6u64);
@@ -362,8 +357,7 @@ public machine test_wasmtime_trap_stderr()
 
 public machine test_process_exit_stream_diffs_and_result_assessment()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Host wait-status & trap presentation (`observations.rs::tests`).
     let linux_x64_trap: |ra|::ProcessExitObservation = |ra|::trap_presentation(|pw|::TARGET_PROFILE_LINUX_X64);
     require_true(linux_x64_trap.kind == |ra|::EXIT_OBS_SIGNALED && linux_x64_trap.code_or_signal == 4i32);
@@ -590,8 +584,7 @@ public machine test_process_exit_stream_diffs_and_result_assessment()
 
 public machine test_binding_inventory_receipt_and_canonical_order()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bi|::validate_binding_inventory_receipt(false, false) == |bi|::INVENTORY_NO_RUNTIME_RECEIPT);
     require_true(|bi|::validate_binding_inventory_receipt(true, false) == |bi|::INVENTORY_LOST_PSI_INVENTORY);
     require_true(|bi|::validate_binding_inventory_receipt(true, true) == |bi|::INVENTORY_OK);
@@ -633,8 +626,7 @@ public machine test_binding_inventory_receipt_and_canonical_order()
 
 public machine test_registered_tests_use_the_per_test_psi_allowance()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|es|::resolve_test_work_budget(false, 0u64) == 100000000u64);
     require_true(|es|::resolve_test_work_budget(true, 1u64) == 1u64);
     require_true(|es|::resolve_test_work_budget(true, 1500000000u64) == 1500000000u64);
@@ -642,8 +634,7 @@ public machine test_registered_tests_use_the_per_test_psi_allowance()
 
 public machine test_execution_scheduling_capture_and_psi_adapters()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Worker count respects active budget, 16-worker ceiling, and bucket length
     require_true(|es|::cohort_worker_count(259u64, true, 2u64, 32u64) == 2u64);
     require_true(|es|::cohort_worker_count(1u64, true, 2u64, 32u64) == 1u64);
@@ -653,7 +644,7 @@ public machine test_execution_scheduling_capture_and_psi_adapters()
     // Cohort grouping: non-Wasm promotes size >= 2 groups, leaves size-1 as singles; Wasm keeps all singles
     let keys: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
     mutable cohort_ids: [u64; 5];
-    mutable is_cohort: [bool; 5];
+    mutable is_cohort: [bool8; 5];
     let native_summary: |es|::CohortPlanSummary = |es|::partition_tests_into_cohorts(@keys[..], false, @mutable cohort_ids[..], @mutable is_cohort[..]);
     require_true(native_summary.cohort_count == 2u64 && native_summary.cohort_test_count == 4u64 && native_summary.single_test_count == 1u64);
     require_true(is_cohort[0u64] && is_cohort[2u64] && cohort_ids[0u64] == cohort_ids[2u64] && cohort_ids[0u64] == 0u64);
@@ -710,8 +701,7 @@ public machine test_execution_scheduling_capture_and_psi_adapters()
 
 public machine test_native_psi_and_wasm_orchestration_contracts()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Native/Wasm staging (`native.rs::{stage, stage_cohort_entry}`).
     let wasm_staged: |oc|::StagedTestOutcome = |oc|::stage_native_or_wasm_test(true, false, true, true, 77u64, false, false, false, false);
     require_true(wasm_staged.engine_status == |ra|::ENGINE_OK && wasm_staged.staged_kind == |oc|::STAGED_KIND_WASM);
@@ -778,7 +768,7 @@ public machine test_native_psi_and_wasm_orchestration_contracts()
     require_true(!|oc|::contains_sorted_path_key(@sorted_keys[..], 33u64));
 
     // 4. Wasmtime discovery precedence (`wasm.rs::discover_wasmtime_with`).
-    let path_flags: [bool; 3] = [false, true, true];
+    let path_flags: [bool8; 3] = [false, true, true];
     let env_ok: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(true, true, @path_flags[..], true);
     require_true(env_ok.engine_status == |ra|::ENGINE_OK && env_ok.source_kind == |oc|::DISCOVERY_ENV_BIN);
     // Missing explicit OMEGA_WASMTIME_BIN must fail immediately without falling back to PATH.
@@ -786,7 +776,7 @@ public machine test_native_psi_and_wasm_orchestration_contracts()
     require_true(env_missing.engine_status == |ra|::ENGINE_UNAVAILABLE && env_missing.source_kind == |oc|::DISCOVERY_ERR_ENV_MISSING);
     let path_hit: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @path_flags[..], true);
     require_true(path_hit.engine_status == |ra|::ENGINE_OK && path_hit.source_kind == |oc|::DISCOVERY_PATH_ENTRY && path_hit.matched_path_index == 1u64);
-    let no_path_flags: [bool; 2] = [false, false];
+    let no_path_flags: [bool8; 2] = [false, false];
     let default_hit: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @no_path_flags[..], true);
     require_true(default_hit.engine_status == |ra|::ENGINE_OK && default_hit.source_kind == |oc|::DISCOVERY_DEFAULT_PATH);
     let none_found: |oc|::WasmtimeDiscoveryOutcome = |oc|::discover_wasmtime_candidate(false, false, @no_path_flags[..], false);
@@ -846,8 +836,7 @@ public machine test_native_psi_and_wasm_orchestration_contracts()
 
 public machine test_registered_tests_fail_closed_and_utf8_parity()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown target_profile or host_profile fails closed in plan_test_engines instead of scheduling engines.
     let bad_profiles: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
         99u8,
@@ -901,8 +890,7 @@ public machine test_registered_tests_fail_closed_and_utf8_parity()
 
 public machine test_wired_all_registered_tests_entrypoints()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bindings_inventory.omg (positive vs fail-closed missing runtime/artifact)
     require_true(|rte|::reg_tests_validate_binding_inventory_receipt(true, true) == |bi|::INVENTORY_OK);
     require_true(|rte|::reg_tests_validate_binding_inventory_receipt(false, true) == |bi|::INVENTORY_NO_RUNTIME_RECEIPT);
@@ -947,8 +935,7 @@ public machine test_wired_all_registered_tests_entrypoints()
 
 public machine test_collect_binding_inventory_reverse_heapsort()
     satisfies FileObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable raw: [|bi|::BindingInventoryRow; 32];
     fill_reverse_bindings(@mutable raw[..], 0u64);
     mutable out: [|bi|::BindingInventoryRow; 32];
@@ -967,8 +954,7 @@ public machine test_collect_binding_inventory_reverse_heapsort()
         idx: u64
     )
         requires rows.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> {},
             true -> {
@@ -988,10 +974,9 @@ public machine test_collect_binding_inventory_reverse_heapsort()
     machine verify_sorted_bindings(
         rows: @[|bi|::BindingInventoryRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires rows.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> true,
             true ->

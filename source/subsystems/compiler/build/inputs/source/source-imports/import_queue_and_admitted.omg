@@ -44,7 +44,7 @@ public data MountGeneratedResult [copy] {
 }
 
 public data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -62,8 +62,7 @@ machine compare_bytes_at(
     requires b_len <= pool.length - b_start
     requires offset <= a_len
     requires offset <= b_len
-    terminates by a_len - offset
-{
+    terminates by a_len - offset {
     match offset < a_len && offset < b_len {
         true -> {
             let ba: u8 = pool[a_start + offset];
@@ -97,8 +96,7 @@ machine compare_scoped_key(
     requires a.path_start <= pool.length
     requires a.path_len <= pool.length - a.path_start
     requires b.path_start <= pool.length
-    requires b.path_len <= pool.length - b.path_start
-{
+    requires b.path_len <= pool.length - b.path_start {
     let ord: i8 = compare_bytes_at(pool, a.path_start, a.path_len, b.path_start, b.path_len, 0u64);
     match ord != 0i8 {
         true -> ord,
@@ -125,8 +123,7 @@ machine search_import_states(
     requires target.path_len <= pool.length - target.path_start
     requires lo <= states.length
     requires len <= states.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
@@ -168,8 +165,7 @@ machine lookup_import_state(
     target: ScopedPathKey
 ) -> SearchResult
     requires target.path_start <= pool.length
-    requires target.path_len <= pool.length - target.path_start
-{
+    requires target.path_len <= pool.length - target.path_start {
     let count: u64 = states.length;
     match count == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
@@ -226,8 +222,7 @@ machine shift_states_right(
 )
     requires insert_at <= cursor
     requires cursor < states.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -241,22 +236,22 @@ machine shift_states_right(
 machine import_states_valid(
     pool: @[u8],
     states: @[ImportStateEntry]
-) -> bool {
+) -> bool8 {
     step(pool, states, 0u64)
 
     machine step(
         pool: @[u8],
         states: @[ImportStateEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= states.length
-        terminates by states.length - idx
-    {
+        terminates by states.length - idx {
         transition idx < states.length {
             false -> true,
             true -> {
                 let cur: ImportStateEntry = states[idx];
-                let cur_ok: bool = cur.key.scope <= SCOPE_PRODUCT && cur.state <= SOURCE_ALREADY_LOADED && cur.key.path_start <= pool.length && cur.key.path_len <= pool.length - cur.key.path_start;
+                let cur_ok: bool8 = cur.key.scope <= SCOPE_PRODUCT && cur.state <= SOURCE_ALREADY_LOADED && cur.key.path_start <= pool.length
+                    && cur.key.path_len <= pool.length - cur.key.path_start;
                 match cur_ok {
                     false -> false,
                     true ->
@@ -291,8 +286,7 @@ public machine queue_seed(
     requires states_len <= states.length
     requires pending_len <= pending.length
     requires key.path_start <= pool.length
-    requires key.path_len <= pool.length - key.path_start
-{
+    requires key.path_len <= pool.length - key.path_start {
     match key.scope > SCOPE_PRODUCT || !import_states_valid(pool, @states[0u64..states_len]) {
         true -> SeedQueueResult {
                 status: QUEUE_CAPACITY,
@@ -338,8 +332,7 @@ public machine queue_mark_loaded(
 ) -> MarkLoadedResult
     requires states_len <= states.length
     requires key.path_start <= pool.length
-    requires key.path_len <= pool.length - key.path_start
-{
+    requires key.path_len <= pool.length - key.path_start {
     match key.scope > SCOPE_PRODUCT || !import_states_valid(pool, @states[0u64..states_len]) {
         true -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len },
         false -> {
@@ -381,8 +374,7 @@ machine filter_frontier_step(
     requires pending_len <= pending.length
     requires read_idx <= pending_len
     requires write_idx <= out.length
-    terminates by pending_len - read_idx
-{
+    terminates by pending_len - read_idx {
     match read_idx < pending_len {
         true -> {
             let item: ScopedPathKey = pending[read_idx];
@@ -413,8 +405,7 @@ public machine queue_take_frontier(
     out: @mutable [ScopedPathKey]
 ) -> u64
     requires states_len <= states.length
-    requires pending_len <= pending.length
-{
+    requires pending_len <= pending.length {
     match !import_states_valid(pool, @states[0u64..states_len]) {
         true -> 0u64,
         false -> filter_frontier_step(pool, states, states_len, pending, pending_len, out, 0u64, 0u64)
@@ -432,8 +423,7 @@ machine search_generated_keys(
     requires target.path_len <= pool.length - target.path_start
     requires lo <= occupied.length
     requires len <= occupied.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
@@ -475,8 +465,7 @@ machine lookup_generated_key(
     target: ScopedPathKey
 ) -> SearchResult
     requires target.path_start <= pool.length
-    requires target.path_len <= pool.length - target.path_start
-{
+    requires target.path_len <= pool.length - target.path_start {
     let count: u64 = occupied.length;
     match count == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
@@ -533,8 +522,7 @@ machine shift_keys_right(
 )
     requires insert_at <= cursor
     requires cursor < occupied.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -548,22 +536,21 @@ machine shift_keys_right(
 machine scoped_keys_valid(
     pool: @[u8],
     keys: @[ScopedPathKey]
-) -> bool {
+) -> bool8 {
     step(pool, keys, 0u64)
 
     machine step(
         pool: @[u8],
         keys: @[ScopedPathKey],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= keys.length
-        terminates by keys.length - idx
-    {
+        terminates by keys.length - idx {
         transition idx < keys.length {
             false -> true,
             true -> {
                 let cur: ScopedPathKey = keys[idx];
-                let cur_ok: bool = cur.scope <= SCOPE_PRODUCT && cur.path_start <= pool.length && cur.path_len <= pool.length - cur.path_start;
+                let cur_ok: bool8 = cur.scope <= SCOPE_PRODUCT && cur.path_start <= pool.length && cur.path_len <= pool.length - cur.path_start;
                 match cur_ok {
                     false -> false,
                     true ->
@@ -592,12 +579,11 @@ public machine mount_generated_file(
     occupied: @mutable [ScopedPathKey],
     len: u64,
     key: ScopedPathKey,
-    exists_on_disk: bool
+    exists_on_disk: bool8
 ) -> MountGeneratedResult
     requires len <= occupied.length
     requires key.path_start <= pool.length
-    requires key.path_len <= pool.length - key.path_start
-{
+    requires key.path_len <= pool.length - key.path_start {
     match exists_on_disk || key.scope > SCOPE_PRODUCT || !scoped_keys_valid(pool, @occupied[0u64..len]) {
         true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
         false -> {
@@ -630,10 +616,9 @@ public data PathSlice [copy] {
 machine ends_with_omg(
     pool: @[u8],
     path: PathSlice
-) -> bool
+) -> bool8
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start
-{
+    requires path.len <= pool.length - path.start {
     let start: u64 = path.start;
     let len: u64 = path.len;
     match len >= 4u64 && start <= pool.length && len <= pool.length - start {
@@ -662,15 +647,14 @@ machine has_prefix_bytes(
     path: PathSlice,
     prefix: PathSlice,
     offset: u64
-) -> bool
+) -> bool8
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires prefix.start <= pool.length
     requires prefix.len <= pool.length - prefix.start
     requires prefix.len <= path.len
     requires offset <= prefix.len
-    terminates by prefix.len - offset
-{
+    terminates by prefix.len - offset {
     transition offset < prefix.len {
         false -> true,
         true ->
@@ -685,12 +669,11 @@ machine starts_with_package_root(
     pool: @[u8],
     path: PathSlice,
     package_root: PathSlice
-) -> bool
+) -> bool8
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires package_root.start <= pool.length
-    requires package_root.len <= pool.length - package_root.start
-{
+    requires package_root.len <= pool.length - package_root.start {
     transition package_root.len == 0u64 {
         true -> true,
         false -> {
@@ -720,12 +703,11 @@ machine in_any_nested_package(
     path: PathSlice,
     nested_packages: @[PathSlice],
     index: u64
-) -> bool
+) -> bool8
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires index <= nested_packages.length
-    terminates by nested_packages.length - index
-{
+    terminates by nested_packages.length - index {
     transition index < nested_packages.length {
         false -> false,
         true -> {
@@ -745,17 +727,16 @@ machine in_any_nested_package(
 machine path_slices_valid_and_sorted(
     pool: @[u8],
     paths: @[PathSlice]
-) -> bool {
+) -> bool8 {
     step(pool, paths, 0u64)
 
     machine step(
         pool: @[u8],
         paths: @[PathSlice],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= paths.length
-        terminates by paths.length - idx
-    {
+        terminates by paths.length - idx {
         transition idx < paths.length {
             false -> true,
             true -> {
@@ -789,13 +770,12 @@ machine bsearch_sorted_paths(
     target: PathSlice,
     lo: u64,
     len: u64
-) -> bool
+) -> bool8
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
     requires lo <= sorted_paths.length
     requires len <= sorted_paths.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> false,
         false -> {
@@ -837,10 +817,9 @@ machine contains_sorted_path(
     pool: @[u8],
     sorted_paths: @[PathSlice],
     target: PathSlice
-) -> bool
+) -> bool8
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start
-{
+    requires target.len <= pool.length - target.start {
     let count: u64 = sorted_paths.length;
     transition count == 0u64 {
         true -> false,
@@ -903,8 +882,7 @@ machine filter_subject_step(
     requires read_idx <= captured.length
     requires write_idx <= out.length
     ensures result <= out.length
-    terminates by captured.length - read_idx
-{
+    terminates by captured.length - read_idx {
     transition read_idx < captured.length {
         false -> write_idx,
         true -> {
@@ -912,7 +890,7 @@ machine filter_subject_step(
             transition path.start <= pool.length && path.len <= pool.length - path.start {
                 false -> filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, read_idx + 1u64, write_idx),
                 true -> {
-                    let keep: bool = ends_with_omg(pool, path) && !contains_sorted_path(pool, sorted_build_units, path) && !in_any_nested_package(
+                    let keep: bool8 = ends_with_omg(pool, path) && !contains_sorted_path(pool, sorted_build_units, path) && !in_any_nested_package(
                         pool,
                         path,
                         nested_packages,
@@ -940,8 +918,7 @@ public machine filter_product_subject_paths(
     nested_packages: @[PathSlice],
     out: @mutable [PathSlice]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match !path_slices_valid_and_sorted(pool, sorted_build_units) {
         true -> 0u64,
         false -> filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, 0u64, 0u64)
@@ -949,7 +926,7 @@ public machine filter_product_subject_paths(
 }
 
 public data InsertPathResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     new_len: u64;
 }
 
@@ -965,8 +942,7 @@ machine lower_bound_sorted_paths(
     requires lo <= sorted_paths.length
     requires len <= sorted_paths.length - lo
     ensures result.index <= sorted_paths.length
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
@@ -1011,8 +987,7 @@ machine lookup_sorted_path(
 ) -> SearchResult
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
-    ensures result.index <= sorted_paths.length
-{
+    ensures result.index <= sorted_paths.length {
     let count: u64 = sorted_paths.length;
     transition count == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
@@ -1070,8 +1045,7 @@ machine shift_paths_right(
 )
     requires insert_at <= cursor
     requires cursor < paths.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -1088,11 +1062,10 @@ public machine contains_sorted_build_file(
     build_files: @[PathSlice],
     len: u64,
     target: PathSlice
-) -> bool
+) -> bool8
     requires len <= build_files.length
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start
-{
+    requires target.len <= pool.length - target.start {
     match !path_slices_valid_and_sorted(pool, @build_files[0u64..len]) {
         true -> false,
         false -> contains_sorted_path(pool, @build_files[0u64..len], target)
@@ -1110,8 +1083,7 @@ public machine insert_sorted_build_file(
     requires len <= build_files.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
-    ensures result.new_len <= build_files.length
-{
+    ensures result.new_len <= build_files.length {
     match !path_slices_valid_and_sorted(pool, @build_files[0u64..len]) {
         true -> InsertPathResult { inserted: false, new_len: len },
         false -> {
@@ -1133,7 +1105,7 @@ public machine insert_sorted_build_file(
 }
 
 public data ProviderQueueBatchResult [copy] {
-    added_any: bool;
+    added_any: bool8;
     new_queued_len: u64;
     new_states_len: u64;
     new_pending_len: u64;
@@ -1157,8 +1129,7 @@ public machine queue_provider_source_batch(
     requires pending_len <= pending.length
     ensures result.new_queued_len <= queued.length
     ensures result.new_states_len <= states.length
-    ensures result.new_pending_len <= pending.length
-{
+    ensures result.new_pending_len <= pending.length {
     match !path_slices_valid_and_sorted(pool, @queued[0u64..queued_len]) || !import_states_valid(pool, @states[0u64..states_len]) {
         true -> ProviderQueueBatchResult {
                 added_any: false,
@@ -1179,7 +1150,7 @@ public machine queue_provider_source_batch(
         pending: @mutable [ScopedPathKey],
         pending_len: u64,
         index: u64,
-        added_any: bool
+        added_any: bool8
     ) -> ProviderQueueBatchResult
         requires queued_len <= queued.length
         requires states_len <= states.length
@@ -1188,8 +1159,7 @@ public machine queue_provider_source_batch(
         ensures result.new_queued_len <= queued.length
         ensures result.new_states_len <= states.length
         ensures result.new_pending_len <= pending.length
-        terminates by required_paths.length - index
-    {
+        terminates by required_paths.length - index {
         transition index < required_paths.length {
             false -> ProviderQueueBatchResult {
                     added_any: added_any,
@@ -1238,7 +1208,7 @@ public machine queue_provider_source_batch(
                                             false -> {
                                                 shift_paths_right(queued, qsearch.index, queued_len);
                                                 queued[qsearch.index] = path;
-                                                let next_added: bool = added_any || (seeded.status == QUEUE_OK);
+                                                let next_added: bool8 = added_any || (seeded.status == QUEUE_OK);
                                                 transition seeded.new_states_len <= states.length && seeded.new_pending_len <= pending.length {
                                                     true ->
                                                         step(
@@ -1280,7 +1250,7 @@ public data RootExclusionCacheRow [copy] {
 }
 
 public data RootCacheLookupResult [copy] {
-    hit: bool;
+    hit: bool8;
     index: u64;
     new_len: u64;
 }
@@ -1288,17 +1258,16 @@ public data RootCacheLookupResult [copy] {
 machine root_cache_valid(
     pool: @[u8],
     cache: @[RootExclusionCacheRow]
-) -> bool {
+) -> bool8 {
     step(pool, cache, 0u64)
 
     machine step(
         pool: @[u8],
         cache: @[RootExclusionCacheRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= cache.length
-        terminates by cache.length - idx
-    {
+        terminates by cache.length - idx {
         transition idx < cache.length {
             false -> true,
             true -> {
@@ -1338,8 +1307,7 @@ machine lower_bound_root_cache(
     requires lo <= cache.length
     requires span <= cache.length - lo
     ensures result.index <= cache.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
@@ -1383,8 +1351,7 @@ machine lookup_root_cache(
 ) -> SearchResult
     requires root.start <= pool.length
     requires root.len <= pool.length - root.start
-    ensures result.index <= cache.length
-{
+    ensures result.index <= cache.length {
     let count: u64 = cache.length;
     transition count == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
@@ -1442,8 +1409,7 @@ machine shift_root_cache_right(
 )
     requires insert_at <= cursor
     requires cursor < cache.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -1466,8 +1432,7 @@ public machine lookup_or_insert_root_exclusions(
     requires len <= cache.length
     requires root.start <= pool.length
     requires root.len <= pool.length - root.start
-    ensures result.new_len <= cache.length
-{
+    ensures result.new_len <= cache.length {
     match !root_cache_valid(pool, @cache[0u64..len]) {
         true -> RootCacheLookupResult { hit: false, index: len, new_len: len },
         false -> {

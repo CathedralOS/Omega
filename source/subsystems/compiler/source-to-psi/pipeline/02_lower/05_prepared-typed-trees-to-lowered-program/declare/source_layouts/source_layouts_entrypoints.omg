@@ -17,7 +17,7 @@ public machine lookup_structural_type(
 
 public machine publish_record_layouts(
     plans: @[|lay|::SortedPlanKey],
-    any_authored_layout: bool,
+    any_authored_layout: bool8,
     candidates: @[|lay|::LayoutCandidate],
     schemas: @[|lay|::SortedSchemaEntry],
     out_apps: @mutable [|lay|::LayoutApplicationOut]
@@ -28,7 +28,7 @@ public machine publish_record_layouts(
 public machine validate_target_geometry(
     inputs: @[|lay|::TargetFactsRow],
     members: @[|lay|::TargetFactsRow],
-    is_sum: bool
+    is_sum: bool8
 ) -> |lay|::TargetGeometryOutcome {
     |lay|::validate_target_geometry(inputs, members, is_sum)
 }
@@ -58,7 +58,7 @@ public machine sort_and_dedup_target_facts_with_scratch(
 public machine layout_storage_multiplicity(
     arg_count: u64,
     value_kind: u64,
-    record_multiplicity_known: bool,
+    record_multiplicity_known: bool8,
     record_multiplicity: u64
 ) -> |lay|::LayoutStorageMultiplicityOutcome {
     |lay|::layout_storage_multiplicity(arg_count, value_kind, record_multiplicity_known, record_multiplicity)

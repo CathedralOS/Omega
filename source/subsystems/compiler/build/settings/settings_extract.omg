@@ -60,7 +60,7 @@ public data LeafIntResult [copy] {
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length != right.length {
         true -> false,
         _ -> walk(left, right, 0u64)
@@ -70,10 +70,9 @@ machine bytes_eq(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= left.length && left.length == right.length
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length {
             true -> {
                 transition left[byte_index] != right[byte_index] {
@@ -151,12 +150,11 @@ public machine resolve_backing_field(
         ends: @[u64],
         target_name: @[u8],
         field_index: u64,
-        found: bool,
+        found: bool8,
         matched_field_index: u64
     ) -> FieldResolveResult
         requires field_index <= starts.length && starts.length == ends.length
-        terminates by starts.length - field_index
-    {
+        terminates by starts.length - field_index {
         transition field_index < starts.length {
             true -> {
                 let label_start: u64 = starts[field_index];
@@ -195,9 +193,9 @@ public machine resolve_backing_field(
 // Validates whether a structural field can be copied as a plain Build setting
 // (`settings.rs:read_field` & `read_structural`).
 public machine validate_setting_field_shape(
-    is_erased: bool,
+    is_erased: bool8,
     shape_kind: u8,
-    array_has_literal_extent: bool
+    array_has_literal_extent: bool8
 ) -> u8 {
     transition is_erased {
         true -> SETTINGS_ERR_ERASED_FIELD,
@@ -238,8 +236,7 @@ public machine admit_unsigned_leaf_integer(
 public machine strip_record_owner_suffix(
     identity: @[u8]
 ) -> u64
-    ensures result <= identity.length
-{
+    ensures result <= identity.length {
     let at_pos: u64 = find_last_at(identity, identity.length);
     match at_pos >= identity.length {
         true -> identity.length,
@@ -258,8 +255,7 @@ public machine strip_record_owner_suffix(
     ) -> u64
         requires remaining <= bytes.length
         ensures result <= bytes.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> bytes.length,
             false -> {
@@ -274,7 +270,7 @@ public machine strip_record_owner_suffix(
 
     machine is_canonical_nonzero_u32(
         digits: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         match digits.length == 0u64 || digits.length > 10u64 {
             true -> false,
             false ->
@@ -289,10 +285,9 @@ public machine strip_record_owner_suffix(
         digits: @[u8],
         index: u64,
         acc: u64
-    ) -> bool
+    ) -> bool8
         requires digits.length <= 10u64 && index <= digits.length && acc <= 4294967295u64
-        terminates by digits.length - index
-    {
+        terminates by digits.length - index {
         transition index == digits.length {
             true -> acc >= 1u64 && acc <= 4294967295u64,
             false -> {
@@ -333,8 +328,7 @@ public machine scan_receiver_setting_fields(
         seen_mask: u16
     ) -> SettingMaskScanResult
         requires field_starts.length == field_ends.length && field_index <= field_starts.length
-        terminates by field_starts.length - field_index
-    {
+        terminates by field_starts.length - field_index {
         transition field_index == field_starts.length {
             true -> SettingMaskScanResult { status: SETTINGS_OK, setting_mask: seen_mask },
             false -> {
@@ -375,11 +369,11 @@ public machine scan_receiver_setting_fields(
 // Build entries: a minimal side-table receiver with zero setting fields keeps
 // defaults, while any partial or full settings record must pass the decoder.
 public machine evaluate_receiver_settings_extraction(
-    has_template: bool,
-    template_is_record: bool,
+    has_template: bool8,
+    template_is_record: bool8,
     template_setting_mask: u16,
     backing_setting_mask: u16,
-    has_duplicate_setting: bool
+    has_duplicate_setting: bool8
 ) -> u8 {
     match has_template && !template_is_record {
         true -> RECEIVER_EXTRACT_ERR_INVALID_TEMPLATE,

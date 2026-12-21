@@ -27,7 +27,7 @@ public machine with_tables_bufs<const Test: TablesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {

@@ -27,41 +27,41 @@ public const ADMIT_ERR_INVALID_PRODUCT_DIR: u8 = 3u8;
 
 public data BuildNetworkState [copy] {
     kind: u8;
-    has_peer: bool;
+    has_peer: bool8;
     peer_id: u64;
 }
 
 public data BuildSnapshotState [copy] {
     capture_kind: u8;
-    has_delegated_fs: bool;
-    has_product_source_dir: bool;
+    has_delegated_fs: bool8;
+    has_product_source_dir: bool8;
     required_output_count: u64;
 }
 
 public data BuildExecutionState [copy] {
-    has_diagnostic_output_bytes: bool;
+    has_diagnostic_output_bytes: bool8;
     diagnostic_output_bytes: u64;
     network: BuildNetworkState;
-    has_profile: bool;
+    has_profile: bool8;
     profile_id: u16;
-    has_snapshot: bool;
+    has_snapshot: bool8;
     snapshot: BuildSnapshotState;
-    dependency_activation: bool;
+    dependency_activation: bool8;
 }
 
 public data BuildExecutionContractView [copy] {
-    has_diagnostic_output_bytes: bool;
+    has_diagnostic_output_bytes: bool8;
     diagnostic_output_bytes: u64;
-    has_profile: bool;
+    has_profile: bool8;
     profile_id: u16;
-    has_snapshot: bool;
+    has_snapshot: bool8;
     snapshot: BuildSnapshotState;
 }
 
 public data TypedMachineCandidate [copy] {
     symbol_id: u64;
-    source_is_selected: bool;
-    has_source_span: bool;
+    source_is_selected: bool8;
+    has_source_span: bool8;
     source_id: u64;
     span_start: u64;
     span_end: u64;
@@ -75,13 +75,13 @@ public data BuildMachineSelectResult [copy] {
 // Mirrors `BuildNetworkInvocation::is_granted`.
 public machine network_is_granted(
     net: BuildNetworkState
-) -> bool {
+) -> bool8 {
     net.kind == NETWORK_GRANTED
 }
 
 // Mirrors `BuildSnapshotRequest::for_activation`.
 public machine snapshot_for_activation(
-    dependency_activation: bool
+    dependency_activation: bool8
 ) -> BuildSnapshotState {
     let cap: u8 = match dependency_activation {
         true -> CAPTURE_PACKAGE_INVENTORY,
@@ -111,21 +111,21 @@ public machine project_execution_contract(
 
 // Mirrors `BuildExecutionInputs::checks_whole_subject_first`.
 public machine checks_whole_subject_first(
-    dependency_activation: bool,
-    has_package_inputs: bool,
-    has_anonymous: bool,
-    anonymous_has_build_owner: bool
-) -> bool {
+    dependency_activation: bool8,
+    has_package_inputs: bool8,
+    has_anonymous: bool8,
+    anonymous_has_build_owner: bool8
+) -> bool8 {
     !dependency_activation && !has_package_inputs && has_anonymous && !anonymous_has_build_owner
 }
 
 // Mirrors `BuildExecutionInputs::resolve_compilation_defaults`.
 public machine resolve_compilation_defaults(
     inputs: BuildExecutionState,
-    host_profile_supported: bool,
+    host_profile_supported: bool8,
     host_profile_id: u16,
-    has_root_canonical_metadata: bool,
-    has_anonymous_source: bool
+    has_root_canonical_metadata: bool8,
+    has_anonymous_source: bool8
 ) -> BuildExecutionState {
     mutable out: BuildExecutionState = inputs;
     transition !out.has_profile && host_profile_supported {
@@ -139,8 +139,8 @@ public machine resolve_compilation_defaults(
 
     machine finish_snapshot(
         cur: BuildExecutionState,
-        has_root_meta: bool,
-        has_anon: bool
+        has_root_meta: bool8,
+        has_anon: bool8
     ) -> BuildExecutionState {
         mutable res: BuildExecutionState = cur;
         transition !res.has_snapshot && (has_anon || has_root_meta) {
@@ -162,7 +162,7 @@ public machine resolve_compilation_defaults(
 // - must not contain empty segment `//`, `.`, or `..`.
 public machine product_source_dir_is_canonical(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length == 0u64 {
         true -> true,
         _ -> {
@@ -177,7 +177,7 @@ public machine product_source_dir_is_canonical(
         bytes: @[u8],
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires start <= end
         requires end <= bytes.length {
         let seg_len: u64 = end - start;
@@ -216,7 +216,7 @@ public machine product_source_dir_is_canonical(
         bytes: @[u8],
         idx: u64,
         seg_start: u64
-    ) -> bool
+    ) -> bool8
         requires seg_start <= idx
         requires idx <= bytes.length
         terminates by bytes.length - idx {
@@ -272,7 +272,7 @@ public machine select_unique_build_machine(
         s_start: u64,
         s_end: u64,
         idx: u64,
-        found_one: bool,
+        found_one: bool8,
         matched_sym: u64
     ) -> BuildMachineSelectResult
         requires cand_len <= candidates.length
@@ -287,7 +287,7 @@ public machine select_unique_build_machine(
             },
             _ -> {
                 let c: TypedMachineCandidate = candidates[idx];
-                let matches: bool = c.source_is_selected && c.has_source_span && c.source_id == src_id && c.span_start == s_start && c.span_end == s_end;
+                let matches: bool8 = c.source_is_selected && c.has_source_span && c.source_id == src_id && c.span_start == s_start && c.span_end == s_end;
                 transition !matches {
                     true -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, found_one, matched_sym),
                     _ -> {
@@ -304,7 +304,7 @@ public machine select_unique_build_machine(
 
 // Mirrors `build_admission.rs::admit_build_machine_with_timings` execution mode selection.
 public machine decide_build_execution_mode(
-    filesystem_reachable: bool
+    filesystem_reachable: bool8
 ) -> u8 {
     transition filesystem_reachable {
         true -> MODE_GRANTED,
@@ -351,7 +351,7 @@ public machine typed_machine_candidates(
                         transition used < output.length {
                             false -> 0,
                             true -> {
-                                let selected: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
+                                let selected: bool8 = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
                                     && |sources|::source_selection_includes(selection, name.source_id as u32));
                                 output[used] = TypedMachineCandidate {
                                     symbol_id: slot + 1,
@@ -384,7 +384,7 @@ public machine select_build_machine_from_side_table_interval(
     expected_span_end: u64
 ) -> BuildMachineSelectResult {
     let count: u64 = resolved.symbol_count as u64;
-    let selection_valid: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES);
+    let selection_valid: bool8 = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES);
     transition !selection_valid || !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS
             || (typed.pool.count as u64) > |types|::MAX_TYPES {
         true -> BuildMachineSelectResult { status: ADMIT_ERR_NO_MATCH, symbol_id: 0u64 },
@@ -400,7 +400,7 @@ public machine select_build_machine_from_side_table_interval(
         s_end: u64,
         slot: u64,
         count: u64,
-        found_one: bool,
+        found_one: bool8,
         matched_sym: u64
     ) -> BuildMachineSelectResult
         requires slot <= count && count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
@@ -413,11 +413,11 @@ public machine select_build_machine_from_side_table_interval(
                 },
             false -> {
                 let name: |rel|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
-                let is_machine: bool = resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE && |types|::type_kind(@typed.pool, typed.sym_types[slot]) == |types|::TY_KIND_MACHINE
+                let is_machine: bool8 = resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE && |types|::type_kind(@typed.pool, typed.sym_types[slot]) == |types|::TY_KIND_MACHINE
                     && name.span.start < name.span.end;
-                let selected: bool = is_machine && (selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
+                let selected: bool8 = is_machine && (selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
                     && |sources|::source_selection_includes(selection, name.source_id as u32)));
-                let matches: bool = selected && name.source_id == src_id && name.span.start == s_start && name.span.end == s_end;
+                let matches: bool8 = selected && name.source_id == src_id && name.span.start == s_start && name.span.end == s_end;
                 transition !matches {
                     true -> scan(resolved, typed, selection, src_id, s_start, s_end, slot + 1u64, count, found_one, matched_sym),
                     false -> {

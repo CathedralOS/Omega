@@ -20,7 +20,7 @@ public const TAG_WRAPPING_ADD: u16 = 7u16;
 public data OperationSemanticRow [copy] {
     tag: u16;
     custody: u8;
-    has_goal_free_leaf: bool;
+    has_goal_free_leaf: bool8;
 }
 
 public data OperationRowLookup [copy] {

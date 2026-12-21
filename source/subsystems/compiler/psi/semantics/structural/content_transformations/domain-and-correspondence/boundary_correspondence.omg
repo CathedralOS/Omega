@@ -4,7 +4,7 @@ machine strictly_increasing_loop(
     vals: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= vals.length
     requires idx <= len
     terminates by len - idx {
@@ -22,7 +22,7 @@ machine strictly_increasing_loop(
 public machine is_nonempty_strictly_sorted(
     vals: @[u64],
     len: u64
-) -> bool
+) -> bool8
     requires len <= vals.length {
     len > 0u64 && strictly_increasing_loop(vals, len, 0u64)
 }
@@ -80,7 +80,7 @@ public data SubstitutionTarget [copy] {
     projection_owner: u64;
     // 0 = Entry, 1 = Current
     version: u64;
-    used: bool;
+    used: bool8;
 }
 
 // Mirrors same_owner + completeness check (`!used.contains(&false)`).
@@ -89,7 +89,7 @@ machine all_substitutions_valid_and_used_loop(
     len: u64,
     idx: u64,
     expected_owner: u64
-) -> bool
+) -> bool8
     requires len <= targets.length
     requires idx <= len
     terminates by len - idx {
@@ -97,7 +97,7 @@ machine all_substitutions_valid_and_used_loop(
         true -> true,
         false -> {
             let t: SubstitutionTarget = targets[idx];
-            let ok: bool = t.used && t.projection_owner == expected_owner && t.version == 1u64;
+            let ok: bool8 = t.used && t.projection_owner == expected_owner && t.version == 1u64;
             transition (ok) {
                 true -> all_substitutions_valid_and_used_loop(targets, len, idx + 1u64, expected_owner),
                 false -> false
@@ -110,7 +110,7 @@ public machine substitutions_complete_for_owner(
     targets: @[SubstitutionTarget],
     len: u64,
     expected_owner: u64
-) -> bool
+) -> bool8
     requires len <= targets.length {
     len > 0u64 && all_substitutions_valid_and_used_loop(targets, len, 0u64, expected_owner)
 }
@@ -122,7 +122,7 @@ machine slices_equal_loop(
     b: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= a.length
     requires len <= b.length
     requires idx <= len
@@ -143,7 +143,7 @@ public machine backing_rosters_form_bijection(
     actual_len: u64,
     expected_sorted: @[u64],
     expected_len: u64
-) -> bool
+) -> bool8
     requires actual_len <= actual_sorted.length
     requires expected_len <= expected_sorted.length {
     transition (actual_len == 0u64 || actual_len != expected_len) {
@@ -160,7 +160,7 @@ public machine owned_array_address_budget_ok(
     array_len: u64,
     elem_paths: u64,
     declared_addresses: u64
-) -> bool
+) -> bool8
     requires existing <= 10000u64
     requires array_len <= 10000u64
     requires elem_paths <= 10000u64 {

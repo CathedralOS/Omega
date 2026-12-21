@@ -30,9 +30,9 @@ machine type_build_selection(
     let args: |rel|::PageHandleSpan = site.arguments;
     let at: u64 = args.start.arena_index as u64;
     let route: |rside|::CallRoute = resolved.call_routes[slot];
-    let root: bool = route.kind != |rside|::CALL_PRODUCT;
-    let facet: bool = !root && |build_ops|::build_op_uses_tests_facet(route.operation);
-    let description: bool = route.kind == |rside|::CALL_ROOT_DESCRIPTION;
+    let root: bool8 = route.kind != |rside|::CALL_PRODUCT;
+    let facet: bool8 = !root && |build_ops|::build_op_uses_tests_facet(route.operation);
+    let description: bool8 = route.kind == |rside|::CALL_ROOT_DESCRIPTION;
     let request: |selections|::BuildSelectionRequest = match root {
         true -> |selections|::BuildSelectionRequest::Entry { description: description },
         false -> |selections|::BuildSelectionRequest::Product { operation: route.operation }
@@ -116,13 +116,13 @@ machine type_build_selection(
                         true -> |build_root_operands|::retain(source, expressions, site, description, @mutable typed.selection_names),
                         false -> |tside|::RootBindingRequest { .. }
                     };
-                    let selecting: bool = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
-                    let service: bool = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
-                    let paired: bool = selecting || (facet && site.machine_arguments.count == 2);
+                    let selecting: bool8 = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
+                    let service: bool8 = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
+                    let paired: bool8 = selecting || (facet && site.machine_arguments.count == 2);
                     // The activation, target and locator are evaluated. The native
                     // requirement or export belongs to the eventual Product.
-                    let native: bool = plan.protocol_op == |build_ops|::SEL_PROTO_BIND_NATIVE || plan.protocol_op == |build_ops|::SEL_PROTO_EXPORT_NATIVE;
-                    let designated: bool = selecting || service || facet || native;
+                    let native: bool8 = plan.protocol_op == |build_ops|::SEL_PROTO_BIND_NATIVE || plan.protocol_op == |build_ops|::SEL_PROTO_EXPORT_NATIVE;
+                    let designated: bool8 = selecting || service || facet || native;
                     let operands: |tside|::ProductOperands = match designated {
                         true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |tside|::ProductOperands { .. }
@@ -196,7 +196,7 @@ machine type_build_selection(
                 let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
                 let owner: u32 = |tside|::type_data_a(@typed.pool, result_type);
                 let record: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, owner);
-                let paired: bool = match route.operation {
+                let paired: bool8 = match route.operation {
                     |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
                         query.vocab.sub == |vocabulary|::REFL_PARAMETER && record.vocab.sub == |vocabulary|::REFL_PARAMETER_INFO,
                     |build_ops|::BUILD_OP_FIELD_DESCRIPTION -> query.vocab.sub == |vocabulary|::REFL_FIELD && record.vocab.sub == |vocabulary|::REFL_FIELD_INFO,
@@ -271,7 +271,7 @@ machine type_build_selection(
     machine boundary_requirement(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         symbol: u32
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = (symbol as u64) -| 1;
         transition {
             symbol == 0 || symbol > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.symbol_is_boundary_trait.length -> false,
@@ -284,7 +284,7 @@ machine type_build_selection(
     machine static_arity(
         operation: u8,
         count: u64
-    ) -> bool {
+    ) -> bool8 {
         transition operation == |build_ops|::BUILD_OP_PROVIDER_READINESS {
             true -> count == 2,
             false -> |build_ops|::build_op_product_operand_count_valid(operation, count)
@@ -296,7 +296,7 @@ machine type_build_selection(
         site: |exprs|::TableCallExpression,
         operation: u8,
         selected: |vocabulary|::CoreVocabularyResult
-    ) -> bool {
+    ) -> bool8 {
         let span: |rel|::PageHandleSpan = site.machine_arguments;
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
@@ -323,7 +323,7 @@ machine type_build_selection(
             base: u64,
             index: u64,
             count: u64
-        ) -> bool
+        ) -> bool8
             requires base <= expressions.static_arguments.length && index <= count && count <= 4294967295u64
             terminates by count - index {
             transition {
@@ -337,7 +337,7 @@ machine type_build_selection(
                             let length: u64 = path.count as u64;
                             let limit: u64 = expressions.path_count as u64;
                             let role: |build_ops|::ProductOperandRoleResult = |build_ops|::build_op_product_operand_role(operation, index);
-                            let nominal: bool = role.found && (role.role == |build_ops|::ROLE_BOUNDARY_SUBJECT || role.role == |build_ops|::ROLE_PROVIDER
+                            let nominal: bool8 = role.found && (role.role == |build_ops|::ROLE_BOUNDARY_SUBJECT || role.role == |build_ops|::ROLE_PROVIDER
                                 || role.role == |build_ops|::ROLE_ROOT_GRANT_SUBJECT || role.role == |build_ops|::ROLE_TEST_REQUIREMENT || role.role == |build_ops|::ROLE_REQUIREMENT);
                             transition {
                                 limit > expressions.path_members.length || at == 0 || at > limit || length == 0 || length > limit - at + 1 -> false,
@@ -360,7 +360,7 @@ machine type_build_selection(
     machine values(
         expressions: @|exprs|::ExpressionTable,
         at: u32,
-        description: bool,
+        description: bool8,
         call: u32,
         plan: |selections|::BuildSelectionPlan,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -369,7 +369,7 @@ machine type_build_selection(
         arity: u32,
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires index > 0 && index <= arity
         terminates by arity - index {
         let slot: u64 = match description {
@@ -385,7 +385,7 @@ machine type_build_selection(
             _ -> {
                 let expected: u32 = parameter(@typed.pool, call, index);
                 let actual: u32 = |queries|::get_expr_type(typed, expressions.expression_handles[slot]);
-                let target: bool = plan.helper1_kind == |selections|::HELPER_TARGET && index == (plan.helper1_pos as u32);
+                let target: bool8 = plan.helper1_kind == |selections|::HELPER_TARGET && index == (plan.helper1_pos as u32);
                 let helper: u32 = |type_declarations|::get_sym_type(typed, resolved.selection_target);
                 let input: u32 = match target {
                     true -> parameter(@typed.pool, helper, 0),
@@ -428,7 +428,7 @@ machine type_build_selection(
         ty: u32,
         arity: u32,
         output: u32
-    ) -> bool {
+    ) -> bool8 {
         |tside|::type_kind(pool, ty) == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, ty) == arity && |tside|::type_data_c(pool, ty) == output
     }
 

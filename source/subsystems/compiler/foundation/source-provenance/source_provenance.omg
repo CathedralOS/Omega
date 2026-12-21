@@ -39,7 +39,7 @@ public data ConsumedUnitEncodeResult [copy] {
 }
 
 public data DigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -56,13 +56,13 @@ public machine package_key_zero(
 
 public machine package_key_is_valid(
     key: PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     any_nonzero(key.digest, 0u64)
 
     machine any_nonzero(
         digest_bytes: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -79,14 +79,14 @@ public machine package_key_is_valid(
 public machine package_key_eq(
     a: PackageKeyIdentity,
     b: PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     cmp_loop(a.digest, b.digest, 0u64)
 
     machine cmp_loop(
         left: [u8; 32],
         right: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -131,7 +131,7 @@ public machine package_key_cmp(
 
 public machine canonical_component_valid(
     component: @[u8]
-) -> bool {
+) -> bool8 {
     match component.length == 0u64 {
         true -> false,
         _ ->
@@ -148,7 +148,7 @@ public machine canonical_component_valid(
     machine no_separators(
         component_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= component_bytes.length
         terminates by component_bytes.length - byte_index {
         transition byte_index < component_bytes.length {
@@ -166,8 +166,8 @@ public machine canonical_component_valid(
 
 public machine validate_consumed_unit(
     kind: u8,
-    has_package: bool,
-    has_namespace: bool,
+    has_package: bool8,
+    has_namespace: bool8,
     namespace_len: u64,
     comp_lens: @[u64]
 ) -> u8 {
@@ -246,9 +246,9 @@ public machine append_canonical_consumed_unit(
     out: @mutable [u8],
     start_pos: u64,
     kind: u8,
-    has_package: bool,
+    has_package: bool8,
     package: PackageKeyIdentity,
-    has_namespace: bool,
+    has_namespace: bool8,
     namespace: @[u8],
     path_pool: @[u8],
     comp_starts: @[u64],
@@ -315,7 +315,7 @@ public machine append_canonical_consumed_unit(
     machine write_opt_pkg(
         out: @mutable [u8],
         pos: u64,
-        has_pkg: bool,
+        has_pkg: bool8,
         pkg: PackageKeyIdentity
     ) -> |cb|::WriteResult {
         match has_pkg {
@@ -333,7 +333,7 @@ public machine append_canonical_consumed_unit(
     machine write_opt_ns(
         out: @mutable [u8],
         pos: u64,
-        has_ns: bool,
+        has_ns: bool8,
         ns: @[u8]
     ) -> |cb|::WriteResult {
         match has_ns {
@@ -382,8 +382,8 @@ public machine append_canonical_consumed_unit(
 // Returns the exact byte length of the canonical consumed-unit encoding, or 0
 // if the path is empty or lengths exceed the bounded self-host framing limit.
 public machine canonical_consumed_unit_len(
-    has_package: bool,
-    has_namespace: bool,
+    has_package: bool8,
+    has_namespace: bool8,
     namespace_len: u64,
     comp_lens: @[u64]
 ) -> u64 {
@@ -431,9 +431,9 @@ public machine canonical_consumed_unit_len(
 public machine hash_canonical_consumed_unit(
     enc: @mutable |dde|::DomainDigestEncoder,
     kind: u8,
-    has_package: bool,
+    has_package: bool8,
     package: PackageKeyIdentity,
-    has_namespace: bool,
+    has_namespace: bool8,
     namespace: @[u8],
     path_pool: @[u8],
     comp_starts: @[u64],
@@ -466,7 +466,7 @@ public machine hash_canonical_consumed_unit(
 
     machine hash_opt_pkg(
         enc: @mutable |dde|::DomainDigestEncoder,
-        has_pkg: bool,
+        has_pkg: bool8,
         pkg: PackageKeyIdentity
     ) {
         match has_pkg {
@@ -480,7 +480,7 @@ public machine hash_canonical_consumed_unit(
 
     machine hash_opt_ns(
         enc: @mutable |dde|::DomainDigestEncoder,
-        has_ns: bool,
+        has_ns: bool8,
         ns: @[u8]
     ) {
         match has_ns {
@@ -497,7 +497,7 @@ public machine hash_canonical_consumed_unit(
         starts: @[u64],
         lens: @[u64],
         component_index: u64
-    ) -> bool
+    ) -> bool8
         requires component_index <= starts.length && starts.length == lens.length
         terminates by starts.length - component_index {
         transition component_index < starts.length {

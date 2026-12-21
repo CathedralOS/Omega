@@ -50,10 +50,10 @@ public data AccessFieldKey [copy] {
 }
 
 public data AccessPermissionsSpec [copy] {
-    read: bool;
-    write: bool;
-    take: bool;
-    swap: bool;
+    read: bool8;
+    write: bool8;
+    take: bool8;
+    swap: bool8;
     atomic_mask: u16;
 }
 
@@ -62,7 +62,7 @@ public data FieldAccessSpec [copy] {
     transfer_width_bits: u16;
     observation: u8;
     external_read: u8;
-    external_write: bool;
+    external_write: bool8;
     permissions: AccessPermissionsSpec;
     exposure: u8;
     byte_length: u64;
@@ -76,7 +76,7 @@ public data LogicalFieldFragment [copy] {
 }
 
 public data LogicalFieldFragmentResult [copy] {
-    valid: bool;
+    valid: bool8;
     fragment: LogicalFieldFragment;
 }
 
@@ -116,28 +116,28 @@ public data RegionProjectionResult [copy] {
 
 public machine is_power_of_two_u64(
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 public machine permissions_any(
     permissions: AccessPermissionsSpec
-) -> bool
+) -> bool8
     reaches none {
     permissions.read || permissions.write || permissions.take || permissions.swap || permissions.atomic_mask != 0u16
 }
 
 public machine stable_supply_reads(
     permissions: AccessPermissionsSpec
-) -> bool
+) -> bool8
     reaches none {
     permissions.read || permissions.take || permissions.swap
 }
 
 public machine stable_supply_writes(
     permissions: AccessPermissionsSpec
-) -> bool
+) -> bool8
     reaches none {
     permissions.write || permissions.take || permissions.swap
 }
@@ -174,7 +174,7 @@ public machine stable_writes_flag(
 public machine commitment_equals(
     left_commitment: @[u8],
     right_commitment: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left_commitment.length == 32u64 && right_commitment.length == 32u64 {
         false -> false,
@@ -185,7 +185,7 @@ public machine commitment_equals(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64, left_bytes.length == 32u64, right_bytes.length == 32u64
         reaches none
         terminates by 32u64 - byte_index {
@@ -204,7 +204,7 @@ public machine commitment_equals(
 public machine access_field_key_equals(
     left_key: AccessFieldKey,
     right_key: AccessFieldKey
-) -> bool
+) -> bool8
     reaches none {
     left_key.slot == right_key.slot && left_key.layout_report_fingerprint == right_key.layout_report_fingerprint && commitment_equals(
         @left_key.layout_commitment[..],
@@ -216,7 +216,7 @@ public machine key_matches_layout(
     key: AccessFieldKey,
     layout_fingerprint: u64,
     layout_commitment: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     key.layout_report_fingerprint == layout_fingerprint && commitment_equals(@key.layout_commitment[..], layout_commitment)
 }
@@ -268,7 +268,7 @@ public machine logical_field_fragment_from_layout_placement(
 public machine footprint_equals(
     left_footprint: ByteFootprint,
     right_footprint: ByteFootprint
-) -> bool
+) -> bool8
     reaches none {
     left_footprint.start == right_footprint.start && left_footprint.length_bytes == right_footprint.length_bytes
 }
@@ -277,13 +277,13 @@ public machine footprint_equals(
 public machine footprint_overlaps(
     left_footprint: ByteFootprint,
     right_footprint: ByteFootprint
-) -> bool
+) -> bool8
     reaches none {
-    let left_before_right_end: bool = match right_footprint.length_bytes <= U64_MAX - right_footprint.start {
+    let left_before_right_end: bool8 = match right_footprint.length_bytes <= U64_MAX - right_footprint.start {
         true -> left_footprint.start < right_footprint.start + right_footprint.length_bytes,
         false -> true
     };
-    let right_before_left_end: bool = match left_footprint.length_bytes <= U64_MAX - left_footprint.start {
+    let right_before_left_end: bool8 = match left_footprint.length_bytes <= U64_MAX - left_footprint.start {
         true -> right_footprint.start < left_footprint.start + left_footprint.length_bytes,
         false -> true
     };
@@ -380,7 +380,7 @@ public machine validate_region_projection(
     };
     let width_u64: u64 = transfer_width_bits as u64;
     let length_bytes: u64 = width_u64 / 8u64;
-    let width_ok: bool = transfer_width_bits == region.transfer_width_bits && transfer_width_bits > 0u16 && transfer_width_bits <= 128u16 && (width_u64 % 8u64) == 0u64
+    let width_ok: bool8 = transfer_width_bits == region.transfer_width_bits && transfer_width_bits > 0u16 && transfer_width_bits <= 128u16 && (width_u64 % 8u64) == 0u64
         && is_power_of_two_u64(length_bytes);
     transition width_ok && length_bytes > 0u64 && byte_offset >= region.byte_offset && region.byte_length <= U64_MAX - region.byte_offset {
         false -> RegionProjectionResult {
@@ -391,7 +391,7 @@ public machine validate_region_projection(
         true -> {
             let region_end: u64 = region.byte_offset + region.byte_length;
             let rel_offset: u64 = byte_offset - region.byte_offset;
-            let bounds_ok: bool = length_bytes <= U64_MAX - byte_offset && byte_offset + length_bytes <= region_end && (rel_offset % length_bytes) == 0u64
+            let bounds_ok: bool8 = length_bytes <= U64_MAX - byte_offset && byte_offset + length_bytes <= region_end && (rel_offset % length_bytes) == 0u64
                 && (region.byte_alignment % length_bytes) == 0u64;
             transition bounds_ok {
                 false -> RegionProjectionResult {

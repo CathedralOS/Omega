@@ -15,7 +15,7 @@ public data Choice [copy] {
 // Map from code to the emitted case id once. Zero is never a valid case id.
 public data Shape [copy] {
     storage: u64;
-    target: bool;
+    target: bool8;
     cases: [u64; |product|::TARGET_COUNT];
 }
 
@@ -49,7 +49,7 @@ public machine read(
 public machine shape(
     input: @|codec|::CanonicalPublishInput,
     storage: u64,
-    target: bool
+    target: bool8
 ) -> Shape {
     let expected: u64 = match target {
         true -> |product|::TARGET_COUNT as u64,
@@ -82,7 +82,7 @@ machine collect(
     end: u64,
     expected: u64,
     result: @mutable Shape
-) -> bool
+) -> bool8
     requires at <= end && end <= input.structural_cases.length
     terminates by end - at {
     transition at < end {

@@ -44,7 +44,7 @@ public data WorkBound [copy] {
     term_bytes: u64;
     term_tag: u64;
     offset: u64;
-    has_maximum: bool;
+    has_maximum: bool8;
     maximum: u64;
 }
 
@@ -59,7 +59,7 @@ public data StepsOutcome [copy] {
 }
 
 public data OptBound [copy] {
-    present: bool;
+    present: bool8;
     bound: WorkBound;
 }
 
@@ -91,7 +91,7 @@ public data PairsOutcome [copy] {
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -148,7 +148,7 @@ machine mix_tag(
 }
 
 public machine effective_analysis_limit(
-    has_override: bool,
+    has_override: bool8,
     override_limit: u64
 ) -> u64 {
     let raw: u64 = match has_override {
@@ -189,7 +189,7 @@ public machine bound_units(
 public machine bound_input(
     term_bytes: u64,
     term_tag: u64,
-    has_maximum: bool,
+    has_maximum: bool8,
     maximum: u64
 ) -> WorkBound {
     WorkBound {
@@ -203,14 +203,14 @@ public machine bound_input(
 
 public machine bound_is_constant(
     b: WorkBound
-) -> bool {
+) -> bool8 {
     b.term_bytes == 0u64
 }
 
 public machine bound_equal(
     a: WorkBound,
     b: WorkBound
-) -> bool {
+) -> bool8 {
     a.term_bytes == b.term_bytes && a.term_tag == b.term_tag && a.offset == b.offset && a.has_maximum == b.has_maximum && (!a.has_maximum || a.maximum == b.maximum)
 }
 
@@ -456,7 +456,7 @@ public machine bound_alternative(
             transition !right.present {
                 true -> OptBoundOutcome { status: STATUS_OK, value: left },
                 false -> {
-                    let both_const: bool = left.bound.term_bytes == 0u64 && right.bound.term_bytes == 0u64;
+                    let both_const: bool8 = left.bound.term_bytes == 0u64 && right.bound.term_bytes == 0u64;
                     transition both_const || bound_equal(left.bound, right.bound) {
                         true -> {
                             let picked: WorkBound = match left.bound.offset >= right.bound.offset {
@@ -479,7 +479,7 @@ public machine bound_alternative(
                             transition term_bytes > MAX_EXPRESSION_BYTES {
                                 true -> OptBoundOutcome { status: STATUS_LIMIT, value: opt_none() },
                                 false -> {
-                                    let has_max: bool = left.bound.has_maximum && right.bound.has_maximum;
+                                    let has_max: bool8 = left.bound.has_maximum && right.bound.has_maximum;
                                     let max_val: u64 = match left.bound.maximum >= right.bound.maximum {
                                         true -> left.bound.maximum,
                                         _ -> right.bound.maximum
@@ -684,10 +684,10 @@ public machine compare_budget(
 public machine review_against(
     current: ReportConclusion,
     baseline: ReportConclusion,
-    evidence_equal: bool
+    evidence_equal: bool8
 ) -> u8 {
-    let baseline_complete_kind: bool = baseline.kind == CONCLUSION_NUMERIC || baseline.kind == CONCLUSION_SYMBOLIC;
-    let current_complete_kind: bool = current.kind == CONCLUSION_NUMERIC || current.kind == CONCLUSION_SYMBOLIC;
+    let baseline_complete_kind: bool8 = baseline.kind == CONCLUSION_NUMERIC || baseline.kind == CONCLUSION_SYMBOLIC;
+    let current_complete_kind: bool8 = current.kind == CONCLUSION_NUMERIC || current.kind == CONCLUSION_SYMBOLIC;
     transition !baseline_complete_kind || !current_complete_kind {
         true -> REVIEW_INCOMPLETE,
         false -> {

@@ -15,7 +15,7 @@ public const TY_NODE_NAMED: u8 = 1u8;
 public const TY_NODE_GENERIC: u8 = 2u8;
 
 public data ConstraintArgRow [copy] {
-    is_domain: bool;
+    is_domain: bool8;
     arg_count: u32;
 }
 
@@ -23,11 +23,11 @@ public data TraitParamRewriteRow [copy] {
     param_kind: u8;
     type_node_kind: u8;
     head_name_id: u32;
-    target_is_trait: bool;
+    target_is_trait: bool8;
 }
 
 public data TraitRewriteSummary [copy] {
-    had_const_param: bool;
+    had_const_param: bool8;
     promoted_named_count: u64;
     promoted_generic_count: u64;
 }
@@ -37,7 +37,7 @@ machine scan_bound_contains(
     cursor: u64,
     active_count: u64,
     name_id: u32
-) -> bool
+) -> bool8
     requires active_count <= stack.length
     requires cursor <= active_count
     terminates by active_count - cursor {
@@ -52,7 +52,7 @@ public machine bound_stack_contains(
     stack: @[u32],
     active_count: u64,
     name_id: u32
-) -> bool
+) -> bool8
     requires active_count <= stack.length {
     scan_bound_contains(stack, 0, active_count, name_id)
 }
@@ -93,7 +93,7 @@ machine is_sorted_u32(
     stack: @[u32],
     cursor: u64,
     active_count: u64
-) -> bool
+) -> bool8
     requires active_count <= stack.length
     requires cursor >= 1u64
     requires cursor <= active_count
@@ -114,7 +114,7 @@ machine binary_search_u32_span(
     lo: u64,
     len: u64,
     name_id: u32
-) -> bool
+) -> bool8
     requires lo <= stack.length
     requires len <= stack.length - lo
     terminates by len {
@@ -146,8 +146,8 @@ machine bound_stack_contains_mode(
     stack: @[u32],
     active_count: u64,
     name_id: u32,
-    sorted: bool
-) -> bool
+    sorted: bool8
+) -> bool8
     requires active_count <= stack.length {
     match sorted {
         true -> binary_search_u32_span(stack, 0u64, active_count, name_id),
@@ -158,7 +158,7 @@ machine bound_stack_contains_mode(
 machine scan_domain_args_loop(
     constraints: @[ConstraintArgRow],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= constraints.length
     terminates by constraints.length - cursor {
     transition cursor == constraints.length {
@@ -177,14 +177,14 @@ machine scan_domain_args_loop(
 // before cloning the constraints slice.
 public machine constrained_has_domain_args(
     constraints: @[ConstraintArgRow]
-) -> bool {
+) -> bool8 {
     scan_domain_args_loop(constraints, 0u64)
 }
 
 machine scan_trait_const_loop(
     params: @[TraitParamRewriteRow],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= params.length
     terminates by params.length - cursor {
     transition cursor == params.length {
@@ -202,7 +202,7 @@ machine classify_trait_rewrites_loop(
     params: @[TraitParamRewriteRow],
     bound_stack: @[u32],
     bound_len: u64,
-    bound_sorted: bool,
+    bound_sorted: bool8,
     cursor: u64,
     named_count: u64,
     generic_count: u64,
@@ -228,7 +228,7 @@ machine classify_trait_rewrites_loop(
                     classify_trait_rewrites_loop(params, bound_stack, bound_len, bound_sorted, cursor + 1u64, named_count, generic_count, actions_out)
                 },
                 false -> {
-                    let shadowed: bool = bound_stack_contains_mode(bound_stack, bound_len, row.head_name_id, bound_sorted);
+                    let shadowed: bool8 = bound_stack_contains_mode(bound_stack, bound_len, row.head_name_id, bound_sorted);
                     transition shadowed {
                         true -> {
                             actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
@@ -306,7 +306,7 @@ public machine plan_trait_const_param_rewrites(
                 promoted_generic_count: 0u64
             },
         false -> {
-            let bound_sorted: bool = match bound_len > 16u64 {
+            let bound_sorted: bool8 = match bound_len > 16u64 {
                 true -> is_sorted_u32(bound_stack, 1u64, bound_len),
                 false -> false
             };

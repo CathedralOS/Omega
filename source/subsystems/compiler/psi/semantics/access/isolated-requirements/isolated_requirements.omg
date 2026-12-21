@@ -42,18 +42,18 @@ public data StaticReachRow [copy] {
 
 public data RequirementInfo [copy] {
     id: u64;
-    has_blocks: bool;
-    has_attachment: bool;
-    has_scalar_params: bool;
-    is_closed: bool;
-    has_membership_requires: bool;
+    has_blocks: bool8;
+    has_attachment: bool8;
+    has_scalar_params: bool8;
+    is_closed: bool8;
+    has_membership_requires: bool8;
     struct_params_start: u64;
     struct_params_len: u64;
 }
 
 public data FormalParamInfo [copy] {
     access: u8;
-    is_governed: bool;
+    is_governed: bool8;
 }
 
 public data CallArgInfo [copy] {
@@ -71,16 +71,16 @@ public data StorageUseRow [copy] {
 
 public data FlowEdgeRow [copy] {
     target_step: u64;
-    has_effects: bool;
+    has_effects: bool8;
 }
 
 public data FlowStepRow [copy] {
     block_id: u64;
     op_index: u64;
-    is_block_entry_governed: bool;
-    is_abstract_candidate: bool;
-    introduces_rules: bool;
-    has_other_call: bool;
+    is_block_entry_governed: bool8;
+    is_abstract_candidate: bool8;
+    introduces_rules: bool8;
+    has_other_call: bool8;
     uses_start: u64;
     uses_len: u64;
     edges_start: u64;
@@ -90,34 +90,34 @@ public data FlowStepRow [copy] {
 public data InlineTypeRow [copy] {
     id: u64;
     shape_kind: u8;
-    has_erased_lifetimes: bool;
+    has_erased_lifetimes: bool8;
     elem_type: u64;
     fields_start: u64;
     fields_len: u64;
 }
 
 public data InlineFieldRow [copy] {
-    is_erased: bool;
-    has_custom_storage: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    has_custom_storage: bool8;
+    is_structural: bool8;
     child_type: u64;
-    is_numeric_or_owned_bytes: bool;
+    is_numeric_or_owned_bytes: bool8;
 }
 
 data InlinePrefixResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 machine segment_kind_is_valid(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == SEG_FIELD || kind == SEG_INDEX || kind == SEG_REFERENT
 }
 
 machine access_kind_is_valid(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_OWNED || access == ACCESS_SHARED || access == ACCESS_MUTABLE
 }
 
@@ -148,7 +148,7 @@ machine paths_overlap_loop(
     a_segs: @[PathSeg],
     b_segs: @[PathSeg],
     off: u64
-) -> bool
+) -> bool8
     requires off <= a_segs.length
     terminates by a_segs.length - off {
     match off < a_segs.length && off < b_segs.length {
@@ -174,7 +174,7 @@ public machine storage_paths_may_overlap(
     a_len: u64,
     b_start: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     match a_start > segs.length || a_len > segs.length - a_start || b_start > segs.length || b_len > segs.length - b_start {
         true -> true,
         false -> paths_overlap_loop(@segs[a_start..a_start + a_len], @segs[b_start..b_start + b_len], 0u64)
@@ -216,7 +216,7 @@ machine separate_from_place_loop(
     use_start: u64,
     inline_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= governed.length
     terminates by governed.length - idx {
     match idx < governed.length {
@@ -241,7 +241,7 @@ public machine is_separate_from_governed(
     place: u64,
     use_start: u64,
     use_len: u64
-) -> bool {
+) -> bool8 {
     match use_start > segs.length || use_len > segs.length - use_start {
         true -> false,
         false -> {
@@ -267,7 +267,7 @@ public machine is_separate_from_governed(
 machine reach_lt(
     a: StaticReachRow,
     b: StaticReachRow
-) -> bool {
+) -> bool8 {
     match a.owner < b.owner {
         true -> true,
         false ->
@@ -289,7 +289,7 @@ machine reach_lt(
 machine reach_eq(
     a: StaticReachRow,
     b: StaticReachRow
-) -> bool {
+) -> bool8 {
     a.owner == b.owner && a.parameter == b.parameter && a.requirement == b.requirement
 }
 
@@ -298,7 +298,7 @@ machine bsearch_reach(
     target: StaticReachRow,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= bindings.length
     terminates by hi - lo {
     match lo == hi {
@@ -333,7 +333,7 @@ machine check_args_separate_loop(
     governed: @[GovernedPath],
     segs: @[PathSeg],
     off: u64
-) -> bool
+) -> bool8
     requires formals.length == args.length
     requires off <= formals.length
     terminates by formals.length - off {
@@ -362,16 +362,16 @@ public machine check_abstract_call_candidate(
     param_id: u64,
     bindings: @[StaticReachRow],
     req: RequirementInfo,
-    has_required_contract: bool,
-    has_realizations: bool,
-    has_scalar_args: bool,
+    has_required_contract: bool8,
+    has_realizations: bool8,
+    has_scalar_args: bool8,
     formals: @[FormalParamInfo],
     args: @[CallArgInfo],
     args_start: u64,
     args_len: u64,
     governed: @[GovernedPath],
     segs: @[PathSeg]
-) -> bool {
+) -> bool8 {
     let origin: StaticReachRow = StaticReachRow { owner: owner_id, parameter: param_id, requirement: req.id };
     match bsearch_reach(bindings, origin, 0u64, bindings.length) && !has_required_contract && !req.has_blocks && !req.has_attachment && !has_realizations
             && !has_scalar_args && !req.has_scalar_params && req.is_closed && !req.has_membership_requires && req.struct_params_len == args_len
@@ -394,7 +394,7 @@ machine touches_governed(
     governed: @[GovernedPath],
     segments: @[PathSeg],
     index: u64
-) -> bool
+) -> bool8
     requires index <= uses.length
     terminates by uses.length - index {
     match index == uses.length {
@@ -410,15 +410,15 @@ machine touches_governed(
 }
 
 data ExposureWork [copy] {
-    valid: bool;
+    valid: bool8;
     count: u64;
 }
 
 // Mark on enqueue. Duplicates never crowd another successor out of scratch.
 machine expose_step(
     target: u64,
-    should_expose: bool,
-    exposed: @mutable [bool],
+    should_expose: bool8,
+    exposed: @mutable [bool8],
     pending: @mutable [u64],
     work: ExposureWork
 ) -> ExposureWork
@@ -441,8 +441,8 @@ machine expose_step(
 machine expose_successors(
     step: FlowStepRow,
     edges: @[FlowEdgeRow],
-    follow_all: bool,
-    exposed: @mutable [bool],
+    follow_all: bool8,
+    exposed: @mutable [bool8],
     pending: @mutable [u64],
     work: ExposureWork
 ) -> ExposureWork
@@ -462,8 +462,8 @@ machine expose_successors(
     machine visit_edges(
         edges: @[FlowEdgeRow],
         index: u64,
-        follow_all: bool,
-        exposed: @mutable [bool],
+        follow_all: bool8,
+        exposed: @mutable [bool8],
         pending: @mutable [u64],
         work: ExposureWork
     ) -> ExposureWork
@@ -484,11 +484,11 @@ machine expose_successors(
 machine propagate_exposure(
     steps: @[FlowStepRow],
     edges: @[FlowEdgeRow],
-    exposed: @mutable [bool],
+    exposed: @mutable [bool8],
     pending: @mutable [u64],
     work: ExposureWork,
     remaining: u64
-) -> bool
+) -> bool8
     requires work.count <= pending.length
     terminates by remaining {
     match {
@@ -518,7 +518,7 @@ machine scan_steps(
     segments: @[PathSeg],
     candidates: @mutable [u64],
     candidate_count: u64,
-    exposed: @mutable [bool],
+    exposed: @mutable [bool8],
     pending: @mutable [u64],
     work: ExposureWork,
     index: u64
@@ -549,7 +549,7 @@ machine scan_steps(
                     };
                     let entry: ExposureWork = expose_step(index, step.is_block_entry_governed, exposed, pending, work);
                     let end: u64 = step.uses_start + step.uses_len;
-                    let may_expose: bool = step.introduces_rules || (!step.is_abstract_candidate && (step.has_other_call || touches_governed(
+                    let may_expose: bool8 = step.introduces_rules || (!step.is_abstract_candidate && (step.has_other_call || touches_governed(
                         @uses[step.uses_start..end],
                         governed,
                         segments,
@@ -566,7 +566,7 @@ machine scan_steps(
 machine filter_exposed_candidates(
     candidates: @mutable [u64],
     cand_len: u64,
-    exposed: @[bool],
+    exposed: @[bool8],
     read_idx: u64,
     write_idx: u64
 ) -> u64
@@ -592,7 +592,7 @@ machine filter_exposed_candidates(
 }
 
 machine clear_bools_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -616,13 +616,13 @@ public machine compute_isolated_requirement_sites(
     segs: @[PathSeg],
     candidates: @mutable [u64],
     pending: @mutable [u64],
-    exposed: @mutable [bool]
+    exposed: @mutable [bool8]
 ) -> u64 {
     // A partial traversal cannot establish that any candidate is isolated.
     match exposed.length < steps.length {
         true -> 0u64,
         false -> {
-            let flags: @mutable [bool] = @mutable exposed[..steps.length];
+            let flags: @mutable [bool8] = @mutable exposed[..steps.length];
             clear_bools_loop(flags, 0u64);
             let empty: ExposureWork = ExposureWork { valid: true, count: 0u64 };
             scan_steps(steps, uses, edges, governed, segs, candidates, 0u64, flags, pending, empty, 0u64)
@@ -646,14 +646,14 @@ machine inline_type_handle(
 }
 
 data InlineWork [copy] {
-    valid: bool;
+    valid: bool8;
     count: u64;
 }
 
 machine enqueue_inline_type(
     types: @[InlineTypeRow],
     identity: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     count: u64
 ) -> InlineWork
@@ -686,7 +686,7 @@ machine check_inline_fields(
     types: @[InlineTypeRow],
     fields: @[InlineFieldRow],
     index: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     work: InlineWork
 ) -> InlineWork
@@ -711,11 +711,11 @@ machine check_inline_fields(
 machine check_inline_types(
     types: @[InlineTypeRow],
     fields: @[InlineFieldRow],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     work: InlineWork,
     remaining: u64
-) -> bool
+) -> bool8
     requires work.count <= stack.length
     terminates by remaining {
     match {
@@ -757,9 +757,9 @@ public machine check_inline_data(
     types: @[InlineTypeRow],
     fields: @[InlineFieldRow],
     root_type: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     clear_bools_loop(visited, 0u64);
     let initial: InlineWork = enqueue_inline_type(types, root_type, visited, stack, 0u64);
     check_inline_types(types, fields, visited, stack, initial, types.length)

@@ -40,7 +40,7 @@ public data CanonicalClausesResult [copy] {
 public data LoweredValueRow [copy] {
     scalar_type: u32;
     origin: u8;
-    is_rigid: bool;
+    is_rigid: bool8;
 }
 
 public data OrderedPair [copy] {
@@ -90,7 +90,7 @@ machine clauses_sorted_loop(
     clauses: @[AssociatedClause],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= clauses.length && pos <= count
     terminates by count - pos {
     transition pos < count {
@@ -280,7 +280,7 @@ machine mergesort_clauses_rounds(
     b: @mutable [AssociatedClause],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len

@@ -14,7 +14,7 @@ public trait PsiExecutionRuntimeTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

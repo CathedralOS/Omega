@@ -39,15 +39,15 @@ public const REACH_ERR_UNRESOLVED: u8 = 2u8;
 
 public data SchemaMethodSummary [copy] {
     requirement_id: u64;
-    is_template: bool;
-    has_calling_commitment: bool;
+    is_template: bool8;
+    has_calling_commitment: bool8;
 }
 
 public data PlanRowSummary [copy] {
     requirement_id: u64;
     declared_requirement_id: u64;
     binding_kind: u8;
-    has_calling_signature: bool;
+    has_calling_signature: bool8;
     numeric_arg: i64;
     machine_id: u64;
     machine_pkg_id: u64;
@@ -56,7 +56,7 @@ public data PlanRowSummary [copy] {
 public data SelectedPlanSummary [copy] {
     plan_digest: [u8; 32];
     schema_digest: [u8; 32];
-    toolchain_settled: bool;
+    toolchain_settled: bool8;
     slot_id: u64;
     target_id: u64;
     provider_id: u64;
@@ -84,7 +84,7 @@ public data ExternalRequirementRow [copy] {
     requirement_id: u64;
     selected_requirement_id: u64;
     plan_fingerprint: u64;
-    selected_is_import: bool;
+    selected_is_import: bool8;
 }
 
 public data ReachLookupResult [copy] {
@@ -94,7 +94,7 @@ public data ReachLookupResult [copy] {
 
 public data TargetRequirementResult [copy] {
     selected_requirement_id: u64;
-    has_plan: bool;
+    has_plan: bool8;
     plan_fingerprint: u64;
 }
 
@@ -105,7 +105,7 @@ public machine validate_provider_plan_rows(
     plan_id: u64,
     slot_id: u64,
     origin_pkg_id: u64,
-    has_provider_type: bool,
+    has_provider_type: bool8,
     methods: @[SchemaMethodSummary],
     rows: @[PlanRowSummary]
 ) -> u8
@@ -114,7 +114,7 @@ public machine validate_provider_plan_rows(
         true -> PLAN_ERR_EMPTY_IDENTITY,
         false -> {
             let method_scan: u8 = scan_methods_ascending(methods, 0u64);
-            let methods_sorted: bool = method_scan == 0u8;
+            let methods_sorted: bool8 = method_scan == 0u8;
             let method_status: u8 = match method_scan == 0u8 {
                 true -> PLAN_OK,
                 false ->
@@ -236,7 +236,7 @@ public machine validate_provider_plan_rows(
         ms: @[SchemaMethodSummary],
         req: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= ms.length
         terminates by ms.length - j {
         transition j < ms.length {
@@ -269,7 +269,7 @@ public machine validate_provider_plan_rows(
         rs: @[PlanRowSummary],
         req: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= rs.length
         terminates by rs.length - j {
         transition j < rs.length {
@@ -286,7 +286,7 @@ public machine validate_provider_plan_rows(
         ms: @[SchemaMethodSummary],
         declared_req: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= ms.length
         terminates by ms.length - j {
         transition j < ms.length {
@@ -304,7 +304,7 @@ public machine validate_provider_plan_rows(
         declared_requirement: u64,
         lower_bound: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         terminates by span {
         transition span == 0u64 {
             true -> false,
@@ -341,9 +341,9 @@ public machine validate_provider_plan_rows(
 
     machine check_rows(
         origin_pkg: u64,
-        has_ptype: bool,
+        has_ptype: bool8,
         ms: @[SchemaMethodSummary],
-        methods_sorted: bool,
+        methods_sorted: bool8,
         rs: @[PlanRowSummary],
         i: u64
     ) -> u8
@@ -356,7 +356,7 @@ public machine validate_provider_plan_rows(
                 match row.requirement_id == 0u64 || row.declared_requirement_id == 0u64 {
                     true -> PLAN_ERR_EMPTY_IDENTITY,
                     false -> {
-                        let is_import_or_syscall: bool = row.binding_kind == BINDING_IMPORT || row.binding_kind == BINDING_SYSCALL;
+                        let is_import_or_syscall: bool8 = row.binding_kind == BINDING_IMPORT || row.binding_kind == BINDING_SYSCALL;
                         match row.requirement_id != row.declared_requirement_id && (!row.has_calling_signature || !is_import_or_syscall) {
                             true -> PLAN_ERR_MISSING_NATIVE_ABI,
                             false -> {
@@ -364,7 +364,7 @@ public machine validate_provider_plan_rows(
                                 match b_st != PLAN_OK {
                                     true -> b_st,
                                     false -> {
-                                        let found_method: bool = match methods_sorted {
+                                        let found_method: bool8 = match methods_sorted {
                                             true -> method_exists_sorted(ms, row.declared_requirement_id, 0u64, ms.length),
                                             false -> method_exists(ms, row.declared_requirement_id, 0u64)
                                         };
@@ -384,7 +384,7 @@ public machine validate_provider_plan_rows(
 
     machine check_binding(
         origin_pkg: u64,
-        has_ptype: bool,
+        has_ptype: bool8,
         row: PlanRowSummary
     ) -> u8 {
         match row.binding_kind {
@@ -434,7 +434,7 @@ public machine validate_provider_plan_rows(
         rs: @[PlanRowSummary],
         req: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= rs.length
         terminates by rs.length - j {
         transition j < rs.length {
@@ -513,7 +513,7 @@ public machine validate_selected_provider_plans(
 public machine is_sorted_subset_u64(
     needle: @[u64],
     haystack: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     match needle.length > haystack.length {
         true -> false,
@@ -543,7 +543,7 @@ public machine is_sorted_subset_u64(
         needle_index: u64,
         haystack_slice: @[u64],
         haystack_index: u64
-    ) -> bool
+    ) -> bool8
         requires needle_index <= needle_slice.length && haystack_index <= haystack_slice.length
         terminates by needle_slice.length - needle_index {
         transition needle_index < needle_slice.length {
@@ -589,7 +589,7 @@ public machine validate_installation_reach_resolutions(
             true -> {
                 let prev: ReachResolutionRow = rs[i - 1u64];
                 let cur: ReachResolutionRow = rs[i];
-                let strictly_less: bool = prev.requirement_id < cur.requirement_id || (prev.requirement_id == cur.requirement_id && prev.plan_fingerprint < cur.plan_fingerprint);
+                let strictly_less: bool8 = prev.requirement_id < cur.requirement_id || (prev.requirement_id == cur.requirement_id && prev.plan_fingerprint < cur.plan_fingerprint);
                 match strictly_less {
                     false -> SEL_ERR_NONCANONICAL_ORDER,
                     true -> check_order(rs, i + 1u64)
@@ -602,7 +602,7 @@ public machine validate_installation_reach_resolutions(
         ps: @[SelectedPlanSummary],
         fp: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= ps.length
         terminates by ps.length - i {
         transition i < ps.length {
@@ -858,7 +858,7 @@ public machine validate_external_requirement_applications(
         ps: @[SelectedPlanSummary],
         fp: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= ps.length
         terminates by ps.length - i {
         transition i < ps.length {
@@ -1126,7 +1126,7 @@ public machine earliest_duplicate_key_index(
         target: u64,
         j: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires j <= limit && limit <= ks.length
         terminates by limit - j {
         transition j < limit {
@@ -1264,7 +1264,7 @@ public machine resolve_root_service_reach(
         true -> copy_concrete(concrete, out, 0u64),
         false -> {
             let identity_scan: u8 = scan_identities_ascending(services, 0u64);
-            let competing_identity: bool = match identity_scan == 0u8 {
+            let competing_identity: bool8 = match identity_scan == 0u8 {
                 true -> false,
                 false ->
                     match identity_scan == 1u8 {
@@ -1359,7 +1359,7 @@ public machine resolve_root_service_reach(
     machine has_competing_identity(
         rows: @[ServiceCatalogEntry],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -1376,7 +1376,7 @@ public machine resolve_root_service_reach(
         rows: @[ServiceCatalogEntry],
         tag: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= rows.length
         terminates by rows.length - j {
         transition j < rows.length {
@@ -1499,7 +1499,7 @@ public machine resolve_root_service_reach(
         res_pool: @[u64],
         r_idx: u64,
         r_end: u64
-    ) -> bool
+    ) -> bool8
         requires u_start <= u_end && u_end <= dep_ids.length && r_idx <= r_end && r_end <= res_pool.length
         terminates by r_end - r_idx {
         transition r_idx < r_end {
@@ -1518,7 +1518,7 @@ public machine resolve_root_service_reach(
         tag: u64,
         idx: u64,
         u_end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= u_end && u_end <= dep_ids.length
         terminates by u_end - idx {
         transition idx < u_end {
@@ -1538,7 +1538,7 @@ public machine resolve_root_service_reach(
         tag: u64,
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end && end <= pool.length
         terminates by end - idx {
         transition idx < end {
@@ -1585,7 +1585,7 @@ public machine resolve_root_service_reach(
         arr: @[u64],
         count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= count && count <= arr.length
         terminates by count - i {
         transition i < count {
@@ -1794,14 +1794,14 @@ public machine resolve_root_service_reach(
 // short path match, or matches canonical unapplied `trait-application(...)` key
 // strictly when the trait item is unique, selected, and has a matching key.
 public machine selection_matches_schema_with_trait_key(
-    selection_path_matches_exact: bool,
-    selection_short_matches: bool,
-    schema_is_trait_application: bool,
-    has_unique_trait_item: bool,
-    trait_file_selected: bool,
-    has_canonical_trait_key: bool,
-    canonical_trait_key_matches: bool
-) -> bool
+    selection_path_matches_exact: bool8,
+    selection_short_matches: bool8,
+    schema_is_trait_application: bool8,
+    has_unique_trait_item: bool8,
+    trait_file_selected: bool8,
+    has_canonical_trait_key: bool8,
+    canonical_trait_key_matches: bool8
+) -> bool8
     reaches none {
     selection_path_matches_exact || selection_short_matches || (schema_is_trait_application && has_unique_trait_item && trait_file_selected && has_canonical_trait_key
         && canonical_trait_key_matches)

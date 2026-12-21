@@ -10,11 +10,10 @@ public trait ExecutedBindingTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine execute(
     host: @mutable |tickets|::Activation,
     binding: |tickets|::Binding
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |tickets|::Owner = host.owner;
     let original: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
     match |tickets|::dispatch(host, owner, binding.prepare, original) {
@@ -42,8 +40,7 @@ machine execute(
 
 public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     satisfies ExecutedBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |tickets|::Activation;
     mutable names: |symbols|::NamePool;
     mutable result: |bindings|::Executed;
@@ -107,9 +104,9 @@ public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     names.count = 0;
     check(result.count == 3 && result.names.count == 3);
     check(result.rows[0].source_id == 5 && result.rows[0].start == 37 && result.rows[0].end == 41);
-    check(|symbols|::name_equals(@result.names, result.rows[0].slot, "macos_arm64::ProgramEntry"));
-    check(|symbols|::name_equals(@result.names, result.rows[1].slot, "linux_x86_64::ProgramEntry"));
-    check(|symbols|::name_equals(@result.names, result.rows[2].implementation, "|app|::main"));
+    check(|symbols|::name_equals(@result.names, result.rows[0].slot, "macos_arm64::ProgramEntry") == true);
+    check(|symbols|::name_equals(@result.names, result.rows[1].slot, "linux_x86_64::ProgramEntry") == true);
+    check(|symbols|::name_equals(@result.names, result.rows[2].implementation, "|app|::main") == true);
     check(result.rows[2].slot == result.rows[0].slot && result.rows[1].source_id == 0);
     names.count = 4;
     names.lengths[1] = 0;

@@ -35,7 +35,7 @@ public data FixedIntegerResult [copy] {
 }
 
 public data OptFloatProjectionOp [copy] {
-    some: bool;
+    some: bool8;
     op: u8;
 }
 
@@ -44,27 +44,27 @@ public data FloatIntegerConversionRecord [copy] {
     result_scalar: |sc|::ScalarTypeDesc;
     operation: |fs|::FloatSemanticContractIdentity;
     projection: |fp|::FloatProjectionContractIdentity;
-    source_valid: bool;
-    result_valid: bool;
+    source_valid: bool8;
+    result_valid: bool8;
 }
 
 public data ConversionFailureRow [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u8;
-    swapped: bool;
+    swapped: bool8;
 }
 
 machine digest_eq_32(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: @[u8; 32],
         b: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -122,7 +122,7 @@ public machine projection_op_for_scalar(
 machine projection_contract_eq(
     a: @|fp|::FloatProjectionContractIdentity,
     b: @|fp|::FloatProjectionContractIdentity
-) -> bool {
+) -> bool8 {
     match a.format == b.format && a.operation == b.operation && a.declaration == b.declaration && a.catalog_version == b.catalog_version {
         true -> digest_eq_32(@a.commitment, @b.commitment),
         _ -> false
@@ -132,7 +132,7 @@ machine projection_contract_eq(
 machine semantic_contract_eq(
     a: @|fs|::FloatSemanticContractIdentity,
     b: @|fs|::FloatSemanticContractIdentity
-) -> bool {
+) -> bool8 {
     match a.catalog_version == b.catalog_version && a.operation.tag == b.operation.tag && a.operation.fixed_row == b.operation.fixed_row && a.operation.carrier.sign == b.operation.carrier.sign
             && a.operation.carrier.width == b.operation.carrier.width {
         true -> digest_eq_32(@a.commitment, @b.commitment),
@@ -231,7 +231,7 @@ public machine ieee_comparison_negated(
 
 public machine ieee_comparison_is_symmetric(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IEEE_KIND_EQUAL || kind == IEEE_KIND_NOT_EQUAL
 }
 
@@ -247,8 +247,8 @@ public const REFINEMENT_ERR_INVALID_PREDICATE: u8 = 2u8;
 // only references `SCALAR_REFINEMENT_SUBJECT`, and passes predicate validation.
 public machine validate_scalar_refinement(
     visited_nodes: u64,
-    complete: bool,
-    predicate_valid: bool,
+    complete: bool8,
+    predicate_valid: bool8,
     referenced_values: @[u64]
 ) -> u8 {
     match !complete || visited_nodes > SCALAR_REFINEMENT_NODE_BUDGET {
@@ -267,7 +267,7 @@ public machine validate_scalar_refinement(
     machine all_subject(
         vals: @[u64],
         value_index: u64
-    ) -> bool
+    ) -> bool8
         requires value_index <= vals.length
         terminates by vals.length - value_index {
         transition value_index < vals.length {

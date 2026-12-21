@@ -38,7 +38,7 @@ public machine validate_build_companions(
 public machine build_provider_declaration_matches(
     declaration: |bc|::BuildProviderDeclaration,
     provider: |bc|::ProducedBuildProvider
-) -> bool {
+) -> bool8 {
     |bc|::build_provider_declaration_matches(declaration, provider)
 }
 
@@ -57,20 +57,20 @@ public machine build_query_declaration_operation(
 
 public machine build_query_requires_named_source(
     query_operation: u32
-) -> bool {
+) -> bool8 {
     |bc|::build_query_requires_named_source(query_operation)
 }
 
 public machine build_request_configures_test_group(
     request_operation: u32
-) -> bool {
+) -> bool8 {
     |bc|::build_request_configures_test_group(request_operation)
 }
 
 public machine protocol_calls_match_execution_identity(
     owned_identity: u64,
     artifact_custody_identity: u64
-) -> bool {
+) -> bool8 {
     |bc|::protocol_calls_match_execution_identity(owned_identity, artifact_custody_identity)
 }
 
@@ -112,7 +112,7 @@ public machine collect_declared_boundary_requirements(
 }
 
 public machine verify_requirement_review(
-    is_known_trait_signature: bool,
+    is_known_trait_signature: bool8,
     declaration_arena_index: u32,
     declaration_generation: u32,
     sorted_reviews: @[|pv|::RequirementReviewRow]

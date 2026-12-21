@@ -54,10 +54,10 @@ public const OPT_BOOL_TRUE: u8 = 2u8;
 public const NO_FIXED_OP: u8 = 255u8;
 
 public data FloatSpecialValues [copy] {
-    signed_zero: bool;
-    subnormals: bool;
-    infinity: bool;
-    nan: bool;
+    signed_zero: bool8;
+    subnormals: bool8;
+    infinity: bool8;
+    nan: bool8;
 }
 
 public data FloatFormat [copy] {
@@ -67,12 +67,12 @@ public data FloatFormat [copy] {
     maximum_normal_exponent: i32;
     minimum_subnormal_exponent: i32;
     specials: FloatSpecialValues;
-    rounds_to_nearest_ties_to_even: bool;
+    rounds_to_nearest_ties_to_even: bool8;
 }
 
 public data FloatClassValue [copy] {
     tag: u8;
-    negative: bool;
+    negative: bool8;
 }
 
 public data FloatSemanticValueKind [copy] {
@@ -81,7 +81,7 @@ public data FloatSemanticValueKind [copy] {
 }
 
 public data OptValueKind [copy] {
-    some: bool;
+    some: bool8;
     value: FloatSemanticValueKind;
 }
 
@@ -92,7 +92,7 @@ public data FloatSemanticOpIdentity [copy] {
 }
 
 public data OptFloatSemanticOpIdentity [copy] {
-    some: bool;
+    some: bool8;
     value: FloatSemanticOpIdentity;
 }
 
@@ -150,7 +150,7 @@ public machine float_format_binary64(
 public machine float_format_eq(
     a: FloatFormat,
     b: FloatFormat
-) -> bool {
+) -> bool8 {
     a.radix == b.radix && a.precision == b.precision && a.minimum_normal_exponent == b.minimum_normal_exponent && a.maximum_normal_exponent == b.maximum_normal_exponent
         && a.minimum_subnormal_exponent == b.minimum_subnormal_exponent && a.specials.signed_zero == b.specials.signed_zero && a.specials.subnormals == b.specials.subnormals
         && a.specials.infinity == b.specials.infinity && a.specials.nan == b.specials.nan && a.rounds_to_nearest_ties_to_even == b.rounds_to_nearest_ties_to_even
@@ -171,7 +171,7 @@ public machine value_kind_integer(
 public machine value_kind_eq(
     a: FloatSemanticValueKind,
     b: FloatSemanticValueKind
-) -> bool {
+) -> bool8 {
     match a.tag == b.tag {
         false -> false,
         true ->
@@ -185,7 +185,7 @@ public machine value_kind_eq(
 // Mirrors `FloatSemanticComparison::unordered_truth`.
 public machine comparison_unordered_truth(
     cmp_tag: u8
-) -> bool {
+) -> bool8 {
     cmp_tag == CMP_NOT_EQUAL
 }
 
@@ -237,10 +237,10 @@ public machine apply_trapping_policy_class(
 // Mirrors `FloatSemantics::integer_endpoint` required-bits calculation (`required_bits > maximum_bits`).
 public machine integer_endpoint_fits_budget(
     carrier: |ic|::FixedInteger,
-    is_minimum: bool,
+    is_minimum: bool8,
     maximum_bits: u64
-) -> bool {
-    let is_signed: bool = |ic|::fixed_int_is_signed(carrier);
+) -> bool8 {
+    let is_signed: bool8 = |ic|::fixed_int_is_signed(carrier);
     match is_minimum && !is_signed {
         true -> true,
         false -> {
@@ -268,8 +268,8 @@ public machine predicate_ordered_interval(
     pred_tag: u8,
     min_class: u8,
     max_class: u8,
-    ordered_le: bool,
-    endpoints_equal: bool
+    ordered_le: bool8,
+    endpoints_equal: bool8
 ) -> u8 {
     match !ordered_le || pred_tag > PRED_INFINITE || min_class > FLOAT_CLASS_ZERO || max_class > FLOAT_CLASS_ZERO {
         true -> OPT_BOOL_NONE,
@@ -277,8 +277,8 @@ public machine predicate_ordered_interval(
             match pred_tag == PRED_NAN {
                 true -> OPT_BOOL_FALSE,
                 false -> {
-                    let min_finite: bool = min_class == FLOAT_CLASS_NORMAL || min_class == FLOAT_CLASS_SUBNORMAL || min_class == FLOAT_CLASS_ZERO;
-                    let max_finite: bool = max_class == FLOAT_CLASS_NORMAL || max_class == FLOAT_CLASS_SUBNORMAL || max_class == FLOAT_CLASS_ZERO;
+                    let min_finite: bool8 = min_class == FLOAT_CLASS_NORMAL || min_class == FLOAT_CLASS_SUBNORMAL || min_class == FLOAT_CLASS_ZERO;
+                    let max_finite: bool8 = max_class == FLOAT_CLASS_NORMAL || max_class == FLOAT_CLASS_SUBNORMAL || max_class == FLOAT_CLASS_ZERO;
                     match min_finite && max_finite {
                         true ->
                             match pred_tag == PRED_FINITE {
@@ -311,7 +311,7 @@ public machine predicate_ordered_interval(
 machine bytes_eq_slice(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         true -> eq_loop(a, b, 0u64)
@@ -321,7 +321,7 @@ machine bytes_eq_slice(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         match byte_index < a.length {
@@ -472,7 +472,7 @@ public machine fixed_operation_signature(
 
 public machine float_semantic_op_is_valid(
     op: FloatSemanticOpIdentity
-) -> bool {
+) -> bool8 {
     match op.tag {
         0u8 -> op.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT,
         1u8 -> (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64,

@@ -11,7 +11,7 @@ use quoted_bytes.omg as qb;
 
 public machine is_ident_start(
     b: u8
-) -> bool {
+) -> bool8 {
     |id|::is_ident_start(b)
 }
 

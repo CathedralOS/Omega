@@ -22,7 +22,7 @@ public const DECL_BUILT_IN: u8 = 2u8;
 public data ClauseDeclaration [copy] {
     kind: u8;
     decl_id: u64;
-    has_supplier: bool;
+    has_supplier: bool8;
     supplier: u64;
 }
 
@@ -62,7 +62,7 @@ public data ClauseValue [copy] {
     arg_start: u64;
     arg_count: u64;
     input_root: u64;
-    input_has_path: bool;
+    input_has_path: bool8;
     formal_pos: u64;
 }
 
@@ -71,7 +71,7 @@ public data ClauseIdentitySpan [copy] {
     value_count: u64;
     left: u64;
     right: u64;
-    is_float_meaning: bool;
+    is_float_meaning: bool8;
 }
 
 public const PROP_DECL_IDENTITY: u8 = 1u8;
@@ -95,7 +95,7 @@ public data IdentityOperation [copy] {
 public data IdentityLaw [copy] {
     instance: u64;
     clause: u64;
-    has_supplier: bool;
+    has_supplier: bool8;
     supplier: u64;
     formal_start: u64;
     formal_count: u64;
@@ -136,7 +136,7 @@ public data InstanceSupplierPair [copy] {
 }
 
 public data FlattenResult [copy] {
-    ok: bool;
+    ok: bool8;
     value_start: u64;
     value_count: u64;
     left: u64;
@@ -146,7 +146,7 @@ public data FlattenResult [copy] {
 }
 
 public data TableBuildResult [copy] {
-    has_table: bool;
+    has_table: bool8;
     form_decl: u64;
     form_index: u64;
     supplier_count: u64;
@@ -162,14 +162,14 @@ public data TableBuildResult [copy] {
 public machine carrier_eq(
     a: ClauseCarrier,
     b: ClauseCarrier
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
 public machine decl_eq(
     a: ClauseDeclaration,
     b: ClauseDeclaration
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.decl_id == b.decl_id && a.has_supplier == b.has_supplier && a.supplier == b.supplier
 }
 
@@ -185,7 +185,7 @@ public machine bit_mask(
 public machine has_declaration_application(
     nodes: @[ScalarTermNode],
     node_idx: u64
-) -> bool {
+) -> bool8 {
     match node_idx < nodes.length {
         true -> nodes[node_idx].kind == SCALAR_DECL_APP,
         false -> false
@@ -193,7 +193,7 @@ public machine has_declaration_application(
 }
 
 machine zero_bool_prefix_step(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -243,9 +243,9 @@ machine mentions_value_loop(
     node_args: @[u64],
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
-) -> bool
+) -> bool8
     requires stack.length <= 1073741824u64
     requires sp <= stack.length
     requires sp <= 1073741824u64
@@ -313,8 +313,8 @@ public machine mentions_value_slice(
     node_args: @[u64],
     node_idx: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     match stack.length == 0u64 || stack.length > 1073741824u64 || nodes.length > 1073741824u64 || visited.length < nodes.length {
         true -> true,
         false -> {
@@ -329,14 +329,14 @@ public machine mentions_value(
     nodes: @[ScalarTermNode],
     node_args: @[u64],
     node_idx: u64
-) -> bool {
+) -> bool8 {
     mutable stack: [u64; 64];
-    mutable visited: [bool; 128];
+    mutable visited: [bool8; 128];
     mentions_value_slice(nodes, node_args, node_idx, @mutable stack[..], @mutable visited[..])
 }
 
 data LowerScalarStepOut [copy] {
-    ok: bool;
+    ok: bool8;
     position: u64;
     next_val_cursor: u64;
     next_arg_cursor: u64;
@@ -389,7 +389,7 @@ machine lower_scalar_postorder_loop(
     arg_buf: @mutable [u64],
     sp: u64,
     arg_sp: u64,
-    has_child_pos: bool,
+    has_child_pos: bool8,
     child_pos: u64,
     val_base: u64,
     val_cursor: u64,
@@ -641,7 +641,7 @@ machine identity_has_scalar_decl_app_step(
     val_start: u64,
     val_count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= val_count
     terminates by val_count - offset {
     match offset == val_count {
@@ -664,7 +664,7 @@ public machine identity_needs_flatten(
     in_values: @[ClauseValue],
     nodes: @[ScalarTermNode],
     span: ClauseIdentitySpan
-) -> bool {
+) -> bool8 {
     identity_has_scalar_decl_app_step(in_values, nodes, span.value_start, span.value_count, 0u64)
 }
 
@@ -704,7 +704,7 @@ machine slot_on_stack_loop(
     sp: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires sp <= frame_slot.length
     requires idx <= sp
     terminates by sp - idx {
@@ -752,7 +752,7 @@ machine copy_identity_postorder_loop(
     span: ClauseIdentitySpan,
     out_values: @mutable [ClauseValue],
     out_args: @mutable [u64],
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -884,7 +884,7 @@ machine copy_identity_postorder_loop(
                                                                     let arg_slot: u64 = in_args[value.arg_start + cur_arg];
                                                                     frame_next_arg[top] = cur_arg + 1u64;
                                                                     let after_arg: u64 = rem_stack_args - 1u64;
-                                                                    let need_push: bool = arg_slot >= remap_present.length || !remap_present[arg_slot];
+                                                                    let need_push: bool8 = arg_slot >= remap_present.length || !remap_present[arg_slot];
                                                                     match need_push {
                                                                         true ->
                                                                             match sp < frame_slot.length && rem_unstarted > 0u64 && !slot_on_stack_loop(
@@ -1028,7 +1028,7 @@ machine copy_identity_postorder_loop(
                                                     match value.op_kind == OP_CASE_TEST {
                                                         true -> {
                                                             let subj: u64 = value.subject;
-                                                            let subj_done: bool = subj < remap_present.length && remap_present[subj];
+                                                            let subj_done: bool8 = subj < remap_present.length && remap_present[subj];
                                                             match !subj_done {
                                                                 true ->
                                                                     match sp < frame_slot.length && rem_unstarted > 0u64 && rem_stack_args > 0u64
@@ -1180,7 +1180,7 @@ machine copy_identity_value_step(
     slot: u64,
     out_values: @mutable [ClauseValue],
     out_args: @mutable [u64],
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -1251,7 +1251,7 @@ public machine flatten_identity_slice(
     out_args: @mutable [u64],
     val_cursor: u64,
     arg_cursor: u64,
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -1340,7 +1340,7 @@ public machine flatten_identity(
     val_cursor: u64,
     arg_cursor: u64
 ) -> FlattenResult {
-    mutable remap_present: [bool; 64];
+    mutable remap_present: [bool8; 64];
     mutable remap_pos: [u64; 64];
     mutable frame_slot: [u64; 64];
     mutable frame_next_arg: [u64; 64];
@@ -1379,7 +1379,7 @@ public machine identity_from_proposition_slice(
     out_args: @mutable [u64],
     val_cursor: u64,
     arg_cursor: u64,
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -1479,7 +1479,7 @@ public machine identity_from_proposition(
     val_cursor: u64,
     arg_cursor: u64
 ) -> FlattenResult {
-    mutable remap_present: [bool; 64];
+    mutable remap_present: [bool8; 64];
     mutable remap_pos: [u64; 64];
     mutable frame_slot: [u64; 64];
     mutable frame_next_arg: [u64; 64];
@@ -1513,7 +1513,7 @@ machine contains_u64_step(
     count: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count {
@@ -1549,7 +1549,7 @@ machine contains_carrier_step(
     count: u64,
     target: ClauseCarrier,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count {
@@ -1587,7 +1587,7 @@ machine domains_equal_step(
     start_b: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count
     terminates by count - offset {
     match offset == count {
@@ -1611,7 +1611,7 @@ machine contains_operation_step(
     cand_domain_count: u64,
     cand_result: ClauseCarrier,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= op_count
     terminates by op_count - idx {
     match idx == op_count {
@@ -1883,7 +1883,7 @@ machine collect_mentioned_scalars_step(
     sp_start: u64,
     sp_count: u64,
     offset: u64,
-    mentioned_flags: @mutable [bool]
+    mentioned_flags: @mutable [bool8]
 )
     requires offset <= val_count
     terminates by val_count - offset {
@@ -1920,7 +1920,7 @@ machine collect_mentioned_scalars_step(
 }
 
 data CompactScalarsOut [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1928,7 +1928,7 @@ machine compact_named_scalars_flags_step(
     scalar_params: @[u64],
     sp_start: u64,
     sp_count: u64,
-    mentioned_flags: @[bool],
+    mentioned_flags: @[bool8],
     offset: u64,
     out_scalars: @mutable [u64],
     written: u64
@@ -1964,12 +1964,12 @@ machine rewrite_law_values_step(
     struct_count: u64,
     named_scalars: @[u64],
     named_scalar_count: u64,
-    formal_present: @mutable [bool],
+    formal_present: @mutable [bool8],
     formal_carriers: @mutable [ClauseCarrier],
     mentions_stack: @mutable [u64],
-    mentions_visited: @mutable [bool],
+    mentions_visited: @mutable [bool8],
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= val_count
     terminates by val_count - offset {
     match offset == val_count {
@@ -1986,7 +1986,7 @@ machine rewrite_law_values_step(
                                     let pos: u64 = find_u64_in_slice_step(structural_params, struct_start, struct_count, v.input_root, 0u64);
                                     match pos < struct_count && pos < formal_present.length && pos < formal_carriers.length {
                                         true -> {
-                                            let clash: bool = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
+                                            let clash: bool8 = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
                                             match clash {
                                                 true -> false,
                                                 false -> {
@@ -2042,7 +2042,7 @@ machine rewrite_law_values_step(
                                                             && struct_count <= formal_carriers.length && rel < formal_carriers.length - struct_count {
                                                         true -> {
                                                             let pos: u64 = struct_count + rel;
-                                                            let clash: bool = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
+                                                            let clash: bool8 = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
                                                             match clash {
                                                                 true -> false,
                                                                 false -> {
@@ -2141,10 +2141,10 @@ machine rewrite_law_values_step(
 }
 
 machine all_present_step(
-    flags: @[bool],
+    flags: @[bool8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count {
@@ -2158,7 +2158,7 @@ machine all_present_step(
 }
 
 public data BuildLawOut [copy] {
-    ok: bool;
+    ok: bool8;
     formal_count: u64;
 }
 
@@ -2173,12 +2173,12 @@ public machine build_law_over_values_slice(
     val_count: u64,
     out_formals: @mutable [ClauseCarrier],
     formal_cursor: u64,
-    mentioned_flags: @mutable [bool],
+    mentioned_flags: @mutable [bool8],
     named_scalars: @mutable [u64],
-    formal_present: @mutable [bool],
+    formal_present: @mutable [bool8],
     formal_carriers: @mutable [ClauseCarrier],
     mentions_stack: @mutable [u64],
-    mentions_visited: @mutable [bool]
+    mentions_visited: @mutable [bool8]
 ) -> BuildLawOut {
     match contract.scalar_param_count > mentioned_flags.length {
         true -> BuildLawOut { ok: false, formal_count: 0u64 },
@@ -2213,7 +2213,7 @@ public machine build_law_over_values_slice(
                         true -> BuildLawOut { ok: false, formal_count: 0u64 },
                         false -> {
                             zero_bool_prefix_step(formal_present, total_formals, 0u64);
-                            let rewrote: bool = rewrite_law_values_step(
+                            let rewrote: bool8 = rewrite_law_values_step(
                                 values,
                                 val_start,
                                 val_count,
@@ -2261,12 +2261,12 @@ public machine build_law_over_values(
     match contract.structural_count > 32u64 {
         true -> BuildLawOut { ok: false, formal_count: 0u64 },
         false -> {
-            mutable mentioned_flags: [bool; 64];
+            mutable mentioned_flags: [bool8; 64];
             mutable named_scalars: [u64; 32];
-            mutable formal_present: [bool; 64];
+            mutable formal_present: [bool8; 64];
             mutable formal_carriers: [ClauseCarrier; 64];
             mutable mentions_stack: [u64; 64];
-            mutable mentions_visited: [bool; 128];
+            mutable mentions_visited: [bool8; 128];
             build_law_over_values_slice(
                 contract,
                 structural_params,
@@ -2295,7 +2295,7 @@ machine contains_pair_step(
     machine_id: u64,
     supplier: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count {
@@ -2326,7 +2326,7 @@ machine insert_pair_sorted_step(
         false -> {
             let prev_idx: u64 = pos - 1u64;
             let prev: InstanceSupplierPair = pairs[prev_idx];
-            let less: bool = machine_id < prev.
+            let less: bool8 = machine_id < prev.
 
             machine ||(
                 machine_id == prev.machine && supplier < prev.supplier
@@ -2724,7 +2724,7 @@ machine process_contract_ensures_step(
     law_value_count: u64,
     out_law_args: @mutable [u64],
     law_arg_count: u64,
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -2732,12 +2732,12 @@ machine process_contract_ensures_step(
     scalar_frame_next_arg: @mutable [u64],
     scalar_frame_buf_base: @mutable [u64],
     scalar_arg_buf: @mutable [u64],
-    mentioned_flags: @mutable [bool],
+    mentioned_flags: @mutable [bool8],
     named_scalars: @mutable [u64],
-    formal_present: @mutable [bool],
+    formal_present: @mutable [bool8],
     formal_carriers: @mutable [ClauseCarrier],
     mentions_stack: @mutable [u64],
-    mentions_visited: @mutable [bool],
+    mentions_visited: @mutable [bool8],
     tmp_domains: @mutable [ClauseCarrier],
     scratch_values: @mutable [ClauseValue]
 ) -> LawLoopOut
@@ -2788,7 +2788,7 @@ machine process_contract_ensures_step(
                     };
                     let next_state: LawLoopOut = match flat.ok {
                         true -> {
-                            let copy_ok: bool = flat.value_count <= scratch_values.length && flat.value_start <= out_law_values.length && flat.value_count <= out_law_values.length - flat.value_start;
+                            let copy_ok: bool8 = flat.value_count <= scratch_values.length && flat.value_start <= out_law_values.length && flat.value_count <= out_law_values.length - flat.value_start;
                             match copy_ok {
                                 true -> {
                                     _ = copy_clause_values_step(out_law_values, flat.value_start, scratch_values, 0u64, flat.value_count, 0u64);
@@ -2949,7 +2949,7 @@ machine process_instance_pairs_step(
     law_value_count: u64,
     out_law_args: @mutable [u64],
     law_arg_count: u64,
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -2957,12 +2957,12 @@ machine process_instance_pairs_step(
     scalar_frame_next_arg: @mutable [u64],
     scalar_frame_buf_base: @mutable [u64],
     scalar_arg_buf: @mutable [u64],
-    mentioned_flags: @mutable [bool],
+    mentioned_flags: @mutable [bool8],
     named_scalars: @mutable [u64],
-    formal_present: @mutable [bool],
+    formal_present: @mutable [bool8],
     formal_carriers: @mutable [ClauseCarrier],
     mentions_stack: @mutable [u64],
-    mentions_visited: @mutable [bool],
+    mentions_visited: @mutable [bool8],
     tmp_domains: @mutable [ClauseCarrier],
     scratch_values: @mutable [ClauseValue]
 ) -> LawLoopOut
@@ -3111,7 +3111,7 @@ public machine build_identity_table_of_form_slice(
     out_law_values: @mutable [ClauseValue],
     out_law_args: @mutable [u64],
     pairs: @mutable [InstanceSupplierPair],
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -3119,12 +3119,12 @@ public machine build_identity_table_of_form_slice(
     scalar_frame_next_arg: @mutable [u64],
     scalar_frame_buf_base: @mutable [u64],
     scalar_arg_buf: @mutable [u64],
-    mentioned_flags: @mutable [bool],
+    mentioned_flags: @mutable [bool8],
     named_scalars: @mutable [u64],
-    formal_present: @mutable [bool],
+    formal_present: @mutable [bool8],
     formal_carriers: @mutable [ClauseCarrier],
     mentions_stack: @mutable [u64],
-    mentions_visited: @mutable [bool],
+    mentions_visited: @mutable [bool8],
     tmp_domains: @mutable [ClauseCarrier],
     scratch_values: @mutable [ClauseValue]
 ) -> TableBuildResult {
@@ -3266,7 +3266,7 @@ public machine build_identity_table_of_form(
     out_law_args: @mutable [u64]
 ) -> TableBuildResult {
     mutable pairs: [InstanceSupplierPair; 64];
-    mutable remap_present: [bool; 64];
+    mutable remap_present: [bool8; 64];
     mutable remap_pos: [u64; 64];
     mutable frame_slot: [u64; 64];
     mutable frame_next_arg: [u64; 64];
@@ -3274,12 +3274,12 @@ public machine build_identity_table_of_form(
     mutable scalar_frame_next_arg: [u64; 32];
     mutable scalar_frame_buf_base: [u64; 32];
     mutable scalar_arg_buf: [u64; 128];
-    mutable mentioned_flags: [bool; 64];
+    mutable mentioned_flags: [bool8; 64];
     mutable named_scalars: [u64; 32];
-    mutable formal_present: [bool; 64];
+    mutable formal_present: [bool8; 64];
     mutable formal_carriers: [ClauseCarrier; 64];
     mutable mentions_stack: [u64; 64];
-    mutable mentions_visited: [bool; 128];
+    mutable mentions_visited: [bool8; 128];
     mutable tmp_domains: [ClauseCarrier; 16];
     mutable scratch_values: [ClauseValue; 64];
     build_identity_table_of_form_slice(
@@ -3330,7 +3330,7 @@ public machine build_identity_table_of_form(
 public machine should_run_forwarded_binder_rename(
     operation_count: u64,
     forwarded_binder_count: u64
-) -> bool {
+) -> bool8 {
     operation_count > 0u64 && forwarded_binder_count > 0u64
 }
 
@@ -3348,7 +3348,7 @@ public data IndexedTemplateKey [copy] {
 
 public data IndexedTemplateSet [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_indexed_template_set(
@@ -3359,7 +3359,7 @@ public machine new_indexed_template_set(
 machine indexed_template_keys_equal(
     left_key: IndexedTemplateKey,
     right_key: IndexedTemplateKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
 }
 
@@ -3397,7 +3397,7 @@ machine place_template_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -3449,7 +3449,7 @@ machine has_template_inline_step(
     entry_limit: u64,
     entries: @[IndexedTemplateKey],
     template_key: IndexedTemplateKey
-) -> bool
+) -> bool8
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
     terminates by entry_limit - entry_index {
@@ -3523,7 +3523,7 @@ public machine indexed_template_insert(
     entries: @mutable [IndexedTemplateKey],
     slots: @mutable [u64],
     template_key: IndexedTemplateKey
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     let entry_limit: u64 = match set.entry_count <= entries.length {
         true -> set.entry_count,
@@ -3556,7 +3556,7 @@ public machine indexed_template_insert(
         true -> {
             let start_slot: u64 = indexed_template_key_hash(template_key) % slot_count;
             let next_count: u64 = insert_template_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, template_key);
-            let inserted: bool = next_count > entry_limit;
+            let inserted: bool8 = next_count > entry_limit;
             set.entry_count = next_count;
             inserted
         }

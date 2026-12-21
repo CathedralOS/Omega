@@ -12,12 +12,12 @@ public const CUSTODY_ERR_FOREIGN_SELECTIONS: u64 = 2u64;
 public const CUSTODY_ERR_MISSING_INVOCATION_CONSENT: u64 = 3u64;
 
 public data ProducedProgramMeta [copy] {
-    has_portable_artifact: bool;
+    has_portable_artifact: bool8;
     artifact_view_id: u64;
-    has_source_selections: bool;
+    has_source_selections: bool8;
     selections_owner_view_id: u64;
     selections_question_count: u64;
-    has_evidence_seals: bool;
+    has_evidence_seals: bool8;
     provenance_count: u64;
     calling_location_count: u64;
     exported_data_count: u64;
@@ -25,17 +25,17 @@ public data ProducedProgramMeta [copy] {
 }
 
 public data TerminalProductionCustody [copy] {
-    has_invocation_consent: bool;
+    has_invocation_consent: bool8;
 }
 
 public data PortablePublicationResult [copy] {
     status: u64;
-    sealed_owners_present: bool;
+    sealed_owners_present: bool8;
     sealed_question_count: u64;
     sealed_exported_data_count: u64;
     sealed_provenance_count: u64;
     sealed_calling_location_count: u64;
-    sealed_evidence: bool;
+    sealed_evidence: bool8;
 }
 
 public machine with_exported_data(
@@ -114,7 +114,7 @@ public machine into_portable_publication(
 // Enforces invocation-only consent before captured anonymous Build source may
 // be consumed during terminal production.
 public machine check_invocation_source_consent(
-    requires_anonymous_source: bool,
+    requires_anonymous_source: bool8,
     custody: TerminalProductionCustody
 ) -> u64 {
     match requires_anonymous_source && !custody.has_invocation_consent {

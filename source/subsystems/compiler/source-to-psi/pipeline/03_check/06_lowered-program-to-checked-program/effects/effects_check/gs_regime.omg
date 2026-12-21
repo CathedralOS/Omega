@@ -72,13 +72,13 @@ public machine join_gs(
 
 data OpsWalkResult [copy] {
     regime: u8;
-    halted: bool;
+    halted: bool8;
     error_code: u8;
     site_id: u32;
 }
 
 data GsPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -196,7 +196,7 @@ machine gs_worklist_loop(
     budget: u64,
     w_len: u64,
     block_count: u64,
-    enters_with_user_gs: bool,
+    enters_with_user_gs: bool8,
     blocks: @[GsBlock],
     ops: @[GsOp],
     succs: @[u32],
@@ -381,7 +381,7 @@ machine gs_worklist_loop(
 machine has_swapgs_op(
     ops: @[GsOp],
     op_index: u64
-) -> bool
+) -> bool8
     requires op_index <= ops.length
     terminates by ops.length - op_index {
     transition op_index == ops.length {
@@ -397,7 +397,7 @@ machine has_swapgs_op(
 public machine validate_gs_regime(
     block_count: u64,
     entry_idx: u64,
-    enters_with_user_gs: bool,
+    enters_with_user_gs: bool8,
     blocks: @[GsBlock],
     ops: @[GsOp],
     succs: @[u32],

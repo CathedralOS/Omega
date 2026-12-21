@@ -34,14 +34,14 @@ public const MAX_UNBOUNDED_PAYLOAD_DECLS: u64 = 1048576u64;
 
 public data ScalarCarrierSpec [copy] {
     kind: u8;
-    is_closed: bool;
-    is_address: bool;
-    is_signed: bool;
+    is_closed: bool8;
+    is_address: bool8;
+    is_signed: bool8;
     bit_width: u16;
 }
 
 public data CodecExtentResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_extent: u64;
 }
 
@@ -49,35 +49,35 @@ public data CodecExtentResult [copy] {
 // full 128-bit two's-complement signed/unsigned integers via `(low, high)`.
 public data CodecScalarValue [copy] {
     kind: u8;
-    bool_value: bool;
+    bool_value: bool8;
     float32_bits: u32;
     float64_bits: u64;
-    int_is_signed: bool;
+    int_is_signed: bool8;
     int_low: u64;
     int_high: u64;
 }
 
 public data SignedInt128Result [copy] {
-    ok: bool;
-    is_signed: bool;
+    ok: bool8;
+    is_signed: bool8;
     low: u64;
     high: u64;
 }
 
 public data CodecEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_extent: u64;
 }
 
 public data CodecDecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: CodecScalarValue;
 }
 
 public data NativeWordFieldDecl [copy] {
     field_id: u64;
-    is_erased: bool;
-    has_authored_storage: bool;
+    is_erased: bool8;
+    has_authored_storage: bool8;
     field_kind: u8;
     child_type_id: u64;
     scalar_type_tag: u32;
@@ -99,7 +99,7 @@ public data ScalarPayloadPathResult [copy] {
 // Mirrors `scalar_codec.rs::is_host_address_carrier`.
 public machine is_host_address_carrier(
     spec: ScalarCarrierSpec
-) -> bool
+) -> bool8
     reaches none {
     spec.kind == CODEC_SCALAR_INT && spec.is_closed && spec.is_address && (spec.bit_width == 32u16 || spec.bit_width == 64u16)
 }
@@ -109,7 +109,7 @@ public machine is_host_address_carrier(
 machine boolean_carriers_match(
     storage: ScalarCarrierSpec,
     logical: ScalarCarrierSpec
-) -> bool
+) -> bool8
     reaches none {
     storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL && logical.is_closed && !logical.is_address && !logical.is_signed && logical.bit_width == storage.bit_width
 }
@@ -157,16 +157,16 @@ public machine boundary_scalar_extent(
 
 // Mirrors `scalar_codec.rs::integer_value_with_sign`.
 public machine integer_value_with_sign(
-    val_is_signed: bool,
+    val_is_signed: bool8,
     low: u64,
     high: u64,
-    target_is_signed: bool
+    target_is_signed: bool8
 ) -> SignedInt128Result
     reaches none {
     match val_is_signed == target_is_signed {
         true -> SignedInt128Result { ok: true, is_signed: target_is_signed, low: low, high: high },
         false -> {
-            let msb_set: bool = (high >> 63u64) != 0u64;
+            let msb_set: bool8 = (high >> 63u64) != 0u64;
             match msb_set {
                 true -> SignedInt128Result {
                         ok: false,
@@ -183,11 +183,11 @@ public machine integer_value_with_sign(
 // Exact 128-bit range admission for closed whole-byte integer carriers (`8..=128` bits).
 public machine integer_type_admits_128(
     bit_width: u16,
-    type_is_signed: bool,
-    val_is_signed: bool,
+    type_is_signed: bool8,
+    val_is_signed: bool8,
     low: u64,
     high: u64
-) -> bool
+) -> bool8
     reaches none {
     match val_is_signed != type_is_signed || bit_width < 8u16 || bit_width > 128u16 || (bit_width % 8u16) != 0u16 {
         true -> false,
@@ -212,7 +212,7 @@ public machine integer_type_admits_128(
                                     }
                             },
                         true -> {
-                            let is_neg: bool = (high >> 63u64) != 0u64;
+                            let is_neg: bool8 = (high >> 63u64) != 0u64;
                             match bit_width == 64u16 {
                                 true ->
                                     match is_neg {
@@ -478,7 +478,7 @@ machine boolean_value(
     bytes: @[u8],
     index: u64,
     width: u16
-) -> bool
+) -> bool8
     requires index <= bytes.length
     terminates by bytes.length - index
     reaches none {
@@ -571,7 +571,7 @@ public machine decode_scalar_bytes(
 
 // Mirrors `native_word.rs::scalar_payload_path` / `scalar_payload`.
 data PayloadDeclLookup [copy] {
-    found: bool;
+    found: bool8;
     decl_index: u64;
 }
 

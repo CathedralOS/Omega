@@ -42,7 +42,7 @@ public machine classify_crash_cause(
 ) -> u32 {
     transition name_bytes.length == 4u64 {
         true -> {
-            let is_trap: bool = name_bytes[0u64] == 84u8 && name_bytes[1u64] == 114u8 && name_bytes[2u64] == 97u8 && name_bytes[3u64] == 112u8;
+            let is_trap: bool8 = name_bytes[0u64] == 84u8 && name_bytes[1u64] == 114u8 && name_bytes[2u64] == 97u8 && name_bytes[3u64] == 112u8;
             match is_trap {
                 true -> CRASH_CAUSE_TRAP,
                 false -> CRASH_CAUSE_UNKNOWN
@@ -51,7 +51,7 @@ public machine classify_crash_cause(
         false -> {
             transition name_bytes.length == 5u64 {
                 true -> {
-                    let is_abort: bool = name_bytes[0u64] == 65u8 && name_bytes[1u64] == 98u8 && name_bytes[2u64] == 111u8 && name_bytes[3u64] == 114u8
+                    let is_abort: bool8 = name_bytes[0u64] == 65u8 && name_bytes[1u64] == 98u8 && name_bytes[2u64] == 111u8 && name_bytes[3u64] == 114u8
                         && name_bytes[4u64] == 116u8;
                     match is_abort {
                         true -> CRASH_CAUSE_ABORT,
@@ -70,7 +70,7 @@ public machine classify_retired_operational_reach(
 ) -> u32 {
     transition name_bytes.length == 5u64 {
         true -> {
-            let is_block: bool = name_bytes[0u64] == 66u8 && name_bytes[1u64] == 108u8 && name_bytes[2u64] == 111u8 && name_bytes[3u64] == 99u8
+            let is_block: bool8 = name_bytes[0u64] == 66u8 && name_bytes[1u64] == 108u8 && name_bytes[2u64] == 111u8 && name_bytes[3u64] == 99u8
                 && name_bytes[4u64] == 107u8;
             match is_block {
                 true -> RETIRED_REACH_BLOCK,
@@ -80,7 +80,7 @@ public machine classify_retired_operational_reach(
         false -> {
             transition name_bytes.length == 7u64 {
                 true -> {
-                    let is_suspend: bool = name_bytes[0u64] == 83u8 && name_bytes[1u64] == 117u8 && name_bytes[2u64] == 115u8 && name_bytes[3u64] == 112u8
+                    let is_suspend: bool8 = name_bytes[0u64] == 83u8 && name_bytes[1u64] == 117u8 && name_bytes[2u64] == 115u8 && name_bytes[3u64] == 112u8
                         && name_bytes[4u64] == 101u8 && name_bytes[5u64] == 110u8 && name_bytes[6u64] == 100u8;
                     match is_suspend {
                         true -> RETIRED_REACH_SUSPEND,
@@ -90,7 +90,7 @@ public machine classify_retired_operational_reach(
                 false -> {
                     transition name_bytes.length == 9u64 {
                         true -> {
-                            let is_sync_wait: bool = name_bytes[0u64] == 115u8 && name_bytes[1u64] == 121u8 && name_bytes[2u64] == 110u8 && name_bytes[3u64] == 99u8
+                            let is_sync_wait: bool8 = name_bytes[0u64] == 115u8 && name_bytes[1u64] == 121u8 && name_bytes[2u64] == 110u8 && name_bytes[3u64] == 99u8
                                 && name_bytes[4u64] == 95u8 && name_bytes[5u64] == 119u8 && name_bytes[6u64] == 97u8 && name_bytes[7u64] == 105u8
                                 && name_bytes[8u64] == 116u8;
                             match is_sync_wait {
@@ -101,7 +101,7 @@ public machine classify_retired_operational_reach(
                         false -> {
                             transition name_bytes.length == 12u64 {
                                 true -> {
-                                    let is_thread_block: bool = name_bytes[0u64] == 116u8 && name_bytes[1u64] == 104u8 && name_bytes[2u64] == 114u8
+                                    let is_thread_block: bool8 = name_bytes[0u64] == 116u8 && name_bytes[1u64] == 104u8 && name_bytes[2u64] == 114u8
                                         && name_bytes[3u64] == 101u8 && name_bytes[4u64] == 97u8 && name_bytes[5u64] == 100u8 && name_bytes[6u64] == 95u8
                                         && name_bytes[7u64] == 98u8 && name_bytes[8u64] == 108u8 && name_bytes[9u64] == 111u8 && name_bytes[10u64] == 99u8
                                         && name_bytes[11u64] == 107u8;
@@ -126,7 +126,7 @@ public machine classify_machine_clause_word(
 ) -> u32 {
     transition word_bytes.length == 5u64 {
         true -> {
-            let is_stack: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 116u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8
+            let is_stack: bool8 = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 116u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8
                 && word_bytes[4u64] == 107u8;
             match is_stack {
                 true -> CLAUSE_WORD_STACK,
@@ -136,7 +136,7 @@ public machine classify_machine_clause_word(
         false -> {
             transition word_bytes.length == 6u64 {
                 true -> {
-                    let is_blocks: bool = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
+                    let is_blocks: bool8 = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
                         && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 115u8;
                     match is_blocks {
                         true -> CLAUSE_WORD_BLOCKS,
@@ -155,7 +155,7 @@ public machine classify_machine_clause_word(
                                         false -> {
                                             transition word_bytes.length == 10u64 {
                                                 true -> {
-                                                    let is_terminates: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
+                                                    let is_terminates: bool8 = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
                                                         && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8
                                                         && word_bytes[6u64] == 97u8 && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 101u8
                                                         && word_bytes[9u64] == 115u8;
@@ -183,9 +183,9 @@ public machine classify_machine_clause_word(
         requires word_bytes.length == 7u64 {
         match word_bytes[0u64] {
             101u8 -> {
-                let is_ensures: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
+                let is_ensures: bool8 = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
                     && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
-                let is_effects: bool = word_bytes[1u64] == 102u8 && word_bytes[2u64] == 102u8 && word_bytes[3u64] == 101u8 && word_bytes[4u64] == 99u8
+                let is_effects: bool8 = word_bytes[1u64] == 102u8 && word_bytes[2u64] == 102u8 && word_bytes[3u64] == 101u8 && word_bytes[4u64] == 99u8
                     && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 115u8;
                 match is_ensures {
                     true -> CLAUSE_WORD_ENSURES,
@@ -197,7 +197,7 @@ public machine classify_machine_clause_word(
                 }
             },
             114u8 -> {
-                let is_reaches: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8 && word_bytes[4u64] == 104u8
+                let is_reaches: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8 && word_bytes[4u64] == 104u8
                     && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
                 match is_reaches {
                     true -> CLAUSE_WORD_REACHES,
@@ -205,7 +205,7 @@ public machine classify_machine_clause_word(
                 }
             },
             105u8 -> {
-                let is_invokes: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 111u8 && word_bytes[4u64] == 107u8
+                let is_invokes: bool8 = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 111u8 && word_bytes[4u64] == 107u8
                     && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
                 match is_invokes {
                     true -> CLAUSE_WORD_INVOKES,
@@ -213,7 +213,7 @@ public machine classify_machine_clause_word(
                 }
             },
             99u8 -> {
-                let is_crashes: bool = word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 104u8
+                let is_crashes: bool8 = word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 104u8
                     && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
                 match is_crashes {
                     true -> CLAUSE_WORD_CRASHES,
@@ -230,7 +230,7 @@ public machine classify_machine_clause_word(
         requires word_bytes.length == 8u64 {
         match word_bytes[0u64] {
             114u8 -> {
-                let is_requires: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
+                let is_requires: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
                     && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
                 match is_requires {
                     true -> CLAUSE_WORD_REQUIRES,
@@ -238,7 +238,7 @@ public machine classify_machine_clause_word(
                 }
             },
             115u8 -> {
-                let is_suspends: bool = word_bytes[1u64] == 117u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 101u8
+                let is_suspends: bool8 = word_bytes[1u64] == 117u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 101u8
                     && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 100u8 && word_bytes[7u64] == 115u8;
                 match is_suspends {
                     true -> CLAUSE_WORD_SUSPENDS,
@@ -246,7 +246,7 @@ public machine classify_machine_clause_word(
                 }
             },
             98u8 -> {
-                let is_boundary: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 117u8 && word_bytes[3u64] == 110u8 && word_bytes[4u64] == 100u8
+                let is_boundary: bool8 = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 117u8 && word_bytes[3u64] == 110u8 && word_bytes[4u64] == 100u8
                     && word_bytes[5u64] == 97u8 && word_bytes[6u64] == 114u8 && word_bytes[7u64] == 121u8;
                 match is_boundary {
                     true -> CLAUSE_WORD_RETIRED_BOUNDARY,
@@ -263,7 +263,7 @@ public machine classify_machine_clause_word(
         requires word_bytes.length == 9u64 {
         match word_bytes[0u64] {
             115u8 -> {
-                let is_satisfies: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8 && word_bytes[3u64] == 105u8 && word_bytes[4u64] == 115u8
+                let is_satisfies: bool8 = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8 && word_bytes[3u64] == 105u8 && word_bytes[4u64] == 115u8
                     && word_bytes[5u64] == 102u8 && word_bytes[6u64] == 105u8 && word_bytes[7u64] == 101u8 && word_bytes[8u64] == 115u8;
                 match is_satisfies {
                     true -> CLAUSE_WORD_SATISFIES,
@@ -271,7 +271,7 @@ public machine classify_machine_clause_word(
                 }
             },
             100u8 -> {
-                let is_decreases: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 114u8 && word_bytes[4u64] == 101u8
+                let is_decreases: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 114u8 && word_bytes[4u64] == 101u8
                     && word_bytes[5u64] == 97u8 && word_bytes[6u64] == 115u8 && word_bytes[7u64] == 101u8 && word_bytes[8u64] == 115u8;
                 match is_decreases {
                     true -> CLAUSE_WORD_RETIRED_DECREASES,
@@ -279,7 +279,7 @@ public machine classify_machine_clause_word(
                 }
             },
             105u8 -> {
-                let is_increases: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 114u8 && word_bytes[4u64] == 101u8
+                let is_increases: bool8 = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 114u8 && word_bytes[4u64] == 101u8
                     && word_bytes[5u64] == 97u8 && word_bytes[6u64] == 115u8 && word_bytes[7u64] == 101u8 && word_bytes[8u64] == 115u8;
                 match is_increases {
                     true -> CLAUSE_WORD_RETIRED_INCREASES,
@@ -293,12 +293,12 @@ public machine classify_machine_clause_word(
 
 // Validate a `reaches` clause header transition (installation bound vs `reaches none` vs service list).
 public machine validate_reaches_clause_transition(
-    already_installation_bound: bool,
+    already_installation_bound: bool8,
     existing_reach_count: u32,
-    has_less_equal: bool,
-    starts_with_none: bool,
-    at_boundary_after_none: bool,
-    at_boundary_after_header: bool
+    has_less_equal: bool8,
+    starts_with_none: bool8,
+    at_boundary_after_none: bool8,
+    at_boundary_after_header: bool8
 ) -> u32 {
     match has_less_equal {
         true ->

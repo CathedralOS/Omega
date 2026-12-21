@@ -8,7 +8,7 @@ public const SCOPE_ERR_NO_RETAINED_SCOPE: u8 = 2u8;
 public const SCOPE_ERR_SCOPE_MISMATCH: u8 = 3u8;
 
 public data ScopeTargetKey [copy] {
-    has_target: bool;
+    has_target: bool8;
     target_hash: u64;
 }
 
@@ -18,8 +18,8 @@ public data RetainedScopeSlot [copy] {
     carrier_layout_hash: u64;
     address_model_hash: u64;
     application_roots_hash: u64;
-    taken: bool;
-    has_application_roots: bool;
+    taken: bool8;
+    has_application_roots: bool8;
 }
 
 public data ExtensionRootOverride [copy] {
@@ -46,7 +46,7 @@ public machine target_scope_key(
 public machine scope_key_eq(
     a: ScopeTargetKey,
     b: ScopeTargetKey
-) -> bool {
+) -> bool8 {
     a.has_target == b.has_target && (!a.has_target || a.target_hash == b.target_hash)
 }
 
@@ -62,10 +62,9 @@ public machine validate_extension_root_targets(
         slots: @[RetainedScopeSlot],
         target_hash: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= slots.length
-        terminates by slots.length - j
-    {
+        terminates by slots.length - j {
         transition j < slots.length {
             true ->
                 match slots[j].key.has_target && slots[j].key.target_hash == target_hash {
@@ -82,8 +81,7 @@ public machine validate_extension_root_targets(
         i: u64
     ) -> u8
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             true ->
                 match has_target(slots, rs[i].target_hash, 0u64) {
@@ -149,8 +147,7 @@ public machine take_retained_scope_for_extension(
         i: u64
     ) -> u64
         requires i <= slots.length
-        terminates by slots.length - i
-    {
+        terminates by slots.length - i {
         transition i < slots.length {
             true ->
                 match !slots[i].taken && scope_key_eq(slots[i].key, req) {
@@ -167,8 +164,7 @@ public machine take_retained_scope_for_extension(
         i: u64
     ) -> u64
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             true ->
                 match rs[i].target_hash == target_hash {
@@ -195,13 +191,13 @@ public machine verify_selected_scope_matches(
 public machine scope_receives_requested_demand(
     scope: ScopeTargetKey,
     primary: ScopeTargetKey
-) -> bool {
+) -> bool8 {
     scope_key_eq(scope, primary)
 }
 
 // Deferred `CanonicalScalarScope::capture` guard: capture accounting scope only when entries executed.
 public machine needs_canonical_scope_capture(
     executed_entry_count: u64
-) -> bool {
+) -> bool8 {
     executed_entry_count > 0u64
 }

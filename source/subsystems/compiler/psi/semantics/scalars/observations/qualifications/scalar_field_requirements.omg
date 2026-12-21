@@ -16,25 +16,25 @@ public data BoundedFieldSpec [copy] {
     carrier: |sq|::ScalarTypeTag;
     min_i64: i64;
     max_i64: i64;
-    has_bounds: bool;
+    has_bounds: bool8;
 }
 
 public machine scalar_field_requires_evidence(
     field_kind: u8
-) -> bool {
+) -> bool8 {
     field_kind == FIELD_BOUNDED_INT || field_kind == FIELD_REFINED_SCALAR
 }
 
 public machine scalar_field_requires_initialization_evidence(
     field_kind: u8
-) -> bool {
+) -> bool8 {
     scalar_field_requires_evidence(field_kind) || field_kind == FIELD_ATOMIC_BOUNDED_INT
 }
 
 public machine bounded_field_accepts_i64(
     field: BoundedFieldSpec,
     value: i64
-) -> bool {
+) -> bool8 {
     transition (field.carrier.kind != |sq|::SCALAR_INT) {
         true -> false,
         false -> {
@@ -50,8 +50,8 @@ public machine bounded_field_accepts_i64(
 
 public machine scalar_field_accepts_zero(
     field: BoundedFieldSpec,
-    refinement_accepts_zero: bool
-) -> bool {
+    refinement_accepts_zero: bool8
+) -> bool8 {
     transition (field.kind == FIELD_STRUCTURAL || field.carrier.kind == |sq|::SCALAR_CALLABLE) {
         true -> false,
         false -> {
@@ -71,7 +71,7 @@ public machine scalar_field_accepts_zero(
 public machine bounded_field_entails(
     established: BoundedFieldSpec,
     required: BoundedFieldSpec
-) -> bool {
+) -> bool8 {
     transition (!|sq|::scalar_type_eq(established.carrier, required.carrier)) {
         true -> false,
         false -> {
@@ -93,11 +93,11 @@ public machine bounded_field_entails(
 // Mirrors `scalar_domain_admits_zero`: routed domains never admit zero, callable
 // carriers never admit zero, and absent predicates always admit zero.
 public machine scalar_domain_admits_zero(
-    has_nonempty_routes: bool,
+    has_nonempty_routes: bool8,
     carrier_kind: u8,
-    has_predicate: bool,
-    predicate_holds_for_zero: bool
-) -> bool {
+    has_predicate: bool8,
+    predicate_holds_for_zero: bool8
+) -> bool8 {
     transition (has_nonempty_routes) {
         true -> false,
         false -> {

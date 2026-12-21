@@ -84,12 +84,12 @@ machine whole_subject(
     page: @|values|::ExpressionTable,
     argument: |rel|::PageHandle,
     generation: u32
-) -> bool {
+) -> bool8 {
     match node(page, argument, generation) {
         |values|::ExpressionNode::Borrow { expression as loan } ->
             loan.access == |semantics|::REF_SHARED && match node(page, loan.target, generation) {
                 |values|::ExpressionNode::Indexed { expression as view } -> {
-                    let whole: bool = match node(page, view.index, generation) {
+                    let whole: bool8 = match node(page, view.index, generation) {
                         |values|::ExpressionNode::Range { expression } ->
                             expression.start.arena_index == 0 && expression.end.arena_index == 0 && !expression.end_inclusive,
                         _ -> false

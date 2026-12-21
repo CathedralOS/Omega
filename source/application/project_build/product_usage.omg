@@ -16,20 +16,20 @@ data Declaration [copy] {
     end: u64;
     first: u64;
     last: u64;
-    live: bool;
+    live: bool8;
 }
 
 data Usage {
     rows: [Declaration; |ir|::MAX_LOWERED_MACHINES];
     queue: [u64; |ir|::MAX_LOWERED_MACHINES];
     count: u64;
-    found_entry: bool;
+    found_entry: bool8;
 }
 
 machine mark(
     graph: @mutable Usage,
     index: u64
-) -> bool {
+) -> bool8 {
     let next: u64 = graph.count;
     transition {
         index >= graph.rows.length -> false,
@@ -54,7 +54,7 @@ machine collect(
     index: u64,
     previous: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     transition {
@@ -111,7 +111,7 @@ machine reference(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
     graph: @mutable Usage
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     transition {
         id == 0 -> true,
@@ -132,7 +132,7 @@ machine follow(
     graph: @mutable Usage,
     index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     transition {
@@ -158,7 +158,7 @@ machine visit(
     graph: @mutable Usage,
     index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     transition {

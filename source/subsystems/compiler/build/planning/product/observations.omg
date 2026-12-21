@@ -21,7 +21,7 @@ public data ProcessExitObservation [copy] {
 }
 
 public data OptionalObservation [copy] {
-    is_present: bool;
+    is_present: bool8;
     observation: ProcessExitObservation;
 }
 
@@ -50,7 +50,7 @@ public machine observation_wasm_trap(
 public machine observations_equal(
     left: ProcessExitObservation,
     right: ProcessExitObservation
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.code_or_signal == right.code_or_signal
 }
 
@@ -67,7 +67,7 @@ machine low_byte_of_i32(
 public machine matches_host_presentation(
     observed: ProcessExitObservation,
     semantic_status: i32,
-    host_is_unix: bool
+    host_is_unix: bool8
 ) -> u8 {
     let presented_status: i32 = match host_is_unix {
         true -> low_byte_of_i32(semantic_status),

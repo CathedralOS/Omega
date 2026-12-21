@@ -10,8 +10,8 @@ public const LOCAL_ERR_INTRODUCES_CUSTODY: u8 = 3u8;
 public const LOCAL_ERR_INVALID_QUALS: u8 = 4u8;
 
 public data ProjectedQualSummary [copy] {
-    starts_with_referent: bool;
-    is_element_membership: bool;
+    starts_with_referent: bool8;
+    is_element_membership: bool8;
 }
 
 public data VacantLocalResult [copy] {
@@ -63,7 +63,7 @@ machine all_projected_start_with_referent_step(
     projected: @[ProjectedQualSummary],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= projected.length
     terminates by end - idx {
@@ -82,7 +82,7 @@ machine all_projected_are_element_step(
     projected: @[ProjectedQualSummary],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= projected.length
     terminates by end - idx {
@@ -102,10 +102,10 @@ machine check_projected_contents(
     projected: @[ProjectedQualSummary],
     start: u64,
     len: u64
-) -> bool
+) -> bool8
     requires start <= projected.length
     requires len <= projected.length - start {
-    let is_record_like: bool = shape_kind == |sd|::SHAPE_RECORD || shape_kind == |sd|::SHAPE_SUM || shape_kind == |sd|::SHAPE_MIXED || shape_kind == |sd|::SHAPE_TARGET_SUM;
+    let is_record_like: bool8 = shape_kind == |sd|::SHAPE_RECORD || shape_kind == |sd|::SHAPE_SUM || shape_kind == |sd|::SHAPE_MIXED || shape_kind == |sd|::SHAPE_TARGET_SUM;
     transition is_record_like {
         true -> true,
         false -> {
@@ -147,10 +147,10 @@ public machine validate_vacant_structural_local(
                             transition m.shape_kind > |sd|::SHAPE_TARGET_SUM {
                                 true -> LOCAL_ERR_INVALID_QUALS,
                                 false -> {
-                                    let is_byte_view: bool = m.shape_kind == |sd|::SHAPE_BORROWED_BYTE_VIEW;
-                                    let is_record: bool = m.shape_kind == |sd|::SHAPE_RECORD || m.shape_kind == |sd|::SHAPE_SUM || m.shape_kind == |sd|::SHAPE_MIXED
+                                    let is_byte_view: bool8 = m.shape_kind == |sd|::SHAPE_BORROWED_BYTE_VIEW;
+                                    let is_record: bool8 = m.shape_kind == |sd|::SHAPE_RECORD || m.shape_kind == |sd|::SHAPE_SUM || m.shape_kind == |sd|::SHAPE_MIXED
                                         || m.shape_kind == |sd|::SHAPE_TARGET_SUM;
-                                    let declares_contents: bool = check_projected_contents(m.shape_kind, projected, res.projected_start, res.projected_len);
+                                    let declares_contents: bool8 = check_projected_contents(m.shape_kind, projected, res.projected_start, res.projected_len);
                                     transition !declares_contents || (res.qualifications_len != 0u64 && !is_byte_view && !is_record) {
                                         true -> LOCAL_ERR_INVALID_QUALS,
                                         false -> LOCAL_OK
@@ -168,8 +168,8 @@ public machine validate_vacant_structural_local(
 // Mirrors `zero_valid_storage::scalar_declaration_accepts_zero`.
 public machine scalar_declaration_accepts_zero(
     shape_kind: u8,
-    has_scalar_restriction: bool,
-    restriction_accepts_zero: bool
-) -> bool {
+    has_scalar_restriction: bool8,
+    restriction_accepts_zero: bool8
+) -> bool8 {
     shape_kind == |sd|::SHAPE_PRIMITIVE_SCALAR && (!has_scalar_restriction || restriction_accepts_zero)
 }

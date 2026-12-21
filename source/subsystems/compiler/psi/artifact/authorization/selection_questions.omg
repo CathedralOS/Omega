@@ -85,7 +85,7 @@ public data TextSpan [copy] {
 public data SelectionDeclaration [copy] {
     id: u64;
     identity: TextSpan;
-    has_callable_identity: bool;
+    has_callable_identity: bool8;
     callable_identity: TextSpan;
     purpose: u8;
     custody: |ds|::DeclarationCustody;
@@ -106,9 +106,9 @@ public data SelectionQuestion [copy] {
     ref_local_index: u32;
     ref_local_generation: u32;
     input_selection: [u8; 32];
-    has_static_application: bool;
+    has_static_application: bool8;
     static_application: [u8; 32];
-    has_designation_site: bool;
+    has_designation_site: bool8;
     designation_machine: u64;
     designation_operation: u64;
     designation_boundary: u64;
@@ -141,7 +141,7 @@ public data EmittedMachineInfo [copy] {
 public data EmittedBoundaryInfo [copy] {
     id: u64;
     semantic_declaration: TextSpan;
-    is_generated_accessor: bool;
+    is_generated_accessor: bool8;
 }
 
 public data EmittedCallInfo [copy] {
@@ -173,8 +173,8 @@ public data EmittedEdgeInfo [copy] {
 public data SchemaRequestInfo [copy] {
     identity_index: u32;
     identity_text: TextSpan;
-    is_calling_policy: bool;
-    is_entry: bool;
+    is_calling_policy: bool8;
+    is_entry: bool8;
 }
 
 public data SelectionPacket {
@@ -189,7 +189,7 @@ public data SelectionPacket {
 }
 
 public data SelectionModuleView {
-    has_invocation_scope: bool;
+    has_invocation_scope: bool8;
     machine_count: u64;
     machines: [EmittedMachineInfo; 32];
     boundary_count: u64;
@@ -208,11 +208,11 @@ public data SelectionModuleView {
 
 public data SchemaDeclarationRow [copy] {
     identity: u32;
-    calling_policy: bool;
-    entry: bool;
-    has_owner: bool;
+    calling_policy: bool8;
+    entry: bool8;
+    has_owner: bool8;
     owner: |ds|::DeclarationCustody;
-    conflicting: bool;
+    conflicting: bool8;
 }
 
 public data ProductSchemaCustody {
@@ -234,8 +234,8 @@ public data InvocationConsentTable [copy] {
 }
 
 public data ValidateScratch {
-    covered_calls: [bool; 64];
-    covered_descs: [bool; 64];
+    covered_calls: [bool8; 64];
+    covered_descs: [bool8; 64];
     joined_q_count: u64;
     joined_questions: [u64; 128];
     origin_count: u64;
@@ -266,7 +266,7 @@ public machine packet_init(
 
 public machine module_view_init(
     m: @mutable SelectionModuleView,
-    has_invocation_scope: bool
+    has_invocation_scope: bool8
 ) {
     m.has_invocation_scope = has_invocation_scope;
     m.machine_count = 0u64;
@@ -330,7 +330,7 @@ machine pool_eq(
     left_span: TextSpan,
     pool_b: @[u8],
     right_span: TextSpan
-) -> bool {
+) -> bool8 {
     let left_start: u64 = left_span.start as u64;
     let left_len: u64 = left_span.len as u64;
     let right_start: u64 = right_span.start as u64;
@@ -347,7 +347,7 @@ machine pool_eq(
         right_start: u64,
         span_len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= span_len
             && left_start <= left_pool.length
             && span_len <= left_pool.length - left_start
@@ -371,7 +371,7 @@ machine pool_eq(
 machine custody_eq(
     a: |ds|::DeclarationCustody,
     b: |ds|::DeclarationCustody
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> false,
         _ ->
@@ -384,13 +384,13 @@ machine custody_eq(
 
 machine is_zero32(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(digest, 0u64)
 
     machine scan(
         digest: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -558,7 +558,7 @@ public machine product_schema_custody_build_slice(
                                             conflicting: false
                                         };
                                         match_decls(module_pool, decls, packet_pool, req.identity_text, declaration_count, 0u64, @mutable row);
-                                        let tail_append: bool = current_count == 0u64 || out_rows[current_count - 1u64].identity < row.identity;
+                                        let tail_append: bool8 = current_count == 0u64 || out_rows[current_count - 1u64].identity < row.identity;
                                         match tail_append {
                                             true -> {
                                                 out_rows[current_count] = row;
@@ -667,7 +667,7 @@ public machine product_schema_custody_lookup_slice(
     row_count: u64,
     artifact: @|auth|::TerminalArtifactIdentity,
     schema_identity: u32,
-    want_entry: bool
+    want_entry: bool8
 ) -> SchemaCustodyResult {
     match !|auth|::artifact_identity_eq(stored_artifact, artifact) {
         true -> SchemaCustodyResult {
@@ -721,9 +721,9 @@ public machine product_schema_custody_lookup_slice(
 
     machine evaluate_row(
         row: SchemaDeclarationRow,
-        want_entry: bool
+        want_entry: bool8
     ) -> SchemaCustodyResult {
-        let ok_kind: bool = match want_entry {
+        let ok_kind: bool8 = match want_entry {
             true -> row.entry,
             _ -> row.calling_policy
         };
@@ -754,7 +754,7 @@ public machine product_schema_custody_lookup_slice(
         rows: @[SchemaDeclarationRow],
         row_count: u64,
         schema_identity: u32,
-        want_entry: bool,
+        want_entry: bool8,
         lo: u64,
         span: u64
     ) -> SchemaCustodyResult
@@ -806,7 +806,7 @@ public machine product_schema_custody_lookup(
     cust: @ProductSchemaCustody,
     artifact: @|auth|::TerminalArtifactIdentity,
     schema_identity: u32,
-    want_entry: bool
+    want_entry: bool8
 ) -> SchemaCustodyResult {
     product_schema_custody_lookup_slice(@cust.artifact, @cust.rows[..], cust.count, artifact, schema_identity, want_entry)
 }
@@ -878,8 +878,8 @@ public machine validate_selection_questions_slice(
     join_count: u64,
     packet_pool: @[u8],
     counts: @mutable ValidateScratchCounts,
-    covered_calls: @mutable [bool],
-    covered_descs: @mutable [bool],
+    covered_calls: @mutable [bool8],
+    covered_descs: @mutable [bool8],
     joined_questions: @mutable [u64],
     origin_machine: @mutable [u64],
     origin_decl: @mutable [u64],
@@ -1036,7 +1036,7 @@ public machine validate_selection_questions_slice(
     }
 
     machine clear_bool_slice(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         count: u64,
         slot_index: u64
     )
@@ -1057,7 +1057,7 @@ public machine validate_selection_questions_slice(
         declaration_count: u64,
         first_index: u64,
         candidate_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_index < declaration_count && candidate_index <= declaration_count && declaration_count <= decls.length
         terminates by declaration_count - candidate_index {
         transition candidate_index < declaration_count {
@@ -1108,7 +1108,7 @@ public machine validate_selection_questions_slice(
         question_count: u64,
         first_index: u64,
         candidate_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_index < question_count && candidate_index <= question_count && question_count <= questions.length
         terminates by question_count - candidate_index {
         transition candidate_index < question_count {
@@ -1146,7 +1146,7 @@ public machine validate_selection_questions_slice(
                                         match own_index >= declaration_count {
                                             true -> SQ_ERR_ABSENT_DECL,
                                             _ -> {
-                                                let ref_ok: bool = match q.ref_kind {
+                                                let ref_ok: bool8 = match q.ref_kind {
                                                     0u8 -> find_decl_idx_slice(decls, declaration_count, q.ref_decl, 0u64) < declaration_count,
                                                     1u8 -> q.ref_text.len > 0u32 && (q.role == ROLE_CONTRACT || q.role == ROLE_EXECUTABLE),
                                                     2u8 -> q.role == ROLE_PRODUCT_DESIGNATION,
@@ -1157,16 +1157,16 @@ public machine validate_selection_questions_slice(
                                                 match !ref_ok {
                                                     true -> SQ_ERR_BAD_REF,
                                                     _ -> {
-                                                        let node_bad: bool = q.node_kind > NODE_TYPE_REF || (q.node_kind != NODE_AUTHORED && (q.node_index == 0u32
+                                                        let node_bad: bool8 = q.node_kind > NODE_TYPE_REF || (q.node_kind != NODE_AUTHORED && (q.node_index == 0u32
                                                             || q.node_generation == 0u32));
                                                         match node_bad {
                                                             true -> SQ_ERR_BAD_NODE,
                                                             _ ->
                                                                 match q.role == ROLE_PRODUCT_DESIGNATION {
                                                                     true -> {
-                                                                        let z_in: bool = is_zero32(@q.input_selection);
-                                                                        let z_st: bool = q.has_static_application && is_zero32(@q.static_application);
-                                                                        let site_match: bool = q.has_designation_site == (q.form == FORM_PUBLISHED);
+                                                                        let z_in: bool8 = is_zero32(@q.input_selection);
+                                                                        let z_st: bool8 = q.has_static_application && is_zero32(@q.static_application);
+                                                                        let site_match: bool8 = q.has_designation_site == (q.form == FORM_PUBLISHED);
                                                                         match q.purpose != PURPOSE_PRODUCT || z_in || z_st || !site_match {
                                                                             true -> SQ_ERR_BAD_PRODUCT_DESIGNATION,
                                                                             _ ->
@@ -1251,7 +1251,7 @@ public machine validate_selection_questions_slice(
         machine: u64,
         decl: u64,
         origin_index: u64
-    ) -> bool
+    ) -> bool8
         requires origin_index <= origin_count && origin_count <= origin_machine.length && origin_count <= origin_decl.length
         terminates by origin_count - origin_index {
         transition origin_index < origin_count {
@@ -1273,7 +1273,7 @@ public machine validate_selection_questions_slice(
         decl: u64,
         head: u64,
         origin_index: u64
-    ) -> bool
+    ) -> bool8
         requires origin_index <= origin_count
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
@@ -1300,7 +1300,7 @@ public machine validate_selection_questions_slice(
         entry: u64,
         origin_index: u64,
         seen: u64
-    ) -> bool
+    ) -> bool8
         requires origin_index <= origin_count
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
@@ -1567,7 +1567,7 @@ public machine validate_selection_questions_slice(
         origin_head: @[u64],
         origin_count: u64,
         origin_index: u64
-    ) -> bool
+    ) -> bool8
         requires origin_index <= origin_count
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
@@ -1747,7 +1747,7 @@ public machine validate_selection_questions_slice(
         edge: u64,
         head: u64,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edge_count && edge_count <= edges.length
         terminates by edge_count - edge_index {
         transition edge_index < edge_count {
@@ -1769,7 +1769,7 @@ public machine validate_selection_questions_slice(
         machine: u64,
         edge: u64,
         folded_index: u64
-    ) -> bool
+    ) -> bool8
         requires folded_index <= folded_count && folded_count <= folded_machine.length && folded_count <= folded_edge.length
         terminates by folded_count - folded_index {
         transition folded_index < folded_count {
@@ -1786,7 +1786,7 @@ public machine validate_selection_questions_slice(
         counts: @mutable ValidateScratchCounts,
         joined_questions: @mutable [u64],
         qid: u64
-    ) -> bool {
+    ) -> bool8 {
         let c: u64 = counts.joined_q_count;
         match c < joined_questions.length {
             true -> {
@@ -1821,8 +1821,8 @@ public machine validate_selection_questions_slice(
         borigin_decl: @[u64],
         borigin_count: u64,
         counts: @mutable ValidateScratchCounts,
-        covered_calls: @mutable [bool],
-        covered_descs: @mutable [bool],
+        covered_calls: @mutable [bool8],
+        covered_descs: @mutable [bool8],
         joined_questions: @mutable [u64],
         folded_machine: @mutable [u64],
         folded_edge: @mutable [u64],
@@ -1857,10 +1857,10 @@ public machine validate_selection_questions_slice(
                             _ -> {
                                 let q: SelectionQuestion = questions[qi];
                                 let c: EmittedCallInfo = calls[ci];
-                                let caller_ok: bool = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && (jn.site_kind == SITE_CLEANUP
+                                let caller_ok: bool8 = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && (jn.site_kind == SITE_CLEANUP
                                     || has_origin_step(origin_machine, origin_decl, origin_count, jn.machine, jn.declaration, 0u64));
-                                let tgt_ok: bool = c.target_kind == jn.target_kind && c.target_id == jn.target_id;
-                                let sel_ok: bool = match q.ref_kind {
+                                let tgt_ok: bool8 = c.target_kind == jn.target_kind && c.target_id == jn.target_id;
+                                let sel_ok: bool8 = match q.ref_kind {
                                     0u8 ->
                                         match jn.target_kind {
                                             0u8 -> has_origin_step(origin_machine, origin_decl, origin_count, jn.target_id, q.ref_decl, 0u64),
@@ -1938,7 +1938,7 @@ public machine validate_selection_questions_slice(
                                     _ -> {
                                         let q: SelectionQuestion = questions[qi];
                                         let ds_i: EmittedDescriptorInfo = descs[di];
-                                        let ok: bool = q.form == FORM_PUBLISHED && q.ref_kind == REF_DECLARATION && q.ref_decl == jn.declaration
+                                        let ok: bool8 = q.form == FORM_PUBLISHED && q.ref_kind == REF_DECLARATION && q.ref_decl == jn.declaration
                                             && ds_i.descriptor == jn.descriptor && has_origin_step(
                                             origin_machine,
                                             origin_decl,
@@ -2003,8 +2003,8 @@ public machine validate_selection_questions_slice(
                                             true -> SQ_ERR_BAD_JOIN,
                                             _ -> {
                                                 let q: SelectionQuestion = questions[qi];
-                                                let sel_ok: bool = (q.ref_kind == REF_DECLARATION && q.ref_decl == jn.original_target) || q.ref_kind == REF_LOCAL_BINDING;
-                                                let ok: bool = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && sel_ok && has_origin_step(
+                                                let sel_ok: bool8 = (q.ref_kind == REF_DECLARATION && q.ref_decl == jn.original_target) || q.ref_kind == REF_LOCAL_BINDING;
+                                                let ok: bool8 = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && sel_ok && has_origin_step(
                                                     origin_machine,
                                                     origin_decl,
                                                     origin_count,
@@ -2123,10 +2123,10 @@ public machine validate_selection_questions_slice(
     }
 
     machine all_covered(
-        flags: @[bool],
+        flags: @[bool8],
         flag_count: u64,
         flag_index: u64
-    ) -> bool
+    ) -> bool8
         requires flag_index <= flag_count && flag_count <= flags.length
         terminates by flag_count - flag_index {
         transition flag_index < flag_count {
@@ -2144,7 +2144,7 @@ public machine validate_selection_questions_slice(
         joined_count: u64,
         qid: u64,
         joined_index: u64
-    ) -> bool
+    ) -> bool8
         requires joined_index <= joined_count && joined_count <= joined_questions.length
         terminates by joined_count - joined_index {
         transition joined_index < joined_count {
@@ -2257,7 +2257,7 @@ public machine validate_selection_questions(
 // Admit source selection questions against Build/Product package dependency scopes
 // and optional exact invocation consent over caller-owned slices.
 public machine admit_selection_questions_with_consent_slice(
-    has_invocation_scope: bool,
+    has_invocation_scope: bool8,
     machines: @[EmittedMachineInfo],
     machine_count: u64,
     boundaries: @[EmittedBoundaryInfo],
@@ -2276,18 +2276,18 @@ public machine admit_selection_questions_with_consent_slice(
     joins: @[SelectionJoin],
     join_count: u64,
     packet_pool: @[u8],
-    has_build_scope: bool,
+    has_build_scope: bool8,
     build_scope: @|ds|::PackageDeclarationScope,
-    has_product_scope: bool,
+    has_product_scope: bool8,
     product_scope: @|ds|::PackageDeclarationScope,
-    has_consent: bool,
+    has_consent: bool8,
     allowed_questions: @[u64],
     allowed_question_count: u64,
     allowed_supplied: @[u64],
     allowed_supplied_count: u64,
     counts: @mutable ValidateScratchCounts,
-    covered_calls: @mutable [bool],
-    covered_descs: @mutable [bool],
+    covered_calls: @mutable [bool8],
+    covered_descs: @mutable [bool8],
     joined_questions: @mutable [u64],
     origin_machine: @mutable [u64],
     origin_decl: @mutable [u64],
@@ -2359,7 +2359,7 @@ public machine admit_selection_questions_with_consent_slice(
         item_count: u64,
         qid: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= arr.length
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -2373,16 +2373,16 @@ public machine admit_selection_questions_with_consent_slice(
     }
 
     machine check_all(
-        has_invocation_scope: bool,
+        has_invocation_scope: bool8,
         decls: @[SelectionDeclaration],
         dc: u64,
         questions: @[SelectionQuestion],
         question_count: u64,
-        has_build_scope: bool,
+        has_build_scope: bool8,
         build_scope: @|ds|::PackageDeclarationScope,
-        has_product_scope: bool,
+        has_product_scope: bool8,
         product_scope: @|ds|::PackageDeclarationScope,
-        has_consent: bool,
+        has_consent: bool8,
         allowed_questions: @[u64],
         allowed_question_count: u64,
         allowed_supplied: @[u64],
@@ -2399,24 +2399,24 @@ public machine admit_selection_questions_with_consent_slice(
                     true -> SQ_ERR_ABSENT_DECL,
                     _ -> {
                         let req: SelectionDeclaration = decls[ri];
-                        let build_q: bool = q.purpose == PURPOSE_BUILD && q.role != ROLE_PRODUCT_DESIGNATION;
-                        let deferred_in: bool = q.purpose == PURPOSE_PRODUCT && q.role == ROLE_PRODUCT_DESIGNATION && q.ref_kind == REF_PRODUCT_INPUT;
-                        let consent_allows_q: bool = has_consent && allowed_question_count <= allowed_questions.length && table_has(
+                        let build_q: bool8 = q.purpose == PURPOSE_BUILD && q.role != ROLE_PRODUCT_DESIGNATION;
+                        let deferred_in: bool8 = q.purpose == PURPOSE_PRODUCT && q.role == ROLE_PRODUCT_DESIGNATION && q.ref_kind == REF_PRODUCT_INPUT;
+                        let consent_allows_q: bool8 = has_consent && allowed_question_count <= allowed_questions.length && table_has(
                             allowed_questions,
                             allowed_question_count,
                             q.id,
                             0u64
                         );
-                        let req_consented: bool = req.custody.kind == |ds|::CUSTODY_UNOWNED_USER && req.purpose == PURPOSE_BUILD && has_invocation_scope
+                        let req_consented: bool8 = req.custody.kind == |ds|::CUSTODY_UNOWNED_USER && req.purpose == PURPOSE_BUILD && has_invocation_scope
                             && (build_q || deferred_in) && consent_allows_q;
-                        let self_ok: bool = req_consented || |ds|::require_declaration_selection(req.custody, req.custody, false, build_scope) == |ds|::SEL_OK;
+                        let self_ok: bool8 = req_consented || |ds|::require_declaration_selection(req.custody, req.custody, false, build_scope) == |ds|::SEL_OK;
                         match !self_ok {
                             true -> SQ_ERR_CUSTODY_REFUSED,
                             _ ->
                                 match q.ref_kind == REF_INTRINSIC {
                                     true -> {
                                         let tc: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_TOOLCHAIN);
-                                        let ok_in: bool = match req_consented {
+                                        let ok_in: bool8 = match req_consented {
                                             true -> true,
                                             _ ->
                                                 match q.purpose == PURPOSE_BUILD {
@@ -2454,7 +2454,7 @@ public machine admit_selection_questions_with_consent_slice(
                                                     true -> SQ_ERR_ABSENT_DECL,
                                                     _ -> {
                                                         let own: SelectionDeclaration = decls[oi];
-                                                        let same_pkg: bool = req.custody.kind == |ds|::CUSTODY_PACKAGE && own.custody.kind == |ds|::CUSTODY_PACKAGE
+                                                        let same_pkg: bool8 = req.custody.kind == |ds|::CUSTODY_PACKAGE && own.custody.kind == |ds|::CUSTODY_PACKAGE
                                                             && |prov|::package_key_eq(req.custody.package, own.custody.package);
                                                         let req_purpose: u8 = match same_pkg {
                                                             true -> q.purpose,
@@ -2463,15 +2463,15 @@ public machine admit_selection_questions_with_consent_slice(
                                                         match own.custody.kind == |ds|::CUSTODY_PACKAGE && own.purpose != req_purpose {
                                                             true -> SQ_ERR_WRONG_SOURCE_CONTEXT,
                                                             _ -> {
-                                                                let consent_allows_lib: bool = has_consent && allowed_supplied_count <= allowed_supplied.length
+                                                                let consent_allows_lib: bool8 = has_consent && allowed_supplied_count <= allowed_supplied.length
                                                                     && table_has(allowed_supplied, allowed_supplied_count, q.id, 0u64);
-                                                                let sel_consented: bool = req_consented && build_q && match own.custody.kind {
+                                                                let sel_consented: bool8 = req_consented && build_q && match own.custody.kind {
                                                                     2u8 -> own.purpose == PURPOSE_BUILD,
                                                                     1u8 -> true,
-                                                                    0u8 -> consent_allows_lib,
+                                                                    0u8 -> consent_allows_lib == true,
                                                                     _ -> false
                                                                 };
-                                                                let ok_edge: bool = match sel_consented {
+                                                                let ok_edge: bool8 = match sel_consented {
                                                                     true -> true,
                                                                     _ ->
                                                                         match q.purpose == PURPOSE_BUILD {
@@ -2551,11 +2551,11 @@ public machine admit_selection_questions_with_consent_slice(
 public machine admit_selection_questions_with_consent(
     m: @SelectionModuleView,
     p: @SelectionPacket,
-    has_build_scope: bool,
+    has_build_scope: bool8,
     build_scope: @|ds|::PackageDeclarationScope,
-    has_product_scope: bool,
+    has_product_scope: bool8,
     product_scope: @|ds|::PackageDeclarationScope,
-    has_consent: bool,
+    has_consent: bool8,
     consent: @InvocationConsentTable,
     sc: @mutable ValidateScratch
 ) -> u8 {
@@ -2727,7 +2727,7 @@ public machine normalize_u64_ids(
         xs: @[u64],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= n && n <= xs.length
         terminates by n - i {
         transition i < n {
@@ -2744,7 +2744,7 @@ public machine normalize_u64_ids(
         xs: @[u64],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= n && n <= xs.length
         terminates by n - i {
         transition i < n {

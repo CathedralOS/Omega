@@ -11,10 +11,10 @@ public machine payload_history_classify_call_write_effect(
 }
 
 public machine payload_history_should_skip_derivation(
-    has_storage_derivations: bool,
-    is_storage_derivation_hit: bool,
-    is_producer_dest: bool
-) -> bool {
+    has_storage_derivations: bool8,
+    is_storage_derivation_hit: bool8,
+    is_producer_dest: bool8
+) -> bool8 {
     |contract_at_cut|::should_skip_derivation(has_storage_derivations, is_storage_derivation_hit, is_producer_dest)
 }
 

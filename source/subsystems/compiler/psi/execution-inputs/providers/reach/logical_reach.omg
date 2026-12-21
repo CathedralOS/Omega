@@ -24,7 +24,7 @@ public const INTERP_ERR_NO_EXTERNAL_BACKING: u8 = 3u8;
 public data CallableBoundaryImpl [copy] {
     boundary: u32;
     machine_id: u32;
-    has_callable_formal: bool;
+    has_callable_formal: bool8;
 }
 
 public data BindingPair [copy] {
@@ -33,21 +33,21 @@ public data BindingPair [copy] {
 }
 
 public data SelectedRootOrderResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine binding_pair_lt(
     a: BindingPair,
     b: BindingPair
-) -> bool {
+) -> bool8 {
     a.boundary < b.boundary || (a.boundary == b.boundary && a.machine_id < b.machine_id)
 }
 
 public machine binding_pair_eq(
     a: BindingPair,
     b: BindingPair
-) -> bool {
+) -> bool8 {
     a.boundary == b.boundary && a.machine_id == b.machine_id
 }
 
@@ -74,7 +74,7 @@ public machine sort_and_dedup_bindings(
         xs: @[BindingPair],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= xs.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -217,7 +217,7 @@ public machine advance_binding_closure_step(
     machine has_competing_boundary(
         xs: @[BindingPair],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= xs.length
         terminates by xs.length - i {
         transition i < xs.length {
@@ -234,7 +234,7 @@ public machine advance_binding_closure_step(
         a: @[BindingPair],
         b: @[BindingPair],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         terminates by a.length - i {
         match a.length != b.length {
@@ -255,7 +255,7 @@ public machine advance_binding_closure_step(
     machine previous_retained(
         prev: @[BindingPair],
         nxt: @[BindingPair]
-    ) -> bool {
+    ) -> bool8 {
         match prev.length == 0u64 {
             true -> true,
             _ ->
@@ -275,7 +275,7 @@ public machine advance_binding_closure_step(
         nxt: @[BindingPair],
         pi: u64,
         ni: u64
-    ) -> bool
+    ) -> bool8
         requires pi <= prev.length && ni <= nxt.length
         terminates by nxt.length - ni {
         transition pi < prev.length {
@@ -328,7 +328,7 @@ public machine order_selected_provider_roots(
         xs: @[CallableBoundaryImpl],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= xs.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -349,7 +349,7 @@ public machine order_selected_provider_roots(
         target: u32,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         terminates by span {
         transition span > 0u64 {
             false -> false,
@@ -387,7 +387,7 @@ public machine order_selected_provider_roots(
     machine req_contains_bounded(
         reqs: @[u32],
         target: u32
-    ) -> bool
+    ) -> bool8
         requires reqs.length > 0u64 {
         let first: u32 = reqs[0u64];
         match target <= first {
@@ -410,7 +410,7 @@ public machine order_selected_provider_roots(
     machine req_contains(
         reqs: @[u32],
         target: u32
-    ) -> bool {
+    ) -> bool8 {
         match reqs.length == 0u64 {
             true -> false,
             _ ->
@@ -460,7 +460,7 @@ public machine order_selected_provider_roots(
     machine root_lt(
         a: CallableBoundaryImpl,
         b: CallableBoundaryImpl
-    ) -> bool {
+    ) -> bool8 {
         let a_cf: u8 = match a.has_callable_formal {
             true -> 1u8,
             _ -> 0u8
@@ -563,8 +563,8 @@ public machine order_selected_provider_roots(
 
 // Mirrors `logical_reach.rs::admit_interpreted_providers` entry and provider admission gates.
 public machine check_interpreted_provider_admission(
-    has_target_selections: bool,
-    entry_is_machine: bool,
+    has_target_selections: bool8,
+    entry_is_machine: bool8,
     composition_mode: u8,
     realization_kind: u8
 ) -> u8 {
@@ -590,7 +590,7 @@ public machine check_interpreted_provider_admission(
 // `logical_reach.rs::InvokedMachineSet`.
 public data InvokedMachineSet [copy] {
     dense_words: [u64; 4];
-    has_overflow: bool;
+    has_overflow: bool8;
 }
 
 public machine invoked_machine_set_new(
@@ -625,7 +625,7 @@ machine probe_invoked_overflow_contains(
     machine_id: u64,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires machine_id >= 256u64
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
@@ -658,7 +658,7 @@ machine probe_invoked_overflow_insert(
     machine_id: u64,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires machine_id >= 256u64
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
@@ -707,7 +707,7 @@ public machine invoked_machine_set_contains(
     invoked: @InvokedMachineSet,
     overflow_slots: @[u64],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     match machine_id < 256u64 {
         true -> {
             let word_index: u64 = machine_id >> 6u64;
@@ -729,7 +729,7 @@ public machine invoked_machine_set_insert(
     invoked: @mutable InvokedMachineSet,
     overflow_slots: @mutable [u64],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     match machine_id < 256u64 {
         true -> {
             let word_index: u64 = machine_id >> 6u64;

@@ -10,9 +10,9 @@ use observations.omg;
 use outgoing_operations.omg;
 
 public machine uses_default_product_entry(
-    has_default_main: bool,
-    is_shared_library: bool
-) -> bool {
+    has_default_main: bool8,
+    is_shared_library: bool8
+) -> bool8 {
     |checked_product|::uses_default_product_entry(has_default_main, is_shared_library)
 }
 
@@ -23,12 +23,12 @@ public machine observation_exited(
 }
 
 public machine classify_outgoing_boundary(
-    has_imported_component: bool,
-    has_local_adapter: bool,
+    has_imported_component: bool8,
+    has_local_adapter: bool8,
     plan_binding_kind: u8,
-    has_replaceable_selection: bool,
-    has_native_binding: bool,
-    service_reach_is_installation_bound: bool
+    has_replaceable_selection: bool8,
+    has_native_binding: bool8,
+    service_reach_is_installation_bound: bool8
 ) -> |outgoing_operations|::BoundaryClassificationResult {
     |outgoing_operations|::classify_outgoing_boundary(
         has_imported_component,

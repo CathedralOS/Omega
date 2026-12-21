@@ -35,10 +35,10 @@ public data PartialHelperEntry [copy] {
 
 public data ComplexityReport [copy] {
     schedule_marker: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry_machine_index: u64;
     entry_machine_id: u64;
-    has_budget: bool;
+    has_budget: bool8;
     budget: u64;
     status: u8;
     bound: |work_algebra|::WorkBound;
@@ -47,11 +47,11 @@ public data ComplexityReport [copy] {
     step_limit: u64;
     cleanup_call_notes: u64;
     partial_helper_count: u64;
-    partial_helpers_truncated: bool;
+    partial_helpers_truncated: bool8;
 }
 
 public data RenderOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written_length: u64;
 }
 
@@ -59,7 +59,7 @@ public data RenderOutcome [copy] {
 // entry. Keep its bounds with the report so the next analysis can reuse the
 // name table without copying the entry or parsing the rendered text.
 public data RenderedReport [copy] {
-    ok: bool;
+    ok: bool8;
     written_length: u64;
     selection_start: u64;
     selection_end: u64;
@@ -113,7 +113,7 @@ const TARJAN_MAX_EDGES: u64 = 4194304u64;
 data TarjanPopOutcome [copy] {
     new_tarjan_top: u64;
     scc_size: u64;
-    has_self_loop: bool;
+    has_self_loop: bool8;
 }
 
 machine zero_tarjan_scratch_loop(
@@ -172,7 +172,7 @@ machine pop_tarjan_scc_loop(
     root_node: u64,
     tarjan_top: u64,
     scc_size: u64,
-    has_self_loop: bool
+    has_self_loop: bool8
 ) -> TarjanPopOutcome
     requires tarjan_top <= tarjan_stack.length
     terminates by tarjan_top {
@@ -185,7 +185,7 @@ machine pop_tarjan_scc_loop(
         false -> {
             let next_top: u64 = tarjan_top - 1u64;
             let member: u64 = tarjan_stack[next_top];
-            let member_has_self_loop: bool = match member < flags_scratch.length {
+            let member_has_self_loop: bool8 = match member < flags_scratch.length {
                 true -> {
                     let old_flags: u8 = flags_scratch[member];
                     flags_scratch[member] = old_flags & TARJAN_CLEAR_ON_STACK_MASK;
@@ -194,7 +194,7 @@ machine pop_tarjan_scc_loop(
                 false -> false
             };
             let next_size: u64 = scc_size +| 1u64;
-            let next_self_loop: bool = has_self_loop || member_has_self_loop;
+            let next_self_loop: bool8 = has_self_loop || member_has_self_loop;
             transition member == root_node {
                 true -> TarjanPopOutcome {
                         new_tarjan_top: next_top,
@@ -247,7 +247,7 @@ machine tarjan_cycle_dfs_loop(
     dfs_top: u64,
     tarjan_top: u64,
     next_disc_id: u64,
-    found_cycle_scc: bool,
+    found_cycle_scc: bool8,
     remaining_steps: u64
 ) -> u8
     requires blocks_start <=
@@ -479,7 +479,7 @@ machine tarjan_cycle_dfs_loop(
                                                         0u64,
                                                         false
                                                     );
-                                                    let is_cycle_scc: bool = pop_res.scc_size >= 2u64 || pop_res.has_self_loop;
+                                                    let is_cycle_scc: bool8 = pop_res.scc_size >= 2u64 || pop_res.has_self_loop;
                                                     transition is_cycle_scc {
                                                         true -> {
                                                             transition found_cycle_scc {
@@ -745,7 +745,7 @@ machine clear_summary_table_loop(
 
 data PartialHelpersResult [copy] {
     count: u64;
-    truncated: bool;
+    truncated: bool8;
     remaining_fuel: u64;
 }
 
@@ -948,12 +948,12 @@ public machine analyze_complexity_program_slices(
     view_args: @[|paths|::StructuralViewArg],
     cleanup_actions: @[|paths|::CleanupAction],
     cycle_blocks: @[u64],
-    has_entry: bool,
+    has_entry: bool8,
     entry_machine_index: u64,
     entry_machine_id: u64,
-    has_budget: bool,
+    has_budget: bool8,
     budget: u64,
-    has_analysis_limit: bool,
+    has_analysis_limit: bool8,
     analysis_limit: u64,
     config: |paths|::WalkConfig,
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
@@ -1112,12 +1112,12 @@ public machine analyze_complexity_program(
     view_args: @[|paths|::StructuralViewArg],
     cleanup_actions: @[|paths|::CleanupAction],
     cycle_blocks: @[u64],
-    has_entry: bool,
+    has_entry: bool8,
     entry_machine_index: u64,
     entry_machine_id: u64,
-    has_budget: bool,
+    has_budget: bool8,
     budget: u64,
-    has_analysis_limit: bool,
+    has_analysis_limit: bool8,
     analysis_limit: u64,
     config: |paths|::WalkConfig,
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
@@ -1161,7 +1161,7 @@ public machine analyze_complexity_program(
 
 machine report_is_complete_for_review(
     report: @ComplexityReport
-) -> bool {
+) -> bool8 {
     transition !report.has_entry || report.status != |work_algebra|::STATUS_OK {
         true -> false,
         false -> {
@@ -1182,8 +1182,8 @@ public machine review_complexity_reports(
     transition !report_is_complete_for_review(current) || !report_is_complete_for_review(baseline) {
         true -> |work_algebra|::REVIEW_INCOMPLETE,
         false -> {
-            let budget_equal: bool = current.has_budget == baseline.has_budget && (!current.has_budget || current.budget == baseline.budget);
-            let evidence_equal: bool = current.schedule_marker == baseline.schedule_marker && current.has_entry == baseline.has_entry && current.entry_machine_id == baseline.entry_machine_id
+            let budget_equal: bool8 = current.has_budget == baseline.has_budget && (!current.has_budget || current.budget == baseline.budget);
+            let evidence_equal: bool8 = current.schedule_marker == baseline.schedule_marker && current.has_entry == baseline.has_entry && current.entry_machine_id == baseline.entry_machine_id
                 && budget_equal && current.cleanup_call_notes == baseline.cleanup_call_notes && |work_algebra|::bound_equal(current.bound, baseline.bound);
             |work_algebra|::review_against(current.conclusion, baseline.conclusion, evidence_equal)
         }
@@ -1217,7 +1217,7 @@ public machine review_reason_text(
 }
 
 data WriteCursor [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -1249,7 +1249,7 @@ machine append_bytes(
     out: @mutable [u8],
     cursor: WriteCursor,
     text: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
@@ -1309,7 +1309,7 @@ machine append_u64(
     out: @mutable [u8],
     cursor: WriteCursor,
     value: u64,
-    write_output: bool
+    write_output: bool8
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
@@ -1344,7 +1344,7 @@ machine append_entry_identity(
     name_bytes: @[u8],
     name_starts: @[u64],
     name_lengths: @[u64],
-    write_output: bool
+    write_output: bool8
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
@@ -1369,7 +1369,7 @@ machine append_bound_expression(
     out: @mutable [u8],
     cursor: WriteCursor,
     bound: |work_algebra|::WorkBound,
-    write_output: bool
+    write_output: bool8
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
@@ -1397,7 +1397,7 @@ machine append_partial_helpers_loop(
     name_bytes: @[u8],
     name_starts: @[u64],
     name_lengths: @[u64],
-    write_output: bool
+    write_output: bool8
 ) -> WriteCursor
     requires cursor.written <= out.length
     requires helper_count <= partial_helpers.length
@@ -1442,7 +1442,7 @@ machine render_complexity_report_inner(
     name_lengths: @[u64],
     partial_helpers: @[PartialHelperEntry],
     out: @mutable [u8],
-    write_output: bool
+    write_output: bool8
 ) -> RenderedReport
     ensures result.written_length <= out.length {
     let bounded_helper_count: u64 = match report.partial_helper_count <= partial_helpers.length {
@@ -1607,7 +1607,7 @@ public machine render_complexity_report(
 machine render_complexity_review_line_inner(
     review_code: u8,
     out: @mutable [u8],
-    write_output: bool
+    write_output: bool8
 ) -> RenderOutcome
     ensures result.written_length <= out.length {
     transition review_code > |work_algebra|::REVIEW_EVIDENCE_CHANGED {

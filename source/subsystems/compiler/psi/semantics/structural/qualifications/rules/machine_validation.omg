@@ -25,8 +25,8 @@ public data DisplayedDomain [copy] {
 }
 
 public data ByteJudgmentResult [copy] {
-    has_byte_domain: bool;
-    established: bool;
+    has_byte_domain: bool8;
+    established: bool8;
 }
 
 public data ProvisionalZeroRow [copy] {
@@ -39,14 +39,14 @@ public data StorageUseRow [copy] {
     root: u64;
     block_id: u64;
     op_id: u64;
-    is_owned_aggregate_init: bool;
-    is_terminator: bool;
+    is_owned_aggregate_init: bool8;
+    is_terminator: bool8;
 }
 
 public machine displayed_domain_eq(
     left: DisplayedDomain,
     right: DisplayedDomain
-) -> bool {
+) -> bool8 {
     left.domain == right.domain && left.subject == right.subject
 }
 
@@ -55,7 +55,7 @@ public machine displayed_list_contains_loop(
     count: u64,
     target: DisplayedDomain,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= list.length
     terminates by list.length - idx {
     transition (idx >= count || idx >= list.length) {
@@ -101,7 +101,7 @@ public machine any_removed_loop(
     shown: @[DisplayedDomain],
     shown_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= held.length
     terminates by held.length - idx {
     transition (idx >= held_count || idx >= held.length) {
@@ -123,7 +123,7 @@ public machine any_removed_has_access_rules_loop(
     shown: @[DisplayedDomain],
     shown_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= held.length
     terminates by held.length - idx {
     transition (idx >= held_count || idx >= held.length) {
@@ -188,8 +188,8 @@ public machine validate_added_domains_loop(
                         true -> CHANGE_ABSENT_DOMAIN,
                         false -> {
                             let decl: |dr|::DomainDeclRow = domains[pos];
-                            let has_est: bool = |sq|::u64_slice_contains(established_domains, 0u64, established_count, entry.domain);
-                            let is_fwd: bool = |sq|::u64_slice_contains(forwarded_domains, 0u64, forwarded_count, entry.domain);
+                            let has_est: bool8 = |sq|::u64_slice_contains(established_domains, 0u64, established_count, entry.domain);
+                            let is_fwd: bool8 = |sq|::u64_slice_contains(forwarded_domains, 0u64, forwarded_count, entry.domain);
                             transition (!decl.has_establishment_routes) {
                                 true -> {
                                     transition (has_est) {
@@ -274,7 +274,7 @@ public machine added_contains_domain_loop(
     shown_count: u64,
     target_domain: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= shown.length
     terminates by shown.length - idx {
     transition (idx >= shown_count || idx >= shown.length) {
@@ -297,7 +297,7 @@ public machine any_extra_establishment_loop(
     established_domains: @[u64],
     established_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= established_domains.length
     terminates by established_domains.length - idx {
     transition (idx >= established_count || idx >= established_domains.length) {
@@ -314,7 +314,7 @@ public machine any_extra_establishment_loop(
 public machine validate_change(
     domains: @[|dr|::DomainDeclRow],
     domain_count: u64,
-    projected_unchanged: bool,
+    projected_unchanged: bool8,
     held: @[DisplayedDomain],
     held_count: u64,
     shown: @[DisplayedDomain],
@@ -330,7 +330,7 @@ public machine validate_change(
         true -> CHANGE_PROJECTED_CHANGED,
         false -> {
             let added_count: u64 = count_added_loop(held, held_count, shown, shown_count, 0u64, 0u64);
-            let removed: bool = any_removed_loop(held, held_count, shown, shown_count, 0u64);
+            let removed: bool8 = any_removed_loop(held, held_count, shown, shown_count, 0u64);
             transition ((added_count == 0u64) == !removed) {
                 true -> CHANGE_NOT_STRICT_ADD_OR_ERASE,
                 false -> {
@@ -399,8 +399,8 @@ public machine byte_change_judgment_loop(
     shown_count: u64,
     supplied_mask: u64,
     idx: u64,
-    has_byte: bool,
-    established: bool
+    has_byte: bool8,
+    established: bool8
 ) -> ByteJudgmentResult
     requires idx <= shown.length
     terminates by shown.length - idx {
@@ -428,7 +428,7 @@ public machine byte_change_judgment_loop(
                     transition (pos < domain_count && pos < domains.length && domains[pos].has_byte_predicate) {
                         true -> {
                             let req_mask: u64 = mask_for_pos(required_masks, pos);
-                            let implies: bool = (supplied_mask & req_mask) == req_mask;
+                            let implies: bool8 = (supplied_mask & req_mask) == req_mask;
                             byte_change_judgment_loop(
                                 domains,
                                 domain_count,
@@ -501,9 +501,9 @@ public machine validate_provisional_uses_loop(
     prov_count: u64,
     uses: @[StorageUseRow],
     use_count: u64,
-    delivered: @mutable [bool],
+    delivered: @mutable [bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= uses.length
     terminates by uses.length - idx {
     transition (idx >= use_count || idx >= uses.length) {
@@ -534,10 +534,10 @@ public machine validate_provisional_uses_loop(
 }
 
 public machine all_delivered_loop(
-    delivered: @[bool],
+    delivered: @[bool8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= delivered.length
     terminates by delivered.length - idx {
     transition (idx >= count || idx >= delivered.length) {
@@ -556,8 +556,8 @@ public machine validate_provisional_uses(
     prov_count: u64,
     uses: @[StorageUseRow],
     use_count: u64,
-    delivered: @mutable [bool]
-) -> bool {
+    delivered: @mutable [bool8]
+) -> bool8 {
     transition (prov_count == 0u64) {
         true -> true,
         false -> {

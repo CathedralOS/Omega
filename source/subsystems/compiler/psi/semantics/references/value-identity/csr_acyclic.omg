@@ -49,7 +49,7 @@ public machine check_csr_acyclic_into(
         edge_targets: @[u64],
         cursor: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= end
         requires end <= edge_targets.length
         terminates by end - cursor {
@@ -68,7 +68,7 @@ public machine check_csr_acyclic_into(
         edge_offsets: @[u64],
         edge_targets: @[u64],
         node: u64
-    ) -> bool
+    ) -> bool8
         requires node_count < edge_offsets.length
         requires node <= node_count
         terminates by node_count - node {
@@ -198,9 +198,9 @@ public machine check_csr_acyclic(
 public machine require_acyclic_relevant_csr_into(
     node_count: u64,
     entry: u64,
-    relevant_nodes: @[bool],
+    relevant_nodes: @[bool8],
     edges: @[|vi|::CutEdge],
-    relevant_edges: @[bool],
+    relevant_edges: @[bool8],
     indegree: @mutable [u64],
     outdegree: @mutable [u64],
     edge_offsets: @mutable [u64],
@@ -217,7 +217,7 @@ public machine require_acyclic_relevant_csr_into(
                 false -> {
                     zero_u64(indegree, node_count, 0u64);
                     zero_u64(outdegree, node_count, 0u64);
-                    let ok: bool = count_degrees(node_count, relevant_nodes, edges, relevant_edges, indegree, outdegree, 0u64);
+                    let ok: bool8 = count_degrees(node_count, relevant_nodes, edges, relevant_edges, indegree, outdegree, 0u64);
                     match !ok {
                         true -> |vi|::ACYCLIC_EDGE_NO_TARGET,
                         false -> {
@@ -254,7 +254,7 @@ public machine require_acyclic_relevant_csr_into(
 
     machine count_relevant_nodes(
         node_count: u64,
-        relevant_nodes: @[bool],
+        relevant_nodes: @[bool8],
         idx: u64,
         acc: u64
     ) -> u64
@@ -276,13 +276,13 @@ public machine require_acyclic_relevant_csr_into(
 
     machine count_degrees(
         node_count: u64,
-        relevant_nodes: @[bool],
+        relevant_nodes: @[bool8],
         edges: @[|vi|::CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         indegree: @mutable [u64],
         outdegree: @mutable [u64],
         ei: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= relevant_nodes.length
         requires edges.length <= relevant_edges.length
         requires node_count <= indegree.length
@@ -358,9 +358,9 @@ public machine require_acyclic_relevant_csr_into(
 
     machine scatter_targets(
         node_count: u64,
-        relevant_nodes: @[bool],
+        relevant_nodes: @[bool8],
         edges: @[|vi|::CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         cursors: @mutable [u64],
         edge_targets: @mutable [u64],
         ei: u64
@@ -401,7 +401,7 @@ public machine require_acyclic_relevant_csr_into(
 
 machine expand_csr_mask(
     mask: u64,
-    out: @mutable [bool],
+    out: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -428,8 +428,8 @@ public machine require_acyclic_relevant_csr(
     match node_count == 0u64 || node_count > |vi|::MAX_POSITIONS || edges.length > |vi|::MAX_EDGES {
         true -> |vi|::ACYCLIC_CROSSES_CYCLE,
         false -> {
-            mutable rel_nodes: [bool; 16];
-            mutable rel_edges: [bool; 32];
+            mutable rel_nodes: [bool8; 16];
+            mutable rel_edges: [bool8; 32];
             mutable indegree: [u64; 16];
             mutable outdegree: [u64; 16];
             mutable edge_offsets: [u64; 17];

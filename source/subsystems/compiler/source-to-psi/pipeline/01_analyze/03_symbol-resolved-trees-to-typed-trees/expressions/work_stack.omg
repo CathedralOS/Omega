@@ -63,7 +63,7 @@ data ExprWorkStack {
 data LocalTypeContext {
     machine_symbol: u32;
     machine_result: u32;
-    in_const_declaration: bool;
+    in_const_declaration: bool8;
     predicate: |rel|::PageHandle;
     return_type: |rel|::PageHandle;
     table: |local_ty|::LocalTypeTable;
@@ -162,7 +162,7 @@ machine push_stmt_handles_reverse(
         handles: @[|rel|::PageHandle],
         base: u64,
         remaining: u64,
-        tail: bool,
+        tail: bool8,
         expected_return_ty: u32,
         stack: @mutable ExprWorkStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
@@ -462,7 +462,7 @@ machine push_exit(
 // Guards attached directly to a single destructure live on the pattern.
 machine push_patterns(
     tables: @|trees|::SyntaxTreeTables,
-    terminal: bool,
+    terminal: bool8,
     subjects: |rel|::PageHandleSpan,
     patterns: |rel|::PageHandleSpan,
     remaining: u32,

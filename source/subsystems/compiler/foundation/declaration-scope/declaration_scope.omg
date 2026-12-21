@@ -53,7 +53,7 @@ public data PackageDeclarationScope {
 }
 
 public data PackageLabelResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -212,7 +212,7 @@ machine scope_packages_strictly_sorted_loop(
     scope: @PackageDeclarationScope,
     count: u64,
     package_index: u64
-) -> bool
+) -> bool8
     requires count <= 64u64 && package_index >= 1u64 && package_index <= count
     terminates by count - package_index {
     match package_index < count {
@@ -347,7 +347,7 @@ machine sort_dedup_scope_packages(
 machine scope_append_package_compacting(
     scope: @mutable PackageDeclarationScope,
     key: |prov|::PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     let n: u64 = match scope.count <= 64u64 {
         true -> scope.count,
         _ -> 64u64
@@ -384,7 +384,7 @@ public machine scope_from_direct_dependencies(
     packages: @[|prov|::PackageKeyIdentity],
     edge_reqs: @[|prov|::PackageKeyIdentity],
     edge_owners: @[|prov|::PackageKeyIdentity]
-) -> bool
+) -> bool8
     requires edge_reqs.length == edge_owners.length {
     scope_clear(scope);
     match append_all(scope, packages, 0u64) {
@@ -405,7 +405,7 @@ public machine scope_from_direct_dependencies(
         scope: @mutable PackageDeclarationScope,
         pkgs: @[|prov|::PackageKeyIdentity],
         package_index: u64
-    ) -> bool
+    ) -> bool8
         requires package_index <= pkgs.length
         terminates by pkgs.length - package_index {
         transition package_index < pkgs.length {
@@ -463,7 +463,7 @@ public machine scope_allows_declaration_selection(
     scope: @PackageDeclarationScope,
     requester: |prov|::PackageKeyIdentity,
     owner: |prov|::PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     let ri: u64 = scope_find_package(scope, requester);
     let oi: u64 = scope_find_package(scope, owner);
     match ri < 64u64 && oi < 64u64 {
@@ -498,9 +498,9 @@ public machine scope_owner_count(
 }
 
 public machine scope_require_current(
-    has_previous: bool,
+    has_previous: bool8,
     previous: @PackageDeclarationScope,
-    has_current: bool,
+    has_current: bool8,
     current: @PackageDeclarationScope,
     requesters: @[|prov|::PackageKeyIdentity]
 ) -> u8 {
@@ -514,7 +514,7 @@ public machine scope_require_current(
     }
 
     machine check_requesters(
-        has_prev: bool,
+        has_prev: bool8,
         prev: @PackageDeclarationScope,
         curr: @PackageDeclarationScope,
         reqs: @[|prov|::PackageKeyIdentity],
@@ -565,7 +565,7 @@ public machine scope_require_current(
         prev_mask: u64,
         grant_index: u64,
         pn: u64
-    ) -> bool
+    ) -> bool8
         requires grant_index <= pn && pn <= 64u64
         terminates by pn - grant_index {
         transition grant_index < pn {
@@ -588,7 +588,7 @@ public machine scope_require_current(
 public machine require_declaration_selection(
     requester: DeclarationCustody,
     owner: DeclarationCustody,
-    has_scope: bool,
+    has_scope: bool8,
     scope: @PackageDeclarationScope
 ) -> u8 {
     let req: AuthorityRequestResult = declaration_authority_request(requester, owner);
@@ -619,8 +619,8 @@ public machine require_declaration_selection(
 // - if `!has_name_table`: `package <hex64>`
 public machine format_package_label(
     identity: |prov|::PackageKeyIdentity,
-    has_name_table: bool,
-    has_name: bool,
+    has_name_table: bool8,
+    has_name: bool8,
     name: @[u8],
     out: @mutable [u8]
 ) -> PackageLabelResult {
@@ -681,7 +681,7 @@ public data PackageNameEntry [copy] {
 }
 
 public data PackageNameTable {
-    active: bool;
+    active: bool8;
     count: u64;
     byte_len: u64;
     entries: [PackageNameEntry; 64];
@@ -723,13 +723,13 @@ public machine name_table_insert(
     table: @mutable PackageNameTable,
     key: |prov|::PackageKeyIdentity,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let n: u64 = match table.count <= NAME_TABLE_MAX_ENTRIES {
         true -> table.count,
         _ -> NAME_TABLE_MAX_ENTRIES
     };
     mutable header: PackageNameTableHeader = PackageNameTableHeader { active: table.active, count: n, byte_len: table.byte_len };
-    let ok: bool = name_table_insert_slice(@mutable header, @mutable table.entries[..], @mutable table.bytes[..], key, name);
+    let ok: bool8 = name_table_insert_slice(@mutable header, @mutable table.entries[..], @mutable table.bytes[..], key, name);
     match ok {
         true -> {
             table.count = header.count;
@@ -765,7 +765,7 @@ public data PackageDeclarationScopeHeader [copy] {
 }
 
 public data PackageNameTableHeader [copy] {
-    active: bool;
+    active: bool8;
     count: u64;
     byte_len: u64;
 }
@@ -780,7 +780,7 @@ public machine scope_words_per_row(
 }
 
 data CheckedMulScope [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -803,7 +803,7 @@ machine scope_slice_bitset_valid(
     header: @PackageDeclarationScopeHeader,
     package_capacity: u64,
     allow_words_len: u64
-) -> bool
+) -> bool8
     ensures !result || header.count <= package_capacity {
     match header.count <= package_capacity && header.words_per_row == scope_words_per_row(header.count) {
         false -> false,
@@ -819,7 +819,7 @@ machine scope_slice_bit_is_set(
     words_per_row: u64,
     row_index: u64,
     column_index: u64
-) -> bool {
+) -> bool8 {
     let max_u64: u64 = 18446744073709551615u64;
     let word_offset: u64 = column_index / 64u64;
     let bit_offset: u64 = column_index & 63u64;
@@ -953,7 +953,7 @@ machine scope_packages_strictly_sorted_slice_loop(
     packages: @[|prov|::PackageKeyIdentity],
     package_count: u64,
     package_index: u64
-) -> bool
+) -> bool8
     requires package_count <= packages.length && package_index >= 1u64 && package_index <= package_count
     terminates by package_count - package_index {
     match package_index < package_count {
@@ -1086,7 +1086,7 @@ machine scope_append_package_compacting_slice(
     packages: @mutable [|prov|::PackageKeyIdentity],
     current_count: @mutable u64,
     key: |prov|::PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     let count: u64 = $current_count;
     match count > packages.length {
         true -> false,
@@ -1137,7 +1137,7 @@ public machine scope_from_direct_dependencies_slices(
     packages: @[|prov|::PackageKeyIdentity],
     edge_requesters: @[|prov|::PackageKeyIdentity],
     edge_owners: @[|prov|::PackageKeyIdentity]
-) -> bool
+) -> bool8
     requires edge_requesters.length == edge_owners.length {
     header.count = 0u64;
     header.words_per_row = 0u64;
@@ -1171,7 +1171,7 @@ public machine scope_from_direct_dependencies_slices(
         current_count: @mutable u64,
         packages: @[|prov|::PackageKeyIdentity],
         package_index: u64
-    ) -> bool
+    ) -> bool8
         requires package_index <= packages.length
         terminates by packages.length - package_index {
         transition package_index < packages.length {
@@ -1236,7 +1236,7 @@ public machine scope_allows_declaration_selection_slices(
     allow_words: @[u64],
     requester: |prov|::PackageKeyIdentity,
     owner: |prov|::PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     match scope_slice_bitset_valid(header, packages.length, allow_words.length) {
         false -> false,
         true -> {
@@ -1314,11 +1314,11 @@ public machine scope_owner_count_slices(
 }
 
 public machine scope_require_current_slices(
-    has_previous: bool,
+    has_previous: bool8,
     previous_header: @PackageDeclarationScopeHeader,
     previous_packages: @[|prov|::PackageKeyIdentity],
     previous_allow_words: @[u64],
-    has_current: bool,
+    has_current: bool8,
     current_header: @PackageDeclarationScopeHeader,
     current_packages: @[|prov|::PackageKeyIdentity],
     current_allow_words: @[u64],
@@ -1368,7 +1368,7 @@ public machine scope_require_current_slices(
     }
 
     machine check_requesters_slice(
-        has_previous: bool,
+        has_previous: bool8,
         previous_header: @PackageDeclarationScopeHeader,
         previous_packages: @[|prov|::PackageKeyIdentity],
         previous_allow_words: @[u64],
@@ -1455,7 +1455,7 @@ public machine scope_require_current_slices(
         current_allow_words: @[u64],
         current_row: u64,
         grant_index: u64
-    ) -> bool
+    ) -> bool8
         requires previous_header.count <= previous_packages.length
         requires current_header.count <= current_packages.length
         requires grant_index <= previous_header.count
@@ -1507,7 +1507,7 @@ public machine scope_require_current_slices(
 public machine require_declaration_selection_slices(
     requester: DeclarationCustody,
     owner: DeclarationCustody,
-    has_scope: bool,
+    has_scope: bool8,
     header: @PackageDeclarationScopeHeader,
     packages: @[|prov|::PackageKeyIdentity],
     allow_words: @[u64]
@@ -1649,7 +1649,7 @@ public machine name_table_append_unsorted_slice(
     bytes: @mutable [u8],
     key: |prov|::PackageKeyIdentity,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let byte_len: u64 = header.byte_len;
     let entry_count: u64 = header.count;
     match entry_count < entries.length && byte_len <= bytes.length && name.length <= bytes.length - byte_len {
@@ -1667,7 +1667,7 @@ public machine name_table_append_unsorted_slice(
 public machine name_table_finalize_slices(
     header: @mutable PackageNameTableHeader,
     entries: @mutable [PackageNameEntry]
-) -> bool {
+) -> bool8 {
     let entry_count: u64 = header.count;
     match entry_count <= entries.length {
         false -> false,
@@ -1685,7 +1685,7 @@ public machine name_table_finalize_slices(
     machine name_entry_is_less(
         left: PackageNameEntry,
         right: PackageNameEntry
-    ) -> bool {
+    ) -> bool8 {
         let key_order: i8 = |prov|::package_key_cmp(left.id, right.id);
         match key_order != 0i8 {
             true -> key_order < 0i8,
@@ -1812,7 +1812,7 @@ public machine name_table_insert_slice(
     bytes: @mutable [u8],
     key: |prov|::PackageKeyIdentity,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let byte_len: u64 = header.byte_len;
     let entry_count: u64 = header.count;
     match entry_count <= entries.length && byte_len <= bytes.length && name.length <= bytes.length - byte_len {

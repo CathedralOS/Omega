@@ -43,15 +43,15 @@ public data ChargeOutcome [copy] {
 
 // External payment source state (mirrors `WorkPayment` trait for bounded/refusable payers).
 public data PaymentSource [copy] {
-    bounded: bool;
+    bounded: bool8;
     available_units: u64;
     charged_units: u64;
 }
 
 public data WorkMeter {
     schedule: |sch|::WorkSchedule;
-    has_budget: bool;
-    track_sites: bool;
+    has_budget: bool8;
+    track_sites: bool8;
     work_remaining: u64;
     usage: WorkUsage;
     payment: PaymentSource;
@@ -71,7 +71,7 @@ public machine payment_with_limit(
 machine payment_try_pay(
     p: @mutable PaymentSource,
     units: u64
-) -> bool {
+) -> bool8 {
     transition p.bounded && p.available_units < units {
         true -> false,
         _ -> {
@@ -152,7 +152,7 @@ public machine usage_at(
 public machine usage_eq(
     a: @WorkUsage,
     b: @WorkUsage
-) -> bool {
+) -> bool8 {
     a.schedule.valid == b.schedule.valid && a.schedule.marker == b.schedule.marker && a.total_units == b.total_units && |attr|::attr_map_eq(
         @a.attribution,
         @b.attribution
@@ -229,7 +229,7 @@ public machine meter_init_budget_only(
 public machine meter_init_with_payment(
     m: @mutable WorkMeter,
     payment: PaymentSource,
-    has_budget: bool,
+    has_budget: bool8,
     work_remaining: u64
 ) {
     let sched: |sch|::WorkSchedule = |sch|::work_schedule_current();
@@ -304,7 +304,7 @@ public machine meter_charge_edge(
         edges: @[u64],
         target: u64,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edges.length
         terminates by edges.length - edge_index {
         transition edge_index < edges.length {
@@ -528,7 +528,7 @@ public machine meter_charge_site(
                                     },
                                     _ -> {
                                         let slot: u64 = |attr|::sparse_lower_bound(@m.usage.attribution.sparse_ops[..], len, id);
-                                        let found_existing: bool = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
+                                        let found_existing: bool8 = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
                                             true -> m.usage.attribution.sparse_ops[slot].id == id,
                                             _ -> false
                                         };
@@ -731,7 +731,7 @@ public machine meter_charge_site(
                                     },
                                     _ -> {
                                         let slot: u64 = |attr|::sparse_lower_bound(@m.usage.attribution.sparse_edges[..], len, id);
-                                        let found_existing: bool = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
+                                        let found_existing: bool8 = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
                                             true -> m.usage.attribution.sparse_edges[slot].id == id,
                                             _ -> false
                                         };

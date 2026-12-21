@@ -28,7 +28,7 @@ public data ReturnEdgeRange [copy] {
 machine seg_eq(
     a: ClaimPathSeg,
     b: ClaimPathSeg
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -38,7 +38,7 @@ machine path_prefix_step(
     b_start: u64,
     idx: u64,
     prefix_len: u64
-) -> bool
+) -> bool8
     requires idx <= prefix_len
     requires a_start <= segs.length
     requires prefix_len <= segs.length - a_start
@@ -60,7 +60,7 @@ machine segs_kinds_valid_step(
     segs: @[ClaimPathSeg],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= segs.length
     terminates by end - idx {
@@ -78,7 +78,7 @@ machine segs_kinds_valid_step(
 machine claim_path_valid(
     segs: @[ClaimPathSeg],
     p: ClaimPathRange
-) -> bool {
+) -> bool8 {
     transition p.start <= segs.length {
         false -> false,
         true -> {
@@ -94,7 +94,7 @@ public machine claim_paths_equal(
     segs: @[ClaimPathSeg],
     a: ClaimPathRange,
     b: ClaimPathRange
-) -> bool {
+) -> bool8 {
     transition a.len != b.len || !claim_path_valid(segs, a) || !claim_path_valid(segs, b) {
         true -> false,
         false -> {
@@ -112,7 +112,7 @@ public machine claim_paths_may_overlap(
     segs: @[ClaimPathSeg],
     left: ClaimPathRange,
     right: ClaimPathRange
-) -> bool {
+) -> bool8 {
     transition !claim_path_valid(segs, left) || !claim_path_valid(segs, right) {
         true -> true,
         false -> {
@@ -134,7 +134,7 @@ machine pair_overlap_inner_step(
     j: u64,
     len: u64,
     segs: @[ClaimPathSeg]
-) -> bool
+) -> bool8
     requires i < len
     requires j <= len
     requires len <= paths.length
@@ -155,7 +155,7 @@ machine pair_overlap_outer_step(
     i: u64,
     len: u64,
     segs: @[ClaimPathSeg]
-) -> bool
+) -> bool8
     requires i <= len
     requires len <= paths.length
     terminates by len - i {
@@ -174,7 +174,7 @@ public machine catalogue_has_overlapping_paths(
     paths: @[ClaimPathRange],
     len: u64,
     segs: @[ClaimPathSeg]
-) -> bool
+) -> bool8
     requires len <= paths.length {
     pair_overlap_outer_step(paths, 0u64, len, segs)
 }
@@ -183,7 +183,7 @@ machine path_has_case_step(
     segs: @[ClaimPathSeg],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= segs.length
     terminates by end - idx {
@@ -201,7 +201,7 @@ machine path_has_case_step(
 machine path_is_unconditional(
     segs: @[ClaimPathSeg],
     p: ClaimPathRange
-) -> bool {
+) -> bool8 {
     transition p.start <= segs.length {
         false -> false,
         true -> {
@@ -221,7 +221,7 @@ machine catalogue_contains_path_step(
     len: u64,
     segs: @[ClaimPathSeg],
     target: ClaimPathRange
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= cat.length
     terminates by len - idx {
@@ -241,7 +241,7 @@ machine catalogue_has_dups_step(
     i: u64,
     len: u64,
     segs: @[ClaimPathSeg]
-) -> bool
+) -> bool8
     requires i <= len
     requires len <= cat.length
     terminates by len - i {
@@ -288,7 +288,7 @@ machine return_has_dup_path_before_step(
     end: u64,
     segs: @[ClaimPathSeg],
     target: ClaimPathRange
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= bindings.length
     terminates by end - idx {
@@ -313,11 +313,11 @@ machine check_one_return_step(
     idx: u64,
     end: u64,
     segs: @[ClaimPathSeg],
-    has_prev: bool,
+    has_prev: bool8,
     prev_claim: u32,
     uncond_expected: u64,
     uncond_seen: u64
-) -> bool
+) -> bool8
     requires cat_len <= cat.length
     requires start <= idx
     requires idx <= end
@@ -329,7 +329,7 @@ machine check_one_return_step(
         },
         false -> {
             let b: ReturnClaimBindingRow = bindings[idx];
-            let claim_ok: bool = !has_prev || prev_claim < b.claim_id;
+            let claim_ok: bool8 = !has_prev || prev_claim < b.claim_id;
             let bp: ClaimPathRange = ClaimPathRange { start: b.path_start, len: b.path_len };
             transition !claim_ok {
                 true -> false,
@@ -394,7 +394,7 @@ machine check_returns_step(
     bindings: @[ReturnClaimBindingRow],
     segs: @[ClaimPathSeg],
     uncond_expected: u64
-) -> bool
+) -> bool8
     requires cat_len <= cat.length
     requires idx <= ret_ranges_len
     requires ret_ranges_len <= ret_ranges.length
@@ -409,7 +409,7 @@ machine check_returns_step(
                     transition r.len <= bindings.length - r.start {
                         false -> false,
                         true -> {
-                            let ok: bool = check_one_return_step(
+                            let ok: bool8 = check_one_return_step(
                                 cat,
                                 cat_len,
                                 bindings,
@@ -439,7 +439,7 @@ machine catalogue_all_paths_valid_step(
     idx: u64,
     len: u64,
     segs: @[ClaimPathSeg]
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= cat.length
     terminates by len - idx {
@@ -462,7 +462,7 @@ public machine result_claim_paths_match_returns(
     ret_ranges_len: u64,
     bindings: @[ReturnClaimBindingRow],
     segs: @[ClaimPathSeg]
-) -> bool
+) -> bool8
     requires cat_len <= cat.length
     requires ret_ranges_len <= ret_ranges.length {
     transition !catalogue_all_paths_valid_step(cat, 0u64, cat_len, segs) || catalogue_has_dups_step(cat, 0u64, cat_len, segs) {

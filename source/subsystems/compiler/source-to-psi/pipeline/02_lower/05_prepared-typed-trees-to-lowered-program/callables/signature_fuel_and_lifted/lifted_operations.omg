@@ -77,39 +77,39 @@ public machine lift_err_capacity(
 }
 
 public data LiftArgSpec [copy] {
-    is_formal: bool;
+    is_formal: bool8;
     formal_slot: u64;
     computed_entry: u64;
 }
 
 public data LiftFormalSpec [copy] {
     entry: u64;
-    is_quotient: bool;
+    is_quotient: bool8;
     carrier: u64;
     relation: u64;
 }
 
 public data LiftShapeMeta [copy] {
-    public_has_ensures: bool;
-    public_has_structural: bool;
-    public_has_result: bool;
-    private_has_result: bool;
+    public_has_ensures: bool8;
+    public_has_structural: bool8;
+    public_has_result: bool8;
+    private_has_result: bool8;
     private_requires_count: u64;
-    private_has_membership_requires: bool;
-    is_define: bool;
+    private_has_membership_requires: bool8;
+    is_define: bool8;
     result_spec: LiftFormalSpec;
-    result_is_data_set: bool;
+    result_is_data_set: bool8;
     value_entry: u64;
 }
 
 public data LiftShapeInput [copy] {
-    public_has_ensures: bool;
-    public_has_structural: bool;
-    public_has_result: bool;
-    private_has_result: bool;
+    public_has_ensures: bool8;
+    public_has_structural: bool8;
+    public_has_result: bool8;
+    private_has_result: bool8;
     private_requires_count: u64;
-    private_has_membership_requires: bool;
-    is_define: bool;
+    private_has_membership_requires: bool8;
+    is_define: bool8;
     formal_count: u64;
     formals: [LiftFormalSpec; 4];
     param_count: u64;
@@ -117,40 +117,40 @@ public data LiftShapeInput [copy] {
     arg_count: u64;
     args: [LiftArgSpec; 4];
     result_spec: LiftFormalSpec;
-    result_is_data_set: bool;
+    result_is_data_set: bool8;
     value_entry: u64;
 }
 
 public data LiftShapeResult [copy] {
     status: u64;
-    bijective: bool;
+    bijective: bool8;
     class_param_count: u64;
     distinct_class_formals: u64;
-    result_is_class: bool;
-    has_computed_args: bool;
-    skipped_scope_alloc: bool;
+    result_is_class: bool8;
+    has_computed_args: bool8;
+    skipped_scope_alloc: bool8;
 }
 
 public data LiftFunctionInput [copy] {
     shape: LiftShapeInput;
     congruence_law_count: u64;
-    congruence_pointwise: bool;
+    congruence_pointwise: bool8;
     congruence_premise_count: u64;
-    has_transport: bool;
+    has_transport: bool8;
     transport_law_count: u64;
     public_requires_count: u64;
 }
 
 public data LiftFunctionResult [copy] {
     status: u64;
-    used_pair_lift: bool;
-    reused_inner_sections: bool;
+    used_pair_lift: bool8;
+    reused_inner_sections: bool8;
     sealed_laws: u64;
     owed_laws: u64;
 }
 
 machine clear_bool_scratch(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -166,10 +166,10 @@ machine clear_bool_scratch(
 }
 
 machine all_received_loop(
-    received: @[bool],
+    received: @[bool8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= received.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -186,16 +186,16 @@ machine check_lift_args_slice_loop(
     formals: @[LiftFormalSpec],
     param_entries: @[u64],
     args: @[LiftArgSpec],
-    received: @mutable [bool],
-    class_seen: @mutable [bool],
-    bijective: @mutable bool,
-    define_order_ok: @mutable bool,
-    has_computed: @mutable bool,
+    received: @mutable [bool8],
+    class_seen: @mutable [bool8],
+    bijective: @mutable bool8,
+    define_order_ok: @mutable bool8,
+    has_computed: @mutable bool8,
     class_params: @mutable u64,
     distinct_count: @mutable u64,
     status: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires args.length == param_entries.length
     requires formals.length <= received.length
     requires formals.length <= class_seen.length
@@ -206,7 +206,7 @@ machine check_lift_args_slice_loop(
         false -> {
             let arg: LiftArgSpec = args[idx];
             let inner: u64 = param_entries[idx];
-            let step_ok: bool = match arg.is_formal {
+            let step_ok: bool8 = match arg.is_formal {
                 false -> {
                     $bijective = false;
                     $define_order_ok = false;
@@ -296,8 +296,8 @@ public machine analyze_lift_shape_with_slices(
     formals: @[LiftFormalSpec],
     param_entries: @[u64],
     args: @[LiftArgSpec],
-    received_scratch: @mutable [bool],
-    class_seen_scratch: @mutable [bool]
+    received_scratch: @mutable [bool8],
+    class_seen_scratch: @mutable [bool8]
 ) -> LiftShapeResult {
     transition meta.public_has_ensures || meta.public_has_structural {
         true ->
@@ -337,9 +337,9 @@ public machine analyze_lift_shape_with_slices(
                         false -> {
                             clear_bool_scratch(received_scratch, formals.length, 0u64);
                             clear_bool_scratch(class_seen_scratch, formals.length, 0u64);
-                            mutable bijective: bool = true;
-                            mutable define_order_ok: bool = true;
-                            mutable has_computed: bool = false;
+                            mutable bijective: bool8 = true;
+                            mutable define_order_ok: bool8 = true;
+                            mutable has_computed: bool8 = false;
                             mutable class_params: u64 = 0u64;
                             mutable distinct_count: u64 = 0u64;
                             mutable status: u64 = lift_ok();
@@ -357,7 +357,7 @@ public machine analyze_lift_shape_with_slices(
                                 @mutable status,
                                 0u64
                             );
-                            let full_bijective: bool = bijective && all_received_loop(@received_scratch[..], formals.length, 0u64);
+                            let full_bijective: bool8 = bijective && all_received_loop(@received_scratch[..], formals.length, 0u64);
                             match status == lift_ok() {
                                 false ->
                                     LiftShapeResult {
@@ -394,8 +394,8 @@ public machine analyze_lift_shape_with_slices(
                                                         skipped_scope_alloc: !has_computed
                                                     },
                                                 true -> {
-                                                    let res_same: bool = meta.result_spec.entry == meta.value_entry;
-                                                    let res_quot: bool = !res_same && meta.result_spec.is_quotient && meta.result_spec.carrier == meta.value_entry;
+                                                    let res_same: bool8 = meta.result_spec.entry == meta.value_entry;
+                                                    let res_quot: bool8 = !res_same && meta.result_spec.is_quotient && meta.result_spec.carrier == meta.value_entry;
                                                     match res_same || res_quot {
                                                         false ->
                                                             LiftShapeResult {
@@ -476,8 +476,8 @@ public machine analyze_lift_shape(
             },
         true -> {
             let meta: LiftShapeMeta = lift_meta_from_input(input);
-            mutable received: [bool; 4];
-            mutable class_seen: [bool; 4];
+            mutable received: [bool8; 4];
+            mutable class_seen: [bool8; 4];
             analyze_lift_shape_with_slices(
                 @meta,
                 @input.formals[0u64..input.formal_count],
@@ -494,10 +494,10 @@ public machine analyze_lift_shape(
 public machine plan_lifted_function_from_shape(
     sr: LiftShapeResult,
     private_requires_count: u64,
-    private_has_membership_requires: bool,
-    result_is_data_set: bool,
+    private_has_membership_requires: bool8,
+    result_is_data_set: bool8,
     congruence_law_count: u64,
-    congruence_pointwise: bool,
+    congruence_pointwise: bool8,
     congruence_premise_count: u64
 ) -> LiftFunctionResult {
     match sr.status == lift_ok() {
@@ -559,7 +559,7 @@ public machine plan_lifted_function_from_shape(
                                                         owed_laws: 0u64
                                                     },
                                                 true -> {
-                                                    let pair: bool = sr.distinct_class_formals == 2u64;
+                                                    let pair: bool8 = sr.distinct_class_formals == 2u64;
                                                     LiftFunctionResult {
                                                         status: lift_ok(),
                                                         used_pair_lift: pair,
@@ -598,9 +598,9 @@ public machine plan_lifted_function(
 public machine plan_lifted_obligations_from_shape(
     sr: LiftShapeResult,
     private_requires_count: u64,
-    is_define: bool,
+    is_define: bool8,
     congruence_law_count: u64,
-    has_transport: bool,
+    has_transport: bool8,
     transport_law_count: u64,
     public_requires_count: u64
 ) -> LiftFunctionResult {

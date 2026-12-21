@@ -143,7 +143,7 @@ machine storage_parameter_coordinate(
     input: @|canon|::CanonicalPublishInput,
     storage: u64,
     access: u8,
-    is_mutable: bool,
+    is_mutable: bool8,
     output: @mutable [u8],
     writer: @mutable |identity|::Writer
 )
@@ -175,7 +175,7 @@ machine storage_parameter_coordinate(
                         _ -> {}
                     };
                     // Primitive and array storage already carry a type coordinate.
-                    let named: bool = !ts.has_type_coordinate && ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                    let named: bool8 = !ts.has_type_coordinate && ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
                     match named {
                         true -> |identity|::append(output, writer, "named(name("),
                         false -> {}
@@ -270,7 +270,7 @@ machine intern_formals(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64
-) -> bool
+) -> bool8
     requires index < |canon|::CANONICAL_MAX_MACHINES {
     let first: u64 = input.machines[index].first_param;
     let count: u64 = input.machines[index].param_count;
@@ -285,7 +285,7 @@ machine intern_formals(
         first_param: u64,
         count: u64,
         param_offset: u64
-    ) -> bool
+    ) -> bool8
         requires param_offset <= count, first_param <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first_param
         terminates by count - param_offset {
         transition param_offset == count {
@@ -310,7 +310,7 @@ machine intern_declaration(
     path: @[u8],
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index < |canon|::CANONICAL_MAX_MACHINES, first <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
@@ -367,7 +367,7 @@ machine intern_declaration(
         path: @[u8],
         nominal: @[u8],
         callable: @[u8]
-    ) -> bool
+    ) -> bool8
         requires index < |canon|::CANONICAL_MAX_MACHINES {
         mutable text: [u8; 8192];
         mutable entry_path: [u8; 8192];
@@ -406,7 +406,7 @@ machine intern_declaration(
 
 data Declaration [copy] {
     case Scalar;
-    case Helper(installed: bool);
+    case Helper(installed: bool8);
     case Policy(entry: u64);
 }
 
@@ -431,8 +431,8 @@ machine intern_helper(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64,
     path: @[u8],
-    installed: bool
-) -> bool
+    installed: bool8
+) -> bool8
     requires index < |canon|::CANONICAL_MAX_MACHINES {
     let leaf: u64 = |side_table|::leaf_start(path, path.length);
     mutable bytes: [u8; 8192];

@@ -17,7 +17,7 @@ use signatures_and_lifetimes.omg as cs_sl;
 
 public machine cs_is_plain_qualified_identifier_path(
     path_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |cs_inv|::is_plain_qualified_identifier_path(path_bytes)
 }
 
@@ -47,9 +47,9 @@ public machine cs_verify_named_implementation_namespace_path(
 }
 
 public machine cs_assign_call_use_contract(
-    is_new_use: bool,
-    existing_binding_valid: bool,
-    previous_assigned_valid: bool,
+    is_new_use: bool8,
+    existing_binding_valid: bool8,
+    previous_assigned_valid: bool8,
     previous_assigned_contract: u32,
     resolved_contract: u32
 ) -> |cs_rci|::BindUseOutcome {
@@ -57,8 +57,8 @@ public machine cs_assign_call_use_contract(
 }
 
 public machine cs_classify_named_requirement_contract_eligibility(
-    owner_matches_lexical_owner: bool,
-    has_lifetime_parameters: bool,
+    owner_matches_lexical_owner: bool8,
+    has_lifetime_parameters: bool8,
     trait_type_param_kinds: @[u32]
 ) -> u32 {
     |cs_rc|::classify_named_requirement_contract_eligibility(owner_matches_lexical_owner, has_lifetime_parameters, trait_type_param_kinds)

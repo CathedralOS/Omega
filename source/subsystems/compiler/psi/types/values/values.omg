@@ -41,7 +41,7 @@ public machine psi_types_values_restore_opaque_storage_shapes_into(
     saved: @[|opq|::SavedOpaqueShape],
     types: @mutable [|opq|::StructuralTypeRow],
     types_len: u64,
-    seen_slots: @mutable [bool]
+    seen_slots: @mutable [bool8]
 ) -> u8
     requires types_len <= types.length {
     |opq|::restore_opaque_storage_shapes_into(header, saved, types, types_len, seen_slots)
@@ -50,12 +50,12 @@ public machine psi_types_values_restore_opaque_storage_shapes_into(
 public machine psi_types_values_resolved_segment_eq(
     l: |pl|::ResolvedSegment,
     r: |pl|::ResolvedSegment
-) -> bool {
+) -> bool8 {
     |pl|::resolved_segment_eq(l, r)
 }
 
 public machine psi_types_values_param_is_unqualified_root(
     p: |sig|::StructuralParamDecl
-) -> bool {
+) -> bool8 {
     |sig|::param_is_unqualified_root(p)
 }

@@ -53,15 +53,15 @@ public machine admit_block_invariant(
     match header_block == 0u64 || header_block > block_count || header_block == entry_block {
         true -> ARRIVAL_ERR_BAD_HEADER,
         false -> {
-            let scoped_ok: bool = check_predicate_scope(0u64, predicate_value_count, header_block, predicate_values, value_origins);
+            let scoped_ok: bool8 = check_predicate_scope(0u64, predicate_value_count, header_block, predicate_values, value_origins);
             match !scoped_ok {
                 true -> ARRIVAL_ERR_OUT_OF_SCOPE,
                 false -> {
-                    let coverage_ok: bool = check_arrival_edge_coverage(incoming_edges, incoming_count, arrivals, arrival_count, scratch_edges);
+                    let coverage_ok: bool8 = check_arrival_edge_coverage(incoming_edges, incoming_count, arrivals, arrival_count, scratch_edges);
                     match !coverage_ok {
                         true -> ARRIVAL_ERR_EDGE_COVERAGE,
                         false -> {
-                            let binding_ok: bool = check_arrival_bindings(0u64, arrival_count, header_block, arrivals, obligations, edge_dest_blocks);
+                            let binding_ok: bool8 = check_arrival_bindings(0u64, arrival_count, header_block, arrivals, obligations, edge_dest_blocks);
                             match binding_ok {
                                 true -> ARRIVAL_OK,
                                 false -> ARRIVAL_ERR_MISMATCHED_OBLIGATION
@@ -80,7 +80,7 @@ machine check_predicate_scope(
     header_block: u64,
     predicate_values: @[u64],
     value_origins: @[ValueOriginRow]
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= predicate_values.length
     terminates by count - idx {
@@ -88,7 +88,7 @@ machine check_predicate_scope(
         true -> true,
         false -> {
             let val_id: u64 = predicate_values[idx];
-            let ok: bool = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
+            let ok: bool8 = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
                 true -> {
                     let origin: ValueOriginRow = value_origins[val_id - 1u64];
                     match origin.kind {
@@ -118,11 +118,11 @@ machine check_arrival_edge_coverage(
     arrivals: @[ArrivalRow],
     arrival_count: u64,
     scratch_edges: @mutable [u64]
-) -> bool
+) -> bool8
     requires incoming_count <= incoming_edges.length
     requires arrival_count <= arrivals.length
     requires arrival_count <= scratch_edges.length {
-    let fast_match: bool = match incoming_count == arrival_count {
+    let fast_match: bool8 = match incoming_count == arrival_count {
         true -> arrivals_match_incoming_exact(0u64, incoming_count, incoming_edges, arrivals),
         false -> false
     };
@@ -141,7 +141,7 @@ machine arrivals_match_incoming_exact(
     count: u64,
     incoming_edges: @[u64],
     arrivals: @[ArrivalRow]
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= incoming_edges.length
     requires count <= arrivals.length
@@ -180,7 +180,7 @@ machine u64_is_sorted(
     buf: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length
     requires idx >= 1u64
     requires idx <= count
@@ -319,7 +319,7 @@ machine verify_incoming_each_once(
     incoming_edges: @[u64],
     sorted_declared: @[u64],
     declared_count: u64
-) -> bool
+) -> bool8
     requires idx <= incoming_count
     requires incoming_count <= incoming_edges.length
     requires declared_count <= sorted_declared.length
@@ -329,7 +329,7 @@ machine verify_incoming_each_once(
         false -> {
             let edge: u64 = incoming_edges[idx];
             let start: u64 = partition_point_u64(sorted_declared, 0u64, declared_count, edge);
-            let found_exact_once: bool = match start < declared_count && start < sorted_declared.length && sorted_declared[start] == edge {
+            let found_exact_once: bool8 = match start < declared_count && start < sorted_declared.length && sorted_declared[start] == edge {
                 true -> {
                     match start < 18446744073709551615u64 && start + 1u64 < declared_count && start + 1u64 < sorted_declared.length && sorted_declared[start + 1u64] == edge {
                         true -> false,
@@ -353,7 +353,7 @@ machine check_arrival_bindings(
     arrivals: @[ArrivalRow],
     obligations: @[ObligationRow],
     edge_dest_blocks: @[u64]
-) -> bool
+) -> bool8
     requires idx <= arrival_count
     requires arrival_count <= arrivals.length
     terminates by arrival_count - idx {
@@ -361,14 +361,14 @@ machine check_arrival_bindings(
         true -> true,
         false -> {
             let arr: ArrivalRow = arrivals[idx];
-            let obl_ok: bool = match arr.obligation_id > 0u64 && arr.obligation_id - 1u64 < obligations.length {
+            let obl_ok: bool8 = match arr.obligation_id > 0u64 && arr.obligation_id - 1u64 < obligations.length {
                 true -> {
                     let row: ObligationRow = obligations[arr.obligation_id - 1u64];
                     row.kind == OBLIGATION_ARRIVAL_INVARIANT && row.edge_id == arr.edge_id
                 },
                 false -> false
             };
-            let dest_ok: bool = match arr.edge_id > 0u64 && arr.edge_id - 1u64 < edge_dest_blocks.length {
+            let dest_ok: bool8 = match arr.edge_id > 0u64 && arr.edge_id - 1u64 < edge_dest_blocks.length {
                 true -> {
                     edge_dest_blocks[arr.edge_id - 1u64] == header_block
                 },

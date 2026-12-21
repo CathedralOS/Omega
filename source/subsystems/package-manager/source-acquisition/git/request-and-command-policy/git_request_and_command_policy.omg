@@ -109,14 +109,14 @@ public machine zero64(
 
 machine is_revision_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 47u8 || b == 46u8 || b == 95u8 || b == 45u8
 }
 
 machine ends_with_dot_lock_slice(
     buf: @[u8],
     end: u64
-) -> bool {
+) -> bool8 {
     transition (end >= 5u64 && end <= buf.length) {
         false -> false,
         true -> {
@@ -179,7 +179,7 @@ public machine validate_git_revision_slice(
                     let first: u8 = buf[0u64];
                     let last_idx: u64 = buf.length - 1u64;
                     let last: u8 = buf[last_idx];
-                    let bad_edge: bool = first == 45u8 || first == 47u8 || first == 46u8 || last == 47u8 || last == 46u8;
+                    let bad_edge: bool8 = first == 45u8 || first == 47u8 || first == 46u8 || last == 47u8 || last == 46u8;
                     transition (bad_edge) {
                         true -> RevisionCheckResult { err: REV_INVALID, passes: 1u64 },
                         false -> {
@@ -217,15 +217,15 @@ public machine validate_git_revision(
 public machine transport_permits(
     active: u64,
     target: u64,
-    allow_test_file: bool
-) -> bool {
-    let net_ok: bool = (active == TRANSPORT_HTTPS || active == TRANSPORT_SSH) && (target == TRANSPORT_HTTPS || target == TRANSPORT_SSH);
-    let file_ok: bool = allow_test_file && active == TRANSPORT_FILE && target == TRANSPORT_FILE;
+    allow_test_file: bool8
+) -> bool8 {
+    let net_ok: bool8 = (active == TRANSPORT_HTTPS || active == TRANSPORT_SSH) && (target == TRANSPORT_HTTPS || target == TRANSPORT_SSH);
+    let file_ok: bool8 = allow_test_file && active == TRANSPORT_FILE && target == TRANSPORT_FILE;
     net_ok || file_ok
 }
 
 machine bool_to_allow(
-    flag: bool
+    flag: bool8
 ) -> u64 {
     transition (flag) {
         true -> ALLOW_ALWAYS,
@@ -235,7 +235,7 @@ machine bool_to_allow(
 
 public machine sealed_transport_policy(
     active: u64,
-    allow_test_file: bool
+    allow_test_file: bool8
 ) -> SealedTransportPolicy {
     SealedTransportPolicy {
         allow_file: bool_to_allow(transport_permits(active, TRANSPORT_FILE, allow_test_file)),
@@ -266,7 +266,7 @@ public machine reconcile_git_command_result(
 public machine reconcile_git_cache_operation_result(
     operation_outcome: u64,
     namespace_outcome: u64,
-    has_invalidation: bool,
+    has_invalidation: bool8,
     invalidation_outcome: u64
 ) -> u64 {
     transition (namespace_outcome != OUTCOME_OK) {

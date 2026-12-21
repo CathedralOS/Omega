@@ -12,8 +12,8 @@ public data Failure [copy] {
     case PsiWorkExhausted;
     case PsiFailed;
     case PsiIncomplete;
-    case Expectations(psi: |streams|::Report, native: |streams|::Report, compared: bool, verdict: u8, offset: u64);
-    case NativeUnavailable(required: bool);
+    case Expectations(psi: |streams|::Report, native: |streams|::Report, compared: bool8, verdict: u8, offset: u64);
+    case NativeUnavailable(required: bool8);
     case RequiresBuild;
     case NativeUnsupported;
     case NativeEmissionFailed;
@@ -33,7 +33,7 @@ public data Failure [copy] {
 public machine partial(
     psi: Failure,
     native: Failure,
-    compare: bool
+    compare: bool8
 ) -> Failure {
     Failure::Expectations {
         psi: psi_report(psi),

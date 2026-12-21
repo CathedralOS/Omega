@@ -34,7 +34,7 @@ public const MEMBER_ACTION_REFUSE_MEMBER_AFTER_NESTED: u64 = 15u64;
 public machine classify_data_member_introducer(
     leading_word: u64,
     following_token: u64,
-    after_nested_declaration: bool
+    after_nested_declaration: bool8
 ) -> u64 {
     match leading_word {
         // MEMBER_WORD_PUBLIC
@@ -106,11 +106,11 @@ public machine classify_data_member_introducer(
 public data Scope [copy] {
     first: u64;
     retired: u64;
-    payload: bool;
-    fields: bool;
-    cases: bool;
-    plain: bool;
-    numbered: bool;
+    payload: bool8;
+    fields: bool8;
+    cases: bool8;
+    plain: bool8;
+    numbered: bool8;
     duplicate: |numbers|::OptU64;
 }
 
@@ -149,7 +149,7 @@ public machine record(
     table: @|trees|::SyntaxTreeTables,
     scope: Scope,
     identity: |numbers|::OptU64,
-    retired: bool,
+    retired: bool8,
     retired_end: u64
 ) -> Scope {
     mutable next: Scope = scope;
@@ -161,7 +161,7 @@ public machine record(
     };
     match identity.some && !scope.duplicate.some {
         true -> {
-            let collision: bool = seen_live(table, scope, identity.value, end) || match scope.payload {
+            let collision: bool8 = seen_live(table, scope, identity.value, end) || match scope.payload {
                 true -> seen_retired(@table.retired_payload_fields, scope.retired, identity.value, retired_end),
                 false -> seen_retired(@table.retired_members, scope.retired, identity.value, retired_end)
             };
@@ -182,7 +182,7 @@ machine seen_live(
     scope: Scope,
     number: u64,
     end: u64
-) -> bool
+) -> bool8
     terminates by end {
     transition end > scope.first {
         false -> false,
@@ -205,7 +205,7 @@ machine seen_retired(
     first: u64,
     number: u64,
     end: u64
-) -> bool
+) -> bool8
     terminates by end {
     transition end > first && end <= page.values.length {
         false -> false,

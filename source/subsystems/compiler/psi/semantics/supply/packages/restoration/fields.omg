@@ -20,26 +20,26 @@ public const ACCESS_CHECK_ERR_UNOPENED_ELEMENT: u8 = 2u8;
 public const ACCESS_CHECK_ERR_UNOPENED_CANONICAL: u8 = 3u8;
 
 public data FieldOpeningInput [copy] {
-    has_package_schema: bool;
+    has_package_schema: bool8;
     field_kind: u8;
-    callable_contract_present: bool;
-    structural_type_found: bool;
-    structural_is_copyable: bool;
-    structural_is_reference: bool;
-    uses_any_witness: bool;
+    callable_contract_present: bool8;
+    structural_type_found: bool8;
+    structural_is_copyable: bool8;
+    structural_is_reference: bool8;
+    uses_any_witness: bool8;
 }
 
 public data StorageUseRow [copy] {
     kind: u8;
-    enters_package: bool;
-    matches_tested_invoke_arg: bool;
-    canonical_enters_opening_field: bool;
+    enters_package: bool8;
+    matches_tested_invoke_arg: bool8;
+    canonical_enters_opening_field: bool8;
 }
 
 // 1:1 with `fields::field_needs_opening`.
 public machine field_needs_opening(
     inp: FieldOpeningInput
-) -> bool {
+) -> bool8 {
     transition inp.has_package_schema {
         false -> false,
         true -> {
@@ -63,10 +63,10 @@ public machine field_needs_opening(
 
 // 1:1 with `fields::enters_package` empty-schemas / empty-operand fast path.
 public machine enters_package_fast_skip(
-    schemas_empty: bool,
-    path_empty: bool,
-    has_explicit_field: bool
-) -> bool {
+    schemas_empty: bool8,
+    path_empty: bool8,
+    has_explicit_field: bool8
+) -> bool8 {
     schemas_empty || (path_empty && !has_explicit_field)
 }
 
@@ -74,7 +74,7 @@ machine check_uses_loop(
     uses: @[StorageUseRow],
     idx: u64,
     event_kind: u8,
-    has_checked_store_type: bool
+    has_checked_store_type: bool8
 ) -> u8
     requires idx <= uses.length
     terminates by uses.length - idx {
@@ -86,7 +86,7 @@ machine check_uses_loop(
                     transition u.enters_package {
                         false -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type),
                         true -> {
-                            let allowed: bool = event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_store_type) || (event_kind == EVENT_INVOKE
+                            let allowed: bool8 = event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_store_type) || (event_kind == EVENT_INVOKE
                                 && u.matches_tested_invoke_arg);
                             transition allowed {
                                 true -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type),
@@ -117,10 +117,10 @@ machine check_uses_loop(
 // 1:1 with `fields::check_field_accesses` including empty-schemas fast skip
 // and `ReleaseReference` hidden-reference exemption.
 public machine check_field_accesses(
-    schemas_empty: bool,
-    is_release_ref_hidden_field: bool,
+    schemas_empty: bool8,
+    is_release_ref_hidden_field: bool8,
     event_kind: u8,
-    has_checked_store_type: bool,
+    has_checked_store_type: bool8,
     uses: @[StorageUseRow]
 ) -> u8 {
     transition schemas_empty || is_release_ref_hidden_field {

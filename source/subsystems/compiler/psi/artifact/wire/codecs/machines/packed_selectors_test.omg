@@ -11,7 +11,7 @@ public trait PackedSelectorTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -31,7 +31,7 @@ machine check_family(
 )
     terminates by selector
     crashes? Trap {
-    let reserved: bool = (operation == 148 && (selector == 3 || selector == 7)) || (operation == 149 && (selector == 1 || selector == 2 || selector == 4));
+    let reserved: bool8 = (operation == 148 && (selector == 3 || selector == 7)) || (operation == 149 && (selector == 1 || selector == 2 || selector == 4));
     let expected: u8 = match selector > last || reserved {
         true -> |codec|::CODEC_ERR_INVALID_TAG,
         false -> |codec|::CODEC_ERR_UNEXPECTED_END

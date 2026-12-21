@@ -83,7 +83,7 @@ public data ScalarViewLayout [copy] {
     // still describe the original backing, even after a second conversion.
     projected_size: u64;
     byte_origin: u64;
-    writable: bool;
+    writable: bool8;
     backing_bytes: u8;
     element_bytes: u8;
     tag: u8;
@@ -148,7 +148,7 @@ public data LeafCell [copy] {
 // Indexed by structural catalog slot. Only the first alternative's payload
 // participates in zero initialization of an ordinary sum or mixed record.
 public data ZeroShape [copy] {
-    shared_bytes: bool;
+    shared_bytes: bool8;
     fields_start: u64;
     fields_end: u64;
     payload_start: u64;
@@ -174,10 +174,10 @@ public data CallFrame [copy] {
     block_offset: u64;
     op_offset: u64;
     ops_remaining: u64;
-    no_normal: bool;
-    has_scalar_result: bool;
+    no_normal: bool8;
+    has_scalar_result: bool8;
     result_value_id: u64;
-    has_struct_result: bool;
+    has_struct_result: bool8;
     result_place_id: u64;
     // Last allocated root before binding this activation's arguments.
     root_base: u64;
@@ -235,7 +235,7 @@ public data InterpreterState {
     field_target_types: [u64; MAX_FIELD_MAP];
     field_widths: [u64; MAX_FIELD_MAP];
     field_layouts: [ScalarViewLayout; MAX_FIELD_MAP];
-    fields_resolved: bool;
+    fields_resolved: bool8;
     field_map_count: u64;
 
     array_type_ids: [u64; MAX_ARRAY_MAP];
@@ -281,32 +281,32 @@ public data InterpreterState {
 }
 
 public data ScalarLookupResult [copy] {
-    found: bool;
+    found: bool8;
     val: |vals|::ScalarVal;
 }
 
 public data PlaceLookupResult [copy] {
-    found: bool;
+    found: bool8;
     binding: PlaceBinding;
 }
 
 public data CaseLookupResult [copy] {
-    found: bool;
+    found: bool8;
     case_id: u64;
 }
 
 public data IndexLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data OffsetLookupResult [copy] {
-    found: bool;
+    found: bool8;
     offset: u64;
 }
 
 public data ArenaAllocResult [copy] {
-    ok: bool;
+    ok: bool8;
     offset: u64;
 }
 
@@ -344,7 +344,7 @@ machine path_tag(
 
 public machine starts_with_index(
     path: PathKey
-) -> bool {
+) -> bool8 {
     path.len > 0 && path_tag(path.tags, 0) == SEG_KIND_INDEX
 }
 
@@ -384,7 +384,7 @@ public machine path_equal_loop(
     a: PathKey,
     b: PathKey,
     i: u64
-) -> bool
+) -> bool8
     requires i <= MAX_PATH_DEPTH
     terminates by MAX_PATH_DEPTH - i {
     transition i >= (a.len as u64) || i >= MAX_PATH_DEPTH {
@@ -400,7 +400,7 @@ public machine path_equal_loop(
 public machine path_equal(
     a: PathKey,
     b: PathKey
-) -> bool {
+) -> bool8 {
     a.len == b.len && path_equal_loop(a, b, 0u64)
 }
 
@@ -542,7 +542,7 @@ public machine frame_set_scalar(
     vm: @mutable InterpreterState,
     value_id: u64,
     val: |vals|::ScalarVal
-) -> bool {
+) -> bool8 {
     transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
         false -> false,
         true -> {
@@ -646,7 +646,7 @@ machine frame_find_place_slot(
 public machine frame_release_place(
     vm: @mutable InterpreterState,
     place_id: u64
-) -> bool {
+) -> bool8 {
     let depth: u64 = vm.frame_depth;
     let end: u64 = vm.place_top;
     transition {
@@ -680,7 +680,7 @@ public machine frame_set_place(
     vm: @mutable InterpreterState,
     place_id: u64,
     binding: PlaceBinding
-) -> bool {
+) -> bool8 {
     transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
         false -> false,
         true -> {
@@ -794,7 +794,7 @@ public machine append_initial_scalar(
     root_id: u64,
     path: PathKey,
     val: |vals|::ScalarVal
-) -> bool {
+) -> bool8 {
     root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= MAX_PATH_DEPTH && append_leaf(
         vm,
         LeafCell { root_id: root_id, path: path, val: val, .. }
@@ -806,7 +806,7 @@ public machine append_initial_case(
     root_id: u64,
     path: PathKey,
     case_id: u64
-) -> bool {
+) -> bool8 {
     root_id != 0 && root_id == vm.next_root_id && vm.frame_depth == 0 && (path.len as u64) <= MAX_PATH_DEPTH && case_id != 0 && append_case(
         vm,
         CaseCell { root_id: root_id, path: path, case_id: case_id }
@@ -818,14 +818,14 @@ public machine cell_set(
     root_id: u64,
     path: PathKey,
     val: |vals|::ScalarVal
-) -> bool {
+) -> bool8 {
     write_leaf(vm, LeafCell { root_id: root_id, path: path, val: val,.. })
 }
 
 machine write_leaf(
     vm: @mutable InterpreterState,
     leaf: LeafCell
-) -> bool {
+) -> bool8 {
     transition vm.cell_count <= MAX_LEAF_CELLS {
         false -> false,
         true -> {
@@ -846,7 +846,7 @@ machine write_leaf(
 machine append_leaf(
     vm: @mutable InterpreterState,
     value: LeafCell
-) -> bool {
+) -> bool8 {
     let count: u64 = vm.cell_count;
     transition count < MAX_LEAF_CELLS {
         false -> false,
@@ -865,7 +865,7 @@ public machine bind_opaque_result(
     place_id: u64,
     type_id: u64,
     identity: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = vm.cell_count;
     let previous: u64 = vm.next_root_id;
     transition {
@@ -962,7 +962,7 @@ public machine case_set(
     root_id: u64,
     path: PathKey,
     case_id: u64
-) -> bool {
+) -> bool8 {
     transition vm.case_count <= MAX_CASE_CELLS {
         false -> false,
         true -> {
@@ -982,7 +982,7 @@ public machine case_set(
 machine append_case(
     vm: @mutable InterpreterState,
     value: CaseCell
-) -> bool {
+) -> bool8 {
     let count: u64 = vm.case_count;
     transition count < MAX_CASE_CELLS {
         false -> false,
@@ -1051,7 +1051,7 @@ machine path_has_prefix_loop(
     full: PathKey,
     prefix: PathKey,
     i: u64
-) -> bool
+) -> bool8
     requires i <= MAX_PATH_DEPTH
     terminates by MAX_PATH_DEPTH - i {
     transition i >= (prefix.len as u64) || i >= MAX_PATH_DEPTH {
@@ -1070,7 +1070,7 @@ machine fits_at_destination(
     path: PathKey,
     source: PathKey,
     destination: PathKey
-) -> bool {
+) -> bool8 {
     (destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= MAX_PATH_DEPTH
 }
 
@@ -1093,17 +1093,17 @@ machine copy_subtree_cells_loop(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey,
-    fresh_root: bool,
+    fresh_root: bool8,
     idx: u64,
     orig_count: u64
-) -> bool
+) -> bool8
     requires idx <= orig_count && orig_count <= MAX_LEAF_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
     terminates by orig_count - idx {
     transition idx >= orig_count {
         true -> true,
         false -> {
             let cell: LeafCell = vm.cells[idx];
-            let matched: bool = cell.root_id == src_root && cell.path.len >= src_prefix.len && path_has_prefix_loop(cell.path, src_prefix, 0u64);
+            let matched: bool8 = cell.root_id == src_root && cell.path.len >= src_prefix.len && path_has_prefix_loop(cell.path, src_prefix, 0u64);
             match matched {
                 false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
                 true -> {
@@ -1111,9 +1111,9 @@ machine copy_subtree_cells_loop(
                     mutable copy: LeafCell = cell;
                     copy.root_id = dst_root;
                     copy.path = path_append_suffix_loop(dst_prefix, cell.path, plen);
-                    let written: bool = fits_at_destination(cell.path, src_prefix, dst_prefix) && match fresh_root {
-                        true -> append_leaf(vm, copy),
-                        false -> write_leaf(vm, copy)
+                    let written: bool8 = fits_at_destination(cell.path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_leaf(vm, copy) == true,
+                        false -> write_leaf(vm, copy) == true
                     };
                     match written {
                         false -> false,
@@ -1134,8 +1134,8 @@ public machine store_payload(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey,
-    replace: bool
-) -> bool {
+    replace: bool8
+) -> bool8 {
     transition {
         src_root == 0 || dst_root == 0 || (src_prefix.len as u64) > MAX_PATH_DEPTH || (dst_prefix.len as u64) > MAX_PATH_DEPTH -> false,
         src_root == dst_root && path_equal(src_prefix, dst_prefix) -> replace,
@@ -1156,7 +1156,7 @@ public machine store_payload(
 machine has_prefix(
     path: PathKey,
     prefix: PathKey
-) -> bool {
+) -> bool8 {
     path.len >= prefix.len && path_has_prefix_loop(path, prefix, 0)
 }
 
@@ -1171,7 +1171,7 @@ machine contains_root(
     roots: @[u64],
     root: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.length
     terminates by roots.length - index {
     transition {
@@ -1186,7 +1186,7 @@ machine retires(
     backing: @[u64],
     root_id: u64,
     path: PathKey
-) -> bool {
+) -> bool8 {
     match scope {
         Retirement::Subtree { root, prefix } -> root_id == root && has_prefix(path, prefix),
         Retirement::Locals { base, result } -> root_id > base && root_id != result && !contains_root(backing, root_id, 0)
@@ -1208,7 +1208,7 @@ machine collect_backing(
     owner: u64,
     roots: @mutable BackingRoots,
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length
     terminates by fields.length - index {
     transition index == fields.length {
@@ -1216,7 +1216,7 @@ machine collect_backing(
         false -> {
             let root: u64 = fields[index].root_id;
             let child: u64 = fields[index].binding.root_id;
-            let kept: bool = match owner == 0 {
+            let kept: bool8 = match owner == 0 {
                 true -> root <= base || root == result,
                 false -> root == owner
             };
@@ -1242,7 +1242,7 @@ machine follow_backing(
     result: u64,
     roots: @mutable BackingRoots,
     index: u64
-) -> bool
+) -> bool8
     requires index <= MAX_BYTE_FIELDS
     terminates by MAX_BYTE_FIELDS - index {
     transition {
@@ -1262,8 +1262,8 @@ machine retire_payload(
     vm: @mutable InterpreterState,
     scope: Retirement,
     backing: @[u64],
-    replace: bool
-) -> bool {
+    replace: bool8
+) -> bool8 {
     let cells: u64 = vm.cell_count;
     let cases: u64 = vm.case_count;
     let views: u64 = vm.byte_field_count;
@@ -1278,13 +1278,13 @@ public machine pop_frame(
     vm: @mutable InterpreterState,
     index: u64,
     returned: u64
-) -> bool {
+) -> bool8 {
     transition {
         index >= vm.frames.length || vm.frame_depth != index + 1 -> false,
         _ -> {
             let frame: CallFrame = vm.frames[index];
             let base: u64 = frame.root_base;
-            let ok: bool = match {
+            let ok: bool8 = match {
                 frame.no_normal || base > vm.next_root_id -> false,
                 index == 0 || base == vm.next_root_id -> true,
                 vm.byte_field_count > vm.byte_fields.length -> false,
@@ -1295,7 +1295,7 @@ public machine pop_frame(
                     };
                     let count: u64 = vm.byte_field_count;
                     mutable roots: BackingRoots;
-                    let collected: bool = collect_backing(@vm.byte_fields[..count], base, result, 0, @mutable roots, 0) && follow_backing(
+                    let collected: bool8 = collect_backing(@vm.byte_fields[..count], base, result, 0, @mutable roots, 0) && follow_backing(
                         @vm.byte_fields[..count],
                         base,
                         result,
@@ -1323,11 +1323,11 @@ machine prepare_cells(
     vm: @mutable InterpreterState,
     scope: Retirement,
     backing: @[u64],
-    replace: bool,
+    replace: bool8,
     cursor: u64,
     kept: u64,
     count: u64
-) -> bool
+) -> bool8
     requires kept <= cursor && cursor <= count && count <= MAX_LEAF_CELLS
     terminates by count - cursor {
     transition cursor >= count {
@@ -1361,11 +1361,11 @@ machine prepare_cases(
     vm: @mutable InterpreterState,
     scope: Retirement,
     backing: @[u64],
-    replace: bool,
+    replace: bool8,
     cursor: u64,
     kept: u64,
     count: u64
-) -> bool
+) -> bool8
     requires kept <= cursor && cursor <= count && count <= MAX_CASE_CELLS
     terminates by count - cursor {
     transition cursor >= count {
@@ -1399,11 +1399,11 @@ machine prepare_views(
     vm: @mutable InterpreterState,
     scope: Retirement,
     backing: @[u64],
-    replace: bool,
+    replace: bool8,
     cursor: u64,
     kept: u64,
     count: u64
-) -> bool
+) -> bool8
     requires kept <= cursor && cursor <= count && count <= MAX_BYTE_FIELDS
     terminates by count - cursor {
     transition cursor >= count {
@@ -1441,7 +1441,7 @@ public machine copy_payload(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey
-) -> bool {
+) -> bool8 {
     copy_subtree_cells(vm, src_root, src_prefix, dst_root, dst_prefix) && copy_subtree_cases(vm, src_root, src_prefix, dst_root, dst_prefix) && copy_subtree_byte_fields(
         vm,
         src_root,
@@ -1458,7 +1458,7 @@ public machine bind_argument(
     place_id: u64,
     binding: PlaceBinding,
     multiplicity: u8
-) -> bool {
+) -> bool8 {
     transition {
         binding.kind != PLACE_HOME || binding.access != |tags|::ACCESS_OWNED || multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED ->
             frame_set_place(vm, place_id, binding),
@@ -1480,7 +1480,7 @@ machine copy_argument(
     vm: @mutable InterpreterState,
     source: PlaceBinding,
     root: u64
-) -> bool {
+) -> bool8 {
     let cells: u64 = vm.cell_count;
     let cases: u64 = vm.case_count;
     let views: u64 = vm.byte_field_count;
@@ -1512,7 +1512,7 @@ public machine copy_subtree_cells(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey
-) -> bool {
+) -> bool8 {
     let orig: u64 = vm.cell_count;
     transition orig <= MAX_LEAF_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
@@ -1526,25 +1526,25 @@ machine copy_subtree_cases_loop(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey,
-    fresh_root: bool,
+    fresh_root: bool8,
     idx: u64,
     orig_count: u64
-) -> bool
+) -> bool8
     requires idx <= orig_count && orig_count <= MAX_CASE_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
     terminates by orig_count - idx {
     transition idx >= orig_count {
         true -> true,
         false -> {
             let entry: CaseCell = vm.cases[idx];
-            let matched: bool = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
+            let matched: bool8 = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
             match matched {
                 false -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
                     let new_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, plen);
-                    let written: bool = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
-                        true -> append_case(vm, CaseCell { root_id: dst_root, path: new_path, case_id: entry.case_id }),
-                        false -> case_set(vm, dst_root, new_path, entry.case_id)
+                    let written: bool8 = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_case(vm, CaseCell { root_id: dst_root, path: new_path, case_id: entry.case_id }) == true,
+                        false -> case_set(vm, dst_root, new_path, entry.case_id) == true
                     };
                     match written {
                         false -> false,
@@ -1562,7 +1562,7 @@ public machine copy_subtree_cases(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey
-) -> bool {
+) -> bool8 {
     let orig: u64 = vm.case_count;
     transition orig <= MAX_CASE_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
@@ -1576,7 +1576,7 @@ machine stage_elem_view_loop(
     binding: PlaceBinding,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= MAX_OUT_BUF, idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -1598,8 +1598,8 @@ public machine stage_place_bytes_to_out(
     semantic: @[u8],
     vm: @mutable InterpreterState,
     binding: PlaceBinding,
-    append_newline: bool
-) -> bool {
+    append_newline: bool8
+) -> bool8 {
     let extra: u64 = match append_newline {
         true -> 1u64,
         false -> 0u64
@@ -2003,7 +2003,7 @@ public machine write_place_byte_at(
     binding: PlaceBinding,
     idx: u64,
     byte: u8
-) -> bool {
+) -> bool8 {
     transition {
         binding.access == |tags|::ACCESS_SHARED_BORROW -> false,
         binding.kind == PLACE_BYTES_ARENA && idx < binding.len && binding.offset <= MAX_BYTE_ARENA && idx < MAX_BYTE_ARENA - binding.offset -> {
@@ -2030,7 +2030,7 @@ public machine register_field_map(
     identity: u32,
     target_type: u64,
     layout: ScalarViewLayout
-) -> bool {
+) -> bool8 {
     let cnt: u64 = vm.field_map_count;
     transition cnt < MAX_FIELD_MAP {
         false -> false,
@@ -2130,7 +2130,7 @@ public machine register_array_shape(
     type_id: u64,
     element: u64,
     extent: u64
-) -> bool {
+) -> bool8 {
     let cnt: u64 = vm.array_map_count;
     transition cnt < MAX_ARRAY_MAP {
         false -> false,
@@ -2194,7 +2194,7 @@ public data ScalarFieldOverride [copy] {
 // Both scalar overlays and immutable contents use the same declared field.
 public machine staged_field_index(
     vm: @InterpreterState,
-    zeroed: @[bool],
+    zeroed: @[bool8],
     position: u64,
     parent: PathKey,
     field_id: u64
@@ -2273,9 +2273,9 @@ public machine staged_field_index(
 // with a matching zero can acquire a cell through this route.
 public machine apply_zero_initialized_override(
     vm: @mutable InterpreterState,
-    zeroed: @[bool],
+    zeroed: @[bool8],
     input: ScalarFieldOverride
-) -> bool {
+) -> bool8 {
     let position: u64 = input.argument_index as u64;
     let index: u64 = staged_field_index(vm, zeroed, position, input.parent, input.field_id);
     transition {
@@ -2291,7 +2291,7 @@ public machine apply_zero_initialized_override(
     machine fits_zero(
         zero: |vals|::ScalarVal,
         value: |vals|::ScalarVal
-    ) -> bool {
+    ) -> bool8 {
         transition {
             value.tag != zero.tag || value.sign != zero.sign || value.width_bits != zero.width_bits -> false,
             value.tag == |vals|::VAL_BOOL -> value.hi == 0 && value.lo <= 1,
@@ -2313,7 +2313,7 @@ machine place_bytes_equal_loop(
     b: PlaceBinding,
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -2336,14 +2336,14 @@ public machine place_bytes_equal(
     a_len: u64,
     b: PlaceBinding,
     b_len: u64
-) -> bool {
+) -> bool8 {
     transition a_len != b_len {
         true -> false,
         false -> {
-            let left_semantic: bool = a.kind == PLACE_BYTES_SEMANTIC && a.offset <= semantic.length && a_len <= semantic.length - a.offset;
-            let right_semantic: bool = b.kind == PLACE_BYTES_SEMANTIC && b.offset <= semantic.length && b_len <= semantic.length - b.offset;
-            let left_arena: bool = a.kind == PLACE_BYTES_ARENA && a.offset <= MAX_BYTE_ARENA && a_len <= MAX_BYTE_ARENA - a.offset;
-            let right_arena: bool = b.kind == PLACE_BYTES_ARENA && b.offset <= MAX_BYTE_ARENA && b_len <= MAX_BYTE_ARENA - b.offset;
+            let left_semantic: bool8 = a.kind == PLACE_BYTES_SEMANTIC && a.offset <= semantic.length && a_len <= semantic.length - a.offset;
+            let right_semantic: bool8 = b.kind == PLACE_BYTES_SEMANTIC && b.offset <= semantic.length && b_len <= semantic.length - b.offset;
+            let left_arena: bool8 = a.kind == PLACE_BYTES_ARENA && a.offset <= MAX_BYTE_ARENA && a_len <= MAX_BYTE_ARENA - a.offset;
+            let right_arena: bool8 = b.kind == PLACE_BYTES_ARENA && b.offset <= MAX_BYTE_ARENA && b_len <= MAX_BYTE_ARENA - b.offset;
             transition {
                 left_semantic && right_semantic ->
                     |bs_eq|::execute_byte_sequence_equal(true, @semantic[a.offset..a.offset + a_len], a_len, @semantic[b.offset..b.offset + b_len], b_len).equal,
@@ -2375,7 +2375,7 @@ public machine eval_place_byte_predicate(
     binding: PlaceBinding,
     byte_length: u64,
     predicate_kind: u8,
-    result_is_boolean: bool
+    result_is_boolean: bool8
 ) -> |bs_pred|::ByteSequencePredicateOutcome {
     transition byte_length > binding.len {
         true -> |bs_pred|::ByteSequencePredicateOutcome {
@@ -2433,7 +2433,7 @@ machine copy_place_bytes_into_arena_loop(
     destination_offset: u64,
     byte_length: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires destination_offset <= MAX_BYTE_ARENA, byte_length <= MAX_BYTE_ARENA - destination_offset, cursor <= byte_length
     terminates by byte_length - cursor {
     transition cursor >= byte_length {
@@ -2489,7 +2489,7 @@ public machine concat_place_bytes_to_arena(
             transition allocation.ok && allocation.offset <= MAX_BYTE_ARENA && total_length <= MAX_BYTE_ARENA - allocation.offset && left_length <= MAX_BYTE_ARENA - allocation.offset {
                 false -> ArenaAllocResult { ok: false, offset: 0u64 },
                 true -> {
-                    let left_copied: bool = copy_place_bytes_into_arena_loop(semantic, vm, left_source, allocation.offset, left_length, 0u64);
+                    let left_copied: bool8 = copy_place_bytes_into_arena_loop(semantic, vm, left_source, allocation.offset, left_length, 0u64);
                     let right_offset: u64 = allocation.offset + left_length;
                     transition left_copied && right_offset <= MAX_BYTE_ARENA && right_length <= MAX_BYTE_ARENA - right_offset {
                         false -> ArenaAllocResult { ok: false, offset: 0u64 },
@@ -2723,7 +2723,7 @@ machine copy_projected_leaves(
     root: u64,
     offset: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
@@ -2758,7 +2758,7 @@ public machine copy_projected_element(
     path: PathKey,
     target: ScalarViewLayout,
     destination: u64
-) -> bool {
+) -> bool8 {
     let index: u64 = path.ids[0u64];
     transition {
         source.kind != PLACE_ELEM_VIEW || path.len != 1u8 || !starts_with_index(path) -> false,
@@ -2780,7 +2780,7 @@ public machine copy_projected_element(
                 cap: extent,
                 path: empty_path()
             };
-            let copied: bool = copy_projected_leaves(semantic, vm, source, source.offset + index, target, root, 0u64, source.layout.projected_size);
+            let copied: bool8 = copy_projected_leaves(semantic, vm, source, source.offset + index, target, root, 0u64, source.layout.projected_size);
             transition copied && frame_set_place(vm, destination, home) {
                 true -> {
                     vm.next_root_id = root;
@@ -2829,7 +2829,7 @@ machine can_store_lane(
     lane: PlaceBinding,
     remaining: u64,
     free: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
@@ -2855,14 +2855,14 @@ public machine write_view_scalar(
     binding: PlaceBinding,
     position: u64,
     value: |vals|::ScalarVal
-) -> bool {
+) -> bool8 {
     let layout: ScalarViewLayout = binding.layout;
     let lane: PlaceLookupResult = representation_lane(binding, position);
     let width: u64 = lane.binding.len;
     transition {
         !layout.writable || !lane.found || width > 8u64 || vm.cell_count > MAX_LEAF_CELLS -> false,
         _ -> {
-            let matches: bool = match layout.tag {
+            let matches: bool8 = match layout.tag {
                 |places|::SCALAR_INTEGER -> value.tag == |vals|::VAL_INT && value.sign == layout.sub_tag && value.width_bits as u64 == width * 8u64,
                 |places|::SCALAR_IEEE_FLOAT -> (width == 4u64 && value.tag == |vals|::VAL_FLOAT32) || (width == 8u64 && value.tag == |vals|::VAL_FLOAT64),
                 _ -> false
@@ -2882,8 +2882,8 @@ public machine read_place_le_scalar(
     byte_index: u64,
     result_type: |places|::ScalarTypeWire
 ) -> ScalarLookupResult {
-    let is_unsigned: bool = result_type.tag == |places|::SCALAR_INTEGER && result_type.sub_tag == |places|::INT_WIRE_UNSIGNED;
-    let is_address: bool = result_type.sub_tag == |places|::INT_WIRE_ADDRESS;
+    let is_unsigned: bool8 = result_type.tag == |places|::SCALAR_INTEGER && result_type.sub_tag == |places|::INT_WIRE_UNSIGNED;
+    let is_address: bool8 = result_type.sub_tag == |places|::INT_WIRE_ADDRESS;
     // Both operations accept exactly the same unsigned word widths.
     let width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, result_type.width_bits as u64);
     transition width == 0u64 || byte_index > binding.len || width > binding.len - byte_index {
@@ -2899,7 +2899,7 @@ machine commit_le_bytes_loop(
     lane_bytes: @[u8; 8],
     width_bytes: u64,
     lane_index: u64
-) -> bool
+) -> bool8
     requires width_bytes <= 8u64, lane_index <= width_bytes
     terminates by width_bytes - lane_index {
     transition lane_index >= width_bytes {
@@ -2920,9 +2920,9 @@ public machine write_place_le_scalar(
     claimed_length: u64,
     byte_index: u64,
     scalar_value: |vals|::ScalarVal
-) -> bool {
-    let is_unsigned: bool = scalar_value.tag == |vals|::VAL_INT && scalar_value.sign == |places|::INT_WIRE_UNSIGNED;
-    let is_address: bool = scalar_value.sign == |places|::INT_WIRE_ADDRESS;
+) -> bool8 {
+    let is_unsigned: bool8 = scalar_value.tag == |vals|::VAL_INT && scalar_value.sign == |places|::INT_WIRE_UNSIGNED;
+    let is_address: bool8 = scalar_value.sign == |places|::INT_WIRE_ADDRESS;
     let write_width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, scalar_value.width_bits as u64);
     transition claimed_length != binding.len || !|bs_write|::byte_access_in_bounds(write_width, byte_index, claimed_length) {
         true -> false,
@@ -2936,7 +2936,7 @@ machine store_le_bytes(
     byte_index: u64,
     write_width: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     transition write_width > 8u64 {
         true -> false,
         false -> {
@@ -3033,7 +3033,7 @@ public machine byte_field_set(
     root_id: u64,
     path: PathKey,
     binding: PlaceBinding
-) -> bool {
+) -> bool8 {
     let count: u64 = vm.byte_field_count;
     transition count <= MAX_BYTE_FIELDS {
         false -> false,
@@ -3053,7 +3053,7 @@ public machine byte_field_set(
 machine append_view(
     vm: @mutable InterpreterState,
     value: ByteFieldCell
-) -> bool {
+) -> bool8 {
     let count: u64 = vm.byte_field_count;
     transition count < MAX_BYTE_FIELDS {
         false -> false,
@@ -3071,25 +3071,25 @@ machine copy_subtree_byte_fields_loop(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey,
-    fresh_root: bool,
+    fresh_root: bool8,
     cursor: u64,
     original_count: u64
-) -> bool
+) -> bool8
     requires cursor <= original_count && original_count <= MAX_BYTE_FIELDS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
     terminates by original_count - cursor {
     transition cursor >= original_count {
         true -> true,
         false -> {
             let entry: ByteFieldCell = vm.byte_fields[cursor];
-            let matched: bool = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
+            let matched: bool8 = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
             match matched {
                 false -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, cursor + 1u64, original_count),
                 true -> {
                     let prefix_length: u64 = src_prefix.len as u64;
                     let target_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, prefix_length);
-                    let written: bool = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
-                        true -> append_view(vm, ByteFieldCell { root_id: dst_root, path: target_path, binding: entry.binding }),
-                        false -> byte_field_set(vm, dst_root, target_path, entry.binding)
+                    let written: bool8 = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_view(vm, ByteFieldCell { root_id: dst_root, path: target_path, binding: entry.binding }) == true,
+                        false -> byte_field_set(vm, dst_root, target_path, entry.binding) == true
                     };
                     match written {
                         false -> false,
@@ -3107,7 +3107,7 @@ public machine copy_subtree_byte_fields(
     src_prefix: PathKey,
     dst_root: u64,
     dst_prefix: PathKey
-) -> bool {
+) -> bool8 {
     let original_count: u64 = vm.byte_field_count;
     transition original_count <= MAX_BYTE_FIELDS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
@@ -3121,7 +3121,7 @@ public machine record_stream_output(
     vm: @mutable InterpreterState,
     descriptor: i64,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     let status: u8 = |host_io|::check_buffered_stream_write(descriptor, vm.stdout_bytes_written, vm.stderr_bytes_written, byte_count, false, 0u64, 0u64, 0u64);
     transition status == |host_io|::STREAM_WRITE_OK {
         false -> false,

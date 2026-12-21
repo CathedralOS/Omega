@@ -25,7 +25,7 @@ public data CallingInstanceRow [copy] {
 
 public data EntryNominationInput [copy] {
     target_hash: u64;
-    target_empty: bool;
+    target_empty: bool8;
     declaration_hash: u64;
     application_hash: u64;
     physical_source_digest: [u8; 32];
@@ -48,7 +48,7 @@ public data InstanceMatchResult [copy] {
 public data RecordInstanceResult [copy] {
     status: u64;
     count: u64;
-    inserted: bool;
+    inserted: bool8;
 }
 
 public data EntryAdmitResult [copy] {
@@ -57,7 +57,7 @@ public data EntryAdmitResult [copy] {
 }
 
 public machine select_calling_purpose(
-    nominated: bool,
+    nominated: bool8,
     self_purpose: u64
 ) -> u64 {
     match nominated {
@@ -70,7 +70,7 @@ machine completed_contains_loop(
     completed: @[CompletedAppCoord],
     target: CompletedAppCoord,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= completed.length
     terminates by completed.length - idx {
     match idx < completed.length {
@@ -200,7 +200,7 @@ machine targets_contains_loop(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= targets.length
     requires idx <= count
     terminates by count - idx {
@@ -238,7 +238,7 @@ machine same_source_digest(
     left: @[u8; 32],
     right: @[u8; 32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= 32
     terminates by 32 - index {
     transition {

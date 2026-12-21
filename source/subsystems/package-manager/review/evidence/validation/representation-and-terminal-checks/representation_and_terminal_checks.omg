@@ -104,7 +104,7 @@ public data OpaqueOccurrenceKey [copy] {
 
 machine is_power_of_two_u16(
     value: u16
-) -> bool {
+) -> bool8 {
     value > 0u16 && (value & (value - 1u16)) == 0u16
 }
 
@@ -159,7 +159,7 @@ public machine validate_representation_target(
 machine contains_sorted_declaration_identity(
     declarations: @[RepresentationDeclaration],
     target_identity: u64
-) -> bool {
+) -> bool8 {
     binary_search(declarations, target_identity, 0u64, declarations.length)
 
     machine binary_search(
@@ -167,7 +167,7 @@ machine contains_sorted_declaration_identity(
         target_identity: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= declarations.length && remaining_span <= declarations.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -279,7 +279,7 @@ public machine validate_representation_policy(
         transition declaration_index < declarations.length {
             true -> {
                 let row: RepresentationDeclaration = declarations[declaration_index];
-                let ordered_ok: bool = match declaration_index == 0u64 {
+                let ordered_ok: bool8 = match declaration_index == 0u64 {
                     true -> true,
                     _ -> declarations[declaration_index - 1u64].declaration_identity < row.declaration_identity
                 };
@@ -301,7 +301,7 @@ public machine validate_representation_policy(
         declarations: @[RepresentationDeclaration],
         opaque_owner: u64,
         opaque_identity: u64
-    ) -> bool {
+    ) -> bool8 {
         match opaque_owner == package_identity {
             true -> contains_sorted_declaration_identity(declarations, opaque_identity),
             _ -> true
@@ -319,7 +319,7 @@ public machine validate_representation_policy(
         transition producer_index < producers.length {
             true -> {
                 let row: ProducerAvailabilityRow = producers[producer_index];
-                let ordered_ok: bool = match producer_index == 0u64 {
+                let ordered_ok: bool8 = match producer_index == 0u64 {
                     true -> true,
                     _ -> producers[producer_index - 1u64].conformance_identity < row.conformance_identity
                 };
@@ -390,7 +390,7 @@ public machine validate_representation_policy(
         transition selection_index < selections.length {
             true -> {
                 let row: SelectedAvailabilityRow = selections[selection_index];
-                let ordered_ok: bool = match selection_index == 0u64 {
+                let ordered_ok: bool8 = match selection_index == 0u64 {
                     true -> true,
                     _ -> selections[selection_index - 1u64].opaque_identity < row.opaque_identity
                 };
@@ -401,7 +401,7 @@ public machine validate_representation_policy(
                             true -> advance_declaration_cursor(declarations, row.opaque_identity, declaration_cursor),
                             _ -> declaration_cursor
                         };
-                        let owned_opaque_ok: bool = match row.opaque_owner == package_identity {
+                        let owned_opaque_ok: bool8 = match row.opaque_owner == package_identity {
                             true ->
                                 next_declaration_cursor < declarations.length && declarations[next_declaration_cursor].declaration_identity == row.opaque_identity,
                             _ -> true
@@ -414,7 +414,7 @@ public machine validate_representation_policy(
                                     true -> CHECK_ERR_SELECTION_INCONSISTENT,
                                     _ -> {
                                         let producer_slot: u64 = find_producer_by_conformance(producers, row.application_declaration);
-                                        let matches_producer: bool = match producer_slot < producers.length {
+                                        let matches_producer: bool8 = match producer_slot < producers.length {
                                             true -> {
                                                 let producer: ProducerAvailabilityRow = producers[producer_slot];
                                                 producer.opaque_identity == row.opaque_identity && producer.carrier_identity == row.carrier_identity
@@ -483,7 +483,7 @@ public machine validate_representation_policy(
             true -> {
                 let row_index: u64 = group_start + offset_index;
                 let row: RepresentationDemandRow = demands[row_index];
-                let ordered_ok: bool = match offset_index == 0u64 {
+                let ordered_ok: bool8 = match offset_index == 0u64 {
                     true -> true,
                     _ -> demands[row_index - 1u64].opaque_identity < row.opaque_identity
                 };
@@ -498,7 +498,7 @@ public machine validate_representation_policy(
                                     true -> CHECK_ERR_DEMAND_MISSING_SELECTION,
                                     _ -> {
                                         let selection: SelectedAvailabilityRow = selections[selection_slot];
-                                        let meaning_ok: bool = row.use_carrier_identity == selection.carrier_identity && row.use_selection_owner == selection.selection_owner
+                                        let meaning_ok: bool8 = row.use_carrier_identity == selection.carrier_identity && row.use_selection_owner == selection.selection_owner
                                             && row.use_application_declaration == selection.application_declaration && row.use_meaning_digest == selection.meaning_digest;
                                         match !meaning_ok {
                                             true -> CHECK_ERR_DEMAND_MEANING_MISMATCH,
@@ -535,7 +535,7 @@ public machine validate_representation_policy(
         transition remaining_count > 0u64 && group_start < demands.length {
             true -> {
                 let first_row: RepresentationDemandRow = demands[group_start];
-                let group_ordered_ok: bool = match group_start == 0u64 {
+                let group_ordered_ok: bool8 = match group_start == 0u64 {
                     true -> true,
                     _ -> demands[group_start - 1u64].calling_application_key < first_row.calling_application_key
                 };
@@ -574,7 +574,7 @@ public machine validate_representation_policy(
 
 machine u64_slice_is_sorted(
     values: @[u64]
-) -> bool {
+) -> bool8 {
     transition values.length > 1u64 {
         true -> check_order(values, 1u64),
         _ -> true
@@ -583,7 +583,7 @@ machine u64_slice_is_sorted(
     machine check_order(
         values: @[u64],
         value_index: u64
-    ) -> bool
+    ) -> bool8
         requires value_index >= 1u64 && value_index <= values.length
         terminates by values.length - value_index {
         transition value_index < values.length {
@@ -600,7 +600,7 @@ machine u64_slice_is_sorted(
 machine u64_slice_contains_sorted(
     values: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     binary_search(values, target, 0u64, values.length)
 
     machine binary_search(
@@ -608,7 +608,7 @@ machine u64_slice_contains_sorted(
         target: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= values.length && remaining_span <= values.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -639,14 +639,14 @@ machine u64_slice_contains_sorted(
 machine u64_slice_contains_linear(
     values: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     scan(values, target, 0u64)
 
     machine scan(
         values: @[u64],
         target: u64,
         value_index: u64
-    ) -> bool
+    ) -> bool8
         requires value_index <= values.length
         terminates by values.length - value_index {
         transition value_index < values.length {
@@ -667,7 +667,7 @@ public machine validate_terminal_service_permissions(
     match permission_requirements.length == 0u64 {
         true -> CHECK_ERR_EMPTY_TERMINAL_PERMISSIONS,
         _ -> {
-            let use_binary_search: bool = method_requirements.length > LINEAR_METHOD_LOOKUP_LIMIT && u64_slice_is_sorted(method_requirements);
+            let use_binary_search: bool8 = method_requirements.length > LINEAR_METHOD_LOOKUP_LIMIT && u64_slice_is_sorted(method_requirements);
             check_permissions(method_requirements, permission_requirements, use_binary_search, 0u64)
         }
     }
@@ -675,7 +675,7 @@ public machine validate_terminal_service_permissions(
     machine check_permissions(
         method_requirements: @[u64],
         permission_requirements: @[u64],
-        use_binary_search: bool,
+        use_binary_search: bool8,
         permission_index: u64
     ) -> u8
         requires permission_index <= permission_requirements.length
@@ -683,14 +683,14 @@ public machine validate_terminal_service_permissions(
         transition permission_index < permission_requirements.length {
             true -> {
                 let requirement: u64 = permission_requirements[permission_index];
-                let ordered_ok: bool = match permission_index == 0u64 {
+                let ordered_ok: bool8 = match permission_index == 0u64 {
                     true -> true,
                     _ -> permission_requirements[permission_index - 1u64] < requirement
                 };
                 match !ordered_ok {
                     true -> CHECK_ERR_UNORDERED_ROWS,
                     _ -> {
-                        let matched: bool = match use_binary_search {
+                        let matched: bool8 = match use_binary_search {
                             true -> u64_slice_contains_sorted(method_requirements, requirement),
                             _ -> u64_slice_contains_linear(method_requirements, requirement)
                         };
@@ -708,7 +708,7 @@ public machine validate_terminal_service_permissions(
 
 public machine opaque_occurrences_strictly_ascending(
     occurrences: @[OpaqueOccurrenceKey]
-) -> bool {
+) -> bool8 {
     transition occurrences.length > 1u64 {
         true -> check_order(occurrences, 1u64),
         _ -> true
@@ -717,14 +717,14 @@ public machine opaque_occurrences_strictly_ascending(
     machine check_order(
         occurrences: @[OpaqueOccurrenceKey],
         occurrence_index: u64
-    ) -> bool
+    ) -> bool8
         requires occurrence_index >= 1u64 && occurrence_index <= occurrences.length
         terminates by occurrences.length - occurrence_index {
         transition occurrence_index < occurrences.length {
             true -> {
                 let prior: OpaqueOccurrenceKey = occurrences[occurrence_index - 1u64];
                 let current: OpaqueOccurrenceKey = occurrences[occurrence_index];
-                let strictly_greater: bool = prior.role_ordinal < current.role_ordinal || (prior.role_ordinal == current.role_ordinal && prior.path_digest < current.path_digest);
+                let strictly_greater: bool8 = prior.role_ordinal < current.role_ordinal || (prior.role_ordinal == current.role_ordinal && prior.path_digest < current.path_digest);
                 match strictly_greater {
                     true -> check_order(occurrences, occurrence_index + 1u64),
                     _ -> false

@@ -22,11 +22,11 @@ machine same_operand(
     names: @|symbols|::NamePool,
     saved: |types|::ProductOperand,
     retained: @|symbols|::NamePool
-) -> bool {
+) -> bool8 {
     transition {
         original.applied || saved.applied || original.written.start != saved.written.start || original.written.end != saved.written.end -> false,
         original.name == 0 -> saved.name == 0,
-        _ -> |symbols|::name_equals(retained, saved.name, |executed|::path(names, original.name))
+        _ -> |symbols|::name_equals(retained, saved.name, |executed|::path(names, original.name)) == true
     }
 }
 
@@ -99,7 +99,7 @@ machine select(
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     root: u64,
-    required: bool
+    required: bool8
 ) -> u32
     requires root <= product.parsed.roots.count
     terminates by product.parsed.roots.count - root {
@@ -193,14 +193,14 @@ machine same_entry(
     pool: @[u8],
     file: @|custody|::SourceFile,
     product: @|symbols|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     mutable path: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     let name: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
     transition {
         name.status != |custody|::CUSTODY_OK || name.written == 0 || name.written > path.length -> false,
-        _ -> |symbols|::name_equals(@product.names, product.module_filename[0], @path[..name.written])
+        _ -> |symbols|::name_equals(@product.names, product.module_filename[0], @path[..name.written]) == true
     }
 }
 
@@ -274,7 +274,7 @@ public machine admit_pools(
             );
             transition status == |policy|::DECL_OK {
                 false -> refused(status),
-                true -> |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner), @rows[..n], @events[..n], output)
+                true -> |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner) == true, @rows[..n], @events[..n], output)
             }
         }
     }
@@ -304,7 +304,7 @@ machine collect(
             let row: |returned|::Registration = session.groups.rows[index];
             let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
             let issuer: u32 = author(build_pool, build, resolved, row.selecting_machine);
-            let fixture: bool = row.request.provider.name != 0;
+            let fixture: bool8 = row.request.provider.name != 0;
             let requirement: u32 = select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, 0, true);
             let adapter: u32 = match fixture {
                 true -> select(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, 0, false),

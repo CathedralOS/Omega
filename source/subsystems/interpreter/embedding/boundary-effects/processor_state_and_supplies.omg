@@ -57,7 +57,7 @@ public data SortedRegisterEntry [copy] {
 }
 
 public data SortedRegisterLookup [copy] {
-    found: bool;
+    found: bool8;
     register_value: u64;
 }
 
@@ -67,18 +67,18 @@ public data SortedRegisterInsertResult [copy] {
 }
 
 public data CompilerEvaluationSupplyCheck [copy] {
-    has_entry: bool;
-    code_identity_matches: bool;
-    providers_match: bool;
-    target_machines_match: bool;
-    target_layouts_match: bool;
-    all_supplies_checked_providers: bool;
-    has_native_code_layouts: bool;
-    has_x86_flags: bool;
-    has_memory_ordering: bool;
-    has_processor_state: bool;
-    has_scalars: bool;
-    scalars_match: bool;
+    has_entry: bool8;
+    code_identity_matches: bool8;
+    providers_match: bool8;
+    target_machines_match: bool8;
+    target_layouts_match: bool8;
+    all_supplies_checked_providers: bool8;
+    has_native_code_layouts: bool8;
+    has_x86_flags: bool8;
+    has_memory_ordering: bool8;
+    has_processor_state: bool8;
+    has_scalars: bool8;
+    scalars_match: bool8;
 }
 
 // Mirrors `TerminalX86FlagsEnvironment::new`: bit 1 must be set and no reserved
@@ -114,14 +114,14 @@ public machine restore_x86_arithmetic_bits(
 // Mirrors `TerminalX86FlagsEnvironment::{interrupts_enabled, set_interrupt_flag}`.
 public machine x86_interrupts_enabled(
     rflags: u64
-) -> bool
+) -> bool8
     reaches none {
     (rflags & RFLAGS_INTERRUPT_FLAG_BIT) != 0u64
 }
 
 public machine set_x86_interrupt_flag(
     rflags: u64,
-    enabled: bool
+    enabled: bool8
 ) -> u64
     reaches none {
     match enabled {
@@ -206,7 +206,7 @@ public machine decode_gdtr_bytes(
 
 machine is_valid_processor_target(
     target: u8
-) -> bool
+) -> bool8
     reaches none {
     target == TARGET_X86_64 || target == TARGET_AARCH64
 }
@@ -215,7 +215,7 @@ machine is_valid_processor_target(
 public machine validate_processor_system_register_install(
     environment_target: u8,
     register_target: u8,
-    is_rflags_register: bool
+    is_rflags_register: bool8
 ) -> u8
     reaches none {
     match is_rflags_register {
@@ -409,7 +409,7 @@ public machine validate_compiler_evaluation_supplies(
     check: CompilerEvaluationSupplyCheck
 ) -> u8
     reaches none {
-    let supply_mismatch: bool = !check.has_entry || !check.code_identity_matches || !check.providers_match || !check.target_machines_match || !check.target_layouts_match
+    let supply_mismatch: bool8 = !check.has_entry || !check.code_identity_matches || !check.providers_match || !check.target_machines_match || !check.target_layouts_match
         || !check.all_supplies_checked_providers || check.has_native_code_layouts || check.has_x86_flags || check.has_memory_ordering || check.has_processor_state;
     match supply_mismatch {
         true -> STATE_ERR_SUPPLY_MISMATCH,
@@ -422,8 +422,8 @@ public machine validate_compiler_evaluation_supplies(
 }
 
 public machine validate_component_provider_slot(
-    receiver_matches: bool,
-    slot_already_present: bool
+    receiver_matches: bool8,
+    slot_already_present: bool8
 ) -> u8
     reaches none {
     match !receiver_matches || slot_already_present {
@@ -446,30 +446,30 @@ public const HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED: u8 = 1u8;
 public const HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED: u8 = 2u8;
 
 public data CpuFeatureQueryResult [copy] {
-    known: bool;
-    supported: bool;
+    known: bool8;
+    supported: bool8;
 }
 
 public data PortInputLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u8;
 }
 
 public data ProcessorStateEnvironment [copy] {
     target: u8;
-    has_cpu_features: bool;
+    has_cpu_features: bool8;
     cpu_feature_mask: u64;
     system_registers: [SortedRegisterEntry; 16];
     system_register_count: u64;
-    has_descriptor_tables: bool;
+    has_descriptor_tables: bool8;
     descriptor_tables: DescriptorTableState;
-    has_msrs: bool;
+    has_msrs: bool8;
     model_specific_registers: [SortedRegisterEntry; 16];
     msr_count: u64;
-    has_port_inputs: bool;
+    has_port_inputs: bool8;
     port_inputs: [SortedRegisterEntry; 16];
     port_input_count: u64;
-    interrupt_control: bool;
+    interrupt_control: bool8;
 }
 
 public machine processor_state_x86_64(
@@ -562,7 +562,7 @@ public machine processor_state_with_system_register(
     env: @mutable ProcessorStateEnvironment,
     register_key: u32,
     register_target: u8,
-    is_rflags: bool,
+    is_rflags: bool8,
     value: u64
 ) -> u8
     reaches none {
@@ -728,7 +728,7 @@ public machine processor_state_read_port_input(
 public machine processor_state_supports_system_read(
     env: @ProcessorStateEnvironment,
     register_key: u32
-) -> bool
+) -> bool8
     reaches none {
     processor_state_system_register(env, register_key).found
 }
@@ -736,36 +736,36 @@ public machine processor_state_supports_system_read(
 public machine processor_state_supports_system_write(
     env: @ProcessorStateEnvironment,
     register_key: u32,
-    has_write_intrinsic: bool
-) -> bool
+    has_write_intrinsic: bool8
+) -> bool8
     reaches none {
     has_write_intrinsic && processor_state_system_register(env, register_key).found
 }
 
 public machine processor_state_supports_descriptor_tables(
     env: @ProcessorStateEnvironment
-) -> bool
+) -> bool8
     reaches none {
     env.has_descriptor_tables
 }
 
 public machine processor_state_supports_msrs(
     env: @ProcessorStateEnvironment
-) -> bool
+) -> bool8
     reaches none {
     env.has_msrs
 }
 
 public machine processor_state_supports_port_read(
     env: @ProcessorStateEnvironment
-) -> bool
+) -> bool8
     reaches none {
     env.has_port_inputs
 }
 
 public machine processor_state_supports_interrupt_control(
     env: @ProcessorStateEnvironment
-) -> bool
+) -> bool8
     reaches none {
     env.interrupt_control
 }
@@ -776,7 +776,7 @@ machine sorted_register_update_existing(
     active_length: u64,
     target_key: u32,
     new_value: u64
-) -> bool
+) -> bool8
     requires active_length <= entries.length
     reaches none {
     let pos: u64 = lower_bound_register_key(@entries[..], active_length, target_key, 0u64, active_length);
@@ -794,15 +794,15 @@ machine sorted_register_update_existing(
 public machine processor_state_write_system_register(
     env: @mutable ProcessorStateEnvironment,
     register_key: u32,
-    has_write_intrinsic: bool,
-    invalidates_cpu_features_cr0_or_cr4: bool,
+    has_write_intrinsic: bool8,
+    invalidates_cpu_features_cr0_or_cr4: bool8,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     match is_valid_processor_target(env.target) && has_write_intrinsic && env.system_register_count <= PROCESSOR_REG_CAPACITY {
         false -> false,
         true -> {
-            let updated: bool = sorted_register_update_existing(@mutable env.system_registers[..], env.system_register_count, register_key, value);
+            let updated: bool8 = sorted_register_update_existing(@mutable env.system_registers[..], env.system_register_count, register_key, value);
             match updated {
                 false -> false,
                 true -> {
@@ -825,7 +825,7 @@ public machine processor_state_write_model_specific_register(
     env: @mutable ProcessorStateEnvironment,
     index: u32,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     match env.target == TARGET_X86_64 && env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
         false -> false,
@@ -835,8 +835,8 @@ public machine processor_state_write_model_specific_register(
 
 // Mirrors `TerminalRuntimeSupplies::with_processor_state` (`boundary_effects.rs:393-408`).
 public machine validate_with_processor_state_supply(
-    has_target_machines: bool,
-    target_matches_environment: bool
+    has_target_machines: bool8,
+    target_matches_environment: bool8
 ) -> u8
     reaches none {
     match has_target_machines && target_matches_environment {
@@ -847,8 +847,8 @@ public machine validate_with_processor_state_supply(
 
 // Mirrors `TerminalEffectHandler::settle_abandoned_effect` default (`boundary_effects.rs:104-115`).
 public machine classify_default_abandoned_effect(
-    effect_ready: bool,
-    host_computation_done: bool
+    effect_ready: bool8,
+    host_computation_done: bool8
 ) -> u8
     reaches none {
     match effect_ready && host_computation_done {
@@ -879,16 +879,16 @@ public machine classify_default_handler_buffers(
 
 public data ProcessorStateHeader [copy] {
     target: u8;
-    has_cpu_features: bool;
+    has_cpu_features: bool8;
     cpu_feature_mask: u64;
     system_register_count: u64;
-    has_descriptor_tables: bool;
+    has_descriptor_tables: bool8;
     descriptor_tables: DescriptorTableState;
-    has_msrs: bool;
+    has_msrs: bool8;
     msr_count: u64;
-    has_port_inputs: bool;
+    has_port_inputs: bool8;
     port_input_count: u64;
-    interrupt_control: bool;
+    interrupt_control: bool8;
 }
 
 public machine processor_state_header_x86_64(
@@ -918,7 +918,7 @@ public machine processor_state_header_with_system_register_slice(
     system_registers: @mutable [SortedRegisterEntry],
     register_key: u32,
     register_target: u8,
-    is_rflags: bool,
+    is_rflags: bool8,
     value: u64
 ) -> u8
     reaches none {
@@ -958,15 +958,15 @@ public machine processor_state_header_write_system_register_slice(
     hdr: @mutable ProcessorStateHeader,
     system_registers: @mutable [SortedRegisterEntry],
     register_key: u32,
-    has_write_intrinsic: bool,
-    invalidates_cpu_features_cr0_or_cr4: bool,
+    has_write_intrinsic: bool8,
+    invalidates_cpu_features_cr0_or_cr4: bool8,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     match is_valid_processor_target(hdr.target) && has_write_intrinsic && hdr.system_register_count <= system_registers.length {
         false -> false,
         true -> {
-            let updated: bool = sorted_register_update_existing(system_registers, hdr.system_register_count, register_key, value);
+            let updated: bool8 = sorted_register_update_existing(system_registers, hdr.system_register_count, register_key, value);
             match updated {
                 false -> false,
                 true -> {
@@ -1029,7 +1029,7 @@ public machine processor_state_header_write_msr_slice(
     msrs: @mutable [SortedRegisterEntry],
     index: u32,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     match hdr.target == TARGET_X86_64 && hdr.has_msrs && hdr.msr_count <= msrs.length {
         false -> false,

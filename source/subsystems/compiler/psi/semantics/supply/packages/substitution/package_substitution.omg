@@ -35,7 +35,7 @@ public data TypeRow [copy] {
     fields_start: u64;
     fields_len: u64;
     storage_tag: u64;
-    uses_witness: bool;
+    uses_witness: bool8;
     req_start: u64;
     req_len: u64;
     meta_tag: u64;
@@ -68,7 +68,7 @@ public data CallableRow [copy] {
     id: u64;
     params_start: u64;
     params_len: u64;
-    has_struct_result: bool;
+    has_struct_result: bool8;
     res_type: u64;
     res_place: u64;
     res_mult: u64;
@@ -99,19 +99,19 @@ public data Comparison [copy] {
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 data PushOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
 }
 
 machine cmp_eq(
     a: Comparison,
     b: Comparison
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.from_id == b.from_id && a.to_id == b.to_id
 }
 
@@ -131,7 +131,7 @@ machine span_in_bounds(
     start: u64,
     len: u64,
     limit: u64
-) -> bool {
+) -> bool8 {
     start <= limit && len <= limit - start
 }
 
@@ -203,7 +203,7 @@ machine domain_matches_loop(
     from_d: u64,
     to_d: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= pairs.length
     terminates by pairs.length - idx {
     match idx < pairs.length {
@@ -220,7 +220,7 @@ public machine domain_matches(
     pairs: @[DomainPair],
     from_d: u64,
     to_d: u64
-) -> bool {
+) -> bool8 {
     match from_d == to_d {
         true -> true,
         false -> domain_matches_loop(pairs, from_d, to_d, 0u64)
@@ -250,7 +250,7 @@ machine whole_domains_equal_loop(
     act_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -306,7 +306,7 @@ machine match_whole_domains_slice_loop(
     len: u64,
     off: u64,
     used: @mutable [u8]
-) -> bool
+) -> bool8
     requires off <= len && len <= used.length
     terminates by len - off {
     match off < len {
@@ -339,7 +339,7 @@ public machine match_whole_domains_slice(
     act_start: u64,
     act_len: u64,
     used: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_d.length) && span_in_bounds(act_start, act_len, act_d.length) {
         false -> false,
         true ->
@@ -369,7 +369,7 @@ public machine match_whole_domains(
     act_d: @[u64],
     act_start: u64,
     act_len: u64
-) -> bool {
+) -> bool8 {
     mutable used: [u8; 64] = zero_value::<[u8; 64]>();
     match_whole_domains_slice(pairs, pub_d, pub_start, pub_len, act_d, act_start, act_len, @mutable used[..])
 }
@@ -381,7 +381,7 @@ machine proj_quals_equal_loop(
     act_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -437,7 +437,7 @@ machine match_proj_quals_slice_loop(
     len: u64,
     off: u64,
     used: @mutable [u8]
-) -> bool
+) -> bool8
     requires off <= len && len <= used.length
     terminates by len - off {
     match off < len {
@@ -470,7 +470,7 @@ public machine match_projected_quals_slice(
     act_start: u64,
     act_len: u64,
     used: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_q.length) && span_in_bounds(act_start, act_len, act_q.length) {
         false -> false,
         true ->
@@ -500,7 +500,7 @@ public machine match_projected_quals(
     act_q: @[PathQualRow],
     act_start: u64,
     act_len: u64
-) -> bool {
+) -> bool8 {
     mutable used: [u8; 64] = zero_value::<[u8; 64]>();
     match_projected_quals_slice(pairs, pub_q, pub_start, pub_len, act_q, act_start, act_len, @mutable used[..])
 }
@@ -511,7 +511,7 @@ machine field_ids_identical_loop(
     af_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -537,7 +537,7 @@ machine reqs_equal_loop(
     act_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -625,7 +625,7 @@ machine reqs_remapped_slice_loop(
     af_len: u64,
     off: u64,
     used: @mutable [u8]
-) -> bool
+) -> bool8
     requires off <= len && len <= used.length
     terminates by len - off {
     match off < len {
@@ -705,7 +705,7 @@ public machine requirements_same_slice(
     af_start: u64,
     af_len: u64,
     used: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match pub_len == act_len && span_in_bounds(pub_start, pub_len, reqs.length) && span_in_bounds(act_start, act_len, reqs.length) && span_in_bounds(
             pf_start,
             pf_len,
@@ -742,7 +742,7 @@ public machine requirements_same(
     pf_len: u64,
     af_start: u64,
     af_len: u64
-) -> bool {
+) -> bool8 {
     mutable used: [u8; 64] = zero_value::<[u8; 64]>();
     requirements_same_slice(reqs, pub_start, pub_len, act_start, act_len, fields, pf_start, pf_len, af_start, af_len, @mutable used[..])
 }
@@ -1006,7 +1006,7 @@ machine check_params_loop(
                                     },
                                 false -> {
                                     let t_hit: LookupU64 = find_type_loop(types, pp.structural_type, 0u64);
-                                    let carrier_uses: bool = match t_hit.found && t_hit.value < types.length {
+                                    let carrier_uses: bool8 = match t_hit.found && t_hit.value < types.length {
                                         true -> types[t_hit.value].uses_witness,
                                         false -> false
                                     };
@@ -1177,7 +1177,7 @@ machine check_callable_pair(
                                             },
                                         false -> {
                                             let rt_hit: LookupU64 = find_type_loop(types, pc.res_type, 0u64);
-                                            let res_uses: bool = match rt_hit.found && rt_hit.value < types.length {
+                                            let res_uses: bool8 = match rt_hit.found && rt_hit.value < types.length {
                                                 true -> types[rt_hit.value].uses_witness,
                                                 false -> false
                                             };
@@ -1225,10 +1225,10 @@ public const MAX_SUBSTITUTION_ITEMS: u64 = 4294967294u64;
 const SEEN_COMPARISON_SLOT_MASK: u64 = 2047u64;
 
 public data SeenInsertOutcome [copy] {
-    inserted: bool;
-    overflow: bool;
+    inserted: bool8;
+    overflow: bool8;
     seen_len: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 machine hash_comparison(
@@ -1248,7 +1248,7 @@ machine seen_scan_inline(
     seen_len: u64,
     target: Comparison,
     position: u64
-) -> bool
+) -> bool8
     requires position <= seen_len && seen_len <= seen.length
     terminates by seen_len - position {
     transition position == seen_len {
@@ -1359,7 +1359,7 @@ public machine seen_comparison_insert_slice(
     seen: @mutable [Comparison],
     seen_len: u64,
     slots: @mutable [u32],
-    promoted: bool,
+    promoted: bool8,
     target: Comparison
 ) -> SeenInsertOutcome
     requires seen_len <= seen.length && seen.length <= MAX_SUBSTITUTION_ITEMS {
@@ -1525,7 +1525,7 @@ public machine seen_comparison_insert(
     seen: @mutable [Comparison],
     seen_len: u64,
     slots: @mutable [u16],
-    promoted: bool,
+    promoted: bool8,
     target: Comparison
 ) -> SeenInsertOutcome
     requires seen_len <= seen.length && seen.length <= 1024u64 {
@@ -1637,9 +1637,9 @@ machine substitution_dfs_slice(
     seen: @mutable [Comparison],
     seen_len: u64,
     seen_slots: @mutable [u32],
-    seen_promoted: bool,
+    seen_promoted: bool8,
     used_scratch: @mutable [u8]
-) -> bool
+) -> bool8
     requires pending_len <= pending.length && seen_len <= seen.length && pending.length <= MAX_SUBSTITUTION_ITEMS && seen.length <= MAX_SUBSTITUTION_ITEMS
     terminates by (((pending.length + 1u64) * (seen.length - seen_len)) + pending_len) {
     match pending_len == 0u64 {
@@ -1746,7 +1746,7 @@ public machine substitution_admits_field_slice(
     seen: @mutable [Comparison],
     seen_slots: @mutable [u32],
     used_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     let init: PushOutcome = check_field_type(pub_field, act_field, pending, 0u64);
     match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= MAX_SUBSTITUTION_ITEMS && seen.length <= MAX_SUBSTITUTION_ITEMS {
         false -> false,
@@ -1790,7 +1790,7 @@ public machine substitution_admits_callable_slice(
     seen: @mutable [Comparison],
     seen_slots: @mutable [u32],
     used_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     let init: PushOutcome = push_pending(pending, 0u64, Comparison { kind: CMP_CALLABLE, from_id: from_callable, to_id: to_callable });
     match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= MAX_SUBSTITUTION_ITEMS && seen.length <= MAX_SUBSTITUTION_ITEMS {
         false -> false,
@@ -1832,7 +1832,7 @@ public machine substitution_admits_field(
     act_field: FieldRow,
     pending: @mutable [Comparison],
     seen: @mutable [Comparison]
-) -> bool {
+) -> bool8 {
     match pending.length <= 1024u64 && seen.length <= 1024u64 {
         false -> false,
         true -> {
@@ -1900,7 +1900,7 @@ public machine substitution_admits_callable(
     to_callable: u64,
     pending: @mutable [Comparison],
     seen: @mutable [Comparison]
-) -> bool {
+) -> bool8 {
     match pending.length <= 1024u64 && seen.length <= 1024u64 {
         false -> false,
         true -> {

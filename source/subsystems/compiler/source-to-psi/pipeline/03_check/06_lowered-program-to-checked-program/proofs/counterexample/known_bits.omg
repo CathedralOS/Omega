@@ -28,8 +28,8 @@ public data KnownBits [copy] {
 
 // Merge result reporting consistency (`ok`), fixpoint progress (`changed`), and merged bits.
 public data MergeBitsResult [copy] {
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
     bits: KnownBits;
 }
 
@@ -51,20 +51,20 @@ public data BitEquality [copy] {
 
 // Detected conflict between the two sides of a required bitwise equality.
 public data BitConflict [copy] {
-    found: bool;
+    found: bool8;
     bit_index: u32;
-    has_required: bool;
-    required_bit: bool;
+    has_required: bool8;
+    required_bit: bool8;
 }
 
 public data EvalResult [copy] {
-    valid: bool;
+    valid: bool8;
     bits: KnownBits;
 }
 
 public data StepStatus [copy] {
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
 }
 
 public machine bit_not_u64(
@@ -148,7 +148,7 @@ public machine kb_known_ones(
 // When that bit is unknown, only the low positions retain known bits.
 public machine kb_widen(
     source: KnownBits,
-    signed: bool,
+    signed: bool8,
     width: u32
 ) -> KnownBits {
     transition source.width == 0 || source.width > width || width > 64 {
@@ -194,7 +194,7 @@ public machine kb_merge(
         false -> {
             let new_mask: u64 = cur.mask | mask;
             let new_value: u64 = cur.value | value;
-            let changed: bool = new_mask != cur.mask || new_value != cur.value;
+            let changed: bool8 = new_mask != cur.mask || new_value != cur.value;
             MergeBitsResult {
                 ok: true,
                 changed: changed,
@@ -270,7 +270,7 @@ public machine kb_shl(
 public machine kb_shr(
     a: KnownBits,
     shift: u32,
-    signed: bool
+    signed: bool8
 ) -> KnownBits {
     let all: u64 = all_bits_u64(a.width);
     match a.width == 0u32 {
@@ -339,7 +339,7 @@ public machine trailing_zeros_u64(
     match x == 0u64 {
         true -> 64u32,
         false -> {
-            let z32: bool = (x & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (x & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
                 true -> x >> 32u64,
                 false -> x
@@ -348,7 +348,7 @@ public machine trailing_zeros_u64(
                 true -> 32u32,
                 false -> 0u32
             };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let m2: u64 = match z16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -357,7 +357,7 @@ public machine trailing_zeros_u64(
                 true -> b1 + 16u32,
                 false -> b1
             };
-            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let z8: bool8 = (m2 & 0xffu64) == 0u64;
             let m3: u64 = match z8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -366,7 +366,7 @@ public machine trailing_zeros_u64(
                 true -> b2 + 8u32,
                 false -> b2
             };
-            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let z4: bool8 = (m3 & 0xfu64) == 0u64;
             let m4: u64 = match z4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -375,7 +375,7 @@ public machine trailing_zeros_u64(
                 true -> b3 + 4u32,
                 false -> b3
             };
-            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let z2: bool8 = (m4 & 0x3u64) == 0u64;
             let m5: u64 = match z2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -503,7 +503,7 @@ machine merge_target_slot(
     slot: u64,
     incoming: KnownBits,
     node_targets: @mutable [KnownBits]
-) -> bool {
+) -> bool8 {
     match slot < node_targets.length {
         false -> true,
         true -> {
@@ -527,7 +527,7 @@ machine seed_eq_targets(
     eqs: @[BitEquality],
     node_bits: @[KnownBits],
     node_targets: @mutable [KnownBits]
-) -> bool
+) -> bool8
     requires i <= eq_count
     requires eq_count <= eqs.length
     requires node_count <= node_bits.length
@@ -537,14 +537,14 @@ machine seed_eq_targets(
         true -> true,
         false -> {
             let eq: BitEquality = eqs[i];
-            let ok1: bool = match eq.right_node < node_count {
+            let ok1: bool8 = match eq.right_node < node_count {
                 true -> merge_target_slot(eq.left_node, node_bits[eq.right_node], node_targets),
                 false -> true
             };
             match !ok1 {
                 true -> false,
                 false -> {
-                    let ok2: bool = match eq.left_node < node_count {
+                    let ok2: bool8 = match eq.left_node < node_count {
                         true -> merge_target_slot(eq.right_node, node_bits[eq.left_node], node_targets),
                         false -> true
                     };
@@ -562,7 +562,7 @@ machine seed_eq_targets(
 // writing newly derived leaf constraints into `values`.
 machine backward_pass_nodes(
     rem: u64,
-    changed: bool,
+    changed: bool8,
     nodes: @[BitTermNode],
     node_bits: @[KnownBits],
     node_targets: @mutable [KnownBits],
@@ -626,7 +626,7 @@ machine backward_pass_nodes(
                                                 true -> node_bits[n.right_node],
                                                 false -> kb_unknown(n.width)
                                             };
-                                            let ok_children: bool = match n.kind == TERM_AND {
+                                            let ok_children: bool8 = match n.kind == TERM_AND {
                                                 true -> {
                                                     let t_ones: u64 = kb_known_ones(target);
                                                     let t_zeros: u64 = kb_known_zeros(target);
@@ -640,7 +640,7 @@ machine backward_pass_nodes(
                                                         value: t_ones,
                                                         width: n.width
                                                     };
-                                                    let o1: bool = match n.left_node < idx {
+                                                    let o1: bool8 = match n.left_node < idx {
                                                         true -> merge_target_slot(n.left_node, lt, node_targets),
                                                         false -> true
                                                     };
@@ -662,7 +662,7 @@ machine backward_pass_nodes(
                                                             let r_ones: u64 = t_ones & kb_known_zeros(l);
                                                             let lt: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: n.width };
                                                             let rt: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: n.width };
-                                                            let o1: bool = match n.left_node < idx {
+                                                            let o1: bool8 = match n.left_node < idx {
                                                                 true -> merge_target_slot(n.left_node, lt, node_targets),
                                                                 false -> true
                                                             };
@@ -680,7 +680,7 @@ machine backward_pass_nodes(
                                                                 true -> {
                                                                     let lt: KnownBits = kb_bit_xor(target, r);
                                                                     let rt: KnownBits = kb_bit_xor(target, l);
-                                                                    let o1: bool = match n.left_node < idx {
+                                                                    let o1: bool8 = match n.left_node < idx {
                                                                         true -> merge_target_slot(n.left_node, lt, node_targets),
                                                                         false -> true
                                                                     };
@@ -720,7 +720,7 @@ machine propagate_fixpoint(
     values: @mutable [KnownBits],
     node_bits: @mutable [KnownBits],
     node_targets: @mutable [KnownBits]
-) -> bool
+) -> bool8
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
@@ -762,7 +762,7 @@ public machine propagate_equalities(
     values: @mutable [KnownBits],
     node_bits: @mutable [KnownBits],
     node_targets: @mutable [KnownBits]
-) -> bool
+) -> bool8
     requires eq_count <= eqs.length
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
@@ -817,8 +817,8 @@ public machine conflicting_bit(
                                 true -> 1u64 << (idx as u64),
                                 false -> 0u64
                             };
-                            let l_is_const: bool = nodes[goal.left_node].kind == TERM_CONST;
-                            let r_is_const: bool = nodes[goal.right_node].kind == TERM_CONST;
+                            let l_is_const: bool8 = nodes[goal.left_node].kind == TERM_CONST;
+                            let r_is_const: bool8 = nodes[goal.right_node].kind == TERM_CONST;
                             match l_is_const && !r_is_const {
                                 true -> BitConflict {
                                         found: true,
@@ -851,7 +851,7 @@ public machine conflicting_bit(
 }
 
 data WatchWorklistStep [copy] {
-    ok: bool;
+    ok: bool8;
     queue_len: u64;
 }
 
@@ -861,7 +861,7 @@ machine enqueue_value_watchers(
     eq_count: u64,
     watch_equalities: @[u64],
     eval_counts: @[u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64
@@ -935,7 +935,7 @@ machine backward_pass_watch_nodes(
     watch_offsets: @[u64],
     watch_equalities: @[u64],
     eval_counts: @[u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64
@@ -1102,7 +1102,7 @@ machine backward_pass_watch_nodes(
                                 false ->
                                     match n.kind == TERM_NOT {
                                         true -> {
-                                            let child_ok: bool = match n.left_node < idx {
+                                            let child_ok: bool8 = match n.left_node < idx {
                                                 true -> merge_target_slot(n.left_node, kb_bit_not(target), node_targets),
                                                 false -> true
                                             };
@@ -1135,7 +1135,7 @@ machine backward_pass_watch_nodes(
                                                 true -> node_bits[n.right_node],
                                                 false -> kb_unknown(n.width)
                                             };
-                                            let ok_children: bool = match n.kind == TERM_AND {
+                                            let ok_children: bool8 = match n.kind == TERM_AND {
                                                 true -> {
                                                     let t_ones: u64 = kb_known_ones(target);
                                                     let t_zeros: u64 = kb_known_zeros(target);
@@ -1149,7 +1149,7 @@ machine backward_pass_watch_nodes(
                                                         value: t_ones,
                                                         width: n.width
                                                     };
-                                                    let o1: bool = match n.left_node < idx {
+                                                    let o1: bool8 = match n.left_node < idx {
                                                         true -> merge_target_slot(n.left_node, lt, node_targets),
                                                         false -> true
                                                     };
@@ -1171,7 +1171,7 @@ machine backward_pass_watch_nodes(
                                                             let r_ones: u64 = t_ones & kb_known_zeros(l);
                                                             let lt: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: n.width };
                                                             let rt: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: n.width };
-                                                            let o1: bool = match n.left_node < idx {
+                                                            let o1: bool8 = match n.left_node < idx {
                                                                 true -> merge_target_slot(n.left_node, lt, node_targets),
                                                                 false -> true
                                                             };
@@ -1189,7 +1189,7 @@ machine backward_pass_watch_nodes(
                                                                 true -> {
                                                                     let lt: KnownBits = kb_bit_xor(target, r);
                                                                     let rt: KnownBits = kb_bit_xor(target, l);
-                                                                    let o1: bool = match n.left_node < idx {
+                                                                    let o1: bool8 = match n.left_node < idx {
                                                                         true -> merge_target_slot(n.left_node, lt, node_targets),
                                                                         false -> true
                                                                     };
@@ -1239,7 +1239,7 @@ machine seed_eq_worklist(
     eq_index: u64,
     eq_count: u64,
     eval_counts: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64]
 )
     requires eq_count <= eval_counts.length
@@ -1269,12 +1269,12 @@ machine drain_eq_worklist(
     node_bits: @mutable [KnownBits],
     node_targets: @mutable [KnownBits],
     eval_counts: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires eq_count >= 1u64
     requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
@@ -1368,11 +1368,11 @@ machine drain_eq_worklist(
                                     clear_node_targets(0u64, sub_count, nodes, node_targets);
                                     let lb: KnownBits = node_bits[eq.left_node];
                                     let rb: KnownBits = node_bits[eq.right_node];
-                                    let ok_l: bool = merge_target_slot(eq.left_node, rb, node_targets);
+                                    let ok_l: bool8 = merge_target_slot(eq.left_node, rb, node_targets);
                                     match !ok_l {
                                         true -> false,
                                         false -> {
-                                            let ok_r: bool = merge_target_slot(eq.right_node, lb, node_targets);
+                                            let ok_r: bool8 = merge_target_slot(eq.right_node, lb, node_targets);
                                             match !ok_r {
                                                 true -> false,
                                                 false -> {
@@ -1439,9 +1439,9 @@ public machine propagate_equalities_worklist(
     node_bits: @mutable [KnownBits],
     node_targets: @mutable [KnownBits],
     eval_counts: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eqs.length
     requires node_count <= nodes.length

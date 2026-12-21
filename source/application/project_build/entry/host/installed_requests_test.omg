@@ -284,8 +284,8 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         ticket: u64
     )
         requires index < buffers.session.calls.length {
-        let prepare: bool = tag == |tags|::CALL_RESULT_SCALAR;
-        let marker: bool = tag == |tags|::CALL_RESULT_STRUCTURAL;
+        let prepare: bool8 = tag == |tags|::CALL_RESULT_SCALAR;
+        let marker: bool8 = tag == |tags|::CALL_RESULT_STRUCTURAL;
         buffers.vm.tmp_scalars[0] = |values|::u64_val(ticket);
         buffers.vm.waiting.serial = serial;
         buffers.vm.waiting.call = |requests|::Pending {

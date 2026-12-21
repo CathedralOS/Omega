@@ -24,12 +24,12 @@ public machine validate(
     result: |receiver|::Invocation,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: session.last_activation,
         fingerprint: companion.fingerprint
     };
-    let returned: bool = match result {
+    let returned: bool8 = match result {
         |receiver|::Invocation::Completed { receiver_type, root_id,.. } ->
             root_id != 0 && root_id == session.host.roots.original.root && receiver_type != 0 && receiver_type == session.host.receiver_type && receiver_type == session.host.roots.original.record_type,
         _ -> false
@@ -57,7 +57,7 @@ public machine validate(
                 operation_id: first.operation_id,
                 boundary_id: first.boundary_id
             };
-            mutable pending: [bool; |publish|::BUILD_MAX_CALL_SITES];
+            mutable pending: [bool8; |publish|::BUILD_MAX_CALL_SITES];
             |roster|::ordinary(companion, @session.calls[..session.call_count], site) == 1 && walk(
                 @companion.calls[..calls],
                 @companion.native_names,
@@ -78,21 +78,21 @@ public machine validate(
 machine same_owner(
     expected: |tickets|::Owner,
     actual: |tickets|::Owner
-) -> bool {
+) -> bool8 {
     expected.invocation == actual.invocation && |closed|::digest32_eq(@expected.fingerprint, @actual.fingerprint)
 }
 
 machine same_site(
     call: |source|::Call,
     site: |tickets|::Site
-) -> bool {
+) -> bool8 {
     call.machine_id == site.machine_id && call.operation_id == site.operation_id && call.boundary_id == site.boundary_id
 }
 
 machine same_locator(
     left: |native|::Locator,
     right: |native|::Locator
-) -> bool {
+) -> bool8 {
     match left {
         |native|::Locator::FunctionField -> right in |native|::Locator::FunctionField,
         |native|::Locator::Import { object_length, symbol_length, version_length } ->
@@ -116,7 +116,7 @@ machine same_locator(
 machine same_operand(
     left: |types|::ProductOperands,
     right: |types|::ProductOperands
-) -> bool {
+) -> bool8 {
     |syntax|::same_source_span(left.source_span, right.source_span) && left.subject.written.start == right.subject.written.start && left.subject.written.end == right.subject.written.end
         && left.subject.applied == right.subject.applied && left.provider.name == 0 && right.provider.name == 0 && !left.provider.applied && !right.provider.applied
         && left.provider.written.start == 0 && left.provider.written.end == 0 && right.provider.written.start == 0 && right.provider.written.end == 0
@@ -125,7 +125,7 @@ machine same_operand(
 machine same_declaration(
     expected: |sites|::Declaration,
     actual: |sites|::Declaration
-) -> bool {
+) -> bool8 {
     expected.occurrence == actual.occurrence && |syntax|::same_source_span(expected.selecting_machine, actual.selecting_machine) && same_operand(
         expected.operand,
         actual.operand
@@ -137,7 +137,7 @@ machine selected(
     actual: |sites|::Selection,
     names: @|symbols|::NamePool,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     expected.preparation == actual.preparation && expected.storage == actual.storage && same_locator(expected.locator, actual.locator) && expected.site.machine_id == actual.site.machine_id
         && expected.site.operation_id == actual.site.operation_id && expected.site.boundary_id == actual.site.boundary_id && same_declaration(
         expected.declaration,
@@ -152,7 +152,7 @@ machine checked(
     slot: u64,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let declaration: |sites|::Declaration = expected.declaration;
     let occurrence: u32 = declaration.occurrence;
     let id: u64 = occurrence as u64;
@@ -200,12 +200,12 @@ machine walk(
     session: @|installed|::Session,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    pending: @mutable [bool],
+    pending: @mutable [bool8],
     cursor: u64,
     prepared: u64,
     slot: u64,
     pair: u64
-) -> bool
+) -> bool8
     requires cursor <= calls.length && pair <= pairs.length
     terminates by calls.length - cursor {
     transition {
@@ -227,7 +227,7 @@ machine walk(
                         _ -> {
                             let start: |source|::Call = calls[preparation - 1];
                             let installed_pair: |tickets|::Pair = pairs[index];
-                            let matched: bool = match installed_pair.selection {
+                            let matched: bool8 = match installed_pair.selection {
                                 |tickets|::Selection::Native { index as ordinal,.. } -> ordinal == slot,
                                 _ -> false
                             };
@@ -272,7 +272,7 @@ machine walk(
 machine executions(
     session: @|installed|::Session,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= session.native.count
     terminates by session.native.count - cursor {
     transition {

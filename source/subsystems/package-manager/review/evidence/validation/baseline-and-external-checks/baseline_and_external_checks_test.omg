@@ -8,7 +8,7 @@ public trait BaselineAndExternalChecksTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

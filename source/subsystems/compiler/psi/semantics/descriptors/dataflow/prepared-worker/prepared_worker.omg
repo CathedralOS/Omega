@@ -15,7 +15,7 @@ public const WORKER_SUMMARY_DISALLOWED_ORIGIN: u8 = 4u8;
 public const WORKER_SUMMARY_EMPTY_RESULT_ENTRY: u8 = 5u8;
 
 public data ActivationBackingCoordinate [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
     origin_index: u64;
 }
@@ -26,7 +26,7 @@ public data BodyOriginEntry [copy] {
     case IncomingSlot(position: u32);
     case Literal;
     case Empty;
-    case ProducedContents(has_activation_backing: bool);
+    case ProducedContents(has_activation_backing: bool8);
 }
 
 public data BodyResultSlot [copy] {
@@ -38,7 +38,7 @@ public data BodyResultSlot [copy] {
 // Only the entry argument, literals and empty storage survive preparation.
 public machine origin_allowed_in_prepared_worker(
     origin: BodyOriginEntry
-) -> bool
+) -> bool8
     reaches none {
     match origin {
         BodyOriginEntry::IncomingSlot { position as incoming_position } -> incoming_position == 0u32,
@@ -50,7 +50,7 @@ public machine origin_allowed_in_prepared_worker(
 
 machine carries_activation_backing(
     origin: BodyOriginEntry
-) -> bool
+) -> bool8
     reaches none {
     match origin {
         BodyOriginEntry::ProducedContents { has_activation_backing as present } -> present,
@@ -161,7 +161,7 @@ public machine worker_result_handle(
 }
 
 public data WorkerResultPaths [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -212,7 +212,7 @@ public machine build_sorted_worker_result_paths(
                     true -> count,
                     false -> worker_path_lower_bound(paths, 0u64, count, path_id)
                 };
-                let exists: bool = match position < count && position < paths.length {
+                let exists: bool8 = match position < count && position < paths.length {
                     true -> paths[position] == path_id,
                     false -> false
                 };
@@ -236,7 +236,7 @@ public machine build_sorted_worker_result_paths(
 machine all_slot_origins_allowed(
     origins: @[BodyOriginEntry],
     index: u64
-) -> bool
+) -> bool8
     reaches none
     requires index <= origins.length
     terminates by origins.length - index {
@@ -251,15 +251,15 @@ machine all_slot_origins_allowed(
 }
 
 machine all_entries_non_empty(
-    entry_has_origins: @[bool]
-) -> bool
+    entry_has_origins: @[bool8]
+) -> bool8
     reaches none {
     walk(entry_has_origins, 0u64)
 
     machine walk(
-        entry_has_origins: @[bool],
+        entry_has_origins: @[bool8],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires entry_index <= entry_has_origins.length
         terminates by entry_has_origins.length - entry_index {
@@ -275,8 +275,8 @@ machine all_entries_non_empty(
 }
 
 machine copy_coverage(
-    source: @[bool],
-    destination: @mutable [bool],
+    source: @[bool8],
+    destination: @mutable [bool8],
     index: u64
 ) -> u64
     reaches none
@@ -295,13 +295,13 @@ machine copy_coverage(
 // Start every attempt with the packet's existing bindings. Publish the
 // scratch coverage only when every path and origin has been validated.
 public machine validate_prepared_worker_summary(
-    body_has_unknown: bool,
+    body_has_unknown: bool8,
     backing: ActivationBackingCoordinate,
     worker_result_paths: @[u64],
-    worker_result_non_empty: @mutable [bool],
+    worker_result_non_empty: @mutable [bool8],
     body_slots: @[BodyResultSlot],
     body_origins: @[BodyOriginEntry],
-    coverage: @mutable [bool]
+    coverage: @mutable [bool8]
 ) -> u8
     reaches none
     requires worker_result_paths.length == worker_result_non_empty.length
@@ -328,7 +328,7 @@ public machine validate_prepared_worker_summary(
 
     machine validate_slots(
         worker_result_paths: @[u64],
-        covered: @mutable [bool],
+        covered: @mutable [bool8],
         body_slots: @[BodyResultSlot],
         body_origins: @[BodyOriginEntry],
         slot_index: u64
@@ -349,8 +349,8 @@ public machine validate_prepared_worker_summary(
                 match handle > 0u64 && handle - 1u64 < covered.length {
                     false -> WORKER_SUMMARY_MISSING_RESULT_PATH,
                     _ -> {
-                        let range_valid: bool = slot.origin_start <= body_origins.length && slot.origin_count <= body_origins.length - slot.origin_start;
-                        let origins_valid: bool = match range_valid {
+                        let range_valid: bool8 = slot.origin_start <= body_origins.length && slot.origin_count <= body_origins.length - slot.origin_start;
+                        let origins_valid: bool8 = match range_valid {
                             true -> all_slot_origins_allowed(@body_origins[slot.origin_start..slot.origin_start + slot.origin_count], 0u64),
                             _ -> false
                         };

@@ -6,10 +6,9 @@ public trait BuildInputsSubpackagesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_all_24_build_inputs_nested_subpackages()
     satisfies BuildInputsSubpackagesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. build-observations
     assert_true(|sub|::inputs_snapshot_capture_mode(true) != |sub|::inputs_snapshot_capture_mode(false));
 

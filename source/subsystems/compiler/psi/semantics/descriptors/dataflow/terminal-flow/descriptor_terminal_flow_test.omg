@@ -11,7 +11,7 @@ public trait PsiSemanticsDescriptorTerminalFlowTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -339,8 +339,8 @@ public machine test_storage_and_writes_consumption_escape_and_invalidations()
 
     // 3. Payload query rewriting: inline FixedArray runtime index folds to prefix,
     // non-inline tail keeps full query, ElementView appends any_element, ByteSequence descriptor refuses.
-    let all_inline: [bool; 3] = [true, true, true];
-    let ref_tail: [bool; 3] = [true, true, false];
+    let all_inline: [bool8; 3] = [true, true, true];
+    let ref_tail: [bool8; 3] = [true, true, false];
     let folded: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
         true,
         1u64,

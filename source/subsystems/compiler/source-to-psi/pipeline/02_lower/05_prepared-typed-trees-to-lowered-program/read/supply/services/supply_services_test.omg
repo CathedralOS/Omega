@@ -14,7 +14,7 @@ public trait Stage05SupplyServicesTests {
 }
 
 machine expect_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -347,7 +347,7 @@ public machine test_binder_depends_and_service_envelopes_csr_worklists()
             abort_mask: 0u64
         }
     ];
-    mutable in_wl: [bool; 3] = [false, false, false];
+    mutable in_wl: [bool8; 3] = [false, false, false];
     mutable wl: [u32; 3] = [0u32, 0u32, 0u32];
 
     let idle: |pol|::OperationalCeilingOut = |pol|::callback_operational_ceilings(true, true, depends[0u64]);
@@ -462,7 +462,7 @@ public machine test_envelopes_worklists_fail_closed_on_bad_csr_and_oob_targets()
             abort_mask: 0u64
         }
     ];
-    mutable in_wl: [bool; 2] = [false, false];
+    mutable in_wl: [bool8; 2] = [false, false];
     mutable wl: [u32; 2] = [0u32, 0u32];
 
     // Malformed CSR range in propagate_binder_depends_worklist must return non-zero.
@@ -793,7 +793,7 @@ data LargeSupplyServicesScratch {
     reverse_callers: [u32; 399];
     policies: [|env|::EnvelopePolicyRow; 400];
     rows: [|env|::ServiceEnvelopeRow; 400];
-    in_worklist: [bool; 400];
+    in_worklist: [bool8; 400];
     worklist: [u32; 400];
 }
 

@@ -16,12 +16,12 @@ const SAFE_I64_LIMIT: i64 = 4611686018427387903i64;
 const SAFE_I64_MUL_LIMIT: i64 = 3037000499i64;
 
 public data CheckedI64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
 public data DivRemPair [copy] {
-    ok: bool;
+    ok: bool8;
     quotient: i64;
     remainder: i64;
 }
@@ -41,8 +41,8 @@ public machine checked_i64_add(
     left_operand: i64,
     right_operand: i64
 ) -> CheckedI64Result {
-    let left_ok: bool = left_operand >= -SAFE_I64_LIMIT && left_operand <= SAFE_I64_LIMIT;
-    let right_ok: bool = right_operand >= -SAFE_I64_LIMIT && right_operand <= SAFE_I64_LIMIT;
+    let left_ok: bool8 = left_operand >= -SAFE_I64_LIMIT && left_operand <= SAFE_I64_LIMIT;
+    let right_ok: bool8 = right_operand >= -SAFE_I64_LIMIT && right_operand <= SAFE_I64_LIMIT;
     match left_ok && right_ok {
         false -> CheckedI64Result { ok: false, value: 0i64 },
         true -> {
@@ -70,8 +70,8 @@ public machine checked_i64_mul(
     left_operand: i64,
     right_operand: i64
 ) -> CheckedI64Result {
-    let left_ok: bool = left_operand >= -SAFE_I64_MUL_LIMIT && left_operand <= SAFE_I64_MUL_LIMIT;
-    let right_ok: bool = right_operand >= -SAFE_I64_MUL_LIMIT && right_operand <= SAFE_I64_MUL_LIMIT;
+    let left_ok: bool8 = left_operand >= -SAFE_I64_MUL_LIMIT && left_operand <= SAFE_I64_MUL_LIMIT;
+    let right_ok: bool8 = right_operand >= -SAFE_I64_MUL_LIMIT && right_operand <= SAFE_I64_MUL_LIMIT;
     match left_ok && right_ok {
         false -> CheckedI64Result { ok: false, value: 0i64 },
         true -> CheckedI64Result { ok: true, value: left_operand * right_operand }
@@ -125,9 +125,9 @@ public machine eval_int_quot(
             let dividend_abs: u64 = eval_int_abs_nat(dividend);
             let divisor_abs: u64 = eval_int_abs_nat(divisor);
             let mag_quot: u64 = eval_nat_div(dividend_abs, divisor_abs);
-            let dividend_neg: bool = dividend < 0i64;
-            let divisor_neg: bool = divisor < 0i64;
-            let result_neg: bool = dividend_neg != divisor_neg;
+            let dividend_neg: bool8 = dividend < 0i64;
+            let divisor_neg: bool8 = divisor < 0i64;
+            let result_neg: bool8 = dividend_neg != divisor_neg;
             match mag_quot >(SAFE_I64_LIMIT as u64) {
                 true -> CheckedI64Result { ok: false, value: 0i64 },
                 false -> {
@@ -221,7 +221,7 @@ public machine eval_int_floor_div(
 public machine verify_int_quot_rem_identity(
     dividend: i64,
     divisor: i64
-) -> bool {
+) -> bool8 {
     let quot_res: CheckedI64Result = eval_int_quot(dividend, divisor);
     let rem_res: CheckedI64Result = eval_int_rem(dividend, divisor);
     match quot_res.ok && rem_res.ok {
@@ -242,19 +242,19 @@ public machine verify_int_quot_rem_identity(
 public machine verify_int_rem_sign_and_bounds(
     dividend: i64,
     divisor: i64
-) -> bool {
+) -> bool8 {
     let rem_res: CheckedI64Result = eval_int_rem(dividend, divisor);
     let neg_divisor: CheckedI64Result = checked_i64_neg(divisor);
     match rem_res.ok && neg_divisor.ok {
         false -> false,
         true -> {
-            let sign_ok: bool = match dividend >= 0i64 {
+            let sign_ok: bool8 = match dividend >= 0i64 {
                 true -> rem_res.value >= 0i64 && rem_res.value <= dividend,
                 false -> rem_res.value <= 0i64 && rem_res.value >= dividend
             };
             let rem_neg_div: CheckedI64Result = eval_int_rem(dividend, neg_divisor.value);
-            let neg_inv_ok: bool = rem_neg_div.ok && rem_neg_div.value == rem_res.value;
-            let strict_bound_ok: bool = match divisor > 0i64 {
+            let neg_inv_ok: bool8 = rem_neg_div.ok && rem_neg_div.value == rem_res.value;
+            let strict_bound_ok: bool8 = match divisor > 0i64 {
                 true -> rem_res.value < divisor && neg_divisor.value < rem_res.value,
                 false ->
                     match divisor < 0i64 {
@@ -271,34 +271,34 @@ public machine verify_int_quot_bounds_and_divisibility(
     dividend: i64,
     divisor: i64,
     bound_candidate: i64
-) -> bool {
+) -> bool8 {
     let quot_res: CheckedI64Result = eval_int_quot(dividend, divisor);
     let prod_res: CheckedI64Result = checked_i64_mul(bound_candidate, divisor);
     match quot_res.ok && prod_res.ok {
         false -> false,
         true -> {
-            let pos_upper_ok: bool = match divisor >= 1i64 && dividend <= prod_res.value {
+            let pos_upper_ok: bool8 = match divisor >= 1i64 && dividend <= prod_res.value {
                 true -> quot_res.value <= bound_candidate,
                 false -> true
             };
-            let pos_lower_ok: bool = match divisor >= 1i64 && prod_res.value <= dividend {
+            let pos_lower_ok: bool8 = match divisor >= 1i64 && prod_res.value <= dividend {
                 true -> bound_candidate <= quot_res.value,
                 false -> true
             };
-            let neg_upper_ok: bool = match divisor <= -1i64 && prod_res.value <= dividend {
+            let neg_upper_ok: bool8 = match divisor <= -1i64 && prod_res.value <= dividend {
                 true -> quot_res.value <= bound_candidate,
                 false -> true
             };
-            let neg_lower_ok: bool = match divisor <= -1i64 && dividend <= prod_res.value {
+            let neg_lower_ok: bool8 = match divisor <= -1i64 && dividend <= prod_res.value {
                 true -> bound_candidate <= quot_res.value,
                 false -> true
             };
             let exact_mul_rem: CheckedI64Result = eval_int_rem(prod_res.value, divisor);
-            let divisibility_ok: bool = match divisor != 0i64 {
+            let divisibility_ok: bool8 = match divisor != 0i64 {
                 true -> exact_mul_rem.ok && exact_mul_rem.value == 0i64,
                 false -> true
             };
-            let strict_pos_upper_ok: bool = match bound_candidate >= 0i64 && divisor >= 1i64 {
+            let strict_pos_upper_ok: bool8 = match bound_candidate >= 0i64 && divisor >= 1i64 {
                 true -> {
                     let next_bound: CheckedI64Result = checked_i64_add(bound_candidate, 1i64);
                     let next_prod: CheckedI64Result = match next_bound.ok {
@@ -312,7 +312,7 @@ public machine verify_int_quot_bounds_and_divisibility(
                 },
                 false -> true
             };
-            let strict_pos_lower_ok: bool = match bound_candidate <= 0i64 && divisor >= 1i64 {
+            let strict_pos_lower_ok: bool8 = match bound_candidate <= 0i64 && divisor >= 1i64 {
                 true -> {
                     let prev_bound: CheckedI64Result = checked_i64_sub(bound_candidate, 1i64);
                     let prev_prod: CheckedI64Result = match prev_bound.ok {
@@ -326,7 +326,7 @@ public machine verify_int_quot_bounds_and_divisibility(
                 },
                 false -> true
             };
-            let strict_neg_upper_ok: bool = match bound_candidate >= 0i64 && divisor <= -1i64 {
+            let strict_neg_upper_ok: bool8 = match bound_candidate >= 0i64 && divisor <= -1i64 {
                 true -> {
                     let next_bound: CheckedI64Result = checked_i64_add(bound_candidate, 1i64);
                     let next_prod: CheckedI64Result = match next_bound.ok {
@@ -340,7 +340,7 @@ public machine verify_int_quot_bounds_and_divisibility(
                 },
                 false -> true
             };
-            let strict_neg_lower_ok: bool = match bound_candidate <= 0i64 && divisor <= -1i64 {
+            let strict_neg_lower_ok: bool8 = match bound_candidate <= 0i64 && divisor <= -1i64 {
                 true -> {
                     let prev_bound: CheckedI64Result = checked_i64_sub(bound_candidate, 1i64);
                     let prev_prod: CheckedI64Result = match prev_bound.ok {
@@ -478,7 +478,7 @@ machine wrap_pis(
 public machine ensure_div_base_handles(
     arena: @mutable |dpa|::DivProofArena,
     theory: @mutable |dpa|::DivisionTheoryState
-) -> bool {
+) -> bool8 {
     match theory.has_base {
         true -> arena.status == |dpa|::DIV_STATUS_OK,
         false -> {
@@ -604,7 +604,7 @@ public machine ensure_div_base_handles(
                 int_mul_comm: int_mul_comm_decl,
                 int_mul_distrib_add: int_mul_distrib_add_decl
             };
-            let ok: bool = arena.status == |dpa|::DIV_STATUS_OK;
+            let ok: bool8 = arena.status == |dpa|::DIV_STATUS_OK;
             theory.has_base = ok;
             ok
         }
@@ -616,7 +616,7 @@ public machine ensure_div_base_handles(
 public machine ensure_integer_div_ops(
     arena: @mutable |dpa|::DivProofArena,
     theory: @mutable |dpa|::DivisionTheoryState
-) -> bool {
+) -> bool8 {
     match ensure_div_base_handles(arena, theory) {
         false -> false,
         true ->
@@ -793,7 +793,7 @@ public machine ensure_integer_div_ops(
                         int_wrap_range: int_wrap_range_decl,
                         int_floor_div: int_floor_div_decl
                     };
-                    let ok: bool = arena.status == |dpa|::DIV_STATUS_OK;
+                    let ok: bool8 = arena.status == |dpa|::DIV_STATUS_OK;
                     theory.has_div_ops = ok;
                     ok
                 }
@@ -1250,7 +1250,7 @@ machine push_div_laws_strict_mul(
 public machine ensure_integer_div_laws(
     arena: @mutable |dpa|::DivProofArena,
     theory: @mutable |dpa|::DivisionTheoryState
-) -> bool {
+) -> bool8 {
     match ensure_integer_div_ops(arena, theory) {
         false -> false,
         true ->
@@ -1263,7 +1263,7 @@ public machine ensure_integer_div_laws(
                     push_div_laws_strict_mul(arena, theory.base, theory.div_ops, @mutable laws_table);
                     theory.div_laws = laws_table;
                     theory.tier = |dpa|::TIER_DIV;
-                    let ok: bool = arena.status == |dpa|::DIV_STATUS_OK;
+                    let ok: bool8 = arena.status == |dpa|::DIV_STATUS_OK;
                     theory.has_div_laws = ok;
                     ok
                 }
@@ -1347,7 +1347,7 @@ machine verify_decl_range_step(
                                     },
                                 false -> {
                                     let stripped: |dpa|::PiStripResult = |dpa|::peel_pi_binders(arena, entry.type_term);
-                                    let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && |dpa|::classify_div_conclusion(
+                                    let shape_ok: bool8 = stripped.valid && stripped.binder_count == entry.expected_binder_count && |dpa|::classify_div_conclusion(
                                         arena,
                                         base,
                                         stripped.conclusion_term
@@ -1395,7 +1395,7 @@ machine verify_prefix_matches_snapshot_step(
     cursor: u64,
     prefix_limit: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     match cursor >= prefix_limit || cursor >= |dpa|::DIV_DECL_CAPACITY || remaining_steps == 0u64 {
         true -> cursor >= prefix_limit,
@@ -1403,7 +1403,7 @@ machine verify_prefix_matches_snapshot_step(
             let decl_index: u32 = cursor as u32;
             let cand_decl: |dpa|::ProofDeclaration = |dpa|::div_get_declaration(candidate, decl_index);
             let ref_decl: |dpa|::ProofDeclaration = |dpa|::div_get_declaration(sealed_reference, decl_index);
-            let equal_entry: bool = cand_decl.level_arity == ref_decl.level_arity && cand_decl.type_term == ref_decl.type_term && cand_decl.has_body == ref_decl.has_body
+            let equal_entry: bool8 = cand_decl.level_arity == ref_decl.level_arity && cand_decl.type_term == ref_decl.type_term && cand_decl.has_body == ref_decl.has_body
                 && cand_decl.body_term == ref_decl.body_term && cand_decl.kind == ref_decl.kind && cand_decl.layer_tag == ref_decl.layer_tag && cand_decl.expected_binder_count == ref_decl.expected_binder_count
                 && cand_decl.conclusion_kind == ref_decl.conclusion_kind;
             match equal_entry {
@@ -1420,7 +1420,7 @@ machine verify_prefix_terms_match_step(
     cursor: u64,
     term_limit: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     match cursor >= term_limit || cursor >= |dpa|::DIV_TERM_CAPACITY || remaining_steps == 0u64 {
         true -> cursor >= term_limit,
@@ -1428,7 +1428,7 @@ machine verify_prefix_terms_match_step(
             let h: u32 = cursor as u32;
             let ct: |dpa|::ProofTermNode = |dpa|::div_get_term(candidate, h);
             let rt: |dpa|::ProofTermNode = |dpa|::div_get_term(sealed_reference, h);
-            let eq_term: bool = ct.tag == rt.tag && ct.payload == rt.payload && ct.first_child == rt.first_child && ct.second_child == rt.second_child
+            let eq_term: bool8 = ct.tag == rt.tag && ct.payload == rt.payload && ct.first_child == rt.first_child && ct.second_child == rt.second_child
                 && ct.third_child == rt.third_child && ct.fourth_child == rt.fourth_child;
             match eq_term {
                 false -> false,
@@ -1448,7 +1448,7 @@ public machine verify_div_prefix_extension(
     seal: |dpa|::CheckedPrefixSeal,
     base: |dpa|::DivBaseHandles
 ) -> |dpa|::DivVerificationReport {
-    let can_use_fast_path: bool = seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
+    let can_use_fast_path: bool8 = seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
         && candidate.term_count >= seal.frozen_term_count && verify_prefix_matches_snapshot_step(
         candidate,
         sealed_reference,
@@ -1486,7 +1486,7 @@ public machine count_prefix_assumption_closure(
     seal: |dpa|::CheckedPrefixSeal,
     root_declaration: u32
 ) -> u64 {
-    let can_skip_prefix: bool = seal.assumption_free_closed && seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
+    let can_skip_prefix: bool8 = seal.assumption_free_closed && seal.prefix_id != 0u64 && candidate.prefix_id == seal.prefix_id && candidate.declaration_count >= seal.frozen_declaration_count
         && candidate.term_count >= seal.frozen_term_count && verify_prefix_matches_snapshot_step(
         candidate,
         sealed_reference,

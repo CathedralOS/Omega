@@ -36,10 +36,10 @@ public machine select_witness_header(
 }
 
 public machine compare_witness_signatures(
-    signatures_equal: bool,
-    same_forward_with_free: bool,
-    same_backward_with_free: bool,
-    equal_after_renaming: bool
+    signatures_equal: bool8,
+    same_forward_with_free: bool8,
+    same_backward_with_free: bool8,
+    equal_after_renaming: bool8
 ) -> |wt|::SignatureCompareResult {
     |wt|::compare_witness_signatures(signatures_equal, same_forward_with_free, same_backward_with_free, equal_after_renaming)
 }

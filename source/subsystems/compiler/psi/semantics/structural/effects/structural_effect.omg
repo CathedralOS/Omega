@@ -51,8 +51,8 @@ public const OP_RES_OTHER_SCALAR: u8 = 6u8;
 
 public data LiveFieldEntry [copy] {
     field_id: u64;
-    is_erased: bool;
-    is_byte_sequence_carrier: bool;
+    is_erased: bool8;
+    is_byte_sequence_carrier: bool8;
 }
 
 public machine required_result_multiplicity(
@@ -106,7 +106,7 @@ public machine goal_for_action(
 public machine validate_structural_effect_result(
     expected_shape: u8,
     actual_result_kind: u8
-) -> bool {
+) -> bool8 {
     transition (expected_shape == RES_UNIT) {
         true -> {
             actual_result_kind == OP_RES_UNIT
@@ -156,7 +156,7 @@ machine find_live_byte_field_loop(
     fields: @[LiveFieldEntry],
     target_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     transition (idx == fields.length) {
@@ -172,10 +172,10 @@ machine find_live_byte_field_loop(
 }
 
 public machine byte_sequence_field_path_valid(
-    parent_is_record_or_mixed: bool,
+    parent_is_record_or_mixed: bool8,
     fields: @[LiveFieldEntry],
     field_id: u64
-) -> bool {
+) -> bool8 {
     transition (!parent_is_record_or_mixed) {
         true -> false,
         false -> find_live_byte_field_loop(fields, field_id, 0u64)

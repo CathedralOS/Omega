@@ -56,14 +56,14 @@ public machine selection_protocol_requirement_name(
 
 public machine selection_protocol_uses_target(
     protocol: u8
-) -> bool
+) -> bool8
     reaches none {
     protocol == SEL_PROTO_BIND_NATIVE || protocol == SEL_PROTO_EXPORT_NATIVE || protocol == SEL_PROTO_SELECT_PROVIDER
 }
 
 public machine selection_protocol_prepares(
     op: u8
-) -> bool
+) -> bool8
     reaches none {
     op == SEL_PROTO_PREPARE || op == SEL_PROTO_PREPARE_TESTS
 }
@@ -92,14 +92,14 @@ public const BUILD_OP_PROVIDER_EXPORT: u8 = 18u8;
 public const BUILD_OP_CALL_TARGET_COUNT: u64 = 16u64;
 
 public data BuildOperationResult [copy] {
-    found: bool;
+    found: bool8;
     op: u8;
 }
 
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -110,7 +110,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, idx <= a.length
         reaches none
         terminates by a.length - idx {
@@ -149,14 +149,14 @@ public machine build_op_all_at(
 
 public machine build_op_uses_tests_facet(
     op: u8
-) -> bool
+) -> bool8
     reaches none {
     op == BUILD_OP_TEST_GROUP_REGISTRATION
 }
 
 public machine build_op_selects_product_declarations(
     op: u8
-) -> bool
+) -> bool8
     reaches none {
     op == BUILD_OP_PROVIDER_SELECTION || op == BUILD_OP_PROVIDER_EXPORT || op == BUILD_OP_NATIVE_BINDING || op == BUILD_OP_NATIVE_EXPORT || op == BUILD_OP_SERVICE_EXCLUSION
         || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_BOUNDARY_ACCEPTANCE || op == BUILD_OP_WIRE_COMPATIBILITY_REQUEST || op == BUILD_OP_REPRESENTATION_SELECTION
@@ -165,7 +165,7 @@ public machine build_op_selects_product_declarations(
 
 public machine build_op_has_designated_operands(
     op: u8
-) -> bool
+) -> bool8
     reaches none {
     build_op_selects_product_declarations(op) || op == BUILD_OP_PROVIDER_READINESS || op == BUILD_OP_SERVICE_DESCRIPTION || op == BUILD_OP_ENABLE_UNSAFE
 }
@@ -240,7 +240,7 @@ public const ROLE_DOMAIN: u8 = 11u8;
 public const ROLE_CHECKED_MACHINE: u8 = 12u8;
 
 public data ProductOperandRoleResult [copy] {
-    found: bool;
+    found: bool8;
     role: u8;
 }
 
@@ -272,7 +272,7 @@ public machine build_op_product_operand_role(
 public machine build_op_product_operand_count_valid(
     op: u8,
     count: u64
-) -> bool
+) -> bool8
     reaches none {
     transition {
         op == BUILD_OP_SERVICE_DESCRIPTION || op == BUILD_OP_ENABLE_UNSAFE || op == BUILD_OP_NATIVE_BINDING || op == BUILD_OP_NATIVE_EXPORT || op == BUILD_OP_PARAMETER_DESCRIPTION || op == BUILD_OP_FIELD_DESCRIPTION || op == BUILD_OP_CASE_DESCRIPTION || op == BUILD_OP_SERVICE_EXCLUSION || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_BOUNDARY_ACCEPTANCE ->
@@ -285,7 +285,7 @@ public machine build_op_product_operand_count_valid(
 }
 
 public data ProductRecordingOperation [copy] {
-    found: bool;
+    found: bool8;
     protocol_op: u8;
     ordinary_operand_count: u64;
 }

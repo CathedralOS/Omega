@@ -8,7 +8,7 @@ public trait PsiSemanticsLogicalProvidersTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -491,7 +491,7 @@ machine fill_conservation_params(
     refs: @mutable [|cons|::RefinementPair],
     idx: u64,
     count: u64,
-    reverse: bool
+    reverse: bool8
 )
     requires count <= 128u64 && idx <= count
     requires count <= b_params.length && count <= a_params.length && count <= refs.length

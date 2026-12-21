@@ -20,9 +20,9 @@ public const RULE_CONJ_ELIM: u8 = 5u8;
 public data EntryDomainRow [copy] {
     domain_id: u64;
     carrier: u64;
-    has_content_projection: bool;
-    has_establishment_routes: bool;
-    predicate_provable: bool;
+    has_content_projection: bool8;
+    has_establishment_routes: bool8;
+    predicate_provable: bool8;
 }
 
 public data EntryTypeRow [copy] {
@@ -31,12 +31,12 @@ public data EntryTypeRow [copy] {
     fields_len: u64;
     elem_type: u64;
     array_len: u64;
-    array_is_literal: bool;
+    array_is_literal: bool8;
 }
 
 public data EntryFieldRow [copy] {
-    is_erased: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    is_structural: bool8;
     child_type: u64;
 }
 
@@ -47,7 +47,7 @@ public data EntryWorkItem [copy] {
 }
 
 public data EntryClosureResult [copy] {
-    skipped_dfs: bool;
+    skipped_dfs: bool8;
     root_qual_count: u64;
     projected_qual_count: u64;
 }
@@ -67,7 +67,7 @@ public machine empty_work_item(
 machine has_eligible_domain_loop(
     domains: @[EntryDomainRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= domains.length
     terminates by domains.length - idx {
     transition idx < domains.length {
@@ -84,7 +84,7 @@ machine has_eligible_domain_loop(
 
 public machine has_eligible_open_domain(
     domains: @[EntryDomainRow]
-) -> bool {
+) -> bool8 {
     has_eligible_domain_loop(domains, 0u64)
 }
 
@@ -249,7 +249,7 @@ machine record_matching_domains_loop(
     transition idx < domains.length {
         true -> {
             let d: EntryDomainRow = domains[idx];
-            let eligible: bool = d.carrier == carrier && !d.has_content_projection && !d.has_establishment_routes && d.predicate_provable;
+            let eligible: bool8 = d.carrier == carrier && !d.has_content_projection && !d.has_establishment_routes && d.predicate_provable;
             transition eligible {
                 false -> record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len),
                 true -> {
@@ -484,7 +484,7 @@ machine entry_close_dfs_loop(
 // 1:1 with `payload::entry::close`, including empty/no-eligible-domain DFS skip
 // and `len > 1` sort/dedup guards.
 public machine close_entry_contract(
-    has_entry_predicates: bool,
+    has_entry_predicates: bool8,
     root_carrier: u64,
     types: @[EntryTypeRow],
     fields: @[EntryFieldRow],
@@ -554,7 +554,7 @@ public machine close_entry_contract(
 machine prop_eq_shallow(
     a: PropNode,
     b: PropNode
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.atom_id == b.atom_id && a.left_idx == b.left_idx && a.right_idx == b.right_idx
 }
 
@@ -577,8 +577,8 @@ machine premise_proves_goal(
                     // Conjunction elimination on premise (one-step shallow check for binary conj).
                     transition p.kind == PROP_CONJ2 {
                         true -> {
-                            let left_ok: bool = p.left_idx < nodes.length && prop_eq_shallow(nodes[p.left_idx], g);
-                            let right_ok: bool = p.right_idx < nodes.length && prop_eq_shallow(nodes[p.right_idx], g);
+                            let left_ok: bool8 = p.left_idx < nodes.length && prop_eq_shallow(nodes[p.left_idx], g);
+                            let right_ok: bool8 = p.right_idx < nodes.length && prop_eq_shallow(nodes[p.right_idx], g);
                             transition left_ok || right_ok {
                                 true -> RULE_CONJ_ELIM,
                                 false -> RULE_UNPROVED
@@ -667,8 +667,8 @@ public machine prove_propositional_goal(
                 false -> {
                     transition g.kind == PROP_DISJ2 {
                         true -> {
-                            let l_ok: bool = g.left_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.left_idx) != RULE_UNPROVED;
-                            let r_ok: bool = g.right_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.right_idx) != RULE_UNPROVED;
+                            let l_ok: bool8 = g.left_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.left_idx) != RULE_UNPROVED;
+                            let r_ok: bool8 = g.right_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.right_idx) != RULE_UNPROVED;
                             transition l_ok || r_ok {
                                 true -> RULE_DISJ_INTRO,
                                 false -> RULE_UNPROVED

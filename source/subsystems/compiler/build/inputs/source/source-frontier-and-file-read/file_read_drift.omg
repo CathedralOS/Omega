@@ -20,13 +20,13 @@ public const FILE_READ_ERR_CHANGED_FINAL_STAT: u8 = 5u8;
 public const FILE_READ_ERR_BAD_CHUNK_SIZE: u8 = 6u8;
 
 public data CanonicalFileMetadata [copy] {
-    is_file: bool;
+    is_file: bool8;
     byte_length: u64;
     permissions_mode: u32;
     modified_secs: i64;
     modified_nanos: u32;
     // Unix identity fields (`dev`, `ino`, `ctime`, `ctime_nsec`).
-    is_unix: bool;
+    is_unix: bool8;
     dev: u64;
     ino: u64;
     ctime_secs: i64;
@@ -46,8 +46,8 @@ public data DriftCheckedHashResult [copy] {
 public machine metadata_is_unchanged(
     expected: CanonicalFileMetadata,
     observed: CanonicalFileMetadata
-) -> bool {
-    let base_ok: bool = expected.is_file && observed.is_file && expected.byte_length == observed.byte_length && expected.permissions_mode == observed.permissions_mode
+) -> bool8 {
+    let base_ok: bool8 = expected.is_file && observed.is_file && expected.byte_length == observed.byte_length && expected.permissions_mode == observed.permissions_mode
         && expected.modified_secs == observed.modified_secs && expected.modified_nanos == observed.modified_nanos && expected.is_unix == observed.is_unix;
     transition !base_ok {
         true -> false,
@@ -137,6 +137,7 @@ public machine hash_canonical_source_file_checked(
             }
         }
     }
+
     machine precheck_grew_observed(
         rem: u64,
         limit_len: u64,
@@ -144,8 +145,7 @@ public machine hash_canonical_source_file_checked(
         observed: u64
     ) -> u64
         requires chunk_bytes >= 1u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> observed,
             _ -> {
@@ -160,6 +160,7 @@ public machine hash_canonical_source_file_checked(
             }
         }
     }
+
     machine stream_chunks(
         enc: @mutable |dde|::DomainDigestEncoder,
         streamed_bytes: @[u8],
@@ -170,8 +171,7 @@ public machine hash_canonical_source_file_checked(
         requires pos <= streamed_bytes.length
         requires rem == streamed_bytes.length - pos
         requires chunk_bytes >= 1u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> {},
             _ -> {

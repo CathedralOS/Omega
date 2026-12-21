@@ -50,7 +50,7 @@ public data LockfileRecoveryResult [copy] {
 public data LockfilePublishCheckResult [copy] {
     status: u64;
     framed_bytes: u64;
-    has_next_step: bool;
+    has_next_step: bool8;
 }
 
 // End-to-end unbounded-slice lockfile validation and recovery composing:
@@ -81,16 +81,16 @@ public machine admit_package_lock_recovery_slice(
     comp_bindings: @[|ct|::SemanticBindingRow],
     comp_binding_count: u64,
     comp_perms: @[|ct|::PermissionRow],
-    has_native_row: bool,
+    has_native_row: bool8,
     native_hex: @[u8],
-    native_decoded_nonempty: bool,
+    native_decoded_nonempty: bool8,
     native_out: @mutable [u8],
     comp_budget: @mutable |ct|::CompBudget,
     dec_source_fp: u64,
     dec_changes_cand_fp: u64,
     dec_changes_fp: u64,
     dec_res_cmp_fp: u64,
-    dec_has_baseline: bool,
+    dec_has_baseline: bool8,
     dec_supplied: @[|hd|::PolicyDecisionRow],
     dec_supplied_count: u64,
     dec_limits: |hd|::PolicyLimits,
@@ -117,7 +117,7 @@ public machine admit_package_lock_recovery_slice(
                 reader_occurrences,
                 reader_limits
             );
-            let rec_ok: bool = match rec_res.verdict {
+            let rec_ok: bool8 = match rec_res.verdict {
                 |lfr|::LockReaderVerdict::Ok -> true,
                 _ -> false
             };
@@ -194,7 +194,7 @@ public machine admit_package_lock_recovery_slice(
                                                 decisions_captured: 0u64
                                             },
                                         false -> {
-                                            let mem_ok: bool = match |pm|::validate_policy_source_membership(
+                                            let mem_ok: bool8 = match |pm|::validate_policy_source_membership(
                                                     sorted_pkg_ids,
                                                     pkg_id_count,
                                                     baselines,
@@ -254,17 +254,17 @@ public machine admit_package_lock_recovery(
     comp_bindings: @[|ct|::SemanticBindingRow; 16],
     comp_binding_count: u64,
     comp_perms: @[|ct|::PermissionRow; 16],
-    has_native_row: bool,
+    has_native_row: bool8,
     native_hex: @[u8; 64],
     native_hex_len: u64,
-    native_decoded_nonempty: bool,
+    native_decoded_nonempty: bool8,
     native_out: @mutable [u8; 32],
     comp_budget: @mutable |ct|::CompBudget,
     dec_source_fp: u64,
     dec_changes_cand_fp: u64,
     dec_changes_fp: u64,
     dec_res_cmp_fp: u64,
-    dec_has_baseline: bool,
+    dec_has_baseline: bool8,
     dec_supplied: @[|hd|::PolicyDecisionRow; 16],
     dec_supplied_count: u64,
     dec_limits: |hd|::PolicyLimits,
@@ -322,11 +322,11 @@ public machine admit_package_lock_recovery(
 // Verify two-file publication transaction preconditions (`build.omg` + `omega.lock`)
 // and frame the canonical `targets <N>` lockfile header row.
 public machine admit_lockfile_publication_step(
-    has_pending_journal: bool,
-    build_matches_before: bool,
-    lock_matches_before: bool,
-    proposal_present: bool,
-    proposal_digest_matches: bool,
+    has_pending_journal: bool8,
+    build_matches_before: bool8,
+    lock_matches_before: bool8,
+    proposal_present: bool8,
+    proposal_digest_matches: bool8,
     current_step: |pubtx|::PublicationStep,
     target_count: u64,
     max_framed_bytes: u64
@@ -338,7 +338,7 @@ public machine admit_lockfile_publication_step(
         proposal_present,
         proposal_digest_matches
     );
-    let pub_ok: bool = match pub_pre {
+    let pub_ok: bool8 = match pub_pre {
         |pubtx|::PublishPreconditionStatus::ReadyToRecordIntent -> true,
         _ -> false
     };
@@ -354,7 +354,7 @@ public machine admit_lockfile_publication_step(
                 |pubtx|::FileContentMatch::MatchesBefore,
                 |pubtx|::FileContentMatch::MatchesBefore
             );
-            let apply_ok: bool = match apply_pre {
+            let apply_ok: bool8 = match apply_pre {
                 |pubtx|::ApplyPreconditionStatus::Admitted -> true,
                 _ -> false
             };
@@ -385,7 +385,7 @@ public machine admit_lockfile_publication_step(
                             // Exercise top-level hex/roster helper invariants alongside transaction step progression.
                             let zero_tag: u8 = |oros|::PURPOSE_PRODUCT;
                             let _u64_chk: |hc|::CanonicalU64Result = |hc|::parse_canonical_u64(@label[0u64..0u64]);
-                            let has_next: bool = match |pubtx|::next_publication_step(current_step) {
+                            let has_next: bool8 = match |pubtx|::next_publication_step(current_step) {
                                 |pubtx|::PublicationStep::IntentRecorded -> true,
                                 |pubtx|::PublicationStep::BuildReplaced -> true,
                                 |pubtx|::PublicationStep::LockReplaced -> zero_tag != 0u8
@@ -406,7 +406,7 @@ public machine admit_lockfile_publication_step(
 public machine lockfile_encode_policy_decisions(
     source_subject: @[u8; 32],
     expected_source_subject: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline: @[u8; 32],
     comparison: @[u8; 32],
     decisions: @[|dtc|::CanonicalDecisionRecord],
@@ -711,8 +711,8 @@ public machine lockfile_derive_occurrence_purpose_masks_csr(
 }
 
 public machine lockfile_validate_lock_target_occurrences_csr(
-    has_workspace_root_catalog_input: bool,
-    has_catalog_preparation: bool,
+    has_workspace_root_catalog_input: bool8,
+    has_catalog_preparation: bool8,
     package_key_ids: @[u64],
     package_identities: @[u64],
     sorted_package_identities: @[u64],
@@ -758,6 +758,6 @@ public machine lockfile_binary_search_u64(
     sorted_ids: @[u64],
     count: u64,
     needle: u64
-) -> bool {
+) -> bool8 {
     |pm|::binary_search_u64(sorted_ids, count, needle)
 }

@@ -23,34 +23,34 @@ public machine bt_job_handle(
 }
 
 public machine bt_same_account(
-    expected_present: bool,
+    expected_present: bool8,
     expected_id: u64,
-    actual_present: bool,
+    actual_present: bool8,
     actual_id: u64
-) -> bool {
+) -> bool8 {
     |bt_inv|::same_account(expected_present, expected_id, actual_present, actual_id)
 }
 
 public machine bt_is_finite_family_type_name(
     type_name: @[u8]
-) -> bool {
+) -> bool8 {
     |bt_prj|::is_finite_family_type_name(type_name)
 }
 
 public machine bt_validate_scalar_charge(
-    schedule_matches: bool,
+    schedule_matches: bool8,
     total_units: u64,
     attribution_units: @[u64],
-    is_evaluate_entry: bool
+    is_evaluate_entry: bool8
 ) -> u8 {
     |bt_rc|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
 }
 
 public machine bt_validate_scope_preconditions(
-    has_deployment: bool,
+    has_deployment: bool8,
     deployment_target_hash: u64,
     address_model: |bt_sc|::AddressModelSpec,
-    has_import_realizations: bool
+    has_import_realizations: bool8
 ) -> u8 {
     |bt_sc|::validate_scope_preconditions(has_deployment, deployment_target_hash, address_model, has_import_realizations)
 }

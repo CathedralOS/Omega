@@ -20,8 +20,8 @@ public data FormatResult [copy] {
     out_len: u64;
     err_pos: u64;
     err_code: u8;
-    changed: bool;
-    ok: bool;
+    changed: bool8;
+    ok: bool8;
 }
 
 // Reusable caller-owned workspace for formatting small/medium Omega files
@@ -113,9 +113,9 @@ public machine format_text_slices(
         verify_comments: @mutable [|st|::Comment],
         out: @mutable [u8]
     ) -> FormatResult {
-        let delim_ok: bool = match meta.token_count > 0 {
+        let delim_ok: bool8 = match meta.token_count > 0 {
             true -> {
-                let matched_ok: bool = |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
+                let matched_ok: bool8 = |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
                 match matched_ok {
                     true -> {
                         |sc|::compute_generic_brackets(src, tokens, @delim_match[..], meta.token_count, generic_close);

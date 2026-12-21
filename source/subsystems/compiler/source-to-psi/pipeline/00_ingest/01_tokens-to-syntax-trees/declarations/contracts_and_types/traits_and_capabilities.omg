@@ -46,8 +46,8 @@ public machine parse_trait(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    is_public: bool,
-    is_boundary: bool,
+    is_public: bool8,
+    is_boundary: bool8,
     generation: u32,
     members: @mutable [|ids|::Identifier],
     used: u32,
@@ -548,7 +548,7 @@ machine parse_capability_state(
                 |callable|::Result::Incomplete -> MemberResult::Incomplete,
                 |callable|::Result::Refused { error, site } -> MemberResult::Refused { error: |expected|::parameter_error(stream, site, error) },
                 |callable|::Result::Parsed { declaration, after_signature } -> {
-                    let braced: bool = |input|::cursor_code(stream, after_signature) == |input|::PUNCT_LEFT_BRACE;
+                    let braced: bool8 = |input|::cursor_code(stream, after_signature) == |input|::PUNCT_LEFT_BRACE;
                     let head: |input|::ParserCursor = match braced {
                         true -> |input|::cursor_advance(stream, after_signature),
                         false -> after_signature
@@ -585,7 +585,7 @@ machine state_contracts(
     name: |ids|::Identifier,
     parameters: |spans|::PageHandleSpan,
     return_type: |spans|::PageHandle,
-    braced: bool,
+    braced: bool8,
     first: u32,
     index: u32,
     clauses: @mutable |declarations|::ClausePage,

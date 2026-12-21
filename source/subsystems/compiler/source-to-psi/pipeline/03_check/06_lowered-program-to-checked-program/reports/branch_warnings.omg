@@ -22,13 +22,13 @@ public data ProgramPoint [copy] {
 }
 
 public data ResolvedPoint [copy] {
-    found: bool;
+    found: bool8;
     point: ProgramPoint;
 }
 
 public data BlockTail [copy] {
     block_id: u64;
-    has_last_op: bool;
+    has_last_op: bool8;
     last_op_id: u64;
 }
 
@@ -40,7 +40,7 @@ public data BranchRow [copy] {
 public data PointRefutation [copy] {
     point: ProgramPoint;
     state: u64;
-    full_checked: bool;
+    full_checked: bool8;
     rows_off: u64;
     rows_len: u64;
 }
@@ -53,9 +53,9 @@ public data KnowledgeJustification [copy] {
 
 public data OracleOutcome [copy] {
     point: ProgramPoint;
-    narrow_refuted: bool;
-    narrow_is_full: bool;
-    full_refuted: bool;
+    narrow_refuted: bool8;
+    narrow_is_full: bool8;
+    full_refuted: bool8;
     rows_off: u64;
     rows_len: u64;
 }
@@ -67,12 +67,12 @@ public data ImpossibleArm [copy] {
 }
 
 public data CitationResult [copy] {
-    valid: bool;
+    valid: bool8;
     retained_len: u64;
 }
 
 public data QueryStepResult [copy] {
-    refuted: bool;
+    refuted: bool8;
     searches: u64;
 }
 
@@ -102,14 +102,14 @@ public machine empty_point_refutation(
 machine point_equal(
     a: ProgramPoint,
     b: ProgramPoint
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
 machine point_less(
     a: ProgramPoint,
     b: ProgramPoint
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> a.kind < b.kind,
         false -> a.id < b.id
@@ -120,7 +120,7 @@ machine point_less(
 public machine resolve_point(
     blocks: @[BlockTail],
     block_id: u64,
-    at_end: bool
+    at_end: bool8
 ) -> ResolvedPoint {
     match block_id == 0u64 {
         true -> ResolvedPoint { found: false, point: empty_point() },
@@ -254,7 +254,7 @@ machine dedup_points_step(
         false -> write_idx,
         true -> {
             let item: PointRefutation = points[read_idx];
-            let keep: bool = match write_idx == 0u64 {
+            let keep: bool8 = match write_idx == 0u64 {
                 true -> true,
                 false ->
                     match write_idx - 1u64 < points.length {
@@ -407,7 +407,7 @@ machine find_oracle_step(
 }
 
 machine clear_bools_step(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -426,9 +426,9 @@ machine mark_citations_step(
     assumption_hashes: @[u64],
     cited_indices: @[u64],
     cited_hashes: @[u64],
-    used: @mutable [bool],
+    used: @mutable [bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= cited_indices.length
     terminates by cited_indices.length - idx {
     match idx < cited_indices.length && idx < cited_hashes.length {
@@ -452,7 +452,7 @@ machine mark_citations_step(
 
 machine collect_used_rows_step(
     assumption_rows: @[u64],
-    used: @[bool],
+    used: @[bool8],
     idx: u64,
     out: @mutable [u64],
     written: u64
@@ -483,14 +483,14 @@ public machine verify_and_retain_citations(
     assumption_hashes: @[u64],
     cited_indices: @[u64],
     cited_hashes: @[u64],
-    used_scratch: @mutable [bool],
+    used_scratch: @mutable [bool8],
     out_rows: @mutable [u64]
 ) -> CitationResult {
     match cited_indices.length == cited_hashes.length && assumption_rows.length == assumption_hashes.length && assumption_rows.length <= used_scratch.length {
         false -> CitationResult { valid: false, retained_len: 0u64 },
         true -> {
             clear_bools_step(used_scratch, assumption_rows.length, 0u64);
-            let ok: bool = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
+            let ok: bool8 = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
             match ok {
                 false -> CitationResult { valid: false, retained_len: 0u64 },
                 true -> collect_used_rows_step(assumption_rows, used_scratch, 0u64, out_rows, 0u64)
@@ -535,7 +535,7 @@ machine filter_branch_premises_step(
         true -> {
             let kid: u64 = rows_pool[rows_off + step];
             let j_idx: u64 = find_justification_step(justifications, kid, 0u64);
-            let keep: bool = match j_idx < justifications.length {
+            let keep: bool8 = match j_idx < justifications.length {
                 false -> false,
                 true -> {
                     let j: KnowledgeJustification = justifications[j_idx];
@@ -699,7 +699,7 @@ machine collect_impossible_arms_step(
                 true -> find_query_point(points, points_len, r_before.point),
                 false -> points_len
             };
-            let already_refuted_before: bool = match before_idx < points_len && before_idx < points.length {
+            let already_refuted_before: bool8 = match before_idx < points_len && before_idx < points.length {
                 true -> points[before_idx].state == REFUTATION_REFUTED,
                 false -> true
             };

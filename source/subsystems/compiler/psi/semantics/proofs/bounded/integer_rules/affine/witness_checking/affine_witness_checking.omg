@@ -52,7 +52,7 @@ public data AffineFoldResult [copy] {
 // 1:1 with `CheckedIntegerEndpointStep::preserves_strict_endpoint`.
 public machine preserves_strict_endpoint(
     step_kind: u64
-) -> bool {
+) -> bool8 {
     step_kind == STEP_ADD || step_kind == STEP_SUBTRACT || step_kind == STEP_WRAPPING_ADD || step_kind == STEP_WRAPPING_ADD_BACKWARD
 }
 
@@ -60,10 +60,10 @@ public machine preserves_strict_endpoint(
 public machine check_correlated_witness_step(
     outer_op: u64,
     inner_op: u64,
-    types_and_right_match: bool,
-    endpoint_is_leaf: bool,
-    endpoint_is_carrier_min: bool,
-    endpoint_is_carrier_max: bool
+    types_and_right_match: bool8,
+    endpoint_is_leaf: bool8,
+    endpoint_is_carrier_min: bool8,
+    endpoint_is_carrier_max: bool8
 ) -> u64 {
     transition !types_and_right_match {
         true -> STEP_NONE,
@@ -107,11 +107,11 @@ public machine check_correlated_witness_step(
 }
 
 machine count_orientation_matches(
-    first_is_value: bool,
-    first_is_current: bool,
+    first_is_value: bool8,
+    first_is_current: bool8,
     second_op: u64,
-    forward_matches: bool,
-    inverse_matches: bool
+    forward_matches: bool8,
+    inverse_matches: bool8
 ) -> u64 {
     transition !first_is_value {
         true -> 0u64,
@@ -137,7 +137,7 @@ machine count_orientation_matches(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {
@@ -149,16 +149,16 @@ machine select_u64(
 
 // 1:1 with `definitions.rs::match_definition_equality` orientation + variant dispatch.
 public machine classify_definition_dispatch(
-    left_is_value: bool,
-    left_is_current: bool,
+    left_is_value: bool8,
+    left_is_current: bool8,
     right_op: u64,
-    lr_forward: bool,
-    lr_inverse: bool,
-    right_is_value: bool,
-    right_is_current: bool,
+    lr_forward: bool8,
+    lr_inverse: bool8,
+    right_is_value: bool8,
+    right_is_current: bool8,
     left_op: u64,
-    rl_forward: bool,
-    rl_inverse: bool
+    rl_forward: bool8,
+    rl_inverse: bool8
 ) -> u64 {
     let m1: u64 = count_orientation_matches(left_is_value, left_is_current, right_op, lr_forward, lr_inverse) & 3u64;
     let m2: u64 = count_orientation_matches(right_is_value, right_is_current, left_op, rl_forward, rl_inverse) & 3u64;
@@ -178,13 +178,13 @@ const I64_MIN_128: i128 = -9223372036854775808i128;
 const I64_MAX_128: i128 = 9223372036854775807i128;
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
 machine check_order_slice_loop(
     def_indices: @[u64],
-    lit_present: @[bool],
+    lit_present: @[bool8],
     lit_indices: @[u64],
     idx: u64
 ) -> u64
@@ -221,7 +221,7 @@ machine check_order_slice_loop(
 // Unbounded slice-backed canonical definition order + prior literal axiom checks.
 public machine check_definition_chain_order_slices(
     def_indices: @[u64],
-    lit_present: @[bool],
+    lit_present: @[bool8],
     lit_indices: @[u64]
 ) -> u64 {
     transition def_indices.length != lit_present.length || def_indices.length != lit_indices.length {
@@ -233,7 +233,7 @@ public machine check_definition_chain_order_slices(
 // 1:1 with canonical definition order + prior literal axiom checks.
 public machine check_definition_chain_order(
     def_indices: [u64; 8],
-    lit_present: [bool; 8],
+    lit_present: [bool8; 8],
     lit_indices: [u64; 8],
     def_count: u64,
     lit_count: u64

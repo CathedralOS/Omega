@@ -31,7 +31,7 @@ public machine compute_mutual_group_slice(
     block_members: u64,
     queue: @mutable [u64],
     reached_ids: @mutable [u64],
-    reached_has_member: @mutable [bool],
+    reached_has_member: @mutable [bool8],
     reached_members: @mutable [u64],
     reached_subjects: @mutable [u64],
     origin_seen: @mutable [u64],
@@ -63,7 +63,7 @@ public machine validate_mutual_laws_slice(
     block_members: u64,
     queue: @mutable [u64],
     reached_ids: @mutable [u64],
-    reached_has_member: @mutable [bool],
+    reached_has_member: @mutable [bool8],
     reached_members: @mutable [u64],
     reached_subjects: @mutable [u64],
     origin_seen: @mutable [u64],
@@ -95,7 +95,7 @@ public machine eval_family_term_valid(
     root: u64,
     index_count: u64,
     payload_count: u64
-) -> bool {
+) -> bool8 {
     |ifam|::eval_family_term_valid(terms, term_count, root, index_count, payload_count)
 }
 
@@ -106,7 +106,7 @@ public machine eval_family_term_valid_into(
     index_count: u64,
     payload_count: u64,
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |ifam|::eval_family_term_valid_into(terms, term_count, root, index_count, payload_count, stack)
 }
 

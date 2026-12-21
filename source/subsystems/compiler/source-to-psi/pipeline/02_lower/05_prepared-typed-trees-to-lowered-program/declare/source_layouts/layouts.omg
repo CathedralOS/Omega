@@ -24,8 +24,8 @@ public data SortedSchemaEntry [copy] {
 
 public data LayoutCandidate [copy] {
     record_id: u64;
-    has_old_native: bool;
-    has_storage_application: bool;
+    has_old_native: bool8;
+    has_storage_application: bool8;
     storage_identity: u64;
     semantic_identity: u64;
     declaration_symbol: u64;
@@ -44,7 +44,7 @@ public data PublishLayoutsOutcome [copy] {
     status: u64;
     application_count: u64;
     preserved_native_count: u64;
-    built_schemas_index: bool;
+    built_schemas_index: bool8;
 }
 
 public data TargetFactsRow [copy] {
@@ -53,7 +53,7 @@ public data TargetFactsRow [copy] {
     pointer_alignment: u64;
     case_tag_size: u64;
     case_tag_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
 }
 
 public data TargetGeometryOutcome [copy] {
@@ -65,7 +65,7 @@ public data TargetGeometryOutcome [copy] {
 machine has_dup_plan_key_loop(
     plans: @[SortedPlanKey],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= plans.length
     terminates by plans.length - pos {
     match plans.length <= 1u64 || pos >= plans.length - 1u64 {
@@ -81,7 +81,7 @@ machine has_dup_plan_key_loop(
 machine schemas_nondecreasing_loop(
     schemas: @[SortedSchemaEntry],
     pos: u64
-) -> bool
+) -> bool8
     requires pos >= 1u64
     requires pos <= schemas.length
     terminates by schemas.length - pos {
@@ -155,7 +155,7 @@ machine count_schema_matches_loop(
 
 machine lookup_unique_schema(
     schemas: @[SortedSchemaEntry],
-    schemas_sorted: bool,
+    schemas_sorted: bool8,
     semantic_identity: u64
 ) -> SortedSchemaEntry {
     match schemas_sorted {
@@ -180,11 +180,11 @@ machine lookup_unique_schema(
 machine publish_candidates_loop(
     candidates: @[LayoutCandidate],
     schemas: @[SortedSchemaEntry],
-    schemas_sorted: bool,
+    schemas_sorted: bool8,
     pos: u64,
     app_count: u64,
     preserved_count: u64,
-    built_schemas: bool,
+    built_schemas: bool8,
     out_apps: @mutable [LayoutApplicationOut]
 ) -> PublishLayoutsOutcome
     requires pos <= candidates.length
@@ -286,7 +286,7 @@ machine publish_candidates_loop(
 // - Assigns strictly increasing 1-based `app_id` so output applications are already sorted by ID.
 public machine publish_record_layouts(
     plans: @[SortedPlanKey],
-    any_authored_layout: bool,
+    any_authored_layout: bool8,
     candidates: @[LayoutCandidate],
     schemas: @[SortedSchemaEntry],
     out_apps: @mutable [LayoutApplicationOut]
@@ -307,7 +307,7 @@ public machine publish_record_layouts(
                         built_schemas_index: false
                     },
                 false -> {
-                    let schemas_sorted: bool = match schemas.length <= 1u64 {
+                    let schemas_sorted: bool8 = match schemas.length <= 1u64 {
                         true -> true,
                         false -> schemas_nondecreasing_loop(schemas, 1u64)
                     };
@@ -320,7 +320,7 @@ public machine publish_record_layouts(
 machine check_target_pairs_loop(
     inputs: @[TargetFactsRow],
     members: @[TargetFactsRow],
-    is_sum: bool,
+    is_sum: bool8,
     pos: u64
 ) -> TargetGeometryOutcome
     requires pos <= inputs.length
@@ -339,11 +339,11 @@ machine check_target_pairs_loop(
         false -> {
             let inp: TargetFactsRow = inputs[pos];
             let mem: TargetFactsRow = members[pos];
-            let unordered_or_dup_prev: bool = match pos > 0u64 {
+            let unordered_or_dup_prev: bool8 = match pos > 0u64 {
                 true -> inputs[pos - 1u64].target_id >= inp.target_id,
                 false -> false
             };
-            let facts_match: bool = inp.target_id == mem.target_id && inp.pointer_size == mem.pointer_size && inp.pointer_alignment == mem.pointer_alignment
+            let facts_match: bool8 = inp.target_id == mem.target_id && inp.pointer_size == mem.pointer_size && inp.pointer_alignment == mem.pointer_alignment
                 && inp.case_tag_size == mem.case_tag_size && inp.case_tag_alignment == mem.case_tag_alignment && inp.little_endian == mem.little_endian;
             match unordered_or_dup_prev || !facts_match {
                 true -> TargetGeometryOutcome {
@@ -362,7 +362,7 @@ machine check_target_pairs_loop(
 public machine validate_target_geometry(
     inputs: @[TargetFactsRow],
     members: @[TargetFactsRow],
-    is_sum: bool
+    is_sum: bool8
 ) -> TargetGeometryOutcome {
     match inputs.length == 0u64 || inputs.length != members.length {
         true -> TargetGeometryOutcome {
@@ -434,7 +434,7 @@ machine dedup_sorted_target_facts_loop(
         true -> write_count,
         false -> {
             let entry: TargetFactsRow = rows[read_index];
-            let is_duplicate: bool = match write_count > 0u64 {
+            let is_duplicate: bool8 = match write_count > 0u64 {
                 true -> rows[write_count - 1u64].target_id == entry.target_id,
                 false -> false
             };
@@ -453,7 +453,7 @@ machine target_facts_nondecreasing_loop(
     rows: @[TargetFactsRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires idx >= 1u64
     requires idx <= count
@@ -512,7 +512,7 @@ machine target_fact_index_lt(
     rows: @[TargetFactsRow],
     a_idx: u64,
     b_idx: u64
-) -> bool
+) -> bool8
     requires a_idx < rows.length
     requires b_idx < rows.length {
     let a_id: u64 = rows[a_idx].target_id;
@@ -633,7 +633,7 @@ machine gather_dedup_target_facts_loop(
                 false -> write_len,
                 true -> {
                     let entry: TargetFactsRow = rows[src_idx];
-                    let is_dup: bool = match write_len > 0u64 {
+                    let is_dup: bool8 = match write_len > 0u64 {
                         true -> scratch[write_len - 1u64].target_id == entry.target_id,
                         false -> false
                     };
@@ -740,7 +740,7 @@ public data LayoutStorageRemapOutcome [copy] {
 public machine layout_storage_multiplicity(
     arg_count: u64,
     value_kind: u64,
-    record_multiplicity_known: bool,
+    record_multiplicity_known: bool8,
     record_multiplicity: u64
 ) -> LayoutStorageMultiplicityOutcome {
     match arg_count != 2u64 {

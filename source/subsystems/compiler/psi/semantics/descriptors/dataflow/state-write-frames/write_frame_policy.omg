@@ -4,9 +4,9 @@
 // Origin kind: 0 = Provider, 1 = Argument/Invocation/AccessFormation/IncomingContents, 2 = Other.
 public machine is_extent_access_view_origin(
     origin_kind: u64,
-    provider_is_access_view: bool,
-    projection_is_resident_extent_view: bool
-) -> bool {
+    provider_is_access_view: bool8,
+    projection_is_resident_extent_view: bool8
+) -> bool8 {
     transition (origin_kind == 0u64) {
         true -> provider_is_access_view,
         false -> {
@@ -21,8 +21,8 @@ public machine is_extent_access_view_origin(
 // ProviderWriteEffect: 0 = None, 1 = AccessViewWrite, 2 = CheckedProvider, 3 = Opaque.
 public machine provider_call_has_no_descriptor_writes(
     write_effect: u64,
-    arg0_is_access_view_provider: bool
-) -> bool {
+    arg0_is_access_view_provider: bool8
+) -> bool8 {
     transition (write_effect == 0u64) {
         true -> true,
         false -> {
@@ -38,10 +38,10 @@ public machine provider_call_has_no_descriptor_writes(
 // 0 = Local, 1 = OwnedParam, 2 = BorrowParam, 3 = OwnedArrival, 4 = BorrowArrival, 5 = Literal.
 // Fixed write classification result: 0 = Opaque(bail), 1 = Drop(private), 2 = Keep.
 public machine classify_fixed_write(
-    is_unlocated: bool,
-    is_native_address: bool,
+    is_unlocated: bool8,
+    is_native_address: bool8,
     place_def: u64,
-    all_steps_inline: bool
+    all_steps_inline: bool8
 ) -> u64 {
     transition (is_unlocated) {
         true -> 0u64,
@@ -73,10 +73,10 @@ public machine classify_fixed_write(
 // Result: 0 = None(private), 1 = ExactStorage, 2 = WholeStorage, 3 = Opaque.
 public machine classify_arg_location(
     place_def: u64,
-    all_steps_inline: bool,
-    tip_contains_reference: bool,
-    force_whole: bool,
-    all_segments_are_fields: bool
+    all_steps_inline: bool8,
+    tip_contains_reference: bool8,
+    force_whole: bool8,
+    all_segments_are_fields: bool8
 ) -> u64 {
     transition (place_def == 0u64) {
         true -> 0u64,
@@ -109,7 +109,7 @@ public machine classify_arg_location(
 public machine precise_write_frame_publishable(
     min_cycle_depth: u64,
     my_depth: u64
-) -> bool {
+) -> bool8 {
     min_cycle_depth >= my_depth
 }
 
@@ -130,7 +130,7 @@ machine site_key_less_than(
     left_id: u64,
     right_kind: u8,
     right_id: u64
-) -> bool {
+) -> bool8 {
     left_kind < right_kind || (left_kind == right_kind && left_id < right_id)
 }
 
@@ -138,7 +138,7 @@ machine site_entries_valid_and_sorted(
     entries: @[SortedSiteEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && idx <= entry_count
     terminates by entry_count - idx {
     transition idx < entry_count {
@@ -148,7 +148,7 @@ machine site_entries_valid_and_sorted(
             match cur.site_kind > SITE_KIND_CLEANUP {
                 true -> false,
                 false -> {
-                    let ordered: bool = match idx == 0u64 {
+                    let ordered: bool8 = match idx == 0u64 {
                         true -> true,
                         false -> site_key_less_than(entries[idx - 1u64].site_kind, entries[idx - 1u64].site_id, cur.site_kind, cur.site_id)
                     };

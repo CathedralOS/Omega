@@ -69,7 +69,7 @@ public machine exclusions_insert_slice(
     occurrences: @mutable [u64],
     count: @mutable u64,
     occurrence: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = $count;
     match n <= occurrences.length {
         false -> false,
@@ -127,7 +127,7 @@ public machine exclusions_contains_slice(
     occurrences: @[u64],
     count: u64,
     occurrence: u64
-) -> bool {
+) -> bool8 {
     match count <= occurrences.length {
         false -> false,
         true -> {
@@ -141,7 +141,7 @@ machine is_strictly_sorted_u64(
     values: @[u64],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= values.length && 1u64 <= index && index <= count
     terminates by count - index {
     transition index < count {
@@ -256,7 +256,7 @@ machine dedup_sorted_u64(
 public machine exclusions_compact_slice(
     occurrences: @mutable [u64],
     count: @mutable u64
-) -> bool {
+) -> bool8 {
     let n: u64 = $count;
     match n <= occurrences.length {
         false -> false,
@@ -281,12 +281,12 @@ public machine exclusions_compact_slice(
 public machine exclusions_insert(
     ex: @mutable AuthoredSelectionExclusions,
     occurrence: u64
-) -> bool {
+) -> bool8 {
     mutable n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
         true -> ex.len,
         _ -> EXCL_MAX_OCCURRENCES
     };
-    let ok: bool = exclusions_insert_slice(@mutable ex.occurrences[..], @mutable n, occurrence);
+    let ok: bool8 = exclusions_insert_slice(@mutable ex.occurrences[..], @mutable n, occurrence);
     match ok {
         true -> {
             ex.len = n;
@@ -299,7 +299,7 @@ public machine exclusions_insert(
 public machine exclusions_contains(
     ex: @AuthoredSelectionExclusions,
     occurrence: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
         true -> ex.len,
         _ -> EXCL_MAX_OCCURRENCES

@@ -11,9 +11,9 @@ public const MULT_MANY: u8 = 1u8;
 
 public data ProviderInstanceRequirements [copy] {
     template: u32;
-    has_package: bool;
+    has_package: bool8;
     package_id: u64;
-    has_selecting_declaration: bool;
+    has_selecting_declaration: bool8;
     selecting_declaration: u64;
     source_candidate_identity: u32;
     required_instances_start: u64;
@@ -71,7 +71,7 @@ public data ProviderCandidateConformance [copy] {
     provider_declaration: u64;
     candidate_identity: u32;
     source_candidate_identity: u32;
-    has_source_candidate_package: bool;
+    has_source_candidate_package: bool8;
     source_candidate_package_identity: u64;
     candidate_machine: u32;
     signature: ProviderSignature;
@@ -99,13 +99,13 @@ public machine provider_refinement_empty(
 
 public machine provider_signature_is_empty(
     sig: ProviderSignature
-) -> bool {
+) -> bool8 {
     sig.params_len == 0u64
 }
 
 public machine provider_refinement_is_empty(
     refinement: ProviderRefinement
-) -> bool {
+) -> bool8 {
     refinement.positional_params_len == 0u64 && refinement.required_domains_len == 0u64 && refinement.realized_service_ceiling_len == 0u64
 }
 

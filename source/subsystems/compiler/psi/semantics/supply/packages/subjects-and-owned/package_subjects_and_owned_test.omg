@@ -6,7 +6,7 @@ public trait PackageSubjectsAndOwnedTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -314,8 +314,8 @@ public machine test_unbounded_ancestry_and_owned_origin_past_legacy_caps()
     // 2. Owned origin trace on an 8x6 = 48-slot grid (past legacy 4x4 = 16 cap).
     // Chain of 35 moves across places 0..7 and cuts 0..5 ending in Opening(91, 777) at slot 0.
     mutable links: [|pso|::ReachLink; 48];
-    mutable seen: [bool; 48];
-    mutable tiny_seen: [bool; 16];
+    mutable seen: [bool8; 48];
+    mutable tiny_seen: [bool8; 16];
     links[0u64] = |pso|::ReachLink {
         source_count: 1u64,
         src_kind: |pso|::WRITE_OPENING,

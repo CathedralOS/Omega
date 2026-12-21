@@ -109,7 +109,7 @@ public data ManifestTextSpan [copy] {
 }
 
 public data TextAppendResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: ManifestTextSpan;
 }
 
@@ -126,7 +126,7 @@ public data ManifestDependencyRow [copy] {
     purpose: u8;
     locator: ManifestTextSpan;
     alias: ManifestTextSpan;
-    has_explicit_alias: bool;
+    has_explicit_alias: bool8;
     // Exclusive end in ParsedBuildManifest.services, in registration order.
     service_end: u64;
 }
@@ -143,10 +143,10 @@ public data AuthoredBinding [copy] {
 // Its statements do not declare a Product, dependencies or bindings yet.
 public data EntryDeclarations [copy] {
     free_build_machine_count: u64;
-    declares_build_plan: bool;
+    declares_build_plan: bool8;
     authored_entry: |build_source|::BuildSourceSelection;
     free_main_machine_count: u64;
-    malformed: bool;
+    malformed: bool8;
 }
 
 public data SelectedStage [copy] {
@@ -162,38 +162,38 @@ public data ParsedBuildManifest {
     text_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
     text_len: u64;
     free_build_machine_count: u64;
-    declares_build_plan: bool;
+    declares_build_plan: bool8;
     authored_entry: |build_source|::BuildSourceSelection;
     free_main_machine_count: u64;
     product_count: u64;
     product_kind: u8;
     product_name: ManifestTextSpan;
     entry_path: ManifestTextSpan;
-    has_package_root: bool;
+    has_package_root: bool8;
     package_root: ManifestTextSpan;
-    has_subsystem: bool;
+    has_subsystem: bool8;
     subsystem_variant: ManifestTextSpan;
-    has_subsystem_unspec_value: bool;
+    has_subsystem_unspec_value: bool8;
     subsystem_unspec_value: i64;
-    has_identifier: bool;
+    has_identifier: bool8;
     identifier: ManifestTextSpan;
-    has_x86_claim: bool;
+    has_x86_claim: bool8;
     x86_claim_variant: ManifestTextSpan;
-    has_proof_terms: bool;
+    has_proof_terms: bool8;
     proof_index_expansion_terms: u64;
-    tests_disabled: bool;
+    tests_disabled: bool8;
     test_group_count: u64;
     bound_profiles_mask: u16;
     authored_bindings: [AuthoredBinding; MAX_AUTHORED_BINDINGS];
     authored_binding_count: u64;
-    has_invalid_bound_target: bool;
-    has_invalid_root_slot: bool;
+    has_invalid_bound_target: bool8;
+    has_invalid_root_slot: bool8;
     optimization_slots: |build_opt|::OptimizationSlots;
-    has_invalid_optimization: bool;
-    has_malformed_statement: bool;
-    has_invalid_product_kind: bool;
-    has_invalid_dependency: bool;
-    has_capacity_overflow: bool;
+    has_invalid_optimization: bool8;
+    has_malformed_statement: bool8;
+    has_invalid_product_kind: bool8;
+    has_invalid_dependency: bool8;
+    has_capacity_overflow: bool8;
     dependencies: [ManifestDependencyRow; MAX_MANIFEST_DEPS];
     services: [|reach|::ServiceByteSpan; MAX_MANIFEST_SERVICES];
     service_count: u64;
@@ -201,14 +201,14 @@ public data ParsedBuildManifest {
 }
 
 public data BuildPlanRequest [copy] {
-    is_successor: bool;
-    root_is_dir: bool;
-    dir_has_build_omg: bool;
-    offline: bool;
-    check_only: bool;
-    run_tests: bool;
-    compare_tests: bool;
-    disable_all_optimizations: bool;
+    is_successor: bool8;
+    root_is_dir: bool8;
+    dir_has_build_omg: bool8;
+    offline: bool8;
+    check_only: bool8;
+    run_tests: bool8;
+    compare_tests: bool8;
+    disable_all_optimizations: bool8;
     base_directory_depth: u64;
 }
 
@@ -229,7 +229,7 @@ public data ValidatedBuildPlan {
     product_name: ManifestTextSpan;
     entry_path: ManifestTextSpan;
     package_root: ManifestTextSpan;
-    has_package_root: bool;
+    has_package_root: bool8;
     stage_selection: |build_decls|::StageSelectionOutcome;
     build_prelude: |build_library|::BuildPreludeDecision;
     authored_entry: |build_source|::BuildSourceSelection;
@@ -252,9 +252,9 @@ public data ValidatedBuildPlan {
     test_group_count: u64;
     normalized_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
     normalized_pool_len: u64;
-    measurement_current: bool;
+    measurement_current: bool8;
     build_time_status: u8;
-    can_retain_psi: bool;
+    can_retain_psi: bool8;
 }
 
 public data GraphEdgeInput [copy] {
@@ -416,9 +416,9 @@ public machine manifest_add_dependency(
     source_kind: u8,
     purpose: u8,
     locator_bytes: @[u8],
-    has_explicit_alias: bool,
+    has_explicit_alias: bool8,
     alias_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let slot_index: u64 = manifest.dependency_count;
     transition slot_index < MAX_MANIFEST_DEPS {
         false -> {
@@ -466,8 +466,8 @@ public machine manifest_add_service(
     manifest: @mutable ParsedBuildManifest,
     dependency: u64,
     name: @[u8],
-    deferred: bool
-) -> bool {
+    deferred: bool8
+) -> bool8 {
     let index: u64 = manifest.service_count;
     let start: u64 = manifest.text_len;
     transition {
@@ -496,7 +496,7 @@ public machine manifest_add_service(
 public machine manifest_enable_optimization(
     manifest: @mutable ParsedBuildManifest,
     rule_name: @[u8]
-) -> bool {
+) -> bool8 {
     let rule_tag: u8 = |opt_catalog|::opt_from_build_case_name(rule_name);
     transition rule_tag >= 1u8 && (rule_tag as u64) <= manifest.optimization_slots.selected.length {
         false -> {
@@ -529,7 +529,7 @@ public machine manifest_bind_target(
     slot_name: @[u8],
     implementation_index: u32,
     implementation_generation: u32
-) -> bool {
+) -> bool8 {
     let profile: u8 = |target_prof|::profile_from_root_slot_owner(target_name);
     let slot: |target_prof|::EntrySlotInfo = |target_prof|::profile_required_root_slot(profile, slot_name);
     let index: u64 = manifest.authored_binding_count;
@@ -570,8 +570,8 @@ machine select_product_entries(
     manifest: @ParsedBuildManifest,
     plan: @mutable ValidatedBuildPlan,
     profile: u8,
-    implicit_main: bool
-) -> bool {
+    implicit_main: bool8
+) -> bool8 {
     let status: u8 = |contracts|::select_product_entries(implicit_main, manifest.test_group_count > 0, @mutable plan.entry_contracts);
     status == |contracts|::SEED_OK && select_binding_indices(manifest, plan, profile, 0)
 }
@@ -581,7 +581,7 @@ machine select_binding_indices(
     plan: @mutable ValidatedBuildPlan,
     profile: u8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= MAX_AUTHORED_BINDINGS
     terminates by MAX_AUTHORED_BINDINGS - index {
     transition index < manifest.authored_binding_count && index < MAX_AUTHORED_BINDINGS {
@@ -607,7 +607,7 @@ machine select_binding_indices(
 machine span_is_valid(
     pool_length: u64,
     span: ManifestTextSpan
-) -> bool
+) -> bool8
     ensures !result || (span.offset <= pool_length && span.length <= pool_length - span.offset) {
     transition span.offset <= pool_length {
         false -> false,
@@ -676,7 +676,7 @@ public machine manifest_directory_slice(
 public data NormalizePathOutcome [copy] {
     status: u8;
     normalized_len: u64;
-    is_self_directory: bool;
+    is_self_directory: bool8;
 }
 
 machine find_next_slash(
@@ -699,7 +699,7 @@ machine find_next_slash(
 machine has_forbidden_path_prefix_or_sep(
     path_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= path_bytes.length
     terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
@@ -715,14 +715,14 @@ machine has_forbidden_path_prefix_or_sep(
 }
 
 data ComponentStackEntry [copy] {
-    parent: bool;
-    from_base: bool;
+    parent: bool8;
+    from_base: bool8;
     start_offset: u64;
     segment_length: u64;
 }
 
 machine apply_relative_segments(
-    from_base: bool,
+    from_base: bool8,
     relative_path: @[u8],
     byte_offset: u64,
     stack: @mutable [ComponentStackEntry],
@@ -742,7 +742,7 @@ machine apply_relative_segments(
                 true -> end + 1u64,
                 false -> end
             };
-            let parent: bool = |target_prof|::bytes_eq(part, "..");
+            let parent: bool8 = |target_prof|::bytes_eq(part, "..");
             transition {
                 end == byte_offset || next <= byte_offset || next > relative_path.length ->
                     NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
@@ -802,7 +802,7 @@ machine serialize_one_segment(
     source_buf: @[u8],
     start_offset: u64,
     segment_length: u64,
-    needs_slash: bool,
+    needs_slash: bool8,
     output_buffer: @mutable [u8],
     write_offset: u64
 ) -> NormalizePathOutcome
@@ -854,7 +854,7 @@ machine serialize_stack_components(
             },
         true -> {
             let entry: ComponentStackEntry = stack[entry_index];
-            let needs_slash: bool = entry_index > 0u64;
+            let needs_slash: bool8 = entry_index > 0u64;
             let step: NormalizePathOutcome = match entry.from_base {
                 true -> serialize_one_segment(base_dir, entry.start_offset, entry.segment_length, needs_slash, output_buffer, write_offset),
                 false -> serialize_one_segment(relative_path, entry.start_offset, entry.segment_length, needs_slash, output_buffer, write_offset)
@@ -949,7 +949,7 @@ machine sanitize_default_alias(
         destination: @mutable [u8],
         read_index: u64,
         write_index: u64,
-        previous_underscore: bool
+        previous_underscore: bool8
     ) -> u64
         requires read_index <= segment.length && write_index <= destination.length
         ensures result <= destination.length
@@ -966,8 +966,8 @@ machine sanitize_default_alias(
                     true -> 95u8,
                     false -> lowered
                 };
-                let is_sep: bool = mapped == 95u8;
-                let skip_sep: bool = is_sep && (write_index == 0u64 || previous_underscore);
+                let is_sep: bool8 = mapped == 95u8;
+                let skip_sep: bool8 = is_sep && (write_index == 0u64 || previous_underscore);
                 transition skip_sep {
                     true -> rewrite_loop(segment, destination, read_index + 1u64, write_index, true),
                     false -> {
@@ -1000,7 +1000,7 @@ machine derive_package_identity(
 // A bucket hit is only a reason to compare the full spelling and purpose.
 // Keep this scratch local to one manifest so a reused plan starts clean.
 data AliasBuckets {
-    occupied: [bool; 4096];
+    occupied: [bool8; 4096];
 }
 
 machine duplicate_alias(
@@ -1010,14 +1010,14 @@ machine duplicate_alias(
     candidate_purpose: u8,
     candidate_alias: @[u8],
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= resolved.length && entry_index <= count
     terminates by count - entry_index {
     transition entry_index < count {
         false -> false,
         true -> {
             let existing: ResolvedDependencyPlan = resolved[entry_index];
-            let same_alias: bool = match existing.purpose == candidate_purpose && span_is_valid(normalized_pool.length, existing.alias) {
+            let same_alias: bool8 = match existing.purpose == candidate_purpose && span_is_valid(normalized_pool.length, existing.alias) {
                 true -> |target_prof|::bytes_eq(@normalized_pool[existing.alias.offset..existing.alias.offset + existing.alias.length], candidate_alias),
                 false -> false
             };
@@ -1338,7 +1338,7 @@ machine edge_less_than(
     pool: @[u8],
     left: |dep_graph|::PackageDependencyEdge,
     right: |dep_graph|::PackageDependencyEdge
-) -> bool {
+) -> bool8 {
     let req_cmp: i8 = |dep_graph|::digest_cmp(@left.requester, @right.requester);
     match req_cmp < 0i8 {
         true -> true,
@@ -1636,7 +1636,7 @@ machine validate_plan_closure(
             mutable offsets: [u64; MAX_DIRECT_OFFSETS];
             mutable targets: [u64; MAX_MANIFEST_DEPS];
             mutable inbound: [u64; MAX_DIRECT_PACKAGES];
-            mutable visited: [bool; MAX_DIRECT_PACKAGES];
+            mutable visited: [bool8; MAX_DIRECT_PACKAGES];
             mutable stack: [u64; MAX_DIRECT_PACKAGES];
             let closure_code: u8 = |dep_graph|::validate_canonical_closure(
                 @plan.root_package_digest,
@@ -1733,12 +1733,12 @@ public machine plan_package_graph_slices(
     offsets: @mutable [u64],
     targets: @mutable [u64],
     inbound: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> GraphPlanOutcome {
     let pkg_len: u64 = package_digests.length;
     let edge_len: u64 = graph_edges.length;
-    let scratch_ok: bool = pkg_len > 0u64 && root_package_index < pkg_len && sorted_packages.length >= pkg_len && sorted_edges.length >= edge_len
+    let scratch_ok: bool8 = pkg_len > 0u64 && root_package_index < pkg_len && sorted_packages.length >= pkg_len && sorted_edges.length >= edge_len
         && offsets.length > pkg_len && targets.length >= edge_len && inbound.length >= pkg_len && visited.length >= pkg_len && stack.length >= pkg_len;
     transition !scratch_ok {
         true ->
@@ -1751,7 +1751,7 @@ public machine plan_package_graph_slices(
         false -> {
             copy_packages_loop(package_digests, sorted_packages, 0u64);
             let sorted_pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, pkg_len);
-            let edges_ok: bool = build_edges_loop(package_digests, graph_edges, sorted_edges, 0u64);
+            let edges_ok: bool8 = build_edges_loop(package_digests, graph_edges, sorted_edges, 0u64);
             transition !edges_ok {
                 true ->
                     GraphPlanOutcome {
@@ -1812,7 +1812,7 @@ public machine plan_package_graph_slices(
         edges: @[GraphEdgeInput],
         out_edges: @mutable [|dep_graph|::PackageDependencyEdge],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires edges.length <= out_edges.length && scan_index <= edges.length
         terminates by edges.length - scan_index {
         transition scan_index < edges.length {
@@ -1860,7 +1860,7 @@ public machine plan_package_graph(
             mutable offsets: [u64; MAX_GRAPH_PACKAGES + 1u64];
             mutable targets: [u64; MAX_GRAPH_EDGES];
             mutable inbound: [u64; MAX_GRAPH_PACKAGES];
-            mutable visited: [bool; MAX_GRAPH_PACKAGES];
+            mutable visited: [bool8; MAX_GRAPH_PACKAGES];
             mutable stack: [u64; MAX_GRAPH_PACKAGES];
             plan_package_graph_slices(
                 root_role,
@@ -1916,7 +1916,7 @@ public machine select_stage(
         true -> |target_prof|::profile_from_target_name(requested_target_name),
         false -> |target_prof|::PROFILE_LINUX_X64
     };
-    let bind_main: bool = !stage_outcome.has_build_root && roots.free_main_machine_count == 1;
+    let bind_main: bool8 = !stage_outcome.has_build_root && roots.free_main_machine_count == 1;
     let default_slot: |target_prof|::EntrySlotInfo = match !bind_main {
         true -> |target_prof|::entry_slot_none(),
         false -> |target_prof|::profile_program_entry_slot(chosen_profile)
@@ -1972,7 +1972,7 @@ data DecodedSettings [copy] {
 
 machine decode_manifest_settings(
     manifest: @ParsedBuildManifest,
-    disable_all: bool
+    disable_all: bool8
 ) -> DecodedSettings
     requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
     mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
@@ -1999,7 +1999,7 @@ machine decode_manifest_settings(
     machine read_deployment_claim(
         manifest: @ParsedBuildManifest,
         settings: @mutable |settings_norm|::EvaluatedBuildSettings
-    ) -> bool
+    ) -> bool8
         requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
         let span: ManifestTextSpan = manifest.x86_claim_variant;
         transition {
@@ -2019,7 +2019,7 @@ machine decode_manifest_settings(
     machine read_subsystem(
         manifest: @ParsedBuildManifest,
         settings: @mutable |settings_norm|::EvaluatedBuildSettings
-    ) -> bool
+    ) -> bool8
         requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
         let span: ManifestTextSpan = manifest.subsystem_variant;
         transition {
@@ -2041,7 +2041,7 @@ machine decode_manifest_settings(
     machine read_identifier(
         manifest: @ParsedBuildManifest,
         settings: @mutable |settings_norm|::EvaluatedBuildSettings
-    ) -> bool
+    ) -> bool8
         requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
         let span: ManifestTextSpan = manifest.identifier;
         transition {
@@ -2061,7 +2061,7 @@ machine decode_manifest_settings(
 
     machine settle_optimizations(
         slots: @|build_opt|::OptimizationSlots,
-        disable_all: bool,
+        disable_all: bool8,
         initial: |settings_norm|::EvaluatedBuildSettings
     ) -> DecodedSettings {
         let decoded: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
@@ -2295,14 +2295,14 @@ public machine plan_build_manifest(
         // 4. Target profile validation & CheckedProduct target partitioning.
         let chosen_profile: u8 = out_plan.selected_target_profile;
         let default_slot: |target_prof|::EntrySlotInfo = out_plan.default_main_slot;
-        let bind_main: bool = default_slot.exists;
+        let bind_main: bool8 = default_slot.exists;
         transition {
             !select_product_entries(manifest, out_plan, chosen_profile, bind_main) -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
             _ -> {
                 let requested_mask: u16 = |checked_prod|::target_profile_bit(chosen_profile);
                 let bound_mask: u16 = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(default_slot.owner);
                 let stage_deployments_mask: u16 = bound_mask | requested_mask;
-                let is_app_or_lib: bool = out_plan.product_kind == PRODUCT_KIND_APPLICATION || out_plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
+                let is_app_or_lib: bool8 = out_plan.product_kind == PRODUCT_KIND_APPLICATION || out_plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
                 out_plan.target_check_plan = |checked_prod|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_mask, is_app_or_lib);
                 // 5. Commit a complete settings result before validating dependency edges.
                 transition decode_manifest_settings(manifest, request.disable_all_optimizations) {
@@ -2348,7 +2348,7 @@ public machine plan_build_manifest(
                             false -> {
                                 out_plan.root_owner_digest = owner_res.digest;
                                 let current_measurement: |model_contracts|::EvaluationMeasurementIdentity = |model_contracts|::measurement_current();
-                                let measurement_ok: bool = |model_contracts|::measurement_is_supported(
+                                let measurement_ok: bool8 = |model_contracts|::measurement_is_supported(
                                     current_measurement,
                                     |model_contracts|::CURRENT_USAGE_SCHEMA_VERSION,
                                     |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER

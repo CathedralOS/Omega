@@ -169,7 +169,7 @@ public machine read_with_declarations(
 }
 
 data OptimizationMatch [copy] {
-    ok: bool;
+    ok: bool8;
     identity: [u8; 32];
 }
 
@@ -185,7 +185,7 @@ machine optimization_matches(
             OptimizationMatch { ok: false, identity: opt.record.identity },
         _ -> {
             let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt.record);
-            let ok: bool = encoded.len <= encoded.bytes.length && same(bytes, @encoded.bytes[0..encoded.len], 0);
+            let ok: bool8 = encoded.len <= encoded.bytes.length && same(bytes, @encoded.bytes[0..encoded.len], 0);
             OptimizationMatch { ok: ok, identity: opt.record.identity }
         }
     }
@@ -278,7 +278,7 @@ machine same(
     a: @[u8],
     b: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= a.length
     terminates by a.length - byte_index {
     transition {
@@ -297,7 +297,7 @@ public machine valid_goals(
     sites: @|evidence|::SiteMatches,
     goals: @[|evidence|::GoalLink],
     size: u64
-) -> bool {
+) -> bool8 {
     let start: u64 = layout.sections.pub_evidence_start;
     let len: u64 = layout.sections.pub_evidence_len;
     transition {
@@ -315,7 +315,7 @@ public machine valid_goals(
         links: @[|evidence|::GoalLink],
         expected: @mutable |integer|::Payload,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= links.length
         terminates by links.length - index {
         transition index < links.length {
@@ -337,7 +337,7 @@ public machine goal_matches(
     section: @[u8],
     link: |evidence|::GoalLink,
     expected: @|integer|::Payload
-) -> bool {
+) -> bool8 {
     let offset: u64 = link.start;
     let n: u64 = expected.cursor.next_pos;
     transition {

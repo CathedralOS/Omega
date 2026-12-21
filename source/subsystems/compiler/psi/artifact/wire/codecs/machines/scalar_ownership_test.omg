@@ -317,7 +317,7 @@ public machine test_structural_case_resolves_named_payloads_and_refines_each_edg
     machine read(
         bytes: @[u8],
         table: @mutable |cases|::Table
-    ) -> bool {
+    ) -> bool8 {
         mutable locals: |homes|::Locals;
         locals.count = 1;
         locals.case_count = 2;

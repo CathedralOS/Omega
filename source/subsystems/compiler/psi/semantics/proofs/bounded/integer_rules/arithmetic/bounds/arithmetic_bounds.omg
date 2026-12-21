@@ -33,7 +33,7 @@ public data WrapOutcome [copy] {
 }
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -88,7 +88,7 @@ machine checked_rem_pos_i64(
 }
 
 machine select_i64(
-    cond: bool,
+    cond: bool8,
     when_true: i64,
     when_false: i64
 ) -> i64 {
@@ -99,9 +99,9 @@ machine select_i64(
 }
 
 public machine binary_bound_right_lower(
-    right_antitone: bool,
-    lower: bool
-) -> bool {
+    right_antitone: bool8,
+    lower: bool8
+) -> bool8 {
     transition right_antitone {
         true -> {
             !lower
@@ -111,12 +111,12 @@ public machine binary_bound_right_lower(
 }
 
 public machine resolve_bound_endpoint(
-    op_is_literal: bool,
+    op_is_literal: bool8,
     prop_kind: u64,
-    op_matches_type: bool,
-    side_matches_op: bool,
-    other_is_typed_lit: bool,
-    sides_distinct: bool
+    op_matches_type: bool8,
+    side_matches_op: bool8,
+    other_is_typed_lit: bool8,
+    sides_distinct: bool8
 ) -> u64 {
     transition op_is_literal {
         true -> {
@@ -228,14 +228,14 @@ public machine wrap_range_numeral(
 }
 
 public machine direct_saturating_binary_admissible(
-    is_sub: bool,
-    is_unsigned_sub: bool,
+    is_sub: bool8,
+    is_unsigned_sub: bool8,
     lo: i64,
     hi: i64,
     left_ep: i64,
     right_ep: i64,
     goal_val: i64
-) -> bool {
+) -> bool8 {
     let raw_val: CheckedI64 = match is_sub {
         true -> checked_sub_i64(left_ep, right_ep),
         false -> checked_add_i64(left_ep, right_ep)
@@ -263,8 +263,8 @@ public machine direct_saturating_binary_admissible(
 }
 
 public machine direct_wrapping_additive_admissible(
-    subtract: bool,
-    lower: bool,
+    subtract: bool8,
+    lower: bool8,
     lo: i64,
     hi: i64,
     left_lo: i64,
@@ -272,7 +272,7 @@ public machine direct_wrapping_additive_admissible(
     right_lo: i64,
     right_hi: i64,
     goal_val: i64
-) -> bool {
+) -> bool8 {
     transition lo > hi || left_lo > left_hi || right_lo > right_hi {
         true -> false,
         false -> {

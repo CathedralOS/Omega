@@ -66,7 +66,7 @@ public data ObservationBoundaryCrashKey [copy] {
 }
 
 public data ObservationInputArg [copy] {
-    is_scalar: bool;
+    is_scalar: bool8;
     scalar_kind: u8;
     bits: u16;
 }
@@ -122,13 +122,13 @@ public machine obs_domain_bytes(
 
 machine bytes32_is_zero(
     bytes: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0u64)
 
     machine scan(
         bytes: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -144,7 +144,7 @@ machine bytes32_is_zero(
 
 machine domain_matches(
     buf: @[u8]
-) -> bool
+) -> bool8
     requires buf.length >= OBS_DOMAIN_LEN {
     let expected: [u8; 37] = obs_domain_bytes();
     cmp(buf, @expected[..], 0u64)
@@ -153,7 +153,7 @@ machine domain_matches(
         buf: @[u8],
         expected: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires buf.length >= OBS_DOMAIN_LEN && expected.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
         terminates by OBS_DOMAIN_LEN - byte_index {
         transition byte_index < OBS_DOMAIN_LEN {
@@ -321,7 +321,7 @@ public machine obs_decode_header(
 
 public machine obs_check_expected_commitment(
     actual: |wire|::TerminalPsiIdentity,
-    has_expected: bool,
+    has_expected: bool8,
     expected: [u8; 32]
 ) -> u8 {
     match !has_expected {
@@ -365,7 +365,7 @@ public machine obs_validate_scalar_schema(
 // Zero-allocation check matching `port_write_arguments` (`[Exact u16, Exact u8]`).
 public machine obs_is_port_write_arguments(
     args: @[ObservationInputArg]
-) -> bool {
+) -> bool8 {
     match args.length != 2u64 {
         true -> false,
         _ ->
@@ -377,27 +377,27 @@ public machine obs_is_port_write_arguments(
 public machine edge_site_lt(
     a: ObservationEdgeSite,
     b: ObservationEdgeSite
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.block_id < b.block_id || (a.block_id == b.block_id && a.edge_id < b.edge_id)))
 }
 
 public machine op_site_lt(
     a: ObservationOperationSite,
     b: ObservationOperationSite
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.block_id < b.block_id || (a.block_id == b.block_id && a.operation_id < b.operation_id)))
 }
 
 public machine op_site_eq(
     a: ObservationOperationSite,
     b: ObservationOperationSite
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.block_id == b.block_id && a.operation_id == b.operation_id
 }
 
 public machine crash_sites_strictly_increasing(
     sites: @[ObservationCrashSite]
-) -> bool {
+) -> bool8 {
     match sites.length <= 1u64 {
         true -> true,
         _ -> check(sites, 1u64)
@@ -406,7 +406,7 @@ public machine crash_sites_strictly_increasing(
     machine check(
         sites: @[ObservationCrashSite],
         site_index: u64
-    ) -> bool
+    ) -> bool8
         requires sites.length >= 2u64 && site_index >= 1u64 && site_index <= sites.length
         terminates by sites.length - site_index {
         transition site_index < sites.length {
@@ -422,7 +422,7 @@ public machine crash_sites_strictly_increasing(
 
 public machine boundary_crash_keys_strictly_increasing(
     keys: @[ObservationBoundaryCrashKey]
-) -> bool {
+) -> bool8 {
     match keys.length <= 1u64 {
         true -> true,
         _ -> check(keys, 1u64)
@@ -431,14 +431,14 @@ public machine boundary_crash_keys_strictly_increasing(
     machine check(
         keys: @[ObservationBoundaryCrashKey],
         key_index: u64
-    ) -> bool
+    ) -> bool8
         requires keys.length >= 2u64 && key_index >= 1u64 && key_index <= keys.length
         terminates by keys.length - key_index {
         transition key_index < keys.length {
             true -> {
                 let prev: ObservationBoundaryCrashKey = keys[key_index - 1u64];
                 let cur: ObservationBoundaryCrashKey = keys[key_index];
-                let ordered: bool = op_site_lt(prev.site, cur.site) || (op_site_eq(prev.site, cur.site) && prev.cause < cur.cause);
+                let ordered: bool8 = op_site_lt(prev.site, cur.site) || (op_site_eq(prev.site, cur.site) && prev.cause < cur.cause);
                 match ordered {
                     true -> check(keys, key_index + 1u64),
                     _ -> false

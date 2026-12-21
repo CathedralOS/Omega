@@ -86,7 +86,7 @@ public data ByteAddressRange [copy] {
 }
 
 public data EncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     bits: u64;
 }
 
@@ -102,24 +102,24 @@ public data PathCoordsResult [copy] {
 
 public data AddressBuildResult [copy] {
     status: u8;
-    has_namespace: bool;
+    has_namespace: bool8;
     address: ScalarStorageAddress;
 }
 
 public data LocationEndpointRouteInput [copy] {
-    has_scalar_type: bool;
-    has_aggregate_view: bool;
+    has_scalar_type: bool8;
+    has_aggregate_view: bool8;
     view_byte_offset: u64;
     view_byte_length: u64;
-    has_backing_storage_size: bool;
+    has_backing_storage_size: bool8;
     backing_storage_size: u64;
-    has_collection_home: bool;
-    owned_array_home_valid: bool;
-    has_collection_value: bool;
-    has_scalar_field_projection: bool;
-    has_live_view: bool;
-    has_observed_scalar_field: bool;
-    has_reference_byte_region: bool;
+    has_collection_home: bool8;
+    owned_array_home_valid: bool8;
+    has_collection_value: bool8;
+    has_scalar_field_projection: bool8;
+    has_live_view: bool8;
+    has_observed_scalar_field: bool8;
+    has_reference_byte_region: bool8;
 }
 
 public data LocationEndpointRouteResult [copy] {
@@ -129,9 +129,9 @@ public data LocationEndpointRouteResult [copy] {
 
 public data EndpointIdentityInput [copy] {
     endpoint_kind: u8;
-    has_borrowed_override: bool;
+    has_borrowed_override: bool8;
     borrowed_addr: ScalarStorageAddress;
-    has_exposure_namespace: bool;
+    has_exposure_namespace: bool8;
     exposure_namespace: u64;
     opaque_identity: u64;
     home_seg_start: u64;
@@ -139,7 +139,7 @@ public data EndpointIdentityInput [copy] {
     field_namespace: u8;
     field_id: u64;
     projection_fragment_count: u64;
-    projection_has_contiguous_endpoint: bool;
+    projection_has_contiguous_endpoint: bool8;
     tag_byte_index: u64;
     tag_byte_size: u64;
     tag_byte_offset: u64;
@@ -147,14 +147,14 @@ public data EndpointIdentityInput [copy] {
     array_storage_identity: u64;
     element_index: u64;
     component_cells_len: u64;
-    has_component_first: bool;
+    has_component_first: bool8;
     component_first_addr: ScalarStorageAddress;
     frame_window_start: u64;
     frame_window_end: u64;
-    has_view_component_address: bool;
+    has_view_component_address: bool8;
     view_component_offset: u64;
-    view_has_original_array: bool;
-    has_view_storage_coord: bool;
+    view_has_original_array: bool8;
+    has_view_storage_coord: bool8;
     view_coord_namespace: u64;
     view_coord_index: u64;
 }
@@ -168,7 +168,7 @@ public data LentArrayWindowInput [copy] {
 
 public data LentArrayWindowResult [copy] {
     status: u8;
-    has_address: bool;
+    has_address: bool8;
     address: ScalarStorageAddress;
 }
 
@@ -181,20 +181,20 @@ public data LocationAlignmentInput [copy] {
     view_len: u64;
     frame_window_start: u64;
     frame_window_end: u64;
-    has_owned_allocation: bool;
-    prefix_stripped: bool;
-    has_owner_tip: bool;
-    owner_shape_matches_namespace: bool;
-    case_tag_matches_owner: bool;
-    case_found: bool;
-    live_field_found: bool;
-    has_leaf_path: bool;
-    has_geometry_alignment: bool;
+    has_owned_allocation: bool8;
+    prefix_stripped: bool8;
+    has_owner_tip: bool8;
+    owner_shape_matches_namespace: bool8;
+    case_tag_matches_owner: bool8;
+    case_found: bool8;
+    live_field_found: bool8;
+    has_leaf_path: bool8;
+    has_geometry_alignment: bool8;
     geometry_alignment: u64;
     projection_fragment_count: u64;
-    projection_has_contiguous_endpoint: bool;
+    projection_has_contiguous_endpoint: bool8;
     projection_delegate_alignment: u64;
-    projection_delegate_valid: bool;
+    projection_delegate_valid: bool8;
 }
 
 public data LocationAlignmentResult [copy] {
@@ -209,7 +209,7 @@ public machine coord_slices_eq_loop(
     start_b: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -236,7 +236,7 @@ public machine byte_address_range_overlaps(
     pool_a: @[Coordinate],
     b: ByteAddressRange,
     pool_b: @[Coordinate]
-) -> bool {
+) -> bool8 {
     a.namespace == b.namespace && a.root == b.root && a.path_len == b.path_len && a.start < b.end && b.start < a.end && coord_slices_eq_loop(
         pool_a,
         a.path_start,
@@ -607,10 +607,10 @@ public machine push_path_coordinates(
 
 // Mirrors `TerminalExecution::scalar_storage_address`.
 public machine build_scalar_storage_address(
-    has_borrowed_override: bool,
+    has_borrowed_override: bool8,
     borrowed_addr: ScalarStorageAddress,
     borrowed_coords: @[Coordinate],
-    has_exposure_namespace: bool,
+    has_exposure_namespace: bool8,
     exposure_namespace: u64,
     key_kind: u8,
     opaque_identity: u64,
@@ -740,7 +740,7 @@ public machine route_storage_location_endpoint(
 ) -> LocationEndpointRouteResult {
     transition (!input.has_scalar_type) {
         true -> {
-            let bad_review_window: bool = input.has_aggregate_view && (input.view_byte_offset != 0u64 || !input.has_backing_storage_size || input.backing_storage_size != input.view_byte_length);
+            let bad_review_window: bool8 = input.has_aggregate_view && (input.view_byte_offset != 0u64 || !input.has_backing_storage_size || input.backing_storage_size != input.view_byte_length);
             transition (bad_review_window) {
                 true -> LocationEndpointRouteResult {
                         status: ADDR_STATUS_AGGREGATE_REVIEW_WINDOW,
@@ -1328,7 +1328,7 @@ public machine resolve_lent_array_window_address(
 
 machine resolve_scalar_location_alignment(
     input: LocationAlignmentInput,
-    with_field: bool
+    with_field: bool8
 ) -> LocationAlignmentResult {
     transition (!input.has_owned_allocation) {
         true -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 },
@@ -1350,7 +1350,7 @@ machine resolve_scalar_location_alignment(
                                     transition (!input.owner_shape_matches_namespace) {
                                         true -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
                                         false -> {
-                                            let case_ok: bool = match input.field_namespace == FIELD_NS_CASE_PAYLOAD {
+                                            let case_ok: bool8 = match input.field_namespace == FIELD_NS_CASE_PAYLOAD {
                                                 true -> input.case_tag_matches_owner && input.case_found,
                                                 false -> true
                                             };
@@ -1489,7 +1489,7 @@ public machine resolve_location_alignment(
 // Mirrors `TerminalExecution::observed_location_alignment`.
 public machine compute_observed_location_alignment(
     input: LocationAlignmentInput,
-    has_limit: bool,
+    has_limit: bool8,
     alignment_limit: u64
 ) -> LocationAlignmentResult {
     let resolved: LocationAlignmentResult = resolve_location_alignment(input);
@@ -1514,8 +1514,8 @@ public machine compute_observed_location_alignment(
 public machine integer_type_admits_u64(
     value: u64,
     bits: u64,
-    is_signed: bool
-) -> bool {
+    is_signed: bool8
+) -> bool8 {
     let eff_bits: u64 = match bits == 0u64 {
         true -> 64u64,
         false -> bits
@@ -1550,13 +1550,13 @@ public machine integer_type_admits_u64(
 
 // Mirrors `TerminalExecution::execute_machine_address` admission checks.
 public machine validate_execute_machine_address(
-    machine_exists: bool,
-    result_is_integer: bool,
-    result_is_address: bool,
+    machine_exists: bool8,
+    result_is_integer: bool8,
+    result_is_address: bool8,
     result_bits: u64,
-    result_is_signed: bool,
-    has_exposure_namespace: bool,
-    has_allocated_addr: bool,
+    result_is_signed: bool8,
+    has_exposure_namespace: bool8,
+    has_allocated_addr: bool8,
     allocated_addr: u64
 ) -> u8 {
     transition (!machine_exists || !result_is_integer || !result_is_address) {
@@ -1577,8 +1577,8 @@ public machine validate_execute_machine_address(
 
 // Mirrors `TerminalExecution::execute_storage_alignment` admission checks.
 public machine validate_execute_storage_alignment(
-    result_is_integer: bool,
-    result_admits_alignment: bool,
+    result_is_integer: bool8,
+    result_admits_alignment: bool8,
     source_access: u8
 ) -> u8 {
     transition (!result_is_integer || !result_admits_alignment || source_access != ACCESS_SHARED_BORROW) {
@@ -1589,12 +1589,12 @@ public machine validate_execute_storage_alignment(
 
 // Mirrors `TerminalExecution::execute_storage_address` admission checks.
 public machine validate_execute_storage_address(
-    result_is_integer: bool,
-    result_is_address: bool,
+    result_is_integer: bool8,
+    result_is_address: bool8,
     result_bits: u64,
-    result_is_signed: bool,
+    result_is_signed: bool8,
     source_access: u8,
-    has_exposed_addr: bool,
+    has_exposed_addr: bool8,
     exposed_addr: u64
 ) -> u8 {
     transition (!result_is_integer || !result_is_address || source_access != ACCESS_SHARED_BORROW) {
@@ -1611,9 +1611,9 @@ public machine validate_execute_storage_address(
 // Mirrors `TerminalExecution::borrowed_storage_identity` + `encoded_storage_address`.
 public machine encode_borrowed_storage_address(
     source_access: u8,
-    force_shared_borrow: bool,
+    force_shared_borrow: bool8,
     endpoint_res: AddressBuildResult,
-    has_exposure_namespace: bool,
+    has_exposure_namespace: bool8,
     exposure_namespace: u64,
     coords: @[Coordinate]
 ) -> EncodeResult {
@@ -1624,7 +1624,7 @@ public machine encode_borrowed_storage_address(
     transition (eff_access != ACCESS_SHARED_BORROW || endpoint_res.status != ADDR_STATUS_OK) {
         true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
-            let has_ns: bool = endpoint_res.has_namespace || has_exposure_namespace;
+            let has_ns: bool8 = endpoint_res.has_namespace || has_exposure_namespace;
             transition (!has_ns) {
                 true -> EncodeResult { ok: false, bits: 0u64 },
                 false -> {

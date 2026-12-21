@@ -86,7 +86,7 @@ machine classify_payload(
 // internal operations so assigning a new tag cannot silently hide an event.
 machine is_internal_operation(
     tag: u8
-) -> bool {
+) -> bool8 {
     transition {
         tag >= 1 && tag <= 34 -> true,
         (tag >= 37 && tag <= 47) || tag == 50 || (tag >= 58 && tag <= 60) -> true,

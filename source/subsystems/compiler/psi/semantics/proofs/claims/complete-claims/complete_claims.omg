@@ -27,17 +27,17 @@ public const SHAPE_SCALAR: u8 = 3u8;
 
 public data ClaimTypeDecl [copy] {
     type_id: u64;
-    owns_linear_claim: bool;
-    unknown_owned_claims: bool;
+    owns_linear_claim: bool8;
+    unknown_owned_claims: bool8;
     shape: u8;
     child_start: u64;
     child_count: u64;
-    has_closed_array_len: bool;
+    has_closed_array_len: bool8;
     array_len: u64;
 }
 
 public data LookupSlot [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -104,7 +104,7 @@ machine lookup_decl_loop(
 
 public machine has_duplicate_decl_ids(
     decls: @[ClaimTypeDecl]
-) -> bool {
+) -> bool8 {
     match decls.length < 2u64 {
         true -> false,
         false -> has_duplicate_decl_loop(decls, 1u64)
@@ -126,7 +126,7 @@ machine bounded_index(
 machine all_decl_shapes_valid(
     decls: @[ClaimTypeDecl],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= decls.length
     terminates by decls.length - idx {
     match idx >= decls.length {
@@ -142,7 +142,7 @@ machine all_decl_shapes_valid(
 machine has_duplicate_decl_loop(
     decls: @[ClaimTypeDecl],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= decls.length
     requires idx >= 1u64
     terminates by decls.length - idx {
@@ -159,7 +159,7 @@ machine has_duplicate_decl_loop(
 public data RosterFrame [copy] {
     slot: u64;
     next_child: u64;
-    found_claim: bool;
+    found_claim: bool8;
 }
 
 // Mirrors `ClaimRoster::prepare_sorted` + `compute_claim` using an explicit iterative stack
@@ -209,7 +209,7 @@ data RosterScanOut [copy] {
     kind: u8;
     err: u32;
     next_child: u64;
-    found_claim: bool;
+    found_claim: bool8;
     push_slot: u64;
 }
 
@@ -224,7 +224,7 @@ machine roster_scan_children(
     child_start: u64,
     child_count: u64,
     next_child: u64,
-    found_claim: bool
+    found_claim: bool8
 ) -> RosterScanOut
     requires decls.length <= states.length && next_child <= child_count
     terminates by child_count - next_child {
@@ -443,7 +443,7 @@ machine roster_dfs_loop(
 // Mirrors sorted flat-slice `held` duplicate check & binary search replacing `BTreeSet`.
 public machine sorted_paths_have_duplicate(
     sorted_keys: @[u64]
-) -> bool {
+) -> bool8 {
     match sorted_keys.length < 2u64 {
         true -> false,
         false -> sorted_paths_dup_loop(sorted_keys, 1u64)
@@ -453,7 +453,7 @@ public machine sorted_paths_have_duplicate(
 machine sorted_paths_dup_loop(
     sorted_keys: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sorted_keys.length
     requires idx >= 1u64
     terminates by sorted_keys.length - idx {
@@ -470,7 +470,7 @@ machine sorted_paths_dup_loop(
 public machine held_contains_key(
     sorted_keys: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     lookup_held_slot(sorted_keys, target, 0u64, sorted_keys.length).found
 }
 
@@ -505,7 +505,7 @@ public data FrontierValidationResult [copy] {
 
 machine is_strictly_ascending_u64(
     keys: @[u64]
-) -> bool {
+) -> bool8 {
     match keys.length < 2u64 {
         true -> true,
         false -> is_strictly_ascending_loop(keys, 1u64)
@@ -515,7 +515,7 @@ machine is_strictly_ascending_u64(
 machine is_strictly_ascending_loop(
     keys: @[u64],
     scan_cursor: u64
-) -> bool
+) -> bool8
     requires scan_cursor >= 1u64 && scan_cursor <= keys.length
     terminates by keys.length - scan_cursor {
     match scan_cursor < keys.length {

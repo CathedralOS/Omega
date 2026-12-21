@@ -67,7 +67,7 @@ public const PUNCT_TILDE: u8 = 62u8;
 public const PUNCT_COUNT: u8 = 63u8;
 
 public data PunctuationMatch [copy] {
-    found: bool;
+    found: bool8;
     kind: u8;
     len: u64;
 }
@@ -92,12 +92,12 @@ public machine punctuation_matching_prefix(
         true -> p_miss(),
         _ -> {
             let b0: u8 = src[0u64];
-            let has1: bool = src.length >= 2u64;
+            let has1: bool8 = src.length >= 2u64;
             let b1: u8 = match has1 {
                 true -> src[1u64],
                 _ -> 0u8
             };
-            let has2: bool = src.length >= 3u64;
+            let has2: bool8 = src.length >= 3u64;
             let b2: u8 = match has2 {
                 true -> src[2u64],
                 _ -> 0u8

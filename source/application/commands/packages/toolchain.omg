@@ -32,7 +32,7 @@ data Location [copy] {
 // is NUL-delimited and an entry can span any number of short reads.
 data Cursor [copy] {
     matched: u64;
-    skip: bool;
+    skip: bool8;
     used: u64;
 }
 
@@ -131,21 +131,21 @@ machine explicit_root(
 
 machine is_separator(
     byte: u8,
-    windows: bool
-) -> bool {
+    windows: bool8
+) -> bool8 {
     byte == 47 || (windows && byte == 92)
 }
 
 machine is_ascii_alpha(
     byte: u8
-) -> bool {
+) -> bool8 {
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
 }
 
 machine is_absolute_path(
     path: @[u8],
-    windows: bool
-) -> bool {
+    windows: bool8
+) -> bool8 {
     transition windows {
         false -> path.length > 0 && path[0] == 47,
         true ->
@@ -168,7 +168,7 @@ machine extended_drive_prefix_length(
 machine parent(
     path: @[u8],
     end: u64,
-    windows: bool
+    windows: bool8
 ) -> u64
     requires end <= path.length
     terminates by end {
@@ -235,7 +235,7 @@ machine inspect(
 
 machine development(
     directory: @[u8],
-    windows: bool,
+    windows: bool8,
     path: @mutable [u8]
 ) -> Location
     reaches |auth|::FilesystemMetadataQuery
@@ -265,8 +265,8 @@ machine development(
 
 machine installed_from_executable(
     executable: @[u8],
-    allow_development: bool,
-    windows: bool,
+    allow_development: bool8,
+    windows: bool8,
     path: @mutable [u8]
 ) -> Location
     reaches |auth|::FilesystemMetadataQuery
@@ -316,7 +316,7 @@ machine installed_from_executable(
 
 machine installed(
     link: @[u8],
-    allow_development: bool,
+    allow_development: bool8,
     path: @mutable [u8]
 ) -> Location
     requires |bytes|::no_nul(link)
@@ -339,7 +339,7 @@ machine has_core(
     payload: @[u8],
     entries: @[|member|::Entry],
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     transition index == entries.length {
@@ -357,7 +357,7 @@ machine has_core(
 
 machine verify_captured(
     root: @[u8],
-    windows: bool,
+    windows: bool8,
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
@@ -425,7 +425,7 @@ public machine capture_linux(
 }
 
 machine capture_environment(
-    windows: bool,
+    windows: bool8,
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch

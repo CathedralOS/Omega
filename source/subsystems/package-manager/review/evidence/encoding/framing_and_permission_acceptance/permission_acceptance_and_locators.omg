@@ -19,7 +19,7 @@ public machine validate_foreign_locator(
     part2: @[u8],
     part3: @[u8],
     ordinal: u16
-) -> bool {
+) -> bool8 {
     match locator_kind == 0u8 {
         true -> (target_profile == 4u8 || target_profile == 5u8) && is_valid_c_bytes(part1) && is_valid_c_bytes(part2),
         false ->
@@ -44,7 +44,7 @@ public machine validate_foreign_locator(
 
     machine is_valid_c_bytes(
         bytes: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         match bytes.length == 0u64 {
             true -> false,
             false -> no_nul(bytes, 0u64)
@@ -53,7 +53,7 @@ public machine validate_foreign_locator(
         machine no_nul(
             bytes: @[u8],
             pos: u64
-        ) -> bool
+        ) -> bool8
             requires pos <= bytes.length
             terminates by bytes.length - pos {
             transition pos < bytes.length {
@@ -71,7 +71,7 @@ public machine validate_foreign_locator(
 public data PermissionRowKey [copy] {
     key_digest_lo: u64;
     meaning_id: u64;
-    is_component: bool;
+    is_component: bool8;
 }
 
 // Compare checked runtime permission rows against accepted lock rows.
@@ -99,7 +99,7 @@ public machine compare_permission_rows(
                                     match checked.length <= 1u64 {
                                         true -> 2u8,
                                         false -> {
-                                            let accepted_sorted: bool = is_sorted_rows(accepted);
+                                            let accepted_sorted: bool8 = is_sorted_rows(accepted);
                                             match checked.length > checked_scratch.length || (!accepted_sorted && accepted.length > accepted_scratch.length) {
                                                 true -> 3u8,
                                                 false -> {
@@ -132,14 +132,14 @@ public machine compare_permission_rows(
     machine row_eq(
         a: PermissionRowKey,
         b: PermissionRowKey
-    ) -> bool {
+    ) -> bool8 {
         a.key_digest_lo == b.key_digest_lo && a.meaning_id == b.meaning_id
     }
 
     machine row_gt(
         a: PermissionRowKey,
         b: PermissionRowKey
-    ) -> bool {
+    ) -> bool8 {
         a.key_digest_lo > b.key_digest_lo || (a.key_digest_lo == b.key_digest_lo && a.meaning_id > b.meaning_id)
     }
 
@@ -147,7 +147,7 @@ public machine compare_permission_rows(
         checked: @[PermissionRowKey],
         accepted: @[PermissionRowKey],
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= checked.length
         terminates by checked.length - pos {
         transition pos < checked.length {
@@ -166,7 +166,7 @@ public machine compare_permission_rows(
         rows: @[PermissionRowKey],
         target: PermissionRowKey,
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= rows.length
         terminates by rows.length - pos {
         transition pos < rows.length {
@@ -183,7 +183,7 @@ public machine compare_permission_rows(
         a: @[PermissionRowKey],
         b: @[PermissionRowKey],
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         requires pos <= a.length
         terminates by a.length - pos {
@@ -201,7 +201,7 @@ public machine compare_permission_rows(
         a: @[PermissionRowKey],
         b: @[PermissionRowKey],
         len: u64
-    ) -> bool
+    ) -> bool8
         requires len <= a.length
         requires len <= b.length {
         step(a, b, len, 0u64)
@@ -211,7 +211,7 @@ public machine compare_permission_rows(
             b: @[PermissionRowKey],
             len: u64,
             pos: u64
-        ) -> bool
+        ) -> bool8
             requires len <= a.length
             requires len <= b.length
             requires pos <= len
@@ -231,7 +231,7 @@ public machine compare_permission_rows(
         a: @mutable [PermissionRowKey],
         b: @mutable [PermissionRowKey],
         len: u64
-    ) -> bool
+    ) -> bool8
         requires len <= a.length
         requires len <= b.length {
         step(a, b, len, 0u64)
@@ -241,7 +241,7 @@ public machine compare_permission_rows(
             b: @mutable [PermissionRowKey],
             len: u64,
             pos: u64
-        ) -> bool
+        ) -> bool8
             requires len <= a.length
             requires len <= b.length
             requires pos <= len
@@ -259,7 +259,7 @@ public machine compare_permission_rows(
 
     machine is_sorted_rows(
         rows: @[PermissionRowKey]
-    ) -> bool {
+    ) -> bool8 {
         match rows.length <= 1u64 {
             true -> true,
             false -> step(rows, rows.length - 1u64)
@@ -268,7 +268,7 @@ public machine compare_permission_rows(
         machine step(
             rows: @[PermissionRowKey],
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx < rows.length
             terminates by idx {
             transition idx > 0u64 {

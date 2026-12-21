@@ -36,7 +36,7 @@ machine clause_word_is_an_operand(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     word: u32
-) -> bool {
+) -> bool8 {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let code: u8 = |input|::cursor_code(stream, after);
     transition {
@@ -84,14 +84,14 @@ public machine row_span(
 data FactOwner [copy] {
     case Domain;
     case DefaultDomain;
-    case Machine(assembly: bool);
+    case Machine(assembly: bool8);
     case Refinement;
     case Capability;
 }
 
 machine item_keyword(
     code: u8
-) -> bool {
+) -> bool8 {
     code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA || code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE
 }
 
@@ -99,8 +99,8 @@ machine domain_boundary(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    after_separator: bool
-) -> bool {
+    after_separator: bool8
+) -> bool8 {
     let first: u64 = cursor.pos;
     let end: u64 = cursor.end;
     transition {
@@ -108,7 +108,7 @@ machine domain_boundary(
         !stream.finished || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > stream.kinds.length -> false,
         _ -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, first));
-            let named: bool = !after_separator && |items|::named_implementation_prefix(source, stream, first, end);
+            let named: bool8 = !after_separator && |items|::named_implementation_prefix(source, stream, first, end);
             |rules|::domain_requires_terminator(@stream.kinds[first..end], word, after_separator, named)
         }
     }
@@ -120,7 +120,7 @@ public machine assembly_clause(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     |keywords|::lexeme_equals(word, "clobbers") || |keywords|::lexeme_equals(word, "registers")
 }
@@ -130,7 +130,7 @@ machine boundary_at(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         owner in FactOwner::Refinement -> cursor.pos < cursor.end && clause_boundary(source, stream, cursor, true),
@@ -142,7 +142,7 @@ machine boundary_at(
             cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[cursor.pos..cursor.end], word)
         },
         _ -> {
-            let assembly: bool = match owner {
+            let assembly: bool8 = match owner {
                 FactOwner::Machine { assembly as allowed } -> allowed,
                 _ -> false
             };
@@ -155,8 +155,8 @@ public machine clause_boundary(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    refinement: bool
-) -> bool {
+    refinement: bool8
+) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == |input|::PUNCT_SEMICOLON -> true,
@@ -189,7 +189,7 @@ public machine starts_requirement(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
         |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
         "requires"
@@ -255,8 +255,8 @@ public machine parse_machine_facts(
     label: |input|::OptionalLabel,
     kind: |syntax|::ClauseKind,
     generation: u32,
-    refinement: bool,
-    assembly: bool,
+    refinement: bool8,
+    assembly: bool8,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
@@ -265,7 +265,7 @@ public machine parse_machine_facts(
     let cursor: |input|::ParserCursor = label.rest;
     let owner: FactOwner = FactOwner::Machine { assembly: assembly };
     let capacity: u64 = page.facts.length;
-    let required: bool = (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures);
+    let required: bool8 = (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures);
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         !required && !(kind in |syntax|::ClauseKind::Crashes) -> Result::Parsed { rest: cursor },
@@ -281,7 +281,7 @@ public machine parse_machine_facts(
 machine is_separator(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     code == |input|::PUNCT_COMMA || code == |input|::PUNCT_SEMICOLON
 }
@@ -297,7 +297,7 @@ machine starts_following_item(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
-) -> bool {
+) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     let item: u32 = |items|::classify_top_level_item_word(code, word);
@@ -314,7 +314,7 @@ machine starts_following_item(
             ),
         item == |items|::ITEM_WORD_DOMAIN -> {
             let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
-            let fact: bool = match subject(true, source, stream, cursor, generation, table, stack) {
+            let fact: bool8 = match subject(true, source, stream, cursor, generation, table, stack) {
                 |expressions|::ExpressionResult::Parsed { rest,.. } -> |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON,
                 _ -> false
             };
@@ -355,16 +355,16 @@ machine parse_fact_list(
                 boundary_at(owner, source, stream, rest) -> parsed,
                 is_separator(stream, rest) -> {
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    let semicolon: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON;
+                    let semicolon: bool8 = |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON;
                     // A comma continues the facts even if the next operand
                     // happens to be a contextual declaration keyword.
-                    let successor: bool = semicolon && (
+                    let successor: bool8 = semicolon && (
                         next.pos >= next.end || match owner {
                             FactOwner::Domain -> starts_following_item(source, stream, next, generation, table, stack),
                             _ -> item_keyword(|input|::cursor_code(stream, next))
                         }
                     );
-                    let ends: bool = match owner {
+                    let ends: bool8 = match owner {
                         FactOwner::Domain -> domain_boundary(source, stream, next, true),
                         _ -> boundary_at(owner, source, stream, next)
                     };
@@ -413,7 +413,7 @@ machine parse_outcome_group_rows(
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
-    has_rows: bool,
+    has_rows: bool8,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -470,7 +470,7 @@ machine parse_outcome_group_rows(
 // operands. A synthetic connector has no operator span, so leave that
 // chain for the standalone fact grammar.
 machine subject(
-    logical_subject: bool,
+    logical_subject: bool8,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -488,7 +488,7 @@ machine subject(
         table,
         stack
     );
-    let logical: bool = match trial {
+    let logical: bool8 = match trial {
         |expressions|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
         _ -> false
     };
@@ -512,7 +512,7 @@ machine subject(
 machine authored_logical(
     table: @|values|::ExpressionTable,
     index: u64
-) -> bool {
+) -> bool8 {
     transition index > 0 && index <= table.nodes.length && index <= table.spans.length {
         false -> false,
         true -> {
@@ -528,7 +528,7 @@ machine authored_logical(
 
 data Shape [copy] {
     case Range;
-    case Domains(alternatives: bool);
+    case Domains(alternatives: bool8);
     case Expected(site: |input|::ParserCursor, code: u8);
 }
 
@@ -541,8 +541,8 @@ machine classify(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    member: bool,
-    alternatives: bool,
+    member: bool8,
+    alternatives: bool8,
     remaining: u64
 ) -> Shape
     terminates by remaining {
@@ -579,7 +579,7 @@ machine classify(
 
 data Suffix [copy] {
     case Member(at: |input|::ParserCursor);
-    case Connector(at: |input|::ParserCursor, pipe: bool);
+    case Connector(at: |input|::ParserCursor, pipe: bool8);
     case End(at: |input|::ParserCursor);
     case Unclosed;
 }
@@ -643,7 +643,7 @@ machine domains(
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
     value: |spans|::PageHandle,
-    alternatives: bool,
+    alternatives: bool8,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
@@ -792,7 +792,7 @@ machine record_spans(
     span: |spans|::SyntaxSourceSpan,
     index: u64,
     end: u64
-) -> bool
+) -> bool8
     terminates by 18446744073709551615u64 - index {
     transition {
         index == end -> true,

@@ -34,17 +34,17 @@ public const FLOAT_TERM_F32_LIT: u8 = 2u8;
 public const FLOAT_TERM_F64_LIT: u8 = 3u8;
 
 public data IeeeLiteralClass [copy] {
-    is_nan: bool;
-    is_infinite: bool;
-    is_zero: bool;
-    is_negative: bool;
+    is_nan: bool8;
+    is_infinite: bool8;
+    is_zero: bool8;
+    is_negative: bool8;
 }
 
 public data FloatFactPair [copy] {
-    left_has_fact: bool;
+    left_has_fact: bool8;
     left_value_id: u64;
     left_raw_bits: u8;
-    right_has_fact: bool;
+    right_has_fact: bool8;
     right_value_id: u64;
     right_raw_bits: u8;
 }
@@ -61,38 +61,38 @@ public machine float_fact_from_bits(
 
 public machine float_fact_is_empty(
     mask: u8
-) -> bool {
+) -> bool8 {
     mask == 0u8
 }
 
 public machine float_fact_is_finite(
     mask: u8
-) -> bool {
+) -> bool8 {
     (mask & FLOAT_FACT_FINITE) != 0u8
 }
 
 public machine float_fact_is_non_nan(
     mask: u8
-) -> bool {
+) -> bool8 {
     (mask & FLOAT_FACT_NON_NAN) != 0u8
 }
 
 public machine float_fact_is_non_zero(
     mask: u8
-) -> bool {
+) -> bool8 {
     (mask & FLOAT_FACT_NON_ZERO) != 0u8
 }
 
 public machine float_fact_is_non_negative(
     mask: u8
-) -> bool {
+) -> bool8 {
     (mask & FLOAT_FACT_NON_NEGATIVE) != 0u8
 }
 
 public machine float_fact_contains(
     mask: u8,
     required: u8
-) -> bool {
+) -> bool8 {
     (mask & required) == required
 }
 
@@ -113,7 +113,7 @@ public machine float_fact_intersect(
 public machine classify_f32_bits(
     bits: u32
 ) -> IeeeLiteralClass {
-    let is_negative: bool = (bits >> 31u32) != 0u32;
+    let is_negative: bool8 = (bits >> 31u32) != 0u32;
     let exponent: u32 = (bits >> 23u32) & 255u32;
     let mantissa: u32 = bits & 8388607u32;
     IeeeLiteralClass {
@@ -127,7 +127,7 @@ public machine classify_f32_bits(
 public machine classify_f64_bits(
     bits: u64
 ) -> IeeeLiteralClass {
-    let is_negative: bool = (bits >> 63u64) != 0u64;
+    let is_negative: bool8 = (bits >> 63u64) != 0u64;
     let exponent: u64 = (bits >> 52u64) & 2047u64;
     let mantissa: u64 = bits & 4503599627370495u64;
     IeeeLiteralClass {
@@ -203,13 +203,13 @@ machine classify_term_literal(
 
 machine term_is_literal(
     term_kind: u8
-) -> bool {
+) -> bool8 {
     term_kind == FLOAT_TERM_F32_LIT || term_kind == FLOAT_TERM_F64_LIT
 }
 
 // Extracts sound float-domain fact bits for `Proposition::IeeeFloatIntegerExact`.
 public machine collect_float_integer_exact_fact(
-    source_is_float_var: bool
+    source_is_float_var: bool8
 ) -> u8 {
     match source_is_float_var {
         true -> FLOAT_FACT_FINITE | FLOAT_FACT_NON_NAN,
@@ -383,8 +383,8 @@ public machine collect_float_comparison_facts(
             }
         },
         2u8 -> {
-            let l_nz: bool = left_kind == FLOAT_TERM_VAR && term_is_literal(right_kind) && classify_term_literal(right_kind, right_id_or_bits).is_zero;
-            let r_nz: bool = right_kind == FLOAT_TERM_VAR && term_is_literal(left_kind) && classify_term_literal(left_kind, left_id_or_bits).is_zero;
+            let l_nz: bool8 = left_kind == FLOAT_TERM_VAR && term_is_literal(right_kind) && classify_term_literal(right_kind, right_id_or_bits).is_zero;
+            let r_nz: bool8 = right_kind == FLOAT_TERM_VAR && term_is_literal(left_kind) && classify_term_literal(left_kind, left_id_or_bits).is_zero;
             FloatFactPair {
                 left_has_fact: l_nz,
                 left_value_id: left_id_or_bits,

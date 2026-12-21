@@ -24,7 +24,7 @@ public data SymbolHandleKey [copy] {
 public data DeclarationIdentityRow [copy] {
     symbol: SymbolHandleKey;
     identity_id: u32;
-    emitted: bool;
+    emitted: bool8;
 }
 
 public data DeclarationIdentityInsertResult [copy] {
@@ -41,9 +41,9 @@ public data PackageOpeningWitnessRow [copy] {
 public data PackageProjectionRow [copy] {
     opening_state_symbol: SymbolHandleKey;
     witness_symbol: SymbolHandleKey;
-    result_is_callable: bool;
+    result_is_callable: bool8;
     result_callable_symbol: SymbolHandleKey;
-    mentions_witness: bool;
+    mentions_witness: bool8;
 }
 
 public data PackageLiteralHeaderRow [copy] {
@@ -54,7 +54,7 @@ public data PackageLiteralHeaderRow [copy] {
 }
 
 public data PackageLiteralFieldRow [copy] {
-    is_callable: bool;
+    is_callable: bool8;
     callable_symbol: SymbolHandleKey;
     mentioned_witness_symbol: SymbolHandleKey;
 }
@@ -82,14 +82,14 @@ machine saturate_u64_to_u32(
 
 public machine symbol_handle_is_valid(
     symbol: SymbolHandleKey
-) -> bool {
+) -> bool8 {
     symbol.arena_index != 0u32 && symbol.generation != 0u32
 }
 
 public machine symbol_handle_equals(
     left: SymbolHandleKey,
     right: SymbolHandleKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -150,7 +150,7 @@ public machine declaration_is_emitted(
     rows: @[DeclarationIdentityRow],
     row_count: u64,
     symbol: SymbolHandleKey
-) -> bool {
+) -> bool8 {
     let row_index: u32 = lookup_declaration_identity_row(positions, rows, row_count, symbol);
     match row_index != INVALID_SLOT && (row_index as u64) < rows.length {
         true -> rows[row_index as u64].emitted,
@@ -166,7 +166,7 @@ public machine retain_declaration_identity(
     row_count: u64,
     symbol: SymbolHandleKey,
     identity_id: u32,
-    emitted: bool
+    emitted: bool8
 ) -> DeclarationIdentityInsertResult {
     let arena_slot: u64 = symbol.arena_index as u64;
     match !symbol_handle_is_valid(symbol) || arena_slot >= positions.length {
@@ -244,7 +244,7 @@ public machine retain_declaration_identity(
 }
 
 data AppendBindingOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     binding_count: u64;
 }
 
@@ -294,14 +294,14 @@ public machine retain_package_callable_bindings(
         binding_count: u64,
         candidate: PackageCallableBinding,
         cursor_index: u64
-    ) -> bool
+    ) -> bool8
         requires cursor_index <= bindings.length
         terminates by bindings.length - cursor_index {
         transition cursor_index >= binding_count || cursor_index >= bindings.length {
             true -> false,
             false -> {
                 let row: PackageCallableBinding = bindings[cursor_index];
-                let same: bool = symbol_handle_equals(row.callable_symbol, candidate.callable_symbol) && symbol_handle_equals(
+                let same: bool8 = symbol_handle_equals(row.callable_symbol, candidate.callable_symbol) && symbol_handle_equals(
                     row.state_symbol,
                     candidate.state_symbol
                 ) && symbol_handle_equals(row.witness_symbol, candidate.witness_symbol);
@@ -368,7 +368,7 @@ public machine retain_package_callable_bindings(
     machine literal_has_any_callable_field(
         field_slice: @[PackageLiteralFieldRow],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= field_slice.length
         terminates by field_slice.length - offset {
         transition offset >= field_slice.length {
@@ -396,7 +396,7 @@ public machine retain_package_callable_bindings(
             true -> AppendBindingOutcome { ok: true, binding_count: written_count },
             false -> {
                 let field_row: PackageLiteralFieldRow = field_slice[offset];
-                let matches: bool = field_row.is_callable && symbol_handle_equals(field_row.mentioned_witness_symbol, witness_symbol);
+                let matches: bool8 = field_row.is_callable && symbol_handle_equals(field_row.mentioned_witness_symbol, witness_symbol);
                 transition !matches {
                     true -> scan_literal_fields_for_owner(field_slice, offset + 1u64, state_symbol, witness_symbol, bindings, written_count),
                     false -> {
@@ -520,7 +520,7 @@ public machine retain_package_callable_bindings(
                             true -> {
                                 let field_slice: @[PackageLiteralFieldRow] = @field_tail[..field_count];
                                 let input_slice: @[SymbolHandleKey] = @input_tail[..input_count];
-                                let has_callable: bool = literal_has_any_callable_field(field_slice, 0u64);
+                                let has_callable: bool8 = literal_has_any_callable_field(field_slice, 0u64);
                                 transition !has_callable {
                                     true -> {
                                         let next_skipped: u32 = match skipped_count < 4294967295u32 {

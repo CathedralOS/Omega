@@ -20,7 +20,7 @@ public machine row_entry(
 machine rows_strictly_sorted_step(
     rows: @[RowEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= rows.length
     terminates by rows.length - idx {
     transition idx < rows.length {
@@ -35,7 +35,7 @@ machine rows_strictly_sorted_step(
 
 machine rows_strictly_sorted(
     rows: @[RowEntry]
-) -> bool {
+) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
         false -> rows_strictly_sorted_step(rows, 1u64)
@@ -45,13 +45,13 @@ machine rows_strictly_sorted(
 machine replacements_valid_and_sorted_step(
     replacements: @[SubtreeReplacement],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= replacements.length
     terminates by replacements.length - idx {
     transition idx < replacements.length {
         true -> {
             let cur: SubtreeReplacement = replacements[idx];
-            let order_ok: bool = match idx == 0u64 {
+            let order_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> replacements[idx - 1u64].row.key < cur.row.key
             };
@@ -186,7 +186,7 @@ public data SubtreeWrite [copy] {
 machine covered(
     coverage: SubtreeCoverage,
     key: u64
-) -> bool {
+) -> bool8 {
     match coverage {
         SubtreeCoverage::None -> false,
         SubtreeCoverage::Through { last_key as last } -> key <= last
@@ -249,7 +249,7 @@ public machine replace_sorted_subtrees(
 machine strictly_sorted_slice_loop(
     roots: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= roots.length
     terminates by roots.length - idx {
     transition idx < roots.length {
@@ -264,7 +264,7 @@ machine strictly_sorted_slice_loop(
 
 public machine roots_are_strictly_sorted_slice(
     roots: @[u64]
-) -> bool {
+) -> bool8 {
     transition roots.length <= 1u64 {
         true -> true,
         false -> strictly_sorted_slice_loop(roots, 1u64)
@@ -274,7 +274,7 @@ public machine roots_are_strictly_sorted_slice(
 public machine roots_are_strictly_sorted(
     roots: [u64; 8],
     len: u64
-) -> bool
+) -> bool8
     requires len <= 8u64 {
     roots_are_strictly_sorted_slice(@roots[0u64..len])
 }
@@ -307,14 +307,14 @@ public data DirectoryTreeNode [copy] {
 
 public data DirectoryPageDiff [copy] {
     page_number: u64;
-    has_left: bool;
+    has_left: bool8;
     left_identity: u64;
-    has_right: bool;
+    has_right: bool8;
     right_identity: u64;
 }
 
 public data DirectoryDiffResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
     subtrees_skipped: u64;
     pages_skipped: u64;
@@ -547,7 +547,7 @@ machine page_partition_point(
 }
 
 data CollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 

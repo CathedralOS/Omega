@@ -10,7 +10,7 @@ public machine byte_carrier_fits_at(
     layout_size: u64,
     offset: u64,
     byte_extent: u64
-) -> bool {
+) -> bool8 {
     |bc|::byte_carrier_fits_at(layout_size, offset, byte_extent)
 }
 
@@ -22,9 +22,9 @@ public machine leaf_scalar_byte_width(
 }
 
 public machine byte_sequence_access_width(
-    is_unsigned_int: bool,
-    is_address: bool,
-    has_qualifications: bool,
+    is_unsigned_int: bool8,
+    is_address: bool8,
+    has_qualifications: bool8,
     bit_width: u64
 ) -> u64 {
     |bc|::byte_sequence_access_width(is_unsigned_int, is_address, has_qualifications, bit_width)
@@ -37,7 +37,7 @@ public machine byte_operation_bounds_hold(
     end: u64,
     length: u64,
     fixed_extent: u64
-) -> bool {
+) -> bool8 {
     |bc|::byte_operation_bounds_hold(op_kind, access_width, index_or_start, end, length, fixed_extent)
 }
 
@@ -49,7 +49,7 @@ public machine same_presented_theory(
     reqs: @[u32],
     src_idx: u64,
     dst_idx: u64
-) -> bool
+) -> bool8
     requires domains_len <= domains.length
     requires src_idx < domains_len
     requires dst_idx < domains_len {
@@ -64,7 +64,7 @@ public machine same_presented_theory_with_scratch(
     dst_idx: u64,
     pending: @mutable [|mp|::TheoryFrame],
     marks: @mutable [u8]
-) -> bool
+) -> bool8
     requires domains_len <= domains.length
     requires src_idx < domains_len
     requires dst_idx < domains_len {
@@ -77,7 +77,7 @@ public machine present_domain_for_carrier(
     reqs: @[u32],
     domain_id: u32,
     dest_carrier: u32,
-    presentation_unchanged: bool
+    presentation_unchanged: bool8
 ) -> |mp|::PresentDomainResult
     requires domains_len <= domains.length {
     |mp|::present_domain_for_carrier(domains, domains_len, reqs, domain_id, dest_carrier, presentation_unchanged)
@@ -89,7 +89,7 @@ public machine present_domain_for_carrier_with_scratch(
     reqs: @[u32],
     domain_id: u32,
     dest_carrier: u32,
-    presentation_unchanged: bool,
+    presentation_unchanged: bool8,
     pending: @mutable [|mp|::TheoryFrame],
     marks: @mutable [u8]
 ) -> |mp|::PresentDomainResult

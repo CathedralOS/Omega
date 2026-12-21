@@ -87,18 +87,18 @@ public data Fixture [copy] {
     solver_expected_contract: u64;
 
     // 5. callable-values-terminal-projection inputs.
-    terminal_has_boundary: bool;
-    terminal_boundary_declared: bool;
+    terminal_has_boundary: bool8;
+    terminal_boundary_declared: bool8;
     terminal_target_kind: u64;
-    terminal_unresolved_ceiling: bool;
-    terminal_ceiling_contract_found: bool;
-    terminal_ceiling_envelope_nonempty: bool;
+    terminal_unresolved_ceiling: bool8;
+    terminal_ceiling_contract_found: bool8;
+    terminal_ceiling_envelope_nonempty: bool8;
     terminal_invocation_op_kind: u64;
-    terminal_cleanup_retained_found: bool;
-    terminal_cleanup_callee_matches: bool;
-    terminal_cleanup_scalars_empty: bool;
-    terminal_cleanup_struct_args_match: bool;
-    terminal_cleanup_owned_type_matches: bool;
+    terminal_cleanup_retained_found: bool8;
+    terminal_cleanup_callee_matches: bool8;
+    terminal_cleanup_scalars_empty: bool8;
+    terminal_cleanup_struct_args_match: bool8;
+    terminal_cleanup_owned_type_matches: bool8;
 
     // 6. caller-matching inputs.
     caller_actual_nominal: |caller_matching|::CallerNominal;
@@ -120,73 +120,73 @@ public data Fixture [copy] {
     // 7. call-composition-and-layout-target inputs.
     layout_arg_access: u64;
     layout_expected_access: u64;
-    layout_expected_has_projected_quals: bool;
-    layout_path_empty: bool;
-    layout_expected_is_shared_byte_view: bool;
+    layout_expected_has_projected_quals: bool8;
+    layout_path_empty: bool8;
+    layout_expected_is_shared_byte_view: bool8;
     layout_field_carrier: u64;
-    layout_sealed_decl_matches: bool;
-    layout_pure_contract_matches: bool;
-    layout_single_structural_param: bool;
-    layout_input_is_shared_opaque_target: bool;
-    layout_result_is_copyable_packed_4_fields: bool;
-    layout_all_fields_relevant_and_typed: bool;
+    layout_sealed_decl_matches: bool8;
+    layout_pure_contract_matches: bool8;
+    layout_single_structural_param: bool8;
+    layout_input_is_shared_opaque_target: bool8;
+    layout_result_is_copyable_packed_4_fields: bool8;
+    layout_all_fields_relevant_and_typed: bool8;
 
     // 8. boundary-access-permissions inputs.
     boundary_formal_access: u64;
     boundary_arg_shape_kind: u64;
-    boundary_has_shared_mutation: bool;
+    boundary_has_shared_mutation: bool8;
     boundary_inline_decls: [|boundary_access|::InlineTypeDecl; 4];
     boundary_inline_decl_count: u64;
     boundary_inline_root: u64;
     boundary_witness_formal_place: u64;
-    boundary_witness_formal_owned: bool;
-    boundary_witness_actual_owned: bool;
+    boundary_witness_formal_owned: bool8;
+    boundary_witness_actual_owned: bool8;
     boundary_witness_actual_place: u64;
-    boundary_witness_actual_path_empty: bool;
+    boundary_witness_actual_path_empty: bool8;
     boundary_witness_root: u64;
     boundary_witness_forward_op_id: u64;
     boundary_witness_ops: [|boundary_access|::WitnessOpRow; 2];
     boundary_witness_op_count: u64;
-    boundary_witness_other_terminator_uses_root: bool;
+    boundary_witness_other_terminator_uses_root: bool8;
 
     // 9. boundary-invocations inputs.
-    invocation_ref_outputs_empty: bool;
-    invocation_arity_matches: bool;
-    invocation_is_pure_run_custody: bool;
-    invocation_service_ceiling_empty: bool;
-    invocation_all_owned: bool;
-    invocation_is_planned_access_lifecycle: bool;
-    invocation_all_owned_or_shared: bool;
-    invocation_has_completion_receipts: bool;
-    invocation_has_native_write_reach: bool;
+    invocation_ref_outputs_empty: bool8;
+    invocation_arity_matches: bool8;
+    invocation_is_pure_run_custody: bool8;
+    invocation_service_ceiling_empty: bool8;
+    invocation_all_owned: bool8;
+    invocation_is_planned_access_lifecycle: bool8;
+    invocation_all_owned_or_shared: bool8;
+    invocation_has_completion_receipts: bool8;
+    invocation_has_native_write_reach: bool8;
     invocation_accessor_kind: u8;
-    invocation_accessor_read_shared_only: bool;
-    invocation_plain_read_only_ok: bool;
-    invocation_allow_checked_provider: bool;
-    invocation_has_checked_provider: bool;
+    invocation_accessor_read_shared_only: bool8;
+    invocation_plain_read_only_ok: bool8;
+    invocation_allow_checked_provider: bool8;
+    invocation_has_checked_provider: bool8;
     // No service reach, synchronous entries, attachment or installation-bound reach.
-    invocation_closed_provider: bool;
+    invocation_closed_provider: bool8;
     invocation_completion_args: [|boundary_invocations|::CompletionArgRow; 2];
     invocation_completion_arg_count: u64;
     invocation_provider_choices: [|boundary_invocations|::ProviderChoiceRow; 2];
     invocation_provider_choice_count: u64;
 
     // 10. boundary-results inputs.
-    result_is_lease_get_mut: bool;
-    result_covers_writable: bool;
+    result_is_lease_get_mut: bool8;
+    result_covers_writable: bool8;
     result_param_accesses: [u64; 2];
     result_param_access_count: u64;
     result_ref_outputs: [|boundary_results|::BoundaryRefOutputRow; 2];
     result_ref_output_count: u64;
     result_deps: [|boundary_results|::BoundaryDepRow; 2];
     result_dep_count: u64;
-    result_has_regions: bool;
-    result_has_declared_lifetimes: bool;
-    result_is_structural: bool;
-    result_has_borrowed_storage: bool;
+    result_has_regions: bool8;
+    result_has_declared_lifetimes: bool8;
+    result_is_structural: bool8;
+    result_has_borrowed_storage: bool8;
     result_group_count: u64;
-    result_keeps_input: bool;
-    result_preserves_storage: bool;
+    result_keeps_input: bool8;
+    result_preserves_storage: bool8;
     result_provider_anchors: [|boundary_results|::ProviderAnchorRow; 2];
     result_provider_anchor_count: u64;
     result_provider_origins: [|boundary_results|::ProviderOriginRow; 2];
@@ -550,7 +550,7 @@ public machine check_envelope_and_reach(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.envelope_type_count <= bundle.envelope_types.length && bundle.envelope_field_count <= bundle.envelope_fields.length
+    let bounds_ok: bool8 = bundle.envelope_type_count <= bundle.envelope_types.length && bundle.envelope_field_count <= bundle.envelope_fields.length
         && bundle.envelope_service_count <= bundle.envelope_services.length && bundle.envelope_param_order_count <= bundle.envelope_param_order.length
         && bundle.envelope_scalar_kind_count <= bundle.envelope_scalar_kinds.length && bundle.envelope_struct_type_count <= bundle.envelope_struct_types.length
         && bundle.envelope_required_service_count <= bundle.envelope_required_services.length && bundle.envelope_selected_service_count <= bundle.envelope_selected_services.length
@@ -567,8 +567,8 @@ public machine check_envelope_and_reach(
             let empty_paths: [|callable_envelopes|::PathStep; 0] = [];
             mutable formal_desc: [u64; 32];
             mutable formal_inputs: [u64; 32];
-            mutable formal_active: [bool; 32];
-            mutable formal_ceiling: [bool; 32];
+            mutable formal_active: [bool8; 32];
+            mutable formal_ceiling: [bool8; 32];
             let cfg: |callables_verifier|::CallableEnvelopeAndReachScalarConfig = |callables_verifier|::CallableEnvelopeAndReachScalarConfig {
                 envelope_required_flags: bundle.envelope_required_flags,
                 envelope_selected_flags: bundle.envelope_selected_flags,
@@ -613,7 +613,7 @@ public machine check_refinement_solver_and_terminal(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.refinement_param_order_count <= bundle.refinement_param_order.length && bundle.refinement_scalar_count <= bundle.refinement_req_scalars.length
+    let bounds_ok: bool8 = bundle.refinement_param_order_count <= bundle.refinement_param_order.length && bundle.refinement_scalar_count <= bundle.refinement_req_scalars.length
         && bundle.refinement_scalar_count <= bundle.refinement_sel_scalars.length && bundle.refinement_ensures_count <= bundle.refinement_ensures_obligations.length
         && bundle.refinement_expected_lane_count <= bundle.refinement_expected_lanes.length && bundle.refinement_prop_decl_count <= bundle.refinement_prop_decls.length
         && bundle.refinement_prop_app_count <= bundle.refinement_prop_apps.length && bundle.refinement_evidence_term_count <= bundle.refinement_evidence_terms.length
@@ -695,7 +695,7 @@ public machine check_caller_and_layout(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.caller_telescope_count <= bundle.caller_static_args.length && bundle.caller_telescope_count <= bundle.caller_telescope.length
+    let bounds_ok: bool8 = bundle.caller_telescope_count <= bundle.caller_static_args.length && bundle.caller_telescope_count <= bundle.caller_telescope.length
         && bundle.caller_domain_count <= bundle.caller_domains.length && bundle.caller_req_edge_count <= bundle.caller_req_edges.length && bundle.caller_required_seed_count <= bundle.caller_required_seeds.length
         && bundle.caller_delivered_seed_count <= bundle.caller_delivered_seeds.length;
     transition bounds_ok {
@@ -741,7 +741,7 @@ public machine check_boundary_gates(
     bundle: @Fixture
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.boundary_inline_decl_count <= bundle.boundary_inline_decls.length && bundle.boundary_witness_op_count <= bundle.boundary_witness_ops.length
+    let bounds_ok: bool8 = bundle.boundary_inline_decl_count <= bundle.boundary_inline_decls.length && bundle.boundary_witness_op_count <= bundle.boundary_witness_ops.length
         && bundle.invocation_completion_arg_count <= bundle.invocation_completion_args.length && bundle.invocation_provider_choice_count <= bundle.invocation_provider_choices.length
         && bundle.result_param_access_count <= bundle.result_param_accesses.length && bundle.result_ref_output_count <= bundle.result_ref_outputs.length
         && bundle.result_dep_count <= bundle.result_deps.length && bundle.result_provider_anchor_count <= bundle.result_provider_anchors.length

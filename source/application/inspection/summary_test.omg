@@ -7,7 +7,7 @@ public trait TerminalSummaryTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -22,7 +22,7 @@ machine bytes_equal_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
@@ -570,7 +570,7 @@ machine all_byte_loop(
     buf: @[u8],
     expected: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     match idx < buf.length {

@@ -45,7 +45,7 @@ machine known_successor(
                     let right: |lpir|::LoweredInst = program.insts[b - 1];
                     let x: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, test.arg_a);
                     let y: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, test.arg_b);
-                    let same_truth_or_float: bool = left.type_id == right.type_id && (|lowered_types|::is_boolean_type(@facts.pool, left.type_id)
+                    let same_truth_or_float: bool8 = left.type_id == right.type_id && (|lowered_types|::is_boolean_type(@facts.pool, left.type_id)
                         || |scalar_facts|::is_float_type(left.type_id));
                     transition {
                         same_truth_or_float && test_range.known && test_range.minimum == 1i128 && test_range.maximum == 1i128 -> block.term_target_true,
@@ -69,8 +69,8 @@ machine known_successor(
     machine stable_integer(
         inst: |lpir|::LoweredInst,
         value: |branch_bounds|::Operand,
-        exact: bool
-    ) -> bool {
+        exact: bool8
+    ) -> bool8 {
         value.range.known && (value.local != 0 || inst.op == |lpir|::OP_CONST_UINT || inst.op == |lpir|::OP_CONST_INT || exact)
     }
 }
@@ -111,7 +111,7 @@ machine check_block(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR, machine_idx, block_id, 0u32, 0u32),
                 blk.terminator_kind == |lpir|::TERM_CRASH -> {
                     let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
-                    let covered: bool = (blk.term_val_a == |lpir|::CRASH_TRAP && routes.trap.unconditional) || (blk.term_val_a == |lpir|::CRASH_ABORT
+                    let covered: bool8 = (blk.term_val_a == |lpir|::CRASH_TRAP && routes.trap.unconditional) || (blk.term_val_a == |lpir|::CRASH_ABORT
                         && routes.abort.unconditional);
                     match {
                         !workspace.normal_path -> {},
@@ -164,7 +164,7 @@ machine check_block(
                                     match |cverdict|::is_ok(verdict) && workspace.normal_path && machine_idx > 0u32 && machine_slot < program.machine_result_lifetime_binder.length
                                             && program.machine_result_lifetime_binder[machine_slot] {
                                         true -> {
-                                            let ok_lt: bool = |result_checks|::result_satisfies_lifetime_binder(
+                                            let ok_lt: bool8 = |result_checks|::result_satisfies_lifetime_binder(
                                                 program,
                                                 workspace,
                                                 machine_idx,

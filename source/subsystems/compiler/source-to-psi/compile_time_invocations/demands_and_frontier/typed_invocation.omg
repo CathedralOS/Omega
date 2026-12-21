@@ -103,13 +103,13 @@ public data TypedInvocationReturnOutcome [copy] {
 }
 
 public data SymbolLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
 machine symbol_kind_is_unknown(
     kind: SymbolKind
-) -> bool
+) -> bool8
     reaches none {
     match kind {
         SymbolKind::Unknown -> true,
@@ -119,7 +119,7 @@ machine symbol_kind_is_unknown(
 
 public machine typed_invocation_refusal_is_none(
     refusal: TypedInvocationRefusal
-) -> bool
+) -> bool8
     reaches none {
     match refusal {
         TypedInvocationRefusal::None -> true,
@@ -174,7 +174,7 @@ public machine begin_typed_invocation(
         name_id: name_id
     };
     let found_requester: SymbolLookupOutcome = find_symbol_entry(symbols, symbol_count, requester);
-    let requester_valid: bool = |demand_types|::symbol_key_is_valid(requester) && found_requester.found && found_requester.entry_index < symbol_count
+    let requester_valid: bool8 = |demand_types|::symbol_key_is_valid(requester) && found_requester.found && found_requester.entry_index < symbol_count
         && !symbol_kind_is_unknown(symbols[found_requester.entry_index].kind);
     match requester_valid {
         false ->
@@ -338,7 +338,7 @@ public machine finalize_return_expression(
     statements: @mutable [TransitionStatementEntry],
     statement_count: u64,
     expression_handle: u64,
-    expression_valid: bool,
+    expression_valid: bool8,
     source_span: |demand_types|::SourceSpan
 ) -> TypedInvocationReturnOutcome
     reaches none

@@ -31,7 +31,7 @@ public machine with_obligations_values_bufs<const Test: ObligationsValuesTestFn>
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -52,7 +52,7 @@ machine push_all_kinds(
     tbl: @mutable |obl|::ObligationTable,
     k: u8,
     point: |obl|::ProgramPoint
-) -> bool
+) -> bool8
     requires k <= |obl|::OBL_KIND_COUNT
     terminates by |obl|::OBL_KIND_COUNT - k {
     transition k < |obl|::OBL_KIND_COUNT {

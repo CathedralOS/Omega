@@ -38,7 +38,7 @@ public data BranchRow [copy] {
     entered_block: u64;
     condition_id: u64;
     source_block: u64;
-    when_true: bool;
+    when_true: bool8;
 }
 
 public data CanonicalGuard [copy] {
@@ -46,7 +46,7 @@ public data CanonicalGuard [copy] {
     left_id: u64;
     right_id: u64;
     comparison: u8;
-    positive: bool;
+    positive: bool8;
 }
 
 public data StepRow [copy] {
@@ -83,7 +83,7 @@ machine maybe_push_branch(
     source_block: u64,
     condition_id: u64,
     entered: u64,
-    when_true: bool,
+    when_true: bool8,
     out: @mutable [BranchRow],
     out_len: u64
 ) -> u64
@@ -156,8 +156,8 @@ public machine canonicalize_guard_op(
     op_kind: u8,
     left_id: u64,
     right_id: u64,
-    const_val: bool,
-    positive: bool
+    const_val: bool8,
+    positive: bool8
 ) -> CanonicalGuard {
     transition (op_kind == OP_BOOL_CONST) {
         true -> {
@@ -228,7 +228,7 @@ public machine canonicalize_guard_op(
 public machine emit_indicator_combinator(
     indicator_steps: @[StepRow],
     ind_len: u64,
-    zero_admitted: bool,
+    zero_admitted: bool8,
     out: @mutable [StepRow],
     out_len: u64
 ) -> u64

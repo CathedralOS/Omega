@@ -22,7 +22,7 @@ public machine with_literals_bufs<const Test: LiteralsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

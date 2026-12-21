@@ -64,7 +64,7 @@ public const FIELD_RESTRICTION_NON_SCALAR: u8 = 5u8;
 public data CrashRouteAlternative [copy] {
     canonical_order_key: u64;
     guard_outcome_kind: u8;
-    proposition_is_valid: bool;
+    proposition_is_valid: bool8;
 }
 
 public data CrashRouteBucket [copy] {
@@ -78,9 +78,9 @@ machine validate_bucket_alternatives_single_pass_loop(
     alternative_index: u64,
     alternative_end_index: u64,
     alternative_count: u64,
-    has_previous_key: bool,
+    has_previous_key: bool8,
     previous_key: u64
-) -> bool
+) -> bool8
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
     terminates by alternative_end_index - alternative_index {
@@ -88,9 +88,9 @@ machine validate_bucket_alternatives_single_pass_loop(
         false -> true,
         true -> {
             let alternative: CrashRouteAlternative = alternatives[alternative_index];
-            let kind_ok: bool = alternative.guard_outcome_kind <= CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
-            let order_ok: bool = !has_previous_key || previous_key < alternative.canonical_order_key;
-            let truth_solo_ok: bool = alternative.guard_outcome_kind != CRASH_GUARD_TRUTH || alternative_count == 1u64;
+            let kind_ok: bool8 = alternative.guard_outcome_kind <= CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
+            let order_ok: bool8 = !has_previous_key || previous_key < alternative.canonical_order_key;
+            let truth_solo_ok: bool8 = alternative.guard_outcome_kind != CRASH_GUARD_TRUTH || alternative_count == 1u64;
             match kind_ok && order_ok && truth_solo_ok && alternative.proposition_is_valid {
                 false -> false,
                 true ->
@@ -112,9 +112,9 @@ machine validate_crash_route_buckets_loop(
     bucket_count: u64,
     bucket_index: u64,
     alternatives: @[CrashRouteAlternative],
-    has_previous_cause: bool,
+    has_previous_cause: bool8,
     previous_cause_id: u32
-) -> bool
+) -> bool8
     requires bucket_count <= buckets.length
     requires bucket_index <= bucket_count
     terminates by bucket_count - bucket_index {
@@ -122,7 +122,7 @@ machine validate_crash_route_buckets_loop(
         false -> true,
         true -> {
             let bucket: CrashRouteBucket = buckets[bucket_index];
-            let cause_ok: bool = !has_previous_cause || previous_cause_id < bucket.cause_id;
+            let cause_ok: bool8 = !has_previous_cause || previous_cause_id < bucket.cause_id;
             match !cause_ok || bucket.alternative_count == 0u64 || bucket.alternative_start_index > alternatives.length {
                 true -> false,
                 false -> {
@@ -151,7 +151,7 @@ machine validate_crash_route_buckets_loop(
 }
 
 data BucketLookup [copy] {
-    found: bool;
+    found: bool8;
     bucket_index: u64;
 }
 
@@ -263,8 +263,8 @@ machine evaluate_bucket_alternatives_loop(
     alternatives: @[CrashRouteAlternative],
     alternative_index: u64,
     alternative_end_index: u64,
-    saw_unsupported: bool,
-    saw_limit_exceeded: bool
+    saw_unsupported: bool8,
+    saw_limit_exceeded: bool8
 ) -> u8
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
@@ -284,8 +284,8 @@ machine evaluate_bucket_alternatives_loop(
             match kind == CRASH_GUARD_TRUTH || kind == CRASH_GUARD_PREDICATE_TRUE {
                 true -> CRASH_OUTCOME_OK,
                 false -> {
-                    let next_unsupported: bool = saw_unsupported || kind == CRASH_GUARD_PREDICATE_UNSUPPORTED;
-                    let next_limit: bool = saw_limit_exceeded || kind == CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
+                    let next_unsupported: bool8 = saw_unsupported || kind == CRASH_GUARD_PREDICATE_UNSUPPORTED;
+                    let next_limit: bool8 = saw_limit_exceeded || kind == CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
                     evaluate_bucket_alternatives_loop(alternatives, alternative_index + 1u64, alternative_end_index, next_unsupported, next_limit)
                 }
             }
@@ -297,7 +297,7 @@ public machine validate_boundary_crash_outcome(
     buckets: @[CrashRouteBucket],
     bucket_count: u64,
     alternatives: @[CrashRouteAlternative],
-    arguments_valid: bool,
+    arguments_valid: bool8,
     target_cause_id: u32
 ) -> u8
     requires bucket_count <= buckets.length {
@@ -336,11 +336,11 @@ public machine validate_boundary_crash_outcome(
 
 public machine validate_scalar_loan_replacement(
     access: u8,
-    carrier_matches: bool,
-    belongs_to_type: bool,
-    fits_stored_scalar: bool,
-    satisfies_source_restriction: bool
-) -> bool {
+    carrier_matches: bool8,
+    belongs_to_type: bool8,
+    fits_stored_scalar: bool8,
+    satisfies_source_restriction: bool8
+) -> bool8 {
     access == ACCESS_MUTABLE_BORROW && carrier_matches && belongs_to_type && fits_stored_scalar && satisfies_source_restriction
 }
 
@@ -387,18 +387,18 @@ public machine validate_byte_buffer_writeback(
 }
 
 public data ScalarLoanCaptureSpec [copy] {
-    parameter_is_primitive_scalar: bool;
+    parameter_is_primitive_scalar: bool8;
     expected_scalar_type_id: u32;
     loan_scalar_type_id: u32;
     parameter_access: u8;
     argument_access: u8;
     parameter_multiplicity: u8;
-    has_parameter_qualifications: bool;
-    has_parameter_projected_qualifications: bool;
-    has_restriction: bool;
-    has_encoding: bool;
-    encoded_source_matches_endpoint: bool;
-    original_satisfies_restriction: bool;
+    has_parameter_qualifications: bool8;
+    has_parameter_projected_qualifications: bool8;
+    has_restriction: bool8;
+    has_encoding: bool8;
+    encoded_source_matches_endpoint: bool8;
+    original_satisfies_restriction: bool8;
 }
 
 public data ScalarBufferSnapshot [copy] {
@@ -408,14 +408,14 @@ public data ScalarBufferSnapshot [copy] {
     access: u8;
     scalar_type_id: u32;
     value_hash: u64;
-    belongs_to_type: bool;
-    has_stored_scalar: bool;
+    belongs_to_type: bool8;
+    has_stored_scalar: bool8;
     stored_scalar_type_id: u32;
-    has_encoding: bool;
+    has_encoding: bool8;
     encoding_id: u64;
-    fits_stored_scalar: bool;
-    satisfies_source_restriction: bool;
-    has_original_storage: bool;
+    fits_stored_scalar: bool8;
+    satisfies_source_restriction: bool8;
+    has_original_storage: bool8;
 }
 
 public data ScalarLoanBindingSnapshot [copy] {
@@ -424,54 +424,54 @@ public data ScalarLoanBindingSnapshot [copy] {
     field_path_hash: u64;
     access: u8;
     scalar_type_id: u32;
-    has_stored_scalar: bool;
+    has_stored_scalar: bool8;
     stored_scalar_type_id: u32;
-    has_encoding: bool;
+    has_encoding: bool8;
     encoding_id: u64;
     original_value_hash: u64;
     current_storage_value_hash: u64;
-    direct_original: bool;
+    direct_original: bool8;
 }
 
 public data LiveFrameValueQualificationEntry [copy] {
     opaque_identity: u64;
-    target_starts_with_value_path: bool;
-    value_qualifications_covered: bool;
-    parameter_qualifications_covered: bool;
-    result_qualifications_covered: bool;
+    target_starts_with_value_path: bool8;
+    value_qualifications_covered: bool8;
+    parameter_qualifications_covered: bool8;
+    result_qualifications_covered: bool8;
 }
 
 public data LiveReferenceViewQualificationEntry [copy] {
     opaque_identity: u64;
-    target_starts_with_view_path: bool;
-    view_qualifications_covered: bool;
+    target_starts_with_view_path: bool8;
+    view_qualifications_covered: bool8;
 }
 
 public data ProjectedFragmentRestriction [copy] {
-    has_restriction: bool;
+    has_restriction: bool8;
     restriction_kind: u8;
 }
 
 public data ScalarFieldRestrictionInput [copy] {
-    is_case_payload: bool;
-    active_case_type_matches: bool;
-    active_case_found: bool;
-    is_record_or_mixed_shape: bool;
+    is_case_payload: bool8;
+    active_case_type_matches: bool8;
+    active_case_found: bool8;
+    is_record_or_mixed_shape: bool8;
     matched_field_count: u64;
-    field_is_erased: bool;
+    field_is_erased: bool8;
     field_restriction_kind: u8;
     access: u8;
 }
 
 public data QualificationOwnerEntry [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     opaque_identity: u64;
     path_hash: u64;
 }
 
 public data RestorationOwnerOutcome [copy] {
     status: u8;
-    uses_qualification_owner: bool;
+    uses_qualification_owner: bool8;
     opaque_identity: u64;
     path_hash: u64;
 }
@@ -480,10 +480,10 @@ public data RestorationOwnerOutcome [copy] {
 public machine validate_scalar_loan_capture_parameters(
     spec: ScalarLoanCaptureSpec
 ) -> u8 {
-    let reading_borrow: bool = spec.parameter_access == ACCESS_SHARED_BORROW || spec.parameter_access == ACCESS_MUTABLE_BORROW;
-    let mutable_quals_ok: bool = spec.parameter_access != ACCESS_MUTABLE_BORROW || (!spec.has_parameter_qualifications && !spec.has_parameter_projected_qualifications);
-    let encoding_ok: bool = !(spec.has_restriction && spec.has_encoding) || spec.encoded_source_matches_endpoint;
-    let restriction_ok: bool = !spec.has_restriction || spec.original_satisfies_restriction;
+    let reading_borrow: bool8 = spec.parameter_access == ACCESS_SHARED_BORROW || spec.parameter_access == ACCESS_MUTABLE_BORROW;
+    let mutable_quals_ok: bool8 = spec.parameter_access != ACCESS_MUTABLE_BORROW || (!spec.has_parameter_qualifications && !spec.has_parameter_projected_qualifications);
+    let encoding_ok: bool8 = !(spec.has_restriction && spec.has_encoding) || spec.encoded_source_matches_endpoint;
+    let restriction_ok: bool8 = !spec.has_restriction || spec.original_satisfies_restriction;
     match spec.parameter_is_primitive_scalar && spec.parameter_access == spec.argument_access && reading_borrow && spec.parameter_multiplicity == MULTIPLICITY_UNRESTRICTED
             && mutable_quals_ok && spec.loan_scalar_type_id == spec.expected_scalar_type_id && encoding_ok && restriction_ok {
         true -> SCALAR_LOAN_OK,
@@ -513,17 +513,17 @@ public machine validate_scalar_loan_writeback_batch(
             true -> {
                 let buf: ScalarBufferSnapshot = buffers[index];
                 let bind: ScalarLoanBindingSnapshot = bindings[index];
-                let stored_scalar_eq: bool = buf.has_stored_scalar == bind.has_stored_scalar && (!buf.has_stored_scalar || buf.stored_scalar_type_id == bind.stored_scalar_type_id);
-                let encoding_eq: bool = buf.has_encoding == bind.has_encoding && (!buf.has_encoding || buf.encoding_id == bind.encoding_id);
-                let fits_ok: bool = !bind.has_stored_scalar || buf.fits_stored_scalar;
-                let shared_unchanged: bool = bind.access != ACCESS_SHARED_BORROW || buf.value_hash == bind.original_value_hash;
+                let stored_scalar_eq: bool8 = buf.has_stored_scalar == bind.has_stored_scalar && (!buf.has_stored_scalar || buf.stored_scalar_type_id == bind.stored_scalar_type_id);
+                let encoding_eq: bool8 = buf.has_encoding == bind.has_encoding && (!buf.has_encoding || buf.encoding_id == bind.encoding_id);
+                let fits_ok: bool8 = !bind.has_stored_scalar || buf.fits_stored_scalar;
+                let shared_unchanged: bool8 = bind.access != ACCESS_SHARED_BORROW || buf.value_hash == bind.original_value_hash;
                 let expected_hash: u64 = match bind.direct_original {
                     true -> buf.value_hash,
                     false -> bind.original_value_hash
                 };
-                let live_ok: bool = (!bind.direct_original || buf.has_original_storage) && bind.current_storage_value_hash == expected_hash;
-                let access_ok: bool = bind.access == ACCESS_SHARED_BORROW || bind.access == ACCESS_MUTABLE_BORROW;
-                let pair_ok: bool = access_ok && buf.identity_token == bind.identity_token && buf.argument_index == bind.argument_index && buf.field_path_hash == bind.field_path_hash
+                let live_ok: bool8 = (!bind.direct_original || buf.has_original_storage) && bind.current_storage_value_hash == expected_hash;
+                let access_ok: bool8 = bind.access == ACCESS_SHARED_BORROW || bind.access == ACCESS_MUTABLE_BORROW;
+                let pair_ok: bool8 = access_ok && buf.identity_token == bind.identity_token && buf.argument_index == bind.argument_index && buf.field_path_hash == bind.field_path_hash
                     && buf.access == bind.access && buf.scalar_type_id == bind.scalar_type_id && buf.belongs_to_type && stored_scalar_eq && encoding_eq
                     && fits_ok && shared_unchanged && buf.satisfies_source_restriction && live_ok;
                 match pair_ok {
@@ -538,7 +538,7 @@ public machine validate_scalar_loan_writeback_batch(
 // Mirrors `scalar_loans.rs:284-309` (`BoundaryScalarLoans::commit`).
 public machine classify_scalar_loan_commit_action(
     access: u8,
-    direct_original: bool
+    direct_original: bool8
 ) -> u8 {
     match access == ACCESS_SHARED_BORROW {
         true -> SCALAR_COMMIT_NOOP,
@@ -554,7 +554,7 @@ public machine classify_scalar_loan_commit_action(
 public machine validate_storage_loan_restoration_targets(
     target_opaque_identity: u64,
     owner_opaque_identity: u64,
-    target_starts_with_owner_path: bool,
+    target_starts_with_owner_path: bool8,
     live_frame_values: @[LiveFrameValueQualificationEntry],
     live_references: @[LiveReferenceViewQualificationEntry]
 ) -> u8 {
@@ -580,7 +580,7 @@ public machine validate_storage_loan_restoration_targets(
             false -> SCALAR_LOAN_OK,
             true -> {
                 let entry: LiveFrameValueQualificationEntry = entries[index];
-                let owns_target: bool = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_value_path;
+                let owns_target: bool8 = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_value_path;
                 match owns_target {
                     false -> scan_frame_values(target_opaque_identity, entries, index + 1u64),
                     true ->
@@ -604,7 +604,7 @@ public machine validate_storage_loan_restoration_targets(
             false -> SCALAR_LOAN_OK,
             true -> {
                 let entry: LiveReferenceViewQualificationEntry = entries[index];
-                let owns_target: bool = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_view_path;
+                let owns_target: bool8 = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_view_path;
                 match owns_target && !entry.view_qualifications_covered {
                     true -> SCALAR_LOAN_ERR_UNCOVERED_QUALIFICATION,
                     false -> scan_references(target_opaque_identity, entries, index + 1u64)
@@ -638,7 +638,7 @@ public machine validate_projected_scalar_fragments_restrictions(
                 match frag.has_restriction && frag.restriction_kind > FIELD_RESTRICTION_NON_SCALAR {
                     true -> SCALAR_LOAN_ERR_MALFORMED,
                     false -> {
-                        let unrestricted: bool = frag.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || frag.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
+                        let unrestricted: bool8 = frag.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || frag.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
                         match frag.has_restriction && access != ACCESS_SHARED_BORROW && !unrestricted {
                             true -> SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED,
                             false -> scan_fragments(fragments, access, index + 1u64)
@@ -654,12 +654,12 @@ public machine validate_projected_scalar_fragments_restrictions(
 public machine validate_scalar_field_restriction_lookup(
     input: ScalarFieldRestrictionInput
 ) -> u8 {
-    let shape_ok: bool = match input.is_case_payload {
+    let shape_ok: bool8 = match input.is_case_payload {
         true -> input.active_case_type_matches && input.active_case_found,
         false -> input.is_record_or_mixed_shape
     };
-    let access_ok: bool = input.access == ACCESS_SHARED_BORROW || input.access == ACCESS_MUTABLE_BORROW;
-    let atomic_access_ok: bool = input.field_restriction_kind != FIELD_RESTRICTION_ATOMIC || input.access == ACCESS_MUTABLE_BORROW;
+    let access_ok: bool8 = input.access == ACCESS_SHARED_BORROW || input.access == ACCESS_MUTABLE_BORROW;
+    let atomic_access_ok: bool8 = input.field_restriction_kind != FIELD_RESTRICTION_ATOMIC || input.access == ACCESS_MUTABLE_BORROW;
     match shape_ok && access_ok && input.matched_field_count == 1u64 && !input.field_is_erased && input.field_restriction_kind < FIELD_RESTRICTION_NON_SCALAR
             && atomic_access_ok {
         true -> SCALAR_LOAN_OK,
@@ -701,7 +701,7 @@ public machine resolve_scalar_qualification_owner(
         expected_identity: u64,
         expected_path_hash: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= fragment_owners.length
         terminates by fragment_owners.length - index {
         transition index < fragment_owners.length {
@@ -724,7 +724,7 @@ public machine select_captured_scalar_restoration_owner(
     fragment_owners: @[QualificationOwnerEntry],
     presentation_opaque_identity: u64,
     presentation_path_hash: u64,
-    owner_path_starts_with_presentation: bool
+    owner_path_starts_with_presentation: bool8
 ) -> RestorationOwnerOutcome {
     match endpoint_kind > SCALAR_ENDPOINT_VIEW_BYTE {
         true -> RestorationOwnerOutcome {

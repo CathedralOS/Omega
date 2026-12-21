@@ -30,7 +30,7 @@ public const COERCION_MISSING_COMPLETION: u8 = 5u8;
 public data ScalarTypeTag [copy] {
     kind: u8;
     bits: u8;
-    is_signed: bool;
+    is_signed: bool8;
 }
 
 public data ValueDeclRow [copy] {
@@ -44,11 +44,11 @@ public data ScalarDomainRow [copy] {
     carrier: ScalarTypeTag;
     semantic_domain: u64;
     identity_tag: u64;
-    has_predicate: bool;
-    has_establishment_routes: bool;
-    has_access_policy: bool;
-    has_access_rules: bool;
-    has_required_memberships: bool;
+    has_predicate: bool8;
+    has_establishment_routes: bool8;
+    has_access_policy: bool8;
+    has_access_rules: bool8;
+    has_required_memberships: bool8;
     required_count: u64;
 }
 
@@ -61,14 +61,14 @@ public data ScalarSetRow [copy] {
 public machine scalar_type_eq(
     left: ScalarTypeTag,
     right: ScalarTypeTag
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.bits == right.bits && left.is_signed == right.is_signed
 }
 
 public machine same_value_type(
     left: ValueDeclRow,
     right: ValueDeclRow
-) -> bool {
+) -> bool8 {
     scalar_type_eq(left.scalar_type, right.scalar_type) && left.qualifications == right.qualifications
 }
 
@@ -98,7 +98,7 @@ public machine matches_arithmetic_policy(
     carrier: ScalarTypeTag,
     policy: u8,
     core_policy_tag: u64
-) -> bool {
+) -> bool8 {
     let builtin_tag: u64 = arithmetic_policy_tag(policy);
     transition (builtin_tag == 0u64 || carrier.kind != SCALAR_INT || !scalar_type_eq(domain.carrier, carrier) || domain.has_predicate || domain.has_establishment_routes
             || domain.has_access_policy || !domain.has_required_memberships || domain.required_count != 0u64) {
@@ -114,7 +114,7 @@ public machine u64_slice_strictly_ascending_loop(
     start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (len > 1u64 && start < items.length && len <= items.length - start && idx < len - 1u64 && idx < items.length - start) {
@@ -140,7 +140,7 @@ public machine sets_canonical_loop(
     set_count: u64,
     dom_pool: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= set_count
     terminates by set_count - idx {
     transition (idx >= set_count || idx >= sets.length) {
@@ -169,7 +169,7 @@ public machine domains_sorted_loop(
     domains: @[ScalarDomainRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     transition (count <= 1u64 || idx >= count - 1u64 || count > domains.length) {
@@ -242,7 +242,7 @@ public machine u64_contains_sorted(
     start: u64,
     len: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match start <= items.length && len <= items.length - start {
         true -> search(items, target, start, len),
         false -> false
@@ -253,7 +253,7 @@ public machine u64_contains_sorted(
         target: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= items.length && remaining_span <= items.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
@@ -312,7 +312,7 @@ public machine u64_contains_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len || start >= items.length || len > items.length - start) {
@@ -333,7 +333,7 @@ public machine u64_slices_equal_loop(
     b_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -360,7 +360,7 @@ public machine any_erased_loop(
     dst_start: u64,
     dst_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src_len
     terminates by src_len - idx {
     transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
@@ -384,7 +384,7 @@ public machine any_erased_access_rules_loop(
     dst_start: u64,
     dst_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src_len
     terminates by src_len - idx {
     transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
@@ -414,7 +414,7 @@ public machine validate_added_coercion_domains_loop(
     dst_doms: @[u64],
     dst_start: u64,
     dst_len: u64,
-    erases: bool,
+    erases: bool8,
     invariant_domains: @[u64],
     invariant_count: u64,
     completion_domains: @[u64],
@@ -524,14 +524,14 @@ public machine validate_scalar_coercion(
     completion_domains: @[u64],
     completion_count: u64
 ) -> u8 {
-    let same_doms: bool = src_len == dst_len && u64_slices_equal_loop(src_doms, src_start, dst_doms, dst_start, src_len, 0u64);
+    let same_doms: bool8 = src_len == dst_len && u64_slices_equal_loop(src_doms, src_start, dst_doms, dst_start, src_len, 0u64);
     transition (!scalar_type_eq(source.scalar_type, destination.scalar_type) || source.id == destination.id || same_doms) {
         true -> COERCION_CARRIER_OR_NOOP,
         false -> {
             transition (any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64)) {
                 true -> COERCION_ERASES_ACCESS_RULES,
                 false -> {
-                    let erases: bool = any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64);
+                    let erases: bool8 = any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64);
                     validate_added_coercion_domains_loop(
                         domains,
                         domain_count,
@@ -559,10 +559,10 @@ public machine scalar_return_origin_authorized(
     origin: u8,
     site: u8,
     domain: ScalarDomainRow,
-    source_satisfies_closure: bool,
-    edge_fact_holds: bool,
-    route_authorized: bool
-) -> bool {
+    source_satisfies_closure: bool8,
+    edge_fact_holds: bool8,
+    route_authorized: bool8
+) -> bool8 {
     transition (origin == ORIGIN_VACUOUS) {
         true -> {
             site == SITE_COMPLETION && !domain.has_predicate && !domain.has_establishment_routes && domain.has_required_memberships

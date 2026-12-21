@@ -12,10 +12,10 @@ use questions.omg as q;
 // --- declarations.omg ---
 
 public machine resolve_selection_purpose(
-    source_is_build_scope: bool,
-    has_build_entry: bool,
+    source_is_build_scope: bool8,
+    has_build_entry: bool8,
     build_entry_package_identity: u64,
-    has_declaring_package: bool,
+    has_declaring_package: bool8,
     declaring_package_identity: u64
 ) -> u32 {
     |decl|::resolve_selection_purpose(source_is_build_scope, has_build_entry, build_entry_package_identity, has_declaring_package, declaring_package_identity)
@@ -59,9 +59,9 @@ public machine verify_local_binding_visibility(
 }
 
 public machine classify_symbol_reference(
-    is_valid_symbol: bool,
-    is_builtin_intrinsic: bool,
-    has_fixed_core_ordinal: bool,
+    is_valid_symbol: bool8,
+    is_builtin_intrinsic: bool8,
+    has_fixed_core_ordinal: bool8,
     fixed_core_ordinal: u32,
     symbol_node: |decl|::SymbolNodeRow,
     static_argument_role: u32
@@ -107,8 +107,8 @@ public machine lookup_call_origin(
 }
 
 public machine collect_invocation_consent(
-    has_consent_policy: bool,
-    has_invocation_scope: bool,
+    has_consent_policy: bool8,
+    has_invocation_scope: bool8,
     questions: @[|q|::ConsentQuestionRow],
     admitted_question_ids_out: @mutable [u32]
 ) -> |q|::ConsentCollectionResult {

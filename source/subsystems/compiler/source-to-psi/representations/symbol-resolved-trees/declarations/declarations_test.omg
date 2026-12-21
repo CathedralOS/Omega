@@ -39,7 +39,7 @@ public machine with_declarations_bufs<const Test: DeclarationsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -54,7 +54,7 @@ machine assert_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -65,7 +65,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, idx <= a.length
         reaches none
         terminates by a.length - idx {

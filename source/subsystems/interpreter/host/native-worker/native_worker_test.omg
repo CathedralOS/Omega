@@ -20,7 +20,7 @@ public trait NativeWorkerTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -41,7 +41,7 @@ machine slice_eq(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= a.length
     terminates by a.length - idx {
     transition a.length != b.length {
@@ -536,17 +536,17 @@ public machine test_provider_runtime_geometry_backing_and_quarantine()
     require_true(!|pr|::validate_shared_backing_extent(4096u64, true, 2048u64));
     require_true(!|pr|::validate_shared_backing_extent(0u64, false, 0u64));
 
-    let range_ok: bool = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 16u64, 32u64, 16u64) {
+    let range_ok: bool8 = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 16u64, 32u64, 16u64) {
         |pr|::BackingRangeStatus::Valid -> true,
         |pr|::BackingRangeStatus::OutOfBoundsOrBadAlignment -> false,
         |pr|::BackingRangeStatus::MisalignedAddress -> false
     };
-    let range_misaligned: bool = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 8u64, 16u64, 16u64) {
+    let range_misaligned: bool8 = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 8u64, 16u64, 16u64) {
         |pr|::BackingRangeStatus::MisalignedAddress -> true,
         |pr|::BackingRangeStatus::Valid -> false,
         |pr|::BackingRangeStatus::OutOfBoundsOrBadAlignment -> false
     };
-    let range_oob: bool = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 4080u64, 32u64, 8u64) {
+    let range_oob: bool8 = match |pr|::validate_shared_backing_range(65536u64, 4096u64, 4080u64, 32u64, 8u64) {
         |pr|::BackingRangeStatus::OutOfBoundsOrBadAlignment -> true,
         |pr|::BackingRangeStatus::Valid -> false,
         |pr|::BackingRangeStatus::MisalignedAddress -> false
@@ -693,7 +693,7 @@ public machine test_host_filesystem_linux_trampoline()
         @mutable packed_arguments[..]
     );
     let packed_status: |hfs|::SyscallPackStatus = packed.status;
-    let packed_is_ok: bool = match packed_status {
+    let packed_is_ok: bool8 = match packed_status {
         |hfs|::SyscallPackStatus::PackedOk -> true,
         _ -> false
     };

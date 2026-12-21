@@ -25,14 +25,14 @@ machine shared_element(
 public machine shared_bytes(
     pool: @|types|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     shared_element(pool, ty) == |types|::TYPE_U8
 }
 
 public machine shared_byte_list(
     pool: @|types|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     shared_bytes(pool, shared_element(pool, ty))
 }
 
@@ -44,7 +44,7 @@ machine literal_owner(
     owner: u32,
     pool: @|types|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     transition {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> false,
         |types|::type_kind(pool, ty) != |types|::TY_KIND_ARRAY -> |symbols|::contract_module(resolved, owner) || |applications|::package_module(resolved, owner),
@@ -61,7 +61,7 @@ public machine qualified_literal(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     slot: u64
-) -> bool {
+) -> bool8 {
     transition {
         slot >= program.insts.length -> false,
         _ -> {
@@ -141,10 +141,10 @@ public machine qualified_literal(
         program: @|ir|::LoweredProgram,
         cast_slot: u64,
         current: u64,
-        windowed: bool,
+        windowed: bool8,
         required: |predicates|::ByteSequencePredicateSet,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0u32 || current == 0u64 || current > cast_slot || current > program.insts.length {
             true -> false,
@@ -157,7 +157,7 @@ public machine qualified_literal(
                             true -> false,
                             false -> {
                                 let recv: |ir|::LoweredInst = program.insts[recv_id - 1u64];
-                                let recv_is_shared: bool = (recv.op == |ir|::OP_PARAM || recv.op == |ir|::OP_LOAD_LOCAL) && |types|::type_kind(
+                                let recv_is_shared: bool8 = (recv.op == |ir|::OP_PARAM || recv.op == |ir|::OP_LOAD_LOCAL) && |types|::type_kind(
                                     @typed.pool,
                                     recv.type_id
                                 ) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, recv.type_id) == |types|::REF_ACCESS_SHARED;
@@ -308,7 +308,7 @@ machine find_existing(
         true -> 0,
         false -> {
             let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
-            let matches: bool = row.shape_tag == wanted_tag && row.target_type == element && row.has_target_access && row.target_access == |declaration|::ACCESS_SHARED_BORROW
+            let matches: bool8 = row.shape_tag == wanted_tag && row.target_type == element && row.has_target_access && row.target_access == |declaration|::ACCESS_SHARED_BORROW
                 && row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED;
             transition matches {
                 true -> row.id,

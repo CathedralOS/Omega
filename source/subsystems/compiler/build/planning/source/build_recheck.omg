@@ -32,10 +32,9 @@ public data SettleRecheckOutcome [copy] {
 machine needs_rejoin(
     reads: @[|admission|::ConstantReadRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= reads.length
-    terminates by reads.length - index
-{
+    terminates by reads.length - index {
     transition {
         index == reads.length -> false,
         !reads[index].has_declaration || !reads[index].origin_is_toolchain -> true,
@@ -122,7 +121,7 @@ public data CheckedBuildRecheck [copy] {
 public machine check_build_rejoin(
     product_token: u64,
     subject_validation: u8,
-    folded_under_providers: bool,
+    folded_under_providers: bool8,
     rejoined: RejoinedSubject,
     family: @[|admission|::ConstDeclFamilyRow],
     original_reads: @[|admission|::ConstantReadRow],

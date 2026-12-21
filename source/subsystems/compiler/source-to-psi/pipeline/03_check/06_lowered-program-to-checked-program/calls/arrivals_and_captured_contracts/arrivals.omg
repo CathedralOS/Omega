@@ -19,7 +19,7 @@ public data ValueOriginRow [copy] {
 public data ArrivalRow [copy] {
     edge_id: u64;
     obligation_edge_id: u64;
-    obligation_is_arrival: bool;
+    obligation_is_arrival: bool8;
     edge_dest_block: u64;
 }
 
@@ -40,13 +40,13 @@ public data InvariantSpec [copy] {
 
 public data AdmitOutcome [copy] {
     status: u64;
-    did_sort: bool;
+    did_sort: bool8;
 }
 
 public machine block_exists(
     spec: @InvariantSpec,
     id: u64
-) -> bool {
+) -> bool8 {
     match (id > 0u64) && (id <= spec.block_count) && (id <= 8u64) {
         false -> false,
         true -> spec.block_ids[id - 1u64] == id
@@ -56,14 +56,14 @@ public machine block_exists(
 machine check_pred_scope_loop(
     spec: @InvariantSpec,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     match (idx < spec.pred_value_count) && (idx < 8u64) {
         false -> true,
         true -> {
             let vid: u64 = spec.pred_values[idx];
-            let ok: bool = match (vid > 0u64) && (vid <= spec.value_count) && (vid <= 8u64) {
+            let ok: bool8 = match (vid > 0u64) && (vid <= spec.value_count) && (vid <= 8u64) {
                 false -> false,
                 true -> {
                     let row: ValueOriginRow = spec.value_origins[vid - 1u64];
@@ -88,7 +88,7 @@ machine check_pred_scope_loop(
 machine edges_eq_in_order(
     spec: @InvariantSpec,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     match (idx < spec.incoming_count) && (idx < 8u64) {
@@ -109,7 +109,7 @@ machine arr_u64_is_sorted(
     arr: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= arr.length
     requires idx >= 1u64
     requires idx <= count
@@ -201,7 +201,7 @@ machine sort_u64_loop(
     arr: @mutable [u64],
     len: u64,
     _idx: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = match len <= arr.length {
         true -> len,
         false -> arr.length
@@ -224,7 +224,7 @@ machine copy_arrival_edges(
     spec: @InvariantSpec,
     out: @mutable [u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64 && idx <= out.length
     terminates by 8u64 - idx {
     match (idx < spec.arrival_count) && (idx < 8u64) && (idx < out.length) {
@@ -267,7 +267,7 @@ machine verify_incoming_exact_once(
     sorted: @[u64],
     sorted_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires sorted_len <= sorted.length && idx <= 8u64
     terminates by 8u64 - idx {
     match (idx < spec.incoming_count) && (idx < 8u64) {
@@ -275,8 +275,8 @@ machine verify_incoming_exact_once(
         true -> {
             let edge: u64 = spec.incoming_edges[idx];
             let start: u64 = partition_point_u64(sorted, edge, 0u64, sorted_len);
-            let has_first: bool = (start < sorted_len) && (start < sorted.length) && (sorted[start] == edge);
-            let has_dup: bool = (start < sorted_len) && (start + 1u64 < sorted_len) && (start + 1u64 < sorted.length) && (sorted[start + 1u64] == edge);
+            let has_first: bool8 = (start < sorted_len) && (start < sorted.length) && (sorted[start] == edge);
+            let has_dup: bool8 = (start < sorted_len) && (start + 1u64 < sorted_len) && (start + 1u64 < sorted.length) && (sorted[start + 1u64] == edge);
             match has_first && !has_dup {
                 false -> false,
                 true ->
@@ -292,7 +292,7 @@ machine verify_incoming_exact_once(
 machine verify_arrival_rows(
     spec: @InvariantSpec,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     match (idx < spec.arrival_count) && (idx < 8u64) {
@@ -323,7 +323,7 @@ public machine admit_invariant(
                     match spec.incoming_count > 8u64 || spec.arrival_count > 8u64 {
                         true -> AdmitOutcome { status: 3u64, did_sort: false },
                         false -> {
-                            let in_order_ok: bool = (spec.arrival_count == spec.incoming_count) && edges_eq_in_order(spec, 0u64);
+                            let in_order_ok: bool8 = (spec.arrival_count == spec.incoming_count) && edges_eq_in_order(spec, 0u64);
                             match in_order_ok {
                                 true ->
                                     match verify_arrival_rows(spec, 0u64) {

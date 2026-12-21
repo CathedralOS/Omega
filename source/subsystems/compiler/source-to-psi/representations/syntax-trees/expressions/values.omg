@@ -74,7 +74,7 @@ public machine binary_spelling(
 // Recognize the operation even before a generic result width is known.
 public machine is_comparison(
     operator: BinaryOperator
-) -> bool {
+) -> bool8 {
     let spelling: u8 = binary_spelling(operator);
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
 }
@@ -90,7 +90,7 @@ public data TableBinaryExpression [copy] {
     operator: BinaryOperator;
     right: |rel|::PageHandle;
     policy: u8;
-    negation: bool;
+    negation: bool8;
 }
 
 // File-local offsets come directly from the first and last token.
@@ -120,7 +120,7 @@ public data TableIndexedExpression [copy] {
 public data TableRangeExpression [copy] {
     start: |rel|::PageHandle;
     end: |rel|::PageHandle;
-    end_inclusive: bool;
+    end_inclusive: bool8;
 }
 
 // An uninvoked description shares the argument pages used by calls. A
@@ -135,7 +135,7 @@ public data StaticSymbolApplication [copy] {
 
 public machine has_application(
     application: StaticSymbolApplication
-) -> bool {
+) -> bool8 {
     application.lifetime_arguments.count != 0 || application.arguments.count != 0
 }
 
@@ -157,7 +157,7 @@ public data ExpressionNode [copy] {
     case Call(value: TableCallExpression);
     case StructLiteral(value: TableStructLiteral);
     case Member(value: TableMemberExpression);
-    case Boolean(value: bool);
+    case Boolean(value: bool8);
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
     case Indexed(expression: TableIndexedExpression);
     case Range(expression: TableRangeExpression);
@@ -237,7 +237,7 @@ public machine record_qualifier(
     table: @mutable ExpressionTable,
     qualifier: |identifiers|::Identifier,
     offset: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = table.qualifier_count;
     transition {
         qualifier.kind == |identifiers|::IDENT_KIND_MISSING -> true,
@@ -333,7 +333,7 @@ public machine append_integer_element(
     table: @mutable ExpressionTable,
     generation: u32,
     unit: u16
-) -> bool {
+) -> bool8 {
     let index: u32 = table.handle_count;
     transition (index as u64) < table.expression_handles.length {
         false -> false,
@@ -358,7 +358,7 @@ public machine append_integer_element(
 
 // A final .. belongs to this constructor and never occupies a field slot.
 public data TableStructLiteral [copy] {
-    zero_omitted_fields: bool;
+    zero_omitted_fields: bool8;
     application_type: |rel|::PageHandle;
     constructor_name: |identifiers|::Identifier;
     fields: |rel|::PageHandleSpan;
@@ -409,7 +409,7 @@ public data TableDestructurePattern [copy] {
     application_type: |rel|::PageHandle;
     head: |rel|::PageHandle;
     fields: |rel|::PageHandleSpan;
-    has_rest: bool;
+    has_rest: bool8;
     // Ordered field equalities over the saved subject, before the arm guard.
     condition: |rel|::PageHandle;
     guard: |rel|::PageHandle;
@@ -583,7 +583,7 @@ public data TableCallExpression [copy] {
     callee: |rel|::PageHandle;
     receiver: |rel|::PageHandle;
     target: |identifiers|::Identifier;
-    target_is_static: bool;
+    target_is_static: bool8;
     lifetime_arguments: |rel|::PageHandleSpan;
     machine_arguments: |rel|::PageHandleSpan;
     arguments: |rel|::PageHandleSpan;
@@ -630,7 +630,7 @@ public machine pooled_selected_name(
 machine select_name(
     bytes: @[u8],
     entries: @[|strings|::Occurrence],
-    pooled: bool,
+    pooled: bool8,
     arena: @mutable |identifiers|::IdentifierTextArena,
     selection: StaticMachineArgument,
     paths: @[|identifiers|::Identifier],
@@ -642,7 +642,7 @@ machine select_name(
     machine select_path(
         bytes: @[u8],
         entries: @[|strings|::Occurrence],
-        pooled: bool,
+        pooled: bool8,
         arena: @mutable |identifiers|::IdentifierTextArena,
         selection: StaticMachineArgument,
         paths: @[|identifiers|::Identifier],
@@ -774,7 +774,7 @@ public machine has_static_name(
     table: @ExpressionTable,
     selection: |rel|::PageHandle,
     generation: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = selection.arena_index as u64;
     selection.generation == generation && index > 0 && index <= (table.static_count as u64) && index <= table.static_arguments.length && table.static_arguments[index - 1] in StaticMachineArgument::Name
 }

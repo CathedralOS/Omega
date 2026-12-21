@@ -12,7 +12,7 @@ public trait OwnedCleanupTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -167,7 +167,7 @@ machine make_valid_machine_decl(
     machine_id: u64,
     subject_type_id: u64,
     requires_clause_count: u64,
-    published_writes_empty: bool
+    published_writes_empty: bool8
 ) -> |owned|::OwnedCleanupMachineDecl {
     |owned|::OwnedCleanupMachineDecl {
         machine_id: machine_id,
@@ -1127,7 +1127,7 @@ public machine test_edge_entry_points_and_route_disposal_windows_twins()
     ];
     let point_init: |cln|::CleanupPoint = default_cleanup_point();
     mutable entry_points: [|cln|::CleanupPoint; 2] = [point_init, point_init];
-    mutable seen_edges: [bool; 2] = [false, false];
+    mutable seen_edges: [bool8; 2] = [false, false];
 
     let entry_res: |owned|::OwnedCleanupRefusal = |owned|::compute_edge_entry_points(
         1u64,

@@ -29,7 +29,7 @@ public data StreamMachineEntry [copy] {
     root_index: u32;
     symbol: u32;
     statements: |rel|::PageHandleSpan;
-    retain_body_ast: bool;
+    retain_body_ast: bool8;
 }
 
 public data StreamingManifest {
@@ -84,7 +84,7 @@ public data StreamResult [copy] {
 // machines so cross-body comptime or generic specialization can still inspect them.
 public machine requires_body_retention(
     declaration: |machine_decl|::Machine
-) -> bool {
+) -> bool8 {
     declaration.generics.type_parameters.count > 0 || declaration.bodyless
 }
 

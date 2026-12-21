@@ -47,7 +47,7 @@ public machine descriptor_mode_table_new(
 
 public machine is_valid_descriptor_mode(
     mode: i32
-) -> bool {
+) -> bool8 {
     mode == O_TEXT || mode == O_BINARY || mode == O_WTEXT || mode == O_U16TEXT || mode == O_U8TEXT
 }
 
@@ -87,7 +87,7 @@ public data ProgramGrantEntry [copy] {
 }
 
 public data GrantLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -99,7 +99,7 @@ public data GrantInsertResult [copy] {
 
 machine check_segment_valid(
     seg: @[u8]
-) -> bool {
+) -> bool8 {
     transition (seg.length == 0u64) {
         true -> false,
         false -> {
@@ -124,7 +124,7 @@ machine validate_logical_tail(
     bytes: @[u8],
     cursor: u64,
     seg_start: u64
-) -> bool
+) -> bool8
     requires seg_start <= cursor && cursor <= bytes.length
     terminates by bytes.length - cursor {
     transition (cursor >= bytes.length) {
@@ -151,7 +151,7 @@ machine validate_logical_tail(
 
 public machine validate_logical_program_path(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition (bytes.length < 2u64) {
         true -> false,
         false -> {
@@ -246,7 +246,7 @@ machine grants_table_is_valid_and_sorted(
     count: u64,
     pool: @[u8],
     pool_used: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && pool_used <= pool.length {
     check_loop(entries, count, pool, pool_used, 0u64, false, 0u64, 0u64)
 
@@ -256,10 +256,10 @@ machine grants_table_is_valid_and_sorted(
         bytes: @[u8],
         used: u64,
         idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_start: u64,
         prev_end: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= items.length && used <= bytes.length && idx <= limit
         requires !has_prev || (prev_start <= prev_end && prev_end <= used)
         terminates by limit - idx {
@@ -270,7 +270,7 @@ machine grants_table_is_valid_and_sorted(
                 transition entry.path_start <= entry.path_end && entry.path_end <= used {
                     false -> false,
                     true -> {
-                        let order_ok: bool = match has_prev {
+                        let order_ok: bool8 = match has_prev {
                             false -> true,
                             true -> cmp_bytes_loop(@bytes[prev_start..prev_end], @bytes[entry.path_start..entry.path_end], 0u64) < 0i32
                         };
@@ -444,7 +444,7 @@ public data WindowsTranslateResult [copy] {
 }
 
 public data WindowsAcquireResult [copy] {
-    ok: bool;
+    ok: bool8;
     guest: i64;
     new_len: u64;
 }
@@ -535,7 +535,7 @@ public machine windows_close_handle(
     slots: @mutable [WindowsHandleSlot],
     len: u64,
     guest: i64,
-    succeeded: bool
+    succeeded: bool8
 )
     requires len <= slots.length {
     transition (guest < 3i64) {
@@ -571,30 +571,30 @@ public machine windows_close_handle(
 // -----------------------------------------------------------------------------
 
 public data WasiFdAllocResult [copy] {
-    ok: bool;
+    ok: bool8;
     fd: u32;
     new_len: u64;
 }
 
 public data WasiPollableAllocResult [copy] {
-    ok: bool;
+    ok: bool8;
     id: u32;
     new_len: u64;
 }
 
 public data WasiPollableLookup [copy] {
-    live: bool;
+    live: bool8;
     duration_ns: u64;
 }
 
 public data WasiPollableSlot [copy] {
-    live: bool;
+    live: bool8;
     duration_ns: u64;
 }
 
 public machine wasi_init_fds(
     fds: @mutable [u8],
-    has_preopen: bool
+    has_preopen: bool8
 ) -> u64
     requires fds.length >= 1u64
     ensures result == 1u64 {
@@ -654,7 +654,7 @@ public machine wasi_close_fd(
     fds: @mutable [u8],
     len: u64,
     fd: u32
-) -> bool
+) -> bool8
     requires len <= fds.length {
     transition (fd == 3u32) {
         true -> len > 0u64 && fds[0u64] == WASI_FD_PREOPEN,

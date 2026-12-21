@@ -39,14 +39,14 @@ public const MAX_BOUNDARY_FIELDS: u64 = 4194304u64;
 
 machine is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     v > 0u32 && (v & (v - 1u32)) == 0u32
 }
 
 machine byte_range_less(
     left: ByteRange,
     right: ByteRange
-) -> bool {
+) -> bool8 {
     left.start < right.start || (left.start == right.start && left.end < right.end)
 }
 
@@ -54,7 +54,7 @@ machine byte_range_less(
 machine sort_and_check_disjoint(
     occupied: @mutable [ByteRange],
     len: u64
-) -> bool {
+) -> bool8 {
     match len > occupied.length {
         true -> false,
         false ->
@@ -145,7 +145,7 @@ machine sort_and_check_disjoint(
     machine check_adjacent(
         occupied: @[ByteRange],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx < occupied.length
         terminates by idx {
         transition idx > 0u64 {
@@ -189,7 +189,7 @@ machine validate_record_fields(
         occupied: @mutable [ByteRange],
         occ_len: u64,
         prev_end: u32,
-        in_order: bool
+        in_order: bool8
     ) -> u8
         requires f_idx <= end_idx
         requires end_idx <= fields.length
@@ -224,7 +224,7 @@ machine validate_record_fields(
                                             false -> 1u8,
                                             true -> {
                                                 occupied[occ_len] = ByteRange { start: f.byte_offset, end: end32 };
-                                                let still_ordered: bool = in_order && (occ_len == 0u64 || f.byte_offset >= prev_end);
+                                                let still_ordered: bool8 = in_order && (occ_len == 0u64 || f.byte_offset >= prev_end);
                                                 collect(shapes, fields, parent_size, f_idx + 1u64, end_idx, occupied, occ_len + 1u64, end32, still_ordered)
                                             }
                                         }
@@ -241,14 +241,14 @@ machine validate_record_fields(
 machine check_roots(
     roots: @[u64],
     shape_count: u64
-) -> bool {
+) -> bool8 {
     walk(roots, shape_count, 0u64)
 
     machine walk(
         roots: @[u64],
         shape_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= roots.length
         terminates by roots.length - idx {
         transition idx < roots.length {
@@ -453,7 +453,7 @@ public machine validate_boundary_shape_graph(
                                             },
                                             false -> {
                                                 let child: BoundaryShape = shapes[elem];
-                                                let prod_ok: bool = sh.len_or_field_count <= 4294967295u64 && (child.byte_size as u64) * sh.len_or_field_count == (sh.byte_size as u64)
+                                                let prod_ok: bool8 = sh.len_or_field_count <= 4294967295u64 && (child.byte_size as u64) * sh.len_or_field_count == (sh.byte_size as u64)
                                                     && child.alignment == sh.alignment;
                                                 match !prod_ok {
                                                     true -> 5u8,

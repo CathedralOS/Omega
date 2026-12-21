@@ -50,13 +50,13 @@ public data IntentDecodeOutcome [copy] {
 
 public data EvaluatedSettingsHeader [copy] {
     application_intent: u8;
-    has_application_identifier: bool;
+    has_application_identifier: bool8;
     subsystem: u16;
     optimization_count: u32;
     x86_deployment_claim: u8;
     cpu_feature_count: u32;
     elf_interpreter_count: u32;
-    tests_disabled: bool;
+    tests_disabled: bool8;
     proof_index_expansion_terms: u64;
 }
 
@@ -112,8 +112,7 @@ machine write_u8(
     val: u8
 ) -> CodecWriteOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     transition pos == buf.length {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
@@ -128,8 +127,7 @@ machine read_u8(
     pos: u64
 ) -> ByteReadOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     transition pos == buf.length {
         true -> ByteReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u8, next_pos: pos },
         _ -> ByteReadOutcome { status: CODEC_OK, val: buf[pos], next_pos: pos + 1u64 }
@@ -142,8 +140,7 @@ machine write_u16_le(
     val: u16
 ) -> CodecWriteOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     transition buf.length - pos < 2u64 {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
@@ -167,8 +164,7 @@ machine read_u16_le(
     pos: u64
 ) -> U16ReadOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     let b0: ByteReadOutcome = read_u8(buf, pos);
     transition b0.status != CODEC_OK {
         true -> U16ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u16, next_pos: pos },
@@ -192,8 +188,7 @@ machine write_u32_le(
     val: u32
 ) -> CodecWriteOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     transition buf.length - pos < 4u64 {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
@@ -217,8 +212,7 @@ machine read_u32_le(
     pos: u64
 ) -> U32ReadOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     let b0: ByteReadOutcome = read_u8(buf, pos);
     transition b0.status != CODEC_OK {
         true -> U32ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u32, next_pos: pos },
@@ -254,8 +248,7 @@ machine write_u64_le(
     val: u64
 ) -> CodecWriteOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     transition buf.length - pos < 8u64 {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
@@ -279,8 +272,7 @@ machine read_u64_le(
     pos: u64
 ) -> U64ReadOutcome
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     let lo: U32ReadOutcome = read_u32_le(buf, pos);
     transition lo.status != CODEC_OK {
         true -> U64ReadOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, val: 0u64, next_pos: pos },
@@ -307,8 +299,7 @@ machine copy_digest_out(
     requires pos <= buf.length
     requires idx <= 32u64
     ensures result.next_pos <= buf.length
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition buf.length - pos < 32u64 - idx {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
@@ -335,8 +326,7 @@ machine copy_digest_in(
     requires pos <= buf.length
     requires idx <= 32u64
     ensures result.next_pos <= buf.length
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx == 32u64 {
         true -> CodecWriteOutcome { status: CODEC_OK, next_pos: pos },
         _ -> {
@@ -357,8 +347,7 @@ public machine decode_option_tag(
     buf: @[u8],
     pos: u64
 ) -> TagDecodeOutcome
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     transition pos == buf.length {
         true -> TagDecodeOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, tag: 0u8, next_pos: pos },
         _ -> {
@@ -380,8 +369,7 @@ public machine decode_provider_subject_tag(
     buf: @[u8],
     pos: u64
 ) -> TagDecodeOutcome
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     transition pos == buf.length {
         true -> TagDecodeOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, tag: 0u8, next_pos: pos },
         _ -> {
@@ -404,8 +392,7 @@ public machine encode_captured_native_intent(
     pos: u64,
     record: CapturedNativeIntentRecord
 ) -> CodecWriteOutcome
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     transition buf.length - pos < 38u64 {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
@@ -435,8 +422,7 @@ public machine decode_captured_native_intent(
     buf: @[u8],
     pos: u64
 ) -> IntentDecodeOutcome
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     mutable out: IntentDecodeOutcome;
     out.next_pos = pos;
     transition buf.length - pos < 38u64 {
@@ -497,8 +483,7 @@ public machine encode_evaluated_settings_header(
     pos: u64,
     header: EvaluatedSettingsHeader
 ) -> CodecWriteOutcome
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     transition header.application_intent > INTENT_GUI {
         true -> CodecWriteOutcome { status: CODEC_ERR_UNKNOWN_INTENT_VARIANT, next_pos: pos },
         _ -> {
@@ -565,8 +550,7 @@ public machine decode_evaluated_settings_header(
     buf: @[u8],
     pos: u64
 ) -> SettingsDecodeOutcome
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     mutable out: SettingsDecodeOutcome;
     out.next_pos = pos;
     transition buf.length - pos < 26u64 {
@@ -607,7 +591,7 @@ public machine decode_evaluated_settings_header(
                                             let r_cpu: U32ReadOutcome = read_u32_le(buf, r_x86.next_pos);
                                             let r_elf: U32ReadOutcome = read_u32_le(buf, r_cpu.next_pos);
                                             let r_td: ByteReadOutcome = read_u8(buf, r_elf.next_pos);
-                                            let mid_short: bool = r_sub.status != CODEC_OK || r_opt.status != CODEC_OK || r_x86.status != CODEC_OK
+                                            let mid_short: bool8 = r_sub.status != CODEC_OK || r_opt.status != CODEC_OK || r_x86.status != CODEC_OK
                                                 || r_cpu.status != CODEC_OK || r_elf.status != CODEC_OK || r_td.status != CODEC_OK;
                                             transition mid_short {
                                                 true -> {
@@ -684,7 +668,7 @@ machine cmp_handoff_key(
 }
 
 data PosHit [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -694,9 +678,9 @@ machine search_handoff_map(
     key: HandoffMapEntry
 ) -> PosHit
     requires len <= rows.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     bsearch(rows, len, key, 0u64, len)
+
     machine bsearch(
         rows: @[HandoffMapEntry],
         len: u64,
@@ -708,8 +692,7 @@ machine search_handoff_map(
         requires lo <= len
         requires span <= len - lo
         ensures result.index <= len
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> PosHit { found: false, index: lo },
             _ -> {
@@ -751,8 +734,7 @@ machine shift_handoff_right(
     requires len < buf.length
     requires pos <= cur
     requires cur <= len
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur == pos {
         true -> {
             buf[pos] = val;
@@ -769,11 +751,10 @@ machine handoff_key_seen_before(
     limit: u64,
     target: HandoffMapEntry,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= input.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> false,
         _ -> {
@@ -790,11 +771,10 @@ machine precheck_handoff_capacity(
     max_len: u64,
     idx: u64,
     distinct: u64
-) -> bool
+) -> bool8
     requires idx <= input.length
     requires distinct <= idx
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx == input.length {
         true -> distinct <= max_len,
         _ -> {
@@ -823,6 +803,7 @@ public machine restore_sorted_handoff_map(
         false -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: 0u64 },
         _ -> walk(input, out, 0u64, 0u64)
     }
+
     machine walk(
         input: @[HandoffMapEntry],
         out: @mutable [HandoffMapEntry],
@@ -831,13 +812,12 @@ public machine restore_sorted_handoff_map(
     ) -> MapRestoreOutcome
         requires idx <= input.length
         requires len <= out.length
-        terminates by input.length - idx
-    {
+        terminates by input.length - idx {
         transition idx == input.length {
             true -> MapRestoreOutcome { status: CODEC_OK, len: len },
             _ -> {
                 let row: HandoffMapEntry = input[idx];
-                let fast_append: bool = match len == 0u64 {
+                let fast_append: bool8 = match len == 0u64 {
                     true -> true,
                     _ -> cmp_handoff_key(out[len - 1u64], row) < 0i8
                 };
@@ -886,9 +866,9 @@ machine search_strict_map(
     key: u64
 ) -> PosHit
     requires len <= rows.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     bsearch(rows, len, key, 0u64, len)
+
     machine bsearch(
         rows: @[StrictMapEntry],
         len: u64,
@@ -900,8 +880,7 @@ machine search_strict_map(
         requires lo <= len
         requires span <= len - lo
         ensures result.index <= len
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> PosHit { found: false, index: lo },
             _ -> {
@@ -943,8 +922,7 @@ machine shift_strict_right(
     requires len < buf.length
     requires pos <= cur
     requires cur <= len
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur == pos {
         true -> {
             buf[pos] = val;
@@ -961,11 +939,10 @@ machine strict_key_seen_before(
     limit: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= input.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> false,
         _ -> {
@@ -983,8 +960,7 @@ machine precheck_strict_map(
     idx: u64
 ) -> u8
     requires idx <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx == input.length {
         true -> CODEC_OK,
         _ -> {
@@ -1015,6 +991,7 @@ public machine restore_sorted_strict_map(
         true -> MapRestoreOutcome { status: pre, len: 0u64 },
         _ -> walk(input, out, 0u64, 0u64)
     }
+
     machine walk(
         input: @[StrictMapEntry],
         out: @mutable [StrictMapEntry],
@@ -1023,13 +1000,12 @@ public machine restore_sorted_strict_map(
     ) -> MapRestoreOutcome
         requires idx <= input.length
         requires len <= out.length
-        terminates by input.length - idx
-    {
+        terminates by input.length - idx {
         transition idx == input.length {
             true -> MapRestoreOutcome { status: CODEC_OK, len: len },
             _ -> {
                 let row: StrictMapEntry = input[idx];
-                let fast_append: bool = match len == 0u64 {
+                let fast_append: bool8 = match len == 0u64 {
                     true -> true,
                     _ -> out[len - 1u64].key < row.key
                 };

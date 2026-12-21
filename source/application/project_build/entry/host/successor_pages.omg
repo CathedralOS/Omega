@@ -143,7 +143,7 @@ machine occupied(
     source: u64,
     ordinal: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= bindings.length
     terminates by bindings.length - index {
     transition {

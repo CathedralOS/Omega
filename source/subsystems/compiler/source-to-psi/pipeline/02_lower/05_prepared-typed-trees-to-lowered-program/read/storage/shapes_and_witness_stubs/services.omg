@@ -3,7 +3,7 @@
 // Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/supply/services/services.rs
 
 public data ServiceReachRowSpec [copy] {
-    has_abstract_bound: bool;
+    has_abstract_bound: bool8;
     abstract_bound_row: u64;
     concrete_service_id: u64;
 }
@@ -12,7 +12,7 @@ public data ServiceReachRowSpec [copy] {
 public data FiniteReachResult [copy] {
     error_code: u64;
     service_id: u64;
-    allocated_active_set: bool;
+    allocated_active_set: bool8;
 }
 
 machine active_contains(
@@ -20,7 +20,7 @@ machine active_contains(
     len: u64,
     row: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= active.length
     terminates by active.length - idx {
     match (idx < len) && (idx < active.length) {
@@ -122,7 +122,7 @@ public data AuthoredInvocationSpec [copy] {
 
 public data StateParamSpec [copy] {
     symbol: u64;
-    is_relevant: bool;
+    is_relevant: bool8;
 }
 
 public data InvocationsResult [copy] {
@@ -130,7 +130,7 @@ public data InvocationsResult [copy] {
     count: u64;
     // Encoded target keys: param coord -> 1000 + coord, service id -> 2000 + id
     targets: [u64; 8];
-    sorted: bool;
+    sorted: bool8;
 }
 
 machine count_relevant_before(
@@ -157,7 +157,7 @@ machine insert_target_down(
     arr: @mutable [u64],
     key: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires arr.length > 0u64
     terminates by pos {
     match (pos > 0u64) && (pos < arr.length) {
@@ -186,7 +186,7 @@ machine sort_targets_8(
     arr: @mutable [u64],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires arr.length > 0u64
     requires i <= arr.length
     terminates by arr.length - i {
@@ -316,7 +316,7 @@ public machine lower_invocations(
                         sorted: false
                     },
                 false -> {
-                    mutable sorted: bool = false;
+                    mutable sorted: bool8 = false;
                     match out_len > 1u64 {
                         true -> {
                             _ = sort_targets_8(@mutable targets[..], out_len, 1u64);
@@ -340,9 +340,9 @@ public machine lower_invocations(
 // Crash axis: 0 = Open, 1 = ClosedNone, 2 = ClosedRoutes
 // Contract cause entries: 0 = None, 1 = Trap, 2 = Abort
 public data CallbackBoundsResult [copy] {
-    allows_trap: bool;
-    allows_abort: bool;
-    terminates: bool;
+    allows_trap: bool8;
+    allows_abort: bool8;
+    terminates: bool8;
     contracts_scanned: u64;
 }
 
@@ -350,10 +350,10 @@ machine scan_crash_causes_loop(
     causes: @[u64],
     len: u64,
     idx: u64,
-    trap: bool,
-    abort: bool,
+    trap: bool8,
+    abort: bool8,
     scanned: u64,
-    terminates: bool
+    terminates: bool8
 ) -> CallbackBoundsResult
     requires idx <= causes.length
     terminates by causes.length - idx {
@@ -367,8 +367,8 @@ machine scan_crash_causes_loop(
             },
         true -> {
             let c: u64 = causes[idx];
-            let next_trap: bool = trap || (c == 1u64);
-            let next_abort: bool = abort || (c == 2u64);
+            let next_trap: bool8 = trap || (c == 1u64);
+            let next_abort: bool8 = abort || (c == 2u64);
             let next_scanned: u64 = match scanned < 100u64 {
                 true -> scanned + 1u64,
                 false -> scanned
@@ -382,7 +382,7 @@ public machine static_callback_boolean_bounds(
     crash_axis: u64,
     causes: @[u64],
     cause_len: u64,
-    terminates: bool
+    terminates: bool8
 ) -> CallbackBoundsResult {
     match crash_axis {
         0u64 -> CallbackBoundsResult {

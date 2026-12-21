@@ -54,9 +54,9 @@ public const BOUNDARY_SOURCE_TRAIT_REQUIREMENT: u32 = 3u32;
 
 public data ProducedProgramCustody [copy] {
     artifact_custody_identity: u64;
-    has_source_selections: bool;
+    has_source_selections: bool8;
     selections_custody_identity: u64;
-    has_evidence_seals: bool;
+    has_evidence_seals: bool8;
 }
 
 public data SourceInvocationRequest [copy] {
@@ -66,8 +66,8 @@ public data SourceInvocationRequest [copy] {
     target_machine_symbol: u32;
     requester_symbol: u32;
     call_expression_id: u32;
-    call_expression_valid: bool;
-    all_applications_valid: bool;
+    call_expression_valid: bool8;
+    all_applications_valid: bool8;
     call_target_symbol: u32;
     call_target_holding_machine_symbol: u32;
     callable_declaration_kind: u32;
@@ -79,22 +79,22 @@ public data SourceInvocationRequest [copy] {
 public data AcceptedInvocationContext [copy] {
     source_owner_id: u64;
     source_identity: u64;
-    is_invocation: bool;
+    is_invocation: bool8;
     source_records_digest: u64;
     program_records_digest: u64;
     module_digest: u64;
     program_module_digest: u64;
-    has_invocation_scope: bool;
-    has_evidence_seals: bool;
+    has_invocation_scope: bool8;
+    has_evidence_seals: bool8;
     caller_symbol: u32;
-    caller_symbol_present: bool;
-    caller_is_entry: bool;
+    caller_symbol_present: bool8;
+    caller_is_entry: bool8;
     caller_generated_from: u32;
     caller_state_count: u32;
     caller_return_call_expression_id: u32;
-    caller_has_return_transition: bool;
-    requester_symbol_valid: bool;
-    target_machine_symbol_present: bool;
+    caller_has_return_transition: bool8;
+    requester_symbol_valid: bool8;
+    target_machine_symbol_present: bool8;
 }
 
 public data SourceCallSiteRow [copy] {
@@ -109,15 +109,15 @@ public data EmittedModuleInvocationRow [copy] {
     caller_machine_id: u32;
     site_id: u32;
     callee_callable_identity: u64;
-    has_required_contract: bool;
+    has_required_contract: bool8;
     contract_callable_identity: u64;
-    contract_has_selected_application: bool;
+    contract_has_selected_application: bool8;
 }
 
 public data InvocationAuthenticationResult [copy] {
     status: u32;
     authenticated_caller_symbol: u32;
-    has_emitted_call_site: bool;
+    has_emitted_call_site: bool8;
     emitted_site_id: u32;
 }
 
@@ -126,8 +126,8 @@ public data StaticReachParameterRow [copy] {
     requirement_machine_id: u32;
     parameter_position: u32;
     binder_symbol: u32;
-    is_direct_machine_parameter: bool;
-    direct_callback_has_applied_arguments: bool;
+    is_direct_machine_parameter: bool8;
+    direct_callback_has_applied_arguments: bool8;
 }
 
 public data StaticSchemaMemberInstanceRow [copy] {
@@ -138,8 +138,8 @@ public data StaticSchemaMemberInstanceRow [copy] {
     member_application_identity: u64;
     member_signature_symbol: u32;
     instance_signature_symbol: u32;
-    has_symbolic_value_arguments: bool;
-    has_closed_application: bool;
+    has_symbolic_value_arguments: bool8;
+    has_closed_application: bool8;
     applied_template_symbol: u32;
     applied_declaring_trait_symbol: u32;
     applied_trait_identity: u64;
@@ -164,11 +164,11 @@ public data BoundaryDeclarationRow [copy] {
     boundary_id: u32;
     source_symbol: u32;
     source_kind: u32;
-    is_direct_compiler_primitive: bool;
-    primitive_callable_valid: bool;
+    is_direct_compiler_primitive: bool8;
+    primitive_callable_valid: bool8;
     slot_owner_symbol: u32;
-    slot_owner_is_boundary: bool;
-    has_closed_application: bool;
+    slot_owner_is_boundary: bool8;
+    has_closed_application: bool8;
     application_template_symbol: u32;
     receiving_trait_identity: u64;
     callable_identity: u64;
@@ -178,7 +178,7 @@ public data DeclaredBoundaryRequirementRow [copy] {
     boundary_id: u32;
     requirement_symbol: u32;
     slot_symbol: u32;
-    has_application: bool;
+    has_application: bool8;
     application_template_symbol: u32;
     receiving_trait_identity: u64;
     callable_identity: u64;
@@ -219,10 +219,10 @@ public data UnsafeServicesResult [copy] {
 public data ConformanceBackingRow [copy] {
     conformance_symbol: u32;
     trait_symbol: u32;
-    is_public: bool;
+    is_public: bool8;
     package_identity: u64;
     declaration_path_hash: u64;
-    trait_is_boundary: bool;
+    trait_is_boundary: bool8;
     type_parameter_count: u32;
     lifetime_parameter_count: u32;
 }
@@ -240,7 +240,7 @@ data SiteScanOutcome [copy] {
 }
 
 data EmittedLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     row: EmittedModuleInvocationRow;
 }
 
@@ -298,7 +298,7 @@ machine scan_source_call_sites(
             true -> accumulated,
             false -> {
                 let row: SourceCallSiteRow = sites[site_index];
-                let matches_site: bool = row.owner_symbol == caller && row.call_expression_id == expression_id && row.source_member_symbol == caller;
+                let matches_site: bool8 = row.owner_symbol == caller && row.call_expression_id == expression_id && row.source_member_symbol == caller;
                 let updated: SiteScanOutcome = match matches_site {
                     false -> accumulated,
                     true -> {
@@ -400,7 +400,7 @@ machine verify_owner_and_sites(
     source_call_sites: @[SourceCallSiteRow],
     emitted_invocations: @[EmittedModuleInvocationRow]
 ) -> InvocationAuthenticationResult {
-    let owner_matches: bool = context.caller_is_entry && context.is_invocation && context.source_records_digest == context.program_records_digest
+    let owner_matches: bool8 = context.caller_is_entry && context.is_invocation && context.source_records_digest == context.program_records_digest
         && context.module_digest == context.program_module_digest;
     transition owner_matches == false {
         true -> invocation_error(PRODUCTION_ERR_CUSTODY_MISMATCH, context.caller_symbol),
@@ -420,7 +420,7 @@ machine verify_call_custody(
     site_scan: SiteScanOutcome,
     emitted_invocations: @[EmittedModuleInvocationRow]
 ) -> InvocationAuthenticationResult {
-    let custody_intact: bool = context.target_machine_symbol_present && context.requester_symbol_valid && context.caller_generated_from == request.requester_symbol
+    let custody_intact: bool8 = context.target_machine_symbol_present && context.requester_symbol_valid && context.caller_generated_from == request.requester_symbol
         && context.has_invocation_scope && context.has_evidence_seals;
     transition custody_intact == false {
         true -> invocation_error(PRODUCTION_ERR_LOST_CUSTODY, context.caller_symbol),
@@ -428,7 +428,7 @@ machine verify_call_custody(
             transition context.caller_state_count != 1u32 {
                 true -> invocation_error(PRODUCTION_ERR_CALLER_STATE_MISMATCH, context.caller_symbol),
                 false -> {
-                    let return_matches: bool = context.caller_has_return_transition && context.caller_return_call_expression_id == request.call_expression_id;
+                    let return_matches: bool8 = context.caller_has_return_transition && context.caller_return_call_expression_id == request.call_expression_id;
                     transition return_matches == false {
                         true -> invocation_error(PRODUCTION_ERR_RETURN_CALL_MISMATCH, context.caller_symbol),
                         false -> {
@@ -459,7 +459,7 @@ machine verify_emitted_or_description(
                     transition lookup.found == false {
                         true -> invocation_error(PRODUCTION_ERR_EMITTED_SITE_ABSENT, context.caller_symbol),
                         false -> {
-                            let identity_bad: bool = request.expected_machine_callable_identity == 0u64 || lookup.row.callee_callable_identity != request.expected_machine_callable_identity;
+                            let identity_bad: bool8 = request.expected_machine_callable_identity == 0u64 || lookup.row.callee_callable_identity != request.expected_machine_callable_identity;
                             transition identity_bad {
                                 true -> invocation_error(PRODUCTION_ERR_EXECUTABLE_IDENTITY_MISMATCH, context.caller_symbol),
                                 false -> verify_callable_contract(request, context, site_scan.matched_site_id, lookup.row)
@@ -473,7 +473,7 @@ machine verify_emitted_or_description(
             transition request.static_argument_role != STATIC_ARGUMENT_ROLE_DECLARATION_DESCRIPTION {
                 true -> invocation_error(PRODUCTION_ERR_DESCRIPTION_ROLE_MISMATCH, context.caller_symbol),
                 false -> {
-                    let target_matches: bool = request.call_target_symbol == request.target_machine_symbol || request.call_target_holding_machine_symbol == request.target_machine_symbol;
+                    let target_matches: bool8 = request.call_target_symbol == request.target_machine_symbol || request.call_target_holding_machine_symbol == request.target_machine_symbol;
                     transition target_matches == false {
                         true -> invocation_error(PRODUCTION_ERR_DESCRIPTION_TARGET_MISMATCH, context.caller_symbol),
                         false ->
@@ -512,7 +512,7 @@ machine verify_callable_contract(
             match request.callable_declaration_kind == CALLABLE_KIND_SIGNATURE {
                 false -> invocation_error(PRODUCTION_ERR_SELECTED_CONTRACT_MISMATCH, context.caller_symbol),
                 true -> {
-                    let selected_contract_ok: bool = found_row.has_required_contract && found_row.contract_has_selected_application && request.expected_requirement_callable_identity != 0u64
+                    let selected_contract_ok: bool8 = found_row.has_required_contract && found_row.contract_has_selected_application && request.expected_requirement_callable_identity != 0u64
                         && found_row.contract_callable_identity == request.expected_requirement_callable_identity;
                     match selected_contract_ok {
                         false -> invocation_error(PRODUCTION_ERR_SELECTED_CONTRACT_MISMATCH, context.caller_symbol),
@@ -551,7 +551,7 @@ machine scan_reach_parameter_origin(
             true -> accumulated,
             false -> {
                 let row: StaticReachParameterRow = rows[parameter_index];
-                let matches_origin: bool = row.owner_machine_id == owner_id && row.requirement_machine_id == requirement_id;
+                let matches_origin: bool8 = row.owner_machine_id == owner_id && row.requirement_machine_id == requirement_id;
                 let updated: OriginScanOutcome = match matches_origin {
                     false -> accumulated,
                     true -> {
@@ -593,7 +593,7 @@ machine scan_member_instance(
             true -> accumulated,
             false -> {
                 let row: StaticSchemaMemberInstanceRow = rows[instance_index];
-                let matches_instance: bool = row.parameter_symbol == binder && row.instance_machine_id == requirement_id;
+                let matches_instance: bool8 = row.parameter_symbol == binder && row.instance_machine_id == requirement_id;
                 let updated: InstanceScanOutcome = match matches_instance {
                     false -> accumulated,
                     true -> {
@@ -634,7 +634,7 @@ machine sort_and_dedup_u32_slice(
         slots: @[u32],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= slots.length && idx <= limit
         terminates by limit - idx {
         transition idx >= limit {
@@ -735,7 +735,7 @@ machine sort_and_dedup_u32_slice(
             true -> unique_count,
             false -> {
                 let current_value: u32 = slots[scan_index];
-                let is_duplicate: bool = match unique_count == 0u64 {
+                let is_duplicate: bool8 = match unique_count == 0u64 {
                     true -> false,
                     false -> {
                         let last_unique: u64 = unique_count - 1u64;
@@ -879,7 +879,7 @@ public machine resolve_generic_service_reach(
                                                     member_count: member_count
                                                 },
                                             false -> {
-                                                let identity_valid: bool = match instance.has_closed_application {
+                                                let identity_valid: bool8 = match instance.has_closed_application {
                                                     true ->
                                                         instance.applied_template_symbol == instance.requirement_symbol && instance.applied_declaring_trait_symbol == instance.declaring_trait_symbol
                                                             && instance.applied_trait_identity == instance.member_application_identity,
@@ -943,7 +943,7 @@ public machine resolve_generic_service_reach(
 machine bitmap_contains_boundary(
     bitmap: @[u64],
     boundary_id: u32
-) -> bool {
+) -> bool8 {
     let word_index: u64 = (boundary_id / 64u32) as u64;
     let bit_offset: u64 = (boundary_id % 64u32) as u64;
     match word_index < bitmap.length {
@@ -986,7 +986,7 @@ public machine collect_declared_boundary_requirements(
                             declared_count: declared_count
                         },
                     false -> {
-                        let is_accessor: bool = bitmap_contains_boundary(accessor_bitmap, row.boundary_id);
+                        let is_accessor: bool8 = bitmap_contains_boundary(accessor_bitmap, row.boundary_id);
                         transition row.is_direct_compiler_primitive || is_accessor {
                             true -> {
                                 transition row.primitive_callable_valid == false {
@@ -998,7 +998,7 @@ public machine collect_declared_boundary_requirements(
                                 }
                             },
                             false -> {
-                                let is_standalone: bool = row.source_kind == BOUNDARY_SOURCE_OPERATOR || row.source_kind == BOUNDARY_SOURCE_TOP_LEVEL_MACHINE;
+                                let is_standalone: bool8 = row.source_kind == BOUNDARY_SOURCE_OPERATOR || row.source_kind == BOUNDARY_SOURCE_TOP_LEVEL_MACHINE;
                                 transition is_standalone {
                                     true -> {
                                         transition declared_count < output_rows.length {
@@ -1029,7 +1029,7 @@ public machine collect_declared_boundary_requirements(
                                                     declared_count: declared_count
                                                 },
                                             false -> {
-                                                let missing_application_identity: bool = row.has_closed_application && (row.receiving_trait_identity == 0u64
+                                                let missing_application_identity: bool8 = row.has_closed_application && (row.receiving_trait_identity == 0u64
                                                     || row.callable_identity == 0u64);
                                                 transition missing_application_identity {
                                                     true ->
@@ -1077,7 +1077,7 @@ machine review_key_is_less(
     left_generation: u32,
     right_arena_index: u32,
     right_generation: u32
-) -> bool {
+) -> bool8 {
     match left_arena_index < right_arena_index {
         true -> true,
         false -> (left_arena_index == right_arena_index && left_generation < right_generation)
@@ -1086,7 +1086,7 @@ machine review_key_is_less(
 
 // Mirrors production/accepted.rs::AcceptedTerminalSource::requirement_review.
 public machine verify_requirement_review(
-    is_known_trait_signature: bool,
+    is_known_trait_signature: bool8,
     declaration_arena_index: u32,
     declaration_generation: u32,
     sorted_reviews: @[RequirementReviewRow]
@@ -1099,7 +1099,7 @@ public machine verify_requirement_review(
                 true -> RequirementReviewResult { status: PRODUCTION_ERR_REVIEW_ABSENT, metadata_digest: 0u64 },
                 false -> {
                     let first_row: RequirementReviewRow = sorted_reviews[start_index];
-                    let first_matches: bool = first_row.declaration_arena_index == declaration_arena_index && first_row.declaration_generation == declaration_generation;
+                    let first_matches: bool8 = first_row.declaration_arena_index == declaration_arena_index && first_row.declaration_generation == declaration_generation;
                     transition first_matches == false {
                         true -> RequirementReviewResult { status: PRODUCTION_ERR_REVIEW_ABSENT, metadata_digest: 0u64 },
                         false ->
@@ -1165,7 +1165,7 @@ public machine verify_requirement_review(
             true -> RequirementReviewResult { status: PRODUCTION_OK, metadata_digest: expected_digest },
             false -> {
                 let row: RequirementReviewRow = reviews[scan_index];
-                let same_declaration: bool = row.declaration_arena_index == target_arena_index && row.declaration_generation == target_generation;
+                let same_declaration: bool8 = row.declaration_arena_index == target_arena_index && row.declaration_generation == target_generation;
                 transition same_declaration == false {
                     true -> RequirementReviewResult { status: PRODUCTION_OK, metadata_digest: expected_digest },
                     false -> {
@@ -1317,7 +1317,7 @@ public machine resolve_build_backing(
                     },
                 false -> {
                     let selected: ConformanceBackingRow = scanned.row;
-                    let is_closed_boundary: bool = selected.trait_is_boundary && selected.type_parameter_count == 0u32 && selected.lifetime_parameter_count == 0u32;
+                    let is_closed_boundary: bool8 = selected.trait_is_boundary && selected.type_parameter_count == 0u32 && selected.lifetime_parameter_count == 0u32;
                     transition is_closed_boundary == false {
                         true ->
                             BuildBackingResolutionResult {
@@ -1350,7 +1350,7 @@ public machine resolve_build_backing(
             true -> accumulated,
             false -> {
                 let row: ConformanceBackingRow = rows[conformance_index];
-                let matches_backing: bool = row.is_public && row.package_identity == target_package && row.declaration_path_hash == target_path_hash;
+                let matches_backing: bool8 = row.is_public && row.package_identity == target_package && row.declaration_path_hash == target_path_hash;
                 let updated: BackingScanOutcome = match matches_backing {
                     false -> accumulated,
                     true -> {

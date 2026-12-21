@@ -29,7 +29,7 @@ public data PausedCall [copy] {
 }
 
 public data PrivateWaitFailure [copy] {
-    failed: bool;
+    failed: bool8;
     machine_id: u64;
     operation_id: u64;
     cause: u8;
@@ -62,13 +62,13 @@ public machine wait_failure(
 // synchronization violations from unproved progress obligations.
 public machine failure_is_violation(
     cause: u8
-) -> bool {
+) -> bool8 {
     cause == FAIL_DEADLOCK || cause == FAIL_TOKEN_CRASH || cause == FAIL_TOKEN_BACK_EDGE || cause == FAIL_TOKEN_ESCAPE || cause == FAIL_MASKED_WAIT
 }
 
 public machine map_token_wait_status(
     status: u32,
-    missing_import: bool
+    missing_import: bool8
 ) -> u8 {
     match status {
         |tw|::PROVED -> FAIL_NONE,

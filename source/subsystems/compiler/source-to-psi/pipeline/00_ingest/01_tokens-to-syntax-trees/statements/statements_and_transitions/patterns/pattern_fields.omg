@@ -36,7 +36,7 @@ machine append(
     selector: |semantics|::PatternSelector,
     member: |ids|::Identifier,
     action: |values|::MatchFieldAction
-) -> bool {
+) -> bool8 {
     let slot: u32 = table.match_field_count;
     transition slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
         false -> false,
@@ -170,13 +170,13 @@ machine field(
         |input|::IdentifierResult::Refused { .. } -> Result::ExpectedIdentifier { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
-            let rename: bool = code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS;
+            let rename: bool8 = code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS;
             let binding: |input|::ParserCursor = match rename {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> cursor
             };
             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, binding.pos);
-            let binds: bool = !rename || !|keywords|::lexeme_equals(|text|::spelling(source, name), "_");
+            let binds: bool8 = !rename || !|keywords|::lexeme_equals(|text|::spelling(source, name), "_");
             let end: u64 = table.match_field_count as u64;
             transition {
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Refused { issue: Issue::FieldTest, site: rest },

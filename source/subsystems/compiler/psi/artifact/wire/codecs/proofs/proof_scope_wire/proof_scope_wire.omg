@@ -76,8 +76,8 @@ public data DecodeRefSpanResult [copy] {
 }
 
 public data PlanFlags [copy] {
-    has_obligations: bool;
-    unscoped_recipe: bool;
+    has_obligations: bool8;
+    unscoped_recipe: bool8;
     machine_count: u32;
 }
 
@@ -190,8 +190,8 @@ public machine validate_declaration_tag(
 }
 
 public machine validate_authority_request_presence(
-    has_requester: bool,
-    has_owner: bool
+    has_requester: bool8,
+    has_owner: bool8
 ) -> u32 {
     match has_requester {
         false -> ERR_ABSENT_REQUESTER,

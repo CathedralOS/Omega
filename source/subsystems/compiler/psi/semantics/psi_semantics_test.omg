@@ -19,7 +19,7 @@ public trait PsiSemanticsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -36,7 +36,7 @@ machine check_int_geom(
     expected_size: u64,
     expected_standalone: u64,
     expected_field: u64
-) -> bool
+) -> bool8
     reaches none {
     let s: |dil|::OptionalGeometry = |dil|::standalone_integer_geometry(bits);
     let f: |dil|::OptionalGeometry = |dil|::field_integer_geometry(bits);
@@ -48,10 +48,10 @@ machine check_int_geom(
 public machine test_default_integer_layouts_closed_host_widths()
     satisfies PsiSemanticsTests::run
     crashes? Trap {
-    let rej_ok: bool = !|dil|::standalone_integer_geometry(0u16).present && !|dil|::field_integer_geometry(0u16).present && !|dil|::standalone_integer_geometry(4097u16).present
+    let rej_ok: bool8 = !|dil|::standalone_integer_geometry(0u16).present && !|dil|::field_integer_geometry(0u16).present && !|dil|::standalone_integer_geometry(4097u16).present
         && !|dil|::field_integer_geometry(4097u16).present && !|dil|::standalone_integer_geometry(65535u16).present && !|dil|::field_integer_geometry(65535u16).present;
 
-    let valid_ok: bool = check_int_geom(1u16, 1u64, 1u64, 1u64) && check_int_geom(17u16, 3u64, 4u64, 4u64) && check_int_geom(64u16, 8u64, 8u64, 8u64)
+    let valid_ok: bool8 = check_int_geom(1u16, 1u64, 1u64, 1u64) && check_int_geom(17u16, 3u64, 4u64, 4u64) && check_int_geom(64u16, 8u64, 8u64, 8u64)
         && check_int_geom(65u16, 9u64, 8u64, 16u64) && check_int_geom(128u16, 16u64, 8u64, 16u64) && check_int_geom(129u16, 17u64, 8u64, 16u64)
         && check_int_geom(257u16, 33u64, 8u64, 16u64) && check_int_geom(4096u16, 512u64, 8u64, 16u64);
 
@@ -145,7 +145,7 @@ public machine test_control_graph_module_analyses_and_linear_sync()
     let block_ids: [u64; 2] = [10u64, 20u64];
     let offsets: [u64; 3] = [0u64, 1u64, 1u64];
     let targets: [u64; 1] = [1u64];
-    mutable reached: [bool; 2];
+    mutable reached: [bool8; 2];
     mutable pending: [u64; 2];
     require_true(|cg|::csr_validate_control_graph(@block_ids[..], 10u64, @offsets[..], @targets[..], 2u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
     require_true(|cg|::csr_validate_control_graph(@block_ids[..], 99u64, @offsets[..], @targets[..], 2u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);

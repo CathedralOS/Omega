@@ -12,7 +12,7 @@ public machine spans_equal(
     pool: @[u8],
     a: |logical_inventory|::TextSpan,
     b: |logical_inventory|::TextSpan
-) -> bool {
+) -> bool8 {
     |logical_inventory|::spans_equal(pool, a, b)
 }
 
@@ -22,7 +22,6 @@ public machine search_sorted_u64(
     target: u64
 ) -> |stage_assembly|::SortedSearchU64
     requires len <= rows.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     |stage_assembly|::search_sorted_u64(rows, len, target)
 }

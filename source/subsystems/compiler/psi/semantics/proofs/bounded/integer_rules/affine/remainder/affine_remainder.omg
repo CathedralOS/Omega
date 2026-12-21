@@ -21,13 +21,13 @@ public data DividendBoundResult [copy] {
 }
 
 public data MonomialSummary [copy] {
-    valid: bool;
+    valid: bool8;
     kept_count: u64;
     cancelled_count: u64;
 }
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -53,9 +53,9 @@ machine checked_add_i64(
 
 // 1:1 with `map_quotient_relation` in `remainder.rs`.
 public machine map_quotient_relation_kind(
-    is_non_strict_div_lower: bool,
+    is_non_strict_div_lower: bool8,
     div_lower: i64,
-    divisor_is_gt: bool,
+    divisor_is_gt: bool8,
     divisor_lower: i64
 ) -> u64 {
     transition !divisor_is_gt {
@@ -76,10 +76,10 @@ public machine map_quotient_relation_kind(
 
 // 1:1 with `map_dividend_bound` in `remainder.rs` (`max(U, 0)` / `min(L, 0)`).
 public machine map_dividend_bound_endpoint(
-    divisor_positive: bool,
-    divisor_below_minus_one: bool,
-    bound_is_le: bool,
-    is_upper_bound: bool,
+    divisor_positive: bool8,
+    divisor_below_minus_one: bool8,
+    bound_is_le: bool8,
+    is_upper_bound: bool8,
     raw_endpoint: i64
 ) -> DividendBoundResult {
     transition (!divisor_positive && !divisor_below_minus_one) || !bound_is_le {
@@ -121,7 +121,7 @@ public machine summarize_normalized_polynomial_slice(
         coeffs: @[i64],
         max_monomials: u64,
         idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_key: u64,
         prev_coeff: i64,
         kept: u64,
@@ -203,7 +203,7 @@ public machine normalize_sorted_polynomial_into(
         out_coeffs: @mutable [i64],
         max_monomials: u64,
         idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_key: u64,
         prev_coeff: i64,
         kept: u64,
@@ -314,12 +314,12 @@ public machine summarize_normalized_polynomial(
 
 // 1:1 with `check_multiple_bound` (`target <= 0` or `0 <= target` without cloning).
 public machine matches_multiple_zero_bound(
-    premise_ok: bool,
-    conclusion_is_le: bool,
-    left_is_target: bool,
-    right_is_zero: bool,
-    left_is_zero: bool,
-    right_is_target: bool
-) -> bool {
+    premise_ok: bool8,
+    conclusion_is_le: bool8,
+    left_is_target: bool8,
+    right_is_zero: bool8,
+    left_is_zero: bool8,
+    right_is_target: bool8
+) -> bool8 {
     premise_ok && conclusion_is_le && ((left_is_target && right_is_zero) || (left_is_zero && right_is_target))
 }

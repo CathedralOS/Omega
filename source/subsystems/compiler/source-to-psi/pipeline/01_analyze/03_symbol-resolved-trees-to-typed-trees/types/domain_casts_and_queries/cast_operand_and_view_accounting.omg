@@ -9,18 +9,18 @@ public const CAST_NODE_DOMAIN_ENTRY: u8 = 2u8;
 public data CastChainNode [copy] {
     kind: u8;
     value_expr: u32;
-    is_first: bool;
+    is_first: bool8;
 }
 
 public data CastOperandResult [copy] {
-    found: bool;
+    found: bool8;
     operand_expr: u32;
 }
 
 machine walk_cast_operand_step(
     nodes: @[CastChainNode],
     cursor: u32,
-    seen_any: bool,
+    seen_any: bool8,
     last_value: u32,
     remaining: u64
 ) -> CastOperandResult
@@ -106,7 +106,7 @@ public data ViewUnwrapOutcome [copy] {
 public machine unwrap_domain_cast_view(
     nodes: @[CastTypeNode],
     operand_type: u32,
-    slice_element: bool
+    slice_element: bool8
 ) -> ViewUnwrapOutcome {
     let outer: u32 = match slice_element {
         true -> peel_constrained_base_type(nodes, operand_type),
@@ -162,13 +162,13 @@ public const ENTRY_KIND_ADD: u8 = 2u8;
 
 public machine entry_reuses_before_type(
     entry_kind: u8
-) -> bool {
+) -> bool8 {
     entry_kind == ENTRY_KIND_KEEP
 }
 
 machine count_surviving_policies_step(
     entry_kinds: @[u8],
-    is_policy: @[bool],
+    is_policy: @[bool8],
     cursor: u64,
     remaining: u64,
     count: u32
@@ -194,7 +194,7 @@ machine count_surviving_policies_step(
 
 public machine has_competing_arithmetic_policies(
     entry_kinds: @[u8],
-    is_policy: @[bool]
-) -> bool {
+    is_policy: @[bool8]
+) -> bool8 {
     count_surviving_policies_step(entry_kinds, is_policy, 0u64, entry_kinds.length, 0u32) > 1u32
 }

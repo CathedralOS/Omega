@@ -94,7 +94,7 @@ public machine apply_sorted_machine_progress_updates(
                 match hit < updates.length {
                     true -> {
                         let u: SymbolUpdateRow = updates[hit];
-                        let same: bool = m.term_kind == u.term_kind && m.premise_hash == u.premise_hash;
+                        let same: bool8 = m.term_kind == u.term_kind && m.premise_hash == u.premise_hash;
                         match same {
                             true -> {
                                 let ns: u64 = match skipped < 4294967295u64 {
@@ -190,14 +190,14 @@ public machine rebind_inherited_premises(
 }
 
 public data MachineProgressWritebackPlan [copy] {
-    skips_entire_pass: bool;
-    needs_authored_writeback: bool;
-    needs_inherited_writeback: bool;
+    skips_entire_pass: bool8;
+    needs_authored_writeback: bool8;
+    needs_inherited_writeback: bool8;
 }
 
 public data InheritProgressEligibility [copy] {
-    check_authored_inheritance: bool;
-    check_unannotated_inheritance: bool;
+    check_authored_inheritance: bool8;
+    check_unannotated_inheritance: bool8;
 }
 
 // Mirrors `normalize_machine_progress_premises`: skips the entire pass when
@@ -207,11 +207,11 @@ public machine plan_machine_progress_writeback(
     machine_count: u64,
     frontier: u64,
     authored_count: u64,
-    any_authored_change: bool,
-    had_authored_dups: bool,
+    any_authored_change: bool8,
+    had_authored_dups: bool8,
     inherited_count: u64,
-    any_inherited_change: bool,
-    had_inherited_dups: bool
+    any_inherited_change: bool8,
+    had_inherited_dups: bool8
 ) -> MachineProgressWritebackPlan {
     transition frontier >= machine_count {
         true -> MachineProgressWritebackPlan {
@@ -231,9 +231,9 @@ public machine plan_machine_progress_writeback(
 // Mirrors `normalize_machine_progress_premises` satisfies gating: machines
 // with empty `satisfies` never invoke `inherited_guarantee`.
 public machine machine_may_inherit_progress(
-    has_satisfies: bool,
-    has_requires_clause: bool,
-    already_promises_termination: bool
+    has_satisfies: bool8,
+    has_requires_clause: bool8,
+    already_promises_termination: bool8
 ) -> InheritProgressEligibility {
     InheritProgressEligibility {
         check_authored_inheritance: has_satisfies && !has_requires_clause,

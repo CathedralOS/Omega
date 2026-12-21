@@ -53,7 +53,7 @@ public data RecordSchemaField [copy] {
     key: u64;
     byte_size: u64;
     byte_alignment: u64;
-    is_numeric_primitive: bool;
+    is_numeric_primitive: bool8;
     numeric_bit_width: u64;
 }
 
@@ -61,8 +61,8 @@ public data RecordPlanOutcome [copy] {
     error: u8;
     first_key: u64;
     second_key: u64;
-    has_all_direct_offsets: bool;
-    is_overlay: bool;
+    has_all_direct_offsets: bool8;
+    is_overlay: bool8;
     overlay_member_count: u64;
     // Live prefix of field_entries_scratch, in canonical placement order.
     // Overlay declarations are not field placements.
@@ -76,7 +76,7 @@ public data KeyIndex [copy] {
 }
 
 data LookupIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -97,7 +97,7 @@ data FragCheckOutcome [copy] {
 }
 
 data ByteEmitOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     span_count: u64;
 }
 
@@ -179,7 +179,7 @@ public machine record_schema_field(
     key: u64,
     byte_size: u64,
     byte_alignment: u64,
-    is_numeric_primitive: bool,
+    is_numeric_primitive: bool8,
     numeric_bit_width: u64
 ) -> RecordSchemaField {
     RecordSchemaField {
@@ -195,7 +195,7 @@ public machine validate_returned_plan_header_slice(
     entry_count: u64,
     entries_array_len: u64,
     expected_array_len: u64,
-    size_is_dynamic: bool,
+    size_is_dynamic: bool8,
     size_fixed: u64,
     align: u64
 ) -> u8 {
@@ -220,7 +220,7 @@ public machine validate_returned_plan_header_slice(
 public machine validate_returned_plan_header(
     entry_count: u64,
     entries_array_len: u64,
-    size_is_dynamic: bool,
+    size_is_dynamic: bool8,
     size_fixed: u64,
     align: u64
 ) -> u8 {
@@ -284,7 +284,7 @@ machine init_key_index_loop(
 machine key_index_lt(
     left_row: KeyIndex,
     right_row: KeyIndex
-) -> bool
+) -> bool8
     reaches none {
     left_row.key < right_row.key || (left_row.key == right_row.key && left_row.index < right_row.index)
 }
@@ -413,10 +413,10 @@ machine lookup_schema_key(
 }
 
 machine field_entry_lt(
-    source_order: bool,
+    source_order: bool8,
     a: FieldEntryRow,
     b: FieldEntryRow
-) -> bool {
+) -> bool8 {
     transition {
         a.field_index != b.field_index -> a.field_index < b.field_index,
         a.entry.kind != b.entry.kind -> a.entry.kind < b.entry.kind,
@@ -430,7 +430,7 @@ machine field_entry_lt(
 }
 
 machine sift_down_field_entries(
-    source_order: bool,
+    source_order: bool8,
     rows: @mutable [FieldEntryRow],
     root_index: u64,
     heap_size: u64
@@ -468,7 +468,7 @@ machine sift_down_field_entries(
 }
 
 machine build_field_entries_heap(
-    source_order: bool,
+    source_order: bool8,
     rows: @mutable [FieldEntryRow],
     remaining_roots: u64,
     row_count: u64
@@ -487,7 +487,7 @@ machine build_field_entries_heap(
 }
 
 machine drain_field_entries_heap(
-    source_order: bool,
+    source_order: bool8,
     rows: @mutable [FieldEntryRow],
     heap_size: u64
 )
@@ -508,7 +508,7 @@ machine drain_field_entries_heap(
 }
 
 machine sort_field_entries_heapsort(
-    source_order: bool,
+    source_order: bool8,
     rows: @mutable [FieldEntryRow],
     row_count: u64
 )
@@ -529,7 +529,7 @@ machine partition_entries_loop(
     idx: u64,
     key_index: @[KeyIndex],
     schema_len: u64,
-    has_group: @mutable [bool],
+    has_group: @mutable [bool8],
     groups: @mutable [u64],
     field_entries: @mutable [FieldEntryRow],
     fe_count: u64
@@ -672,7 +672,7 @@ machine emit_be_fragment_bytes_loop(
     dest_bit_cur: u64,
     dest_bit_end: u64,
     field_key: u64,
-    field_has_group: bool,
+    field_has_group: bool8,
     field_group: u64,
     spans: @mutable [|ov|::FieldBits],
     span_count: u64
@@ -738,9 +738,9 @@ machine validate_fragments_loop(
     end: u64,
     record_size: u64,
     numeric_bit_width: u64,
-    little_endian: bool,
+    little_endian: bool8,
     field_key: u64,
-    field_has_group: bool,
+    field_has_group: bool8,
     field_group: u64,
     next_source: u64,
     spans: @mutable [|ov|::FieldBits],
@@ -846,11 +846,11 @@ machine sweep_schema_fields_loop(
     idx: u64,
     record_size: u64,
     record_align: u64,
-    little_endian: bool,
+    little_endian: bool8,
     field_entries: @[FieldEntryRow],
     fe_count: u64,
     fe_cursor: u64,
-    has_group: @[bool],
+    has_group: @[bool8],
     groups: @[u64],
     out_offsets: @mutable [u64],
     direct_count: u64,
@@ -877,7 +877,7 @@ machine sweep_schema_fields_loop(
             },
         false -> {
             let f: RecordSchemaField = schema[idx];
-            let fg_has: bool = has_group[idx];
+            let fg_has: bool8 = has_group[idx];
             let fg_val: u64 = groups[idx];
             let end_cur: u64 = count_field_entries_loop(field_entries, fe_count, fe_cursor, idx);
             let f_entry_count: u64 = end_cur - fe_cursor;
@@ -902,7 +902,7 @@ machine sweep_schema_fields_loop(
                                     },
                                 false -> {
                                     let off: u64 = first_e.offset_or_container;
-                                    let align_ok: bool = |geom|::is_power_of_two_u64(f.byte_alignment) && f.byte_alignment <= record_align && |geom|::is_aligned_pow2(
+                                    let align_ok: bool8 = |geom|::is_power_of_two_u64(f.byte_alignment) && f.byte_alignment <= record_align && |geom|::is_aligned_pow2(
                                         off,
                                         f.byte_alignment
                                     );
@@ -1048,7 +1048,7 @@ machine sweep_schema_fields_loop(
 
 machine collect_overlay_members_loop(
     schema: @[RecordSchemaField],
-    has_group: @[bool],
+    has_group: @[bool8],
     groups: @[u64],
     idx: u64,
     out_keys: @mutable [u64],
@@ -1083,7 +1083,7 @@ machine collect_overlay_members_loop(
 }
 
 machine clear_overlay_scratch_loop(
-    has_group: @mutable [bool],
+    has_group: @mutable [bool8],
     groups: @mutable [u64],
     count: u64,
     idx: u64
@@ -1108,9 +1108,9 @@ public machine validate_record_plan_slice(
     header: ReturnedRecordHeader,
     entries: @[ReturnedRecordEntry],
     schema: @[RecordSchemaField],
-    little_endian: bool,
+    little_endian: bool8,
     key_index_scratch: @mutable [KeyIndex],
-    has_group_scratch: @mutable [bool],
+    has_group_scratch: @mutable [bool8],
     groups_scratch: @mutable [u64],
     field_entries_scratch: @mutable [FieldEntryRow],
     spans_scratch: @mutable [|ov|::FieldBits],
@@ -1211,7 +1211,7 @@ public machine validate_record_plan(
     header: ReturnedRecordHeader,
     entries: @[ReturnedRecordEntry],
     schema: @[RecordSchemaField],
-    little_endian: bool,
+    little_endian: bool8,
     out_offsets: @mutable [u64],
     out_overlay_keys: @mutable [u64],
     out_overlay_groups: @mutable [u64]
@@ -1227,7 +1227,7 @@ public machine validate_record_plan(
         true -> fail_record(hdr_err, 0u64, 0u64),
         false -> {
             mutable key_index: [KeyIndex; 64];
-            mutable has_group: [bool; 64];
+            mutable has_group: [bool8; 64];
             mutable groups: [u64; 64];
             mutable field_entries: [FieldEntryRow; 64];
             mutable spans: [|ov|::FieldBits; 512];

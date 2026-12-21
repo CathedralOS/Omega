@@ -14,15 +14,15 @@ public const SOURCE_OPENING: u8 = 1u8;
 public const SOURCE_MOVE: u8 = 2u8;
 
 public data OwnerWriteOp [copy] {
-    is_opening_producer: bool;
+    is_opening_producer: bool8;
     opening_index: u32;
     producer_op: u64;
     op_kind: u8;
     arg_access: u8;
-    arg_path_empty: bool;
+    arg_path_empty: bool8;
     arg_place: u64;
     dest_place: u64;
-    dest_and_input_same_type: bool;
+    dest_and_input_same_type: bool8;
 }
 
 public data OwnerWriteResult [copy] {
@@ -36,7 +36,7 @@ public data OwnerWriteResult [copy] {
 public data ReachingEdge [copy] {
     place: u64;
     cut_pos: u64;
-    unique_source: bool;
+    unique_source: bool8;
     source_kind: u8;
     next_place: u64;
     next_cut: u64;
@@ -45,7 +45,7 @@ public data ReachingEdge [copy] {
 }
 
 public data OriginTraceResult [copy] {
-    found: bool;
+    found: bool8;
     opening_index: u32;
     producer_op: u64;
 }
@@ -85,7 +85,7 @@ public machine classify_owner_write_op(
                     }
                 },
                 false -> {
-                    let is_move_or_store: bool = op.op_kind == OP_MOVE_VALUE || op.op_kind == OP_STORE_FIELD_TO_LOCAL;
+                    let is_move_or_store: bool8 = op.op_kind == OP_MOVE_VALUE || op.op_kind == OP_STORE_FIELD_TO_LOCAL;
                     transition is_move_or_store && op.arg_access == ACCESS_OWNED && op.arg_path_empty && op.dest_and_input_same_type {
                         true ->
                             OwnerWriteResult {
@@ -116,7 +116,7 @@ machine seen_contains_loop(
     idx: u64,
     place: u64,
     cut: u64
-) -> bool
+) -> bool8
     requires count <= seen_places.length
     requires count <= seen_cuts.length
     requires idx <= count
@@ -137,7 +137,7 @@ machine find_edge_loop(
     idx: u64,
     place: u64,
     cut: u64,
-    found_any: bool,
+    found_any: bool8,
     found_idx: u64
 ) -> u64
     requires idx <= edges.length

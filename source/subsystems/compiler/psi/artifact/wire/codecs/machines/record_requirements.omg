@@ -14,8 +14,8 @@ use {psi_declaration_encoding}/error.omg as err;
 // values must prove it. On a case edge, project the values of one field
 // for which it could hold. Unknown comparisons never exclude an arm.
 data Fact [copy] {
-    proved: bool;
-    possible: bool;
+    proved: bool8;
+    possible: bool8;
     bounds: |ranges|::ScalarInterval;
 }
 
@@ -23,7 +23,7 @@ public machine proves(
     clauses: @[u8],
     selected: u64,
     fields: @[|predicates|::Field]
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader;
     evaluate(@mutable reader, clauses, |predicates|::Subject { root: 1, selected: selected }, false, fields, |ranges|::ScalarInterval { .. }).proved
 }
@@ -58,7 +58,7 @@ public machine proves_return(
 public machine field_range(
     clauses: @[u8],
     subject: |predicates|::Subject,
-    numbered: bool,
+    numbered: bool8,
     key: |homes|::FieldKey,
     ty: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
@@ -77,7 +77,7 @@ machine evaluate(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     subject: |predicates|::Subject,
-    numbered: bool,
+    numbered: bool8,
     fields: @[|predicates|::Field],
     full: |ranges|::ScalarInterval
 ) -> Fact {
@@ -157,7 +157,7 @@ machine rows(
     values: @mutable [Fact],
     stack: @mutable |terms|::TermTableStack,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let start: u64 = reader.offset;
     let live: u64 = stack.len;
@@ -173,19 +173,10 @@ machine rows(
                 base > live || base >= values.length || reader.offset > bytes.length -> false,
                 |terms|::term_table_push_row(stack) != |err|::CODEC_OK -> false,
                 _ -> {
-                    let fact: Fact = match tag == |
-                    proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION {
-                        true -> fold(@values[base..live], tag == |proposition|::CONJUNCTION, full), false -> atom(
-                            @bytes[..reader.offset],
-                            start,
-                            tag,
-                            operands,
-                            subject,
-                            fields,
-                            full
-                        )
-                    }
-                    ;
+                    let fact: Fact = match tag == |proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION {
+                        true -> fold(@values[base..live], tag == |proposition|::CONJUNCTION, full),
+                        false -> atom(@bytes[..reader.offset], start, tag, operands, subject, fields, full)
+                    };
                     values[base] = fact;
                     rows(bytes, reader, subject, fields, full, values, stack, remaining - 1)
                 }
@@ -196,14 +187,14 @@ machine rows(
 
 machine fold(
     values: @[Fact],
-    all: bool,
+    all: bool8,
     full: |ranges|::ScalarInterval
 ) -> Fact {
     walk(values, all, Fact { proved: all, possible: all, bounds: full })
 
     machine walk(
         values: @[Fact],
-        all: bool,
+        all: bool8,
         result: Fact
     ) -> Fact
         terminates by values.length {
@@ -217,7 +208,7 @@ machine fold(
 machine combine(
     left: Fact,
     right: Fact,
-    all: bool
+    all: bool8
 ) -> Fact {
     transition {
         all ->
@@ -272,7 +263,7 @@ machine atom(
             let rhs: |predicates|::Field = |predicates|::evaluate(b, subject, fields);
             let left: |ranges|::ScalarInterval = lhs.value;
             let right: |ranges|::ScalarInterval = rhs.value;
-            let same: bool = lhs.source != 0 && lhs.source == rhs.source;
+            let same: bool8 = lhs.source != 0 && lhs.source == rhs.source;
             transition {
                 !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> unknown,
                 !full.valid -> Fact {
@@ -300,7 +291,7 @@ machine atom(
 // The range of a derived expression need not bound its operand.
 machine single_field(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader;
     bytes.length > 4 && bytes[4] == 35 && |wire|::read_u32(@mutable reader, bytes).value == 1
 }

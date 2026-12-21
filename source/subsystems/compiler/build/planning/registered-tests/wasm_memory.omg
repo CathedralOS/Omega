@@ -11,7 +11,7 @@ data Input [copy] {
 
 public machine uses_shared_memory(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     mutable limits: [u64; MAX_COMPONENT_DEPTH];
     scan(bytes, 0, bytes.length, Input::Header, @mutable limits[..], 0, bytes.length)
 }
@@ -28,11 +28,10 @@ machine scan(
     parents: @mutable [u64],
     depth: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires offset <= limit && limit <= bytes.length
     requires depth <= parents.length
-    terminates by steps
-{
+    terminates by steps {
     transition steps == 0 {
         true -> false,
         false -> {
@@ -85,8 +84,7 @@ machine read_step(
     limit: u64,
     input: Input
 ) -> Step
-    requires offset <= limit && limit <= bytes.length
-{
+    requires offset <= limit && limit <= bytes.length {
     transition {
         offset == limit -> Step::Done,
         input in Input::Header -> {
@@ -132,7 +130,7 @@ machine header(
 machine core_section(
     id: u8,
     payload: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         id != 2 && id != 5 -> false,
         _ -> {
@@ -147,20 +145,20 @@ machine core_section(
 }
 
 public data LebDecodeResult [copy] {
-    valid: bool;
+    valid: bool8;
     decoded_value: u64;
     next_offset: u64;
 }
 
 data LimitsSkipResult [copy] {
-    valid: bool;
+    valid: bool8;
     flags: u8;
     next_offset: u64;
 }
 
 data ImportDescriptorStep [copy] {
-    valid: bool;
-    found_shared_memory: bool;
+    valid: bool8;
+    found_shared_memory: bool8;
     next_offset: u64;
 }
 
@@ -176,8 +174,7 @@ machine read_leb_u64_loop(
     requires shift_bits <= 63u64
     ensures result.next_offset <= end_offset
     ensures result.next_offset >= current_offset
-    terminates by end_offset - current_offset
-{
+    terminates by end_offset - current_offset {
     transition {
         current_offset == end_offset -> LebDecodeResult { next_offset: current_offset, .. },
         _ -> {
@@ -212,8 +209,7 @@ public machine read_leb_u64(
     requires start_offset <= end_offset
     requires end_offset <= bytes.length
     ensures result.next_offset <= end_offset
-    ensures result.next_offset >= start_offset
-{
+    ensures result.next_offset >= start_offset {
     read_leb_u64_loop(bytes, start_offset, end_offset, 0u64, 0u64)
 }
 
@@ -225,8 +221,7 @@ machine read_leb_u32(
     requires start_offset <= end_offset
     requires end_offset <= bytes.length
     ensures result.next_offset <= end_offset
-    ensures result.next_offset >= start_offset
-{
+    ensures result.next_offset >= start_offset {
     let decoded: LebDecodeResult = read_leb_u64(bytes, start_offset, end_offset);
     match decoded.valid && decoded.decoded_value <= 4294967295u64 {
         true -> decoded,
@@ -246,8 +241,7 @@ machine skip_wasm_limits(
     requires start_offset <= end_offset
     requires end_offset <= bytes.length
     ensures result.next_offset <= end_offset
-    ensures result.next_offset >= start_offset
-{
+    ensures result.next_offset >= start_offset {
     match start_offset < end_offset {
         false -> LimitsSkipResult { valid: false, flags: 0u8, next_offset: start_offset },
         true -> {
@@ -284,11 +278,10 @@ machine scan_memory_section_loop(
     current_offset: u64,
     end_offset: u64,
     remaining_memories: u64
-) -> bool
+) -> bool8
     requires current_offset <= end_offset
     requires end_offset <= bytes.length
-    terminates by remaining_memories
-{
+    terminates by remaining_memories {
     match remaining_memories == 0u64 {
         true -> false,
         false -> {
@@ -313,8 +306,7 @@ machine advance_wasm_offset(
     requires base_offset <= end_offset
     requires delta <= end_offset - base_offset
     ensures result <= end_offset
-    ensures result >= base_offset
-{
+    ensures result >= base_offset {
     base_offset + delta
 }
 
@@ -325,8 +317,7 @@ machine scan_import_descriptor(
     offset: u64
 ) -> ImportDescriptorStep
     requires offset < bytes.length
-    ensures result.next_offset <= bytes.length
-{
+    ensures result.next_offset <= bytes.length {
     let kind: u8 = bytes[offset];
     let start: u64 = offset + 1;
     transition {
@@ -359,10 +350,9 @@ machine scan_imports(
     bytes: @[u8],
     offset: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires offset <= bytes.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> false,
         false -> {
@@ -390,8 +380,7 @@ machine skip_name(
     offset: u64
 ) -> u64
     requires offset <= bytes.length
-    ensures result <= bytes.length
-{
+    ensures result <= bytes.length {
     let size: LebDecodeResult = read_leb_u32(bytes, offset, bytes.length);
     transition {
         !size.valid || size.decoded_value > bytes.length - size.next_offset -> bytes.length,

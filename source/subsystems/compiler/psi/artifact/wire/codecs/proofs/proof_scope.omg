@@ -35,33 +35,33 @@ const PS_FLAG_SUMMARY: u8 = 8u8;
 public data ProofScopeDeclSpec [copy] {
     kind: u8;
     identity_index: u32;
-    has_nonempty_text: bool;
+    has_nonempty_text: bool8;
     callable_identity: u32;
 }
 
 public data ProofCallableHeaderSpec [copy] {
     declaration: u32;
-    has_package: bool;
+    has_package: bool8;
     package_id: u32;
-    eval_ok: bool;
-    eval_nonempty_reason: bool;
-    eval_nonempty_name: bool;
-    eval_has_package_custody: bool;
+    eval_ok: bool8;
+    eval_nonempty_reason: bool8;
+    eval_nonempty_name: bool8;
+    eval_has_package_custody: bool8;
     eval_custody_package: u32;
-    eval_selections_ok: bool;
-    eval_selections_nonempty_reason: bool;
-    callable_ok: bool;
+    eval_selections_ok: bool8;
+    eval_selections_nonempty_reason: bool8;
+    callable_ok: bool8;
     callable_identity: u32;
-    callable_nonempty_reason: bool;
-    sync_ok: bool;
-    sync_nonempty_reason: bool;
+    callable_nonempty_reason: bool8;
+    sync_ok: bool8;
+    sync_nonempty_reason: bool8;
     sync_start: u32;
     sync_len: u32;
 }
 
 public data ProofSyncTargetSpec [copy] {
     declaration_identity: u32;
-    has_application: bool;
+    has_application: bool8;
     application_identity: u32;
 }
 
@@ -79,7 +79,7 @@ public data ProofRecursiveCallSpec [copy] {
 }
 
 public data ProofCallableAssocSpec [copy] {
-    present: bool;
+    present: bool8;
     declaration: u32;
     callable_key: u64;
 }
@@ -122,7 +122,7 @@ public data ProofProviderCandidateSpec [copy] {
 }
 
 public data ProofScopeModel {
-    identity_nonempty: [bool; 32];
+    identity_nonempty: [bool8; 32];
     identity_len: u64;
     decls: [ProofScopeDeclSpec; 32];
     decls_len: u64;
@@ -229,7 +229,7 @@ machine ps_zero_u32_slice(
 machine ps_decl_valid_slice(
     decls_len: u64,
     id: u32
-) -> bool
+) -> bool8
     reaches none {
     id > 0u32 && ((id as u64) <= decls_len)
 }
@@ -247,9 +247,9 @@ machine ps_decl_slot_slice(
 }
 
 machine ps_text_valid_slice(
-    identity_nonempty: @[bool],
+    identity_nonempty: @[bool8],
     id: u32
-) -> bool
+) -> bool8
     reaches none {
     transition id > 0u32 && ((id as u64) <= identity_nonempty.length) {
         true -> identity_nonempty[(id as u64) - 1u64],
@@ -259,7 +259,7 @@ machine ps_text_valid_slice(
 
 machine ps_check_decls_slice(
     decls: @[ProofScopeDeclSpec],
-    identity_nonempty: @[bool],
+    identity_nonempty: @[bool8],
     i: u64
 ) -> u8
     requires i <= decls.length
@@ -268,7 +268,7 @@ machine ps_check_decls_slice(
     transition i < decls.length {
         true -> {
             let row: ProofScopeDeclSpec = decls[i];
-            let ok: bool = match row.kind == PS_DECL_MISSING {
+            let ok: bool8 = match row.kind == PS_DECL_MISSING {
                 true -> false,
                 _ -> {
                     match row.kind == PS_DECL_UNAVAILABLE {
@@ -303,7 +303,7 @@ machine ps_check_decls_slice(
 
 machine ps_check_sync_targets_slice(
     sync_targets: @[ProofSyncTargetSpec],
-    identity_nonempty: @[bool],
+    identity_nonempty: @[bool8],
     i: u64,
     end: u64
 ) -> u8
@@ -313,7 +313,7 @@ machine ps_check_sync_targets_slice(
     transition i < end {
         true -> {
             let t: ProofSyncTargetSpec = sync_targets[i];
-            let app_ok: bool = match t.has_application {
+            let app_ok: bool8 = match t.has_application {
                 true -> ps_text_valid_slice(identity_nonempty, t.application_identity),
                 _ -> true
             };
@@ -329,20 +329,20 @@ machine ps_check_sync_targets_slice(
 // Only a callable declaration commits to the header's callable identity.
 // Both readers validate the identity against the text table separately.
 public machine callable_header_matches(
-    is_callable: bool,
+    is_callable: bool8,
     declared: u32,
     header: u32
-) -> bool {
+) -> bool8 {
     !is_callable || declared == header
 }
 
 machine ps_check_headers_slice(
     decls: @[ProofScopeDeclSpec],
-    identity_nonempty: @[bool],
+    identity_nonempty: @[bool8],
     headers: @[ProofCallableHeaderSpec],
     sync_targets: @[ProofSyncTargetSpec],
     i: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_decl: u32
 ) -> u8
     requires i <= headers.length
@@ -357,13 +357,13 @@ machine ps_check_headers_slice(
                     let decl_slot: u64 = ps_decl_slot_slice(decls.length, h.declaration);
                     transition decl_slot < decls.length {
                         true -> {
-                            let eval_valid: bool = match h.eval_ok {
+                            let eval_valid: bool8 = match h.eval_ok {
                                 true -> {
-                                    let custody_ok: bool = match h.eval_has_package_custody {
+                                    let custody_ok: bool8 = match h.eval_has_package_custody {
                                         true -> h.has_package && h.package_id == h.eval_custody_package,
                                         _ -> true
                                     };
-                                    let sel_ok: bool = match h.eval_selections_ok {
+                                    let sel_ok: bool8 = match h.eval_selections_ok {
                                         true -> true,
                                         _ -> h.eval_selections_nonempty_reason
                                     };
@@ -372,7 +372,7 @@ machine ps_check_headers_slice(
                                 _ -> h.eval_nonempty_reason
                             };
                             let decl_row: ProofScopeDeclSpec = decls[decl_slot];
-                            let callable_valid: bool = match h.callable_ok {
+                            let callable_valid: bool8 = match h.callable_ok {
                                 true -> {
                                     ps_text_valid_slice(identity_nonempty, h.callable_identity) && callable_header_matches(
                                         decl_row.kind == PS_DECL_CALLABLE,
@@ -453,7 +453,7 @@ machine ps_slice_contains_u32(
     i: u64,
     end: u64,
     target: u32
-) -> bool
+) -> bool8
     requires i <= end && end <= arr.length
     reaches none
     terminates by end - i {
@@ -473,7 +473,7 @@ machine ps_slice_all_distinct_inner(
     i: u64,
     j: u64,
     end: u64
-) -> bool
+) -> bool8
     requires i < end && j <= end && end <= arr.length
     reaches none
     terminates by end - j {
@@ -492,7 +492,7 @@ machine ps_slice_all_distinct_u32(
     arr: @[u32],
     i: u64,
     end: u64
-) -> bool
+) -> bool8
     requires i <= end && end <= arr.length
     reaches none
     terminates by end - i {
@@ -541,7 +541,7 @@ machine ps_resolve_callee_machine_slice(
             let row: ProofPlanMachineSpec = plan_machines[i];
             let s_start: u64 = row.states_start as u64;
             let s_end: u64 = s_start + (row.states_len as u64);
-            let in_states: bool = match s_start <= s_end && s_end <= plan_symbols.length {
+            let in_states: bool8 = match s_start <= s_end && s_end <= plan_symbols.length {
                 true -> ps_slice_contains_u32(plan_symbols, s_start, s_end, edge_callee),
                 _ -> false
             };
@@ -1065,7 +1065,7 @@ machine ps_binding_params_distinct_inner_slice(
     i: u64,
     j: u64,
     end: u64
-) -> bool
+) -> bool8
     requires i < end && j <= end && end <= graph_bindings.length
     reaches none
     terminates by end - j {
@@ -1084,7 +1084,7 @@ machine ps_binding_params_distinct_slice(
     graph_bindings: @[ProofStaticBindingSpec],
     i: u64,
     end: u64
-) -> bool
+) -> bool8
     requires i <= end && end <= graph_bindings.length
     reaches none
     terminates by end - i {
@@ -1111,10 +1111,10 @@ machine ps_check_graph_calls_slice(
     transition i < graph_calls.length {
         true -> {
             let c: ProofCallEdgeSpec = graph_calls[i];
-            let ok_b: bool = c.binder == 0u32 || ps_decl_valid_slice(decls_len, c.binder);
-            let ok_c: bool = c.callee == 0u32 || ps_decl_valid_slice(decls_len, c.callee);
-            let ok_s: bool = c.state == 0u32 || ps_decl_valid_slice(decls_len, c.state);
-            let ok_o: bool = c.operator == 0u32 || ps_decl_valid_slice(decls_len, c.operator);
+            let ok_b: bool8 = c.binder == 0u32 || ps_decl_valid_slice(decls_len, c.binder);
+            let ok_c: bool8 = c.callee == 0u32 || ps_decl_valid_slice(decls_len, c.callee);
+            let ok_s: bool8 = c.state == 0u32 || ps_decl_valid_slice(decls_len, c.state);
+            let ok_o: bool8 = c.operator == 0u32 || ps_decl_valid_slice(decls_len, c.operator);
             transition ok_b && ok_c && ok_s && ok_o {
                 true -> {
                     let a_start: u64 = c.args_start as u64;
@@ -1169,7 +1169,7 @@ machine ps_check_graph_bindings_slice(
 }
 
 public machine ps_validate_scope_slice(
-    identity_nonempty: @[bool],
+    identity_nonempty: @[bool8],
     decls: @[ProofScopeDeclSpec],
     headers: @[ProofCallableHeaderSpec],
     sync_targets: @[ProofSyncTargetSpec],

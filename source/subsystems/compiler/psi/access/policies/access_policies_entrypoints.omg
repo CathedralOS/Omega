@@ -22,10 +22,10 @@ public machine ap_atomic_perms_empty(
 
 // 3. observation.omg
 public machine ap_demand_stable(
-    read: bool,
-    take: bool,
-    write: bool,
-    swap: bool
+    read: bool8,
+    take: bool8,
+    write: bool8,
+    swap: bool8
 ) -> |obs|::ObservationDemand {
     |obs|::demand_stable(read, take, write, swap)
 }

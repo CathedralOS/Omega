@@ -4,7 +4,7 @@ use scalar_constants.omg as sc;
 public machine byte_sequence_predicates_set_implies(
     established: u8,
     required: u8
-) -> bool {
+) -> bool8 {
     |bps|::set_implies(established, required)
 }
 

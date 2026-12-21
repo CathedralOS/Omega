@@ -56,7 +56,7 @@ public trait WireSubpackagesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -126,7 +126,7 @@ public machine test_artifact_wire_nested_subpackages()
 
     // callable_contracts
     let b_ids: [u64; 1] = [10u64];
-    let b_app: [bool; 1] = [false];
+    let b_app: [bool8; 1] = [false];
     let d_ids_ok: [u64; 1] = [20u64];
     let d_ids_bad: [u64; 1] = [10u64];
     assert_true(validate_body_decl_disjoint(@b_ids[..], @b_app[..], @d_ids_ok[..]) == 0u32);
@@ -322,7 +322,7 @@ machine validate_empty_scalar_boundary_provider(
 
 machine validate_body_decl_disjoint(
     body_ids: @[u64],
-    body_has_app: @[bool],
+    body_has_app: @[bool8],
     decl_ids: @[u64]
 ) -> u32 {
     mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -330,9 +330,9 @@ machine validate_body_decl_disjoint(
 }
 
 machine validate_policy_instance(
-    has_decl: bool,
-    decl_known: bool,
-    signatures_ok: bool
+    has_decl: bool8,
+    decl_known: bool8,
+    signatures_ok: bool8
 ) -> u32 {
     |w_csig|::validate_calling_policy_instance(|w_csig|::PolicyInstanceSpec {
         has_policy_decl: has_decl,
@@ -353,7 +353,7 @@ machine same_unoptimized_contribution(
     t1: u64,
     k2: u8,
     t2: u64
-) -> bool {
+) -> bool8 {
     |w_unopt|::same_contribution(
         |w_unopt|::UnoptimizedOp { kind: k1, site_role: 0u8, target_id: t1 },
         |w_unopt|::UnoptimizedOp { kind: k2, site_role: 0u8, target_id: t2 }
@@ -361,16 +361,16 @@ machine same_unoptimized_contribution(
 }
 
 machine validate_privilege_exit(
-    has_machine_control: bool,
-    has_interrupt_control: bool
+    has_machine_control: bool8,
+    has_interrupt_control: bool8
 ) -> u32 {
-    let ops: [bool; 0] = [];
+    let ops: [bool8; 0] = [];
     |w_mcf|::validate_privilege_exit(has_machine_control, has_interrupt_control, 0u64, @ops[..], false, false, 0u32)
 }
 
 machine validate_atomic_access(
-    ordering_legal: bool,
-    cell_found: bool
+    ordering_legal: bool8,
+    cell_found: bool8
 ) -> u32 {
     let ops: [u64; 0] = [];
     |w_opv|::validate_atomic_access(
@@ -422,10 +422,10 @@ machine find_field_qual_row(
 }
 
 machine element_view_result_slot_ok(
-    is_structural: bool,
+    is_structural: bool8,
     multiplicity: u32,
     expected_multiplicity: u32
-) -> bool {
+) -> bool8 {
     |w_eview|::element_view_result_slot(
         |w_eview|::ViewResultSpec {
             is_structural: is_structural,
@@ -447,8 +447,8 @@ machine element_view_result_slot_ok(
 }
 
 machine validate_structural_leaf_copy(
-    copyable: bool,
-    memberships_ok: bool
+    copyable: bool8,
+    memberships_ok: bool8
 ) -> u32 {
     |w_strt|::validate_structural_leaf_copy(|w_strt|::LeafCopySpec {
         has_structural_result: true,
@@ -465,17 +465,17 @@ machine validate_structural_leaf_copy(
 }
 
 machine validate_structural_byte_view_store(
-    is_unit_result: bool,
-    has_field: bool,
-    field_is_shared_view: bool,
-    source_is_borrowed_byte_view: bool
+    is_unit_result: bool8,
+    has_field: bool8,
+    field_is_shared_view: bool8,
+    source_is_borrowed_byte_view: bool8
 ) -> u32 {
     |w_bseq|::validate_structural_byte_view_field_store(is_unit_result, 1u64, 2u64, has_field, field_is_shared_view, true, true, source_is_borrowed_byte_view)
 }
 
 machine has_case_step(
     kind: u32
-) -> bool {
+) -> bool8 {
     let steps: [|w_cpf|::StepEntry; 1] = [|w_cpf|::StepEntry { kind: kind, id: 1u64 }];
     |w_cpf|::has_case_step(@steps[..], 0u64, 1u64)
 }
@@ -501,7 +501,7 @@ machine empty_candidate_boundary_id(
 machine obligation_seal_intact(
     fingerprint: u64,
     expected_fingerprint: u64
-) -> bool {
+) -> bool8 {
     |w_obev|::seal_intact(|w_obev|::ObligationEvidenceSeal {
         machine_id: 1u64,
         obligation_id: 2u64,

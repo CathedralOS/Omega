@@ -72,20 +72,20 @@ public data FieldRegionDescriptor [copy] {
 
 public machine ordering_valid_for_load(
     ordering: u8
-) -> bool {
+) -> bool8 {
     ordering == ORD_NO_ORDERING || ordering == ORD_RECEIVE || ordering == ORD_GLOBAL_ORDER
 }
 
 public machine ordering_valid_for_store(
     ordering: u8
-) -> bool {
+) -> bool8 {
     ordering == ORD_NO_ORDERING || ordering == ORD_PUBLISH || ordering == ORD_GLOBAL_ORDER
 }
 
 public machine ordering_valid_cas_failure(
     failure: u8,
     success: u8
-) -> bool {
+) -> bool8 {
     transition (success == ORD_NO_ORDERING || success == ORD_PUBLISH) {
         true -> {
             failure == ORD_NO_ORDERING
@@ -113,7 +113,7 @@ public machine validate_operation_ordering(
     op_kind: u8,
     ordering_primary: u8,
     ordering_failure: u8
-) -> bool {
+) -> bool8 {
     transition {
         op_kind == OP_READ || op_kind == OP_TAKE || op_kind == OP_WRITE || op_kind == OP_SWAP || op_kind == OP_COMPOUND_MUTATION -> true,
         op_kind == OP_ATOMIC_LOAD -> ordering_valid_for_load(ordering_primary),
@@ -139,7 +139,7 @@ machine permission_admits(
     observation: u8,
     perms: u64,
     op_kind: u8
-) -> bool {
+) -> bool8 {
     transition (op_kind == OP_READ) {
         true -> {
             (perms & PERM_READ) != 0u64
@@ -179,7 +179,7 @@ machine permission_admits(
 machine permission_admits_atomic(
     perms: u64,
     op_kind: u8
-) -> bool {
+) -> bool8 {
     transition (op_kind == OP_ATOMIC_LOAD) {
         true -> {
             (perms & PERM_ATOMIC_LOAD) != 0u64
@@ -270,9 +270,9 @@ public machine authorize_descriptor(
     transition (!validate_operation_ordering(op_kind, ordering_primary, ordering_failure)) {
         true -> AUTH_ERR_INVALID_ORDERING,
         false -> {
-            let polarities_valid: bool = current_borrow <= BORROW_EXCLUSIVE && source_loan <= BORROW_EXCLUSIVE;
-            let need_excl: bool = receiver_polarity(op_kind) == BORROW_EXCLUSIVE;
-            let borrow_ok: bool = polarities_valid && (!need_excl || (current_borrow == BORROW_EXCLUSIVE && source_loan == BORROW_EXCLUSIVE));
+            let polarities_valid: bool8 = current_borrow <= BORROW_EXCLUSIVE && source_loan <= BORROW_EXCLUSIVE;
+            let need_excl: bool8 = receiver_polarity(op_kind) == BORROW_EXCLUSIVE;
+            let borrow_ok: bool8 = polarities_valid && (!need_excl || (current_borrow == BORROW_EXCLUSIVE && source_loan == BORROW_EXCLUSIVE));
             transition (!borrow_ok) {
                 true -> AUTH_ERR_BORROW_POLARITY,
                 false -> {
@@ -299,7 +299,7 @@ public machine authorize_region_projection(
     ordering_primary: u8,
     ordering_failure: u8
 ) -> u8 {
-    let valid_width: bool = transfer_width_bits == 8u64 || transfer_width_bits == 16u64 || transfer_width_bits == 32u64 || transfer_width_bits == 64u64;
+    let valid_width: bool8 = transfer_width_bits == 8u64 || transfer_width_bits == 16u64 || transfer_width_bits == 32u64 || transfer_width_bits == 64u64;
     transition (!valid_width) {
         true -> AUTH_ERR_PROJECTION_BOUNDS,
         false -> {

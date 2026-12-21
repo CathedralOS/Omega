@@ -40,12 +40,12 @@ public data FileExpectationEntry [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data ByteDiff [copy] {
-    differs: bool;
+    differs: bool8;
     offset: u64;
 }
 
@@ -74,8 +74,7 @@ machine compare_spans_at(
     requires b.len <= pool_b.length - b.start
     requires offset <= a.len
     requires offset <= b.len
-    terminates by a.len - offset
-{
+    terminates by a.len - offset {
     match offset < a.len && offset < b.len {
         true -> {
             let ba: u8 = pool_a[a.start + offset];
@@ -114,8 +113,7 @@ machine first_span_diff_at(
     requires b.len <= pool_b.length - b.start
     requires offset <= a.len
     requires offset <= b.len
-    terminates by a.len - offset
-{
+    terminates by a.len - offset {
     match offset < a.len && offset < b.len {
         true ->
             match pool_a[a.start + offset] == pool_b[b.start + offset] {
@@ -142,8 +140,7 @@ machine search_observed_file(
     requires target.len <= target_pool.length - target.start
     requires lo <= observed.length
     requires len <= observed.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> LookupResult { found: false, index: lo },
         false -> {
@@ -186,8 +183,7 @@ public machine lookup_observed_file(
     target: ByteSpan
 ) -> LookupResult
     requires target.start <= target_pool.length
-    requires target.len <= target_pool.length - target.start
-{
+    requires target.len <= target_pool.length - target.start {
     match observed.length == 0u64 {
         true -> LookupResult { found: false, index: 0u64 },
         false -> {
@@ -333,8 +329,7 @@ machine check_expectations_from(
     idx: u64
 ) -> ExpectCheckResult
     requires idx <= expectations.length
-    terminates by expectations.length - idx
-{
+    terminates by expectations.length - idx {
     match idx < expectations.length {
         true -> {
             let exp: FileExpectationEntry = expectations[idx];
@@ -385,8 +380,7 @@ machine compare_sorted_files_from(
 ) -> CompareFilesResult
     requires psi_files.length == native_files.length
     requires idx <= psi_files.length
-    terminates by psi_files.length - idx
-{
+    terminates by psi_files.length - idx {
     match idx < psi_files.length {
         true -> {
             let p: ObservedFileEntry = psi_files[idx];

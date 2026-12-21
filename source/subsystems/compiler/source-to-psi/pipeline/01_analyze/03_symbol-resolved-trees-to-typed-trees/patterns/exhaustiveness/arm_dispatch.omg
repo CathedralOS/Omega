@@ -7,12 +7,12 @@
 // 0 = Exhaustive, 1 = UncoveredCase, 2 = UncountableWithOpaque, 3 = FallThrough
 public data GuardArm [copy] {
     kind: u8;
-    may_change_storage: bool;
+    may_change_storage: bool8;
     subject_id: u32;
     rhs_id: u32;
-    subject_unchanged: bool;
-    rhs_unchanged: bool;
-    negated: bool;
+    subject_unchanged: bool8;
+    rhs_unchanged: bool8;
+    negated: bool8;
     variant_mask: u64;
 }
 
@@ -21,7 +21,7 @@ public data CompareRecord [copy] {
     right_id: u32;
     left_epoch: u32;
     right_epoch: u32;
-    negated: bool;
+    negated: bool8;
 }
 
 public data DispatchVerdict [copy] {
@@ -31,13 +31,13 @@ public data DispatchVerdict [copy] {
 
 machine run_has_default(
     arms: @[GuardArm]
-) -> bool {
+) -> bool8 {
     walk(arms, arms.length)
 
     machine walk(
         arms: @[GuardArm],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= arms.length
         terminates by remaining {
         transition remaining > 0u64 {
@@ -61,7 +61,7 @@ machine has_matching_negated_compare(
     right_id: u32,
     left_epoch: u32,
     right_epoch: u32
-) -> bool {
+) -> bool8 {
     let bound: u64 = match count <= compares.length {
         true -> count,
         false -> compares.length
@@ -76,7 +76,7 @@ machine has_matching_negated_compare(
         left_epoch: u32,
         right_epoch: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires bound <= compares.length
         requires remaining <= bound
         terminates by remaining {
@@ -97,7 +97,7 @@ machine has_matching_negated_compare(
 machine compare_pair_closes(
     compares: @[CompareRecord],
     count: u64
-) -> bool {
+) -> bool8 {
     let bound: u64 = match count <= compares.length {
         true -> count,
         false -> compares.length
@@ -108,7 +108,7 @@ machine compare_pair_closes(
         compares: @[CompareRecord],
         bound: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires bound <= compares.length
         requires remaining <= bound
         terminates by remaining {
@@ -150,8 +150,8 @@ public machine check_single_subject_dispatch(
         covered_mask: u64,
         case_subject: u32,
         case_epoch: u32,
-        has_case: bool,
-        has_opaque: bool
+        has_case: bool8,
+        has_opaque: bool8
     ) -> DispatchVerdict
         requires remaining <= arms.length
         terminates by remaining {

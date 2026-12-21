@@ -11,14 +11,14 @@
 public data MathMachineSpec [copy] {
     symbol: u64;
     source_id: u64;
-    is_active_case_visitor: bool;
-    is_proof_machine: bool;
-    is_generic_template: bool;
-    has_instantiation: bool;
-    has_conformance: bool;
+    is_active_case_visitor: bool8;
+    is_proof_machine: bool8;
+    is_generic_template: bool8;
+    has_instantiation: bool8;
+    has_conformance: bool8;
     conformance_trait: u64;
     conformance_data: u64;
-    is_natural_fuel_lemma: bool;
+    is_natural_fuel_lemma: bool8;
     dep_start: u64;
     dep_count: u64;
 }
@@ -29,8 +29,8 @@ public data ConformanceKey [copy] {
 }
 
 public data MathClosureResult [copy] {
-    has_signature: bool;
-    capacity_ok: bool;
+    has_signature: bool8;
+    capacity_ok: bool8;
     read_count: u64;
     conformance_count: u64;
     lemma_count: u64;
@@ -47,7 +47,7 @@ public machine bit_mask(
 }
 
 machine clear_bool_slice_step(
-    dst: @mutable [bool],
+    dst: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -81,7 +81,7 @@ machine find_machine_by_symbol_step(
 }
 
 data ReadVisitOut [copy] {
-    ok: bool;
+    ok: bool8;
     read_count: u64;
 }
 
@@ -90,7 +90,7 @@ machine enqueue_machine(
     machine_idx: u64,
     out_read_indices: @mutable [u64],
     read_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> ReadVisitOut {
     match machine_idx >= machines.length {
         true -> ReadVisitOut { ok: true, read_count: read_count },
@@ -122,7 +122,7 @@ machine enqueue_deps_step(
     offset: u64,
     out_read_indices: @mutable [u64],
     read_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> ReadVisitOut
     requires offset <= dep_count
     terminates by dep_count - offset {
@@ -150,7 +150,7 @@ machine drain_read_queue_step(
     out_read_indices: @mutable [u64],
     scan_cursor: u64,
     read_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> ReadVisitOut
     requires scan_cursor <= out_read_indices.length
     terminates by out_read_indices.length - scan_cursor {
@@ -179,7 +179,7 @@ machine read_machine_transitive_step(
     machine_idx: u64,
     out_read_indices: @mutable [u64],
     read_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> ReadVisitOut {
     let enq: ReadVisitOut = enqueue_machine(machines, machine_idx, out_read_indices, read_count, visited);
     match enq.ok && read_count <= out_read_indices.length {
@@ -195,7 +195,7 @@ machine seed_roots_step(
     idx: u64,
     out_read_indices: @mutable [u64],
     read_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> ReadVisitOut
     requires idx <= root_symbols.length
     terminates by root_symbols.length - idx {
@@ -219,7 +219,7 @@ machine contains_conformance_step(
     trait_id: u64,
     data_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count {
@@ -233,7 +233,7 @@ machine contains_conformance_step(
 }
 
 data CountOut [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -278,7 +278,7 @@ machine collect_new_conformances_step(
 
 machine find_missing_conformance_peers_step(
     machines: @[MathMachineSpec],
-    visited: @[bool],
+    visited: @[bool8],
     confs: @[ConformanceKey],
     conf_start: u64,
     conf_count: u64,
@@ -292,8 +292,8 @@ machine find_missing_conformance_peers_step(
         true -> CountOut { ok: true, count: missing_count },
         false -> {
             let m: MathMachineSpec = machines[idx];
-            let is_visited: bool = idx < visited.length && visited[idx];
-            let eligible: bool = !m.is_active_case_visitor && m.is_proof_machine && !m.is_generic_template && !m.has_instantiation && m.has_conformance
+            let is_visited: bool8 = idx < visited.length && visited[idx];
+            let eligible: bool8 = !m.is_active_case_visitor && m.is_proof_machine && !m.is_generic_template && !m.has_instantiation && m.has_conformance
                 && !is_visited;
             match eligible && conf_start <= conf_count && contains_conformance_step(confs, conf_count, m.conformance_trait, m.conformance_data, conf_start) {
                 true ->
@@ -318,7 +318,7 @@ machine read_missing_indices_step(
     idx: u64,
     out_read_indices: @mutable [u64],
     read_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> ReadVisitOut
     requires idx <= missing_count
     terminates by missing_count - idx {
@@ -338,7 +338,7 @@ machine read_missing_indices_step(
 }
 
 data ClosureLoopOut [copy] {
-    ok: bool;
+    ok: bool8;
     read_count: u64;
     conf_count: u64;
     rounds: u64;
@@ -350,7 +350,7 @@ machine conformance_closure_step(
     out_read_indices: @mutable [u64],
     read_count: u64,
     frontier_start: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     missing: @mutable [u64],
     confs: @mutable [ConformanceKey],
     conf_count: u64,
@@ -459,8 +459,8 @@ machine collect_used_sources_step(
     read_indices: @[u64],
     read_count: u64,
     idx: u64,
-    used_sources: @mutable [bool]
-) -> bool
+    used_sources: @mutable [bool8]
+) -> bool8
     requires idx <= read_count
     terminates by read_count - idx {
     match idx == read_count {
@@ -490,8 +490,8 @@ machine collect_used_sources_step(
 
 machine find_natural_fuel_lemmas_step(
     machines: @[MathMachineSpec],
-    used_sources: @[bool],
-    visited: @[bool],
+    used_sources: @[bool8],
+    visited: @[bool8],
     idx: u64,
     lemmas: @mutable [u64],
     lemma_count: u64
@@ -502,8 +502,8 @@ machine find_natural_fuel_lemmas_step(
         true -> CountOut { ok: true, count: lemma_count },
         false -> {
             let m: MathMachineSpec = machines[idx];
-            let match_source: bool = m.source_id < used_sources.length && used_sources[m.source_id];
-            let is_visited: bool = idx < visited.length && visited[idx];
+            let match_source: bool8 = m.source_id < used_sources.length && used_sources[m.source_id];
+            let is_visited: bool8 = idx < visited.length && visited[idx];
             match match_source && m.is_natural_fuel_lemma && m.is_proof_machine && !is_visited {
                 true ->
                     match lemma_count < lemmas.length {
@@ -529,9 +529,9 @@ public machine collect_demanded_mathematics_into(
     out_read_indices: @mutable [u64],
     out_conformances: @mutable [ConformanceKey],
     out_lemma_indices: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     missing: @mutable [u64],
-    used_sources: @mutable [bool]
+    used_sources: @mutable [bool8]
 ) -> MathClosureResult {
     match root_symbols.length == 0u64 && data_count == 0u64 && definition_count == 0u64 {
         true -> MathClosureResult {
@@ -612,7 +612,7 @@ public machine collect_demanded_mathematics_into(
                                                 rounds: closed.rounds
                                             },
                                         true -> {
-                                            let sources_ok: bool = collect_used_sources_step(machines, out_read_indices, closed.read_count, 0u64, used_sources);
+                                            let sources_ok: bool8 = collect_used_sources_step(machines, out_read_indices, closed.read_count, 0u64, used_sources);
                                             match sources_ok {
                                                 false ->
                                                     MathClosureResult {
@@ -687,9 +687,9 @@ public machine collect_demanded_mathematics(
     out_conformances: @mutable [ConformanceKey],
     out_lemma_indices: @mutable [u64]
 ) -> MathClosureResult {
-    mutable visited: [bool; 64];
+    mutable visited: [bool8; 64];
     mutable missing: [u64; 64];
-    mutable used_sources: [bool; 64];
+    mutable used_sources: [bool8; 64];
     collect_demanded_mathematics_into(
         machines,
         deps,

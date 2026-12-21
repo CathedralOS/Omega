@@ -10,7 +10,7 @@ use program_admission.omg;
 use provider_execution.omg;
 
 public machine precheck_rejoined_build_slice(
-    folded_under_providers: bool,
+    folded_under_providers: bool8,
     subject_validation: u8,
     reads: @[|checking_and_admission|::ConstantReadRow]
 ) -> |checking_and_admission|::SettlePrecheckOutcome {
@@ -20,13 +20,12 @@ public machine precheck_rejoined_build_slice(
 public machine admit_program_installation(
     calls: @[|program_admission|::ProgramCallSummary],
     call_count: u64,
-    allow_program_launch: bool,
+    allow_program_launch: bool8,
     binding_count: u64,
     table_count: u64,
-    has_supervisor_worker: bool
+    has_supervisor_worker: bool8
 ) -> |program_admission|::ProgramAdmissionResult
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     |program_admission|::admit_program_installation(calls, call_count, allow_program_launch, binding_count, table_count, has_supervisor_worker)
 }
 

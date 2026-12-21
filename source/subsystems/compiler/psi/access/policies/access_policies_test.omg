@@ -20,7 +20,7 @@ public machine run_psi_access_policies_test<const Test: PsiAccessPoliciesTestFn>
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -167,7 +167,7 @@ public machine test_boundary_reach_and_resource_capabilities()
     disjoint[1] = 30u64;
 
     let inter_len: u64 = |res|::reach_intersect(@a[..], @b[..], @mutable out[..]);
-    let inter_ok: bool = inter_len == 2u64 && out[0] == 5u64 && out[1] == 9u64;
+    let inter_ok: bool8 = inter_len == 2u64 && out[0] == 5u64 && out[1] == 9u64;
     let disjoint_len: u64 = |res|::reach_intersect(@a[..], @disjoint[..], @mutable out[..]);
 
     require_true(!|res|::boundary_service_reach_id_new(0u64).valid && |res|::boundary_service_reach_id_new(7u64).valid && !|res|::resource_profile_receipt_id_new(0u64).valid

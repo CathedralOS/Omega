@@ -6,7 +6,7 @@ public trait LeafOperationsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -36,8 +36,8 @@ machine ty_bool(
 
 machine ty_int(
     bits: u16,
-    signed: bool,
-    is_addr: bool
+    signed: bool8,
+    is_addr: bool8
 ) -> |lo|::ScalarTypeDesc {
     |lo|::ScalarTypeDesc {
         kind: |lo|::SCALAR_INTEGER,

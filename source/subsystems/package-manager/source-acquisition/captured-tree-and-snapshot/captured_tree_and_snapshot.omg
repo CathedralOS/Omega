@@ -9,7 +9,7 @@ use snapshot_metadata_and_custody.omg as sm;
 
 public machine captured_tree_bytes_are_valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |ct|::bytes_are_valid_utf8(bytes)
 }
 
@@ -17,7 +17,7 @@ public machine captured_tree_validate_git_retained_storage_custody(
     custody: |sm|::RetainedStorageCustody,
     expected_root_id: u64,
     expected_byte_limit: u64
-) -> bool {
+) -> bool8 {
     |sm|::validate_git_retained_storage_custody(custody, expected_root_id, expected_byte_limit)
 }
 

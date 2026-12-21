@@ -33,30 +33,30 @@ public data CapturedByteOwnerRow [copy] {
     segment_1: u64;
     segment_2: u64;
     segment_3: u64;
-    has_byte_owner: bool;
+    has_byte_owner: bool8;
     byte_owner_binding_id: u64;
 }
 
 public data ByteOwnerLookupResult [copy] {
-    found: bool;
+    found: bool8;
     byte_owner_binding_id: u64;
 }
 
 public data StructuralArgumentPresentation [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
-    validate_owned_claims: bool;
+    validate_owned_claims: bool8;
     owned_prefix_length: u64;
-    has_aggregate_backing: bool;
+    has_aggregate_backing: bool8;
     presented_structural_type: u64;
     updated_placed_access: u8;
 }
 
 public data OwnedDescriptorPresentation [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     presented_structural_type: u64;
-    memberships_rewritten: bool;
+    memberships_rewritten: bool8;
 }
 
 public data BoundaryScanResult [copy] {
@@ -65,24 +65,24 @@ public data BoundaryScanResult [copy] {
 }
 
 public data ProjectionDereferenceStep [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     resolved_referent_type: u64;
     output_structural_type: u64;
-    activates_aggregate_view: bool;
-    retains_placed: bool;
-    uses_collection_scalar_storage: bool;
+    activates_aggregate_view: bool8;
+    retains_placed: bool8;
+    uses_collection_scalar_storage: bool8;
 }
 
 public data ElementViewIndexStep [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
-    activates_element_aggregate_view: bool;
-    uses_shared_observation: bool;
+    activates_element_aggregate_view: bool8;
+    uses_shared_observation: bool8;
 }
 
 public data ObservationRootPlan [copy] {
-    appends_referent: bool;
+    appends_referent: bool8;
     access: u8;
 }
 
@@ -108,14 +108,14 @@ machine byte_owner_path_matches(
     target_segment_1: u64,
     target_segment_2: u64,
     target_segment_3: u64
-) -> bool {
+) -> bool8 {
     transition (row.path_length > PROJECTION_MAX_PATH_SEGMENTS || target_path_length > PROJECTION_MAX_PATH_SEGMENTS || row.path_length != target_path_length) {
         true -> false,
         false -> {
-            let match_0: bool = target_path_length < 1u64 || row.segment_0 == target_segment_0;
-            let match_1: bool = target_path_length < 2u64 || row.segment_1 == target_segment_1;
-            let match_2: bool = target_path_length < 3u64 || row.segment_2 == target_segment_2;
-            let match_3: bool = target_path_length < 4u64 || row.segment_3 == target_segment_3;
+            let match_0: bool8 = target_path_length < 1u64 || row.segment_0 == target_segment_0;
+            let match_1: bool8 = target_path_length < 2u64 || row.segment_1 == target_segment_1;
+            let match_2: bool8 = target_path_length < 3u64 || row.segment_2 == target_segment_2;
+            let match_3: bool8 = target_path_length < 4u64 || row.segment_3 == target_segment_3;
             match_0 && match_1 && match_2 && match_3
         }
     }
@@ -139,7 +139,7 @@ machine lookup_byte_owner_slice_loop(
         true -> ByteOwnerLookupResult { found: false, byte_owner_binding_id: 0u64 },
         false -> {
             let candidate: @CapturedByteOwnerRow = @rows[row_index];
-            let matched: bool = candidate.has_byte_owner && candidate.opaque_identity == target_identity && candidate.structural_type == target_structural_type
+            let matched: bool8 = candidate.has_byte_owner && candidate.opaque_identity == target_identity && candidate.structural_type == target_structural_type
                 && byte_owner_path_matches(candidate, target_path_length, target_segment_0, target_segment_1, target_segment_2, target_segment_3);
             transition (matched) {
                 true -> ByteOwnerLookupResult {
@@ -227,7 +227,7 @@ machine owned_prefix_length_slice_loop(
         true -> path_length,
         false -> {
             let kind: u8 = path[segment_index].kind;
-            let is_owned_step: bool = kind == |capture|::PATH_SEGMENT_FIELD || kind == |capture|::PATH_SEGMENT_FIXED_INDEX || kind == |capture|::PATH_SEGMENT_CASE;
+            let is_owned_step: bool8 = kind == |capture|::PATH_SEGMENT_FIELD || kind == |capture|::PATH_SEGMENT_FIXED_INDEX || kind == |capture|::PATH_SEGMENT_CASE;
             transition (!is_owned_step) {
                 true -> segment_index,
                 false -> owned_prefix_length_slice_loop(path, path_length, segment_index + 1u64)
@@ -242,25 +242,25 @@ public machine present_structural_argument_slice(
     path: @[|capture|::PathSegmentEntry],
     path_length: u64,
     argument_access: u8,
-    arrival_param_is_borrow: bool,
-    owned_claims_valid: bool,
+    arrival_param_is_borrow: bool8,
+    owned_claims_valid: bool8,
     expected_structural_type: u64,
     projected_structural_type: u64,
     tip_kind: u8,
     tip_view_structural_type: u64,
     tip_backing_structural_type: u64,
-    has_byte_region: bool,
-    has_placed: bool,
-    placed_backing_valid: bool,
+    has_byte_region: bool8,
+    has_placed: bool8,
+    placed_backing_valid: bool8,
     placed_access: u8,
-    placed_presentation_matches: bool,
-    expected_is_element_view: bool,
-    borrowed_referent_matches: bool
+    placed_presentation_matches: bool8,
+    expected_is_element_view: bool8,
+    borrowed_referent_matches: bool8
 ) -> StructuralArgumentPresentation
     requires path_length <= path.length {
     let owned_prefix: u64 = owned_prefix_length_slice_loop(path, path_length, 0u64);
-    let caller_owned_borrow: bool = argument_access != |origin_backings|::ACCESS_OWNED && arrival_param_is_borrow;
-    let must_validate_claims: bool = !caller_owned_borrow;
+    let caller_owned_borrow: bool8 = argument_access != |origin_backings|::ACCESS_OWNED && arrival_param_is_borrow;
+    let must_validate_claims: bool8 = !caller_owned_borrow;
     transition (must_validate_claims && !owned_claims_valid) {
         true ->
             StructuralArgumentPresentation {
@@ -273,11 +273,11 @@ public machine present_structural_argument_slice(
                 updated_placed_access: 0u8
             },
         false -> {
-            let has_region_tip: bool = tip_kind == |aggregate_views|::TIP_AGGREGATE;
-            let bad_region: bool = has_region_tip && (argument_access == |origin_backings|::ACCESS_OWNED || expected_structural_type != tip_view_structural_type
+            let has_region_tip: bool8 = tip_kind == |aggregate_views|::TIP_AGGREGATE;
+            let bad_region: bool8 = has_region_tip && (argument_access == |origin_backings|::ACCESS_OWNED || expected_structural_type != tip_view_structural_type
                 || projected_structural_type != tip_backing_structural_type);
-            let bad_byte_region: bool = has_byte_region && argument_access == |origin_backings|::ACCESS_OWNED;
-            let bad_placed: bool = has_placed && (!placed_backing_valid || argument_access == |origin_backings|::ACCESS_OWNED || !|origin_backings|::access_covers(
+            let bad_byte_region: bool8 = has_byte_region && argument_access == |origin_backings|::ACCESS_OWNED;
+            let bad_placed: bool8 = has_placed && (!placed_backing_valid || argument_access == |origin_backings|::ACCESS_OWNED || !|origin_backings|::access_covers(
                 placed_access,
                 argument_access
             ) || !placed_presentation_matches);
@@ -324,20 +324,20 @@ public machine present_structural_argument(
     path: @[|capture|::PathSegmentEntry; 4],
     path_length: u64,
     argument_access: u8,
-    arrival_param_is_borrow: bool,
-    owned_claims_valid: bool,
+    arrival_param_is_borrow: bool8,
+    owned_claims_valid: bool8,
     expected_structural_type: u64,
     projected_structural_type: u64,
     tip_kind: u8,
     tip_view_structural_type: u64,
     tip_backing_structural_type: u64,
-    has_byte_region: bool,
-    has_placed: bool,
-    placed_backing_valid: bool,
+    has_byte_region: bool8,
+    has_placed: bool8,
+    placed_backing_valid: bool8,
     placed_access: u8,
-    placed_presentation_matches: bool,
-    expected_is_element_view: bool,
-    borrowed_referent_matches: bool
+    placed_presentation_matches: bool8,
+    expected_is_element_view: bool8,
+    borrowed_referent_matches: bool8
 ) -> StructuralArgumentPresentation
     requires path_length <= PROJECTION_MAX_PATH_SEGMENTS {
     present_structural_argument_slice(
@@ -365,8 +365,8 @@ public machine present_structural_argument(
 public machine present_owned_descriptor(
     value_structural_type: u64,
     expected_structural_type: u64,
-    descriptor_transfer_matches: bool,
-    memberships_present_ok: bool
+    descriptor_transfer_matches: bool8,
+    memberships_present_ok: bool8
 ) -> OwnedDescriptorPresentation {
     transition (value_structural_type == expected_structural_type) {
         true ->
@@ -420,7 +420,7 @@ machine path_contains_referent_slice_loop(
     path: @[|capture|::PathSegmentEntry],
     path_length: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires path_length <= path.length && segment_index <= path_length
     terminates by path_length - segment_index {
     transition (segment_index == path_length) {
@@ -465,21 +465,21 @@ public machine check_storage_projection_authority(
 
 // Mirrors the early aggregate FixedArray element reroute in `resolve_reference_view_path_with_leaf_type`.
 public machine should_reroute_aggregate_array_loan(
-    has_aggregate_view: bool,
-    has_placed: bool,
-    has_array_loan: bool,
+    has_aggregate_view: bool8,
+    has_placed: bool8,
+    has_array_loan: bool8,
     remaining_length: u64,
     first_segment_kind: u8,
-    value_is_fixed_array: bool,
-    value_is_scalar_array: bool
-) -> bool {
+    value_is_fixed_array: bool8,
+    value_is_scalar_array: bool8
+) -> bool8 {
     !has_aggregate_view && !has_placed && has_array_loan && remaining_length > 0u64 && first_segment_kind == |capture|::PATH_SEGMENT_FIXED_INDEX
         && value_is_fixed_array && !value_is_scalar_array
 }
 
 machine find_projection_boundary_slice_loop(
     path: @[|capture|::PathSegmentEntry],
-    prefix_is_element_view: @[bool],
+    prefix_is_element_view: @[bool8],
     path_length: u64,
     segment_index: u64
 ) -> BoundaryScanResult
@@ -511,7 +511,7 @@ machine find_projection_boundary_slice_loop(
 // Mirrors the boundary scan for `Referent` or `ElementView` `FixedIndex` over caller slices.
 public machine find_projection_boundary_slice(
     path: @[|capture|::PathSegmentEntry],
-    prefix_is_element_view: @[bool],
+    prefix_is_element_view: @[bool8],
     path_length: u64
 ) -> BoundaryScanResult
     requires path_length <= path.length && path_length <= prefix_is_element_view.length {
@@ -520,7 +520,7 @@ public machine find_projection_boundary_slice(
 
 public machine find_projection_boundary(
     path: @[|capture|::PathSegmentEntry; 4],
-    prefix_is_element_view: @[bool; 4],
+    prefix_is_element_view: @[bool8; 4],
     path_length: u64
 ) -> BoundaryScanResult
     requires path_length <= PROJECTION_MAX_PATH_SEGMENTS {
@@ -531,7 +531,7 @@ machine prefix_has_representation_view_slice_loop(
     path: @[|capture|::PathSegmentEntry],
     prefix_length: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires prefix_length <= path.length && segment_index <= prefix_length
     terminates by prefix_length - segment_index {
     transition (segment_index == prefix_length) {
@@ -547,19 +547,19 @@ machine prefix_has_representation_view_slice_loop(
 
 // Mirrors `active_view` activation when encountering a `RepresentationView` segment over caller slices.
 public machine activates_representation_aggregate_view_slice(
-    has_existing_aggregate_view: bool,
+    has_existing_aggregate_view: bool8,
     path: @[|capture|::PathSegmentEntry],
     prefix_length: u64
-) -> bool
+) -> bool8
     requires prefix_length <= path.length {
     has_existing_aggregate_view || prefix_has_representation_view_slice_loop(path, prefix_length, 0u64)
 }
 
 public machine activates_representation_aggregate_view(
-    has_existing_aggregate_view: bool,
+    has_existing_aggregate_view: bool8,
     path: @[|capture|::PathSegmentEntry; 4],
     prefix_length: u64
-) -> bool
+) -> bool8
     requires prefix_length <= PROJECTION_MAX_PATH_SEGMENTS {
     activates_representation_aggregate_view_slice(has_existing_aggregate_view, @path[..], prefix_length)
 }
@@ -567,10 +567,10 @@ public machine activates_representation_aggregate_view(
 // Mirrors the `FixedIndex` boundary step over an `ElementView`.
 public machine step_element_view_index_boundary(
     element_view_access: u8,
-    has_required_access: bool,
+    has_required_access: bool8,
     required_access: u8,
     tip_kind: u8,
-    tip_view_is_element_view: bool
+    tip_view_is_element_view: bool8
 ) -> ElementViewIndexStep {
     transition (has_required_access && !|origin_backings|::access_covers(element_view_access, required_access)) {
         true ->
@@ -590,7 +590,7 @@ public machine step_element_view_index_boundary(
                         uses_shared_observation: false
                     },
                 false -> {
-                    let has_agg_tip: bool = tip_kind == |aggregate_views|::TIP_AGGREGATE;
+                    let has_agg_tip: bool8 = tip_kind == |aggregate_views|::TIP_AGGREGATE;
                     transition (has_agg_tip && !tip_view_is_element_view) {
                         true ->
                             ElementViewIndexStep {
@@ -617,27 +617,27 @@ public machine step_element_view_index_boundary(
 public machine step_referent_dereference_boundary(
     declared_referent_type: u64,
     authority_access: u8,
-    has_required_access: bool,
+    has_required_access: bool8,
     required_access: u8,
-    has_package_endpoint: bool,
+    has_package_endpoint: bool8,
     package_endpoint_type: u64,
-    is_final_segment: bool,
-    has_opened_call_reference: bool,
+    is_final_segment: bool8,
+    has_opened_call_reference: bool8,
     opened_call_referent_type: u64,
-    has_placed: bool,
-    placed_backing_valid: bool,
+    has_placed: bool8,
+    placed_backing_valid: bool8,
     placed_presentation_type: u64,
     placed_access: u8,
-    has_captured_aggregate_view: bool,
+    has_captured_aggregate_view: bool8,
     captured_view_structural_type: u64,
-    captured_view_fits: bool,
+    captured_view_fits: bool8,
     captured_view_backing_type: u64,
-    referent_compatible: bool,
-    has_collection_loan: bool,
-    has_nonempty_suffix: bool,
-    suffix_is_primitive_projection: bool
+    referent_compatible: bool8,
+    has_collection_loan: bool8,
+    has_nonempty_suffix: bool8,
+    suffix_is_primitive_projection: bool8
 ) -> ProjectionDereferenceStep {
-    let package_override: bool = has_package_endpoint && package_endpoint_type == declared_referent_type && is_final_segment;
+    let package_override: bool8 = has_package_endpoint && package_endpoint_type == declared_referent_type && is_final_segment;
     let referent_type: u64 = match package_override {
         true ->
             match has_placed {
@@ -666,7 +666,7 @@ public machine step_referent_dereference_boundary(
                 uses_collection_scalar_storage: false
             },
         false -> {
-            let uses_collection_scalar: bool = has_collection_loan && !has_captured_aggregate_view && has_nonempty_suffix && suffix_is_primitive_projection;
+            let uses_collection_scalar: bool8 = has_collection_loan && !has_captured_aggregate_view && has_nonempty_suffix && suffix_is_primitive_projection;
             transition (has_placed) {
                 true -> {
                     transition (!placed_backing_valid || placed_presentation_type != referent_type || !|origin_backings|::access_covers(
@@ -754,7 +754,7 @@ public machine step_referent_dereference_boundary(
 
 // Mirrors `observation_view_root`.
 public machine plan_observation_view_root(
-    source_is_reference_shape: bool
+    source_is_reference_shape: bool8
 ) -> ObservationRootPlan {
     ObservationRootPlan {
         appends_referent: source_is_reference_shape,

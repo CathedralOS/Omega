@@ -43,7 +43,7 @@ public data BranchExecutionRow [copy] {
 }
 
 public data CaseSearchResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -468,7 +468,7 @@ public machine format_case_work_tsv(
     psi_work_budget: u64,
     work_used: u64,
     work_schedule_label: @[u8],
-    has_fingerprint: bool,
+    has_fingerprint: bool8,
     program_fingerprint: @[u8; 32],
     branches: @[BranchExecutionRow]
 ) -> FormatResult {
@@ -565,7 +565,7 @@ public machine append_results_tsv_row(
 machine find_last_sep_loop(
     path: @[u8],
     idx: u64,
-    found: bool,
+    found: bool8,
     last_pos: u64
 ) -> CaseSearchResult
     requires idx <= path.length
@@ -586,7 +586,7 @@ machine find_last_dot_loop(
     path: @[u8],
     base: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     last_dot: u64
 ) -> CaseSearchResult
     requires base <= idx && idx <= path.length
@@ -615,8 +615,8 @@ public machine extract_file_stem(
         true -> TextSpan { start: 0u64, len: 0u64 },
         false -> {
             let name_len: u64 = path.length - base;
-            let is_dot: bool = name_len == 1u64 && path[base] == 46u8;
-            let is_dotdot: bool = name_len == 2u64 && path[base] == 46u8 && path[base + 1u64] == 46u8;
+            let is_dot: bool8 = name_len == 1u64 && path[base] == 46u8;
+            let is_dotdot: bool8 = name_len == 2u64 && path[base] == 46u8 && path[base + 1u64] == 46u8;
             match is_dot || is_dotdot {
                 true -> TextSpan { start: 0u64, len: 0u64 },
                 false -> {
@@ -667,8 +667,8 @@ machine cmp_spans(
     a: TextSpan,
     b: TextSpan
 ) -> u8 {
-    let a_ok: bool = a.start <= pool.length && a.len <= pool.length - a.start;
-    let b_ok: bool = b.start <= pool.length && b.len <= pool.length - b.start;
+    let a_ok: bool8 = a.start <= pool.length && a.len <= pool.length - a.start;
+    let b_ok: bool8 = b.start <= pool.length && b.len <= pool.length - b.start;
     match a_ok && b_ok {
         false -> CMP_LT,
         true -> {
@@ -843,7 +843,7 @@ public machine validate_distinct_case_names(
 // A crash or incomplete run can still have artifacts worth keeping.
 machine permits_artifact_retention(
     termination: |ep|::PsiTerminationKind
-) -> bool {
+) -> bool8 {
     match termination {
         |ep|::PsiTerminationKind::Unavailable -> false,
         |ep|::PsiTerminationKind::Failed -> false,
@@ -854,7 +854,7 @@ machine permits_artifact_retention(
 machine all_cases_retainable_loop(
     terminations: @[|ep|::PsiTerminationKind],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= terminations.length
     terminates by terminations.length - idx {
     transition {
@@ -865,9 +865,9 @@ machine all_cases_retainable_loop(
 }
 
 public machine should_retain_case_artifacts(
-    keep_artifacts: bool,
+    keep_artifacts: bool8,
     terminations: @[|ep|::PsiTerminationKind]
-) -> bool {
+) -> bool8 {
     keep_artifacts && terminations.length > 0u64 && all_cases_retainable_loop(terminations, 0u64)
 }
 

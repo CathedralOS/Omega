@@ -30,12 +30,12 @@ public data LayoutEntry [copy] {
 }
 
 public data ScalarFragmentResult [copy] {
-    ok: bool;
+    ok: bool8;
     fragment: ScalarFragment;
 }
 
 public data ContainerRange [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     end: u64;
 }
@@ -205,7 +205,7 @@ public machine scalar_fragment(
 public machine validate_fragment(
     materialization_len: u64,
     fragment: ScalarFragment
-) -> bool {
+) -> bool8 {
     let cw: u64 = fragment.container_width_bits;
     let w: u64 = fragment.width;
     transition (cw == 0u64 || cw > 64u64 || cw % 8u64 != 0u64) {
@@ -375,7 +375,7 @@ public machine apply_fragment(
     byte_order: u8,
     fragment: ScalarFragment,
     source_value: u64
-) -> bool {
+) -> bool8 {
     transition (byte_order > BYTE_ORDER_BIG || materialization_len > bytes.length || !validate_fragment(materialization_len, fragment)) {
         true -> false,
         false -> {

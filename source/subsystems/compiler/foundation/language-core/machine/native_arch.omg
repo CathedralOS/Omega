@@ -4,7 +4,7 @@
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -15,7 +15,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, idx <= a.length
         reaches none
         terminates by a.length - idx {
@@ -54,7 +54,7 @@ public const ABI_RISCV_LP64D: u8 = 7u8;
 public const ABI_INVALID: u8 = 255u8;
 
 public data TargetPlatformResult [copy] {
-    found: bool;
+    found: bool8;
     architecture: u8;
     object_format: u8;
 }
@@ -283,7 +283,7 @@ public const SEG_REG_FS: u8 = 4u8;
 public const SEG_REG_GS: u8 = 5u8;
 
 public data CodeResult [copy] {
-    found: bool;
+    found: bool8;
     code: u8;
 }
 
@@ -318,7 +318,7 @@ public const STATIC_INT_COUNT: u64 = 5u64;
 
 public machine static_interrupt_requires_service(
     op: u8
-) -> bool
+) -> bool8
     reaches none {
     op == STATIC_INT_INSTALL
 }
@@ -339,7 +339,7 @@ public const LAYOUT_QUERY_SIZE: u8 = 0u8;
 public const LAYOUT_QUERY_ALIGNMENT: u8 = 1u8;
 
 public data DataLayoutQueryResult [copy] {
-    found: bool;
+    found: bool8;
     kind: u8;
 }
 
@@ -367,9 +367,9 @@ public machine data_layout_query_target_name(
 
 public machine is_data_layout_query_spelling(
     target: @[u8],
-    target_symbol_valid: bool,
-    receiver_valid: bool
-) -> bool
+    target_symbol_valid: bool8,
+    receiver_valid: bool8
+) -> bool8
     reaches none {
     !target_symbol_valid && !receiver_valid && data_layout_query_from_name(target).found
 }

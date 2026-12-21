@@ -31,7 +31,7 @@ public machine select(
                 false -> {
                     let base: u64 = |text|::append_bytes(path, 0, prefix);
                     let end: u64 = |text|::append_bytes(path, base, relative);
-                    let windows: bool = prefix.length > 0 && prefix[0] != 47u8;
+                    let windows: bool8 = prefix.length > 0 && prefix[0] != 47u8;
                     transition base > end || end > path.length {
                         true -> Target::Invalid,
                         false -> Target::Selected {
@@ -49,7 +49,7 @@ public machine select(
 // stages beside the final component, including for nested imports.
 machine normalize(
     path: @mutable [u8],
-    windows: bool,
+    windows: bool8,
     name_start: u64,
     index: u64,
     end: u64
@@ -79,7 +79,7 @@ public machine stage(
     pool: @mutable [u8],
     replacement: @[u8],
     original: @mutable [u8]
-) -> bool {
+) -> bool8 {
     let body: |custody|::TextSpan = file.source;
     transition {
         body.start >= pool.length || body.len > pool.length - body.start || body.len > original.length -> false,

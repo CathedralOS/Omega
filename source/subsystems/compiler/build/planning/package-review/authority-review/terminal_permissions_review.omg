@@ -22,11 +22,11 @@ public const TP_ERR_CAPACITY: u8 = 12u8;
 
 // Mirrors `terminal_permissions.rs::project` entry context & empty-grants gate.
 public machine validate_terminal_permissions_context(
-    has_package: bool,
-    package_matches: bool,
-    has_target: bool,
-    target_matches: bool,
-    has_nonempty_grants: bool
+    has_package: bool8,
+    package_matches: bool8,
+    has_target: bool8,
+    target_matches: bool8,
+    has_nonempty_grants: bool8
 ) -> u8 {
     match !has_package || !package_matches || !has_target || !target_matches {
         true -> TP_ERR_CONTEXT_MISMATCH,
@@ -45,33 +45,33 @@ public machine validate_terminal_permissions_context(
 public data ServiceSignatureRow [copy] {
     callable_id_key: u64;
     formal_param_count: u32;
-    has_result: bool;
-    suspends: bool;
-    blocks: bool;
+    has_result: bool8;
+    suspends: bool8;
+    blocks: bool8;
     admitted_same_stack_bytes: u64;
-    promises_termination: bool;
+    promises_termination: bool8;
     termination_premise_count: u32;
 }
 
 public data SchemaMethodRow [copy] {
     requirement_id_key: u64;
     parameter_count: u32;
-    has_result: bool;
-    may_suspend: bool;
-    may_block: bool;
+    has_result: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
     admitted_same_stack_bytes: u64;
-    terminates_guarantee: bool;
+    terminates_guarantee: bool8;
     termination_premise_count: u32;
 }
 
 // Mirrors `terminal_permissions.rs::service_authority` progress checks.
 public machine validate_service_method_progress(
-    sig_promises_termination: bool,
+    sig_promises_termination: bool8,
     sig_premise_count: u32,
-    method_terminates_guarantee: bool,
+    method_terminates_guarantee: bool8,
     method_premise_count: u32
 ) -> u8 {
-    let bad: bool = sig_promises_termination != method_terminates_guarantee || method_premise_count != 0u32 || sig_premise_count != 0u32;
+    let bad: bool8 = sig_promises_termination != method_terminates_guarantee || method_premise_count != 0u32 || sig_premise_count != 0u32;
     match bad {
         true -> TP_ERR_PROGRESS_CONTRACT,
         _ -> TP_OK
@@ -85,8 +85,7 @@ machine search_sorted_sig(
     span: u64
 ) -> u64
     requires lo <= sigs.length && span <= sigs.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -159,10 +158,9 @@ machine lookup_sorted_sig_fast(
 machine has_duplicate_sig_key(
     sigs: @[ServiceSignatureRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sigs.length
-    terminates by sigs.length - idx
-{
+    terminates by sigs.length - idx {
     transition sigs.length >= 2u64 && idx < sigs.length - 1u64 {
         true ->
             match sigs[idx].callable_id_key >= sigs[idx + 1u64].callable_id_key {
@@ -174,13 +172,12 @@ machine has_duplicate_sig_key(
 }
 
 machine clear_used_flags(
-    used: @mutable [bool],
+    used: @mutable [bool8],
     n: u64,
     idx: u64
 )
     requires idx <= n && n <= used.length
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true -> {
             used[idx] = false;
@@ -196,7 +193,7 @@ machine clear_used_flags(
 public machine validate_service_method_inventory(
     sorted_signatures: @[ServiceSignatureRow],
     schema_methods: @[SchemaMethodRow],
-    used_scratch: @mutable [bool]
+    used_scratch: @mutable [bool8]
 ) -> u8 {
     match has_duplicate_sig_key(sorted_signatures, 0u64) {
         true -> TP_ERR_DUPLICATE_CALLABLE_ID,
@@ -217,12 +214,11 @@ public machine validate_service_method_inventory(
     machine walk_methods(
         sigs: @[ServiceSignatureRow],
         methods: @[SchemaMethodRow],
-        used: @mutable [bool],
+        used: @mutable [bool8],
         idx: u64
     ) -> u8
         requires idx <= methods.length && sigs.length == methods.length && sigs.length <= used.length
-        terminates by methods.length - idx
-    {
+        terminates by methods.length - idx {
         transition idx < methods.length {
             true -> {
                 let m: SchemaMethodRow = methods[idx];
@@ -234,7 +230,7 @@ public machine validate_service_method_inventory(
                             _ -> {
                                 used[slot] = true;
                                 let s: ServiceSignatureRow = sigs[slot];
-                                let sig_mismatch: bool = s.formal_param_count != m.parameter_count || s.has_result != m.has_result || s.suspends != m.may_suspend
+                                let sig_mismatch: bool8 = s.formal_param_count != m.parameter_count || s.has_result != m.has_result || s.suspends != m.may_suspend
                                     || s.blocks != m.may_block || s.admitted_same_stack_bytes != m.admitted_same_stack_bytes;
                                 match sig_mismatch {
                                     true -> TP_ERR_SIGNATURE_MISMATCH,
@@ -293,12 +289,11 @@ public machine match_unique_calling_application(
         first_idx: u64
     ) -> CallingAppMatchResult
         requires idx <= apps.length
-        terminates by apps.length - idx
-    {
+        terminates by apps.length - idx {
         transition idx < apps.length {
             true -> {
                 let a: CallingApplicationSummary = apps[idx];
-                let hit: bool = a.requirement_id_key == q.requirement_id_key && a.abi_tag == q.abi_tag && a.report_fingerprint == q.report_fingerprint
+                let hit: bool8 = a.requirement_id_key == q.requirement_id_key && a.abi_tag == q.abi_tag && a.report_fingerprint == q.report_fingerprint
                     && |ar|::bytes_eq(@a.commitment[..], @q.commitment[..]) && |ar|::bytes_eq(@a.promise[..], @q.promise[..]);
                 match hit {
                     true ->
@@ -334,10 +329,9 @@ machine perms_sorted_loop(
     rows: @[TerminalPermissionRow],
     n: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires n <= rows.length && pos <= n
-    terminates by n - pos
-{
+    terminates by n - pos {
     transition pos < n {
         false -> true,
         true ->
@@ -358,8 +352,7 @@ machine perm_sift_down(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -395,8 +388,7 @@ machine perm_heapify_loop(
     heap_size: u64
 )
     requires heap_size <= rows.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         false -> {},
         true -> {
@@ -412,8 +404,7 @@ machine perm_extract_loop(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -432,8 +423,7 @@ machine sort_permissions(
     n: u64,
     i: u64
 )
-    requires n <= rows.length && i <= n
-{
+    requires n <= rows.length && i <= n {
     match n > 1u64 && !perms_sorted_loop(@rows[..], n, 1u64) {
         true -> {
             perm_heapify_loop(rows, n / 2u64, n);
@@ -447,10 +437,9 @@ machine has_dup_permission(
     rows: @[TerminalPermissionRow],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= n && n <= rows.length
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition n >= 2u64 && idx < n - 1u64 {
         true ->
             match rows[idx].requirement_key == rows[idx + 1u64].requirement_key {
@@ -467,8 +456,7 @@ public machine sort_and_check_distinct_permissions(
     perms: @mutable [TerminalPermissionRow],
     count: u64
 ) -> u8
-    requires count <= perms.length
-{
+    requires count <= perms.length {
     sort_permissions(perms, count, 0u64);
     match has_dup_permission(@perms[..], count, 0u64) {
         true -> TP_ERR_DUPLICATE_PERMISSION,

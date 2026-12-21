@@ -74,21 +74,21 @@ public data ResolvedConstants [copy] {
 
 public machine symbol_key_valid(
     s: SymbolKey
-) -> bool {
+) -> bool8 {
     s.generation != 0u32
 }
 
 public machine symbol_key_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
 public machine symbol_key_lt(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
 
@@ -98,7 +98,7 @@ machine find_deferred_recipe(
     owner: SymbolKey,
     carrier: u32,
     expression: u32
-) -> bool {
+) -> bool8 {
     match view.recipe_count <= 16u64 {
         true -> scan(view, 0u64, view.recipe_count, site, owner, carrier, expression),
         _ -> false
@@ -112,7 +112,7 @@ machine find_deferred_recipe(
         owner: SymbolKey,
         carrier: u32,
         expression: u32
-    ) -> bool
+    ) -> bool8
         requires recipe_count <= 16u64 && recipe_index <= recipe_count
         terminates by recipe_count - recipe_index {
         transition recipe_index < recipe_count {
@@ -129,12 +129,12 @@ machine find_deferred_recipe(
 }
 
 data WantedInsertOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 data WantedLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -268,7 +268,7 @@ public machine resolve_constant_inputs_into(
     values: @[ValueInputs],
     const_decls: @[ConstDeclEntry],
     wanted_scratch: @mutable [SymbolKey],
-    found_scratch: @mutable [bool],
+    found_scratch: @mutable [bool8],
     out_handles: @mutable [u32],
     out_summary: @mutable ResolvedConstantsSummary
 ) -> u8 {
@@ -351,13 +351,13 @@ public machine resolve_constant_inputs_into(
                                 }
                             },
                             _ -> {
-                                let valid_static: bool = symbol_key_valid(row.owner) && row.owner.arena_index < view.max_symbol_index && row.site != 0u32
+                                let valid_static: bool8 = symbol_key_valid(row.owner) && row.owner.arena_index < view.max_symbol_index && row.site != 0u32
                                     && row.site <= view.max_type_ref && row.expression != 0u32 && row.expression <= view.max_expression && row.carrier != 0u32
                                     && row.carrier <= view.max_type_ref;
                                 match !valid_static {
                                     true -> CollectRes { status: PREP_ERR_INVALID_STATIC_ARG, count: count },
                                     _ -> {
-                                        let deferred_ok: bool = row.targets != TARGET_DEFERRED || find_deferred_recipe(
+                                        let deferred_ok: bool8 = row.targets != TARGET_DEFERRED || find_deferred_recipe(
                                             view,
                                             row.site,
                                             row.owner,
@@ -389,7 +389,7 @@ public machine resolve_constant_inputs_into(
     }
 
     machine init_found(
-        found: @mutable [bool],
+        found: @mutable [bool8],
         slot_index: u64,
         slot_count: u64
     )
@@ -408,7 +408,7 @@ public machine resolve_constant_inputs_into(
         wanted: @[SymbolKey],
         wanted_count: u64,
         const_decls: @[ConstDeclEntry],
-        found_scratch: @mutable [bool],
+        found_scratch: @mutable [bool8],
         out_handles: @mutable [u32],
         out_summary: @mutable ResolvedConstantsSummary
     ) -> u8
@@ -434,7 +434,7 @@ public machine resolve_constant_inputs_into(
         wanted_count: u64,
         const_decls: @[ConstDeclEntry],
         decl_index: u64,
-        found_scratch: @mutable [bool],
+        found_scratch: @mutable [bool8],
         out_handles: @mutable [u32],
         remaining: u64
     ) -> u64
@@ -467,7 +467,7 @@ public machine resolve_constant_inputs(
     out: @mutable ResolvedConstants
 ) -> u8 {
     mutable wanted_scratch: [SymbolKey; 64];
-    mutable found_scratch: [bool; 64];
+    mutable found_scratch: [bool8; 64];
     mutable summary: ResolvedConstantsSummary;
     let status: u8 = resolve_constant_inputs_into(
         view,

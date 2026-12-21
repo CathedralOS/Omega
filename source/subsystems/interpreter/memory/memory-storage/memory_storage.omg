@@ -41,7 +41,7 @@ public data SlotAndLeaseOutcome [copy] {
 public data LoanIdentityAndCustodyOutcome [copy] {
     status: u8;
     detail_code: u8;
-    loans_alias: bool;
+    loans_alias: bool8;
 }
 
 public data ByteSequenceWriteOutcome [copy] {
@@ -63,7 +63,7 @@ public data ElementViewAndRepOutcome [copy] {
 public data ArrayRecordAndStorageOutcome [copy] {
     status: u8;
     live_binding_token: u64;
-    cow_copied_backing: bool;
+    cow_copied_backing: bool8;
     leaf_dim0: u64;
     leaf_dim1: u64;
     leaf_dim2: u64;
@@ -159,7 +159,7 @@ public machine admit_scalar_loan_identity_and_custody(
     host_identity: u64,
     resident_transfer: |rc|::ResidentTransferInput
 ) -> LoanIdentityAndCustodyOutcome {
-    let loans_alias: bool = |ss|::scalar_loan_may_alias(first_loan, second_loan);
+    let loans_alias: bool8 = |ss|::scalar_loan_may_alias(first_loan, second_loan);
     let reserved_ids: [u64; 2] = [10u64, 20u64];
     let reserve_status: u8 = |si|::validate_reserve_host_at_cursor(@reserved_ids[..], 2u64, true, 100u64, true, 101u64, host_identity);
     let empty_claims: [|rc|::ProjectedClaimEntry; 0] = [];
@@ -396,10 +396,10 @@ public machine bind_constructor_claims_with_scratch(
     result_slot: u64,
     transported: @[|rcon|::TransportedClaim],
     result_claims: @[|rcon|::ResultClaimSpec],
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     out_bound: @mutable [|rcon|::BoundClaimRow],
-    consumed_scratch: @mutable [bool]
+    consumed_scratch: @mutable [bool8]
 ) -> |rcon|::BindClaimsOutcome {
     |rcon|::bind_constructor_claims_with_scratch(
         origin,
@@ -418,7 +418,7 @@ public machine retained_insert_region_in_slices(
     whole_slots: @mutable [u64],
     regions: @mutable [|sstor|::RetainedRegion],
     region: |sstor|::RetainedRegion
-) -> bool {
+) -> bool8 {
     |sstor|::retained_insert_region_in_slices(header, whole_slots, regions, region)
 }
 
@@ -427,7 +427,7 @@ public machine retained_reference_is_retained_in_slices(
     whole_slots: @[u64],
     regions: @[|sstor|::RetainedRegion],
     query: |sstor|::RefHome
-) -> bool {
+) -> bool8 {
     |sstor|::retained_reference_is_retained_in_slices(header, whole_slots, regions, query)
 }
 
@@ -436,7 +436,7 @@ public machine retained_view_is_retained_in_slices(
     whole_slots: @[u64],
     regions: @[|sstor|::RetainedRegion],
     query: |sstor|::RefHome
-) -> bool {
+) -> bool8 {
     |sstor|::retained_view_is_retained_in_slices(header, whole_slots, regions, query)
 }
 
@@ -445,7 +445,7 @@ public machine retained_insert_frame_array_in_slices(
     frame_arrays: @mutable [|sstor|::FrameArrayEntry],
     depth: u64,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     |sstor|::retained_insert_frame_array_in_slices(header, frame_arrays, depth, slot_id)
 }
 
@@ -471,7 +471,7 @@ public machine sab_remove_slice(
     header: @mutable |sab|::ScalarArrayBindingHeader,
     rows: @mutable [|sab|::PackedBindingRow],
     slot_id: u64
-) -> bool {
+) -> bool8 {
     |sab|::sab_remove_slice(header, rows, slot_id)
 }
 
@@ -521,7 +521,7 @@ public machine sab_retains_retired_slice(
     header: @|sab|::ScalarArrayBindingHeader,
     rows: @[|sab|::PackedBindingRow],
     slot_id: u64
-) -> bool {
+) -> bool8 {
     |sab|::sab_retains_retired_slice(header, rows, slot_id)
 }
 
@@ -529,7 +529,7 @@ public machine retained_whole_contains_in_slices(
     header: @|sstor|::RetainedTrackerHeader,
     whole_slots: @[u64],
     identity: u64
-) -> bool {
+) -> bool8 {
     |sstor|::retained_whole_contains_in_slices(header, whole_slots, identity)
 }
 
@@ -537,7 +537,7 @@ public machine retained_insert_whole_in_slices(
     header: @mutable |sstor|::RetainedTrackerHeader,
     whole_slots: @mutable [u64],
     identity: u64
-) -> bool {
+) -> bool8 {
     |sstor|::retained_insert_whole_in_slices(header, whole_slots, identity)
 }
 
@@ -546,7 +546,7 @@ public machine retained_retains_identity_in_slices(
     whole_slots: @[u64],
     regions: @[|sstor|::RetainedRegion],
     identity: u64
-) -> bool {
+) -> bool8 {
     |sstor|::retained_retains_identity_in_slices(header, whole_slots, regions, identity)
 }
 
@@ -555,6 +555,6 @@ public machine retained_contains_frame_array_in_slices(
     frame_arrays: @[|sstor|::FrameArrayEntry],
     depth: u64,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     |sstor|::retained_contains_frame_array_in_slices(header, frame_arrays, depth, slot_id)
 }

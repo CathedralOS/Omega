@@ -32,12 +32,12 @@ public data DomainDeclRow [copy] {
 }
 
 public data DomainLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data FamilySlice [copy] {
-    matched: bool;
+    matched: bool8;
     start: u64;
     len: u64;
 }
@@ -45,7 +45,7 @@ public data FamilySlice [copy] {
 /// 1:1 port of `validation::validate_roster`: requires strictly ascending rows.
 public machine validate_roster_canonical(
     rows: @[RosterRow]
-) -> bool {
+) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
         _ -> check(rows, rows[0u64], 1u64)
@@ -54,7 +54,7 @@ public machine validate_roster_canonical(
     machine row_lt(
         a: RosterRow,
         b: RosterRow
-    ) -> bool {
+    ) -> bool8 {
         a.subject_kind < b.subject_kind || (a.subject_kind == b.subject_kind && a.subject_id < b.subject_id) || (a.subject_kind == b.subject_kind
             && a.subject_id == b.subject_id && a.domain_kind < b.domain_kind) || (a.subject_kind == b.subject_kind && a.subject_id == b.subject_id
             && a.domain_kind == b.domain_kind && a.domain_id < b.domain_id)
@@ -64,7 +64,7 @@ public machine validate_roster_canonical(
         rows: @[RosterRow],
         prev: RosterRow,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -81,7 +81,7 @@ public machine validate_roster_canonical(
 }
 
 data CountFitResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -101,7 +101,7 @@ public machine transport_scalar_bindings(
 
     machine facts_non_decreasing(
         facts: @[ScalarFactRow]
-    ) -> bool {
+    ) -> bool8 {
         match facts.length <= 1u64 {
             true -> true,
             false -> check_facts(facts, 1u64)
@@ -110,7 +110,7 @@ public machine transport_scalar_bindings(
         machine check_facts(
             facts: @[ScalarFactRow],
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx >= 1u64 && idx <= facts.length
             terminates by facts.length - idx {
             transition idx < facts.length {
@@ -154,7 +154,7 @@ public machine transport_scalar_bindings(
         bi: u64,
         counted: u64,
         cap: u64
-    ) -> bool
+    ) -> bool8
         requires bi <= bindings.length && counted <= cap
         terminates by bindings.length - bi {
         transition bi < bindings.length {
@@ -283,13 +283,13 @@ public machine transport_scalar_bindings(
 /// Returns true iff `domains` are densely 1-based (`domains[i].id == i + 1`).
 public machine structural_domains_are_dense(
     domains: @[DomainDeclRow]
-) -> bool {
+) -> bool8 {
     check(domains, 0u64)
 
     machine check(
         domains: @[DomainDeclRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= domains.length
         terminates by domains.length - idx {
         transition idx < domains.length {
@@ -306,7 +306,7 @@ public machine structural_domains_are_dense(
 /// 1:1 port of the dense O(1) / sparse `exactly_one` structural domain lookup in `service.rs`.
 public machine unique_structural_domain(
     domains: @[DomainDeclRow],
-    dense: bool,
+    dense: bool8,
     domain_id: u64
 ) -> DomainLookup {
     match dense {
@@ -402,7 +402,7 @@ public machine strip_carrier_qualified_identity(
         offset: u64,
         needle: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= haystack.length
         requires needle.length <= haystack.length - offset
         requires idx <= needle.length
@@ -469,7 +469,7 @@ public machine strip_carrier_qualified_identity(
         start: u64,
         len: u64,
         expected: u64
-    ) -> bool
+    ) -> bool8
         requires start <= bytes.length
         requires len <= bytes.length - start {
         match len == 0u64 || start >= bytes.length {
@@ -492,7 +492,7 @@ public machine strip_carrier_qualified_identity(
             offset: u64,
             acc: u64,
             expected: u64
-        ) -> bool
+        ) -> bool8
             requires start <= bytes.length
             requires len <= bytes.length - start
             requires offset <= len

@@ -16,20 +16,20 @@ public data ShiftAxiom [copy] {
     operand_id: u64;
     value_bits: u16;
     count_bits: u16;
-    count_is_signed: bool;
-    has_inline_count: bool;
+    count_is_signed: bool8;
+    has_inline_count: bool8;
     inline_count: i64;
     count_term_id: u64;
 }
 
 public data ShiftStepWitness [copy] {
     definition_axiom: u64;
-    has_count_axiom: bool;
+    has_count_axiom: bool8;
     count_axiom: u64;
 }
 
 public data ShiftChainResult [copy] {
-    ok: bool;
+    ok: bool8;
     err_code: u8;
     step_count: u64;
     total_left: u64;
@@ -56,7 +56,7 @@ public data ShiftChainResult [copy] {
 
 public machine is_fixed_native_bits(
     bits: u16
-) -> bool {
+) -> bool8 {
     bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16
 }
 
@@ -64,7 +64,7 @@ machine steps_strictly_ascending(
     steps: @[ShiftStepWitness],
     index: u64,
     prev_axiom: u64
-) -> bool
+) -> bool8
     requires index <= steps.length
     terminates by steps.length - index {
     match index == steps.length {
@@ -207,11 +207,11 @@ machine check_shift_steps(
                     },
                 false -> {
                     let ax: ShiftAxiom = axioms[def_idx];
-                    let is_left: bool = match ax.kind {
+                    let is_left: bool8 = match ax.kind {
                         ShiftAxiomKind::ExactShiftLeft -> true,
                         _ -> false
                     };
-                    let is_right: bool = match ax.kind {
+                    let is_right: bool8 = match ax.kind {
                         ShiftAxiomKind::ExactShiftRight -> true,
                         _ -> false
                     };
@@ -292,7 +292,7 @@ machine check_shift_steps(
                                                                     },
                                                                 false -> {
                                                                     let cax: ShiftAxiom = axioms[step.count_axiom];
-                                                                    let is_eq_lit: bool = match cax.kind {
+                                                                    let is_eq_lit: bool8 = match cax.kind {
                                                                         ShiftAxiomKind::EqualLiteral -> true,
                                                                         _ -> false
                                                                     };
@@ -343,7 +343,7 @@ machine finish_shift_step(
     seen: @mutable [u64],
     seen_len: u64,
     next_id: u64,
-    is_left: bool,
+    is_left: bool8,
     count_val: i64,
     step_index: u64,
     total_left: u64,

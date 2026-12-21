@@ -32,7 +32,7 @@ public machine with_review_evidence_bufs<const Test: ReviewEvidenceTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -1393,7 +1393,7 @@ public machine test_public_data_domains_and_trait_requirement_surface(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length != b.length {
         true -> false,
         false -> step(a, b, 0u64)
@@ -1403,7 +1403,7 @@ machine bytes_eq(
         x: @[u8],
         y: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && i <= x.length
         terminates by x.length - i {
         transition i < x.length {

@@ -12,7 +12,7 @@ public trait EntryObservationTests {
 }
 
 machine expect(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -34,7 +34,7 @@ public machine test_selected_element_after_exclusive_call()
 }
 
 machine exercise(
-    writes: bool
+    writes: bool8
 )
     crashes? Trap {
     mutable program: |ir|::LoweredProgram;

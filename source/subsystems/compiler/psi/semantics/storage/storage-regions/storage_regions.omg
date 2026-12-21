@@ -14,8 +14,8 @@ public data StorageStep [copy] {
 
 public data StoragePath [copy] {
     static_length: u64;
-    indirect: bool;
-    write_supported: bool;
+    indirect: bool8;
+    write_supported: bool8;
 }
 
 public data WriteRegion [copy] {
@@ -27,7 +27,7 @@ public data WriteRegion [copy] {
 // A declared region carries no captured address, even for a direct path.
 public data DeclaredRegion [copy] {
     case Unavailable;
-    case Ready(storage_count: u64, descriptor_count: u64, indirect: bool);
+    case Ready(storage_count: u64, descriptor_count: u64, indirect: bool8);
 }
 
 // The first runtime selector ends the static prefix. Later crossings
@@ -42,8 +42,8 @@ public machine storage_path(
         path: @[StorageStep],
         position: u64,
         length: u64,
-        indirect: bool,
-        supported: bool
+        indirect: bool8,
+        supported: bool8
     ) -> StoragePath
         requires length <= position && position <= path.length
         terminates by path.length - position {
@@ -96,8 +96,8 @@ public machine declared_reference_region(
         path: @[StorageStep],
         position: u64,
         storage_count: u64,
-        bounded: bool,
-        indirect: bool
+        bounded: bool8,
+        indirect: bool8
     ) -> DeclaredRegion
         requires storage_count <= position && position <= path.length
         terminates by path.length - position {
@@ -125,14 +125,14 @@ public machine declared_reference_region(
 // A case must be followed immediately by its payload field.
 public machine canonical_storage_region_shape_valid(
     path: @[StorageStep]
-) -> bool {
+) -> bool8 {
     walk(path, 0u64, false)
 
     machine walk(
         path: @[StorageStep],
         position: u64,
-        active_case: bool
-    ) -> bool
+        active_case: bool8
+    ) -> bool8
         requires position <= path.length
         terminates by path.length - position {
         transition position == path.length {

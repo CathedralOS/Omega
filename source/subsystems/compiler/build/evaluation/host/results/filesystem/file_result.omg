@@ -64,7 +64,7 @@ public data FileErrorCases [copy] {
 public data FileResultAdmission [copy] {
     status: u8;
     success_path_kind: u8;
-    requires_file_operand: bool;
+    requires_file_operand: bool8;
     error_cases: FileErrorCases;
 }
 
@@ -87,18 +87,18 @@ public machine empty_file_error_cases(
 
 public machine operation_requires_file_operand(
     operation: u8
-) -> bool {
+) -> bool8 {
     operation == FILESYSTEM_OPERATION_READ_FILE || operation == FILESYSTEM_OPERATION_CLOSE_FILE
 }
 
 public machine classify_success_path(
     operation: u8,
     ok_field_count: u64,
-    first_field_is_word: bool,
-    first_field_is_valid_file_handle: bool
+    first_field_is_word: bool8,
+    first_field_is_valid_file_handle: bool8
 ) -> u8 {
-    let is_word_read: bool = operation == FILESYSTEM_OPERATION_READ_FILE || operation == FILESYSTEM_OPERATION_READ_ALL || operation == FILESYSTEM_OPERATION_MEMORY_READ;
-    let is_unit_operation: bool = operation == FILESYSTEM_OPERATION_WRITE_ALL || operation == FILESYSTEM_OPERATION_CREATE_DIRECTORY || operation == FILESYSTEM_OPERATION_CLOSE_FILE
+    let is_word_read: bool8 = operation == FILESYSTEM_OPERATION_READ_FILE || operation == FILESYSTEM_OPERATION_READ_ALL || operation == FILESYSTEM_OPERATION_MEMORY_READ;
+    let is_unit_operation: bool8 = operation == FILESYSTEM_OPERATION_WRITE_ALL || operation == FILESYSTEM_OPERATION_CREATE_DIRECTORY || operation == FILESYSTEM_OPERATION_CLOSE_FILE
         || operation == FILESYSTEM_OPERATION_MEMORY_WRITE;
     match is_word_read && ok_field_count == 1u64 && first_field_is_word {
         true -> SUCCESS_PATH_WORD_FIELD,
@@ -300,8 +300,7 @@ machine scan_error_kind_cases(
 ) -> FileErrorCases
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     match candidate_index < candidate_count {
         true -> {
             let next_cases: FileErrorCases = record_error_case(accumulated, candidates[candidate_index]);
@@ -314,16 +313,15 @@ machine scan_error_kind_cases(
 public machine admit_file_result(
     operation: u8,
     ok_field_count: u64,
-    first_field_is_word: bool,
-    first_field_is_valid_file_handle: bool,
-    has_valid_owned_file_operand: bool,
+    first_field_is_word: bool8,
+    first_field_is_valid_file_handle: bool8,
+    has_valid_owned_file_operand: bool8,
     error_candidates: @[ErrorKindCaseCandidate],
     error_candidate_count: u64
 ) -> FileResultAdmission
-    requires error_candidate_count <= error_candidates.length
-{
+    requires error_candidate_count <= error_candidates.length {
     let path_kind: u8 = classify_success_path(operation, ok_field_count, first_field_is_word, first_field_is_valid_file_handle);
-    let needs_operand: bool = operation_requires_file_operand(operation);
+    let needs_operand: bool8 = operation_requires_file_operand(operation);
     match path_kind == 255u8 {
         true ->
             FileResultAdmission {

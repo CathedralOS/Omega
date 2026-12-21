@@ -18,47 +18,47 @@ public const CARRIER_SCALAR_ARRAY: u32 = 0u32;
 public const CARRIER_OPAQUE_DESCRIPTOR: u32 = 1u32;
 
 public data CarrierPartitionEntry [copy] {
-    in_opaque_values: bool;
-    in_scalar_arrays: bool;
-    descriptor_matches_parameter: bool;
+    in_opaque_values: bool8;
+    in_scalar_arrays: bool8;
+    descriptor_matches_parameter: bool8;
 }
 
 public data CallArgumentRouteOutcome [copy] {
     status: u32;
     carrier_kind: u32;
-    records_opened_owner: bool;
+    records_opened_owner: bool8;
 }
 
 public data ElementViewAccessOutcome [copy] {
     status: u32;
-    skip_binding: bool;
+    skip_binding: bool8;
     effective_access: u32;
 }
 
 public data ComponentReferenceHeaderCheck [copy] {
-    has_reference_sources: bool;
-    result_claims_empty: bool;
-    result_projected_qualifications_empty: bool;
-    shape_is_reference: bool;
-    zeroed_leaves_empty: bool;
+    has_reference_sources: bool8;
+    result_claims_empty: bool8;
+    result_projected_qualifications_empty: bool8;
+    shape_is_reference: bool8;
+    zeroed_leaves_empty: bool8;
 }
 
 public data ComponentReferenceCandidate [copy] {
-    is_parameter_source: bool;
+    is_parameter_source: bool8;
     argument_access: u32;
-    identity_matches: bool;
-    path_prefix_matches: bool;
+    identity_matches: bool8;
+    path_prefix_matches: bool8;
 }
 
 public data ComponentReferenceSourceMatch [copy] {
-    found: bool;
+    found: bool8;
     selected_candidate_index: u64;
 }
 
 public machine call_access_covers(
     source_access: u32,
     required_access: u32
-) -> bool {
+) -> bool8 {
     match source_access <= ARG_ACCESS_WRITE_ONLY_BORROW && required_access <= ARG_ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
@@ -90,7 +90,7 @@ machine scan_carrier_partition(
                 true -> CALL_ARG_ERR_MALFORMED,
                 false -> {
                     let entry: CarrierPartitionEntry = entries[entry_index];
-                    let exactly_one: bool = (entry.in_opaque_values && !entry.in_scalar_arrays) || (!entry.in_opaque_values && entry.in_scalar_arrays);
+                    let exactly_one: bool8 = (entry.in_opaque_values && !entry.in_scalar_arrays) || (!entry.in_opaque_values && entry.in_scalar_arrays);
                     match !exactly_one {
                         true -> CALL_ARG_ERR_MALFORMED,
                         false ->
@@ -126,12 +126,12 @@ public machine validate_carrier_partition(
 public machine classify_structural_call_argument(
     parameter_access: u32,
     argument_access: u32,
-    argument_path_is_empty: bool,
-    argument_ends_with_referent: bool,
-    is_literal_scalar_array: bool,
-    has_opened_public_argument: bool,
-    public_type_matches: bool,
-    public_access_matches_argument: bool
+    argument_path_is_empty: bool8,
+    argument_ends_with_referent: bool8,
+    is_literal_scalar_array: bool8,
+    has_opened_public_argument: bool8,
+    public_type_matches: bool8,
+    public_access_matches_argument: bool8
 ) -> CallArgumentRouteOutcome {
     match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
         true -> CallArgumentRouteOutcome {
@@ -174,29 +174,29 @@ public machine classify_structural_call_argument(
 }
 
 public machine validate_direct_borrowed_rebinding(
-    parameter_type_matches_resolved: bool,
-    is_view_descriptor_parameter: bool,
+    parameter_type_matches_resolved: bool8,
+    is_view_descriptor_parameter: bool8,
     parameter_access: u32,
     argument_access: u32,
-    parameter_qualifications_empty: bool,
-    all_projected_are_resolved_element_memberships: bool,
-    resolved_qualifications_empty: bool
-) -> bool {
+    parameter_qualifications_empty: bool8,
+    all_projected_are_resolved_element_memberships: bool8,
+    resolved_qualifications_empty: bool8
+) -> bool8 {
     parameter_type_matches_resolved && is_view_descriptor_parameter && parameter_access == argument_access && (parameter_access == ARG_ACCESS_SHARED_BORROW
         || parameter_access == ARG_ACCESS_MUTABLE_BORROW) && parameter_qualifications_empty && all_projected_are_resolved_element_memberships
         && resolved_qualifications_empty
 }
 
 public machine resolve_element_view_argument_access(
-    is_borrowed_storage_parameter: bool,
-    has_borrowed_storage_ceiling: bool,
+    is_borrowed_storage_parameter: bool8,
+    has_borrowed_storage_ceiling: bool8,
     borrowed_storage_ceiling_access: u32,
     parameter_access: u32,
     argument_access: u32,
-    parameter_type_matches_resolved: bool,
-    owned_multiplicity_matches: bool,
+    parameter_type_matches_resolved: bool8,
+    owned_multiplicity_matches: bool8,
     view_access: u32,
-    direct_rebinding_valid: bool
+    direct_rebinding_valid: bool8
 ) -> ElementViewAccessOutcome {
     match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
         true -> ElementViewAccessOutcome {
@@ -277,11 +277,11 @@ public machine validate_component_reference_return_header(
 }
 
 public machine validate_component_reference_actual_view(
-    has_placed: bool,
-    has_aggregate_view: bool,
-    has_byte_region: bool,
-    has_byte_owner: bool,
-    has_collection_loan: bool
+    has_placed: bool8,
+    has_aggregate_view: bool8,
+    has_byte_region: bool8,
+    has_byte_owner: bool8,
+    has_collection_loan: bool8
 ) -> u32 {
     match has_placed || has_aggregate_view || has_byte_region || has_byte_owner || has_collection_loan {
         true -> CALL_ARG_ERR_UNSUPPORTED_VARIANT,

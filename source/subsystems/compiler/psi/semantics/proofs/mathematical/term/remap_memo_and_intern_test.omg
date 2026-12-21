@@ -15,7 +15,7 @@ public trait RemapMemoInternTests {
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -233,7 +233,7 @@ machine intern_vars_range(
     term_len: u32,
     count: u32,
     idx: u32,
-    expect_new: bool
+    expect_new: bool8
 ) -> u32
     requires idx <= count && count <= 100000u32
     terminates by count - idx

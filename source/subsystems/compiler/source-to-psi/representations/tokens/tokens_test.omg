@@ -29,7 +29,7 @@ public machine with_tokens_bufs<const Test: TokensTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

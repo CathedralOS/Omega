@@ -8,7 +8,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 public data Bindings {
     entry: u64;
     target: [u32; |ir|::MAX_LOWERED_LOCALS];
-    selected: [bool; |ir|::MAX_LOWERED_MACHINES];
+    selected: [bool8; |ir|::MAX_LOWERED_MACHINES];
 }
 
 public machine signature(
@@ -56,13 +56,13 @@ machine accepts_target(
     program: @|ir|::LoweredProgram,
     local: |ir|::LoweredLocal,
     target: u32
-) -> bool {
+) -> bool8 {
     let binding: u64 = local.sym_id as u64;
     let alias: u64 = match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_DATA {
         true -> |types|::type_data_a(@typed.pool, local.type_id) as u64,
         false -> 0
     };
-    let closed: bool = (binding > 0 && binding <= typed.callable_contracts.length && typed.callable_contracts[binding - 1].plain_closed) || (alias > 0
+    let closed: bool8 = (binding > 0 && binding <= typed.callable_contracts.length && typed.callable_contracts[binding - 1].plain_closed) || (alias > 0
         && alias <= typed.callable_contracts.length && typed.callable_contracts[alias - 1].plain_closed);
     let machine_id: u64 = |ir|::find_machine_by_spec(program, target) as u64;
     transition {
@@ -76,7 +76,7 @@ machine accepts_target(
         program: @|ir|::LoweredProgram,
         machine_id: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -91,7 +91,7 @@ public machine collect(
     program: @|ir|::LoweredProgram,
     bindings: @mutable Bindings,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= program.insts.length
     terminates by program.insts.length - slot {
     transition {
@@ -99,7 +99,7 @@ public machine collect(
         slot >= program.insts.length -> false,
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[slot];
-            let ok: bool = match {
+            let ok: bool8 = match {
                 inst.op == |ir|::OP_MACHINE_VALUE -> {
                     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
                     match id > 0 && id <= bindings.selected.length && named(typed, program, inst) != 0 {
@@ -149,7 +149,7 @@ machine bind_arguments(
     callee: |ir|::LoweredMachine,
     call: |ir|::LoweredInst,
     index: u64
-) -> bool
+) -> bool8
     requires index <= call.imm_u64, slot < program.insts.length
     terminates by call.imm_u64 - index {
     let formal: u64 = (callee.param_start as u64) +| index;
@@ -192,7 +192,7 @@ public machine private_owner(
     program: @|ir|::LoweredProgram,
     bindings: @Bindings,
     machine_slot: u64
-) -> bool {
+) -> bool8 {
     transition {
         machine_slot >= program.machines.length || machine_slot + 1 == bindings.entry || bindings.selected[machine_slot] -> false,
         _ -> {
@@ -229,7 +229,7 @@ public machine erased_operand(
     inst: |ir|::LoweredInst,
     first: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     let id: u64 = inst.arg_a as u64;
     transition {
         inst.selection != 0 || inst.imm_u64 != 0 -> false,
@@ -251,7 +251,7 @@ machine bound_matches_target(
     local: |ir|::LoweredLocal,
     binding: u64,
     stored: u32
-) -> bool {
+) -> bool8 {
     let target: u64 = |ir|::find_machine_by_spec(program, stored) as u64;
     transition {
         target == 0 || target > program.machines.length || target > program.guarantees.length || target > program.result_ranges.length -> false,
@@ -285,7 +285,7 @@ machine bound_matches_target(
     machine exact(
         range: |ir|::EntryRange,
         limit: u64
-    ) -> bool {
+    ) -> bool8 {
         match range {
             |ir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0 && maximum == limit as i128,
             _ -> false
@@ -299,7 +299,7 @@ machine verified_local(
     bindings: @Bindings,
     id: u64,
     stored: u32,
-    checked: bool
+    checked: bool8
 ) -> u32 {
     transition {
         id == 0 || id > program.locals.length -> 0,
@@ -323,7 +323,7 @@ public machine resolve_call(
     bindings: @Bindings,
     start: u64,
     slot: u64,
-    checked: bool
+    checked: bool8
 ) -> u32
     requires slot < program.insts.length {
     let operand: u64 = program.insts[slot].arg_a as u64;

@@ -10,7 +10,7 @@ public const EDGE_ACCESS_BORROW: u8 = 1u8;
 public data ResidenceStepRow [copy] {
     observed_loc_mask: u64;
     defined_loc_mask: u64;
-    may_escape: bool;
+    may_escape: bool8;
     derivs_start: u64;
     derivs_len: u64;
     edges_start: u64;
@@ -20,17 +20,17 @@ public data ResidenceStepRow [copy] {
 public data ResidenceDerivRow [copy] {
     source_loc: u64;
     dest_loc: u64;
-    is_capture: bool;
+    is_capture: bool8;
 }
 
 public data ResidenceEdgeRow [copy] {
     target_pos: u64;
     killed_loc_mask: u64;
-    has_binding: bool;
+    has_binding: bool8;
     binding_access: u8;
     binding_src_loc: u64;
     binding_dst_loc: u64;
-    binding_is_indexed_borrow: bool;
+    binding_is_indexed_borrow: bool8;
 }
 
 machine occ_index(
@@ -70,13 +70,13 @@ machine bit_u64(
 machine has_bit(
     mask: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx < 64u64 {
     ((mask >> idx) & 1u64) == 1u64
 }
 
 machine or_if(
-    cond: bool,
+    cond: bool8,
     mask: u64,
     bit: u64
 ) -> u64 {
@@ -90,13 +90,13 @@ machine or_if(
 
 machine keep_self_flag(
     kind: u8,
-    at_entry: bool,
+    at_entry: bool8,
     pos: u64,
     birth_pos: u64,
     loc: u64,
     residence_loc: u64,
     defined_loc_mask: u64
-) -> bool
+) -> bool8
     requires loc < 4u64 {
     transition kind == RES_STORAGE {
         true -> {
@@ -496,7 +496,7 @@ machine forward_step(
     edges: @[ResidenceEdgeRow],
     birth_pos: u64,
     residence_loc: u64,
-    at_entry: bool,
+    at_entry: bool8,
     pending_mask: u64,
     visited_mask: u64,
     obs_mask: u64,
@@ -569,15 +569,15 @@ machine forward_step(
                                             ),
                                         true -> {
                                             let st: ResidenceStepRow = steps[pos];
-                                            let spans_ok: bool = st.derivs_start <= derivs.length && st.derivs_len <= derivs.length - st.derivs_start
+                                            let spans_ok: bool8 = st.derivs_start <= derivs.length && st.derivs_len <= derivs.length - st.derivs_start
                                                 && st.edges_start <= edges.length && st.edges_len <= edges.length - st.edges_start;
                                             transition spans_ok {
                                                 false -> ALL_POSITIONS_MASK,
                                                 true -> {
-                                                    let is_obs: bool = has_bit(st.observed_loc_mask, loc);
+                                                    let is_obs: bool8 = has_bit(st.observed_loc_mask, loc);
                                                     let next_obs: u64 = or_if(is_obs, obs_mask, bit);
                                                     let next_esc: u64 = or_if(is_obs && st.may_escape, escaped_pos_mask, bit_u64(pos));
-                                                    let keep_self: bool = keep_self_flag(
+                                                    let keep_self: bool8 = keep_self_flag(
                                                         kind,
                                                         at_entry,
                                                         pos,
@@ -655,7 +655,7 @@ machine init_pending_from_birth_edges(
 
 data InitialPendingResult [copy] {
     mask: u64;
-    malformed: bool;
+    malformed: bool8;
 }
 
 machine compute_initial_pending(
@@ -663,7 +663,7 @@ machine compute_initial_pending(
     edges: @[ResidenceEdgeRow],
     birth_pos: u64,
     residence_loc: u64,
-    at_entry: bool
+    at_entry: bool8
 ) -> InitialPendingResult
     requires birth_pos < 8u64
     requires residence_loc < 4u64 {
@@ -698,7 +698,7 @@ public machine compute_residence_live_mask(
     edges: @[ResidenceEdgeRow],
     birth_pos: u64,
     residence_loc: u64,
-    at_entry: bool
+    at_entry: bool8
 ) -> u64 {
     transition birth_pos < 8u64 {
         false -> 0u64,
@@ -983,7 +983,7 @@ public machine build_flow_predecessors_csr(
 // DFS reachability from `birth_node` via a dense `seen` bitmap, single ascending sort of
 // reachable global node indices, dense `remap`, and O(1) compacted local CSR emission.
 machine init_bool_slice_false(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     limit: u64,
     item_index: u64
 )
@@ -1020,7 +1020,7 @@ machine init_u64_slice_value(
 data ReachableDfsState [copy] {
     stack_length: u64;
     reachable_count: u64;
-    failed: bool;
+    failed: bool8;
 }
 
 machine push_reachable_edges_step(
@@ -1028,7 +1028,7 @@ machine push_reachable_edges_step(
     edge_end: u64,
     node_count: u64,
     global_targets: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     stack: @mutable [u64],
     reachable_nodes: @mutable [u64],
     state: ReachableDfsState
@@ -1093,7 +1093,7 @@ machine reachable_dfs_loop(
     node_count: u64,
     global_offsets: @[u64],
     global_targets: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     stack: @mutable [u64],
     reachable_nodes: @mutable [u64],
     state: ReachableDfsState
@@ -1282,7 +1282,7 @@ machine populate_remap_step(
 
 data EmitEdgesResult [copy] {
     written_edges: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine emit_remapped_edges_for_node(
@@ -1390,7 +1390,7 @@ machine emit_remapped_subgraph_step(
 }
 
 public data CompactSubgraphResult [copy] {
-    ok: bool;
+    ok: bool8;
     reachable_count: u64;
     edge_count: u64;
 }
@@ -1400,7 +1400,7 @@ public machine compact_reachable_flow_subgraph(
     birth_node: u64,
     global_offsets: @[u64],
     global_targets: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     stack: @mutable [u64],
     reachable_nodes: @mutable [u64],
     remap: @mutable [u64],

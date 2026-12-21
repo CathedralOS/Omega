@@ -39,7 +39,7 @@ public trait WorkerBudgetTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -479,7 +479,7 @@ machine fill_even_events_64(
     rows: @mutable [|wb|::EventCountRow],
     len: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 64u64 && rows.length >= 64u64
     terminates by 64u64 - idx {
     match idx < 64u64 {
@@ -496,7 +496,7 @@ machine fill_shifted_events_64(
     rows: @mutable [|wb|::EventCountRow],
     len: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 64u64 && rows.length >= 64u64
     terminates by 64u64 - idx {
     match idx < 64u64 {
@@ -519,13 +519,13 @@ machine spawn_lineage_chain_80(
     state: @mutable |wb|::LineageArenaState,
     nodes: @mutable [|wb|::LineageNode],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 80u64 && nodes.length >= 80u64
     terminates by 80u64 - idx {
     match idx < 80u64 {
         false -> true,
         true -> {
-            let has_parent: bool = idx > 0u64;
+            let has_parent: bool8 = idx > 0u64;
             let parent_idx: u64 = match idx > 0u64 {
                 true -> idx - 1u64,
                 false -> 0u64

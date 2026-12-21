@@ -15,7 +15,7 @@ public trait PsiMathematicalKernelTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -3229,7 +3229,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
 
     mutable free_vars: [u32; 80];
     mutable stack_h: [u32; 256];
-    mutable stack_fin: [bool; 256];
+    mutable stack_fin: [bool8; 256];
     let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 20000u32 };
 
     // 1. Legacy 64-node context_independent rejects handle 71, whereas unbounded _into accepts it.
@@ -3457,7 +3457,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     mutable sh_canon: [u32; 140];
     mutable sh_post: [u32; 140];
     mutable sh_stk_h: [u32; 320];
-    mutable sh_stk_l: [bool; 320];
+    mutable sh_stk_l: [bool8; 320];
     mutable sh_seen: [u32; 140];
 
     let legacy_sh: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable src_arena[..], src_len, chain_root);
@@ -3541,7 +3541,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     mutable out_bindings: [|ba|::AbsBinding; 70];
     mutable sel_kind: [u8; 70];
     mutable sel_ord: [u32; 70];
-    mutable dep_decls: [bool; 70];
+    mutable dep_decls: [bool8; 70];
     mutable term_deps: [u8; 140];
 
     let legacy_plan: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@src_arena[..], src_len, @decls[..], @sel_one[..], @mutable out_bindings[..]);
@@ -4530,13 +4530,13 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(|ind|::contains_any_inductive(@arena[..], len, clean_root, 10u32, 1u32));
 
     // Unbounded `contains_any_inductive_into` accurately distinguishes clean vs dirty DAGs beyond 64 nodes.
-    mutable seen: [bool; 320] = zero_value::<[bool; 320]>();
+    mutable seen: [bool8; 320] = zero_value::<[bool8; 320]>();
     mutable pending: [u32; 320] = zero_value::<[u32; 320]>();
     require_true(!|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
     require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, dirty_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
 
     // Negative twins: undersized `seen` or `pending` slice fails closed (`true`).
-    mutable tiny_seen: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable tiny_seen: [bool8; 16] = zero_value::<[bool8; 16]>();
     mutable tiny_pending: [u32; 1] = zero_value::<[u32; 1]>();
     require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable tiny_seen[..], @mutable pending[..]));
     require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable tiny_pending[..]));

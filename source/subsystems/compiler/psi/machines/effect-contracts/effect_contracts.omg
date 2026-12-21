@@ -23,15 +23,15 @@ public const EC_ERR_CAPACITY: u8 = 4u8;
 // or extended a prefix when it runs out of space. Only use the result as
 // a contract when overflow is false.
 public data BoolDepResult [copy] {
-    concrete: bool;
+    concrete: bool8;
     param_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data SetDepResult [copy] {
     concrete_count: u64;
     param_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine sift_down_u32(
@@ -172,7 +172,7 @@ machine is_strictly_increasing_u32_loop(
     buf: @[u32],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires idx < len
     terminates by len - idx {
@@ -190,7 +190,7 @@ machine is_strictly_increasing_u32_loop(
 public machine is_strictly_increasing_u32(
     buf: @[u32],
     len: u64
-) -> bool
+) -> bool8
     requires len <= buf.length {
     transition len <= 1u64 {
         true -> true,
@@ -199,7 +199,7 @@ public machine is_strictly_increasing_u32(
 }
 
 public machine bool_dep_normalize(
-    concrete: bool,
+    concrete: bool8,
     params: @mutable [u32],
     param_count: u64
 ) -> BoolDepResult
@@ -211,10 +211,10 @@ public machine bool_dep_normalize(
 }
 
 public machine bool_dep_is_normalized(
-    concrete: bool,
+    concrete: bool8,
     params: @[u32],
     param_count: u64
-) -> bool
+) -> bool8
     requires param_count <= params.length {
     transition concrete && param_count > 0u64 {
         true -> false,
@@ -253,7 +253,7 @@ machine sorted_lower_bound_u32(
 
 data UnionSize [copy] {
     count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine shift_up_u32(
@@ -473,10 +473,10 @@ machine merge_into_sorted_set(
 }
 
 public machine bool_dep_join(
-    destination_concrete: bool,
+    destination_concrete: bool8,
     destination_parameters: @mutable [u32],
     destination_count: u64,
-    source_concrete: bool,
+    source_concrete: bool8,
     source_parameters: @[u32],
     source_count: u64
 ) -> BoolDepResult
@@ -496,8 +496,8 @@ machine eval_bool_params_loop(
     idx: u64,
     param_count: u64,
     selected: @[u8],
-    acc: bool
-) -> bool
+    acc: bool8
+) -> bool8
     requires param_count <= params.length
     requires idx <= param_count
     terminates by param_count - idx {
@@ -505,18 +505,18 @@ machine eval_bool_params_loop(
         true -> acc,
         false -> {
             let p: u64 = params[idx] as u64;
-            let hit: bool = p < selected.length && selected[p] != 0u8;
+            let hit: bool8 = p < selected.length && selected[p] != 0u8;
             eval_bool_params_loop(params, idx + 1u64, param_count, selected, acc || hit)
         }
     }
 }
 
 public machine bool_dep_evaluate(
-    concrete: bool,
+    concrete: bool8,
     params: @[u32],
     param_count: u64,
     selected: @[u8]
-) -> bool
+) -> bool8
     requires param_count <= params.length {
     transition concrete {
         true -> true,
@@ -525,7 +525,7 @@ public machine bool_dep_evaluate(
 }
 
 public machine validate_published_bool_dep(
-    concrete: bool,
+    concrete: bool8,
     params: @[u32],
     param_count: u64,
     telescope_len: u64
@@ -549,7 +549,7 @@ public machine validate_published_bool_dep(
 }
 
 public machine bool_dep_insert_parameter(
-    concrete: bool,
+    concrete: bool8,
     params: @mutable [u32],
     param_count: u64,
     parameter: u32

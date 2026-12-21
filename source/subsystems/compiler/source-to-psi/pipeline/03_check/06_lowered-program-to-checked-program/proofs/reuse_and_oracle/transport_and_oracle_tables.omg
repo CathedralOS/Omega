@@ -16,7 +16,7 @@ public data TransportedProofEntry [copy] {
 }
 
 public data TransportedProofLookup [copy] {
-    found: bool;
+    found: bool8;
     transported_node_id: u32;
 }
 
@@ -39,12 +39,12 @@ public data RelationTableKey [copy] {
 
 public data RelationTableEntry [copy] {
     key: RelationTableKey;
-    proved: bool;
+    proved: bool8;
 }
 
 public data RelationTableLookup [copy] {
-    found: bool;
-    proved: bool;
+    found: bool8;
+    proved: bool8;
 }
 
 public data FixedIndexTableKey [copy] {
@@ -54,18 +54,18 @@ public data FixedIndexTableKey [copy] {
 
 public data FixedIndexTableEntry [copy] {
     key: FixedIndexTableKey;
-    has_constant_index: bool;
+    has_constant_index: bool8;
     constant_index: u64;
 }
 
 public data FixedIndexTableLookup [copy] {
-    cached: bool;
-    within_extent: bool;
+    cached: bool8;
+    within_extent: bool8;
     constant_index: u64;
 }
 
 public data TableInsertOutcome [copy] {
-    inserted: bool;
+    inserted: bool8;
     entry_count: u64;
 }
 
@@ -105,7 +105,7 @@ public machine hash_node_address(
 public machine relation_keys_equal(
     left_key: RelationTableKey,
     right_key: RelationTableKey
-) -> bool
+) -> bool8
     reaches none {
     left_key.program_point.block_index == right_key.program_point.block_index && left_key.program_point.step_index == right_key.program_point.step_index
         && left_key.relation_kind == right_key.relation_kind && left_key.left_selector.selector_kind == right_key.left_selector.selector_kind
@@ -127,7 +127,7 @@ public machine hash_relation_key(
 public machine fixed_index_keys_equal(
     left_key: FixedIndexTableKey,
     right_key: FixedIndexTableKey
-) -> bool
+) -> bool8
     reaches none {
     left_key.program_point.block_index == right_key.program_point.block_index && left_key.program_point.step_index == right_key.program_point.step_index
         && left_key.value_id == right_key.value_id
@@ -350,7 +350,7 @@ machine probe_relation_insert_loop(
     entry_count: u64,
     buckets: @mutable [u32],
     target_key: RelationTableKey,
-    proved: bool,
+    proved: bool8,
     bucket_index: u64,
     remaining_probes: u64
 ) -> TableInsertOutcome
@@ -404,7 +404,7 @@ public machine oracle_relation_table_insert(
     entry_count: u64,
     buckets: @mutable [u32],
     target_key: RelationTableKey,
-    proved: bool
+    proved: bool8
 ) -> TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
@@ -443,7 +443,7 @@ machine probe_fixed_index_lookup_loop(
                             let entry: FixedIndexTableEntry = entries[entry_index];
                             match fixed_index_keys_equal(entry.key, target_key) {
                                 true -> {
-                                    let valid_for_extent: bool = entry.has_constant_index && entry.constant_index < extent;
+                                    let valid_for_extent: bool8 = entry.has_constant_index && entry.constant_index < extent;
                                     FixedIndexTableLookup {
                                         cached: true,
                                         within_extent: valid_for_extent,
@@ -503,7 +503,7 @@ machine probe_fixed_index_insert_loop(
     entry_count: u64,
     buckets: @mutable [u32],
     target_key: FixedIndexTableKey,
-    has_constant_index: bool,
+    has_constant_index: bool8,
     constant_index: u64,
     bucket_index: u64,
     remaining_probes: u64
@@ -572,7 +572,7 @@ public machine oracle_fixed_index_table_insert(
     entry_count: u64,
     buckets: @mutable [u32],
     target_key: FixedIndexTableKey,
-    has_constant_index: bool,
+    has_constant_index: bool8,
     constant_index: u64
 ) -> TableInsertOutcome
     requires entry_count <= entries.length

@@ -33,7 +33,7 @@ public data Operator [copy] {
 
 public machine is_arithmetic(
     infix: Infix
-) -> bool {
+) -> bool8 {
     infix.precedence >= BITWISE_OR
 }
 
@@ -41,7 +41,7 @@ public machine is_arithmetic(
 // current token so two nested closers cannot form a right shift.
 public machine is_arithmetic_punctuation(
     code: u8
-) -> bool {
+) -> bool8 {
     is_arithmetic(infix_for_code(code))
 }
 
@@ -58,7 +58,7 @@ machine infix_for_code(
 
 public machine is_comparison(
     infix: Infix
-) -> bool {
+) -> bool8 {
     infix.precedence == EQUALITY || infix.precedence == ORDERING
 }
 
@@ -147,7 +147,7 @@ public machine binary_node(
 // operators continue the chain. Adjacent closing angles end two lists.
 public machine ends_static_argument(
     infix: Infix
-) -> bool {
+) -> bool8 {
     (infix.precedence > 0 && infix.precedence < BITWISE_OR) || infix.operator in |values|::BinaryOperator::ShiftRight
 }
 

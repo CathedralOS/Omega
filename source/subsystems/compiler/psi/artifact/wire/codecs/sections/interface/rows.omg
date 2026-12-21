@@ -11,7 +11,7 @@ public data Table [copy] {
 }
 
 public data Lookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -87,7 +87,7 @@ public data PublicDeclSummary [copy] {
     abi_hash: u64;
 }
 public data ReadDecl [copy] {
-    ok: bool;
+    ok: bool8;
     row: PublicDeclSummary;
 }
 
@@ -156,7 +156,7 @@ public data PublicTypeSummary [copy] {
     align: u32;
 }
 public data ReadType [copy] {
-    ok: bool;
+    ok: bool8;
     row: PublicTypeSummary;
 }
 
@@ -224,7 +224,7 @@ public data PublicFieldSummary [copy] {
     flags: u32;
 }
 public data ReadField [copy] {
-    ok: bool;
+    ok: bool8;
     row: PublicFieldSummary;
 }
 
@@ -287,7 +287,7 @@ public machine validate(
     types: Table,
     fields: Table,
     enc: @mutable |de|::DomainDigestEncoder
-) -> bool {
+) -> bool8 {
     decls.width == DECL_BYTES && types.width == TYPE_BYTES && fields.width == FIELD_BYTES && commit_table(encoded, decls, enc) && declarations(
         encoded,
         names,
@@ -308,7 +308,7 @@ machine commit_table(
     encoded: @[u8],
     table: Table,
     enc: @mutable |de|::DomainDigestEncoder
-) -> bool {
+) -> bool8 {
     transition table.count > 4294967295 || table.width > 96 || table.start > encoded.length {
         true -> false,
         false -> {
@@ -332,7 +332,7 @@ machine declarations(
     pos: u64,
     left: u64,
     prior: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> true,
@@ -355,7 +355,7 @@ machine type_rows(
     pos: u64,
     left: u64,
     prior: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> true,
@@ -377,7 +377,7 @@ machine field_rows(
     types: Table,
     pos: u64,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> true,

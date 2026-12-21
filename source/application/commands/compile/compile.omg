@@ -36,7 +36,7 @@ use project_build/source_diagnostics.omg as diagnostics;
 public machine list_profiles(
     root_arg_index: u64,
     argument: @mutable [u8]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -132,7 +132,7 @@ machine format_u64_digits(
 machine check_assumption_file(
     arg_index: u64,
     argument: @mutable [u8]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -152,7 +152,7 @@ machine check_assumption_file(
                             let path: @[u8] = @argument[..length];
                             transition blocks? |pages|::read(path) {
                                 |pages|::Result::Loaded { buffer, length as file_len } -> {
-                                    let within: bool = |compile|::assumption_file_within_limit(file_len);
+                                    let within: bool8 = |compile|::assumption_file_within_limit(file_len);
                                     |pages|::release(move buffer);
                                     match within {
                                         true -> true,
@@ -182,7 +182,7 @@ machine check_assumption_file(
 
 machine emit_compile_observations(
     request: |compile|::ProjectBuildRequest,
-    ok: bool,
+    ok: bool8,
     start_ticks: u64
 )
     reaches |process|::StandardError + |time_host|::TimeHost {
@@ -269,7 +269,7 @@ public machine run_build(
     names: @|compile|::TargetNames,
     inputs: @|capture|::Inventory,
     argument: @mutable [u8]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
     blocks?
     terminates?
@@ -279,7 +279,7 @@ public machine run_build(
         true -> |time_host|::TimeHost::monotonic_ticks(),
         false -> 0u64
     };
-    let assumptions_ok: bool = blocks? check_assumption_file(request.bootstrap_assumptions_arg_index, argument) && blocks? check_assumption_file(
+    let assumptions_ok: bool8 = blocks? check_assumption_file(request.bootstrap_assumptions_arg_index, argument) && blocks? check_assumption_file(
         request.interrupt_delivery_assumptions_arg_index,
         argument
     );
@@ -294,7 +294,7 @@ public machine run_build(
                         true -> errors - wildcards,
                         false -> 0u64
                     };
-                    let wild_first: bool = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
+                    let wild_first: bool8 = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
                     report_group(
                         names,
                         request.verbose,
@@ -323,7 +323,7 @@ public machine run_build(
                     false
                 },
                 _ -> {
-                    let ok: bool = blocks? open_project(request, targets, inputs, argument);
+                    let ok: bool8 = blocks? open_project(request, targets, inputs, argument);
                     emit_compile_observations(request, ok, start_ticks);
                     ok
                 }
@@ -334,7 +334,7 @@ public machine run_build(
 
 machine wildcard(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |profile|::bytes_eq(name, "all") || |profile|::bytes_eq(name, "*")
 }
 
@@ -361,8 +361,8 @@ machine count_wildcards(
 // --verbose lists each distinct spelling in caller order within its group.
 machine report_group(
     names: @|compile|::TargetNames,
-    verbose: bool,
-    wild: bool,
+    verbose: bool8,
+    wild: bool8,
     count: u64,
     index: u64
 )
@@ -415,8 +415,8 @@ machine write_count(
 
 machine report_name(
     name: @[u8],
-    wild: bool,
-    verbose: bool
+    wild: bool8,
+    verbose: bool8
 )
     reaches |process|::StandardError {
     // Escaping expands each input byte to at most four output bytes.
@@ -440,7 +440,7 @@ machine open_project(
     targets: |compile|::RequestedTargets,
     inputs: @|capture|::Inventory,
     argument: @mutable [u8]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -511,7 +511,7 @@ machine execute_targets(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -532,7 +532,7 @@ machine execute_targets(
                 },
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<BatchWorkspace in ProjectMemory, BatchWorkspace> in |run|::Run::Live<BatchWorkspace in ProjectMemory, BatchWorkspace> = |run|::Run::initialize_zeroed::<BatchWorkspace in ProjectMemory, BatchWorkspace>(move extent);
-                    let ok: bool = blocks? prepare_targets(
+                    let ok: bool8 = blocks? prepare_targets(
                         entry,
                         directory,
                         targets,
@@ -556,7 +556,7 @@ machine prepare_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     slots: @mutable [BatchWorkspace]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -588,7 +588,7 @@ machine prepare_batch_with_slabs(
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
     owned_slabs: |page_slabs|::ProjectStorage
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -603,7 +603,7 @@ machine prepare_batch_with_slabs(
             crash Trap;
         }
     };
-    let built: bool = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs);
+    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs);
     |page_slabs|::release_project(move owned_pages);
     built
 }
@@ -616,7 +616,7 @@ machine prepare_batch(
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -642,7 +642,7 @@ machine prepare_batch(
                 },
                 |snapshot|::Snapshot::Ready { buffer, length } -> {
                     let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-                    let ok: bool = match length <= storage.length {
+                    let ok: bool8 = match length <= storage.length {
                         true ->
                             match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
                                 |index_pages|::Allocation::Failed -> {
@@ -673,7 +673,7 @@ machine prepare_indexed(
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -681,7 +681,7 @@ machine prepare_indexed(
     crashes? Abort {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
-    let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch, slabs);
+    let accepted: bool8 = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch, slabs);
     |index_pages|::release(move active);
     accepted
 }
@@ -696,7 +696,7 @@ machine prepare_snapshot(
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -709,7 +709,7 @@ machine prepare_snapshot(
         },
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission: |run|::Run<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace> in |run|::Run::Live<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace> = move owned_emission;
-            let ok: bool = blocks? prepare_snapshot_with_emission(
+            let ok: bool8 = blocks? prepare_snapshot_with_emission(
                 artifact,
                 ids,
                 entry,
@@ -738,7 +738,7 @@ machine prepare_snapshot_with_emission(
     batch: @mutable BatchWorkspace,
     slabs: @mutable |page_slabs|::ProjectSlabs,
     emissions: @mutable [|executable|::Workspace]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -749,7 +749,7 @@ machine prepare_snapshot_with_emission(
         true -> {
             let emission: @mutable |executable|::Workspace = @mutable emissions[0];
             let host_id: u8 = |hosted|::HostTarget::profile();
-            let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
+            let windows: bool8 = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
             let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
             transition {
                 request.input.saved && !|saved|::check(artifact, ids, request.input, emission) -> false,
@@ -775,7 +775,7 @@ machine prepare_snapshot_with_emission(
                                     false -> |inventory|::Mode::Build
                                 }
                             );
-                            let ok: bool = match admitted {
+                            let ok: bool8 = match admitted {
                                 |inventory|::Admission::Selected { entry as selected } ->
                                     blocks? compile_batch(
                                         artifact,
@@ -793,7 +793,7 @@ machine prepare_snapshot_with_emission(
                                     ),
                                 |inventory|::Admission::Refused -> false
                             };
-                            let reported: bool = match ok && request.report_arg_index != 0 {
+                            let reported: bool8 = match ok && request.report_arg_index != 0 {
                                 true ->
                                     blocks? |report|::write(
                                         request.report_arg_index,
@@ -824,7 +824,7 @@ machine compile_batch(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
-    batch: bool,
+    batch: bool8,
     result: |staged|::Preparation,
     entry: @[u8],
     path: @[u8],
@@ -833,7 +833,7 @@ machine compile_batch(
     project: @mutable |build|::Project,
     emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -852,7 +852,7 @@ machine compile_batch(
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
                     mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
-                    let ok: bool = blocks? compile_batch_with_workspaces(
+                    let ok: bool8 = blocks? compile_batch_with_workspaces(
                         artifact,
                         ids,
                         rows,
@@ -879,7 +879,7 @@ machine compile_batch_with_workspaces(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
-    batch: bool,
+    batch: bool8,
     result: |staged|::Preparation,
     entry: @[u8],
     path: @[u8],
@@ -889,7 +889,7 @@ machine compile_batch_with_workspaces(
     workspaces: @mutable [|frontend|::Stage06Workspace],
     emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
@@ -900,7 +900,7 @@ machine compile_batch_with_workspaces(
         false -> false,
         true -> {
             let workspace: @mutable |frontend|::Stage06Workspace = @mutable workspaces[0];
-            let loaded: bool = match result {
+            let loaded: bool8 = match result {
                 |staged|::Preparation::Ready { root_end as _, name_start, end } ->
                     match name_start <= end && end <= path.length {
                         true ->
@@ -920,7 +920,7 @@ machine compile_batch_with_workspaces(
                 _ -> false
             };
             project.loaded = loaded;
-            mutable failed: [bool; 15];
+            mutable failed: [bool8; 15];
             let count: u64 = blocks? plan_targets(
                 artifact,
                 ids,
@@ -961,9 +961,9 @@ machine compile_batch_with_workspaces(
 
 machine report_names(
     rows: @[|output|::Directory],
-    failed: @[bool],
+    failed: @[bool8],
     index: u64,
-    separated: bool
+    separated: bool8
 )
     reaches |process|::StandardError
     requires index <= rows.length
@@ -1010,7 +1010,7 @@ machine plan_targets(
     artifact: @[u8],
     ids: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
-    batch: bool,
+    batch: bool8,
     result: |staged|::Preparation,
     entry: @[u8],
     path: @[u8],
@@ -1020,7 +1020,7 @@ machine plan_targets(
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs,
-    failed: @mutable [bool],
+    failed: @mutable [bool8],
     index: u64,
     failures: u64
 ) -> u64
@@ -1044,7 +1044,7 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            let ok: bool = match {
+            let ok: bool8 = match {
                 rows[index].destination in |output|::Destination::Refused -> {
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
@@ -1150,7 +1150,7 @@ machine report_preparation(
     result: |staged|::Preparation,
     entry: @[u8],
     path: @[u8],
-    verbose: bool
+    verbose: bool8
 )
     reaches |process|::StandardError {
     match row.destination {

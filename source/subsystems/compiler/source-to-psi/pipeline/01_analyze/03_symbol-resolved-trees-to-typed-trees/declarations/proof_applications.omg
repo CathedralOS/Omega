@@ -22,7 +22,7 @@ machine erased_application(
     handle: |rel|::PageHandle,
     stack: @mutable |work|::ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let row: u64 = handle.arena_index as u64;
     transition {
         row == 0 || row > tables.expressions.count || row > tables.expressions.nodes.length || row > resolved.expr_syms.length -> false,
@@ -90,7 +90,7 @@ machine erased_application(
         parameters: |rel|::PageHandleSpan,
         instance: u32,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let first: u64 = |tside|::type_data_b(@typed.pool, instance) as u64;
         let index: u64 = first + ((remaining -| 1) as u64);
@@ -151,10 +151,10 @@ machine proof_application(
     root: |rel|::PageHandle,
     stack: @mutable |work|::ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let handle: |rel|::PageHandle = negations(tables, root, root.arena_index, |tside|::TYPE_NONE, typed);
     let index: u64 = handle.arena_index as u64;
-    let formed: bool = match {
+    let formed: bool8 = match {
         resolved.first_fixed_core == 0 || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
             false,
         _ -> {
@@ -259,7 +259,7 @@ machine proof_application(
         };
         let start: u64 = |queries|::expr_span_start(tables, handle);
         let end: u64 = |queries|::expr_span_end(tables, handle);
-        let arity_ok: bool = sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length && resolved.data_lifetime_count[sym_slot] == 0
+        let arity_ok: bool8 = sym_slot < resolved.data_lifetime_count.length && sym_slot < resolved.type_parameters.length && resolved.data_lifetime_count[sym_slot] == 0
             && call.machine_arguments.count == resolved.type_parameters[sym_slot].count;
         transition {
             !arity_ok || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
@@ -453,7 +453,7 @@ machine proof_application(
     machine plain_declaration(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         symbol: u32
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = symbol as u64;
         transition index > 0 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
             true -> resolved.data_lifetime_count[index - 1] == 0 && resolved.type_parameters[index - 1].count == 0,
@@ -486,7 +486,7 @@ machine proof_application(
                 // erase a higher application to its base declaration.
                 let owner: u32 = resolved.static_syms[argument - 1];
                 let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, owner);
-                let plain_data: bool = kind == |rside|::KIND_DATA && plain_declaration(resolved, owner);
+                let plain_data: bool8 = kind == |rside|::KIND_DATA && plain_declaration(resolved, owner);
                 let carrier: u32 = match tables.expressions.static_arguments[argument - 1] {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (plain_data

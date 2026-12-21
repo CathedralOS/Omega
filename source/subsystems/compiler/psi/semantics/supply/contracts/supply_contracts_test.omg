@@ -9,7 +9,7 @@ public trait PsiSemanticsSupplyContractsTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -507,7 +507,7 @@ public machine test_unbounded_external_completions_past_legacy_caps()
                     false -> {
                         let step: u64 = idx - 62u64;
                         edge_args[step] = (step + 1u64) as u32;
-                        let has_param: bool = step > 0u64;
+                        let has_param: bool8 = step > 0u64;
                         let p_start: u64 = match has_param {
                             true -> step - 1u64,
                             false -> 0u64
@@ -522,7 +522,7 @@ public machine test_unbounded_external_completions_past_legacy_caps()
                             },
                             false -> {}
                         };
-                        let is_last: bool = idx == 131u64;
+                        let is_last: bool8 = idx == 131u64;
                         blocks[idx] = |ec|::ExtBlockRow {
                             block_id: idx as u32,
                             params_start: p_start,

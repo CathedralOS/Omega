@@ -23,7 +23,7 @@ public machine sc_mask_for_byte_size(
 public machine sc_closed_owned_sequence_bounds(
     types: @[|seq|::SeqTypeRow],
     ops: @[|seq|::EstablishArrayOp],
-    has_bound: @mutable [bool],
+    has_bound: @mutable [bool8],
     max_bound: @mutable [u64],
     out: @mutable [|seq|::SeqBoundRow]
 ) -> |seq|::SeqBoundsResult
@@ -37,6 +37,6 @@ public machine sc_closed_owned_sequence_bounds(
 public machine sc_is_valid_representation_layout(
     size: u64,
     leaves: @[|reg|::RepScalarLeaf]
-) -> bool {
+) -> bool8 {
     |reg|::is_valid_representation_layout(size, leaves)
 }

@@ -84,24 +84,24 @@ public const LINUX_AT_SYMLINK_NOFOLLOW: i64 = 256i64;
 public const LINUX_AT_REMOVEDIR: i64 = 512i64;
 
 public data PrivatePosixSelection [copy] {
-    matched: bool;
+    matched: bool8;
     operation: u8;
-    is_darwin: bool;
-    is_errno_reference: bool;
+    is_darwin: bool8;
+    is_errno_reference: bool8;
     expected_scalar_count: u64;
     expected_structural_count: u64;
     captured_count: u64;
-    result_is_unsigned: bool;
+    result_is_unsigned: bool8;
     result_bits: u16;
 }
 
 public data PrivatePosixAdmissionResult [copy] {
     status: u8;
     operation: u8;
-    accepts_reference_results: bool;
+    accepts_reference_results: bool8;
     captured_count: u64;
     authority_status: u8;
-    confined: bool;
+    confined: bool8;
 }
 
 public data PrivatePosixOpenArgs [copy] {
@@ -111,21 +111,21 @@ public data PrivatePosixOpenArgs [copy] {
 
 public data PrivatePosixDarwinResult [copy] {
     returned_status: i64;
-    updated_errno: bool;
+    updated_errno: bool8;
     darwin_errno: i32;
 }
 
 public data PrivatePosixRealpathResult [copy] {
     returned_pointer_flag: u64;
     staged_byte_count: u64;
-    updated_errno: bool;
+    updated_errno: bool8;
     errno_value: i32;
 }
 
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_loop(left_bytes, right_bytes, 0u64)
@@ -135,7 +135,7 @@ machine bytes_equal(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
@@ -152,7 +152,7 @@ machine bytes_equal(
 machine bytes_equal_after_underscore(
     prefixed_symbol: @[u8],
     expected_unprefixed: @[u8]
-) -> bool {
+) -> bool8 {
     match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
         false -> false,
         true ->
@@ -166,7 +166,7 @@ machine bytes_equal_after_underscore(
         full_symbol: @[u8],
         expected_tail: @[u8],
         tail_index: u64
-    ) -> bool
+    ) -> bool8
         requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
         terminates by expected_tail.length - tail_index {
         transition tail_index < expected_tail.length {
@@ -186,7 +186,7 @@ public machine matches_glibc_errno_location(
     object_name: @[u8],
     symbol_name: @[u8],
     version_name: @[u8]
-) -> bool {
+) -> bool8 {
     let expected_object: [u8; 9] = "libc.so.6";
     let expected_symbol: [u8; 16] = "__errno_location";
     match !bytes_equal(object_name, @expected_object[..]) || !bytes_equal(symbol_name, @expected_symbol[..]) {
@@ -226,12 +226,12 @@ machine no_private_posix_selection(
 
 machine make_private_posix_selection(
     operation: u8,
-    is_darwin: bool,
-    is_errno_reference: bool,
+    is_darwin: bool8,
+    is_errno_reference: bool8,
     expected_scalar_count: u64,
     expected_structural_count: u64,
     captured_count: u64,
-    result_is_unsigned: bool,
+    result_is_unsigned: bool8,
     result_bits: u16
 ) -> PrivatePosixSelection {
     PrivatePosixSelection {
@@ -258,9 +258,9 @@ public machine select_confined_posix_import(
     symbol_name: @[u8],
     version_name: @[u8]
 ) -> PrivatePosixSelection {
-    let is_linux: bool = target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64;
-    let is_darwin: bool = target_profile == |fs_core|::TARGET_MACOS_ARM64 || target_profile == |fs_core|::TARGET_MACOS_X64;
-    let linux_mapped: bool = is_linux && policy.mapped && target_profile == host_profile;
+    let is_linux: bool8 = target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64;
+    let is_darwin: bool8 = target_profile == |fs_core|::TARGET_MACOS_ARM64 || target_profile == |fs_core|::TARGET_MACOS_X64;
+    let linux_mapped: bool8 = is_linux && policy.mapped && target_profile == host_profile;
     match !policy.is_private && !linux_mapped {
         true -> no_private_posix_selection(),
         false ->
@@ -649,11 +649,11 @@ public machine can_dispatch_confined_posix_op(
     policy: |fs_core|::FilesystemContextPolicy,
     host_profile: u8,
     operation: u8
-) -> bool {
+) -> bool8 {
     match !|fs_core|::has_posix_errno_cell(policy, host_profile) {
         true -> false,
         false -> {
-            let is_linux_host: bool = host_profile == |fs_core|::TARGET_LINUX_X64 || host_profile == |fs_core|::TARGET_LINUX_ARM64;
+            let is_linux_host: bool8 = host_profile == |fs_core|::TARGET_LINUX_X64 || host_profile == |fs_core|::TARGET_LINUX_ARM64;
             match operation == PRIVATE_POSIX_OP_ERRNO || operation == PRIVATE_POSIX_OP_REALPATH_LINUX {
                 true -> policy.is_private || (policy.mapped && is_linux_host),
                 false ->
@@ -672,9 +672,9 @@ public machine admit_private_posix_import(
     selection: PrivatePosixSelection,
     scalar_parameter_count: u64,
     structural_parameter_count: u64,
-    result_is_shared_i32_reference: bool,
-    filesystem_signature_matches: bool,
-    captured_layouts_present: bool,
+    result_is_shared_i32_reference: bool8,
+    filesystem_signature_matches: bool8,
+    captured_layouts_present: bool8,
     service_admission_status: u8
 ) -> PrivatePosixAdmissionResult {
     match !selection.matched {
@@ -832,8 +832,8 @@ machine truncate_i64_to_i32(
 
 // Mirrors `PrivatePosixOp::DarwinOpen` flag/mode resolution.
 public machine translate_darwin_open_call(
-    has_mode: bool,
-    create_only: bool,
+    has_mode: bool8,
+    create_only: bool8,
     first_scalar: i64,
     second_scalar: i64
 ) -> PrivatePosixOpenArgs {
@@ -860,7 +860,7 @@ public machine translate_darwin_open_call(
 
 // Mirrors `PrivatePosixOp::DarwinChown` flag selection (`follow ? 0 : 0x100`).
 public machine translate_darwin_chown_flags(
-    follow_symlinks: bool
+    follow_symlinks: bool8
 ) -> i64 {
     match follow_symlinks {
         true -> 0i64,
@@ -894,8 +894,8 @@ public machine translate_private_darwin_result(
 
 // Mirrors `PrivatePosixOp::Realpath` output sizing and ENAMETOOLONG / errno handling.
 public machine evaluate_private_realpath_result(
-    is_darwin: bool,
-    resolved_succeeded: bool,
+    is_darwin: bool8,
+    resolved_succeeded: bool8,
     resolved_byte_length: u64,
     output_buffer_capacity: u64,
     linux_error_errno: i64
@@ -944,12 +944,12 @@ public machine evaluate_private_realpath_result(
 
 // Mirrors `private_posix.rs::result_scalar` carrier bounds checking.
 public machine validate_private_posix_result_carrier(
-    result_is_unit: bool,
-    carrier_is_unsigned: bool,
+    result_is_unit: bool8,
+    carrier_is_unsigned: bool8,
     carrier_bits: u16,
-    value_is_unsigned: bool,
+    value_is_unsigned: bool8,
     signed_value: i64
-) -> bool {
+) -> bool8 {
     match result_is_unit {
         true -> true,
         false ->

@@ -20,7 +20,7 @@ public trait InlineMemberTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -111,8 +111,8 @@ public machine test_selected_implementation_resumes_only_its_own_members()
 machine imported(
     entry: @[u8],
     policy: @[u8],
-    demand: bool,
-    valid: bool
+    demand: bool8,
+    valid: bool8
 )
     crashes? Trap {
     mutable storage: [u8; 512];

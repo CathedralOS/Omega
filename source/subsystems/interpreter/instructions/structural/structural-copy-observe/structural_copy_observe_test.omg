@@ -13,7 +13,7 @@ public trait StructuralCopyObserveTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -582,7 +582,7 @@ machine populate_sorted_referents(
         false -> {},
         true -> {
             let identity: u64 = 100u64 + (row_index / 2u64) * 100u64;
-            let is_shared: bool = identity != 800u64 || (row_index % 2u64) == 0u64;
+            let is_shared: bool8 = identity != 800u64 || (row_index % 2u64) == 0u64;
             rows[row_index] = |lc|::ReferentRow {
                 opaque_identity: identity,
                 root_segment: row_index % 2u64,

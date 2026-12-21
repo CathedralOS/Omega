@@ -3,12 +3,12 @@
 use sorted_keys.omg;
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data MachineTableUpdate [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -102,7 +102,7 @@ public machine machine_table_get(
 /// Depth bound matching `DATAFLOW_CALL_DEPTH_LIMIT = 128` in `DescriptorReadDepth::enter`.
 public machine descriptor_read_depth_can_enter(
     current_depth: u64
-) -> bool {
+) -> bool8 {
     current_depth < 128u64
 }
 
@@ -115,8 +115,8 @@ public data EffectCoverage [copy] {
 public data JoinedEffectState [copy] {
     coverage: EffectCoverage;
     write_mask: u64;
-    invalidates_contents: bool;
-    contents_compatible: bool;
+    invalidates_contents: bool8;
+    contents_compatible: bool8;
 }
 
 // Each realization refers to a half-open span in the shared path table.
@@ -144,7 +144,7 @@ machine join_coverage(
 public machine join_summary_pair(
     base: JoinedEffectState,
     other: JoinedEffectState,
-    paths_match: bool
+    paths_match: bool8
 ) -> JoinedEffectState {
     let coverage: EffectCoverage = join_coverage(base.coverage, other.coverage);
     let writes: u64 = match coverage {
@@ -163,7 +163,7 @@ machine same_content_paths(
     declared: @[u64],
     incoming: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= declared.length
     terminates by declared.length - index {
     match index < declared.length {
@@ -193,7 +193,7 @@ machine join_realizations(
             let target: DispatchRealization = realizations[index];
             let start: u64 = target.path_start;
             let end: u64 = target.path_end;
-            let compatible: bool = match joined.contents_compatible && target.effects.contents_compatible && start <= end && end <= paths.length {
+            let compatible: bool8 = match joined.contents_compatible && target.effects.contents_compatible && start <= end && end <= paths.length {
                 false -> false,
                 true -> same_content_paths(declared, @paths[start..end], 0u64)
             };
@@ -215,18 +215,18 @@ public machine join_dispatch(
 }
 
 public data EmptyInterfaceInput [copy] {
-    has_return_type: bool;
-    has_writable_param_slots: bool;
-    may_write_indirect_contents: bool;
+    has_return_type: bool8;
+    has_writable_param_slots: bool8;
+    may_write_indirect_contents: bool8;
 }
 
 // Only the root needs an empty interface. Every reached body must preserve
 // contents. Summarized calls contribute their invalidation flag directly.
 public data InterfaceBody [copy] {
-    has_unresolved_contents_writes: bool;
-    graph_valid: bool;
-    has_unknown_argument_contents: bool;
-    invalidates_contents: bool;
+    has_unresolved_contents_writes: bool8;
+    graph_valid: bool8;
+    has_unknown_argument_contents: bool8;
+    invalidates_contents: bool8;
     callee_start: u64;
     callee_end: u64;
 }
@@ -283,7 +283,7 @@ machine check_interface_bodies(
     links: @mutable [u64],
     current: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires bodies.length == links.length
     terminates by remaining {
     transition remaining > 0u64 && current > 0u64 && current <= bodies.length {
@@ -316,7 +316,7 @@ public machine empty_interface_eligible(
     bodies: @[InterfaceBody],
     callees: @[u64],
     links: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition !input.has_return_type && !input.has_writable_param_slots && !input.may_write_indirect_contents && bodies.length > 0u64 && bodies.length <= links.length {
         false -> false,
         true -> {
@@ -474,7 +474,7 @@ public data PrunedEdgeTable [copy] {
     entries: [PrunedEdgeRow; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine pruned_edge_table_new(
@@ -485,7 +485,7 @@ public machine pruned_edge_table_new(
 machine pruned_edge_key_eq(
     left: PrunedEdgeKey,
     right: PrunedEdgeKey
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.operation_index == right.operation_index && left.successor_ordinal == right.successor_ordinal
 }
 
@@ -617,7 +617,7 @@ public machine pruned_edge_table_insert_or_replace(
     table: @mutable PrunedEdgeTable,
     key: PrunedEdgeKey,
     state_tag: u64
-) -> bool {
+) -> bool8 {
     match table.entry_count > PRUNED_EDGE_MAX_ENTRIES {
         true -> false,
         false ->

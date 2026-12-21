@@ -20,7 +20,7 @@ public machine closed(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     receiver: u32
-) -> bool {
+) -> bool8 {
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let slot: u64 = (owner as u64) -| 1;
     let count: u32 = |types|::type_data_c(@typed.pool, receiver);
@@ -39,7 +39,7 @@ public machine closed(
         owner: u32,
         start: u32,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             start == 0 -> false,
@@ -98,7 +98,7 @@ public machine substitution(
     receiver: u32,
     declared: u32,
     applied: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |types|::type_kind(@typed.pool, declared);
     transition {
         !closed(resolved, typed, receiver) || kind != |types|::type_kind(@typed.pool, applied) -> false,
@@ -129,7 +129,7 @@ public machine substitution(
         declared: u32,
         applied: u32,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -153,7 +153,7 @@ public machine append_arguments(
     pool: @|types|::TypePool,
     receiver: u32,
     input: @mutable |publish|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     append(pool, receiver, input, 0, |types|::type_data_c(pool, receiver) as u64)
 
     machine append(
@@ -162,7 +162,7 @@ public machine append_arguments(
         input: @mutable |publish|::CanonicalPublishInput,
         index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index {
         transition index == count {

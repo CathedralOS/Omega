@@ -32,8 +32,8 @@ machine assert_eq_u64(
 }
 
 machine assert_eq_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     match actual == expected {

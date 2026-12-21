@@ -15,7 +15,7 @@ public machine publication_qualification_route_eq(
     right_kind: u64,
     right_declaration_id: u64,
     right_callable_identity_id: u64
-) -> bool {
+) -> bool8 {
     let left_route: |qual_routes|::EstablishmentRouteRow = |qual_routes|::EstablishmentRouteRow {
         kind: left_kind,
         declaration_id: left_declaration_id,
@@ -32,10 +32,10 @@ public machine publication_qualification_route_eq(
 }
 
 public machine publication_selection_target_kind(
-    describing: bool,
-    is_local_kind: bool,
-    symbol_valid: bool,
-    parent_valid: bool,
+    describing: bool8,
+    is_local_kind: bool8,
+    symbol_valid: bool8,
+    parent_valid: bool8,
     symbol_id: u64,
     parent_id: u64
 ) -> u8 {
@@ -53,7 +53,7 @@ public machine publication_selection_target_kind(
 public machine publication_propagate_claim_bearing_types_bfs(
     type_count: u64,
     edges: @[|clm|::ClaimTypeEdge],
-    needs_claim_walk: @mutable [bool]
+    needs_claim_walk: @mutable [bool8]
 )
     requires type_count <= 64u64 && type_count <= needs_claim_walk.length {
     |clm|::propagate_claim_bearing_types_bfs(type_count, edges, needs_claim_walk);
@@ -62,12 +62,12 @@ public machine publication_propagate_claim_bearing_types_bfs(
 public machine publication_propagate_claim_bearing_types_bfs_csr(
     type_count: u64,
     edges: @[|clm|::ClaimTypeEdge],
-    needs_claim_walk: @mutable [bool],
+    needs_claim_walk: @mutable [bool8],
     offsets: @mutable [u64],
     cursors: @mutable [u64],
     parent_targets: @mutable [u64],
     worklist: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |clm|::propagate_claim_bearing_types_bfs_csr(type_count, edges, needs_claim_walk, offsets, cursors, parent_targets, worklist)
 }
 
@@ -81,7 +81,7 @@ public machine publication_validate_sorted_signature_rosters(
 public machine publication_authored_ceiling_owner_with_scratch(
     nodes: @[|psc|::ProvenanceNode],
     start: u32,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |psc|::CeilingOwnerResult {
     |psc|::authored_ceiling_owner_with_scratch(nodes, start, visited)
 }
@@ -97,11 +97,11 @@ public machine publication_sorted_insert_one_u64(
 }
 
 public machine publication_validate_boundary_invokes_entry(
-    symbol_found: bool,
-    is_trait_kind: bool,
-    is_boundary_trait: bool,
-    is_local_machine_param: bool,
-    allow_machine_param: bool
+    symbol_found: bool8,
+    is_trait_kind: bool8,
+    is_boundary_trait: bool8,
+    is_local_machine_param: bool8,
+    allow_machine_param: bool8
 ) -> u64 {
     |rch|::validate_boundary_invokes_entry(symbol_found, is_trait_kind, is_boundary_trait, is_local_machine_param, allow_machine_param)
 }

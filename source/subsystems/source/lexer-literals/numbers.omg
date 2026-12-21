@@ -34,11 +34,11 @@ public machine prefix_radix(
 public data NumericSpan [copy] {
     suffix_start: u64;
     end_offset: u64;
-    is_float: bool;
+    is_float: bool8;
     radix: u8;
-    has_exponent: bool;
-    empty_exponent: bool;
-    empty_digits: bool;
+    has_exponent: bool8;
+    empty_exponent: bool8;
+    empty_digits: bool8;
 }
 
 // The caller has already recognized a digit or a dot followed by a digit.
@@ -67,7 +67,7 @@ public machine scan_number(
         i: u64,
         radix: u64,
         part: u8,
-        seen: bool
+        seen: bool8
     ) -> NumericSpan
         requires i <= src.length, radix <= 16
         terminates by src.length - i {

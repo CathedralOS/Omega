@@ -32,7 +32,7 @@ public const EVIDENCE_SEALED_OBLIGATION: u8 = 0u8;
 
 public data CheckedFact [copy] {
     machine_id: u32;
-    has_obligation: bool;
+    has_obligation: bool8;
     obligation_id: u64;
     fact_family: u8;
     evidence_kind: u8;
@@ -43,7 +43,7 @@ public data CheckedFact [copy] {
 
 public data UnresolvedCheckedFact [copy] {
     machine_id: u32;
-    has_obligation: bool;
+    has_obligation: bool8;
     obligation_id: u64;
     reason: u8;
 }
@@ -70,7 +70,7 @@ public data BoundaryAccountingSummary [copy] {
     other_accounted: u64;
     unexplained_loss: u64;
     unresolved: u64;
-    is_clean: bool;
+    is_clean: bool8;
 }
 
 // --- Helpers ----------------------------------------------------------------
@@ -78,7 +78,7 @@ public data BoundaryAccountingSummary [copy] {
 machine fingerprints_equal(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     compare_bytes(left, right, 0u64)
 
@@ -86,7 +86,7 @@ machine fingerprints_equal(
         left: [u8; 32],
         right: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         reaches none
         terminates by 32u64 - byte_index {
@@ -104,7 +104,7 @@ machine fingerprints_equal(
 machine checked_fact_less(
     left: CheckedFact,
     right: CheckedFact
-) -> bool
+) -> bool8
     reaches none {
     transition {
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
@@ -117,7 +117,7 @@ machine checked_fact_less(
 machine withheld_less(
     left: WithheldGuaranteeFact,
     right: WithheldGuaranteeFact
-) -> bool
+) -> bool8
     reaches none {
     transition {
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
@@ -128,7 +128,7 @@ machine withheld_less(
 machine withheld_equal(
     left: WithheldGuaranteeFact,
     right: WithheldGuaranteeFact
-) -> bool
+) -> bool8
     reaches none {
     left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
 }
@@ -136,7 +136,7 @@ machine withheld_equal(
 machine checked_facts_is_sorted(
     facts: @[CheckedFact],
     index: u64
-) -> bool
+) -> bool8
     requires index <= facts.length
     reaches none
     terminates by facts.length - index {
@@ -256,7 +256,7 @@ machine mergesort_checked_facts_rounds(
     b: @mutable [CheckedFact],
     len: u64,
     width: u64,
-    in_b: bool,
+    in_b: bool8,
     rounds_left: u64
 )
     requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
@@ -361,7 +361,7 @@ public machine sort_checked_facts_by_machine(
 machine withheld_is_sorted(
     withheld: @[WithheldGuaranteeFact],
     index: u64
-) -> bool
+) -> bool8
     requires index <= withheld.length
     reaches none
     terminates by withheld.length - index {
@@ -511,7 +511,7 @@ machine contains_published_seal(
     machine_id: u32,
     obligation_id: u64,
     fingerprint: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     scan(published_seals, 0u64, machine_id, obligation_id, fingerprint)
 
@@ -521,7 +521,7 @@ machine contains_published_seal(
         machine_id: u32,
         obligation_id: u64,
         fingerprint: [u8; 32]
-    ) -> bool
+    ) -> bool8
         requires seal_index <= published_seals.length
         reaches none
         terminates by published_seals.length - seal_index {
@@ -542,7 +542,7 @@ machine contains_published_guarantee(
     published_guarantees: @[PublishedGuaranteeView],
     machine_id: u32,
     obligation_id: u64
-) -> bool
+) -> bool8
     reaches none {
     scan(published_guarantees, 0u64, machine_id, obligation_id)
 
@@ -551,7 +551,7 @@ machine contains_published_guarantee(
         guarantee_index: u64,
         machine_id: u32,
         obligation_id: u64
-    ) -> bool
+    ) -> bool8
         requires guarantee_index <= published_guarantees.length
         reaches none
         terminates by published_guarantees.length - guarantee_index {
@@ -572,7 +572,7 @@ public machine contains_withheld_guarantee(
     withheld_guarantees: @[WithheldGuaranteeFact],
     machine_id: u32,
     obligation_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let target: WithheldGuaranteeFact = WithheldGuaranteeFact { machine_id: machine_id, obligation_id: obligation_id };
     binary_search(withheld_guarantees, 0u64, withheld_guarantees.length, target)
@@ -582,7 +582,7 @@ public machine contains_withheld_guarantee(
         low_index: u64,
         high_index: u64,
         target: WithheldGuaranteeFact
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= rows.length
         reaches none
         terminates by high_index - low_index {

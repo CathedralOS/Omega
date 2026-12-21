@@ -7,12 +7,12 @@ use declaration_and_trait_scopes.omg as dts;
 use path_and_constructor_lookup.omg as pcl;
 
 public machine namespace_resolution_validate_owned_conformance_realization(
-    owns_realization: bool,
-    has_provisional: bool,
-    provisional_in_bounds: bool,
+    owns_realization: bool8,
+    has_provisional: bool8,
+    provisional_in_bounds: bool8,
     provisional_sym: u32,
     retained_sym: u32,
-    selected_is_unique_machine: bool
+    selected_is_unique_machine: bool8
 ) -> |brl|::RealizationCheckResult {
     |brl|::validate_owned_conformance_realization(
         owns_realization,
@@ -82,7 +82,7 @@ public machine namespace_resolution_select_first_visible_attached_call_target(
 public machine namespace_resolution_build_attached_call_target_index(
     candidates: @[|dts|::AttachedMachineCandidate],
     target_hash_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |dts|::build_attached_call_target_index(candidates, target_hash_slots)
 }
 
@@ -106,7 +106,7 @@ public machine namespace_resolution_walk_nested_self_chain_type(
 public machine namespace_resolution_build_data_field_type_index(
     fields: @[|dts|::DataFieldTypeRow],
     field_hash_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |dts|::build_data_field_type_index(fields, field_hash_slots)
 }
 

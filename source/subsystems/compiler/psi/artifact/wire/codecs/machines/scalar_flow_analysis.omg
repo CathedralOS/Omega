@@ -9,7 +9,7 @@ data BlockGraph {
     targets: [u64; |scalar|::MAX_BLOCKS * 2];
     order: [u64; |scalar|::MAX_BLOCKS];
     stack: [u64; |scalar|::MAX_BLOCKS];
-    reached: [bool; |scalar|::MAX_BLOCKS];
+    reached: [bool8; |scalar|::MAX_BLOCKS];
 }
 
 // Publication and inspection share the scalar flow check. A guaranteed
@@ -65,7 +65,7 @@ machine analyze(
         body: @|scalar|::ScalarBodyResult,
         walk: @mutable BlockGraph,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= |scalar|::MAX_BLOCKS
         terminates by |scalar|::MAX_BLOCKS - index {
         transition {
@@ -73,7 +73,7 @@ machine analyze(
             index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index -> false,
             _ -> {
                 let row: |scalar|::ScalarBlock = table.rows[body.first_block + index];
-                let ok: bool = match row.exit {
+                let ok: bool8 = match row.exit {
                     |scalar|::ScalarExit::Jump { successor } -> edge(table, body, walk, successor.target),
                     |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
                         edge(table, body, walk, when_true.target) && edge(table, body, walk, when_false.target),
@@ -99,7 +99,7 @@ machine analyze(
         walk: @mutable BlockGraph,
         first: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -114,7 +114,7 @@ machine analyze(
         body: @|scalar|::ScalarBodyResult,
         walk: @mutable BlockGraph,
         target: u64
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = |scalar|::block_index(table, body, target, body.block_count);
         let position: u64 = walk.used;
         transition index >= body.first_block && index < |scalar|::MAX_BLOCKS && position < walk.targets.length {
@@ -134,7 +134,7 @@ machine analyze(
 public machine prepare_flow(
     table: @mutable |scalar|::ScalarBlocks,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     mutable walk: BlockGraph;
     let result: |scalar|::ControlFlow = analyze(table, body, @mutable walk);
     body.cyclic = result.cyclic;
@@ -153,7 +153,7 @@ public machine prepare_flow(
         parents: @mutable [u64],
         base: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires parents.length <= |scalar|::MAX_BLOCKS, remaining <= parents.length, base <= |scalar|::MAX_BLOCKS - parents.length
         terminates by remaining {
         transition remaining == 0 {
@@ -182,7 +182,7 @@ public machine prepare_flow(
 
     machine assign(
         parents: @mutable [u64],
-        reached: @[bool],
+        reached: @[bool8],
         base: u64,
         slot: u64,
         i: u64
@@ -209,7 +209,7 @@ public machine dominates(
     head: u64,
     slot: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || slot >= |scalar|::MAX_BLOCKS -> false,

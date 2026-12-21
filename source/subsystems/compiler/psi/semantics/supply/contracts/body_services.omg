@@ -161,8 +161,8 @@ machine propagate_call_edges(
     edges: @[CallEdgeRow],
     rows: @mutable [u64],
     slot: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires slot <= edges.length
     terminates by edges.length - slot {
     transition slot < edges.length {
@@ -170,7 +170,7 @@ machine propagate_call_edges(
             let edge: CallEdgeRow = edges[slot];
             let caller: u64 = edge.caller_idx;
             let callee: u64 = edge.callee_idx;
-            let updated: bool = match caller < rows.length && callee < rows.length && caller != callee {
+            let updated: bool8 = match caller < rows.length && callee < rows.length && caller != callee {
                 true -> {
                     let previous: u64 = rows[caller];
                     let merged: u64 = previous | rows[callee];

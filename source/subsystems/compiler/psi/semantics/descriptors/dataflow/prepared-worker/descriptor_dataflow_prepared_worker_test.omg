@@ -6,7 +6,7 @@ public trait DescriptorDataflowPreparedWorkerTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -19,7 +19,7 @@ machine require_true(
 }
 
 machine packet_backing(
-    present: bool
+    present: bool8
 ) -> |prepared_worker|::ActivationBackingCoordinate
     reaches none {
     let slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 8u64, origin_start: 0u64, origin_count: 1u64 }];
@@ -69,9 +69,9 @@ public machine test_prepared_worker_summary_validation_cases()
         |prepared_worker|::BodyOriginEntry::Literal
     ];
 
-    mutable coverage: [bool; 2];
+    mutable coverage: [bool8; 2];
     // 1. Valid worker summary accepted and marks both result entries non-empty.
-    mutable non_empty_ok: [bool; 2] = [false, false];
+    mutable non_empty_ok: [bool8; 2] = [false, false];
     let status_ok: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
         backing,
@@ -84,7 +84,7 @@ public machine test_prepared_worker_summary_validation_cases()
     require_true(status_ok == |prepared_worker|::WORKER_SUMMARY_ACCEPTED && non_empty_ok[0u64] && non_empty_ok[1u64]);
 
     // 2. Unknown result or missing activation backing fail closed.
-    mutable non_empty_unknown: [bool; 2] = [false, false];
+    mutable non_empty_unknown: [bool8; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         true,
         backing,
@@ -110,7 +110,7 @@ public machine test_prepared_worker_summary_validation_cases()
         |prepared_worker|::BodyOriginEntry::IncomingSlot { position: 1u32 },
         |prepared_worker|::BodyOriginEntry::Empty
     ];
-    mutable non_empty_bad_origin: [bool; 2] = [false, false];
+    mutable non_empty_bad_origin: [bool8; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         false,
         backing,
@@ -123,7 +123,7 @@ public machine test_prepared_worker_summary_validation_cases()
 
     // 4. Missing worker_result path fails closed.
     let missing_path_slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 99u64, origin_start: 0u64, origin_count: 1u64 }];
-    mutable non_empty_missing_path: [bool; 2] = [false, false];
+    mutable non_empty_missing_path: [bool8; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         false,
         backing,
@@ -136,7 +136,7 @@ public machine test_prepared_worker_summary_validation_cases()
 
     // 5. Unfilled worker_result entry fails closed.
     let partial_slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 10u64, origin_start: 0u64, origin_count: 1u64 }];
-    mutable non_empty_partial: [bool; 2] = [false, false];
+    mutable non_empty_partial: [bool8; 2] = [false, false];
     require_true(|prepared_worker|::validate_prepared_worker_summary(
         false,
         backing,
@@ -158,8 +158,8 @@ public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
         |prepared_worker|::BodyResultSlot { path_id: 20u64, origin_start: 0u64, origin_count: 1u64 }
     ];
     let origins: [|prepared_worker|::BodyOriginEntry; 1] = [|prepared_worker|::BodyOriginEntry::Empty];
-    mutable filled: [bool; 2];
-    mutable coverage: [bool; 2];
+    mutable filled: [bool8; 2];
+    mutable coverage: [bool8; 2];
     let first: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
         backing,
@@ -253,8 +253,8 @@ public machine test_default_origin_does_not_cover_a_worker_result()
     let paths: [u64; 1] = [12u64];
     let slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 12u64, origin_start: 0u64, origin_count: 1u64 }];
     mutable origins: [|prepared_worker|::BodyOriginEntry; 1];
-    mutable filled: [bool; 1];
-    mutable coverage: [bool; 1];
+    mutable filled: [bool8; 1];
+    mutable coverage: [bool8; 1];
     let status: u8 = |prepared_worker|::validate_prepared_worker_summary(
         false,
         packet_backing(true),

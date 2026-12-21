@@ -32,19 +32,19 @@ public data CallArgBinding [copy] {
     source_place: u64;
     arg_access: u64;
     param_multiplicity: u64;
-    path_empty: bool;
-    source_live: bool;
+    path_empty: bool8;
+    source_live: bool8;
 }
 
 public data TransferPlan [copy] {
     status: u64;
     retired_places: [u64; 8];
     retired_count: u64;
-    needs_frontier_clone: bool;
+    needs_frontier_clone: bool8;
 }
 
 machine pick_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -76,7 +76,7 @@ machine contains_u64(
     idx: u64,
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     requires idx <= MAX_FRAME_ARGS
     terminates by MAX_FRAME_ARGS - idx {
     transition (idx >= len || idx >= MAX_FRAME_ARGS) {
@@ -125,7 +125,7 @@ machine plan_loop(
     count: u64,
     retired: [u64; 8],
     ret_len: u64,
-    needs_clone: bool
+    needs_clone: bool8
 ) -> TransferPlan
     requires idx <= MAX_FRAME_ARGS
     requires count <= MAX_FRAME_ARGS
@@ -148,8 +148,8 @@ machine plan_loop(
                         needs_frontier_clone: needs_clone
                     },
                 false -> {
-                    let next_clone: bool = needs_clone || (a.param_multiplicity == MULT_AFFINE && a.arg_access == ACCESS_OWNED);
-                    let transfers_whole: bool = a.arg_access == ACCESS_OWNED && a.param_multiplicity != MULT_UNRESTRICTED && a.path_empty;
+                    let next_clone: bool8 = needs_clone || (a.param_multiplicity == MULT_AFFINE && a.arg_access == ACCESS_OWNED);
+                    let transfers_whole: bool8 = a.arg_access == ACCESS_OWNED && a.param_multiplicity != MULT_UNRESTRICTED && a.path_empty;
                     transition (!transfers_whole) {
                         true -> plan_loop(args, idx + 1u64, count, retired, ret_len, next_clone),
                         false -> {
@@ -185,10 +185,10 @@ public machine validate_structural_result_call(
     callee_type: u64,
     result_mult: u64,
     callee_mult: u64,
-    quals_match: bool,
-    proj_quals_match: bool,
-    dest_has_structural: bool,
-    dest_has_scalar_array: bool
+    quals_match: bool8,
+    proj_quals_match: bool8,
+    dest_has_structural: bool8,
+    dest_has_scalar_array: bool8
 ) -> u64 {
     transition (result_type != callee_type || result_mult != callee_mult || result_mult > MULT_LINEAR || callee_mult > MULT_LINEAR || !quals_match
             || !proj_quals_match) {
@@ -209,7 +209,7 @@ public machine validate_structural_result_call(
 public data TransferPlanSliceOutcome [copy] {
     status: u64;
     retired_count: u64;
-    needs_frontier_clone: bool;
+    needs_frontier_clone: bool8;
 }
 
 machine contains_u64_slice(
@@ -217,7 +217,7 @@ machine contains_u64_slice(
     entry_index: u64,
     entry_count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires entry_count <= values.length
     requires entry_index <= entry_count
     terminates by entry_count - entry_index {
@@ -238,7 +238,7 @@ machine plan_transferred_slice_loop(
     arg_count: u64,
     out_retired_places: @mutable [u64],
     retired_count: u64,
-    needs_clone: bool
+    needs_clone: bool8
 ) -> TransferPlanSliceOutcome
     requires arg_count <= args.length
     requires arg_index <= arg_count
@@ -259,8 +259,8 @@ machine plan_transferred_slice_loop(
                         needs_frontier_clone: needs_clone
                     },
                 false -> {
-                    let next_clone: bool = needs_clone || (binding.param_multiplicity == MULT_AFFINE && binding.arg_access == ACCESS_OWNED);
-                    let transfers_whole: bool = binding.arg_access == ACCESS_OWNED && binding.param_multiplicity != MULT_UNRESTRICTED && binding.path_empty;
+                    let next_clone: bool8 = needs_clone || (binding.param_multiplicity == MULT_AFFINE && binding.arg_access == ACCESS_OWNED);
+                    let transfers_whole: bool8 = binding.arg_access == ACCESS_OWNED && binding.param_multiplicity != MULT_UNRESTRICTED && binding.path_empty;
                     transition (!transfers_whole) {
                         true -> plan_transferred_slice_loop(args, arg_index + 1u64, arg_count, out_retired_places, retired_count, next_clone),
                         false -> {
@@ -311,7 +311,7 @@ machine transferred_place_seen_before(
     scan_index: u64,
     limit: u64,
     target_place: u64
-) -> bool
+) -> bool8
     requires limit <= args.length
     requires scan_index <= limit
     terminates by limit - scan_index {
@@ -319,7 +319,7 @@ machine transferred_place_seen_before(
         true -> false,
         false -> {
             let prior: CallArgBinding = args[scan_index];
-            let prior_transfers: bool = prior.arg_access == ACCESS_OWNED && prior.param_multiplicity != MULT_UNRESTRICTED && prior.path_empty;
+            let prior_transfers: bool8 = prior.arg_access == ACCESS_OWNED && prior.param_multiplicity != MULT_UNRESTRICTED && prior.path_empty;
             transition (prior_transfers && prior.source_place == target_place) {
                 true -> true,
                 false -> transferred_place_seen_before(args, scan_index + 1u64, limit, target_place)
@@ -346,7 +346,7 @@ machine preflight_transferred_slice_loop(
             transition (binding.arg_access > ACCESS_MUTABLE || binding.param_multiplicity > MULT_LINEAR) {
                 true -> FRAME_INVALID_INPUT,
                 false -> {
-                    let transfers_whole: bool = binding.arg_access == ACCESS_OWNED && binding.param_multiplicity != MULT_UNRESTRICTED && binding.path_empty;
+                    let transfers_whole: bool8 = binding.arg_access == ACCESS_OWNED && binding.param_multiplicity != MULT_UNRESTRICTED && binding.path_empty;
                     transition (!transfers_whole) {
                         true -> preflight_transferred_slice_loop(args, arg_index + 1u64, arg_count, retired_capacity, retired_count),
                         false -> {
@@ -403,21 +403,21 @@ public machine plan_transferred_call_sources_slices(
 public machine cf_call_access_covers(
     source_access: u32,
     required_access: u32
-) -> bool {
+) -> bool8 {
     |cf_car|::call_access_covers(source_access, required_access)
 }
 
 public machine cf_check_nominal_owner(
     source_owner: u64,
     dest_owner: u64
-) -> bool {
+) -> bool8 {
     |cf_cc|::check_nominal_owner(source_owner, dest_owner)
 }
 
 public machine cf_loan_is_writable(
     borrow: u64,
-    is_atomic: bool
-) -> bool {
+    is_atomic: bool8
+) -> bool8 {
     |cf_csa|::loan_is_writable(borrow, is_atomic)
 }
 

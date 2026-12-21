@@ -66,7 +66,7 @@ public machine path_needs_rebinding(
     segments: @[CanonicalPathSegment],
     sorted_field_map: @[IdentifierMappingEntry],
     sorted_case_map: @[IdentifierMappingEntry]
-) -> bool {
+) -> bool8 {
     scan_segments(segments, sorted_field_map, sorted_case_map, 0u64)
 
     machine scan_segments(
@@ -74,14 +74,14 @@ public machine path_needs_rebinding(
         sorted_field_map: @[IdentifierMappingEntry],
         sorted_case_map: @[IdentifierMappingEntry],
         segment_index: u64
-    ) -> bool
+    ) -> bool8
         requires segment_index <= segments.length
         terminates by segments.length - segment_index {
         transition segment_index >= segments.length {
             true -> false,
             false -> {
                 let segment: CanonicalPathSegment = segments[segment_index];
-                let changed: bool = match segment.segment_kind {
+                let changed: bool8 = match segment.segment_kind {
                     0u32 -> lookup_mapped_identifier(sorted_field_map, segment.segment_identifier) != segment.segment_identifier,
                     1u32 -> lookup_mapped_identifier(sorted_case_map, segment.segment_identifier) != segment.segment_identifier,
                     _ -> false
@@ -142,7 +142,7 @@ public machine rebind_path_segments_in_place(
 
 public data InsertMappingOutcome [copy] {
     new_count: u64;
-    used_tail_fast_path: bool;
+    used_tail_fast_path: bool8;
 }
 
 // Mirrors `map_insert` in `frame_types.rs`: O(1) monotonic-tail append/overwrite
@@ -283,7 +283,7 @@ public machine insert_mapped_identifier(
 machine mapping_entry_less(
     left: IdentifierMappingEntry,
     right: IdentifierMappingEntry
-) -> bool {
+) -> bool8 {
     left.source_identifier < right.source_identifier || (left.source_identifier == right.source_identifier && left.target_identifier < right.target_identifier)
 }
 
@@ -291,7 +291,7 @@ machine mapping_entries_strictly_ascending(
     entries: @[IdentifierMappingEntry],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= count && count <= entries.length
     terminates by count - idx {
     match idx < count {
@@ -433,13 +433,13 @@ public machine build_sorted_identifier_mapping(
 public const INLINE_ID_MAP_LIMIT: u64 = 16u64;
 
 public data IdentifierMapSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     entry_index: u64;
 }
 
 public data SmallIdentifierMap [copy] {
     entry_count: u64;
-    spilled: bool;
+    spilled: bool8;
 }
 
 public machine frame_identifier_hash(
@@ -535,7 +535,7 @@ machine insert_id_slot_open_loop(
     entry_index: u64,
     slot_index: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length
     terminates by remaining_probes {
     match remaining_probes == 0u64 {
@@ -562,7 +562,7 @@ machine spill_inline_id_entries_loop(
     count: u64,
     slots: @mutable [IdentifierMapSlot],
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && slots.length > 0u64 && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -584,7 +584,7 @@ public machine identifier_map_insert_open(
     slots: @mutable [IdentifierMapSlot],
     source_identifier: u32,
     target_identifier: u32
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     let current_count: u64 = match id_map.entry_count <= entries.length {
         true -> id_map.entry_count,

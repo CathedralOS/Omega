@@ -8,7 +8,7 @@ public trait Stage05MathematicsAndPredicatesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -383,7 +383,7 @@ public machine test_collect_predicates_cycle_and_of_value_plan()
         |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 }
     ];
     mutable exp_dom: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable exp_nest: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable exp_nest: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let r1: |preds|::CollectResult = |preds|::collect_domain_one(
@@ -519,7 +519,7 @@ public machine test_mathematics_unbounded_level_and_term_slices()
     mutable term_nodes: [|math|::MathTermNode; 160];
     fill_math_term_chain_160(@mutable term_nodes[..], 0u64, true);
     mutable term_stack_ok: [u64; 200];
-    mutable term_visited_ok: [bool; 160];
+    mutable term_visited_ok: [bool8; 160];
 
     // Legacy 64-stack / 128-visited wrapper refuses (returns false).
     mutable term_stack_legacy: [u64; 64];
@@ -571,7 +571,7 @@ public machine test_mathematics_unbounded_level_and_term_slices()
     machine fill_math_term_chain_160(
         out: @mutable [|math|::MathTermNode],
         idx: u64,
-        leaf_is_math: bool
+        leaf_is_math: bool8
     )
         requires out.length == 160u64 && idx <= 160u64
         terminates by 160u64 - idx {
@@ -609,7 +609,7 @@ machine init_1100_formal_slots(
     transition idx < 1100u64 {
         false -> {},
         true -> {
-            let is_even: bool = (idx % 2u64) == 0u64;
+            let is_even: bool8 = (idx % 2u64) == 0u64;
             slots[idx] = |preds|::FormalSlot {
                 erased: false,
                 is_record: is_even,
@@ -632,7 +632,7 @@ machine init_50_nested_domains(
     transition idx < 50u64 {
         false -> {},
         true -> {
-            let is_leaf: bool = idx == 49u64;
+            let is_leaf: bool8 = idx == 49u64;
             defs[idx] = |preds|::DomainDef {
                 domain_id: idx + 1u64,
                 has_predicates: true,
@@ -693,7 +693,7 @@ public machine test_lifted_predicate_slot_and_frame_caps()
 
     mutable frames_64: [|preds|::CollectFrame; 64];
     mutable expanded_dom: [u64; 64];
-    mutable expanded_nested: [bool; 64];
+    mutable expanded_nested: [bool8; 64];
     mutable out_facts: [u64; 64];
 
     let col_ok: |preds|::CollectResult = |entry|::collect_domain_one(
@@ -794,7 +794,7 @@ public machine test_address_bound_width_and_exact_rational_comparisons()
     assert_true(!|math|::contract_literal_carrier(32u64, false, true).is_signed);
     assert_true(!|math|::fixed_width_integer_carrier(true, true));
     assert_true(!|math|::fixed_width_integer_carrier(false, false));
-    let scalars: [bool; 2] = [true, false];
+    let scalars: [bool8; 2] = [true, false];
     assert_true(|math|::callable_scalar_predicate(0u64, @scalars[..1u64]));
     assert_true(!|math|::callable_scalar_predicate(1u64, @scalars[..1u64]));
     assert_true(!|math|::callable_scalar_predicate(0u64, @scalars[..]));

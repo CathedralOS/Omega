@@ -19,9 +19,9 @@ public machine lookup_loan_choice(
 
 public machine can_resolve_as_single_authorized_leaf(
     reaching_source_count: u64,
-    is_live_at_position: bool,
-    is_authorized_at_position: bool
-) -> bool
+    is_live_at_position: bool8,
+    is_authorized_at_position: bool8
+) -> bool8
     reaches none {
     |lc|::can_resolve_as_single_authorized_leaf(reaching_source_count, is_live_at_position, is_authorized_at_position)
 }

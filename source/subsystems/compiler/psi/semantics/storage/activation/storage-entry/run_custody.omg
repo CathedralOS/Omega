@@ -44,29 +44,29 @@ public data RunTypeRow [copy] {
     type_id: u64;
     shape: u8;
     multiplicity: u8;
-    owns_linear_claim: bool;
-    has_nominal_cleanup: bool;
-    no_code_affine_cleanup: bool;
-    has_erased_lifetimes: bool;
-    has_requires: bool;
-    has_quotient: bool;
-    has_scalar_restriction: bool;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
+    no_code_affine_cleanup: bool8;
+    has_erased_lifetimes: bool8;
+    has_requires: bool8;
+    has_quotient: bool8;
+    has_scalar_restriction: bool8;
     view_access: u8;
     element: u64;
     field_start: u64;
     field_len: u64;
-    first_case_present: bool;
-    zeroable_scalar: bool;
-    supported_atomic: bool;
+    first_case_present: bool8;
+    zeroable_scalar: bool8;
+    supported_atomic: bool8;
 }
 
 public data RunFieldRow [copy] {
     id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     kind: u8;
     child_type: u64;
-    zeroable_scalar: bool;
-    supported_atomic: bool;
+    zeroable_scalar: bool8;
+    supported_atomic: bool8;
 }
 
 public data RunDescriptorResult [copy] {
@@ -163,15 +163,15 @@ machine descriptor_fields(
 public machine validate_run_slice_view_shape(
     types: @[RunTypeRow],
     result_type: u64,
-    is_mutable: bool
+    is_mutable: bool8
 ) -> u8 {
     let slot: u64 = unique_slot(types, result_type, 0u64, types.length);
     transition slot < types.length {
         false -> ERR_SLICE_VIEW_INVALID,
         true -> {
             let row: RunTypeRow = types[slot];
-            let is_view: bool = row.shape == SHAPE_ELEMENT_VIEW || row.shape == SHAPE_BORROWED_BYTES;
-            let access_ok: bool = match is_mutable {
+            let is_view: bool8 = row.shape == SHAPE_ELEMENT_VIEW || row.shape == SHAPE_BORROWED_BYTES;
+            let access_ok: bool8 = match is_mutable {
                 true -> row.view_access == ACCESS_MUTABLE_BORROW,
                 false -> row.view_access == ACCESS_NONE || row.view_access == ACCESS_SHARED_BORROW
             };
@@ -219,8 +219,8 @@ machine prepare_catalog(
     types: @[RunTypeRow],
     marks: @mutable [u8],
     pos: u64,
-    dense: bool
-) -> bool
+    dense: bool8
+) -> bool8
     requires types.length <= marks.length
     requires pos <= types.length
     terminates by types.length - pos {
@@ -242,7 +242,7 @@ data ZeroStep [copy] {
 
 machine visit_child(
     types: @[RunTypeRow],
-    dense: bool,
+    dense: bool8,
     marks: @[u8],
     identity: u64,
     next_offset: u64
@@ -262,7 +262,7 @@ machine visit_child(
 
 machine next_field(
     types: @[RunTypeRow],
-    dense: bool,
+    dense: bool8,
     marks: @[u8],
     fields: @[RunFieldRow],
     offset: u64
@@ -296,13 +296,13 @@ machine next_field(
 machine next_child(
     types: @[RunTypeRow],
     fields: @[RunFieldRow],
-    dense: bool,
+    dense: bool8,
     marks: @[u8],
     row: RunTypeRow,
     offset: u64
 ) -> ZeroStep
     requires types.length <= marks.length {
-    let restricted: bool = (row.multiplicity != MULT_UNRESTRICTED && row.multiplicity != MULT_AFFINE) || row.owns_linear_claim || row.has_nominal_cleanup
+    let restricted: bool8 = (row.multiplicity != MULT_UNRESTRICTED && row.multiplicity != MULT_AFFINE) || row.owns_linear_claim || row.has_nominal_cleanup
         || !row.no_code_affine_cleanup || row.has_erased_lifetimes || row.has_requires || row.has_quotient || row.has_scalar_restriction;
     transition {
         restricted -> ZeroStep::Refused { status: ERR_ZERO_RESTRICTED },
@@ -335,7 +335,7 @@ machine next_child(
 machine walk_zero(
     types: @[RunTypeRow],
     fields: @[RunFieldRow],
-    dense: bool,
+    dense: bool8,
     marks: @mutable [u8],
     frames: @mutable [ZeroFrame],
     depth: u64,
@@ -390,7 +390,7 @@ public machine validate_zero_initializable_type(
         slot >= types.length -> ERR_MISSING_TYPE,
         types.length > 0x7fffffffffffffffu64 || marks.length < types.length || frames.length == 0u64 -> ERR_CAPACITY,
         _ -> {
-            let dense: bool = prepare_catalog(types, marks, 0u64, true);
+            let dense: bool8 = prepare_catalog(types, marks, 0u64, true);
             marks[slot] = ACTIVE;
             frames[0u64] = ZeroFrame { slot: slot, .. };
             walk_zero(types, fields, dense, marks, frames, 1u64, 2u64 * types.length)

@@ -69,7 +69,7 @@ public machine exec_possibilities_join_into(
 
 public machine exec_invocation_summary_targets_are_resolved(
     inv: |cr|::ReachableInvocationSummary
-) -> bool {
+) -> bool8 {
     |cr|::invocation_summary_targets_are_resolved(inv)
 }
 
@@ -138,7 +138,7 @@ public machine exec_catalog_summary_structural_widens_from(
     structural_param_pool: @[u64],
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
-) -> bool
+) -> bool8
     requires len <= contracts.length {
     |cv|::catalog_summary_structural_widens_from(
         contracts,
@@ -185,7 +185,7 @@ public machine exec_nominal_root_resolve(
 
 public machine exec_declarations_consistent(
     h: |sra|::ExecutionDeclarationsHeader
-) -> bool {
+) -> bool8 {
     |sra|::execution_declarations_consistent(h)
 }
 
@@ -201,10 +201,10 @@ public machine exec_sorted_set_insert_slice(
 public machine exec_sorted_set_union_slices(
     left_items: @[u64],
     left_length: u64,
-    left_overflowed: bool,
+    left_overflowed: bool8,
     right_items: @[u64],
     right_length: u64,
-    right_overflowed: bool,
+    right_overflowed: bool8,
     output_items: @mutable [u64]
 ) -> |sra|::SortedU64SetSliceUnionResult
     ensures result.length <= output_items.length {
@@ -214,16 +214,16 @@ public machine exec_sorted_set_union_slices(
 public machine exec_static_reach_term_union_slices(
     left_services: @[u64],
     left_services_length: u64,
-    left_services_overflowed: bool,
+    left_services_overflowed: bool8,
     right_services: @[u64],
     right_services_length: u64,
-    right_services_overflowed: bool,
+    right_services_overflowed: bool8,
     left_parameters: @[u64],
     left_parameters_length: u64,
-    left_parameters_overflowed: bool,
+    left_parameters_overflowed: bool8,
     right_parameters: @[u64],
     right_parameters_length: u64,
-    right_parameters_overflowed: bool,
+    right_parameters_overflowed: bool8,
     output_services: @mutable [u64],
     output_parameters: @mutable [u64]
 ) -> |sra|::StaticReachTermUnionSlicesResult
@@ -248,14 +248,14 @@ public machine exec_static_reach_term_union_slices(
 }
 
 public machine exec_static_operational_term_union_slices(
-    left_concrete: bool,
+    left_concrete: bool8,
     left_parameters: @[u64],
     left_parameters_length: u64,
-    left_overflowed: bool,
-    right_concrete: bool,
+    left_overflowed: bool8,
+    right_concrete: bool8,
     right_parameters: @[u64],
     right_parameters_length: u64,
-    right_overflowed: bool,
+    right_overflowed: bool8,
     output_parameters: @mutable [u64]
 ) -> |sra|::StaticOperationalTermSlicesResult
     ensures result.parameters_length <= output_parameters.length {
@@ -276,56 +276,56 @@ public machine exec_static_reach_summary_merge_slices(
     machine_id: u64,
     left_services: @[u64],
     left_services_length: u64,
-    left_services_overflowed: bool,
+    left_services_overflowed: bool8,
     right_services: @[u64],
     right_services_length: u64,
-    right_services_overflowed: bool,
+    right_services_overflowed: bool8,
     left_parameters: @[u64],
     left_parameters_length: u64,
-    left_parameters_overflowed: bool,
+    left_parameters_overflowed: bool8,
     right_parameters: @[u64],
     right_parameters_length: u64,
-    right_parameters_overflowed: bool,
-    left_suspension_concrete: bool,
+    right_parameters_overflowed: bool8,
+    left_suspension_concrete: bool8,
     left_suspension_parameters: @[u64],
     left_suspension_length: u64,
-    left_suspension_overflowed: bool,
-    right_suspension_concrete: bool,
+    left_suspension_overflowed: bool8,
+    right_suspension_concrete: bool8,
     right_suspension_parameters: @[u64],
     right_suspension_length: u64,
-    right_suspension_overflowed: bool,
-    left_blocking_concrete: bool,
+    right_suspension_overflowed: bool8,
+    left_blocking_concrete: bool8,
     left_blocking_parameters: @[u64],
     left_blocking_length: u64,
-    left_blocking_overflowed: bool,
-    right_blocking_concrete: bool,
+    left_blocking_overflowed: bool8,
+    right_blocking_concrete: bool8,
     right_blocking_parameters: @[u64],
     right_blocking_length: u64,
-    right_blocking_overflowed: bool,
-    left_crash_trap_concrete: bool,
+    right_blocking_overflowed: bool8,
+    left_crash_trap_concrete: bool8,
     left_crash_trap_parameters: @[u64],
     left_crash_trap_length: u64,
-    left_crash_trap_overflowed: bool,
-    right_crash_trap_concrete: bool,
+    left_crash_trap_overflowed: bool8,
+    right_crash_trap_concrete: bool8,
     right_crash_trap_parameters: @[u64],
     right_crash_trap_length: u64,
-    right_crash_trap_overflowed: bool,
-    left_crash_abort_concrete: bool,
+    right_crash_trap_overflowed: bool8,
+    left_crash_abort_concrete: bool8,
     left_crash_abort_parameters: @[u64],
     left_crash_abort_length: u64,
-    left_crash_abort_overflowed: bool,
-    right_crash_abort_concrete: bool,
+    left_crash_abort_overflowed: bool8,
+    right_crash_abort_concrete: bool8,
     right_crash_abort_parameters: @[u64],
     right_crash_abort_length: u64,
-    right_crash_abort_overflowed: bool,
-    left_termination_concrete: bool,
+    right_crash_abort_overflowed: bool8,
+    left_termination_concrete: bool8,
     left_termination_parameters: @[u64],
     left_termination_length: u64,
-    left_termination_overflowed: bool,
-    right_termination_concrete: bool,
+    left_termination_overflowed: bool8,
+    right_termination_concrete: bool8,
     right_termination_parameters: @[u64],
     right_termination_length: u64,
-    right_termination_overflowed: bool,
+    right_termination_overflowed: bool8,
     output_services: @mutable [u64],
     output_parameters: @mutable [u64],
     output_suspension_parameters: @mutable [u64],

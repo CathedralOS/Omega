@@ -42,7 +42,7 @@ public machine populate_external_imports(
     target: u8,
     workspace: @|driver|::Workspace,
     imports: @mutable |bridge|::ExternalImports
-) -> bool {
+) -> bool8 {
     register_bindings(target, workspace, |driver|::native_names(workspace), imports, 0, |driver|::native_count(workspace))
 
     machine register_bindings(
@@ -52,7 +52,7 @@ public machine populate_external_imports(
         imports: @mutable |bridge|::ExternalImports,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit
         terminates by limit - index {
         transition index == limit {

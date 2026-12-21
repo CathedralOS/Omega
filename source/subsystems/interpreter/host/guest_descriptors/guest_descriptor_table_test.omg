@@ -6,7 +6,7 @@ public trait GuestDescriptorTableTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -31,7 +31,7 @@ public machine test_dense_guest_descriptor_table_and_tombstones()
         native_fd: -1i32,
         access: |gdt|::ACCESS_READ_ONLY
     };
-    mutable modeled: [bool; 3] = [true, true, true];
+    mutable modeled: [bool8; 3] = [true, true, true];
     mutable slots: [|gdt|::DescriptorSlot; 6] = [
         free_slot,
         free_slot,

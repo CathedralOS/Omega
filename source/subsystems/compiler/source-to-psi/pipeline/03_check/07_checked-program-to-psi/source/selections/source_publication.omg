@@ -52,7 +52,7 @@ public const CALLABLE_KIND_BOUNDARY: u8 = 2u8;
 
 public data EntryContractInput [copy] {
     schema_declaration_id: u32;
-    has_identity_text: bool;
+    has_identity_text: bool8;
 }
 
 public data IssuedEntryCustodyRow [copy] {
@@ -61,7 +61,7 @@ public data IssuedEntryCustodyRow [copy] {
 }
 
 public data CallingPolicyRequestInput [copy] {
-    declaration_ok: bool;
+    declaration_ok: bool8;
     declaration_id: u32;
 }
 
@@ -73,7 +73,7 @@ public data IssuedEntryMetadataSummary [copy] {
 
 public data NumericBoundaryRow [copy] {
     boundary_id: u32;
-    is_numeric_primitive: bool;
+    is_numeric_primitive: bool8;
 }
 
 public data MachineBoundaryCallRow [copy] {
@@ -98,7 +98,7 @@ public data PublicationRetainOutcome [copy] {
 
 public data CapturedCallKey [copy] {
     caller_machine_id: u32;
-    has_site: bool;
+    has_site: bool8;
     site_id: u32;
     target_kind: u8;
     target_id: u32;
@@ -205,7 +205,7 @@ public machine sort_and_dedup_u32(
         buffer: @[u32],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -323,7 +323,7 @@ public machine binary_search_u32(
     sorted_values: @[u32],
     value_count: u64,
     needle: u32
-) -> bool {
+) -> bool8 {
     let upper: u64 = match value_count <= sorted_values.length {
         true -> value_count,
         false -> sorted_values.length
@@ -336,7 +336,7 @@ public machine binary_search_u32(
         low_index: u64,
         upper_bound: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires upper_bound <= values.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
@@ -379,9 +379,9 @@ public machine binary_search_u32(
 public machine issue_entry_custody(
     entry_contracts: @[EntryContractInput],
     calling_requests: @[CallingPolicyRequestInput],
-    owners_present: bool,
-    owners_ok: bool,
-    scratch_seen_entries: @mutable [bool],
+    owners_present: bool8,
+    owners_ok: bool8,
+    scratch_seen_entries: @mutable [bool8],
     out_entry_custody: @mutable [IssuedEntryCustodyRow],
     out_calling_declarations: @mutable [u32]
 ) -> IssuedEntryMetadataSummary {
@@ -407,7 +407,7 @@ public machine issue_entry_custody(
     }
 
     machine clear_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= flags.length
@@ -423,10 +423,10 @@ public machine issue_entry_custody(
 
     machine process_entries(
         contracts: @[EntryContractInput],
-        has_owners: bool,
-        owners_valid: bool,
+        has_owners: bool8,
+        owners_valid: bool8,
         contract_index: u64,
-        seen_entries: @mutable [bool],
+        seen_entries: @mutable [bool8],
         out_rows: @mutable [IssuedEntryCustodyRow],
         written_count: u64
     ) -> u64
@@ -437,7 +437,7 @@ public machine issue_entry_custody(
             false -> {
                 let contract: EntryContractInput = contracts[contract_index];
                 let declaration_slot: u64 = contract.schema_declaration_id as u64;
-                let already_seen: bool = match declaration_slot < seen_entries.length {
+                let already_seen: bool8 = match declaration_slot < seen_entries.length {
                     true -> seen_entries[declaration_slot],
                     false -> false
                 };
@@ -501,11 +501,11 @@ public machine issue_entry_custody(
 // bitmap for O(1) numeric-primitive checks per call instead of binary searches.
 public machine compute_numeric_review_requirements(
     boundary_rows: @[NumericBoundaryRow],
-    roots_empty: bool,
-    has_exact_closure: bool,
-    reached_machine_bitmap: @[bool],
+    roots_empty: bool8,
+    has_exact_closure: bool8,
+    reached_machine_bitmap: @[bool8],
     machine_boundary_calls: @[MachineBoundaryCallRow],
-    scratch_numeric_bitmap: @mutable [bool],
+    scratch_numeric_bitmap: @mutable [bool8],
     out_demanded_boundaries: @mutable [u32]
 ) -> u64 {
     clear_bitmap(scratch_numeric_bitmap, 0u64);
@@ -534,7 +534,7 @@ public machine compute_numeric_review_requirements(
     }
 
     machine clear_bitmap(
-        bitmap: @mutable [bool],
+        bitmap: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= bitmap.length
@@ -551,7 +551,7 @@ public machine compute_numeric_review_requirements(
     machine mark_numeric_boundaries(
         rows: @[NumericBoundaryRow],
         row_index: u64,
-        bitmap: @mutable [bool],
+        bitmap: @mutable [bool8],
         counted: u64
     ) -> u64
         requires row_index <= rows.length && counted <= row_index
@@ -603,8 +603,8 @@ public machine compute_numeric_review_requirements(
 
     machine scan_reached_calls(
         calls: @[MachineBoundaryCallRow],
-        reached_machines: @[bool],
-        numeric_bitmap: @[bool],
+        reached_machines: @[bool8],
+        numeric_bitmap: @[bool8],
         call_index: u64,
         out_ids: @mutable [u32],
         written_count: u64
@@ -617,11 +617,11 @@ public machine compute_numeric_review_requirements(
                 let call: MachineBoundaryCallRow = calls[call_index];
                 let machine_slot: u64 = call.machine_id as u64;
                 let boundary_slot: u64 = call.boundary_id as u64;
-                let machine_reached: bool = match machine_slot < reached_machines.length {
+                let machine_reached: bool8 = match machine_slot < reached_machines.length {
                     true -> reached_machines[machine_slot],
                     false -> false
                 };
-                let boundary_numeric: bool = match boundary_slot < numeric_bitmap.length {
+                let boundary_numeric: bool8 = match boundary_slot < numeric_bitmap.length {
                     true -> numeric_bitmap[boundary_slot],
                     false -> false
                 };
@@ -642,7 +642,7 @@ public machine compute_numeric_review_requirements(
 public machine retain_publication_once(
     state: PublicationRetainState,
     requested_optimization_mask: u64,
-    produce_succeeds: bool,
+    produce_succeeds: bool8,
     produced_artifact_id: u32,
     produced_refusal_code: u32
 ) -> PublicationRetainOutcome {
@@ -722,21 +722,21 @@ public machine allows_selection_question(
     artifact_custody_id: u64,
     sorted_consent_questions: @[u32],
     question_id: u32
-) -> bool {
+) -> bool8 {
     selections_custody_id == artifact_custody_id && binary_search_u32(sorted_consent_questions, sorted_consent_questions.length, question_id)
 }
 
 // Mirrors `source/selections.rs::InvocationSelectionConsent::allows_supplied_library`.
 public machine allows_supplied_library_question(
-    same_packet_owner: bool,
+    same_packet_owner: bool8,
     selections_custody_id: u64,
     artifact_custody_id: u64,
     sorted_consent_questions: @[u32],
     questions: @[SelectionQuestionRow],
     declarations: @[SelectionDeclarationRow],
     question_id: u32
-) -> bool {
-    let allowed: bool = same_packet_owner && allows_selection_question(selections_custody_id, artifact_custody_id, sorted_consent_questions, question_id);
+) -> bool8 {
+    let allowed: bool8 = same_packet_owner && allows_selection_question(selections_custody_id, artifact_custody_id, sorted_consent_questions, question_id);
     transition !allowed {
         true -> false,
         false -> check_question_package_custody(questions, declarations, question_id, 0u64)
@@ -746,7 +746,7 @@ public machine allows_supplied_library_question(
         declaration_rows: @[SelectionDeclarationRow],
         target_declaration_id: u32,
         declaration_index: u64
-    ) -> bool
+    ) -> bool8
         requires declaration_index <= declaration_rows.length
         terminates by declaration_rows.length - declaration_index {
         transition declaration_index >= declaration_rows.length {
@@ -766,7 +766,7 @@ public machine allows_supplied_library_question(
         declaration_rows: @[SelectionDeclarationRow],
         target_question_id: u32,
         question_index: u64
-    ) -> bool
+    ) -> bool8
         requires question_index <= question_rows.length
         terminates by question_rows.length - question_index {
         transition question_index >= question_rows.length {
@@ -790,7 +790,7 @@ public machine allows_supplied_library_question(
 public machine admit_captured_execution(
     selections_custody_id: u64,
     artifact_custody_id: u64,
-    has_requested_entry: bool,
+    has_requested_entry: bool8,
     requested_entry_id: u32,
     captured_entry_id: u32,
     module_entry_id: u32,
@@ -804,7 +804,7 @@ public machine admit_captured_execution(
     transition selections_custody_id != artifact_custody_id {
         true -> ADMIT_ERR_FOREIGN_INVOCATION,
         false -> {
-            let entry_refused: bool = has_requested_entry && (requested_entry_id != captured_entry_id || requested_entry_id != module_entry_id);
+            let entry_refused: bool8 = has_requested_entry && (requested_entry_id != captured_entry_id || requested_entry_id != module_entry_id);
             transition entry_refused {
                 true -> ADMIT_ERR_ENTRY_NO_CONSENT,
                 false -> {
@@ -913,14 +913,14 @@ public machine admit_captured_execution(
                                                     admitted_count: written_count
                                                 },
                                             false -> {
-                                                let consented: bool = selected_kind == SELECTION_REF_DECLARATION && binary_search_u32(
+                                                let consented: bool8 = selected_kind == SELECTION_REF_DECLARATION && binary_search_u32(
                                                     consent_questions,
                                                     consent_questions.length,
                                                     join.question_id
                                                 );
                                                 let next_written: u64 = match consented && written_count < out_admitted.length {
                                                     true -> {
-                                                        let has_site: bool = join.join_kind == JOIN_KIND_INVOCATION;
+                                                        let has_site: bool8 = join.join_kind == JOIN_KIND_INVOCATION;
                                                         let target_kind: u8 = match join.join_kind == JOIN_KIND_DESCRIPTOR {
                                                             true -> CALLABLE_KIND_MACHINE,
                                                             false -> join.target_kind
@@ -980,7 +980,7 @@ public machine admit_captured_execution(
             buffer: @[CapturedCallKey],
             count: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires count <= buffer.length && idx <= count
             terminates by count - idx {
             transition idx >= count {
@@ -1074,7 +1074,7 @@ public machine admit_captured_execution(
         sorted_calls: @[CapturedCallKey],
         call_count: u64,
         needle: CapturedCallKey
-    ) -> bool {
+    ) -> bool8 {
         let upper: u64 = match call_count <= sorted_calls.length {
             true -> call_count,
             false -> sorted_calls.length
@@ -1087,7 +1087,7 @@ public machine admit_captured_execution(
             low_index: u64,
             upper_bound: u64,
             remaining_span: u64
-        ) -> bool
+        ) -> bool8
             requires upper_bound <= calls.length
             requires low_index <= upper_bound
             requires remaining_span <= upper_bound - low_index

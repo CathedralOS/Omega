@@ -52,15 +52,15 @@ public const NO_ID: u64 = 1000000u64;
 public data FieldDecl [copy] {
     field_id: u64;
     identity: u64;
-    erased: bool;
+    erased: bool8;
     field_kind: u64;
     target_id: u64;
 }
 
 public data TypeRow [copy] {
-    present: bool;
+    present: bool8;
     shape: u64;
-    copyable: bool;
+    copyable: bool8;
     referent_or_element: u64;
     ref_access: u64;
     field_start: u64;
@@ -68,12 +68,12 @@ public data TypeRow [copy] {
     // Bitmask of witness type ids (0..63) nominally referenced by this type's identity.
     nominal_witness_mask: u64;
     // Package schema witness bitmask (0 if this type is not a package schema).
-    is_package_schema: bool;
+    is_package_schema: bool8;
     schema_witness_mask: u64;
 }
 
 public data CallableContractRow [copy] {
-    present: bool;
+    present: bool8;
     // Bitmask of structural parameter type ids (0..63) + optional proof result structural type id.
     structural_type_mask: u64;
 }
@@ -85,7 +85,7 @@ public data PathStep [copy] {
 }
 
 public data HiddenRefMatch [copy] {
-    found: bool;
+    found: bool8;
     record: u64;
     field_id: u64;
     tail_start: u64;
@@ -98,9 +98,9 @@ public data StorageUseRow [copy] {
     root_type: u64;
     path_start: u64;
     path_len: u64;
-    has_trailing_field: bool;
+    has_trailing_field: bool8;
     trailing_field_id: u64;
-    matches_tested_invoke_arg: bool;
+    matches_tested_invoke_arg: bool8;
 }
 
 public machine bit_of(
@@ -119,7 +119,7 @@ public machine bit_of(
 machine mask_has(
     mask: u64,
     idx: u64
-) -> bool {
+) -> bool8 {
     transition (idx < 64u64) {
         true -> {
             (mask & (1u64 << idx)) != 0u64
@@ -148,7 +148,7 @@ machine witness_bit(
 machine is_contract_missing(
     contracts: @[CallableContractRow],
     target_id: u64
-) -> bool {
+) -> bool8 {
     transition (target_id < contracts.length) {
         true -> {
             !contracts[target_id].present
@@ -184,7 +184,7 @@ public machine uses_any_witness(
     field_kind: u64,
     target_id: u64,
     witness_mask: u64
-) -> bool {
+) -> bool8 {
     let initial: u64 = witness_bit(field_kind, target_id);
     witness_mask != 0u64 && search(types, fields, contracts, witness_mask, initial, 0u64, 48u64)
 
@@ -198,7 +198,7 @@ public machine uses_any_witness(
         pending: u64,
         seen: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             pending == 0u64 || remaining == 0u64 -> false,
@@ -215,7 +215,7 @@ public machine uses_any_witness(
                             },
                             true -> {
                                 let row: TypeRow = types[slot];
-                                let bad_aggregate_span: bool = row.present && row.shape == SHAPE_AGGREGATE && (row.field_start > fields.length
+                                let bad_aggregate_span: bool8 = row.present && row.shape == SHAPE_AGGREGATE && (row.field_start > fields.length
                                     || row.field_len > fields.length - row.field_start);
                                 transition bad_aggregate_span || (row.present && (row.nominal_witness_mask & witnesses) != 0u64) {
                                     true -> true,
@@ -275,7 +275,7 @@ public machine field_needs_opening(
     contracts: @[CallableContractRow],
     record_id: u64,
     field: FieldDecl
-) -> bool {
+) -> bool8 {
     transition (record_id < types.length) {
         false -> {
             false
@@ -289,7 +289,7 @@ public machine field_needs_opening(
                 false -> {
                     transition (field.field_kind == FIELD_KIND_SCALAR_CALLABLE) {
                         true -> {
-                            let contract_missing: bool = is_contract_missing(contracts, field.target_id);
+                            let contract_missing: bool8 = is_contract_missing(contracts, field.target_id);
                             transition (contract_missing) {
                                 true -> {
                                     true
@@ -317,7 +317,7 @@ public machine field_needs_opening(
                                                             true
                                                         },
                                                         false -> {
-                                                            let non_copy_non_ref: bool = !row.copyable && row.shape != SHAPE_REFERENCE;
+                                                            let non_copy_non_ref: bool8 = !row.copyable && row.shape != SHAPE_REFERENCE;
                                                             transition (non_copy_non_ref) {
                                                                 true -> {
                                                                     true
@@ -429,7 +429,7 @@ machine unique_field(
     fields: @[FieldDecl],
     selected: u64,
     index: u64
-) -> bool
+) -> bool8
     requires selected < fields.length && index <= fields.length
     terminates by fields.length - index {
     transition {
@@ -541,9 +541,9 @@ public machine enters_package(
     path: @[PathStep],
     path_start: u64,
     path_len: u64,
-    has_trailing_field: bool,
+    has_trailing_field: bool8,
     trailing_field_id: u64
-) -> bool {
+) -> bool8 {
     check_owner(types, fields, contracts, root, path, path_start, path_len, has_trailing_field, trailing_field_id, false, 0u64)
 }
 
@@ -557,11 +557,11 @@ machine check_owner(
     path: @[PathStep],
     start: u64,
     length: u64,
-    has_trailing_field: bool,
+    has_trailing_field: bool8,
     trailing_field_id: u64,
-    canonical: bool,
+    canonical: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= path.length
     terminates by path.length - index {
     transition {
@@ -634,7 +634,7 @@ machine check_uses_loop(
     uses: @[StorageUseRow],
     use_len: u64,
     event_kind: u64,
-    has_checked_stored_field: bool,
+    has_checked_stored_field: bool8,
     index: u64
 ) -> u64
     requires use_len <= uses.length && index <= uses.length
@@ -646,8 +646,8 @@ machine check_uses_loop(
             transition operand.kind > USE_OBSERVED_FIELD {
                 true -> CHECK_ERR_UNOPENED_CANONICAL,
                 false -> {
-                    let canonical: bool = operand.kind != USE_PROJECTION && operand.kind != USE_ELEMENT;
-                    let enters: bool = check_owner(
+                    let canonical: bool8 = operand.kind != USE_PROJECTION && operand.kind != USE_ELEMENT;
+                    let enters: bool8 = check_owner(
                         types,
                         fields,
                         contracts,
@@ -660,7 +660,7 @@ machine check_uses_loop(
                         canonical,
                         0u64
                     );
-                    let projection_allowed: bool = event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_stored_field) || (event_kind == EVENT_INVOKE
+                    let projection_allowed: bool8 = event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_stored_field) || (event_kind == EVENT_INVOKE
                         && operand.matches_tested_invoke_arg);
                     transition {
                         enters && canonical -> CHECK_ERR_UNOPENED_CANONICAL,
@@ -681,12 +681,12 @@ public machine check_field_accesses(
     paths: @[PathStep],
     uses: @[StorageUseRow],
     use_len: u64,
-    is_release_reference: bool,
+    is_release_reference: bool8,
     release_root_type: u64,
     release_path_start: u64,
     release_path_len: u64,
     event_kind: u64,
-    has_checked_stored_field: bool
+    has_checked_stored_field: bool8
 ) -> u64 {
     transition {
         use_len > uses.length -> CHECK_ERR_UNOPENED_CANONICAL,

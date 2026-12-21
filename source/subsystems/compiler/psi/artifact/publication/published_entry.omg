@@ -29,7 +29,7 @@ public data DeclarationCustody [copy] {
 
 public data DeclarationOwnerRow [copy] {
     declaration: u32;
-    is_ok: bool;
+    is_ok: bool8;
     custody: DeclarationCustody;
     err_msg: |machine_provenance|::TextSpan;
 }
@@ -61,10 +61,10 @@ public data ExportedDataObject [copy] {
 
 public data PublishedEntryMetadata {
     provenance: |machine_provenance|::TerminalMachineProvenance;
-    has_bound_applications: bool;
+    has_bound_applications: bool8;
     entry_custody_count: u64;
     entry_custody: [DeclarationOwnerRow; 256];
-    calling_custody_ok: bool;
+    calling_custody_ok: bool8;
     calling_custody_err: |machine_provenance|::TextSpan;
     calling_custody_count: u64;
     calling_custody: [DeclarationOwnerRow; 256];
@@ -79,14 +79,14 @@ public data PublishedEntryMetadata {
 }
 
 public data CustodyLookup [copy] {
-    found: bool;
-    is_ok: bool;
+    found: bool8;
+    is_ok: bool8;
     custody: DeclarationCustody;
     err_msg: |machine_provenance|::TextSpan;
 }
 
 public data LocationLookup [copy] {
-    found: bool;
+    found: bool8;
     location: CallingRelationshipLocation;
 }
 
@@ -110,13 +110,13 @@ public machine custody_package(
 
 public machine digest_is_nonzero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan_nonzero_digest_bytes(digest, 0u64)
 
     machine scan_nonzero_digest_bytes(
         digest_bytes: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -132,7 +132,7 @@ public machine digest_is_nonzero(
 
 public machine pub_init(
     entry: @mutable PublishedEntryMetadata,
-    has_bound_applications: bool
+    has_bound_applications: bool8
 ) {
     |machine_provenance|::prov_init(@mutable entry.provenance);
     entry.has_bound_applications = has_bound_applications;
@@ -181,7 +181,7 @@ public machine pub_push_bytes(
 public machine pub_push_entry_custody(
     entry: @mutable PublishedEntryMetadata,
     row: DeclarationOwnerRow
-) -> bool {
+) -> bool8 {
     let custody: u64 = entry.entry_custody_count;
     match custody < PUB_MAX_OWNERS {
         true -> {
@@ -196,7 +196,7 @@ public machine pub_push_entry_custody(
 public machine pub_push_calling_custody(
     entry: @mutable PublishedEntryMetadata,
     row: DeclarationOwnerRow
-) -> bool {
+) -> bool8 {
     let custody: u64 = entry.calling_custody_count;
     match custody < PUB_MAX_OWNERS {
         true -> {
@@ -211,7 +211,7 @@ public machine pub_push_calling_custody(
 public machine pub_push_calling_location(
     entry: @mutable PublishedEntryMetadata,
     row: CallingLocationRow
-) -> bool {
+) -> bool8 {
     let custody: u64 = entry.calling_location_count;
     match custody < PUB_MAX_LOCATIONS {
         true -> {
@@ -226,7 +226,7 @@ public machine pub_push_calling_location(
 public machine pub_push_reloc(
     entry: @mutable PublishedEntryMetadata,
     relocation: ExportedDataRelocation
-) -> bool {
+) -> bool8 {
     let custody: u64 = entry.reloc_count;
     match custody < PUB_MAX_RELOCS {
         true -> {
@@ -241,7 +241,7 @@ public machine pub_push_reloc(
 public machine pub_push_export(
     entry: @mutable PublishedEntryMetadata,
     object_row: ExportedDataObject
-) -> bool {
+) -> bool8 {
     let custody: u64 = entry.exported_data_count;
     match custody < PUB_MAX_EXPORTS {
         true -> {
@@ -254,14 +254,14 @@ public machine pub_push_export(
 }
 
 data PoolSpanCmp [copy] {
-    valid: bool;
+    valid: bool8;
     ord: i8;
 }
 
 machine span_in_pool(
     pool_len: u64,
     pool_span: |machine_provenance|::TextSpan
-) -> bool {
+) -> bool8 {
     let span_start: u64 = pool_span.start as u64;
     let span_length: u64 = pool_span.len as u64;
     pool_len <= PUB_MAX_BYTES && span_start <= pool_len && span_length <= pool_len - span_start
@@ -343,7 +343,7 @@ machine compare_export_keys(
 machine relocation_less_than(
     left_relocation: ExportedDataRelocation,
     right_relocation: ExportedDataRelocation
-) -> bool {
+) -> bool8 {
     left_relocation.offset < right_relocation.offset || (left_relocation.offset == right_relocation.offset && left_relocation.target_machine < right_relocation.target_machine)
 }
 
@@ -486,7 +486,7 @@ public machine pub_canonicalize(
             rows: @[CallingLocationRow],
             left_index: u64,
             right_index: u64
-        ) -> bool
+        ) -> bool8
             requires left_index < rows.length && right_index < rows.length {
             let left_decl: u32 = rows[left_index].declaration;
             let right_decl: u32 = rows[right_index].declaration;
@@ -805,7 +805,7 @@ public machine pub_canonicalize(
             pool_limit: u64,
             left: ExportedDataObject,
             right: ExportedDataObject
-        ) -> bool {
+        ) -> bool8 {
             let comparison_result: PoolSpanCmp = compare_export_keys(pool_bytes, pool_limit, left, right);
             comparison_result.valid && comparison_result.ord < 0i8
         }
@@ -1175,7 +1175,7 @@ public machine pub_validate_declarations(
     expected_entry_decls: @[u32],
     expected_calling_decls: @[u32],
     known_machines: @[u64]
-) -> bool {
+) -> bool8 {
     let entry_count: u64 = entry.entry_custody_count;
     let calling_count: u64 = entry.calling_custody_count;
     let location_count: u64 = entry.calling_location_count;
@@ -1183,13 +1183,13 @@ public machine pub_validate_declarations(
     match entry_count <= PUB_MAX_OWNERS && calling_count <= PUB_MAX_OWNERS && location_count <= PUB_MAX_LOCATIONS && export_count <= PUB_MAX_EXPORTS
             && entry.pool_len <= PUB_MAX_BYTES && entry.reloc_count <= PUB_MAX_RELOCS {
         true -> {
-            let entry_ok: bool = entry_count == expected_entry_decls.length && owners_match_slice(@entry.entry_custody[..], expected_entry_decls, 0u64);
-            let calling_ok: bool = match entry.calling_custody_ok {
+            let entry_ok: bool8 = entry_count == expected_entry_decls.length && owners_match_slice(@entry.entry_custody[..], expected_entry_decls, 0u64);
+            let calling_ok: bool8 = match entry.calling_custody_ok {
                 true -> calling_count == expected_calling_decls.length && owners_match_slice(@entry.calling_custody[..], expected_calling_decls, 0u64),
                 _ -> true
             };
-            let locs_ok: bool = locations_sorted_and_known(entry, location_count, expected_calling_decls, 0u64, 0u64);
-            let exp_ok: bool = exports_valid(entry, export_count, entry.pool_len, entry.reloc_count, known_machines, 0u64);
+            let locs_ok: bool8 = locations_sorted_and_known(entry, location_count, expected_calling_decls, 0u64, 0u64);
+            let exp_ok: bool8 = exports_valid(entry, export_count, entry.pool_len, entry.reloc_count, known_machines, 0u64);
             entry_ok && calling_ok && locs_ok && exp_ok
         },
         _ -> false
@@ -1199,7 +1199,7 @@ public machine pub_validate_declarations(
         rows: @[DeclarationOwnerRow],
         expected: @[u32],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= expected.length && expected.length <= rows.length
         terminates by expected.length - row_index {
         transition row_index < expected.length {
@@ -1217,7 +1217,7 @@ public machine pub_validate_declarations(
         target: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -1275,13 +1275,13 @@ public machine pub_validate_declarations(
         expected_calling: @[u32],
         location_index: u64,
         calling_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires location_index <= location_count && location_count <= PUB_MAX_LOCATIONS && calling_cursor <= expected_calling.length
         terminates by location_count - location_index {
         transition location_index < location_count {
             true -> {
                 let declaration: u32 = entry.calling_locations[location_index].declaration;
-                let ordered: bool = match location_index > 0u64 {
+                let ordered: bool8 = match location_index > 0u64 {
                     true -> entry.calling_locations[location_index - 1u64].declaration < declaration,
                     _ -> true
                 };
@@ -1302,7 +1302,7 @@ public machine pub_validate_declarations(
 
     machine is_power_of_two(
         value: u64
-    ) -> bool {
+    ) -> bool8 {
         value != 0u64 && (value & (value - 1u64)) == 0u64
     }
 
@@ -1310,7 +1310,7 @@ public machine pub_validate_declarations(
         pool: @[u8],
         base: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 8u64 && base <= pool.length && 8u64 <= pool.length - base
         terminates by 8u64 - byte_index {
         transition byte_index < 8u64 && byte_index < pool.length - base {
@@ -1332,7 +1332,7 @@ public machine pub_validate_declarations(
         known_machines: @[u64],
         relocation_index: u64,
         prev_end: u64
-    ) -> bool
+    ) -> bool8
         requires relocation_index <= relocation_length
             && rstart <= PUB_MAX_RELOCS
             && relocation_length <= PUB_MAX_RELOCS - rstart
@@ -1375,13 +1375,13 @@ public machine pub_validate_declarations(
         reloc_count: u64,
         known_machines: @[u64],
         export_index: u64
-    ) -> bool
+    ) -> bool8
         requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS && pool_len <= PUB_MAX_BYTES && reloc_count <= PUB_MAX_RELOCS
         terminates by export_count - export_index {
         transition export_index < export_count {
             true -> {
                 let object_row: ExportedDataObject = entry.exported_data[export_index];
-                let ordered: bool = match export_index > 0u64 {
+                let ordered: bool8 = match export_index > 0u64 {
                     true -> {
                         let key_comparison: PoolSpanCmp = compare_export_keys(@entry.pool[..], pool_len, entry.exported_data[export_index - 1u64], object_row);
                         key_comparison.valid && key_comparison.ord < 0i8
@@ -1392,7 +1392,7 @@ public machine pub_validate_declarations(
                 let bytes_length: u64 = object_row.bytes.len as u64;
                 let relocation_start: u64 = object_row.reloc_start as u64;
                 let relocation_length: u64 = object_row.reloc_len as u64;
-                let spans_ok: bool = span_in_pool(pool_len, object_row.target) && span_in_pool(pool_len, object_row.declaration_path) && bytes_start <= pool_len
+                let spans_ok: bool8 = span_in_pool(pool_len, object_row.target) && span_in_pool(pool_len, object_row.declaration_path) && bytes_start <= pool_len
                     && bytes_length <= pool_len - bytes_start && relocation_start <= reloc_count && relocation_length <= reloc_count - relocation_start;
                 match ordered && spans_ok && object_row.target.len > 0u32 && object_row.declaration_path.len > 0u32 && bytes_length > 0u64 && is_power_of_two(object_row.align)
                         && bytes_start <= PUB_MAX_BYTES && bytes_length <= PUB_MAX_BYTES - bytes_start && relocation_start <= PUB_MAX_RELOCS && relocation_length <= PUB_MAX_RELOCS - relocation_start {

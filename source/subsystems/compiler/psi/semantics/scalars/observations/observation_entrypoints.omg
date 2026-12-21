@@ -14,13 +14,13 @@ use {psi_semantics_scalar_target_ranges}/analysis/calls.omg as s_tr;
 use scalar_observations.omg as s_obs;
 
 public machine obs_is_plain_packed_array_type(
-    is_copyable: bool,
-    owns_linear_claim: bool,
-    has_restriction: bool,
-    has_requires: bool,
-    has_quotient: bool,
-    has_cleanup: bool
-) -> bool {
+    is_copyable: bool8,
+    owns_linear_claim: bool8,
+    has_restriction: bool8,
+    has_requires: bool8,
+    has_quotient: bool8,
+    has_cleanup: bool8
+) -> bool8 {
     |s_arr|::is_plain_packed_type(|s_arr|::ScalarArrayTypeRow {
         type_id: 1u32,
         shape: 0u8,
@@ -51,8 +51,8 @@ public machine obs_lookup_single_boundary_machine(
 public machine obs_relation_negated_involutive(
     left_id: u64,
     right_const: u64,
-    strict: bool
-) -> bool {
+    strict: bool8
+) -> bool8 {
     let rel: |s_ord|::Relation = |s_ord|::Relation {
         left: |s_ord|::term_value(left_id),
         right: |s_ord|::term_unsigned(right_const),
@@ -88,7 +88,7 @@ public machine obs_single_provider_edge_status(
 
 public machine obs_float_source_matches_empty(
     owner_id: u32
-) -> bool {
+) -> bool8 {
     let empty: |s_prod|::FloatMeaningSourceRow = |s_prod|::empty_float_source();
     mutable probe: |s_prod|::FloatMeaningSourceRow = empty;
     probe.owner_id = owner_id;
@@ -96,7 +96,7 @@ public machine obs_float_source_matches_empty(
 }
 
 public machine obs_known_alignment_and_reading_borrow(
-    has_fresh_inline: bool,
+    has_fresh_inline: bool8,
     fresh_min: u64,
     fresh_max: u64,
     access: u8
@@ -109,7 +109,7 @@ public machine obs_known_alignment_and_reading_borrow(
 
 public machine obs_scalar_field_needs_init_evidence(
     field_kind: u8
-) -> bool {
+) -> bool8 {
     |s_req|::scalar_field_requires_initialization_evidence(|s_req|::ScalarFieldSpec {
         kind: field_kind,
         carrier_kind: |s_req|::CARRIER_INT,
@@ -124,7 +124,7 @@ public machine obs_prop_is_reflexive_tautology(
     prop_kind: u8,
     left_id: u64,
     right_id: u64
-) -> bool {
+) -> bool8 {
     |s_tr|::is_reflexive_tautology(|s_tr|::AtomicProp {
         kind: prop_kind,
         left: |s_tr|::ScalarTermRow { kind: |s_tr|::TERM_VALUE, id_or_val: left_id },
@@ -145,16 +145,16 @@ public machine obs_u8_scalar(
 
 public machine obs_is_u64_count(
     ty: |s_obs|::ScalarType
-) -> bool {
+) -> bool8 {
     |s_obs|::is_u64_count(ty)
 }
 
 public machine obs_scalar_application_read_equation_slice(
     entries: @[|s_obs|::ScalarApplicationEntry],
-    is_read_op: bool,
+    is_read_op: bool8,
     application_id: u64,
     result_value_id: u64,
-    result_has_scalar: bool,
+    result_has_scalar: bool8,
     result_carrier: |s_obs|::ScalarType
 ) -> |s_obs|::ReadEquationResult {
     |s_obs|::scalar_application_read_equation_slice(entries, is_read_op, application_id, result_value_id, result_has_scalar, result_carrier)

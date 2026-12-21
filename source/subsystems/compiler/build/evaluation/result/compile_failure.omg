@@ -10,7 +10,7 @@ public const MAX_RECEIPTS: u64 = 1048576u64;
 
 public data DiagnosticRow [copy] {
     code: u64;
-    has_build_context: bool;
+    has_build_context: bool8;
     build_context_id: u64;
 }
 
@@ -67,7 +67,7 @@ public machine failure_from_consent_required(
 
 public machine has_source_completion_accounting(
     failure: CompileFailureSummary
-) -> bool {
+) -> bool8 {
     match failure.kind == FAILURE_SOURCE_COMPLETION {
         true -> true,
         false -> {
@@ -135,8 +135,7 @@ machine attach_context_loop(
 )
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         true -> {
             let row: DiagnosticRow = rows[row_index];

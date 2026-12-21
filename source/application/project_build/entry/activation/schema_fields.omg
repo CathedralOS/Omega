@@ -68,7 +68,7 @@ machine alternative(
     owner: u64,
     count: u64,
     name: @[u8],
-    payload: bool
+    payload: bool8
 ) -> Alternative {
     let index: u64 = |catalog|::structural_type_position(records, owner);
     transition {
@@ -96,7 +96,7 @@ machine alternative(
         reader: @mutable |wire|::WireReader,
         remaining: u64,
         name: @[u8],
-        payload: bool,
+        payload: bool8,
         found: Alternative
     ) -> Alternative
         terminates by remaining {
@@ -164,7 +164,7 @@ machine gated_record(
     records: @[|catalog|::StructuralRow],
     owner: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     let index: u64 = |catalog|::structural_type_position(records, owner);
     transition {
         index >= records.length -> false,
@@ -208,7 +208,7 @@ machine bind(
 
 machine complete(
     binding: Binding
-) -> bool {
+) -> bool8 {
     binding.key != 0 && binding.size != 0 && binding.align != 0 && binding.identity != 0 && binding.kind != 0 && binding.source != 0 && binding.none != 0
         && binding.some.id != 0 && binding.some.payload != 0 && binding.scalar != 0 && binding.text != 0 && binding.nested != 0 && binding.repeated != 0
         && binding.default_source != 0 && binding.scalar_source != 0 && binding.explicit_source != 0
@@ -227,7 +227,7 @@ machine write_field(
     path: |storage|::PathKey,
     binding: Binding,
     field: @|layout|::SchemaField
-) -> bool {
+) -> bool8 {
     let identity: |storage|::PathKey = member(path, binding.identity);
     let kind: u64 = match field.kind {
         |layout|::FieldKind::Scalar -> binding.scalar,
@@ -257,7 +257,7 @@ machine write_optional(
     none: u64,
     some: Alternative,
     input: @|option|::Optional<u64>
-) -> bool {
+) -> bool8 {
     match input {
         |option|::Optional::None -> |storage|::append_initial_case(vm, root, path, none),
         |option|::Optional::Some { value } -> {
@@ -278,7 +278,7 @@ public machine write(
     array: |storage|::PathKey,
     array_type: u64,
     input: @[|layout|::SchemaField]
-) -> bool {
+) -> bool8 {
     let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, array_type);
     transition {
         root == 0 || root != vm.next_root_id || (array.len as u64) + 3 > |storage|::MAX_PATH_DEPTH -> false,
@@ -297,7 +297,7 @@ machine write_items(
     binding: Binding,
     input: @[|layout|::SchemaField],
     index: u64
-) -> bool
+) -> bool8
     requires index <= input.length
     terminates by input.length - index {
     transition {

@@ -17,8 +17,8 @@ public data BoundaryCounts [copy] {
     input_kind_len: u32;
     output_kind_off: u32;
     output_kind_len: u32;
-    has_input: bool;
-    has_output: bool;
+    has_input: bool8;
+    has_output: bool8;
 }
 
 public data PhaseTiming [copy] {
@@ -33,12 +33,12 @@ public data PhaseTiming [copy] {
     output_kind_off: u32;
     output_kind_len: u32;
     stage_id: u16;
-    has_input: bool;
-    has_output: bool;
+    has_input: bool8;
+    has_output: bool8;
 }
 
 public data CompileTimings {
-    enabled: bool;
+    enabled: bool8;
     phase_count: u64;
     phases: [PhaseTiming; 64];
     label_pool: [u8; 4096];
@@ -78,7 +78,7 @@ public machine timings_init_enabled(
 
 public machine timings_is_enabled(
     t: @CompileTimings
-) -> bool {
+) -> bool8 {
     t.enabled
 }
 
@@ -109,7 +109,7 @@ machine slices_eq(
     b: @[u8],
     b_off: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     match a_len == b_len && a_off <= a.length && a_len <= a.length - a_off && b_off <= b.length && b_len <= b.length - b_off {
         true -> cmp_loop(a, a_off, b, b_off, a_len, 0u64),
         _ -> false
@@ -122,7 +122,7 @@ machine slices_eq(
         b_off: u64,
         len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && byte_index <= len
         terminates by len - byte_index {
         match byte_index < len {
@@ -237,7 +237,7 @@ machine find_phase_by_stage_prefix(
         match phase_index < count {
             true -> {
                 let p: PhaseTiming = t.phases[phase_index];
-                let matched: bool = match p.stage_id != |ms|::STAGE_NONE {
+                let matched: bool8 = match p.stage_id != |ms|::STAGE_NONE {
                     true -> p.stage_id == stage_id,
                     _ -> |ms|::stage_matches_label(stage_id, @t.label_pool[..], p.phase_off as u64, p.phase_len as u64)
                 };
@@ -383,12 +383,12 @@ machine update_existing_phase(
     phase_index: u64,
     microseconds: u64,
     measurements: u64,
-    has_input: bool,
+    has_input: bool8,
     in_units: u64,
     in_kind: @[u8],
     in_off: u64,
     in_len: u64,
-    has_output: bool,
+    has_output: bool8,
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
@@ -414,17 +414,17 @@ machine insert_new_phase(
     phase_len: u32,
     microseconds: u64,
     measurements: u64,
-    has_input: bool,
+    has_input: bool8,
     in_units: u64,
     in_kind: @[u8],
     in_off: u64,
     in_len: u64,
-    has_output: bool,
+    has_output: bool8,
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
     out_len: u64
-) -> bool {
+) -> bool8 {
     let phase_index: u64 = t.phase_count;
     match phase_index < TIMINGS_MAX_PHASES {
         true -> {
@@ -471,10 +471,10 @@ public machine timings_add_completed_with_counts(
     t: @mutable CompileTimings,
     stage_id: u16,
     microseconds: u64,
-    has_input: bool,
+    has_input: bool8,
     in_units: u64,
     in_kind: @[u8],
-    has_output: bool,
+    has_output: bool8,
     out_units: u64,
     out_kind: @[u8]
 ) {
@@ -501,12 +501,12 @@ public machine timings_add_stage_measurements(
     stage_id: u16,
     microseconds: u64,
     measurements: u64,
-    has_input: bool,
+    has_input: bool8,
     in_units: u64,
     in_kind: @[u8],
     in_off: u64,
     in_len: u64,
-    has_output: bool,
+    has_output: bool8,
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
@@ -585,12 +585,12 @@ public machine timings_add_phase_slice(
     l_len: u64,
     microseconds: u64,
     measurements: u64,
-    has_input: bool,
+    has_input: bool8,
     in_units: u64,
     in_kind: @[u8],
     in_off: u64,
     in_len: u64,
-    has_output: bool,
+    has_output: bool8,
     out_units: u64,
     out_kind: @[u8],
     out_off: u64,
@@ -757,7 +757,7 @@ public machine timings_phase_label_eq(
     t: @CompileTimings,
     phase_index: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match phase_index < t.phase_count && phase_index < TIMINGS_MAX_PHASES {
         true -> {
             let p: PhaseTiming = t.phases[phase_index];
@@ -771,7 +771,7 @@ public machine timings_phase_input_kind_eq(
     t: @CompileTimings,
     phase_index: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match phase_index < t.phase_count && phase_index < TIMINGS_MAX_PHASES {
         true -> {
             let p: PhaseTiming = t.phases[phase_index];
@@ -788,7 +788,7 @@ public machine timings_phase_output_kind_eq(
     t: @CompileTimings,
     phase_index: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match phase_index < t.phase_count && phase_index < TIMINGS_MAX_PHASES {
         true -> {
             let p: PhaseTiming = t.phases[phase_index];

@@ -51,15 +51,15 @@ public const STATUS_RECORDED_ROLE_MISMATCH: u8 = 24;
 public const STATUS_CAPACITY_EXCEEDED: u8 = 25;
 
 public data ErasedProofFormal [copy] {
-    is_generic_parameter: bool;
+    is_generic_parameter: bool8;
     generic_source_pos: u64;
     type_identity: u64;
 }
 
 public data CallOperation [copy] {
     op_id: u64;
-    is_call: bool;
-    has_required_contract: bool;
+    is_call: bool8;
+    has_required_contract: bool8;
     callee_machine_id: u64;
     actual_count: u64;
 }
@@ -75,7 +75,7 @@ public data MachineRecord [copy] {
 public data MathematicalCarrier [copy] {
     type_identity: u64;
     carrier_key: u64;
-    has_non_empty_text: bool;
+    has_non_empty_text: bool8;
 }
 
 public data TheoremParameterRow [copy] {
@@ -85,7 +85,7 @@ public data TheoremParameterRow [copy] {
 
 public data TheoremCitationRow [copy] {
     machine_id: u64;
-    is_operation_site: bool;
+    is_operation_site: bool8;
     site_op_id: u64;
     proof_position: u64;
     source_kind: u8;
@@ -177,7 +177,7 @@ machine find_machine_index_slice(
 
 machine carriers_are_sorted(
     carriers: @[MathematicalCarrier]
-) -> bool {
+) -> bool8 {
     match carriers.length <= 8u64 {
         true -> false,
         false -> check_carriers_ordered(carriers, 1u64)
@@ -186,7 +186,7 @@ machine carriers_are_sorted(
     machine check_carriers_ordered(
         carriers: @[MathematicalCarrier],
         carrier_index: u64
-    ) -> bool
+    ) -> bool8
         requires carrier_index >= 1u64, carrier_index <= carriers.length
         terminates by carriers.length - carrier_index {
         transition carrier_index < carriers.length {
@@ -202,7 +202,7 @@ machine carriers_are_sorted(
 
 machine find_carrier_index_fast(
     carriers: @[MathematicalCarrier],
-    sorted: bool,
+    sorted: bool8,
     type_identity: u64
 ) -> u64
     ensures result <= carriers.length {
@@ -273,7 +273,7 @@ machine has_parameter_slice(
     parameters: @[TheoremParameterRow],
     machine_id: u64,
     proof_position: u64
-) -> bool {
+) -> bool8 {
     let found_pos: u64 = partition_parameters(parameters, 0u64, parameters.length, machine_id, proof_position);
     found_pos < parameters.length && parameters[found_pos].machine_id == machine_id && parameters[found_pos].proof_position == proof_position
 
@@ -293,7 +293,7 @@ machine has_parameter_slice(
                 match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true -> {
                         let row: TheoremParameterRow = parameters[mid_index];
-                        let is_less: bool = row.machine_id < target_machine_id || (row.machine_id == target_machine_id && row.proof_position < target_proof_pos);
+                        let is_less: bool8 = row.machine_id < target_machine_id || (row.machine_id == target_machine_id && row.proof_position < target_proof_pos);
                         match is_less {
                             true -> partition_parameters(parameters, mid_index + 1u64, high, target_machine_id, target_proof_pos),
                             _ -> partition_parameters(parameters, low, mid_index, target_machine_id, target_proof_pos)
@@ -310,7 +310,7 @@ machine has_parameter_slice(
 machine citation_key_ge(
     prev: TheoremCitationRow,
     curr: TheoremCitationRow
-) -> bool {
+) -> bool8 {
     let prev_site: u64 = match prev.is_operation_site {
         true -> prev.site_op_id,
         _ -> 0u64
@@ -403,7 +403,7 @@ machine machine_formal_type_id(
 
 machine machine_has_generic_formal(
     record: @MachineRecord
-) -> bool {
+) -> bool8 {
     let formal_count: u64 = match record.proof_formal_count > MAX_PROOF_FORMALS {
         true -> MAX_PROOF_FORMALS,
         _ -> record.proof_formal_count
@@ -414,7 +414,7 @@ machine machine_has_generic_formal(
         record: @MachineRecord,
         formal_count: u64,
         formal_index: u64
-    ) -> bool
+    ) -> bool8
         requires formal_count <= MAX_PROOF_FORMALS, formal_index <= formal_count
         terminates by formal_count - formal_index {
         transition formal_index < formal_count {
@@ -492,7 +492,7 @@ public machine validate_theorem_supply_sites_slice(
         transition citation_index < citations.length {
             true -> {
                 let row: TheoremCitationRow = citations[citation_index];
-                let unordered: bool = match citation_index > 0u64 {
+                let unordered: bool8 = match citation_index > 0u64 {
                     true -> {
                         let prev_row: TheoremCitationRow = citations[citation_index - 1u64];
                         citation_key_ge(prev_row, row)
@@ -572,7 +572,7 @@ public machine validate_theorem_supply_sites_slice(
         machines: @[MachineRecord],
         slots: @[u64],
         callee_count: u64
-    ) -> bool
+    ) -> bool8
         requires callee_count <= slots.length {
         match callee_count <= 1u64 {
             true -> true,
@@ -584,7 +584,7 @@ public machine validate_theorem_supply_sites_slice(
             slots: @[u64],
             callee_count: u64,
             slot_index: u64
-        ) -> bool
+        ) -> bool8
             requires callee_count <= slots.length, slot_index >= 1u64, slot_index <= callee_count
             terminates by callee_count - slot_index {
             transition slot_index < callee_count {
@@ -619,7 +619,7 @@ public machine validate_theorem_supply_sites_slice(
             machines: @[MachineRecord],
             a_slot: u64,
             b_slot: u64
-        ) -> bool {
+        ) -> bool8 {
             a_slot < machines.length && b_slot < machines.length && machines[a_slot].machine_id > machines[b_slot].machine_id
         }
 
@@ -772,7 +772,7 @@ public machine validate_theorem_supply_sites_slice(
                     match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
                             let row: TheoremCitationRow = citations[mid_index];
-                            let is_less: bool = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
+                            let is_less: bool8 = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
                             match is_less {
                                 true -> partition_citation_start(citations, mid_index + 1u64, high, owner_id, op_id),
                                 _ -> partition_citation_start(citations, low, mid_index, owner_id, op_id)
@@ -832,7 +832,7 @@ public machine validate_theorem_supply_sites_slice(
         citation_index: u64,
         citation_end: u64,
         formal_index: u64
-    ) -> bool
+    ) -> bool8
         requires formal_count <= MAX_PROOF_FORMALS, citation_end <= citations.length, citation_index <= citation_end, formal_index <= formal_count
         terminates by formal_count - formal_index {
         transition formal_index < formal_count {
@@ -955,7 +955,7 @@ public machine validate_parameters_roster_slice(
     parameters: @[TheoremParameterRow],
     applications: @[TheoremApplicationRow]
 ) -> u8 {
-    let ordered_ok: bool = parameters.length <= 1u64 || params_strictly_ordered_slice(parameters, 1u64);
+    let ordered_ok: bool8 = parameters.length <= 1u64 || params_strictly_ordered_slice(parameters, 1u64);
     transition !ordered_ok {
         true -> STATUS_PARAMS_UNORDERED,
         _ -> {
@@ -980,14 +980,14 @@ public machine validate_parameters_roster_slice(
     machine params_strictly_ordered_slice(
         parameters: @[TheoremParameterRow],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index >= 1u64, param_index <= parameters.length
         terminates by parameters.length - param_index {
         transition param_index < parameters.length {
             true -> {
                 let prev: TheoremParameterRow = parameters[param_index - 1u64];
                 let curr: TheoremParameterRow = parameters[param_index];
-                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
+                let is_less: bool8 = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
                 match is_less {
                     true -> params_strictly_ordered_slice(parameters, param_index + 1u64),
                     _ -> false
@@ -1104,7 +1104,7 @@ public machine validate_parameters_roster_slice(
         record: @MachineRecord,
         formal_count: u64,
         formal_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_src: u64,
         logical_count: u64
     ) -> u8
@@ -1177,14 +1177,14 @@ public machine validate_parameters_roster_slice(
     machine apps_strictly_ordered_slice(
         applications: @[TheoremApplicationRow],
         app_index: u64
-    ) -> bool
+    ) -> bool8
         requires app_index >= 1u64, app_index <= applications.length
         terminates by applications.length - app_index {
         transition app_index < applications.length {
             true -> {
                 let prev: TheoremApplicationRow = applications[app_index - 1u64];
                 let curr: TheoremApplicationRow = applications[app_index];
-                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
+                let is_less: bool8 = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
                 match is_less {
                     true -> apps_strictly_ordered_slice(applications, app_index + 1u64),
                     _ -> false
@@ -1216,7 +1216,7 @@ public machine validate_parameters_roster(
 // over caller-owned slices with an arbitrary `dom_stride` (`dom_matrix[a * dom_stride + b]`).
 public machine validate_application_subjects_slice(
     decls_in: @[ScalarDeclaration],
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     dom_stride: u64,
     apps: @[TheoremApplicationRow],
     sorted_decls: @mutable [ScalarDeclaration]
@@ -1259,7 +1259,7 @@ public machine validate_application_subjects_slice(
     machine decls_sorted(
         decls: @[ScalarDeclaration],
         decl_count: u64
-    ) -> bool
+    ) -> bool8
         requires decl_count <= decls.length {
         match decl_count <= 1u64 {
             true -> true,
@@ -1270,7 +1270,7 @@ public machine validate_application_subjects_slice(
             decls: @[ScalarDeclaration],
             decl_count: u64,
             decl_index: u64
-        ) -> bool
+        ) -> bool8
             requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
             terminates by decl_count - decl_index {
             transition decl_index < decl_count {
@@ -1377,7 +1377,7 @@ public machine validate_application_subjects_slice(
         decls: @[ScalarDeclaration],
         decl_count: u64,
         decl_index: u64
-    ) -> bool
+    ) -> bool8
         requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
         terminates by decl_count - decl_index {
         transition decl_index < decl_count {
@@ -1477,11 +1477,11 @@ public machine validate_application_subjects_slice(
     }
 
     machine dom_holds(
-        dom_matrix: @[bool],
+        dom_matrix: @[bool8],
         stride: u64,
         def_block: u64,
         use_block: u64
-    ) -> bool
+    ) -> bool8
         requires stride <= 65536u64 {
         match def_block < stride && use_block < stride {
             true -> {
@@ -1495,7 +1495,7 @@ public machine validate_application_subjects_slice(
     machine check_args(
         decls: @[ScalarDeclaration],
         decl_count: u64,
-        dom_matrix: @[bool],
+        dom_matrix: @[bool8],
         dom_stride: u64,
         app: @TheoremApplicationRow,
         arg_count: u64,
@@ -1511,7 +1511,7 @@ public machine validate_application_subjects_slice(
                     true -> STATUS_MISSING_SCALAR_DECL,
                     _ -> {
                         let decl: ScalarDeclaration = decls[decl_pos];
-                        let dom_ok: bool = dom_holds(dom_matrix, dom_stride, decl.def_block, app.source_block);
+                        let dom_ok: bool8 = dom_holds(dom_matrix, dom_stride, decl.def_block, app.source_block);
                         match decl.scalar_type == app.arg_scalar_types[arg_index] && dom_ok {
                             true -> check_args(decls, decl_count, dom_matrix, dom_stride, app, arg_count, arg_index + 1u64),
                             _ -> STATUS_SCALAR_CARRIER_OR_DOM
@@ -1526,7 +1526,7 @@ public machine validate_application_subjects_slice(
     machine check_apps(
         decls: @[ScalarDeclaration],
         decl_count: u64,
-        dom_matrix: @[bool],
+        dom_matrix: @[bool8],
         dom_stride: u64,
         apps: @[TheoremApplicationRow],
         app_index: u64
@@ -1557,7 +1557,7 @@ public machine validate_application_subjects_slice(
 public machine validate_application_subjects(
     decls_in: @[ScalarDeclaration],
     decl_count: u64,
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     apps: @[TheoremApplicationRow],
     app_count: u64
 ) -> u8
@@ -1745,7 +1745,7 @@ machine flat_range_valid(
     start: u32,
     count: u32,
     total_len: u64
-) -> bool {
+) -> bool8 {
     let start_offset: u64 = start as u64;
     let entry_count: u64 = count as u64;
     start_offset <= total_len && entry_count <= total_len - start_offset
@@ -1822,11 +1822,11 @@ public machine validate_parameters_roster_flat(
     parameters: @[TheoremParameterRow],
     applications: @[FlatApplicationHeader]
 ) -> u8 {
-    let ordered_ok: bool = parameters.length <= 1u64 || params_ordered(parameters, 1u64);
+    let ordered_ok: bool8 = parameters.length <= 1u64 || params_ordered(parameters, 1u64);
     transition !ordered_ok {
         true -> STATUS_PARAMS_UNORDERED,
         false -> {
-            let carriers_sorted: bool = carriers_are_sorted(carriers);
+            let carriers_sorted: bool8 = carriers_are_sorted(carriers);
             let param_status: u8 = check_param_rows(machines, formals, carriers, carriers_sorted, parameters, 0u64);
             match param_status != STATUS_OK {
                 true -> param_status,
@@ -1848,14 +1848,14 @@ public machine validate_parameters_roster_flat(
     machine params_ordered(
         parameters: @[TheoremParameterRow],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index >= 1u64, param_index <= parameters.length
         terminates by parameters.length - param_index {
         transition param_index < parameters.length {
             true -> {
                 let prev: TheoremParameterRow = parameters[param_index - 1u64];
                 let curr: TheoremParameterRow = parameters[param_index];
-                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
+                let is_less: bool8 = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
                 match is_less {
                     true -> params_ordered(parameters, param_index + 1u64),
                     false -> false
@@ -1869,7 +1869,7 @@ public machine validate_parameters_roster_flat(
         machines: @[FlatMachineHeader],
         formals: @[ErasedProofFormal],
         carriers: @[MathematicalCarrier],
-        carriers_sorted: bool,
+        carriers_sorted: bool8,
         parameters: @[TheoremParameterRow],
         param_index: u64
     ) -> u8
@@ -1919,7 +1919,7 @@ public machine validate_parameters_roster_flat(
         base: u64,
         formal_count: u64,
         formal_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_src: u64,
         logical_count: u64
     ) -> u8
@@ -2001,14 +2001,14 @@ public machine validate_parameters_roster_flat(
     machine apps_ordered(
         applications: @[FlatApplicationHeader],
         app_index: u64
-    ) -> bool
+    ) -> bool8
         requires app_index >= 1u64, app_index <= applications.length
         terminates by applications.length - app_index {
         transition app_index < applications.length {
             true -> {
                 let prev: FlatApplicationHeader = applications[app_index - 1u64];
                 let curr: FlatApplicationHeader = applications[app_index];
-                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
+                let is_less: bool8 = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
                 match is_less {
                     true -> apps_ordered(applications, app_index + 1u64),
                     false -> false
@@ -2122,7 +2122,7 @@ public machine validate_theorem_supply_sites_flat(
         transition citation_index < citations.length {
             true -> {
                 let row: TheoremCitationRow = citations[citation_index];
-                let unordered: bool = match citation_index > 0u64 {
+                let unordered: bool8 = match citation_index > 0u64 {
                     true -> citation_key_ge(citations[citation_index - 1u64], row),
                     false -> false
                 };
@@ -2192,7 +2192,7 @@ public machine validate_theorem_supply_sites_flat(
         base: u64,
         formal_count: u64,
         formal_index: u64
-    ) -> bool
+    ) -> bool8
         requires base <= formals.length && formal_count <= formals.length - base && formal_index <= formal_count
         terminates by formal_count - formal_index {
         transition formal_index < formal_count {
@@ -2220,7 +2220,7 @@ public machine validate_theorem_supply_sites_flat(
                 let machine_header: FlatMachineHeader = machines[machine_index];
                 let formal_base: u64 = machine_header.formal_start as u64;
                 let formal_count: u64 = machine_header.formal_count as u64;
-                let has_generic: bool = match formal_base <= formals.length && formal_count <= formals.length - formal_base {
+                let has_generic: bool8 = match formal_base <= formals.length && formal_count <= formals.length - formal_base {
                     true -> has_generic_formal(formals, formal_base, formal_count, 0u64),
                     false -> false
                 };
@@ -2240,7 +2240,7 @@ public machine validate_theorem_supply_sites_flat(
         machines: @[FlatMachineHeader],
         slots: @[u64],
         callee_count: u64
-    ) -> bool
+    ) -> bool8
         requires callee_count <= slots.length {
         match callee_count <= 1u64 {
             true -> true,
@@ -2252,7 +2252,7 @@ public machine validate_theorem_supply_sites_flat(
             slots: @[u64],
             callee_count: u64,
             slot_index: u64
-        ) -> bool
+        ) -> bool8
             requires callee_count <= slots.length, slot_index >= 1u64, slot_index <= callee_count
             terminates by callee_count - slot_index {
             transition slot_index < callee_count {
@@ -2287,7 +2287,7 @@ public machine validate_theorem_supply_sites_flat(
             machines: @[FlatMachineHeader],
             a_slot: u64,
             b_slot: u64
-        ) -> bool {
+        ) -> bool8 {
             a_slot < machines.length && b_slot < machines.length && machines[a_slot].machine_id > machines[b_slot].machine_id
         }
 
@@ -2440,7 +2440,7 @@ public machine validate_theorem_supply_sites_flat(
                     match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
                             let row: TheoremCitationRow = citations[mid_index];
-                            let is_less: bool = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
+                            let is_less: bool8 = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
                             match is_less {
                                 true -> partition_citation_start(citations, mid_index + 1u64, high, owner_id, op_id),
                                 false -> partition_citation_start(citations, low, mid_index, owner_id, op_id)
@@ -2501,7 +2501,7 @@ public machine validate_theorem_supply_sites_flat(
         citation_index: u64,
         citation_end: u64,
         formal_index: u64
-    ) -> bool
+    ) -> bool8
         requires formal_base <= formals.length
             && formal_count <= formals.length - formal_base
             && citation_end <= citations.length
@@ -2638,7 +2638,7 @@ public machine validate_theorem_supply_sites_flat(
 
 public machine validate_application_subjects_flat(
     decls_in: @[ScalarDeclaration],
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     dom_stride: u64,
     apps: @[FlatApplicationHeader],
     args: @[ApplicationArg],
@@ -2682,7 +2682,7 @@ public machine validate_application_subjects_flat(
     machine decls_sorted(
         decls: @[ScalarDeclaration],
         decl_count: u64
-    ) -> bool
+    ) -> bool8
         requires decl_count <= decls.length {
         match decl_count <= 1u64 {
             true -> true,
@@ -2693,7 +2693,7 @@ public machine validate_application_subjects_flat(
             decls: @[ScalarDeclaration],
             decl_count: u64,
             decl_index: u64
-        ) -> bool
+        ) -> bool8
             requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
             terminates by decl_count - decl_index {
             transition decl_index < decl_count {
@@ -2797,7 +2797,7 @@ public machine validate_application_subjects_flat(
         decls: @[ScalarDeclaration],
         decl_count: u64,
         decl_index: u64
-    ) -> bool
+    ) -> bool8
         requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
         terminates by decl_count - decl_index {
         transition decl_index < decl_count {
@@ -2892,11 +2892,11 @@ public machine validate_application_subjects_flat(
     }
 
     machine dom_holds(
-        dom_matrix: @[bool],
+        dom_matrix: @[bool8],
         stride: u64,
         def_block: u64,
         use_block: u64
-    ) -> bool
+    ) -> bool8
         requires stride <= 65536u64 {
         match def_block < stride && use_block < stride {
             true -> {
@@ -2910,7 +2910,7 @@ public machine validate_application_subjects_flat(
     machine check_args(
         decls: @[ScalarDeclaration],
         decl_count: u64,
-        dom_matrix: @[bool],
+        dom_matrix: @[bool8],
         dom_stride: u64,
         source_block: u64,
         args: @[ApplicationArg],
@@ -2932,7 +2932,7 @@ public machine validate_application_subjects_flat(
                     true -> STATUS_MISSING_SCALAR_DECL,
                     false -> {
                         let decl: ScalarDeclaration = decls[decl_pos];
-                        let dom_ok: bool = dom_holds(dom_matrix, dom_stride, decl.def_block, source_block);
+                        let dom_ok: bool8 = dom_holds(dom_matrix, dom_stride, decl.def_block, source_block);
                         match decl.scalar_type == arg.scalar_type && dom_ok {
                             true -> check_args(decls, decl_count, dom_matrix, dom_stride, source_block, args, arg_base, arg_count, arg_offset + 1u64),
                             false -> STATUS_SCALAR_CARRIER_OR_DOM
@@ -2947,7 +2947,7 @@ public machine validate_application_subjects_flat(
     machine check_apps(
         decls: @[ScalarDeclaration],
         decl_count: u64,
-        dom_matrix: @[bool],
+        dom_matrix: @[bool8],
         dom_stride: u64,
         apps: @[FlatApplicationHeader],
         args: @[ApplicationArg],
@@ -3006,7 +3006,7 @@ public machine validate_instantiation_supply_flat(
                             match cited_formal_index < formals.length {
                                 false -> STATUS_CAPACITY_EXCEEDED,
                                 true -> {
-                                    let carriers_sorted: bool = carriers_are_sorted(carriers);
+                                    let carriers_sorted: bool8 = carriers_are_sorted(carriers);
                                     let expected_type_id: u64 = formals[cited_formal_index].type_identity;
                                     let expected_carrier_index: u64 = find_carrier_index_fast(carriers, carriers_sorted, expected_type_id);
                                     match expected_carrier_index >= carriers.length {

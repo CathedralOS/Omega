@@ -46,7 +46,7 @@ public machine parse_expression_list_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack
 ) -> Result {
-    let parenthesized: bool = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
+    let parenthesized: bool8 = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
     let opening: u8 = match parenthesized {
         true -> |input|::PUNCT_LEFT_PAREN,
         false -> |input|::PUNCT_LEFT_BRACE
@@ -67,7 +67,7 @@ machine operands(
     table: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack
 ) -> Result {
-    let empty: bool = match kind {
+    let empty: bool8 = match kind {
         ListKind::Lexicographic -> |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE,
         ListKind::TypeApplication -> |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_PAREN,
         _ -> false
@@ -120,8 +120,8 @@ machine collect(
         |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             let separator: u8 = |input|::cursor_code(stream, rest);
-            let parenthesized: bool = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
-            let separated: bool = separator == |input|::PUNCT_COMMA && (parenthesized || (kind in ListKind::Lexicographic));
+            let parenthesized: bool8 = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
+            let separated: bool8 = separator == |input|::PUNCT_COMMA && (parenthesized || (kind in ListKind::Lexicographic));
             let stop: |input|::ParserCursor = match separated {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest

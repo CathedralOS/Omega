@@ -30,7 +30,7 @@ public machine with_bitwise_bridge_bufs<const Test: BitwiseBridgeTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

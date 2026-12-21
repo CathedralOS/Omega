@@ -23,7 +23,7 @@ public data EditDelta [copy] {
 }
 
 public data RemapResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: ByteSpan;
 }
 
@@ -86,18 +86,18 @@ public machine remap_span_with_edits(
 
 // 1:1 port of `CallSiteAccum` and `decide_call_marker_strip`.
 public data CallSiteAccum [copy] {
-    has_suspend: bool;
-    has_block: bool;
-    needs_suspend: bool;
-    needs_block: bool;
-    in_generic_template: bool;
-    checked_in_generic_form: bool;
+    has_suspend: bool8;
+    has_block: bool8;
+    needs_suspend: bool8;
+    needs_block: bool8;
+    in_generic_template: bool8;
+    checked_in_generic_form: bool8;
 }
 
 public data CallMarkerStripDecision [copy] {
-    emit: bool;
-    strip_suspend: bool;
-    strip_block: bool;
+    emit: bool8;
+    strip_suspend: bool8;
+    strip_block: bool8;
 }
 
 public machine decide_call_marker_strip(
@@ -106,8 +106,8 @@ public machine decide_call_marker_strip(
     transition (acc.in_generic_template && (!acc.checked_in_generic_form)) {
         true -> CallMarkerStripDecision { emit: false, strip_suspend: false, strip_block: false },
         false -> {
-            let strip_s: bool = acc.has_suspend && (!acc.needs_suspend);
-            let strip_b: bool = acc.has_block && (!acc.needs_block);
+            let strip_s: bool8 = acc.has_suspend && (!acc.needs_suspend);
+            let strip_b: bool8 = acc.has_block && (!acc.needs_block);
             CallMarkerStripDecision {
                 emit: strip_s || strip_b,
                 strip_suspend: strip_s,
@@ -126,14 +126,14 @@ public data SymbolKey [copy] {
 machine sym_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
 machine sym_lt(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     (a.arena_index < b.arena_index) || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
 
@@ -143,7 +143,7 @@ public data FlatSymbolKeySet [copy] {
 }
 
 public data SymbolKeySetInsertResult [copy] {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
 }
 
@@ -231,7 +231,7 @@ public machine symbol_key_set_insert_slice(
                         true -> SymbolKeySetInsertResult { ok: true, new_len: len },
                         false -> {
                             let pos: u64 = sym_lower_bound_slice(@items[..], len, 0u64, len, key);
-                            let dup: bool = match pos < len {
+                            let dup: bool8 = match pos < len {
                                 true -> sym_eq(items[pos], key),
                                 false -> false
                             };
@@ -259,7 +259,7 @@ public machine symbol_key_set_contains_slice(
     items: @[SymbolKey],
     len: u64,
     key: SymbolKey
-) -> bool
+) -> bool8
     requires len <= items.length
     reaches none {
     transition len == 0u64 {
@@ -277,7 +277,7 @@ public machine symbol_key_set_contains_slice(
 public machine symbol_key_set_insert(
     set: @mutable FlatSymbolKeySet,
     key: SymbolKey
-) -> bool {
+) -> bool8 {
     let len: u64 = set.len;
     transition len <= RW_MAX_ITEMS {
         false -> false,
@@ -292,7 +292,7 @@ public machine symbol_key_set_insert(
 public machine symbol_key_set_contains(
     set: FlatSymbolKeySet,
     key: SymbolKey
-) -> bool {
+) -> bool8 {
     let len: u64 = set.len;
     transition len <= RW_MAX_ITEMS {
         false -> false,
@@ -304,34 +304,34 @@ public machine symbol_key_set_contains(
 // machines (`may_diverge`, `may_suspend`, `may_block`, `all_crashes`,
 // `crash_mask`, `all_invokes`, `service_mask`).
 public data MachineEffectNode [copy] {
-    rewritable: bool;
-    may_diverge: bool;
-    may_suspend: bool;
-    may_block: bool;
-    all_crashes: bool;
+    rewritable: bool8;
+    may_diverge: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
+    all_crashes: bool8;
     crash_mask: u64;
-    all_invokes: bool;
+    all_invokes: bool8;
     service_mask: u64;
 }
 
 public data CallEdge [copy] {
     caller: u64;
     callee: u64;
-    unresolved: bool;
+    unresolved: bool8;
 }
 
 public data EffectPropagationStep [copy] {
-    changed: bool;
+    changed: bool8;
 }
 
 public data EffectFixpointWorklistResult [copy] {
-    ok: bool;
-    converged: bool;
+    ok: bool8;
+    converged: bool8;
 }
 
 machine node_has_any_effect(
     node: MachineEffectNode
-) -> bool
+) -> bool8
     reaches none {
     node.may_diverge || node.may_suspend || node.may_block || node.all_crashes || node.crash_mask != 0u64 || node.all_invokes || node.service_mask != 0u64
 }
@@ -340,7 +340,7 @@ machine join_callee_into_caller(
     nodes: @mutable [MachineEffectNode],
     caller: u64,
     callee: u64
-) -> bool
+) -> bool8
     requires caller < nodes.length && callee < nodes.length
     reaches none {
     let dst: MachineEffectNode = nodes[caller];
@@ -348,14 +348,14 @@ machine join_callee_into_caller(
         false -> false,
         true -> {
             let src: MachineEffectNode = nodes[callee];
-            let new_div: bool = dst.may_diverge || src.may_diverge;
-            let new_sus: bool = dst.may_suspend || src.may_suspend;
-            let new_blk: bool = dst.may_block || src.may_block;
-            let new_all_c: bool = dst.all_crashes || src.all_crashes;
+            let new_div: bool8 = dst.may_diverge || src.may_diverge;
+            let new_sus: bool8 = dst.may_suspend || src.may_suspend;
+            let new_blk: bool8 = dst.may_block || src.may_block;
+            let new_all_c: bool8 = dst.all_crashes || src.all_crashes;
             let new_cmask: u64 = dst.crash_mask | src.crash_mask;
-            let new_all_i: bool = dst.all_invokes || src.all_invokes;
+            let new_all_i: bool8 = dst.all_invokes || src.all_invokes;
             let new_smask: u64 = dst.service_mask | src.service_mask;
-            let changed: bool = (new_div != dst.may_diverge) || (new_sus != dst.may_suspend) || (new_blk != dst.may_block) || (new_all_c != dst.all_crashes)
+            let changed: bool8 = (new_div != dst.may_diverge) || (new_sus != dst.may_suspend) || (new_blk != dst.may_block) || (new_all_c != dst.all_crashes)
                 || (new_cmask != dst.crash_mask) || (new_all_i != dst.all_invokes) || (new_smask != dst.service_mask);
             match changed {
                 false -> false,
@@ -380,7 +380,7 @@ machine join_callee_into_caller(
 public machine propagate_call_edge(
     nodes: @mutable [MachineEffectNode],
     edge: CallEdge
-) -> bool {
+) -> bool8 {
     transition edge.caller < nodes.length {
         false -> false,
         true -> {
@@ -390,7 +390,7 @@ public machine propagate_call_edge(
                 true -> {
                     transition edge.unresolved || edge.callee >= nodes.length {
                         true -> {
-                            let need: bool = (!dst.may_diverge) || (!dst.may_suspend) || (!dst.may_block) || (!dst.all_crashes) || (!dst.all_invokes);
+                            let need: bool8 = (!dst.may_diverge) || (!dst.may_suspend) || (!dst.may_block) || (!dst.all_crashes) || (!dst.all_invokes);
                             transition need {
                                 false -> false,
                                 true -> {
@@ -420,15 +420,15 @@ machine propagate_all_edges_once(
     nodes: @mutable [MachineEffectNode],
     edges: @[CallEdge],
     idx: u64,
-    any_changed: bool
-) -> bool
+    any_changed: bool8
+) -> bool8
     requires idx <= edges.length
     reaches none
     terminates by edges.length - idx {
     transition idx < edges.length {
         false -> any_changed,
         true -> {
-            let c: bool = propagate_call_edge(nodes, edges[idx]);
+            let c: bool8 = propagate_call_edge(nodes, edges[idx]);
             propagate_all_edges_once(nodes, edges, idx + 1u64, any_changed || c)
         }
     }
@@ -481,7 +481,7 @@ machine rw_clear_u64_loop(
 }
 
 machine rw_clear_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     limit: u64
 )
@@ -602,7 +602,7 @@ machine rw_seed_worklist(
     nodes: @[MachineEffectNode],
     rev_offsets: @[u64],
     worklist: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     idx: u64,
     wl_len: u64
 ) -> u64
@@ -614,7 +614,7 @@ machine rw_seed_worklist(
     transition idx < nodes.length {
         false -> wl_len,
         true -> {
-            let has_callers: bool = rev_offsets[idx] < rev_offsets[idx + 1u64];
+            let has_callers: bool8 = rev_offsets[idx] < rev_offsets[idx + 1u64];
             match has_callers && node_has_any_effect(nodes[idx]) {
                 true -> {
                     worklist[wl_len] = idx;
@@ -631,7 +631,7 @@ machine rw_propagate_rev_bucket(
     nodes: @mutable [MachineEffectNode],
     rev_callers: @[u64],
     worklist: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     callee: u64,
     cursor: u64,
     end_pos: u64,
@@ -672,7 +672,7 @@ machine rw_drain_worklist(
     rev_offsets: @[u64],
     rev_callers: @[u64],
     worklist: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     wl_len: u64,
     budget: u64
 ) -> EffectFixpointWorklistResult
@@ -716,7 +716,7 @@ public machine run_effect_fixpoint_worklist(
     rev_offsets: @mutable [u64],
     rev_callers: @mutable [u64],
     worklist: @mutable [u64],
-    in_queue: @mutable [bool]
+    in_queue: @mutable [bool8]
 ) -> EffectFixpointWorklistResult
     reaches none {
     match nodes.length == 0u64 {

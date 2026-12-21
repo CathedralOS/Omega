@@ -19,7 +19,7 @@ public const LOAD_ERR_INPUT_TOO_LARGE: u8 = 1u8;
 public const LOAD_ERR_WORK_EXHAUSTED: u8 = 2u8;
 
 public data PsiLoadLimits [copy] {
-    has_max_input_bytes: bool;
+    has_max_input_bytes: bool8;
     max_input_bytes: u64;
     work_units: u64;
 }
@@ -153,14 +153,14 @@ public machine bytes32_zero(
 public machine bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     eq_loop(@a[..], @b[..], 0u64)
 
     machine eq_loop(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 32u64 && b.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -177,7 +177,7 @@ public machine bytes32_eq(
 public machine terminal_psi_identity_eq(
     a: TerminalPsiIdentity,
     b: TerminalPsiIdentity
-) -> bool {
+) -> bool8 {
     a.vocabulary_marker == b.vocabulary_marker && bytes32_eq(a.program_fingerprint, b.program_fingerprint)
 }
 
@@ -238,11 +238,11 @@ public const ARTIFACT_IDENTITY_MAX_PAYLOAD_LEN: u64 = 134u64;
 public data TerminalArtifactManifest [copy] {
     semantic: TerminalPsiIdentity;
     optimization: [u8; 32];
-    has_installation: bool;
+    has_installation: bool8;
     installation: [u8; 32];
-    has_debug: bool;
+    has_debug: bool8;
     debug: [u8; 32];
-    has_publication: bool;
+    has_publication: bool8;
     publication: [u8; 32];
     identity: [u8; 32];
 }
@@ -259,9 +259,9 @@ public machine artifact_identity_digest(
     enc: @mutable |de|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: [u8; 32],
-    has_installation: bool,
+    has_installation: bool8,
     installation: [u8; 32],
-    has_debug: bool,
+    has_debug: bool8,
     debug: [u8; 32]
 ) -> [u8; 32] {
     mutable payload: [u8; 134];
@@ -305,9 +305,9 @@ public machine artifact_manifest_build(
     enc: @mutable |de|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: [u8; 32],
-    has_installation: bool,
+    has_installation: bool8,
     installation_bytes: @[u8],
-    has_debug: bool,
+    has_debug: bool8,
     debug_bytes: @[u8]
 ) -> TerminalArtifactManifest {
     let inst_domain: [u8; 34] = "psi-terminal-installation-section\0";
@@ -400,9 +400,9 @@ public machine artifact_manifest_for_semantic(
     enc: @mutable |de|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: PsiOptimizationExecutionRecord,
-    has_installation: bool,
+    has_installation: bool8,
     installation_bytes: @[u8],
-    has_debug: bool,
+    has_debug: bool8,
     debug_bytes: @[u8]
 ) -> ArtifactManifestResult {
     match opt_exec_record_validate_output(optimization, semantic) != OPT_EXEC_OK {
@@ -422,11 +422,11 @@ public machine artifact_manifest_validate_with_publication(
     enc: @mutable |de|::DomainDigestEncoder,
     semantic: TerminalPsiIdentity,
     optimization: PsiOptimizationExecutionRecord,
-    has_installation: bool,
+    has_installation: bool8,
     installation_bytes: @[u8],
-    has_debug: bool,
+    has_debug: bool8,
     debug_bytes: @[u8],
-    has_publication: bool,
+    has_publication: bool8,
     publication_bytes: @[u8],
     manifest: @TerminalArtifactManifest
 ) -> u8 {
@@ -449,7 +449,7 @@ public machine artifact_manifest_validate_with_publication(
 public machine artifact_manifest_eq(
     a: @TerminalArtifactManifest,
     b: @TerminalArtifactManifest
-) -> bool {
+) -> bool8 {
     terminal_psi_identity_eq(a.semantic, b.semantic) && bytes32_eq(a.optimization, b.optimization) && a.has_installation == b.has_installation
         && (!a.has_installation || bytes32_eq(a.installation, b.installation)) && a.has_debug == b.has_debug && (!a.has_debug || bytes32_eq(a.debug, b.debug))
         && a.has_publication == b.has_publication && (!a.has_publication || bytes32_eq(a.publication, b.publication)) && bytes32_eq(a.identity, b.identity)
@@ -664,7 +664,7 @@ public machine opt_exec_record_decode(
                 record: opt_exec_record_empty()
             },
         _ -> {
-            let magic_ok: bool = bytes[0] == 80u8 && bytes[1] == 83u8 && bytes[2] == 73u8 && bytes[3] == 79u8 && bytes[4] == 69u8 && bytes[5] == 88u8
+            let magic_ok: bool8 = bytes[0] == 80u8 && bytes[1] == 83u8 && bytes[2] == 73u8 && bytes[3] == 79u8 && bytes[4] == 69u8 && bytes[5] == 88u8
                 && bytes[6] == 69u8 && bytes[7] == 0u8;
             match !magic_ok {
                 true ->
@@ -818,19 +818,19 @@ public data DebugSourceSpan [copy] {
 }
 
 public data DebugFileLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public machine debug_origin_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == DEBUG_ORIGIN_USER || tag == DEBUG_ORIGIN_TOOLCHAIN
 }
 
 public machine debug_subject_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= DEBUG_SUBJECT_MACHINE && tag <= DEBUG_SUBJECT_CLAIM
 }
 
@@ -844,7 +844,7 @@ public machine debug_source_digest(
 
 public machine debug_files_strictly_increasing(
     files: @[DebugSourceFileEntry]
-) -> bool {
+) -> bool8 {
     match files.length == 0u64 {
         true -> true,
         _ -> check_from(files, 0u64, 0u32)
@@ -854,7 +854,7 @@ public machine debug_files_strictly_increasing(
         files: @[DebugSourceFileEntry],
         file_index: u64,
         prev_id: u32
-    ) -> bool
+    ) -> bool8
         requires file_index <= files.length
         terminates by files.length - file_index {
         transition file_index < files.length {
@@ -984,7 +984,7 @@ public const PKG_EVENT_STORE: u8 = 4u8;
 
 public machine package_event_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= PKG_EVENT_CONSTRUCT && tag <= PKG_EVENT_STORE
 }
 

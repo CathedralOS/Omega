@@ -20,7 +20,7 @@ use summary.omg;
 // A refused publication can leave a partial write or bytes from an earlier
 // comparison in the buffer. Zero means no artifact is available to inspect.
 public machine published_length(
-    accepted: bool,
+    accepted: bool8,
     written: u64,
     capacity: u64
 ) -> u64
@@ -52,7 +52,7 @@ public machine write_diagnostic_row(
     position: u64,
     messages_pool: @[u8],
     row: |diagnostic_output|::DiagnosticRow,
-    verbose: bool
+    verbose: bool8
 ) -> |summary|::SummaryWriteResult
     requires position <= out.length
     ensures result.written <= out.length {
@@ -63,7 +63,7 @@ public machine write_ordered_diagnostics(
     out: @mutable [u8],
     messages_pool: @[u8],
     rows: @[|diagnostic_output|::DiagnosticRow],
-    verbose: bool
+    verbose: bool8
 ) -> |diagnostic_output|::DiagnosticWriteResult
     ensures result.written <= out.length {
     |diagnostic_output|::write_ordered_diagnostics(out, messages_pool, rows, verbose)
@@ -73,7 +73,7 @@ public machine write_grouped_diagnostics(
     out: @mutable [u8],
     messages_pool: @[u8],
     rows: @[|diagnostic_output|::DiagnosticRow],
-    every: bool,
+    every: bool8,
     causes_scratch: @mutable [|diagnostic_output|::CauseGroup],
     cause_arena_scratch: @mutable [u8],
     cause_buf_scratch: @mutable [u8],
@@ -96,20 +96,20 @@ public machine write_grouped_diagnostics(
 
 public machine should_bypass_diagnostic_grouping(
     diagnostic_count: u64,
-    all_running_registered_tests: bool
-) -> bool {
+    all_running_registered_tests: bool8
+) -> bool8 {
     |diagnostics|::should_bypass_diagnostic_grouping(diagnostic_count, all_running_registered_tests)
 }
 
 public machine grouped_display_count(
-    verbose: bool,
+    verbose: bool8,
     group_len: u64
 ) -> u64 {
     |diagnostics|::grouped_display_count(verbose, group_len)
 }
 
 public machine omitted_peer_count(
-    verbose: bool,
+    verbose: bool8,
     group_len: u64
 ) -> u64 {
     |diagnostics|::omitted_peer_count(verbose, group_len)
@@ -128,15 +128,15 @@ public machine validate_semantic_section_bounds(
     semantic_length: u64,
     artifact_length: u64,
     buffer_capacity: u64
-) -> bool {
+) -> bool8 {
     |diagnostics|::validate_semantic_section_bounds(matched_seal_count, seal_count, semantic_start, semantic_length, artifact_length, buffer_capacity)
 }
 
 public machine classify_inspection_failure(
     refusal_kind: |diagnostics|::InspectionRefusalKind,
-    is_diagnostics_error: bool,
+    is_diagnostics_error: bool8,
     diagnostic_count: u64,
-    verbose: bool,
+    verbose: bool8,
     message: @[u8]
 ) -> |diagnostics|::InspectionDiagnosticSummary {
     |diagnostics|::classify_inspection_failure(refusal_kind, is_diagnostics_error, diagnostic_count, verbose, message)
@@ -152,7 +152,7 @@ public machine format_diagnostic_line_safe(
 
 public machine validate_non_zero_hex_digest(
     digest: @[u8],
-    is_baseline: bool
+    is_baseline: bool8
 ) -> |measurements|::MeasurementErrorKind {
     |measurements|::validate_non_zero_hex_digest(digest, is_baseline)
 }
@@ -161,7 +161,7 @@ public machine compare_measurements(
     text: @[u8],
     identity_pool: @[u8],
     expected: |measurements|::MeasurementIdentity,
-    verify_binaries: bool,
+    verify_binaries: bool8,
     actual_baseline_digest_hex: @[u8],
     actual_candidate_digest_hex: @[u8],
     out: @mutable [u8],
@@ -199,26 +199,26 @@ public machine classify_rate_tier(
 }
 
 public machine classify_boundary_flow(
-    has_input: bool,
-    has_output: bool
+    has_input: bool8,
+    has_output: bool8
 ) -> |metrics|::BoundaryFlowKind {
     |metrics|::classify_boundary_flow(has_input, has_output)
 }
 
 public machine should_emit_boundary_rate(
-    has_input: bool,
+    has_input: bool8,
     input_units: u64,
     microseconds: u64
-) -> bool {
+) -> bool8 {
     |metrics|::should_emit_boundary_rate(has_input, input_units, microseconds)
 }
 
 public machine artifact_bytes_within_limit(
     metadata_len: u64,
     read_len: u64,
-    has_limit: bool,
+    has_limit: bool8,
     limit: u64
-) -> bool {
+) -> bool8 {
     |metrics|::artifact_bytes_within_limit(metadata_len, read_len, has_limit, limit)
 }
 

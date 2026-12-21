@@ -88,7 +88,7 @@ public data CapturedResultKey [copy] {
 
 public data EntryCheckInput [copy] {
     obs: ObservationRef;
-    has_value: bool;
+    has_value: bool8;
     value: i64;
 }
 
@@ -96,7 +96,7 @@ public data EntryCheck [copy] {
     spec: ConditionSpec;
     bound_input_start: u64;
     bound_input_count: u64;
-    complete: bool;
+    complete: bool8;
 }
 
 public data ScalarEntryChecks [copy] {
@@ -111,7 +111,7 @@ public data PrepareResult [copy] {
 }
 
 public data DependencyReasonResult [copy] {
-    found: bool;
+    found: bool8;
     row: ConditionId;
 }
 
@@ -122,9 +122,9 @@ public data KnownObservation [copy] {
 }
 
 public data AddressModelSpec [copy] {
-    present: bool;
+    present: bool8;
     target_hash: u64;
-    is_address_carrier: bool;
+    is_address_carrier: bool8;
     carrier_bits: u16;
     semantics_version: u32;
 }
@@ -132,7 +132,7 @@ public data AddressModelSpec [copy] {
 public machine obs_eq(
     a: ObservationRef,
     b: ObservationRef
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.application_id == b.application_id && a.machine_id == b.machine_id && a.result_value_id == b.result_value_id && a.scalar_type_tag == b.scalar_type_tag
 }
 
@@ -140,7 +140,7 @@ public machine obs_is_local(
     obs: ObservationRef,
     application: u64,
     entry_machine: u64
-) -> bool {
+) -> bool8 {
     obs.kind == OBS_ENTRY_RESULT && obs.application_id == application && obs.machine_id == entry_machine
 }
 
@@ -374,7 +374,7 @@ public machine find_dependency_reason(
         entry_machine: u64,
         dependency: u64,
         input_index: u64
-    ) -> bool
+    ) -> bool8
         requires input_start <= spec_inputs.length && input_count <= spec_inputs.length - input_start && input_index <= input_count
         terminates by input_count - input_index {
         transition input_index < input_count {
@@ -417,7 +417,7 @@ machine eval_condition_inputs(
     requires count <= inputs.length {
     match kind == COND_RANGE {
         true -> {
-            let ok: bool = check_all_in_range(inputs, count, minimum, maximum, 0u64);
+            let ok: bool8 = check_all_in_range(inputs, count, minimum, maximum, 0u64);
             match ok {
                 true -> ENTRY_OK,
                 _ -> ENTRY_ERR_RANGE_OUT_OF_BOUNDS
@@ -432,7 +432,7 @@ machine eval_condition_inputs(
                         true -> inputs[1u64].value,
                         _ -> rhs_const
                     };
-                    let holds: bool = match predicate_op {
+                    let holds: bool8 = match predicate_op {
                         0u8 -> lhs == rhs,
                         1u8 -> lhs != rhs,
                         2u8 -> lhs < rhs,
@@ -455,7 +455,7 @@ machine eval_condition_inputs(
         minimum: i64,
         maximum: i64,
         input_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= inputs.length && input_index <= count
         terminates by count - input_index {
         transition input_index < count {
@@ -549,7 +549,7 @@ public machine admit_entry_checks(
         result_value_id: u64,
         scalar_type_tag: u8,
         capture_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= results.length && capture_index <= count
         terminates by count - capture_index {
         transition capture_index < count {
@@ -569,7 +569,7 @@ public machine admit_entry_checks(
         results: @mutable [CapturedResultKey],
         result_value_id: u64,
         scalar_type_tag: u8
-    ) -> bool {
+    ) -> bool8 {
         let count: u64 = match header.result_count <= results.length {
             true -> header.result_count,
             _ -> results.length
@@ -603,7 +603,7 @@ public machine admit_entry_checks(
         out_bound_inputs: @mutable [EntryCheckInput],
         bound_start: u64,
         input_index: u64,
-        has_local: bool
+        has_local: bool8
     ) -> InputBinding
         requires input_start <= spec_inputs.length
             && input_count <= spec_inputs.length - input_start
@@ -817,7 +817,7 @@ public machine discharge_entry_checks(
         input_count: u64,
         observed: @[|sa|::EntryResult],
         input_index: u64,
-        any_missing: bool
+        any_missing: bool8
     ) -> InputBinding
         requires bound_start <= bound_inputs.length && input_count <= bound_inputs.length - bound_start && input_index <= input_count
         terminates by input_count - input_index {

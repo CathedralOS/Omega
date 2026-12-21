@@ -16,23 +16,23 @@ public const EXPAND_BOTH: u8 = 2u8;
 public data DistributionLaw [copy] {
     outer_op: u64;
     inner_op: u64;
-    from_left: bool;
-    product_first: bool;
+    from_left: bool8;
+    product_first: bool8;
 }
 
 public data SummandCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data ExpansionAttemptsResult [copy] {
-    ok: bool;
+    ok: bool8;
     attempt_count: u64;
     total_entries: u64;
 }
 
 public data AcCanonicalResult [copy] {
-    ok: bool;
+    ok: bool8;
     operand_count: u64;
     commute_swaps: u64;
     root: u64;
@@ -414,7 +414,7 @@ public machine count_summands(
 public machine summands_within_budget(
     res: SummandCountResult,
     limit: u64
-) -> bool {
+) -> bool8 {
     res.ok && res.count <= limit
 }
 
@@ -423,7 +423,7 @@ machine is_mutual_dist_step(
     dists: @[DistributionLaw],
     law: DistributionLaw,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= dists.length
     terminates by dists.length - pos {
     match pos < dists.length {
@@ -445,7 +445,7 @@ machine dir_seen_step(
     pos: u64,
     outer_op: u64,
     inner_op: u64
-) -> bool
+) -> bool8
     requires dir_len <= dirs.length
     requires pos <= dir_len
     terminates by dir_len - pos {
@@ -468,16 +468,16 @@ machine dir_seen_step(
 data PartitionDistsResult [copy] {
     one_way_len: u64;
     dir_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data CopySliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_at: u64;
 }
 
 data FlattenAssocResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -507,7 +507,7 @@ machine partition_dists_step(
                         false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len, overflow: true }
                     },
                 true -> {
-                    let seen: bool = dir_seen_step(dists, @dirs[..], dir_len, 0u64, law.outer_op, law.inner_op);
+                    let seen: bool8 = dir_seen_step(dists, @dirs[..], dir_len, 0u64, law.outer_op, law.inner_op);
                     match seen {
                         true -> partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len),
                         false ->
@@ -909,7 +909,7 @@ machine operands_are_sorted(
     ops: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length
     requires count <= ops.length
     requires idx >= 1u64
@@ -940,7 +940,7 @@ public machine canonicalize_ac_operands_with_scratch(
     nodes: @mutable [|abs|::TermNode],
     len: u64,
     op: u64,
-    has_commutes: bool,
+    has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64],
     stack_scratch: @mutable [FlattenFrame]
@@ -989,7 +989,7 @@ public machine canonicalize_ac_operands(
     nodes: @mutable [|abs|::TermNode],
     len: u64,
     op: u64,
-    has_commutes: bool,
+    has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64]
 ) -> AcCanonicalResult

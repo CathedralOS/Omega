@@ -27,7 +27,7 @@ machine find_unique_view_step(
     declaration_index: u64,
     declaration_count: u64,
     view_id: u32,
-    found: bool,
+    found: bool8,
     found_index: u64
 ) -> u64
     requires declaration_index <= declaration_count
@@ -58,7 +58,7 @@ public machine resolve_view_declaration(
     declarations: @[ViewTypeDecl],
     declaration_count: u64,
     view_id: u32,
-    has_stored: bool,
+    has_stored: bool8,
     stored: |sc|::ScalarTypeDesc
 ) -> u64
     requires declaration_count <= declarations.length {

@@ -21,16 +21,16 @@ public const HOST_PAYLOAD_OPAQUE: u32 = 1u32;
 public const HOST_PAYLOAD_MATERIALIZED: u32 = 2u32;
 
 public data InlineEmptyHostValueCheck [copy] {
-    require_field_only_path: bool;
-    path_is_field_only: bool;
-    stays_in_inline_storage: bool;
-    is_packed_empty_record: bool;
-    no_code_affine_cleanup: bool;
-    owns_linear_claim: bool;
-    has_nominal_cleanup: bool;
+    require_field_only_path: bool8;
+    path_is_field_only: bool8;
+    stays_in_inline_storage: bool8;
+    is_packed_empty_record: bool8;
+    no_code_affine_cleanup: bool8;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
     described_leaf_count: u64;
-    requires_atomic_storage: bool;
-    requires_erased_establishment: bool;
+    requires_atomic_storage: bool8;
+    requires_erased_establishment: bool8;
 }
 
 public data SortedProjectedHostAtom [copy] {
@@ -40,30 +40,30 @@ public data SortedProjectedHostAtom [copy] {
 }
 
 public data NativeCodeLayoutSchemaCheck [copy] {
-    has_environment: bool;
-    has_machine_layout: bool;
-    result_is_structural: bool;
+    has_environment: bool8;
+    has_machine_layout: bool8;
+    result_is_structural: bool8;
     multiplicity: u32;
-    claims_empty: bool;
-    qualifications_empty: bool;
-    projected_qualifications_empty: bool;
-    establishments_empty: bool;
-    place_already_bound: bool;
-    outer_is_two_field_record: bool;
-    entry_field_is_integer: bool;
-    regions_field_is_element_view: bool;
-    element_is_two_field_record: bool;
-    base_field_is_integer: bool;
-    length_field_is_integer: bool;
+    claims_empty: bool8;
+    qualifications_empty: bool8;
+    projected_qualifications_empty: bool8;
+    establishments_empty: bool8;
+    place_already_bound: bool8;
+    outer_is_two_field_record: bool8;
+    entry_field_is_integer: bool8;
+    regions_field_is_element_view: bool8;
+    element_is_two_field_record: bool8;
+    base_field_is_integer: bool8;
+    length_field_is_integer: bool8;
 }
 
 public data ContentParentCheck [copy] {
-    access_is_owned: bool;
-    has_live_loan_or_resident_overlap: bool;
+    access_is_owned: bool8;
+    has_live_loan_or_resident_overlap: bool8;
     projected_claim_count: u64;
-    has_affine_frontier_overlap: bool;
-    descendants_accounted: bool;
-    memberships_valid: bool;
+    has_affine_frontier_overlap: bool8;
+    descendants_accounted: bool8;
+    memberships_valid: bool8;
 }
 
 public machine validate_inline_empty_host_value(
@@ -127,10 +127,10 @@ public machine validate_sorted_projected_host_atoms(
 }
 
 public machine classify_retained_host_structural_payload(
-    access_is_owned: bool,
-    is_zero_initialized: bool,
-    requires_materialized_custody: bool,
-    has_materialized_input_for_argument: bool
+    access_is_owned: bool8,
+    is_zero_initialized: bool8,
+    requires_materialized_custody: bool8,
+    has_materialized_input_for_argument: bool8
 ) -> u32 {
     match !access_is_owned || is_zero_initialized || requires_materialized_custody {
         true -> HOST_PAYLOAD_SKIP,
@@ -143,11 +143,11 @@ public machine classify_retained_host_structural_payload(
 }
 
 public machine validate_callable_scalar_read(
-    value_present: bool,
-    is_callable: bool,
-    contract_exists: bool,
-    descriptor_exists: bool,
-    descriptor_contract_matches: bool
+    value_present: bool8,
+    is_callable: bool8,
+    contract_exists: bool8,
+    descriptor_exists: bool8,
+    descriptor_contract_matches: bool8
 ) -> u32 {
     match !value_present {
         true -> STARTUP_ERR_MALFORMED,
@@ -223,7 +223,7 @@ machine sorted_claim_slices_equal(
     actual_claims: @[u64],
     claim_index: u64,
     claim_count: u64
-) -> bool
+) -> bool8
     requires claim_index <= claim_count
     terminates by claim_count - claim_index {
     match claim_index == claim_count {

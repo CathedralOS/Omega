@@ -32,7 +32,7 @@ public machine retain_case(
     owner: u32,
     subject: u32,
     program: @mutable |ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     transition {
         slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
             false,
@@ -95,7 +95,7 @@ public machine retain_membership(
     owner: u32,
     subject: u32,
     program: @mutable |ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     let id: u64 = test.value.arena_index as u64;
     transition {
         test.domain_arguments.count != 0 || test.value.generation != tables.text.sources[0].generation -> false,
@@ -119,7 +119,7 @@ public machine projection(
     slot: u64,
     subject: u32,
     bound: @mutable |ir|::FieldBound
-) -> bool
+) -> bool8
     terminates by slot {
     transition {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
@@ -161,7 +161,7 @@ public machine result_projection(
     slot: u64,
     machine_sym: u32,
     bound: @mutable |ir|::FieldBound
-) -> bool
+) -> bool8
     terminates by slot {
     transition {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.result_owner.length || slot >= typed.member_fields.length ->
@@ -193,7 +193,7 @@ machine append(
     prepared: @|pside|::PreparedSyntaxSideTable,
     field: u32,
     bound: @mutable |ir|::FieldBound
-) -> bool {
+) -> bool8 {
     let depth: u64 = bound.depth;
     transition {
         field == 0 || field > resolved.symbol_count || (field as u64) > resolved.symbol_kind.length || (field as u64) > prepared.sym_field_offset.length || depth >= bound.offsets.length ->
@@ -216,7 +216,7 @@ public machine param_projection(
     machine_row: |ir|::LoweredMachine,
     program: @|ir|::LoweredProgram,
     bound: @mutable |ir|::ParameterFieldBound
-) -> bool
+) -> bool8
     terminates by slot {
     transition {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
@@ -303,7 +303,7 @@ public machine param_projection(
         prepared: @|pside|::PreparedSyntaxSideTable,
         field: u32,
         bound: @mutable |ir|::ParameterFieldBound
-    ) -> bool {
+    ) -> bool8 {
         let depth: u64 = bound.depth;
         let field_slot: u64 = (field as u64) -| 1u64;
         transition {

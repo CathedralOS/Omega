@@ -9,37 +9,37 @@ public data RuntimeCallableContractHandle [copy] {
 
 public data SourceEnvelope [copy] {
     service_reach_mask: u64;
-    suspends: bool;
-    blocks: bool;
-    terminates: bool;
+    suspends: bool8;
+    blocks: bool8;
+    terminates: bool8;
     progress_premises_mask: u64;
 }
 
 public data EnvelopeSlot [copy] {
-    present: bool;
+    present: bool8;
     envelope: SourceEnvelope;
 }
 
 public data SourceBindingSlot [copy] {
-    present: bool;
+    present: bool8;
     source: RuntimeCallableContractHandle;
     contract_id: u64;
 }
 
 public data ReverseSourceSlot [copy] {
-    present: bool;
+    present: bool8;
     source: RuntimeCallableContractHandle;
 }
 
 public data CallableContractEntry [copy] {
     contract_id: u64;
     identity_hash: u64;
-    has_requirement: bool;
+    has_requirement: bool8;
     requirement_hash: u64;
     ensures_count: u64;
     // 0 = Unit, 1 = Scalar, 2 = Structural.
     result_kind: u64;
-    has_result_lifetimes: bool;
+    has_result_lifetimes: bool8;
     termination_premises_mask: u64;
     envelope: SourceEnvelope;
 }
@@ -72,17 +72,17 @@ public data PublishedDescriptorRow [copy] {
 
 public data SourceContractLookup [copy] {
     status: u64;
-    found: bool;
+    found: bool8;
     contract_id: u64;
 }
 
 public data ReverseSourceLookup [copy] {
-    found: bool;
+    found: bool8;
     source: RuntimeCallableContractHandle;
 }
 
 public data CheckedSum [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -124,14 +124,14 @@ public machine checked_add_u64(
 public machine handles_equal(
     lhs: RuntimeCallableContractHandle,
     rhs: RuntimeCallableContractHandle
-) -> bool {
+) -> bool8 {
     lhs.arena_index == rhs.arena_index && lhs.generation == rhs.generation
 }
 
 public machine envelopes_equal(
     lhs: SourceEnvelope,
     rhs: SourceEnvelope
-) -> bool {
+) -> bool8 {
     lhs.service_reach_mask == rhs.service_reach_mask && lhs.suspends == rhs.suspends && lhs.blocks == rhs.blocks && lhs.terminates == rhs.terminates
         && lhs.progress_premises_mask == rhs.progress_premises_mask
 }
@@ -546,7 +546,7 @@ machine publish_descriptors_step(
 // Publishes registered callable contracts and selected machine descriptors into
 // caller-owned output slices with monotonic ObligationId and ContractId allocation.
 public machine publish_callable_catalog(
-    already_published: bool,
+    already_published: bool8,
     max_existing_obligation: u64,
     machine_count: u64,
     contracts: @[CallableContractEntry],

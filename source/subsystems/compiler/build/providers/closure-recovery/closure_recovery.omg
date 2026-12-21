@@ -18,15 +18,15 @@ public data ExternalApplicationCheck [copy] {
     provider_plan_fingerprint: u64;
     expected_plan_digest: u64;
     actual_plan_digest: u64;
-    plan_is_selected: bool;
+    plan_is_selected: bool8;
     matching_row_count: u64;
     matched_binding_kind: u8;
-    conflicts_with_specialization_or_plan_row: bool;
+    conflicts_with_specialization_or_plan_row: bool8;
 }
 
 public data SpecializationFilterRow [copy] {
     requirement_identity: u64;
-    is_checked_adapter_binding: bool;
+    is_checked_adapter_binding: bool8;
 }
 
 // Mirrors `selections.rs::with_external_requirement_applications` per-row rules.
@@ -64,7 +64,7 @@ machine requirement_seen_before_slice(
     limit: u64,
     requirement_identity: u64,
     index: u64
-) -> bool
+) -> bool8
     requires limit <= rows.length && index <= limit
     terminates by limit - index {
     transition index < limit {
@@ -87,7 +87,7 @@ machine validate_external_apps_slice_loop(
     transition row_index < rows.length {
         true -> {
             let current_row: ExternalApplicationCheck = rows[row_index];
-            let duplicate_previous: bool = requirement_seen_before_slice(rows, row_index, current_row.requirement_identity, 0u64);
+            let duplicate_previous: bool8 = requirement_seen_before_slice(rows, row_index, current_row.requirement_identity, 0u64);
             transition duplicate_previous {
                 true -> {
                     EXTERNAL_APP_DUPLICATE_REQUIREMENT
@@ -167,7 +167,7 @@ public machine retained_specializations_without_checked_adapters(
 machine is_strictly_ascending_nonzero_slice_loop(
     values: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     transition idx == values.length {
@@ -194,7 +194,7 @@ machine sorted_subset_slice_loop(
     upper_bound_services: @[u64],
     resolved_index: u64,
     upper_index: u64
-) -> bool
+) -> bool8
     requires resolved_index <= resolved_services.length && upper_index <= upper_bound_services.length
     terminates by upper_bound_services.length - upper_index {
     transition resolved_index == resolved_services.length {
@@ -233,7 +233,7 @@ machine sorted_subset_slice_loop(
 public machine resolved_services_within_upper_bound(
     resolved_services: @[u64],
     upper_bound_services: @[u64]
-) -> bool {
+) -> bool8 {
     transition is_strictly_ascending_nonzero_slice_loop(resolved_services, 0u64) && is_strictly_ascending_nonzero_slice_loop(upper_bound_services, 0u64) {
         false -> false,
         true -> sorted_subset_slice_loop(resolved_services, upper_bound_services, 0u64, 0u64)

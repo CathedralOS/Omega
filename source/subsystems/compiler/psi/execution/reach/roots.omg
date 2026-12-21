@@ -17,19 +17,19 @@ public const RETAINED_AMBIGUOUS: u8 = 4u8;
 
 public data CheckedMachineDeclaration [copy] {
     machine_id_hash: u64;
-    machine_local: bool;
-    state_local: bool;
-    semantic_decl_local: bool;
-    has_specialization: bool;
-    template_local: bool;
-    template_entry_local: bool;
-    template_semantic_decl_local: bool;
+    machine_local: bool8;
+    state_local: bool8;
+    semantic_decl_local: bool8;
+    has_specialization: bool8;
+    template_local: bool8;
+    template_entry_local: bool8;
+    template_semantic_decl_local: bool8;
     full_identity_hash: u64;
 }
 
 public data ModuleMachineEntry [copy] {
     machine_id: u32;
-    has_declaration: bool;
+    has_declaration: bool8;
     declaration: CheckedMachineDeclaration;
 }
 
@@ -118,8 +118,8 @@ public machine nominal_root_resolve(
 // Mirrors PreparedTerminalRoots::new portable-owner check over all 6 coordinates.
 public machine declaration_has_portable_owner(
     decl: CheckedMachineDeclaration
-) -> bool {
-    let base_ok: bool = !decl.machine_local && !decl.state_local && !decl.semantic_decl_local;
+) -> bool8 {
+    let base_ok: bool8 = !decl.machine_local && !decl.state_local && !decl.semantic_decl_local;
     transition base_ok {
         false -> false,
         true -> {
@@ -168,7 +168,7 @@ machine retained_resolve_step(
     machine_index: u64,
     machines_count: u64,
     identity_hash: u64,
-    found: bool,
+    found: bool8,
     found_machine: u32
 ) -> RetainedRootResult
     requires machine_index <= machines_count

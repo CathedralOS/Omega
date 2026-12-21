@@ -37,27 +37,27 @@ public data ResidentTransferInput [copy] {
     accessor_kind: u8;
     argument_count: u64;
     second_argument_access: u8;
-    projection_is_active: bool;
-    selected_type_matches_value_type: bool;
-    declaration_is_copyable: bool;
+    projection_is_active: bool8;
+    selected_type_matches_value_type: bool8;
+    declaration_is_copyable: bool8;
     expected_claim_count: u64;
-    field_is_vacant: bool;
-    store_value_discardable: bool;
+    field_is_vacant: bool8;
+    store_value_discardable: bool8;
     operation_result_kind: u8;
-    has_decoded_value: bool;
-    result_place_in_use: bool;
-    result_type_matches: bool;
-    decoded_type_matches: bool;
-    result_multiplicity_matches: bool;
-    result_establishments_empty: bool;
-    result_qualifications_covered: bool;
+    has_decoded_value: bool8;
+    result_place_in_use: bool8;
+    result_type_matches: bool8;
+    decoded_type_matches: bool8;
+    result_multiplicity_matches: bool8;
+    result_establishments_empty: bool8;
+    result_qualifications_covered: bool8;
 }
 
 public machine accessor_arguments_admitted(
     accessor_kind: u8,
     argument_count: u64,
     second_argument_access: u8
-) -> bool {
+) -> bool8 {
     match accessor_kind == ACCESSOR_KIND_WRITE || accessor_kind == ACCESSOR_KIND_SWAP {
         true -> argument_count == 2u64 && second_argument_access == CUSTODY_ACCESS_OWNED,
         false ->
@@ -72,9 +72,9 @@ machine receipts_match_projected_loop(
     projected_claims: @[ProjectedClaimEntry],
     sorted_receipts: @[CompletionReceiptEntry],
     entry_index: u64,
-    has_previous_claim: bool,
+    has_previous_claim: bool8,
     previous_claim_identity: u64
-) -> bool
+) -> bool8
     requires entry_index <= projected_claims.length
     requires projected_claims.length == sorted_receipts.length
     terminates by projected_claims.length - entry_index {
@@ -83,7 +83,7 @@ machine receipts_match_projected_loop(
         true -> {
             let projected: ProjectedClaimEntry = projected_claims[entry_index];
             let receipt: CompletionReceiptEntry = sorted_receipts[entry_index];
-            let order_ok: bool = !has_previous_claim || projected.claim_identity > previous_claim_identity;
+            let order_ok: bool8 = !has_previous_claim || projected.claim_identity > previous_claim_identity;
             match order_ok && receipt.argument_index == 1u64 && receipt.claim_identity == projected.claim_identity && receipt.path_tag == projected.path_tag {
                 false -> false,
                 true -> receipts_match_projected_loop(projected_claims, sorted_receipts, entry_index + 1u64, true, projected.claim_identity)
@@ -97,7 +97,7 @@ machine receipts_match_projected_loop(
 public machine validate_replacement_receipts_sorted(
     projected_claims: @[ProjectedClaimEntry],
     sorted_receipts: @[CompletionReceiptEntry]
-) -> bool {
+) -> bool8 {
     match projected_claims.length == sorted_receipts.length {
         false -> false,
         true ->
@@ -119,18 +119,18 @@ public machine validate_resident_custody_transfer(
             match transfer_input.projection_is_active {
                 false -> RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH,
                 true -> {
-                    let copyable_read_ok: bool = transfer_input.accessor_kind != ACCESSOR_KIND_READ || transfer_input.declaration_is_copyable;
+                    let copyable_read_ok: bool8 = transfer_input.accessor_kind != ACCESSOR_KIND_READ || transfer_input.declaration_is_copyable;
                     match transfer_input.selected_type_matches_value_type && copyable_read_ok {
                         false -> RESIDENT_CUSTODY_MALFORMED,
                         true -> {
-                            let read_claim_conflict: bool = transfer_input.accessor_kind == ACCESSOR_KIND_READ && transfer_input.expected_claim_count != 0u64;
-                            let write_claim_conflict: bool = transfer_input.accessor_kind == ACCESSOR_KIND_WRITE && !transfer_input.field_is_vacant
+                            let read_claim_conflict: bool8 = transfer_input.accessor_kind == ACCESSOR_KIND_READ && transfer_input.expected_claim_count != 0u64;
+                            let write_claim_conflict: bool8 = transfer_input.accessor_kind == ACCESSOR_KIND_WRITE && !transfer_input.field_is_vacant
                                 && !transfer_input.store_value_discardable;
                             match read_claim_conflict || write_claim_conflict {
                                 true -> RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH,
                                 false -> {
-                                    let has_incoming_replacement: bool = transfer_input.accessor_kind == ACCESSOR_KIND_WRITE || transfer_input.accessor_kind == ACCESSOR_KIND_SWAP;
-                                    let receipts_ok: bool = match has_incoming_replacement {
+                                    let has_incoming_replacement: bool8 = transfer_input.accessor_kind == ACCESSOR_KIND_WRITE || transfer_input.accessor_kind == ACCESSOR_KIND_SWAP;
+                                    let receipts_ok: bool8 = match has_incoming_replacement {
                                         true -> validate_replacement_receipts_sorted(projected_claims, sorted_receipts),
                                         false -> projected_claims.length == 0u64 && sorted_receipts.length == 0u64
                                     };
@@ -144,7 +144,7 @@ public machine validate_resident_custody_transfer(
                                                         false -> RESIDENT_CUSTODY_MALFORMED
                                                     },
                                                 false -> {
-                                                    let structural_result_ok: bool = transfer_input.operation_result_kind == RESIDENT_RESULT_STRUCTURAL
+                                                    let structural_result_ok: bool8 = transfer_input.operation_result_kind == RESIDENT_RESULT_STRUCTURAL
                                                         && transfer_input.has_decoded_value && !transfer_input.result_place_in_use && transfer_input.result_type_matches
                                                         && transfer_input.decoded_type_matches && transfer_input.result_multiplicity_matches && transfer_input.result_establishments_empty
                                                         && transfer_input.result_qualifications_covered;

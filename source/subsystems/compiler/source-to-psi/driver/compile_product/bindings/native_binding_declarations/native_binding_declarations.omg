@@ -32,14 +32,14 @@ public const STRATUM_GENERATED: u8 = 1u8;
 public data NativeRequest [copy] {
     source: |st|::SourceSpan;
     operand: |ds|::ProductDeclarationOperandView;
-    has_application: bool;
+    has_application: bool8;
     application: |choices|::ProviderApplicationId;
 }
 
 public data NativeFormation [copy] {
     source: |st|::SourceSpan;
     operand_span: |st|::SourceSpan;
-    has_application: bool;
+    has_application: bool8;
     application: |choices|::ProviderApplicationId;
     origin: |ds|::NativeBindingFormation;
 }
@@ -56,7 +56,7 @@ public data ExecutedNativeBindingEvent [copy] {
     requirement: |sym|::SymbolHandle;
     requirement_identity: |custody|::TextSpan;
     service_declaration: [u8; 32];
-    has_default_body: bool;
+    has_default_body: bool8;
 }
 
 public data NativeBindingAdmissionOutcome [copy] {
@@ -67,14 +67,14 @@ public data NativeBindingAdmissionOutcome [copy] {
 machine nonempty(
     span: |custody|::TextSpan,
     pool: @[u8]
-) -> bool {
+) -> bool8 {
     span.len != 0 && span.start <= pool.length && span.len <= pool.length - span.start
 }
 
 machine committed(
     bytes: [u8; 32],
     i: u64
-) -> bool
+) -> bool8
     requires i <= 32
     terminates by 32 - i {
     transition {
@@ -86,9 +86,9 @@ machine committed(
 
 machine same_application(
     request: NativeRequest,
-    present: bool,
+    present: bool8,
     application: |choices|::ProviderApplicationId
-) -> bool {
+) -> bool8 {
     request.has_application == present && (!present || |choices|::provider_application_id_eq(request.application, application))
 }
 
@@ -105,7 +105,7 @@ machine exact_formation(
         false -> found,
         true -> {
             let candidate: NativeFormation = formations[i];
-            let matches: bool = |st|::source_span_eq(candidate.origin.author, event.selecting_machine) && |st|::source_span_eq(
+            let matches: bool8 = |st|::source_span_eq(candidate.origin.author, event.selecting_machine) && |st|::source_span_eq(
                 candidate.source,
                 event.request.source
             ) && |st|::source_span_eq(candidate.operand_span, event.request.operand.source_span) && same_application(
@@ -128,7 +128,7 @@ machine conflicts(
     rows: @[|choices|::NativeBindingSelection],
     event: @ExecutedNativeBindingEvent,
     i: u64
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -161,7 +161,7 @@ machine materialize(
 ) -> Materialized {
     let request: NativeRequest = event.request;
     let operand: [|ds|::ProductDeclarationOperandView; 1] = [request.operand];
-    let valid: bool = |ds|::validate_product_declaration_request_shape(|ops|::BUILD_OP_NATIVE_BINDING, request.source, @operand[..], pool) == |ds|::SHAPE_OK
+    let valid: bool8 = |ds|::validate_product_declaration_request_shape(|ops|::BUILD_OP_NATIVE_BINDING, request.source, @operand[..], pool) == |ds|::SHAPE_OK
         && |sym|::symbol_handle_is_valid(event.subject) && |sym|::symbol_handle_is_valid(event.requirement) && (!request.has_application || |choices|::provider_application_id_is_valid(request.application))
         && nonempty(event.requirement_identity, pool) && committed(event.service_declaration, 0) && event.selecting_machine.span.start < event.selecting_machine.span.end;
     transition {
@@ -247,20 +247,20 @@ public machine collect_native_bindings(
 }
 
 public data CapturedNativeScopeInput [copy] {
-    requirement_loaded: bool;
-    rejoined_ok: bool;
-    has_source_map: bool;
+    requirement_loaded: bool8;
+    rejoined_ok: bool8;
+    has_source_map: bool8;
     supplier_package_id: u64;
-    has_resolved_dependency: bool;
+    has_resolved_dependency: bool8;
     resolved_dependency_alias_id: u64;
     resolved_dependency_package_id: u64;
-    has_saved_dependency_alias: bool;
+    has_saved_dependency_alias: bool8;
     saved_dependency_alias_id: u64;
-    owner_is_public: bool;
+    owner_is_public: bool8;
     source_origin: u8;
     source_stratum: u8;
     source_dependency_scope: u8;
-    has_symbol_product_package: bool;
+    has_symbol_product_package: bool8;
     symbol_product_package_id: u64;
     saved_requirement_identity_id: u64;
     resolved_requirement_identity_id: u64;
@@ -279,7 +279,7 @@ public machine validate_captured_native_declaration(
                     match !input.has_source_map {
                         true -> NATIVE_CAPTURED_IDENTITY_MISMATCH,
                         false -> {
-                            let alias_matches: bool = input.has_resolved_dependency == input.has_saved_dependency_alias && (!input.has_resolved_dependency
+                            let alias_matches: bool8 = input.has_resolved_dependency == input.has_saved_dependency_alias && (!input.has_resolved_dependency
                                 || input.resolved_dependency_alias_id == input.saved_dependency_alias_id);
                             match !alias_matches {
                                 true -> NATIVE_CAPTURED_SCOPE_INVALID,
@@ -288,10 +288,10 @@ public machine validate_captured_native_declaration(
                                         true -> input.resolved_dependency_package_id,
                                         false -> input.supplier_package_id
                                     };
-                                    let public_toolchain_product: bool = !input.has_resolved_dependency && input.owner_is_public && input.source_origin == ORIGIN_TOOLCHAIN
+                                    let public_toolchain_product: bool8 = !input.has_resolved_dependency && input.owner_is_public && input.source_origin == ORIGIN_TOOLCHAIN
                                         && input.source_stratum == STRATUM_BASE && input.source_dependency_scope == SCOPE_PRODUCT;
-                                    let package_matches: bool = input.has_symbol_product_package && input.symbol_product_package_id == expected_target_package_id;
-                                    let visibility_and_scope_ok: bool = (package_matches || public_toolchain_product) && (!input.has_resolved_dependency
+                                    let package_matches: bool8 = input.has_symbol_product_package && input.symbol_product_package_id == expected_target_package_id;
+                                    let visibility_and_scope_ok: bool8 = (package_matches || public_toolchain_product) && (!input.has_resolved_dependency
                                         || input.owner_is_public) && input.source_dependency_scope == SCOPE_PRODUCT;
                                     match !visibility_and_scope_ok {
                                         true -> NATIVE_CAPTURED_SCOPE_INVALID,
@@ -343,7 +343,7 @@ public machine first_reached_default_binding(
         candidate: BoundaryRequirement,
         lowered: @[BoundaryRequirement],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= lowered.length
         terminates by lowered.length - i {
         transition {

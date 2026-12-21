@@ -77,7 +77,7 @@ public machine adaptation_matches_representation(
     adaptation: TerminalQuotientAdaptation,
     reps: @[TerminalQuotientRepresentation],
     reps_len: u64
-) -> bool
+) -> bool8
     requires reps_len <= reps.length {
     let rep_idx: u64 = adaptation.representation as u64;
     transition rep_idx < reps_len {

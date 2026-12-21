@@ -112,7 +112,7 @@ machine store_text(
 machine span_ok(
     retained: @Retained,
     span: |views|::FieldSpan
-) -> bool {
+) -> bool8 {
     span.offset <= retained.used && span.length <= retained.used - span.offset
 }
 
@@ -135,10 +135,10 @@ machine resolve_operand_path(
     source_id: u64,
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
-    is_requirement: bool,
+    is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
-) -> bool {
+) -> bool8 {
     let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
     resolve_operand_path_with_additional(inputs, additional, root_parsed, source_id, operand, names, is_requirement, retained, output)
 }
@@ -150,10 +150,10 @@ machine resolve_operand_path_with_additional(
     source_id: u64,
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
-    is_requirement: bool,
+    is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
-) -> bool {
+) -> bool8 {
     mutable restored: |batch|::ParsedSource;
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
@@ -169,10 +169,10 @@ machine resolve_operand_in_roots(
     source_id: u64,
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
-    is_requirement: bool,
+    is_requirement: bool8,
     retained: @mutable Retained,
     output: @mutable Operand
-) -> bool {
+) -> bool8 {
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         _ -> {
@@ -192,7 +192,7 @@ machine resolve_operand_in_roots(
                         false -> |deferred|::spelling(source, operand, names)
                     };
                     mutable selected: |authored|::EntryImports;
-                    let resolved: bool = |deferred|::request_operand(
+                    let resolved: bool8 = |deferred|::request_operand(
                         source,
                         source_id,
                         roots.tables.text.sources[0].generation,
@@ -232,7 +232,7 @@ machine retain_operand(
     member: @[u8],
     retained: @mutable Retained,
     output: @mutable Operand
-) -> bool {
+) -> bool8 {
     let saved: |views|::FieldSpan = store_text(retained, member);
     transition {
         !span_ok(retained, saved) -> false,
@@ -290,7 +290,7 @@ public machine capture(
     executed_providers: @|providers|::Executed,
     executed_natives: @|native|::Executed,
     retained: @mutable Retained
-) -> bool {
+) -> bool8 {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     transition {
         catalog_target >= |catalog|::TARGET_COUNT -> false,
@@ -312,7 +312,7 @@ public machine capture(
         retained: @Retained,
         key: |provenance|::PackageKeyIdentity,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= retained.package_count
         terminates by retained.package_count - index {
         transition {
@@ -332,7 +332,7 @@ machine capture_providers(
     executed: @|providers|::Executed,
     retained: @mutable Retained,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= executed.count
     terminates by executed.count - row_index {
     transition {
@@ -415,7 +415,7 @@ public machine capture_root_natives(
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
     retained: @mutable Retained
-) -> bool {
+) -> bool8 {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     transition {
         executed.count == 0u64 -> true,
@@ -433,7 +433,7 @@ machine capture_natives(
     executed: @|native|::Executed,
     retained: @mutable Retained,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= executed.count
     terminates by executed.count - row_index {
     transition {
@@ -625,7 +625,7 @@ machine operand_page(
     file: File
 ) -> u64 {
     let owner: |provenance|::PackageKeyIdentity = operand_package(pages, retained, issuer, file);
-    let installed: bool = file.owner in Owner::Toolchain;
+    let installed: bool8 = file.owner in Owner::Toolchain;
     transition !installed && !|provenance|::package_key_is_valid(owner) {
         true -> limit,
         false -> find_loaded_page(pages, limit, owner, installed, span_bytes(retained, file.path), 0)
@@ -637,7 +637,7 @@ machine find_loaded_page(
     pages: @|sources|::Workspace,
     limit: u64,
     package_key: |provenance|::PackageKeyIdentity,
-    is_toolchain: bool,
+    is_toolchain: bool8,
     file_path: @[u8],
     page_index: u64
 ) -> u64
@@ -650,7 +650,7 @@ machine find_loaded_page(
             let file: |custody|::SourceFile = pages.files[page_index];
             let start: u64 = file.path.start;
             let len: u64 = file.path.len;
-            let owner_matches: bool = match is_toolchain {
+            let owner_matches: bool8 = match is_toolchain {
                 true -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN,
                 false ->
                     match |provenance|::package_key_is_valid(package_key) {
@@ -658,7 +658,7 @@ machine find_loaded_page(
                         false -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_USER
                     }
             };
-            let matches: bool = owner_matches && start <= pages.pool.length && len <= pages.pool.length - start && |targets|::bytes_eq(
+            let matches: bool8 = owner_matches && start <= pages.pool.length && len <= pages.pool.length - start && |targets|::bytes_eq(
                 @pages.pool[start..start + len],
                 file_path
             );
@@ -723,7 +723,7 @@ machine uses_requirement(
     subject: u32,
     member: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let slot: u64 = (member as u64) -| 1;
     transition {
@@ -742,7 +742,7 @@ public machine collect_missing_providers(
     slabs: @|page_slabs|::PageSlabs,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |sources|::ExtraMembers
-) -> bool {
+) -> bool8 {
     transition {
         retained.provider_count == 0u64 -> true,
         retained.provider_count > retained.providers.length || pages.retained == 0u64 || pages.retained > pages.files.length -> false,
@@ -757,7 +757,7 @@ public machine collect_missing_providers(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         extras: @mutable |sources|::ExtraMembers,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= retained.provider_count
         terminates by retained.provider_count - row_index {
         transition {
@@ -807,7 +807,7 @@ public machine collect_missing_providers(
         owner: u64,
         stem: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= extras.count
         terminates by extras.count - index {
         transition {
@@ -831,7 +831,7 @@ public machine collect_missing_providers(
         extras: @mutable |sources|::ExtraMembers,
         owner: u64,
         stem: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let at: u64 = extras.count;
         let start: u64 = extras.used;
         transition {
@@ -867,7 +867,7 @@ public machine request_providers(
     pages: @|sources|::Workspace,
     page_slabs: @|page_slabs|::PageSlabs,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     transition {
         retained.provider_count == 0u64 -> true,
         pages.retained == 0u64 || pages.retained > pages.files.length -> false,
@@ -881,7 +881,7 @@ public machine request_providers(
         page_slabs: @|page_slabs|::PageSlabs,
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= retained.provider_count
         terminates by retained.provider_count - row_index {
         transition {
@@ -981,7 +981,7 @@ public machine bind(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     bind_status(retained, pages, page_slabs, resolved, typed, program) == BIND_OK
 }
 
@@ -1076,7 +1076,7 @@ machine bind_natives(
                     transition trait_symbol == 0u32 || member_symbol == 0u32 {
                         true -> BIND_ERR_NATIVE_SYMBOL,
                         false -> {
-                            let recorded: bool = |ir|::record_native_binding(
+                            let recorded: bool8 = |ir|::record_native_binding(
                                 program,
                                 member_symbol,
                                 row.binding_kind,
@@ -1087,7 +1087,7 @@ machine bind_natives(
                                 span_bytes(retained, row.object_span),
                                 span_bytes(retained, row.symbol_span),
                                 span_bytes(retained, row.version_span)
-                            );
+                            ) == true;
                             transition recorded {
                                 true -> bind_natives(retained, pages, page_slabs, resolved, program, row_index + 1u64),
                                 false -> BIND_ERR_NATIVE_RECORD

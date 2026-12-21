@@ -17,7 +17,7 @@ public machine begin_slices(
     path: @[u8],
     header: @mutable |authored|::EntryImportsHeader,
     paths: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition {
         header.count != 0 || header.local_count != 0 || header.package_count != 0 || header.used != 0 || header.entry_length != 0 -> false,
         path.length == 0 || path.length > paths.length || !|routes|::is_normal_relative_omg(path) -> false,
@@ -33,7 +33,7 @@ public machine begin_slices(
 public machine begin(
     path: @[u8],
     imports: @mutable |authored|::EntryImports
-) -> bool {
+) -> bool8 {
     mutable header: |authored|::EntryImportsHeader = |authored|::EntryImportsHeader {
         capture_only: imports.capture_only,
         count: imports.count,
@@ -42,7 +42,7 @@ public machine begin(
         local_count: imports.local_count,
         package_count: imports.package_count
     };
-    let ok: bool = begin_slices(path, @mutable header, @mutable imports.paths[..]);
+    let ok: bool8 = begin_slices(path, @mutable header, @mutable imports.paths[..]);
     imports.entry_length = header.entry_length;
     imports.used = header.used;
     ok
@@ -61,7 +61,7 @@ public machine request_slices(
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64],
     packages_buf: @mutable [|authored|::PendingPackage]
-) -> bool {
+) -> bool8 {
     let empty_packages: [|graph|::PackageKeyDigest; 0] = [];
     let empty_edges: [|graph|::PackageDependencyEdge; 0] = [];
     |authored|::select_import_slices(
@@ -92,7 +92,7 @@ public machine request(
     members: @[|ids|::Identifier],
     ordinal: u64,
     imports: @mutable |authored|::EntryImports
-) -> bool {
+) -> bool8 {
     |authored|::request_in_scope(source, source_id, generation, root, members, ordinal, imports, |authored|::Scope::Standalone)
 }
 
@@ -139,12 +139,12 @@ public machine assemble_package_slices(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|authored|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     let empty: [|graph|::PackageKeyDigest; 0] = [];
     assemble_product_slices(
         key,
@@ -175,7 +175,7 @@ public machine assemble_package(
     bytes: @mutable [u8],
     used: u64,
     output: @mutable |prelude|::PreparedSources
-) -> bool {
+) -> bool8 {
     mutable empty: [|graph|::PackageKeyDigest; 1];
     assemble_product(key, @empty[..0], 0, requests, files, count, bytes, used, output)
 }
@@ -195,12 +195,12 @@ public machine assemble_product_slices(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|authored|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
     transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
         true -> {
@@ -243,7 +243,7 @@ public machine assemble_product(
     bytes: @mutable [u8],
     used: u64,
     output: @mutable |prelude|::PreparedSources
-) -> bool {
+) -> bool8 {
     let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
     transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
         true -> {
@@ -265,12 +265,12 @@ public machine assemble_slices(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|authored|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     let empty: [|graph|::PackageKeyDigest; 0] = [];
     collect_core(
         Owner::Standalone,
@@ -303,7 +303,7 @@ public machine assemble(
     bytes: @mutable [u8],
     used: u64,
     output: @mutable |prelude|::PreparedSources
-) -> bool {
+) -> bool8 {
     assemble_standalone(0, requests, files, count, bytes, used, output)
 }
 
@@ -315,7 +315,7 @@ public machine assemble_standalone(
     bytes: @mutable [u8],
     used: u64,
     output: @mutable |prelude|::PreparedSources
-) -> bool {
+) -> bool8 {
     mutable empty: [|graph|::PackageKeyDigest; 1];
     collect(Owner::Standalone, @empty[..0], private_count, requests, files, count, bytes, used, output)
 }
@@ -323,7 +323,7 @@ public machine assemble_standalone(
 machine installed_only(
     edges: @[|authored|::Occurrence],
     index: u64
-) -> bool
+) -> bool8
     requires index <= edges.length
     terminates by edges.length - index {
     transition index == edges.length {
@@ -350,12 +350,12 @@ public machine assemble_member_slices(
     files: @mutable [|custody|::SourceFile],
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|authored|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     transition {
         files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > request_edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@request_edges[..requests.count], 0) -> {
             clear_header(output);
@@ -399,7 +399,7 @@ public machine assemble_member(
     bytes: @mutable [u8],
     used: u64,
     output: @mutable |prelude|::PreparedSources
-) -> bool {
+) -> bool8 {
     transition {
         files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > requests.edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@requests.edges[..requests.count], 0) -> {
             clear(output);
@@ -433,14 +433,14 @@ machine collect_core(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|authored|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader,
     max_files: u64,
     max_ordinal: u64
-) -> bool {
+) -> bool8 {
     clear_header(output);
     mutable chosen: |authored|::SelectionHeader = |authored|::selection_header_empty();
     mutable pages: InstalledPages;
@@ -491,12 +491,12 @@ machine collect(
     bytes: @mutable [u8],
     used: u64,
     output: @mutable |prelude|::PreparedSources
-) -> bool {
-    mutable selection_active: [bool; |authored|::CATALOG_FILE_COUNT];
+) -> bool8 {
+    mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
     mutable selection_edges: [|authored|::Occurrence; |authored|::IMPORT_CAPACITY];
-    mutable expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
     mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
-    let ok: bool = collect_core(
+    let ok: bool8 = collect_core(
         owner,
         packages,
         private_count,
@@ -534,7 +534,7 @@ machine append(
     bytes: @mutable [u8],
     pages: @mutable InstalledPages,
     index: u64
-) -> bool
+) -> bool8
     requires index <= edges.length
     terminates by edges.length - index {
     transition index == edges.length {
@@ -559,7 +559,7 @@ machine ensure_page(
     files: @mutable [|custody|::SourceFile],
     bytes: @mutable [u8],
     pages: @mutable InstalledPages
-) -> bool {
+) -> bool8 {
     let id: u64 = pages.count;
     let offset: u64 = pages.used;
     transition {
@@ -613,7 +613,7 @@ machine prepare_core(
     output: @mutable |prelude|::PreparedSourcesHeader,
     max_files: u64,
     max_ordinal: u64
-) -> bool {
+) -> bool8 {
     clear_header(output);
     mutable pages: InstalledPages;
     let empty: [|graph|::PackageKeyDigest; 0] = [];
@@ -644,7 +644,7 @@ public machine prepare_slices(
     bytes: @[u8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     prepare_core(
         requests,
         request_edges,
@@ -665,9 +665,9 @@ public machine prepare(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     output: @mutable |prelude|::PreparedSources
-) -> bool {
+) -> bool8 {
     mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
-    let ok: bool = prepare_core(
+    let ok: bool8 = prepare_core(
         header_of_imports(requests),
         @requests.edges[..],
         @requests.local_paths[..],
@@ -690,7 +690,7 @@ machine owned(
     file: |custody|::SourceFile,
     entry_length: u64,
     slot: u64
-) -> bool {
+) -> bool8 {
     transition owner {
         Owner::Standalone -> slot == 0 && !file.has_package_identity,
         Owner::Package { key } -> {
@@ -718,7 +718,7 @@ machine admitted_slices(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
     terminates by files.length - index {
     transition index == files.length {
@@ -757,13 +757,13 @@ machine bind_slices(
     rows: @mutable [|sources|::SourceImportBinding],
     total: u64,
     authored_count: u64,
-    has_entry: bool,
+    has_entry: bool8,
     pages: @InstalledPages,
     max_files: u64,
     max_ordinal: u64,
     reached: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= edges.length
     terminates by edges.length - index {
     transition {

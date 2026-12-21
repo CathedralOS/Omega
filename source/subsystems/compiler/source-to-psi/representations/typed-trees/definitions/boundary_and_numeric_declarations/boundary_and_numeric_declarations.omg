@@ -22,51 +22,51 @@ public const CAST_OTHER: u8 = 1u8;
 public const INVALID_SYMBOL: u32 = 0u32;
 
 public data ProcessExitCandidate [copy] {
-    is_boundary: bool;
-    is_public: bool;
+    is_boundary: bool8;
+    is_public: bool8;
     trait_lifetime_count: u32;
     trait_type_param_count: u32;
     trait_signature_count: u32;
     sig_lifetime_count: u32;
     sig_type_param_count: u32;
     sig_callback_param_count: u32;
-    suspends: bool;
-    blocks: bool;
-    declares_no_crash_route: bool;
-    unconditional_terminates: bool;
+    suspends: bool8;
+    blocks: bool8;
+    declares_no_crash_route: bool8;
+    unconditional_terminates: bool8;
     param_count: u32;
-    param_is_erased: bool;
-    param_is_const: bool;
-    param_is_mutable: bool;
-    param_is_i32: bool;
-    return_is_nominal_never: bool;
-    sealed_process_exit_intrinsic: bool;
+    param_is_erased: bool8;
+    param_is_const: bool8;
+    param_is_mutable: bool8;
+    param_is_i32: bool8;
+    return_is_nominal_never: bool8;
+    sealed_process_exit_intrinsic: bool8;
 }
 
 public data CallingVocabularyCandidate [copy] {
-    same_source_file: bool;
-    calling_is_boundary: bool;
-    calling_has_refines: bool;
-    policy_is_boundary: bool;
-    policy_has_refines: bool;
+    same_source_file: bool8;
+    calling_is_boundary: bool8;
+    calling_has_refines: bool8;
+    policy_is_boundary: bool8;
+    policy_has_refines: bool8;
     calling_param_count: u32;
-    valid_policy_binder: bool;
+    valid_policy_binder: bool8;
     calling_sig_count: u32;
     policy_type_param_count: u32;
     policy_plan_sig_count: u32;
     plan_param_count: u32;
     plan_type_param_count: u32;
     plan_callback_param_count: u32;
-    plan_param_is_const: bool;
-    plan_param_is_relevant: bool;
-    plan_param_is_boundary_sig: bool;
-    plan_return_is_boundary_plan_result: bool;
+    plan_param_is_const: bool8;
+    plan_param_is_relevant: bool8;
+    plan_param_is_boundary_sig: bool8;
+    plan_return_is_boundary_plan_result: bool8;
 }
 
 public data TemplateStep [copy] {
     owner: u32;
     template: u32;
-    ambiguous: bool;
+    ambiguous: bool8;
 }
 
 // 1:1 port of `exact_process_exit_requirement` + `exact_process_exit_signature`.
@@ -74,7 +74,7 @@ public machine classify_process_exit_completion(
     cand: ProcessExitCandidate
 ) -> u8
     reaches none {
-    let ok: bool = cand.is_boundary && cand.is_public && cand.trait_lifetime_count == 0u32 && cand.trait_type_param_count == 0u32 && cand.trait_signature_count == 1u32
+    let ok: bool8 = cand.is_boundary && cand.is_public && cand.trait_lifetime_count == 0u32 && cand.trait_type_param_count == 0u32 && cand.trait_signature_count == 1u32
         && cand.sig_lifetime_count == 0u32 && cand.sig_type_param_count == 0u32 && cand.sig_callback_param_count == 0u32 && !cand.suspends && !cand.blocks
         && cand.declares_no_crash_route && cand.unconditional_terminates && cand.param_count == 1u32 && !cand.param_is_erased && !cand.param_is_const
         && !cand.param_is_mutable && cand.param_is_i32 && cand.return_is_nominal_never && cand.sealed_process_exit_intrinsic;
@@ -88,7 +88,7 @@ public machine classify_process_exit_completion(
 // a bodyless machine inherits an external completion only when all external satisfied
 // requirements agree on the exact same external completion kind.
 public machine propagate_external_completion(
-    body_is_present: bool,
+    body_is_present: bool8,
     satisfied_completions: @[u8],
     own_completion: u8
 ) -> u8
@@ -102,7 +102,7 @@ public machine propagate_external_completion(
         items: @[u8],
         fallback: u8,
         idx: u64,
-        has_ext: bool,
+        has_ext: bool8,
         first_ext: u8
     ) -> u8
         requires idx <= items.length
@@ -136,7 +136,7 @@ public machine propagate_external_completion(
 // 1:1 port of `has_calling_interface` in `calling_vocabulary.rs`.
 public machine is_valid_calling_vocabulary_pair(
     cand: CallingVocabularyCandidate
-) -> bool
+) -> bool8
     reaches none {
     cand.same_source_file && !cand.calling_is_boundary && !cand.calling_has_refines && !cand.policy_is_boundary && !cand.policy_has_refines && cand.calling_param_count == 1u32
         && cand.valid_policy_binder && cand.calling_sig_count == 0u32 && cand.policy_type_param_count == 0u32 && cand.policy_plan_sig_count == 1u32
@@ -147,26 +147,26 @@ public machine is_valid_calling_vocabulary_pair(
 // 1:1 port of `primitive_numeric_type` and `cast_numeric_conversion` in `numeric_intrinsics.rs`.
 public machine is_numeric_primitive(
     prim_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     prim_kind == PRIM_INT_SIGNED || prim_kind == PRIM_INT_UNSIGNED || prim_kind == PRIM_F32 || prim_kind == PRIM_F64
 }
 
 public machine is_float_primitive(
     prim_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     prim_kind == PRIM_F32 || prim_kind == PRIM_F64
 }
 
 public machine cast_requires_numeric_conversion(
     cast_form: u8,
-    semantic_domain_empty: bool,
+    semantic_domain_empty: bool8,
     src_kind: u8,
     src_bits: u16,
     dst_kind: u8,
     dst_bits: u16
-) -> bool
+) -> bool8
     reaches none {
     match cast_form != CAST_VALUE || !semantic_domain_empty {
         true -> false,
@@ -174,7 +174,7 @@ public machine cast_requires_numeric_conversion(
             match is_numeric_primitive(src_kind) && is_numeric_primitive(dst_kind) {
                 false -> false,
                 true -> {
-                    let distinct: bool = src_kind != dst_kind || src_bits != dst_bits;
+                    let distinct: bool8 = src_kind != dst_kind || src_bits != dst_bits;
                     distinct && (is_float_primitive(src_kind) || is_float_primitive(dst_kind))
                 }
             }
@@ -216,7 +216,7 @@ public machine resolve_lifetime_declaration_owner(
         count: u64,
         needle: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= count, count <= buf.length
         reaches none
         terminates by count - idx {

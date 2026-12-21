@@ -236,7 +236,7 @@ public machine reflect_scalar_record(
     subject: u32,
     target: |record_layouts|::Target,
     output: @mutable ScalarRecordSchema
-) -> bool {
+) -> bool8 {
     |record_plans|::begin_schema(output);
     let owner: u64 = |tside|::type_data_a(@typed.pool, subject) as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, subject);
@@ -272,7 +272,7 @@ machine reflect_fields(
     subject: u32,
     target: |record_layouts|::Target,
     output: @mutable ScalarRecordSchema
-) -> bool {
+) -> bool8 {
     let start: u64 = definition.members.start.arena_index as u64;
     let first: u64 = start -| 1;
     let count: u64 = definition.members.count as u64;
@@ -308,7 +308,7 @@ machine reflect_fields(
         end: u64,
         members: @mutable |record_plans|::ScalarMembers,
         output: @mutable ScalarRecordSchema
-    ) -> bool
+    ) -> bool8
         requires index <= end && end <= roots.tables.data_members.length
         terminates by end - index {
         transition index == end {
@@ -319,7 +319,7 @@ machine reflect_fields(
                         let owner: u32 = |tside|::type_data_a(@typed.pool, subject);
                         let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, index as u32, |rside|::KIND_FIELD);
                         let field: u32 = |tside|::applied_field_type(typed, subject, symbol);
-                        let accepted: bool = value.is_erased || (symbol != 0 && |record_plans|::append_scalar(
+                        let accepted: bool8 = value.is_erased || (symbol != 0 && |record_plans|::append_scalar(
                             target,
                             scalar_row(@typed.pool, field),
                             value.identity.some,
@@ -576,14 +576,14 @@ public machine check_lowered(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-) -> bool {
+) -> bool8 {
     |stage06_check|::check_lowered_program(program, verdict);
     |stage06_check|::is_admitted(verdict)
 }
 
 public machine check_workspace_lowered(
     workspace: @mutable Stage06Workspace
-) -> bool {
+) -> bool8 {
     check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict)
 }
 
@@ -696,7 +696,7 @@ public machine load_application_entry(
     types: @|type_batch|::TypedPage,
     facts: @|prepare_batch|::PreparedPage,
     workspace: @mutable Stage06Workspace
-) -> bool {
+) -> bool8 {
     // Loading another batch replaces the checked tables. Even a rejected
     // page must revoke the previous entry before selection can run again.
     workspace.verdict.admitted = false;
@@ -723,7 +723,7 @@ public machine load_application_entry(
 machine is_builtin_numeric_policy_import(
     roots: @|parser|::ParsedRootItems,
     ordinal: u64
-) -> bool {
+) -> bool8 {
     transition ordinal < roots.import_count && ordinal < roots.imports.length {
         false -> false,
         true -> {
@@ -741,7 +741,7 @@ machine selected_import(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     ordinal: u64
-) -> bool {
+) -> bool8 {
     transition {
         ordinal >= roots.import_count || ordinal >= roots.imports.length -> false,
         roots.imports[ordinal].qualifiers.count == 0 -> true,
@@ -766,7 +766,7 @@ machine selected_import(
         ordinal: u64,
         generation: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= table.file_aliases.length
         terminates by table.file_aliases.length - index {
         transition {
@@ -793,7 +793,7 @@ machine direct_application(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count
     terminates by roots.count - index {
     transition {
@@ -801,7 +801,7 @@ machine direct_application(
         index >= roots.items.length -> false,
         _ -> {
             let root: |parser|::Root = roots.items[index];
-            let supported: bool = match root {
+            let supported: bool8 = match root {
                 |parser|::Root::Data { item } ->
                     callable_alias(workspace, index as u32, item) || |lower_batch|::direct_storage(
                         roots,
@@ -840,7 +840,7 @@ machine callable_alias(
     workspace: @Stage06Workspace,
     index: u32,
     item: |records|::DataItem
-) -> bool {
+) -> bool8 {
     match item {
         |records|::DataItem::Alias { definition } -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_TYPE_ALIAS);
@@ -862,7 +862,7 @@ machine specialized_machine(
     workspace: @Stage06Workspace,
     index: u32,
     declaration: |machine_decl|::Machine
-) -> bool {
+) -> bool8 {
     let arity: u32 = declaration.generics.type_parameters.count;
     transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, arity, 0) {
         false -> false,
@@ -877,8 +877,8 @@ machine specialized_machine(
         symbol: u32,
         arity: u32,
         index: u64,
-        found: bool
-    ) -> bool
+        found: bool8
+    ) -> bool8
         requires index <= workspace.lowered.machines.length
         terminates by workspace.lowered.machines.length - index {
         transition {
@@ -912,7 +912,7 @@ machine has_field_bounds(
     owner: u32,
     offset: u64,
     missing: u32
-) -> bool
+) -> bool8
     requires offset <= program.field_bound_count
     terminates by program.field_bound_count - offset {
     // One requirement may contribute several bounds. As in explicit_bounds,
@@ -940,7 +940,7 @@ machine has_field_bounds(
 machine retained_alternative(
     program: @|lpir|::LoweredProgram,
     id: u64
-) -> bool {
+) -> bool8 {
     id > 0 && id <= program.guard_count && id <= program.guards.length && program.guards[id - 1].machine_id == 0 && program.guards[id - 1].predicate in |lpir|::ScalarGuard::Alternative
 }
 
@@ -949,11 +949,11 @@ machine direct_case_storage(
     item: |records|::DataItem,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     program: @|lpir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
     match item {
         |records|::DataItem::Definition { definition } -> {
-            let no_generics: bool = definition.generics.type_parameters.count == 0u32 && definition.generics.lifetime_parameters.count == 0u32;
+            let no_generics: bool8 = definition.generics.type_parameters.count == 0u32 && definition.generics.lifetime_parameters.count == 0u32;
             match |lpir|::record_for(program, owner) {
                 |lpir|::SourceRecord::Cases { first, count } ->
                     no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length
@@ -979,7 +979,7 @@ machine direct_case_storage(
 machine supported_constant(
     workspace: @Stage06Workspace,
     declaration: u32
-) -> bool {
+) -> bool8 {
     let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, declaration, |rside|::KIND_CONSTANT);
     let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
     let value: |pside|::ConstValue = |pside|::get_sym_const(@workspace.prepared, symbol);
@@ -998,7 +998,7 @@ machine supported_constant(
 machine supported_helpers(
     roots: @|parser|::ParsedRootItems,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.tables.nested_machines.items.length
     terminates by roots.tables.nested_machines.items.length - index {
     transition {
@@ -1021,7 +1021,7 @@ machine permits_abort(
     owner: u32,
     reference: |rel|::PageHandle,
     member: u32
-) -> bool {
+) -> bool8 {
     let resolved: @|rside|::ResolvedSyntaxSideTable = @workspace.resolved;
     let roots: @|parser|::ParsedRootItems = @workspace.parsed.roots;
     let id: u64 = reference.arena_index as u64;
@@ -1065,15 +1065,15 @@ machine has_abort_crash_clause(
     page: @|machine_decl|::ClausePage,
     first: u64,
     count: u64,
-    ceiling: bool
-) -> bool
+    ceiling: bool8
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> false,
         first == 0 || first > page.used as u64 || first > page.items.length -> !ceiling,
         _ -> {
             let clause: |machine_decl|::OperationalClause = page.items[first - 1];
-            let is_abort: bool = match clause.kind {
+            let is_abort: bool8 = match clause.kind {
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
                     cause == |lpir|::CRASH_ABORT && (!ceiling || (modality == |semantics|::MODALITY_MAY && clause.facts.count == 0)),
                 _ -> false
@@ -1091,7 +1091,7 @@ machine supported_conformance(
     workspace: @Stage06Workspace,
     index: u32,
     declaration: |machine_decl|::ConformanceItem
-) -> bool {
+) -> bool8 {
     let first: u64 = declaration.members.start.arena_index as u64;
     let count: u64 = declaration.members.count as u64;
     transition {
@@ -1118,14 +1118,14 @@ machine supported_conformance(
         base: u64,
         offset: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= count && base <= roots.conformances.items.length && count <= roots.conformances.items.length - base
         terminates by count - offset {
         transition offset == count {
             true -> true,
             false -> {
                 let member: |machine_decl|::ConformanceMember = roots.conformances.items[base + offset];
-                let ok: bool = match member {
+                let ok: bool8 = match member {
                     |machine_decl|::ConformanceMember::Selection { .. } -> true,
                     |machine_decl|::ConformanceMember::Machine { declaration as method,.. } ->
                         supported_machine(roots, method) && (!has_abort_crash_clause(
@@ -1147,7 +1147,7 @@ machine supported_conformance(
 machine supported_machine(
     roots: @|parser|::ParsedRootItems,
     declaration: |machine_decl|::Machine
-) -> bool {
+) -> bool8 {
     declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0, 0)
 }
 
@@ -1158,7 +1158,7 @@ machine borrowed_result(
     workspace: @Stage06Workspace,
     index: u32,
     declaration: |machine_decl|::Machine
-) -> bool {
+) -> bool8 {
     let lifetimes: u32 = declaration.generics.lifetime_parameters.count;
     transition {
         lifetimes == 0 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(roots, declaration, 0, lifetimes) -> false,
@@ -1197,8 +1197,8 @@ machine borrowed_result(
         program: @|lpir|::LoweredProgram,
         slot: u64,
         remaining: u32,
-        found: bool
-    ) -> bool
+        found: bool8
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> found,
@@ -1223,11 +1223,11 @@ machine supported_shape(
     declaration: |machine_decl|::Machine,
     static_arity: u32,
     lifetime_arity: u32
-) -> bool {
+) -> bool8 {
     let children: |rel|::PageHandleSpan = declaration.nested_machines;
     let first: u64 = children.start.arena_index as u64;
     let used: u64 = roots.tables.nested_machines.used as u64;
-    let valid_children: bool = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
+    let valid_children: bool8 = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
     valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
         && supported_clauses(@roots.clauses, declaration.clauses.start.arena_index as u64, declaration.clauses.count as u64, declaration.parameters.count > 0)
         && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == lifetime_arity
@@ -1240,15 +1240,15 @@ machine supported_clauses(
     page: @|machine_decl|::ClausePage,
     first: u64,
     count: u64,
-    allow_requires: bool
-) -> bool
+    allow_requires: bool8
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
         first == 0 || first > page.used as u64 || first > page.items.length -> false,
         _ -> {
             let clause: |machine_decl|::OperationalClause = page.items[first - 1];
-            let supported: bool = match clause.kind {
+            let supported: bool8 = match clause.kind {
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
                     (modality == |semantics|::MODALITY_MAY || modality == |semantics|::MODALITY_MUST) && (cause == |lpir|::CRASH_TRAP || cause == |lpir|::CRASH_ABORT),
                 |machine_decl|::ClauseKind::Invokes -> true,
@@ -1274,7 +1274,7 @@ machine names_kind(
     kinds: @[u8],
     symbol: u32,
     kind: u8
-) -> bool {
+) -> bool8 {
     transition symbol > 0u32 && symbol as u64 <= kinds.length {
         true -> kinds[(symbol - 1u32) as u64] == kind,
         false -> false
@@ -1286,7 +1286,7 @@ machine names_kind(
 machine record_reference(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     let access: u32 = |tside|::type_data_b(@typed.pool, ty);
     |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE
         || access == (|semantics|::REF_WRITE_ONLY as u32)) && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, ty)) == |tside|::TY_KIND_DATA
@@ -1297,7 +1297,7 @@ machine local_receiver(
     workspace: @Stage06Workspace,
     receiver: u64,
     depth: u64
-) -> bool
+) -> bool8
     terminates by depth {
     transition depth == 0u64 || receiver == 0u64 || receiver > roots.tables.expressions.count || receiver > roots.tables.expressions.nodes.length
             || receiver > workspace.resolved.expr_syms.length || receiver > workspace.typed.expr_types.length {
@@ -1329,7 +1329,7 @@ machine direct_array_length(
     typed: @|tside|::TypedSyntaxSideTable,
     member: |values|::TableMemberExpression,
     index: u64
-) -> bool {
+) -> bool8 {
     let receiver: u64 = member.receiver.arena_index as u64;
     transition index < typed.member_fields.length && typed.member_fields[index] == 0 && index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64
             && receiver > 0 && receiver <= roots.tables.expressions.count && receiver <= roots.tables.expressions.nodes.length && receiver <= typed.expr_types.length
@@ -1350,14 +1350,14 @@ machine direct_field(
     typed: @|tside|::TypedSyntaxSideTable,
     member: |values|::TableMemberExpression,
     ty: u32,
-    allow_aggregate: bool
-) -> bool {
+    allow_aggregate: bool8
+) -> bool8 {
     // A call has its own checked result place. Project it just like
     // the local that would hold the result. Stores still need a local.
     let id: u64 = member.receiver.arena_index as u64;
     // Use the wire field declaration for both reads and writes. Integer
     // widths outside the built-in roster have interned type IDs.
-    let scalar: bool = |field_storage|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
+    let scalar: bool8 = |field_storage|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
             && (scalar || (allow_aggregate && (|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA || |application|::fixed_nested_scalar_array(
             typed,
@@ -1377,7 +1377,7 @@ machine writable_scalar_deref(
     workspace: @Stage06Workspace,
     operand: u64,
     type_id: u32
-) -> bool {
+) -> bool8 {
     transition operand > 0u64 && operand <= workspace.typed.expr_types.length {
         false -> false,
         true -> {
@@ -1394,21 +1394,21 @@ machine writable_indexed_store(
     workspace: @Stage06Workspace,
     source: u64,
     type_id: u32
-) -> bool {
+) -> bool8 {
     transition source > 0u64 && source <= workspace.typed.expr_types.length {
         false -> false,
         true -> {
             let collection: u32 = workspace.typed.expr_types[source - 1u64];
-            let is_ref: bool = |tside|::type_kind(@workspace.typed.pool, collection) == |tside|::TY_KIND_REFERENCE;
+            let is_ref: bool8 = |tside|::type_kind(@workspace.typed.pool, collection) == |tside|::TY_KIND_REFERENCE;
             let referent: u32 = match is_ref {
                 true -> |tside|::type_data_a(@workspace.typed.pool, collection),
                 false -> collection
             };
-            let writable_ref: bool = !is_ref || |tside|::type_data_b(@workspace.typed.pool, collection) == |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_b(
+            let writable_ref: bool8 = !is_ref || |tside|::type_data_b(@workspace.typed.pool, collection) == |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_b(
                 @workspace.typed.pool,
                 collection
             ) == (|semantics|::REF_WRITE_ONLY as u32);
-            let is_seq: bool = (|tside|::array_length(@workspace.typed.pool, referent) in |tside|::FixedArrayLength::Literal || |tside|::type_kind(
+            let is_seq: bool8 = (|tside|::array_length(@workspace.typed.pool, referent) in |tside|::FixedArrayLength::Literal || |tside|::type_kind(
                 @workspace.typed.pool,
                 referent
             ) == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@workspace.typed.pool, referent) == type_id;
@@ -1423,7 +1423,7 @@ machine supported_local_store(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
     target: u64
-) -> bool {
+) -> bool8 {
     transition {
         target == 0 || target > roots.tables.expressions.count || target > roots.tables.expressions.nodes.length || target > workspace.resolved.expr_syms.length || target > workspace.typed.expr_types.length ->
             false,
@@ -1440,7 +1440,7 @@ machine supported_local_store(
                     )),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    let case_value: bool = |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA && |lpir|::record_for(
+                    let case_value: bool8 = |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA && |lpir|::record_for(
                         @workspace.lowered,
                         |tside|::type_data_a(@workspace.typed.pool, type_id)
                     ) in |lpir|::SourceRecord::Cases;
@@ -1471,7 +1471,7 @@ machine supported_local_store(
 machine supported_default(
     workspace: @Stage06Workspace,
     statement: u64
-) -> bool {
+) -> bool8 {
     let symbol: u32 = |rside|::local_symbol(@workspace.resolved, statement);
     let id: u64 = |lpir|::find_local_by_sym(@workspace.lowered, 0, workspace.lowered.local_count, symbol) as u64;
     transition id > 0 && id <= workspace.lowered.locals.length {
@@ -1497,7 +1497,7 @@ machine supported_statements(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.tables.statements.statements.length
     terminates by roots.tables.statements.statements.length - index {
     transition {
@@ -1505,7 +1505,7 @@ machine supported_statements(
         index >= roots.tables.statements.statements.length -> false,
         _ -> {
             let statement: |flow|::StatementNode = roots.tables.statements.statements[index];
-            let supported: bool = match statement {
+            let supported: bool8 = match statement {
                 |flow|::StatementNode::Call { .. } -> true,
                 |flow|::StatementNode::Expression { .. } -> true,
                 |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0 || supported_default(workspace, index),
@@ -1539,7 +1539,7 @@ machine scalar_index_parameters(
     workspace: @Stage06Workspace,
     first: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -1579,7 +1579,7 @@ machine closed_domain_indices(
     prepared: @|pside|::PreparedSyntaxSideTable,
     first: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -1612,10 +1612,10 @@ machine supported_domain(
     workspace: @Stage06Workspace,
     index: u32,
     declaration: |syntax_decl|::DomainDefinition
-) -> bool {
+) -> bool8 {
     let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DOMAIN);
     let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
-    let direct: bool = match symbol > 0 && (symbol as u64) <= workspace.typed.domain_predicates.length {
+    let direct: bool8 = match symbol > 0 && (symbol as u64) <= workspace.typed.domain_predicates.length {
         true -> workspace.typed.domain_predicates[(symbol - 1) as u64].direct_const_indices,
         false -> false
     };
@@ -1660,7 +1660,7 @@ machine supported_membership(
     prepared: @|pside|::PreparedSyntaxSideTable,
     index: u64,
     expression: |values|::TableMembershipExpression
-) -> bool {
+) -> bool8 {
     let subject: u64 = expression.value.arena_index as u64;
     transition {
         index >= typed.membership_domains.length -> false,
@@ -1695,18 +1695,18 @@ machine callable_alias_clause_fact(
     roots: @|parser|::ParsedRootItems,
     index: u64,
     expression: |values|::TableBinaryExpression
-) -> bool
+) -> bool8
     requires index < roots.tables.expressions.nodes.length {
-    let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
-    let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
-    let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
+    let equality: bool8 = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let logical: bool8 = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
+    let order: bool8 = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
         || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
-    let arithmetic: bool = expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply
-        || expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo || expression.operator in |values|::BinaryOperator::ShiftLeft
-        || expression.operator in |values|::BinaryOperator::ShiftRight || expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr
-        || expression.operator in |values|::BinaryOperator::BitwiseXor;
-    let boolean_op: bool = (equality || order || logical) && expression.policy == |numeric|::ARITH_EXACT;
-    let arith_op: bool = arithmetic && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
+    let arithmetic: bool8 = expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
+        || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::Divide || expression.operator in |values|::BinaryOperator::Modulo
+        || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight || expression.operator in |values|::BinaryOperator::BitwiseAnd
+        || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor;
+    let boolean_op: bool8 = (equality || order || logical) && expression.policy == |numeric|::ARITH_EXACT;
+    let arith_op: bool8 = arithmetic && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
         || expression.policy == |numeric|::ARITH_TRAPPING);
     transition (!boolean_op && !arith_op) || expression.negation {
         true -> false,
@@ -1716,9 +1716,9 @@ machine callable_alias_clause_fact(
     machine scan_roots(
         roots: @|parser|::ParsedRootItems,
         target: u64,
-        allow_alias: bool,
+        allow_alias: bool8,
         root_index: u64
-    ) -> bool
+    ) -> bool8
         requires root_index <= roots.count
         terminates by roots.count - root_index {
         transition {
@@ -1736,8 +1736,8 @@ machine callable_alias_clause_fact(
         roots: @|parser|::ParsedRootItems,
         root: |parser|::Root,
         target: u64,
-        allow_alias: bool
-    ) -> bool {
+        allow_alias: bool8
+    ) -> bool8 {
         match root {
             |parser|::Root::Data { item } ->
                 match allow_alias {
@@ -1782,7 +1782,7 @@ machine callable_alias_clause_fact(
         first: u64,
         count: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 || first == 0 || first >(roots.signatures.used as u64) || first > roots.signatures.items.length -> false,
@@ -1801,14 +1801,14 @@ machine callable_alias_clause_fact(
         first: u64,
         count: u64,
         target: u64,
-        require_contract_clause: bool
-    ) -> bool
+        require_contract_clause: bool8
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 || first == 0 || first > roots.clauses.used as u64 || first > roots.clauses.items.length -> false,
             _ -> {
                 let clause: |machine_decl|::OperationalClause = roots.clauses.items[first - 1];
-                let contract_clause: bool = !require_contract_clause || clause.kind in |machine_decl|::ClauseKind::Requires || clause.kind in |machine_decl|::ClauseKind::Ensures
+                let contract_clause: bool8 = !require_contract_clause || clause.kind in |machine_decl|::ClauseKind::Requires || clause.kind in |machine_decl|::ClauseKind::Ensures
                     || clause.kind in |machine_decl|::ClauseKind::Crashes;
                 transition contract_clause && scan_facts(
                         roots,
@@ -1829,14 +1829,14 @@ machine callable_alias_clause_fact(
         first: u64,
         count: u64,
         target: u64,
-        descend: bool
-    ) -> bool
+        descend: bool8
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 || first == 0 || first > roots.clauses.fact_count as u64 || first > roots.clauses.facts.length -> false,
             _ -> {
                 let fact: |machine_decl|::ProofFact = roots.clauses.facts[first - 1];
-                let matched: bool = match fact {
+                let matched: bool8 = match fact {
                     |machine_decl|::ProofFact::Expression { value } ->
                         match descend {
                             false -> value.arena_index as u64 == target,
@@ -1856,7 +1856,7 @@ machine callable_alias_clause_fact(
         roots: @|parser|::ParsedRootItems,
         expr_id: u64,
         target: u64
-    ) -> bool {
+    ) -> bool8 {
         mutable stack: [u64; 32];
         stack[0] = expr_id;
         walk(roots, @mutable stack[..], 1u64, target, 64u64)
@@ -1867,7 +1867,7 @@ machine callable_alias_clause_fact(
             count: u64,
             target: u64,
             fuel: u64
-        ) -> bool
+        ) -> bool8
             requires stack.length == 32 && count <= 32
             terminates by fuel {
             transition {
@@ -1919,7 +1919,7 @@ machine supported_capture(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     saved: |values|::TableSavedSubject
-) -> bool {
+) -> bool8 {
     let original: |rel|::PageHandle = |values|::captured_subject(@roots.tables.expressions, saved.capture, saved.capture.generation);
     let id: u64 = original.arena_index as u64;
     let head: u64 = saved.pattern_head.arena_index as u64;
@@ -1943,7 +1943,7 @@ machine argument_length(
     typed: @|tside|::TypedSyntaxSideTable,
     index: u64,
     member: |values|::TableMemberExpression
-) -> bool {
+) -> bool8 {
     let id: u64 = member.receiver.arena_index as u64;
     transition {
         index >= typed.expr_types.length || index >= typed.member_fields.length || typed.member_fields[index] != 0 || typed.expr_types[index] != |tside|::TYPE_U64 ->
@@ -1966,7 +1966,7 @@ machine supported_expressions(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.tables.expressions.nodes.length
     terminates by roots.tables.expressions.nodes.length - index {
     transition {
@@ -1974,7 +1974,7 @@ machine supported_expressions(
         index >= roots.tables.expressions.nodes.length -> false,
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
-            let supported: bool = match node {
+            let supported: bool8 = match node {
                 // A contract can observe a window without emitting an executable
                 // borrow or read. Stages 06 and 07 check the actual instructions
                 // and bind their proofs to the selected storage.
@@ -2099,7 +2099,7 @@ public machine published_native_binding(
 }
 
 public data ApplicationPublication [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
     entry_machine_id: u64;
     fingerprint: [u8; 32];
@@ -2110,7 +2110,7 @@ public data ApplicationPublication [copy] {
 public machine has_free_machine(
     workspace: @Stage06Workspace,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let name_id: u32 = |stage02_resolve|::lookup_name_id(@workspace.resolved.names, name);
     let symbol: u32 = |stage02_resolve|::lookup_lexical(@workspace.resolved, STAGE02_ROOT_SYMBOL, name_id, STAGE02_NS_VALUE);
     transition symbol != STAGE02_SYMBOL_NONE && symbol > 0 && symbol as u64 <= |rside|::MAX_SYMBOLS {
@@ -2124,7 +2124,7 @@ public machine has_free_machine(
 public machine has_checked_application_entry(
     workspace: @Stage06Workspace,
     entry_name: @[u8]
-) -> bool {
+) -> bool8 {
     |stage06_check|::is_admitted(@workspace.verdict) && |stage07_canonical|::select_application_entry(
         @workspace.resolved,
         @workspace.typed,

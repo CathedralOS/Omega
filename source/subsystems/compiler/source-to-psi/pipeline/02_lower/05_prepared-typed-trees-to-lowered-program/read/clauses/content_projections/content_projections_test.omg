@@ -7,7 +7,7 @@ public trait Stage05ContentProjectionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {

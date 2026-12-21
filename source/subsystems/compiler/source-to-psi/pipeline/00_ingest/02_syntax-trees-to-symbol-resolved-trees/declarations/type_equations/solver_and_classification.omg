@@ -40,7 +40,7 @@ public data ClassifiedFact [copy] {
     kind: u32;
     binder_index: u32;
     structure_type: u32;
-    negated: bool;
+    negated: bool8;
 }
 
 public data TypeEquationRow [copy] {
@@ -64,13 +64,13 @@ public data SolveReport [copy] {
 
 data RoundResult [copy] {
     status: u32;
-    progressed: bool;
+    progressed: bool8;
     next_out_len: u64;
     offending: u32;
 }
 
 data PushNeighborsResult [copy] {
-    hit_cycle: bool;
+    hit_cycle: bool8;
     next_len: u64;
 }
 
@@ -92,8 +92,8 @@ public machine classify_equality_fact(
     right_binder_or_type: u32
 ) -> ClassifiedFact {
     let absent: u32 = |tsm|::TE_ABSENT;
-    let is_eq: bool = op == FACT_OP_EQUAL || op == FACT_OP_NOT_EQUAL;
-    let negated: bool = op == FACT_OP_NOT_EQUAL;
+    let is_eq: bool8 = op == FACT_OP_EQUAL || op == FACT_OP_NOT_EQUAL;
+    let negated: bool8 = op == FACT_OP_NOT_EQUAL;
     match is_eq {
         false -> ClassifiedFact {
                 kind: EQ_KIND_NON_TYPE,
@@ -130,7 +130,7 @@ public machine classify_equality_fact(
         binder_idx: u32,
         other_side: u32,
         other_handle: u32,
-        negated: bool
+        negated: bool8
     ) -> ClassifiedFact {
         match other_side {
             0u32 -> ClassifiedFact {
@@ -167,10 +167,10 @@ public machine classify_equality_fact(
 public machine defined_through_cycle(
     start: u32,
     edges: @[DepEdge],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u32],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     let cleared: u64 = clear_visited(visited, 0u64);
     let _unused: u64 = cleared;
     match stack.length == 0u64 {
@@ -182,7 +182,7 @@ public machine defined_through_cycle(
     }
 
     machine clear_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         idx: u64
     ) -> u64
         requires idx <= visited.length
@@ -201,7 +201,7 @@ public machine defined_through_cycle(
         node: u32,
         edges: @[DepEdge],
         edge_idx: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack: @mutable [u32],
         stack_len: u64
     ) -> PushNeighborsResult
@@ -245,11 +245,11 @@ public machine defined_through_cycle(
     machine dfs(
         start: u32,
         edges: @[DepEdge],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack: @mutable [u32],
         stack_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires stack_len <= stack.length
         terminates by budget {
         match stack_len == 0u64 {
@@ -276,7 +276,7 @@ machine branch_refuted_by_constructor(
     equations: @[TypeEquationRow],
     types: @[|tsm|::TypeNode],
     bindings: @[|tsm|::BindingSlot]
-) -> bool {
+) -> bool8 {
     let idx: u64 = eq_idx as u64;
     match idx >= equations.length {
         true -> false,
@@ -453,8 +453,8 @@ machine apply_top_equation(
         3u32 -> {
             // Disjunctive OR: if exactly one branch is refuted by a disjoint constructor head,
             // apply the surviving branch to recover omitted binders!
-            let left_refuted: bool = branch_refuted_by_constructor(eq.left_eq, equations, types, bindings);
-            let right_refuted: bool = branch_refuted_by_constructor(eq.right_eq, equations, types, bindings);
+            let left_refuted: bool8 = branch_refuted_by_constructor(eq.left_eq, equations, types, bindings);
+            let right_refuted: bool8 = branch_refuted_by_constructor(eq.right_eq, equations, types, bindings);
             match left_refuted && right_refuted {
                 true -> |tsm|::ConstructResult {
                         status: APPLY_CONFLICT,
@@ -528,7 +528,7 @@ machine apply_top_equation(
         },
         4u32 -> {
             // Negation: holds when inner structural branch is provably refuted by a disjoint constructor head
-            let refuted: bool = branch_refuted_by_constructor(eq.left_eq, equations, types, bindings);
+            let refuted: bool8 = branch_refuted_by_constructor(eq.left_eq, equations, types, bindings);
             match refuted {
                 true -> |tsm|::ConstructResult { status: APPLY_SETTLED, handle: 0u32, next_arena_len: out_len },
                 false -> |tsm|::ConstructResult {
@@ -559,12 +559,12 @@ public machine solve_type_equations(
     params: @[|tsm|::TemplateParam],
     invocation_lifetimes: @[u64],
     bindings: @mutable [|tsm|::BindingSlot],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     out_types: @mutable [|tsm|::TypeNode],
     match_work: @mutable [|tsm|::MatchWorkItem],
     construct_steps: @mutable [|tsm|::ConstructStep],
     construct_vals: @mutable [u32],
-    cycle_visited: @mutable [bool],
+    cycle_visited: @mutable [bool8],
     cycle_stack: @mutable [u32],
     max_rounds: u64,
     step_budget: u64
@@ -595,7 +595,7 @@ public machine solve_type_equations(
     )
 
     machine init_settled(
-        settled: @mutable [bool],
+        settled: @mutable [bool8],
         top_count: u64,
         idx: u64
     ) -> u64
@@ -628,7 +628,7 @@ public machine solve_type_equations(
     }
 
     machine find_unsettled_eq(
-        settled: @[bool],
+        settled: @[bool8],
         top_count: u64,
         idx: u64
     ) -> u64
@@ -647,7 +647,7 @@ public machine solve_type_equations(
     machine run_one_round(
         top_count: u64,
         idx: u64,
-        progressed: bool,
+        progressed: bool8,
         equations: @[TypeEquationRow],
         types: @[|tsm|::TypeNode],
         arg_handles: @[u32],
@@ -655,7 +655,7 @@ public machine solve_type_equations(
         params: @[|tsm|::TemplateParam],
         invocation_lifetimes: @[u64],
         bindings: @mutable [|tsm|::BindingSlot],
-        settled: @mutable [bool],
+        settled: @mutable [bool8],
         out_types: @mutable [|tsm|::TypeNode],
         out_len: u64,
         match_work: @mutable [|tsm|::MatchWorkItem],
@@ -789,13 +789,13 @@ public machine solve_type_equations(
         params: @[|tsm|::TemplateParam],
         invocation_lifetimes: @[u64],
         bindings: @mutable [|tsm|::BindingSlot],
-        settled: @mutable [bool],
+        settled: @mutable [bool8],
         out_types: @mutable [|tsm|::TypeNode],
         out_len: u64,
         match_work: @mutable [|tsm|::MatchWorkItem],
         construct_steps: @mutable [|tsm|::ConstructStep],
         construct_vals: @mutable [u32],
-        cycle_visited: @mutable [bool],
+        cycle_visited: @mutable [bool8],
         cycle_stack: @mutable [u32],
         rounds_done: u64,
         rounds_left: u64,
@@ -872,8 +872,8 @@ public machine solve_type_equations(
         dep_edges: @[DepEdge],
         params: @[|tsm|::TemplateParam],
         bindings: @[|tsm|::BindingSlot],
-        settled: @[bool],
-        cycle_visited: @mutable [bool],
+        settled: @[bool8],
+        cycle_visited: @mutable [bool8],
         cycle_stack: @mutable [u32],
         rounds_done: u64,
         step_budget: u64
@@ -883,7 +883,7 @@ public machine solve_type_equations(
         match unbound < params.length {
             true -> {
                 let binder_u32: u32 = clamp_u64_to_u32(unbound);
-                let is_cycle: bool = defined_through_cycle(binder_u32, dep_edges, cycle_visited, cycle_stack, step_budget);
+                let is_cycle: bool8 = defined_through_cycle(binder_u32, dep_edges, cycle_visited, cycle_stack, step_budget);
                 match is_cycle {
                     true -> SolveReport {
                             status: SOLVE_ERR_CYCLE,

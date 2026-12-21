@@ -10,7 +10,7 @@ public machine payload_reachability_reaches_entry_dense(
     pos_count: u64,
     entry_pos: u64,
     query: u64,
-    known: @mutable [bool]
+    known: @mutable [bool8]
 ) -> |er|::EntryReachOutcome
     reaches none {
     |er|::reaches_entry_dense(edges, pos_count, entry_pos, query, known)
@@ -21,8 +21,8 @@ public machine payload_reachability_reaches_entry_dense_with_scratch(
     pos_count: u64,
     entry_pos: u64,
     query: u64,
-    known: @mutable [bool],
-    visited_scratch: @mutable [bool],
+    known: @mutable [bool8],
+    visited_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> |er|::EntryReachOutcome
     reaches none {
@@ -41,7 +41,7 @@ public machine payload_reachability_pending_homes_remove_slice(
 public machine payload_reachability_bitset_test_bit(
     words: @[u64],
     index: u64
-) -> bool {
+) -> bool8 {
     |frm|::bitset_test_bit(words, index)
 }
 
@@ -80,14 +80,14 @@ public machine payload_reachability_predecessors_backward_slices(
     positions: @[|pr|::PositionDesc],
     edges: @[|pr|::FlowEdgeDesc],
     bindings: @[|pr|::EdgeBinding],
-    has_any_predicates: bool,
+    has_any_predicates: bool8,
     query: u64,
     out_positions_bits: @mutable [u64],
     out_edges_bits: @mutable [u64],
     conds_scratch: @mutable [|pr|::BoolConds],
-    in_queue_scratch: @mutable [bool],
+    in_queue_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |pr|::predecessors_backward_slices(
         positions,
         edges,
@@ -110,6 +110,6 @@ public machine payload_reachability_compatible_frontier_slices(
     prev_pos_bits: @[u64],
     prev_edge_bits: @[u64],
     out_frontier_bits: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |pr|::compatible_frontier_slices(edges, pos_count, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, out_frontier_bits)
 }

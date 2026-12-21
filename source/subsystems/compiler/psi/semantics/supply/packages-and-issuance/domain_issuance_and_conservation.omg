@@ -6,27 +6,27 @@ public data IssuerRouteCheck [copy] {
     route_target_identity: u64;
     machine_semantic_decl: u64;
     machine_callable_id: u64;
-    has_specialization: bool;
+    has_specialization: bool8;
     template_callable_id: u64;
     template_semantic_decl: u64;
-    template_text_non_empty: bool;
-    evidence_matches: bool;
-    closed_conformance_matches: bool;
-    provider_candidate_matches: bool;
+    template_text_non_empty: bool8;
+    evidence_matches: bool8;
+    closed_conformance_matches: bool8;
+    provider_candidate_matches: bool8;
 }
 
 // Mirrors domain_issuance::issuer_route_authorizes.
 public machine issuer_route_authorizes(
     route: IssuerRouteCheck
-) -> bool {
+) -> bool8 {
     transition route.issuer_identity == 0u64 || route.route_target_identity == 0u64 || route.machine_callable_id == 0u64 {
         true -> false,
         _ -> {
             transition route.route_kind {
                 0u64 -> {
-                    let plain: bool = !route.has_specialization && route.route_target_identity == route.machine_callable_id;
-                    let direct: bool = route.issuer_identity == route.machine_semantic_decl && (plain || route.evidence_matches);
-                    let via_template: bool = route.has_specialization && route.route_target_identity == route.template_callable_id && route.issuer_identity == route.template_semantic_decl
+                    let plain: bool8 = !route.has_specialization && route.route_target_identity == route.machine_callable_id;
+                    let direct: bool8 = route.issuer_identity == route.machine_semantic_decl && (plain || route.evidence_matches);
+                    let via_template: bool8 = route.has_specialization && route.route_target_identity == route.template_callable_id && route.issuer_identity == route.template_semantic_decl
                         && route.template_text_non_empty;
                     direct || via_template
                 },
@@ -44,7 +44,7 @@ machine any_route_authorizes_loop(
     routes: @[IssuerRouteCheck],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= routes.length
     requires idx <= len
     terminates by len - idx {
@@ -62,10 +62,10 @@ machine any_route_authorizes_loop(
 // Mirrors domain_issuance::excludes_machine: only excludes when checked declaration is present
 // and no route authorizes the machine.
 public machine excludes_machine(
-    has_checked_declaration: bool,
+    has_checked_declaration: bool8,
     routes: @[IssuerRouteCheck],
     len: u64
-) -> bool
+) -> bool8
     requires len <= routes.length {
     has_checked_declaration && !any_route_authorizes_loop(routes, len, 0u64)
 }
@@ -112,7 +112,7 @@ machine has_dup_place_against_loop(
     len: u64,
     idx: u64,
     target_place: u64
-) -> bool
+) -> bool8
     requires len <= rows.length
     requires idx <= len
     terminates by len - idx {
@@ -132,7 +132,7 @@ machine places_unique_loop(
     len: u64,
     idx: u64,
     result_place: u64
-) -> bool
+) -> bool8
     requires len <= rows.length
     requires idx <= len
     terminates by len - idx {

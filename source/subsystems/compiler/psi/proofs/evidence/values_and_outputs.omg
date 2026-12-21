@@ -44,7 +44,7 @@ public data EvidenceCallableTarget [copy] {
 }
 
 public data EvidenceCallableOwner [copy] {
-    is_machine: bool;
+    is_machine: bool8;
     id: u64;
 }
 
@@ -59,7 +59,7 @@ public machine target_owner(
 
 public machine target_has_machine(
     t: EvidenceCallableTarget
-) -> bool {
+) -> bool8 {
     t.kind == TARGET_MACHINE
 }
 
@@ -85,6 +85,6 @@ public data ProofRecursiveEdge [copy] {
 
 public machine recursive_edge_has_strict_descent(
     edge: ProofRecursiveEdge
-) -> bool {
+) -> bool8 {
     edge.strict_member_depth > 0u64
 }

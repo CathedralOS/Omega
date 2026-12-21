@@ -45,7 +45,7 @@ machine assert_eq_u8(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -590,7 +590,7 @@ machine fill_reverse_kept_rows_step(
 machine verify_sorted_u32_rows_step(
     kept: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 24u64
     requires kept.length == 24u64
     terminates by 24u64 - idx {

@@ -14,17 +14,17 @@ const U32_MAX: u32 = 4294967295u32;
 const U32_MAX_U64: u64 = 4294967295u64;
 
 public data OptU64 [copy] {
-    has: bool;
+    has: bool8;
     value: u64;
 }
 
 public data OptU32 [copy] {
-    has: bool;
+    has: bool8;
     value: u32;
 }
 
 public data OptPageHandle [copy] {
-    has: bool;
+    has: bool8;
     handle: |rel|::PageHandle;
 }
 
@@ -79,7 +79,7 @@ public data DenseHandleIndexHeader [copy] {
 }
 
 public data BuildDenseIndexResult [copy] {
-    ok: bool;
+    ok: bool8;
     header: DenseHandleIndexHeader;
 }
 
@@ -96,7 +96,7 @@ public machine dense_handle_index_empty(
 
 public machine dense_handle_index_is_empty(
     header: DenseHandleIndexHeader
-) -> bool
+) -> bool8
     reaches none {
     header.total_count == 0u64
 }
@@ -120,7 +120,7 @@ machine fill_gap_ranges(
 }
 
 data RecordRangeResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -323,7 +323,7 @@ public machine dense_contains(
     header: DenseHandleIndexHeader,
     page_ranges: @[PageDenseRange],
     handle: |rel|::PageHandle
-) -> bool
+) -> bool8
     reaches none {
     dense_index(header, page_ranges, handle).has
 }
@@ -542,7 +542,7 @@ public machine dense_side_table_set_slot_u64(
     slots: @mutable [u64],
     dense_idx: u64,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     match dense_idx >= slots.length {
         true -> false,
@@ -573,7 +573,7 @@ public machine dense_side_table_set_u64(
     slots: @mutable [u64],
     handle: |rel|::PageHandle,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     let idx: OptU64 = dense_index(header, page_ranges, handle);
     match !idx.has {
@@ -633,7 +633,7 @@ public machine dense_sentinel_set_raw_slot(
     slots: @mutable [u32],
     dense_idx: u64,
     value: u32
-) -> bool
+) -> bool8
     reaches none {
     match value == SENTINEL_NONE || dense_idx >= slots.length {
         true -> false,
@@ -647,7 +647,7 @@ public machine dense_sentinel_set_raw_slot(
 public machine dense_sentinel_clear_slot(
     slots: @mutable [u32],
     dense_idx: u64
-) -> bool
+) -> bool8
     reaches none {
     match dense_idx >= slots.length {
         true -> false,
@@ -674,7 +674,7 @@ public machine dense_sentinel_set_encoded_index_slot(
     slots: @mutable [u32],
     dense_idx: u64,
     target_index: u32
-) -> bool
+) -> bool8
     reaches none {
     match target_index == U32_MAX {
         true -> false,
@@ -702,7 +702,7 @@ public machine dense_sentinel_set_raw(
     slots: @mutable [u32],
     handle: |rel|::PageHandle,
     value: u32
-) -> bool
+) -> bool8
     reaches none {
     let idx: OptU64 = dense_index(header, page_ranges, handle);
     match !idx.has {
@@ -716,7 +716,7 @@ public machine dense_sentinel_clear(
     page_ranges: @[PageDenseRange],
     slots: @mutable [u32],
     handle: |rel|::PageHandle
-) -> bool
+) -> bool8
     reaches none {
     let idx: OptU64 = dense_index(header, page_ranges, handle);
     match !idx.has {
@@ -745,7 +745,7 @@ public machine dense_sentinel_set_encoded_index(
     slots: @mutable [u32],
     handle: |rel|::PageHandle,
     target_index: u32
-) -> bool
+) -> bool8
     reaches none {
     let idx: OptU64 = dense_index(header, page_ranges, handle);
     match !idx.has {
@@ -759,7 +759,7 @@ public machine dense_sentinel_is_present(
     page_ranges: @[PageDenseRange],
     slots: @[u32],
     handle: |rel|::PageHandle
-) -> bool
+) -> bool8
     reaches none {
     dense_sentinel_get_raw(header, page_ranges, slots, handle).has
 }

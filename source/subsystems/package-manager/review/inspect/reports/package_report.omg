@@ -21,9 +21,9 @@ public const SEALED_KIND_SYMLINK: u8 = 2u8;
 public data BoundedOutput [copy] {
     writer: |ren|::TextWriter;
     maximum_bytes: u64;
-    failed: bool;
+    failed: bool8;
     error_code: u8;
-    measure_only: bool;
+    measure_only: bool8;
 }
 
 public data InspectionPackageRecord [copy] {
@@ -35,13 +35,13 @@ public data InspectionPackageRecord [copy] {
 public data PackageDisplayEntry [copy] {
     key_digest: [u8; 32];
     name: |ren|::TextSpan;
-    ambiguous_name: bool;
+    ambiguous_name: bool8;
 }
 
 public data InspectionContextRecord [copy] {
     purpose: u8;
     target: |ren|::TextSpan;
-    has_build_profile: bool;
+    has_build_profile: bool8;
     build_profile: |ren|::TextSpan;
 }
 
@@ -50,7 +50,7 @@ public data InspectionChangeEntry [copy] {
     contexts_start: u64;
     contexts_len: u64;
     row_count: u64;
-    occurrence_contexts_changed: bool;
+    occurrence_contexts_changed: bool8;
 }
 
 public data InspectionReviewEntry [copy] {
@@ -65,7 +65,7 @@ public data SealedOutputEntry [copy] {
     relative_path: |ren|::TextSpan;
     kind: u8;
     byte_len: u64;
-    executable: bool;
+    executable: bool8;
     symlink_target: |ren|::TextSpan;
 }
 
@@ -101,7 +101,7 @@ machine span_eq(
     pool: @[u8],
     a: |ren|::TextSpan,
     b: |ren|::TextSpan
-) -> bool {
+) -> bool8 {
     match a.start <= pool.length && a.len <= pool.length - a.start && b.start <= pool.length && b.len <= pool.length - b.start {
         true -> |ren|::bytes_eq(@pool[a.start..a.start + a.len], @pool[b.start..b.start + b.len]),
         _ -> false
@@ -112,7 +112,7 @@ machine context_eq(
     pool: @[u8],
     a: @InspectionContextRecord,
     b: @InspectionContextRecord
-) -> bool {
+) -> bool8 {
     a.purpose == b.purpose && span_eq(pool, a.target, b.target) && a.has_build_profile == b.has_build_profile && (!a.has_build_profile || span_eq(
         pool,
         a.build_profile,
@@ -390,7 +390,7 @@ public machine find_change_by_key(
 // Mirrors `report.rs:137`: unchanged iff zero row changes and occurrence contexts did not change.
 public machine is_accepted_package_unchanged(
     change: @InspectionChangeEntry
-) -> bool {
+) -> bool8 {
     change.row_count == 0u64 && !change.occurrence_contexts_changed
 }
 
@@ -400,14 +400,14 @@ public machine is_accepted_package_unchanged(
 // `changes` must be sorted by `key_digest` (canonical compare output order).
 public machine validate_package_inspection_context(
     target: |ren|::TextSpan,
-    has_accepted: bool,
+    has_accepted: bool8,
     accepted_target: |ren|::TextSpan,
     accepted_source_fp: @[u8; 32],
-    has_fresh: bool,
-    has_unavailable: bool,
+    has_fresh: bool8,
+    has_unavailable: bool8,
     fresh_source_target: |ren|::TextSpan,
     fresh_source_fp: @[u8; 32],
-    change_has_baseline_fp: bool,
+    change_has_baseline_fp: bool8,
     change_baseline_fp: @[u8; 32],
     change_candidate_fp: @[u8; 32],
     source_packages: @[InspectionPackageRecord],
@@ -425,7 +425,7 @@ public machine validate_package_inspection_context(
                     match !has_fresh {
                         true -> REPORT_OK,
                         _ -> {
-                            let baseline_fp_ok: bool = has_accepted == change_has_baseline_fp && (!has_accepted || digest32_cmp(
+                            let baseline_fp_ok: bool8 = has_accepted == change_has_baseline_fp && (!has_accepted || digest32_cmp(
                                 accepted_source_fp,
                                 change_baseline_fp
                             ) == 0i8);
@@ -484,7 +484,7 @@ public machine validate_package_inspection_context(
         reviews: @[InspectionReviewEntry],
         pool: @[u8],
         ci: u64
-    ) -> bool
+    ) -> bool8
         requires ci <= ctxs.length
         terminates by ctxs.length - ci {
         transition ci < ctxs.length {
@@ -495,7 +495,7 @@ public machine validate_package_inspection_context(
                     true -> false,
                     _ -> {
                         let rev: InspectionReviewEntry = reviews[r_idx];
-                        let ok: bool = context_eq(pool, @rev.context, @ctx) && digest32_cmp(@rev.resolution_digest, @pkg.resolution_digest) == 0i8
+                        let ok: bool8 = context_eq(pool, @rev.context, @ctx) && digest32_cmp(@rev.resolution_digest, @pkg.resolution_digest) == 0i8
                             && digest32_cmp(@rev.policy_owner_digest, @pkg.key_digest) == 0i8 && span_eq(pool, rev.policy_target, ctx.target);
                         match ok {
                             true -> check_contexts(pkg, ctxs, reviews, pool, ci + 1u64),
@@ -587,7 +587,7 @@ public machine build_package_display_index(
         entries_out: @mutable [PackageDisplayEntry],
         run_start: u64,
         current_index: u64,
-        has_distinct_digest: bool
+        has_distinct_digest: bool8
     )
         requires run_start <= current_index && current_index <= packages.length && packages.length <= entries_out.length
         terminates by packages.length - current_index {
@@ -603,7 +603,7 @@ public machine build_package_display_index(
                     _ ->
                         match span_eq(pool, packages[run_start].name, packages[current_index].name) {
                             true -> {
-                                let next_distinct: bool = has_distinct_digest || digest32_cmp(
+                                let next_distinct: bool8 = has_distinct_digest || digest32_cmp(
                                     @packages[run_start].key_digest,
                                     @packages[current_index].key_digest
                                 ) != 0i8;
@@ -636,7 +636,7 @@ public machine build_package_display_index(
         entries: @[PackageDisplayEntry],
         entry_count: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_count <= entries.length && scan_index >= 1u64 && scan_index <= entry_count
         terminates by entry_count - scan_index {
         transition scan_index < entry_count {
@@ -1039,7 +1039,7 @@ public machine render_nominal_owner_name(
         transition i < packages.length {
             true -> {
                 let s: |ren|::TextSpan = packages[i].name;
-                let matches: bool = match s.start <= pool.length && s.len <= pool.length - s.start {
+                let matches: bool8 = match s.start <= pool.length && s.len <= pool.length - s.start {
                     true -> |ren|::bytes_eq(@pool[s.start..s.start + s.len], name_bytes),
                     _ -> false
                 };
@@ -1058,15 +1058,15 @@ public machine render_nominal_owner_name(
 public machine render_build_snapshot_summary(
     out: @mutable BoundedOutput,
     buf: @mutable [u8],
-    has_observation: bool,
-    has_captured_inventory: bool,
+    has_observation: bool8,
+    has_captured_inventory: bool8,
     captured_entries: u64,
     captured_file_bytes: u64,
     settled_paths: @[|ren|::TextSpan],
-    has_staged_tree: bool,
+    has_staged_tree: bool8,
     sealed_entries: @[SealedOutputEntry],
     pool: @[u8],
-    verbose: bool
+    verbose: bool8
 ) -> u8 {
     match out.failed {
         true -> out.error_code,
@@ -1129,15 +1129,15 @@ public machine render_build_snapshot_summary(
     machine emit_body(
         out: @mutable BoundedOutput,
         buf: @mutable [u8],
-        has_observation: bool,
-        has_captured_inventory: bool,
+        has_observation: bool8,
+        has_captured_inventory: bool8,
         captured_entries: u64,
         captured_file_bytes: u64,
         settled_paths: @[|ren|::TextSpan],
-        has_staged_tree: bool,
+        has_staged_tree: bool8,
         sealed_entries: @[SealedOutputEntry],
         pool: @[u8],
-        verbose: bool
+        verbose: bool8
     ) -> u8 {
         let p_none: [u8; 48] = "build-snapshot none (no build machine executed)\n";
         let p_unb: [u8; 42] = "build-snapshot unbound (live source root)\n";

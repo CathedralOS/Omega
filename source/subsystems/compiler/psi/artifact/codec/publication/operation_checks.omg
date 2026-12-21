@@ -18,7 +18,7 @@ machine validate_nonzero_struct_ids(
     first: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.struct_id_count, count <= input.struct_id_count - first
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
     terminates by count - offset {
@@ -35,7 +35,7 @@ machine validate_sorted_domain_ids(
     count: u64,
     offset: u64,
     prev: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.struct_id_count, count <= input.struct_id_count - first
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     terminates by count - offset {
@@ -55,7 +55,7 @@ machine validate_struct_op_result(
     input: @|canon|::CanonicalPublishInput,
     op: |scalar|::ScalarOperation,
     sop: |canon|::PublishedStructOp
-) -> bool
+) -> bool8
     requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
@@ -99,7 +99,7 @@ machine literal_destination(
     destination: u64,
     slot: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     terminates by remaining {
     transition {
@@ -120,7 +120,7 @@ machine validate_fixed_array(
     sop: |canon|::PublishedStructOp,
     first_op: u64,
     preceding: u64
-) -> bool
+) -> bool8
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
     let result_index: u64 = sop.result_idx as u64;
     let first: u64 = sop.first_a as u64;
@@ -142,14 +142,14 @@ machine validate_fixed_array(
                         array.shape_tag != |stype|::TAG_FIXED_ARRAY || leaf >= input.structural_type_count || leaf >= input.structural_types.length -> false,
                         _ -> {
                             let element: |canon|::PublishedStructuralTypeSpec = input.structural_types[leaf];
-                            let home: bool = operation_result_home(
+                            let home: bool8 = operation_result_home(
                                 input,
                                 result,
                                 op.id,
                                 owner.first_structural_place as u64,
                                 owner.structural_place_count as u64
                             );
-                            let unrestricted: bool = result.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED;
+                            let unrestricted: bool8 = result.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED;
                             let multiplicity: u8 = match unrestricted {
                                 true -> |foundations|::MULT_UNRESTRICTED,
                                 false -> |foundations|::MULT_AFFINE
@@ -207,7 +207,7 @@ machine operation_result_home(
     producer: u64,
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 || first >= input.structural_place_count || first >= input.structural_places.length -> false,
@@ -229,11 +229,11 @@ machine structural_elements(
     first_op: u64,
     preceding: u64,
     element: u64,
-    consume: bool,
+    consume: bool8,
     destination: u64,
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -260,7 +260,7 @@ machine structural_elements(
         place: u64,
         first: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -275,7 +275,7 @@ machine structural_elements(
         element: u64,
         start: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 || start >= input.structural_param_count || start >= input.structural_params.length -> false,
@@ -295,13 +295,13 @@ machine structural_elements(
         element: u64,
         start: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 || start >= input.op_count || start >= input.ops.length -> false,
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[start];
-                let found: bool = match op.kind == |canon|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
+                let found: bool8 = match op.kind == |canon|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
                     false -> false,
                     true -> {
                         let row: |canon|::PublishedStructOp = input.struct_ops[op.constant];
@@ -327,7 +327,7 @@ machine scalar_elements(
     leaf: |places|::ScalarTypeWire,
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -392,7 +392,7 @@ machine valid_scalar_view(
     preceding: u64,
     producer: u64,
     view: |canon|::PublishedStructOp
-) -> bool {
+) -> bool8 {
     let stored: u64 = view.id_b;
     let arg: u64 = view.first_a as u64;
     let dst: u64 = view.result_idx as u64;
@@ -447,7 +447,7 @@ machine measured_source(
     preceding: u64,
     read: |canon|::PublishedStructOp,
     tag: u8
-) -> bool {
+) -> bool8 {
     transition {
         preceding == 0 || first_op >= input.ops.length || preceding > input.ops.length - first_op -> false,
         _ -> {
@@ -473,7 +473,7 @@ machine validate_one_struct_op(
     preceding: u64,
     op: |scalar|::ScalarOperation,
     sargs: @mutable [|spwire|::StructuralArgument]
-) -> bool
+) -> bool8
     requires m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
     requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
@@ -490,12 +490,12 @@ machine validate_one_struct_op(
         false -> false,
         true -> {
             let sop: |canon|::PublishedStructOp = input.struct_ops[op.constant];
-            let res_ok: bool = validate_struct_op_result(input, op, sop);
+            let res_ok: bool8 = validate_struct_op_result(input, op, sop);
             let fa: u64 = sop.first_a as u64;
             let ca: u64 = sop.count_a as u64;
             let fb: u64 = sop.first_b as u64;
             let cb: u64 = sop.count_b as u64;
-            let args_ok: bool = op.argument_start <= input.arg_count && op.argument_count <= input.arg_count - op.argument_start;
+            let args_ok: bool8 = op.argument_start <= input.arg_count && op.argument_count <= input.arg_count - op.argument_start;
             transition res_ok && args_ok {
                 false -> false,
                 true -> {
@@ -509,7 +509,7 @@ machine validate_one_struct_op(
                                     let bm: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
                                     let prev: u64 = scratch.ext_exit_count[m_idx];
                                     let index: u64 = sop.result_idx as u64;
-                                    let valid: bool = match {
+                                    let valid: bool8 = match {
                                         bm.result.tag != sop.result_kind -> false,
                                         bm.result.tag != |decl_tags|::CALL_RESULT_STRUCTURAL -> true,
                                         index >= input.struct_op_result_count -> false,
@@ -716,14 +716,14 @@ machine validate_one_struct_op(
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
                                         && sop.id_d != 0u64 && ca == 1u64 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg),
                                 |machine_graph|::is_struct_direct_call_tag(sop.op_tag) -> {
-                                    let res_kind_ok: bool = match {
+                                    let res_kind_ok: bool8 = match {
                                         sop.op_tag == |sop_enc|::OP_CALL_SCALAR || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR ->
                                             sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR,
                                         sop.op_tag == |sop_enc|::OP_CALL_UNIT -> sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT,
                                         _ -> sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL
                                     };
-                                    let scalar_ok: bool = sop.op_tag != |sop_enc|::OP_CALL_STRUCTURAL || op.argument_count == 0u64;
-                                    let struct_ok: bool = match sop.op_tag == |sop_enc|::OP_CALL_SCALAR {
+                                    let scalar_ok: bool8 = sop.op_tag != |sop_enc|::OP_CALL_STRUCTURAL || op.argument_count == 0u64;
+                                    let struct_ok: bool8 = match sop.op_tag == |sop_enc|::OP_CALL_SCALAR {
                                         true -> ca == 0u64,
                                         false -> |operand_paths|::materialize_struct_args(input, fa, ca, sargs)
                                     };
@@ -765,7 +765,7 @@ machine validate_ops_in_block(
     first_op: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count, first_op <= input.op_count, count <= input.op_count - first_op
     requires input.op_count <= |canon|::CANONICAL_MAX_OPS, m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
     requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
@@ -790,7 +790,7 @@ machine validate_ops_in_block(
         count: u64,
         offset: u64,
         sargs: @mutable [|spwire|::StructuralArgument]
-    ) -> bool
+    ) -> bool8
         requires offset <= count, first_op <= input.op_count, count <= input.op_count - first_op
         requires input.op_count <= |canon|::CANONICAL_MAX_OPS, m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
         requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
@@ -809,7 +809,7 @@ machine validate_ops_in_block(
             true -> true,
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first_op + offset];
-                let ok: bool = match op.kind == |canon|::OP_STRUCTURAL_DISPATCH {
+                let ok: bool8 = match op.kind == |canon|::OP_STRUCTURAL_DISPATCH {
                     false -> true,
                     true -> validate_one_struct_op(input, scratch, m_idx, first_op, offset, op, sargs)
                 };

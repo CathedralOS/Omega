@@ -24,10 +24,10 @@ public data TransitionConditionPlan [copy] {
 
 // Mirrors transitions.rs::transition static arm-label selection (zero String formatting).
 public machine transition_arm_label(
-    has_guard: bool,
+    has_guard: bool8,
     pattern_count: u64,
-    guard_is_strict_eq_bool: bool,
-    guard_bool_value: bool
+    guard_is_strict_eq_bool: bool8,
+    guard_bool_value: bool8
 ) -> u64 {
     match !has_guard && pattern_count == 0u64 {
         true -> LABEL_WILDCARD,
@@ -45,7 +45,7 @@ public machine transition_arm_label(
 
 // Mirrors transitions.rs::transition header validation.
 public machine validate_transition_header(
-    has_continuation: bool,
+    has_continuation: bool8,
     proof_selector_count: u64
 ) -> u64 {
     match has_continuation {
@@ -59,7 +59,7 @@ public machine validate_transition_header(
 }
 
 machine count_present_tests(
-    test_present: @[bool],
+    test_present: @[bool8],
     idx: u64,
     acc: u64
 ) -> u64
@@ -81,12 +81,12 @@ machine count_present_tests(
 
 // Mirrors transitions.rs::transition_predicate condition combination.
 public machine plan_transition_condition(
-    has_guard: bool,
-    has_row_guard: bool,
-    guard_is_conjunction: bool,
-    row_matches_tests: bool,
-    guard_is_bool: bool,
-    test_present: @[bool]
+    has_guard: bool8,
+    has_row_guard: bool8,
+    guard_is_conjunction: bool8,
+    row_matches_tests: bool8,
+    guard_is_bool: bool8,
+    test_present: @[bool8]
 ) -> TransitionConditionPlan {
     match test_present.length == 0u64 {
         true ->
@@ -146,10 +146,10 @@ public machine plan_transition_condition(
 
 // Mirrors transitions.rs::names_case.
 public machine pattern_names_case(
-    head_valid: bool,
-    head_is_name: bool,
-    named_is_all_field_data: bool
-) -> bool {
+    head_valid: bool8,
+    head_is_name: bool8,
+    named_is_all_field_data: bool8
+) -> bool8 {
     match !head_valid {
         true -> false,
         false ->
@@ -164,12 +164,12 @@ public machine pattern_names_case(
 public machine is_case_arm(
     subject_count: u64,
     pattern_count: u64,
-    head_valid: bool,
-    names_domain: bool,
-    names_case: bool,
-    is_structural: bool,
-    has_empty_dispatch_subject: bool
-) -> bool {
+    head_valid: bool8,
+    names_domain: bool8,
+    names_case: bool8,
+    is_structural: bool8,
+    has_empty_dispatch_subject: bool8
+) -> bool8 {
     match subject_count > 1u64 {
         true -> false,
         false -> (pattern_count == 1u64 && head_valid && !names_domain && (names_case || !is_structural)) || has_empty_dispatch_subject
@@ -191,17 +191,17 @@ public const CAPTURE_WRITE_ONLY: u8 = 2u8;
 // so Build waits are reviewed once and never duplicated across arm guards.
 public machine should_hoist_single_subject_dispatch(
     subject_count: u64,
-    subject_may_suspend: bool,
-    subject_may_block: bool
-) -> bool {
+    subject_may_suspend: bool8,
+    subject_may_block: bool8
+) -> bool8 {
     subject_count == 1u64 && (subject_may_suspend || subject_may_block)
 }
 
 // Mirrors `#23958` `bodies/statements.rs`: reject statements or tail values
 // that appear after an unconditional diverging arm inside a block value.
 public machine validate_block_value_statement_reachability(
-    prior_unconditional_arm_diverged: bool,
-    has_following_statement_or_tail: bool
+    prior_unconditional_arm_diverged: bool8,
+    has_following_statement_or_tail: bool8
 ) -> u64 {
     match prior_unconditional_arm_diverged && has_following_statement_or_tail {
         true -> TRANS_REJECT,
@@ -241,14 +241,14 @@ public machine validate_borrowed_subject_capture_access(
 // `Statement::Arm` sequences, record each non-crashing arm's exit ordinal as
 // `dispatch_index + 1 + arm_index` to match `Statement::Dispatch`.
 public data DispatchArmExitResult [copy] {
-    recorded: bool;
+    recorded: bool8;
     exit_ordinal: u64;
 }
 
 public machine dispatch_arm_exit_ordinal(
     dispatch_index: u64,
     arm_index: u64,
-    arm_crashes: bool
+    arm_crashes: bool8
 ) -> DispatchArmExitResult
     requires dispatch_index <= 1073741824u64
     requires arm_index <= 1073741824u64 {

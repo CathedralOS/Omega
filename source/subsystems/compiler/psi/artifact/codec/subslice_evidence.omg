@@ -39,7 +39,7 @@ public machine view_subslice(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
     producer: u64,
-    byte_view: bool,
+    byte_view: bool8,
     source: u64,
     storage: u64,
     descriptor: u64,
@@ -58,7 +58,7 @@ public machine view_subslice_guarded(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
     producer: u64,
-    byte_view: bool,
+    byte_view: bool8,
     source: u64,
     storage: u64,
     descriptor: u64,
@@ -69,7 +69,7 @@ public machine view_subslice_guarded(
     offset: |integer|::OperandFact,
     limit: |integer|::OperandFact,
     extent: |integer|::OperandFact,
-    guarded: bool
+    guarded: bool8
 ) -> u64 {
     let op: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
@@ -81,7 +81,7 @@ public machine view_subslice_guarded(
         true -> |operations|::OP_BYTE_SEQUENCE_SUBSLICE,
         false -> |operations|::OP_ELEMENT_VIEW_SUBSLICE
     };
-    let mutable_view: bool = !byte_view && descriptor > 0 && descriptor <= input.structural_type_count && descriptor <= input.structural_types.length
+    let mutable_view: bool8 = !byte_view && descriptor > 0 && descriptor <= input.structural_type_count && descriptor <= input.structural_types.length
         && input.structural_types[descriptor - 1].has_target_access && input.structural_types[descriptor - 1].target_access == |access|::ACCESS_MUTABLE_BORROW;
     let expected_access: u8 = match mutable_view {
         true -> |access|::ACCESS_MUTABLE_BORROW,
@@ -91,7 +91,7 @@ public machine view_subslice_guarded(
         true -> |access|::MULTIPLICITY_AFFINE,
         false -> |access|::MULTIPLICITY_UNRESTRICTED
     };
-    let shape_ok: bool = match byte_view {
+    let shape_ok: bool8 = match byte_view {
         true -> storage == descriptor && compatible_byte(input, storage),
         false -> compatible(input, storage, descriptor, mutable_view)
     };
@@ -153,8 +153,8 @@ machine source_type(
     source: u64,
     storage: u64,
     descriptor: u64,
-    mutable_view: bool
-) -> bool {
+    mutable_view: bool8
+) -> bool8 {
     let expected_access: u8 = match mutable_view {
         true -> |access|::ACCESS_MUTABLE_BORROW,
         false -> |access|::ACCESS_SHARED_BORROW
@@ -178,7 +178,7 @@ machine source_type(
         storage: u64,
         expected_access: u8,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition {
@@ -192,7 +192,7 @@ machine source_type(
 machine compatible_byte(
     input: @|publish|::CanonicalPublishInput,
     storage: u64
-) -> bool {
+) -> bool8 {
     transition storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length {
         true -> false,
         false -> {
@@ -206,8 +206,8 @@ machine compatible(
     input: @|publish|::CanonicalPublishInput,
     storage: u64,
     descriptor: u64,
-    mutable_view: bool
-) -> bool {
+    mutable_view: bool8
+) -> bool8 {
     let expected_access: u8 = match mutable_view {
         true -> |access|::ACCESS_MUTABLE_BORROW,
         false -> |access|::ACCESS_SHARED_BORROW
@@ -238,7 +238,7 @@ public machine push_suffix(
     length: u64,
     offset: |integer|::OperandFact,
     extent: |integer|::OperandFact
-) -> bool {
+) -> bool8 {
     push_suffix_guarded(input, machine_id, obligation, start, length, offset, extent, false)
 }
 
@@ -250,11 +250,11 @@ public machine push_suffix_guarded(
     length: u64,
     offset: |integer|::OperandFact,
     extent: |integer|::OperandFact,
-    guarded: bool
-) -> bool {
+    guarded: bool8
+) -> bool8 {
     let upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0, 18446744073709551615i128);
     let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
-    let interval_ok: bool = upper.known && lower.known && !lower.constant && upper.endpoint <= lower.endpoint;
+    let interval_ok: bool8 = upper.known && lower.known && !lower.constant && upper.endpoint <= lower.endpoint;
     transition {
         machine_id == 0 || obligation == 0 || start == 0 || length == 0 || start == length -> false,
         !interval_ok && !guarded -> false,
@@ -288,7 +288,7 @@ public machine push_range(
     offset: |integer|::OperandFact,
     limit: |integer|::OperandFact,
     extent: |integer|::OperandFact
-) -> bool {
+) -> bool8 {
     push_range_guarded(input, machine_id, obligation, start, end, length, offset, limit, extent, false)
 }
 
@@ -302,8 +302,8 @@ public machine push_range_guarded(
     offset: |integer|::OperandFact,
     limit: |integer|::OperandFact,
     extent: |integer|::OperandFact,
-    guarded: bool
-) -> bool {
+    guarded: bool8
+) -> bool8 {
     transition {
         end == length -> push_suffix_guarded(input, machine_id, obligation, start, length, offset, extent, guarded),
         machine_id == 0 || obligation == 0 || start == 0 || end == 0 || length == 0 || start == length -> false,
@@ -311,7 +311,7 @@ public machine push_range_guarded(
         start == end -> {
             let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
             let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
-            let interval_ok: bool = end_upper.known && len_lower.known && !len_lower.constant && end_upper.endpoint <= len_lower.endpoint;
+            let interval_ok: bool8 = end_upper.known && len_lower.known && !len_lower.constant && end_upper.endpoint <= len_lower.endpoint;
             transition !interval_ok && !guarded {
                 true -> false,
                 false -> {
@@ -337,7 +337,7 @@ public machine push_range_guarded(
             let end_lower: |integer|::Witness = |integer|::checked_endpoint(limit, false, 0, 18446744073709551615i128);
             let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
             let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
-            let interval_ok: bool = start_upper.known && end_lower.known && end_upper.known && len_lower.known && !len_lower.constant && end_lower.constant == end_upper.constant
+            let interval_ok: bool8 = start_upper.known && end_lower.known && end_upper.known && len_lower.known && !len_lower.constant && end_lower.constant == end_upper.constant
                 && start_upper.endpoint <= end_lower.endpoint && end_upper.endpoint <= len_lower.endpoint;
             transition !interval_ok && !guarded {
                 true -> false,
@@ -475,7 +475,7 @@ machine comparison(
     payload: @mutable |integer|::Payload,
     left: u64,
     right: u64,
-    equality: bool
+    equality: bool8
 ) {
     |integer|::tag(
         payload,
@@ -641,8 +641,8 @@ machine encode_range(
     let end_lo_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: false, upper: false, limit: end_lower.endpoint, .. };
     let end_hi_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: len_lower.endpoint, .. };
     let len_bound: |goal|::ScalarBound = |goal|::ScalarBound { left: false, upper: false, limit: len_lower.endpoint, .. };
-    let has_start_hyp: bool = !start_upper.constant;
-    let has_end_hyp: bool = !end_lower.constant;
+    let has_start_hyp: bool8 = !start_upper.constant;
+    let has_end_hyp: bool8 = !end_lower.constant;
     let hyp_count: u32 = 1u32 + match has_start_hyp {
         true -> 1u32,
         false -> 0u32
@@ -763,7 +763,7 @@ machine encode_range(
 public machine encode_goal(
     payload: @mutable |integer|::Payload,
     index: |scalar|::RuntimeIndex
-) -> bool {
+) -> bool8 {
     payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
     payload.carrier = |scalar|::unsigned_type(64);
     payload.left = index.value;

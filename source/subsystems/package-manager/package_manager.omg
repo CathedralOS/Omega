@@ -41,20 +41,20 @@ use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {source_acquisition_selection}/selection.omg as acq_selection;
 
 public machine pm_validate_envelope(
-    enabled: bool
+    enabled: bool8
 ) -> |env|::PackageManagerEnvelopeResult {
     |env|::validate_package_manager_envelope(enabled)
 }
 
 public machine pm_is_lockfile_valid(
     status: |drv|::LockfileStatus
-) -> bool {
+) -> bool8 {
     |drv|::is_lockfile_valid(status)
 }
 
 public machine pm_is_locked_project_inspection_mode(
-    state_directory_exists: bool
-) -> bool {
+    state_directory_exists: bool8
+) -> bool8 {
     |drv|::is_locked_project_inspection_mode(state_directory_exists)
 }
 
@@ -66,7 +66,7 @@ public machine pm_manual_reason_message(
 
 public machine pm_is_valid_git_revision(
     revision_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |cplan|::is_valid_git_revision(revision_bytes)
 }
 
@@ -74,10 +74,10 @@ public machine pm_publication_next_action(
     request: |precov|::Request,
     intent: @[u8],
     pending: @[u8],
-    has_proposal: bool,
+    has_proposal: bool8,
     proposal: @[u8],
     build: @[u8],
-    has_lock: bool,
+    has_lock: bool8,
     lock: @[u8],
     file_limit: u64,
     journal_limit: u64
@@ -86,13 +86,13 @@ public machine pm_publication_next_action(
 }
 
 public machine pm_inspect_review_admission(
-    resume: bool,
-    is_update: bool,
-    has_build: bool,
+    resume: bool8,
+    is_update: bool8,
+    has_build: bool8,
     declaration: @[u8],
-    has_lock: bool,
+    has_lock: bool8,
     lock: @[u8],
-    has_proposal: bool,
+    has_proposal: bool8,
     proposal: @[u8]
 ) -> |radm|::ReviewState {
     |radm|::inspect(resume, is_update, has_build, declaration, has_lock, lock, has_proposal, proposal)
@@ -100,7 +100,7 @@ public machine pm_inspect_review_admission(
 
 public machine pm_staged_entry(
     path: @[u8],
-    windows: bool
+    windows: bool8
 ) -> |sentry|::StagedEntry {
     |sentry|::staged_entry(path, windows)
 }
@@ -143,7 +143,7 @@ public machine pm_verify_lock_targets_same_source_graph(
 
 public machine pm_local_valid_source_relative_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     |local_acq|::local_valid_source_relative_path(path)
 }
 
@@ -154,7 +154,7 @@ public machine pm_evaluate_cache_custody_policy_with_scratch(
     lru_entry_count: u64,
     cache_max_bytes: u64,
     lru_candidates_scratch: @mutable [|artifact_store|::LruCandidate],
-    lru_evicted_flags_out: @mutable [bool]
+    lru_evicted_flags_out: @mutable [bool8]
 ) -> |cpol|::CacheCustodyPolicySummary {
     |cpol|::evaluate_cache_custody_policy_with_scratch(
         child_entry_name,
@@ -168,19 +168,19 @@ public machine pm_evaluate_cache_custody_policy_with_scratch(
 }
 
 public machine pm_evaluate_host_and_build_audit_policy_with_scratch(
-    host_lock_is_absolute: bool,
+    host_lock_is_absolute: bool8,
     host_lock_expected_hex: @[u8],
     host_lock_byte_count: u64,
     host_lock_maximum_bytes: u64,
     host_lock_actual_digest: @[u8; 32],
-    host_lock_valid_utf8: bool,
-    has_target_profile: bool,
+    host_lock_valid_utf8: bool8,
+    has_target_profile: bool8,
     root_role: u8,
     root_package: u64,
     occurrences: @[|host_packages|::ReviewedOccurrenceRow],
     semantic_grants: @[|host_packages|::SemanticGrantRow],
     build_sections: @[|build_grants|::SectionOriginMatch],
-    phase_admitted: bool,
+    phase_admitted: bool8,
     required_build_grant_bit: u64,
     build_review_document: @[u8],
     build_decision_line: @[u8],
@@ -220,8 +220,8 @@ public machine pm_validate_git_revision_and_pin_policy_slice(
     accepted_package_count: u64,
     requested_updates: @[u64],
     requested_update_count: u64,
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acquisition: u64,
     update_lineages: @[u64],
     update_lineage_count: u64,
@@ -230,7 +230,7 @@ public machine pm_validate_git_revision_and_pin_policy_slice(
     request_lineage: u64,
     request_locator: u64,
     request_revision: u64,
-    request_is_full_hex_commit: bool,
+    request_is_full_hex_commit: bool8,
     request_hex_commit_id: u64
 ) -> |spol|::GitRevisionAndPinSummary {
     |drv|::validate_git_revision_and_pin_policy_slice(
@@ -258,7 +258,7 @@ public machine pm_validate_git_revision_and_pin_policy_slice(
 public machine pm_validate_capture_and_workspace_member_paths_slice(
     path_pool: @[u8],
     capture_spans: @[|acq_selection|::PathSpan],
-    has_requester_member: bool,
+    has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8],
     entries_scratch: @mutable [|acq_selection|::CaptureEntry],
@@ -276,9 +276,9 @@ public machine pm_validate_capture_and_workspace_member_paths_slice(
 }
 
 public machine pm_verify_locked_source_and_acceptance_slice(
-    context_matches: bool,
-    root_matches: bool,
-    dependencies_match: bool,
+    context_matches: bool8,
+    root_matches: bool8,
+    dependencies_match: bool8,
     current_packages: @[|workspace_acceptance|::PackageEntry],
     current_package_count: u64,
     accepted_packages: @[|workspace_acceptance|::PackageEntry],
@@ -330,21 +330,21 @@ public machine pm_verify_locked_source_and_acceptance_slice(
 public machine pm_plan_publication_transaction_with_scratch(
     targets: @[u64],
     source_target: u64,
-    has_refresh_selection: bool,
+    has_refresh_selection: bool8,
     requested_update_keys: @[u64],
-    has_accepted_graph: bool,
+    has_accepted_graph: bool8,
     accepted_package_keys: @[u64],
     review_rows: @[|txn_state|::TargetReviewRow],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     review_byte_limit: u64,
     old_source_input: |txn_state|::OldSourceRecoveryInput,
-    state_directory_exists: bool,
-    has_pending_journal: bool,
-    build_matches_before: bool,
-    lock_matches_before: bool,
-    proposal_present: bool,
-    proposal_digest_matches: bool,
+    state_directory_exists: bool8,
+    has_pending_journal: bool8,
+    build_matches_before: bool8,
+    lock_matches_before: bool8,
+    proposal_present: bool8,
+    proposal_digest_matches: bool8,
     matched_keys_scratch: @mutable [u64]
 ) -> |plife|::PublicationPlanSummary {
     |plife|::plan_publication_transaction_with_scratch(
@@ -371,9 +371,9 @@ public machine pm_plan_publication_transaction_with_scratch(
 
 public machine pm_resolve_transaction_targets_with_scratch(
     requested_ids: @[u64],
-    has_lock: bool,
+    has_lock: bool8,
     lock_bytes: @[u8],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target_id: u64,
     accepted_ids_scratch: @mutable [u64],
     out_targets: @mutable [u64]
@@ -385,7 +385,7 @@ public machine pm_resolve_transaction_targets_with_scratch(
 public machine pm_encode_published_lock_v4_with_scratch(
     target_ids: @[u64],
     proposed_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     pool_scratch: @mutable [u8],
     targets_scratch: @mutable [|lock_wire|::LockTargetWireRecord],
@@ -408,15 +408,15 @@ public machine pm_encode_published_lock_v4_with_scratch(
 public machine pm_plan_and_encode_publication_from_outcomes_with_slices(
     command_kind: u8,
     target_ids: @[u64],
-    review_present: @[bool],
+    review_present: @[bool8],
     review_bytes: @[u64],
     review_outcomes: @[u64],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     proposal_bytes: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -455,11 +455,11 @@ public machine pm_plan_and_encode_publication_journal_with_slices(
     target_ids: @[u64],
     review_rows: @[|txn_state|::TargetReviewRow],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     proposal_bytes: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -490,7 +490,7 @@ public machine pm_plan_and_encode_publication_journal_with_slices(
 }
 
 public machine pm_evaluate_upgrade_review_diff_with_scratch(
-    has_baseline: bool,
+    has_baseline: bool8,
     accepted_target_tag: u8,
     requested_target_tag: u8,
     baseline_root_digest: [u8; 32],

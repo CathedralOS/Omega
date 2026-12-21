@@ -52,7 +52,7 @@ public machine record(
 public machine unmodified(
     history: @History,
     subject: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = subject as u64;
     id > 0 && id <= history.previous.length && history.previous[id - 1] == history.latest
 }
@@ -61,7 +61,7 @@ public machine call_only_non_exclusive_params(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     call: |ir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let callee: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
     transition call.op == |ir|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length {
         false -> false,
@@ -84,7 +84,7 @@ public machine call_only_non_exclusive_params(
         start: u64,
         offset: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= count && start <= program.locals.length && count <= program.locals.length - start
         terminates by count - offset {
         transition offset < count {
@@ -93,7 +93,7 @@ public machine call_only_non_exclusive_params(
                 let parameter: |ir|::LoweredLocal = program.locals[start + offset];
                 let kind: u8 = |types|::type_kind(@facts.pool, parameter.type_id);
                 // An unresolved type is not evidence that a call preserves the observed field.
-                let shared_or_value: bool = match {
+                let shared_or_value: bool8 = match {
                     kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, parameter.type_id) == |types|::REF_ACCESS_SHARED,
                     kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_STR -> true,
                     kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER ->
@@ -116,7 +116,7 @@ public machine is_disjoint_write_root(
     facts: @|types|::LoweredTypes,
     target_local: u32,
     subject_local: u32
-) -> bool {
+) -> bool8 {
     let t_id: u64 = target_local as u64;
     let s_id: u64 = subject_local as u64;
     transition t_id == 0u64 || s_id == 0u64 || target_local == subject_local || t_id >(program.local_count as u64) || t_id > program.locals.length
@@ -175,7 +175,7 @@ public machine unchanged_with_types(
     local: u32,
     field: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let id: u64 = effect as u64;
     transition {
@@ -211,7 +211,7 @@ public machine unchanged(
     local: u32,
     field: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let id: u64 = effect as u64;
     transition {
@@ -299,7 +299,7 @@ public machine reaching_initializer(
 machine reads_only(
     program: @|ir|::LoweredProgram,
     specialization: u32
-) -> bool {
+) -> bool8 {
     let target: u64 = |ir|::find_machine_by_spec(program, specialization) as u64;
     transition {
         target == 0 || target > program.machines.length || target > program.machine_count -> false,
@@ -322,7 +322,7 @@ machine reads_only(
         program: @|ir|::LoweredProgram,
         first: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -343,7 +343,7 @@ machine same_index(
     program: @|ir|::LoweredProgram,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     let a: u64 = left as u64;
     let b: u64 = right as u64;
     transition {
@@ -372,7 +372,7 @@ public machine selected_element(
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let input: u64 = argument as u64;
     transition remaining > 0 && remaining <= branches.length && input > 0 && input <= program.insts.length {
@@ -407,7 +407,7 @@ machine same_path(
     right: u32,
     field: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let a: u64 = left as u64;
     let b: u64 = right as u64;
@@ -491,8 +491,8 @@ public machine interval(
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> prior,
             true -> {
-                let yes: bool = |bounds|::has_block(positive, slot);
-                let no: bool = |bounds|::has_block(negative, slot);
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
                 let next: |checks|::Interval = match yes != no {
                     false -> prior,
                     true -> {
@@ -505,8 +505,8 @@ public machine interval(
                             Observation::Length -> branch.right_collection,
                             Observation::Value -> branch.right_value
                         };
-                        let left: bool = same_path(program, history, a, value, 0, program.insts.length);
-                        let right: bool = same_path(program, history, b, value, 0, program.insts.length);
+                        let left: bool8 = same_path(program, history, a, value, 0, program.insts.length);
+                        let right: bool8 = same_path(program, history, b, value, 0, program.insts.length);
                         |bounds|::narrow_operand(branch, yes, left, right, prior)
                     }
                 };
@@ -522,7 +522,7 @@ public machine unchanged_subject(
     program: @|ir|::LoweredProgram,
     history: @History,
     subject: u32
-) -> bool
+) -> bool8
     terminates by subject {
     let id: u64 = subject as u64;
     transition {
@@ -583,7 +583,7 @@ public machine narrow_local_field(
         root_local: u32,
         field_offset: u32,
         value: u32
-    ) -> bool {
+    ) -> bool8 {
         let id: u64 = value as u64;
         transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= history.previous.length {
             false -> false,
@@ -621,14 +621,14 @@ public machine narrow_local_field(
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
-                let yes: bool = |bounds|::has_block(positive, slot);
-                let no: bool = |bounds|::has_block(negative, slot);
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
                 let next: |checks|::Interval = match yes != no {
                     false -> current,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let left: bool = matches_field_read(program, facts, history, root_local, field_offset, branch.left_value);
-                        let right: bool = matches_field_read(program, facts, history, root_local, field_offset, branch.right_value);
+                        let left: bool8 = matches_field_read(program, facts, history, root_local, field_offset, branch.left_value);
+                        let right: bool8 = matches_field_read(program, facts, history, root_local, field_offset, branch.right_value);
                         |bounds|::narrow_operand(branch, yes, left, right, current)
                     }
                 };
@@ -649,7 +649,7 @@ public machine guarded_field_below_length(
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
-) -> bool {
+) -> bool8 {
     let idx_slot: u64 = index_value as u64;
     transition {
         receiver_local == 0u32 || idx_slot == 0u64 || idx_slot >(program.inst_count as u64) || idx_slot > program.insts.length || idx_slot > history.previous.length ->
@@ -676,7 +676,7 @@ public machine guarded_field_below_length(
         root_local: u32,
         field_offset: u32,
         value: u32
-    ) -> bool {
+    ) -> bool8 {
         let id: u64 = value as u64;
         transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= history.previous.length {
             false -> false,
@@ -708,20 +708,20 @@ public machine guarded_field_below_length(
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= branches.length
         terminates by branches.length - slot {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {
-                let yes: bool = |bounds|::has_block(positive, slot);
-                let no: bool = |bounds|::has_block(negative, slot);
-                let proved: bool = match yes != no {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let proved: bool8 = match yes != no {
                     false -> false,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let left_strict_less: bool = (yes && branch.op == |ir|::OP_LT) || (!yes && branch.op == |ir|::OP_GE);
-                        let right_strict_less: bool = (yes && branch.op == |ir|::OP_GT) || (!yes && branch.op == |ir|::OP_LE);
+                        let left_strict_less: bool8 = (yes && branch.op == |ir|::OP_LT) || (!yes && branch.op == |ir|::OP_GE);
+                        let right_strict_less: bool8 = (yes && branch.op == |ir|::OP_GT) || (!yes && branch.op == |ir|::OP_LE);
                         (left_strict_less && branch.right.local == receiver_local && branch.right.delta == 0i128 && matches_unchanged_field(
                             program,
                             facts,

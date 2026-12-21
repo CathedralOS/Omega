@@ -95,7 +95,7 @@ machine read_u64_le(
 machine slice_contains_nul(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     transition idx < bytes.length {

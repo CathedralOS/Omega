@@ -30,7 +30,7 @@ public data CallableScope [copy] {
 
 machine has_callables(
     scope: CallableScope
-) -> bool {
+) -> bool8 {
     match scope {
         CallableScope::Module { contracts, descriptors } -> contracts > 0,
         CallableScope::Detached -> false
@@ -203,7 +203,7 @@ public machine skip_proof_formals_pub(
 public machine skip_block_structural_params_pub(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    is_entry: bool
+    is_entry: bool8
 ) -> u8 {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
@@ -524,7 +524,7 @@ machine decode_machine_content_and_blocks(
                             summary.entry_block = entry_result.value;
                             // Both sealed operands and runtime callees need ordinary
                             // declarations from the executable blocks.
-                            let callables: bool = has_callables(scope);
+                            let callables: bool8 = has_callables(scope);
                             sites.owner = match keys.length == 0 && !callables {
                                 true -> 0,
                                 false -> summary.machine_id
@@ -620,7 +620,7 @@ machine rank_rows(
     bytes: @[u8],
     signature: @mutable RankSignature,
     remaining: u64,
-    edges: bool
+    edges: bool8
 ) -> u8
     terminates by remaining {
     transition remaining == 0 {
@@ -659,7 +659,7 @@ machine decode_rank_tuple(
     signature: @mutable RankSignature
 ) -> u8 {
     let width: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10);
-    let compare: bool = signature.width != 0;
+    let compare: bool8 = signature.width != 0;
     transition {
         width.status != |codec|::CODEC_OK -> width.status,
         width.value == 0 || (compare && width.value != signature.width) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -696,7 +696,7 @@ machine rank_values(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     first: @mutable |wire|::WireReader,
-    compare: bool,
+    compare: bool8,
     remaining: u64
 ) -> u8
     terminates by remaining {
@@ -746,7 +746,7 @@ machine skip_structural_place_entries(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_places: u64,
-    allow_block_parameter: bool
+    allow_block_parameter: bool8
 ) -> u8
     terminates by remaining_places {
     match remaining_places == 0u64 {
@@ -1086,7 +1086,7 @@ machine decode_block_rows(
         false -> {
             // IDs may have gaps. Strict order also excludes nonadjacent duplicates.
             let block: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            let is_entry: bool = block.value == summary.entry_block;
+            let is_entry: bool8 = block.value == summary.entry_block;
             let block_status: u8 = match {
                 block.status != |codec|::CODEC_OK -> block.status,
                 block.value <= previous_block -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
@@ -1112,7 +1112,7 @@ machine decode_block_contents(
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     summary: @mutable MachineBodyRow,
-    is_entry: bool
+    is_entry: bool8
 ) -> u8 {
     let params_status: u8 = read_values(reader, bytes, sites, values);
     let erased_scalars_status: u8 = match params_status == |codec|::CODEC_OK {
@@ -1254,7 +1254,7 @@ machine decode_block_parameters(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
-    is_entry: bool
+    is_entry: bool8
 ) -> u8 {
     let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 34u64);
     transition {
@@ -1933,7 +1933,7 @@ machine result_matches(
     bytes: @[u8],
     expected: |contracts|::CallableContractRow,
     actual: OperationResult
-) -> bool {
+) -> bool8 {
     let start: u64 = expected.result_start +| 1;
     transition {
         expected.result_tag != actual.tag || start > expected.result_end || expected.result_end > bytes.length -> false,
@@ -1963,7 +1963,7 @@ machine read_full_call(
     values: @mutable [|evidence|::ValueSlot],
     expected: |contracts|::CallableContractRow
 ) -> u8 {
-    let checked: bool = expected.contract_id != 0;
+    let checked: bool8 = expected.contract_id != 0;
     let arguments: |wire|::ReadU64Result = call_count(reader, bytes, 8, checked, expected.scalar_parameter_count, |codec|::CODEC_OK);
     mutable declarations: |wire|::WireReader = |wire|::WireReader { offset: expected.scalar_parameters_start };
     let argument_status: u8 = match {
@@ -2033,7 +2033,7 @@ machine read_full_call(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         minimum: u64,
-        checked: bool,
+        checked: bool8,
         expected: u64,
         previous: u8
     ) -> |wire|::ReadU64Result
@@ -2234,7 +2234,7 @@ machine decode_structural_scalar_field_store(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
-    has_range_obligation: bool
+    has_range_obligation: bool8
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
@@ -2256,7 +2256,7 @@ machine decode_byte_sequence_field_four_ids(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
-    is_read: bool
+    is_read: bool8
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match place_status == |codec|::CODEC_OK {
@@ -2391,7 +2391,7 @@ machine decode_element_view_read(
     sites: @mutable |evidence|::SiteMatches,
     operation: u64,
     goals: @mutable [|evidence|::GoalLink],
-    projected_element: bool
+    projected_element: bool8
 ) -> u8 {
     let first_word: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     let source_status: u8 = match {
@@ -2484,7 +2484,7 @@ machine decode_projected_place(
     sites: @mutable |evidence|::SiteMatches,
     operation: u64,
     goals: @mutable [|evidence|::GoalLink],
-    store: bool
+    store: bool8
 ) -> u8 {
     let place_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match place_status == |codec|::CODEC_OK {
@@ -2499,8 +2499,8 @@ machine decode_projected_place(
 
 public data TrappingIntegerRead [copy] {
     primitive: u8;
-    is_conversion: bool;
-    is_shift: bool;
+    is_conversion: bool8;
+    is_shift: bool8;
     inputs: IntegerInputs;
 }
 
@@ -2528,7 +2528,7 @@ machine decode_atomic_access(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
-    is_restricted: bool
+    is_restricted: bool8
 ) -> u8 {
     let obligation_status: u8 = match is_restricted {
         true -> |wire|::read_id(reader, bytes).status,
@@ -2713,7 +2713,7 @@ machine decode_byte_view_field_store(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
-    has_predicate_obligation: bool
+    has_predicate_obligation: bool8
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
@@ -2849,7 +2849,7 @@ machine decode_establish_access_reference(
 machine decode_register_access(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    requires_service: bool
+    requires_service: bool8
 ) -> u8 {
     let service_status: u8 = match requires_service {
         true -> |wire|::read_id(reader, bytes).status,
@@ -3095,7 +3095,7 @@ machine decode_byte_projection(
     sites: @mutable |evidence|::SiteMatches,
     operation: u64,
     goals: @mutable [|evidence|::GoalLink],
-    subslice: bool
+    subslice: bool8
 ) -> u8 {
     let status: u8 = skip_structural_argument(reader, bytes, keys, sites);
     transition status != |codec|::CODEC_OK {
@@ -4627,7 +4627,7 @@ machine decode_wide_integer_row(
         true -> integer_type.status,
         false -> {
             let is_negative: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            let is_unsigned: bool = integer_type.value.sub_tag == 2u8 || integer_type.value.sub_tag == 3u8 || integer_type.value.sub_tag == 5u8;
+            let is_unsigned: bool8 = integer_type.value.sub_tag == 2u8 || integer_type.value.sub_tag == 3u8 || integer_type.value.sub_tag == 5u8;
             transition {
                 is_negative.status != |codec|::CODEC_OK -> is_negative.status,
                 is_negative.value && is_unsigned -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
@@ -4874,7 +4874,7 @@ machine decode_single_proof_row(
         },
         tag_result.value == 6u8 || tag_result.value == 8u8 -> {
             // MathematicalApplication / MixedMathematicalApplication
-            let is_mixed: bool = tag_result.value == 8u8;
+            let is_mixed: bool8 = tag_result.value == 8u8;
             let type_status: u8 = |wire|::read_string_span(reader, bytes).status;
             let evidence_status: u8 = match type_status == |codec|::CODEC_OK {
                 true -> skip_mathematical_proof_evidence(reader, bytes),
@@ -4922,7 +4922,7 @@ machine skip_mathematical_arguments(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_arguments: u64,
-    is_mixed: bool
+    is_mixed: bool8
 ) -> u8
     terminates by remaining_arguments {
     match remaining_arguments == 0u64 {
@@ -5940,7 +5940,7 @@ machine skip_path_segments(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     remaining_segments: u64,
-    operand_only: bool
+    operand_only: bool8
 ) -> u8 {
     mutable empty: [|evidence|::GoalLink; 1];
     read_path_segments(reader, bytes, keys, sites, remaining_segments, operand_only, 0, @mutable empty[..0])
@@ -5952,7 +5952,7 @@ machine read_path_segments(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     remaining_segments: u64,
-    operand_only: bool,
+    operand_only: bool8,
     operation: u64,
     goals: @mutable [|evidence|::GoalLink]
 ) -> u8
@@ -6308,12 +6308,12 @@ public data MachineSyncScanState [copy] {
     boundary_exits: u64;
     first_row: u64;
     first_tag: u8;
-    has_slots: bool;
-    has_external_completion: bool;
-    wrote_any_slot: bool;
-    computed: bool;
+    has_slots: bool8;
+    has_external_completion: bool8;
+    wrote_any_slot: bool8;
+    computed: bool8;
     out_pos: u64;
-    out_ok: bool;
+    out_ok: bool8;
 }
 
 public machine zero_machine_sync_scan_state(
@@ -6517,7 +6517,7 @@ machine sync_observe_boundary(
     out: @mutable [u8],
     mode: u8,
     boundary_id: u64,
-    is_exit: bool
+    is_exit: bool8
 ) {
     match {
         mode == SYNC_SCAN_STATS -> {
@@ -6580,7 +6580,7 @@ machine sync_observe_callee(
 machine sync_cmpxchg_orderings_legal(
     success: u8,
     failure: u8
-) -> bool {
+) -> bool8 {
     match success {
         1u8 -> failure == 1u8,
         2u8 -> failure == 1u8 || failure == 2u8,
@@ -6594,7 +6594,7 @@ machine sync_cmpxchg_orderings_legal(
 machine sync_atomic_access_tag(
     bytes: @[u8],
     op_tag_offset: u64,
-    is_restricted: bool
+    is_restricted: bool8
 ) -> u8 {
     match op_tag_offset < bytes.length {
         false -> 255u8,
@@ -6688,7 +6688,7 @@ machine sync_atomic_access_tag(
 machine sync_observe_operation(
     bytes: @[u8],
     op_tag_offset: u64,
-    local_catalog: bool,
+    local_catalog: bool8,
     mode: u8,
     state: @mutable MachineSyncScanState,
     out: @mutable [u8]
@@ -7058,13 +7058,13 @@ machine sync_scan_terminator(
 
 machine sync_has_cleanup_roster(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == 2u8 || (tag >= 13u8 && tag <= 16u8) || tag == 18u8
 }
 
 machine sync_nested_call(
     phase: SyncTerminatorPass
-) -> bool {
+) -> bool8 {
     match phase {
         SyncTerminatorPass::NestedCall -> true,
         _ -> false
@@ -7169,7 +7169,7 @@ public machine scan_machine_body_sync(
     bytes: @[u8],
     start: u64,
     end: u64,
-    local_catalog: bool,
+    local_catalog: bool8,
     mode: u8,
     state: @mutable MachineSyncScanState,
     out: @mutable [u8]
@@ -7279,7 +7279,7 @@ public machine scan_machine_body_sync(
         ks: @[|prefix|::IdentitySlot],
         ss: @mutable |evidence|::SiteMatches,
         remaining: u64,
-        local_cat: bool,
+        local_cat: bool8,
         scan_mode: u8,
         st: @mutable MachineSyncScanState,
         dst: @mutable [u8]
@@ -7360,7 +7360,7 @@ public machine scan_machine_body_sync(
         entry_blk: u64,
         remaining: u64,
         prev_block: u64,
-        local_cat: bool,
+        local_cat: bool8,
         scan_mode: u8,
         st: @mutable MachineSyncScanState,
         dst: @mutable [u8]
@@ -7412,7 +7412,7 @@ public machine scan_machine_body_sync(
                                             true -> decode_optional_assembly_exit(r, b),
                                             false -> term_s
                                         };
-                                        let has_assembly_exit: bool = asm_offset < b.length && b[asm_offset] != 0u8;
+                                        let has_assembly_exit: bool8 = asm_offset < b.length && b[asm_offset] != 0u8;
                                         match {
                                             asm_s != |codec|::CODEC_OK -> asm_s,
                                             has_assembly_exit && scan_mode == SYNC_SCAN_CONTROL -> {

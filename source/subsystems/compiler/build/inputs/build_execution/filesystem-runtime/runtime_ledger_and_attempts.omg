@@ -46,9 +46,9 @@ public const LEDGER_ERR_CAPACITY: u8 = 13u8;
 public const LEDGER_ERR_INVALID_ORDINAL: u8 = 14u8;
 
 public data RuntimeScopeConfig [copy] {
-    has_captured_source: bool;
-    has_live_source: bool;
-    has_private_staging: bool;
+    has_captured_source: bool8;
+    has_live_source: bool8;
+    has_private_staging: bool8;
     captured_snapshot_id: u64;
 }
 
@@ -65,9 +65,9 @@ public data RuntimeLedgerState [copy] {
     scope: RuntimeScopeConfig;
     account: InvocationBudgetAccount;
     attempt_count: u64;
-    has_incomplete_attempt: bool;
+    has_incomplete_attempt: bool8;
     incomplete_attempt: u64;
-    has_refused: bool;
+    has_refused: bool8;
 }
 
 public data OperationAttemptRow [copy] {
@@ -82,13 +82,13 @@ public data OperationAttemptRow [copy] {
     operation_tag: u8;
     provider: u8;
     result_kind: u8;
-    has_authorized: bool;
+    has_authorized: bool8;
     authorized_root: u8;
     authorized_access: u8;
-    has_handle_input: bool;
-    has_handle_output: bool;
+    has_handle_input: bool8;
+    has_handle_output: bool8;
     handle_output_source: u8;
-    has_grant_refusal: bool;
+    has_grant_refusal: bool8;
     refusal_access: u8;
     refusal_reason: u8;
 }
@@ -107,7 +107,7 @@ public data SuccessorDirOutcome [copy] {
     relative: |obl|::TextSpan;
     captured_snapshot_id: u64;
     status: u8;
-    has_captured: bool;
+    has_captured: bool8;
 }
 
 public data RuntimeDirOutcome [copy] {
@@ -115,7 +115,7 @@ public data RuntimeDirOutcome [copy] {
     captured_snapshot_id: u64;
     status: u8;
     kind: u8;
-    clears_delegated_dirs: bool;
+    clears_delegated_dirs: bool8;
 }
 
 public data ForwardAccountingOutcome [copy] {
@@ -150,7 +150,7 @@ public data CompleteHandleOutcome [copy] {
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -160,7 +160,7 @@ data AccountReserveOutcome [copy] {
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     if_true: u64,
     if_false: u64
 ) -> u64 {
@@ -171,7 +171,7 @@ machine select_u64(
 }
 
 machine select_u8(
-    cond: bool,
+    cond: bool8,
     if_true: u8,
     if_false: u8
 ) -> u8 {
@@ -194,7 +194,7 @@ machine checked_add_if_ok(
 machine utf8_valid_b1_3(
     b0: u8,
     b1: u8
-) -> bool {
+) -> bool8 {
     transition b0 == 224u8 {
         true -> {
             b1 >= 160u8 && b1 <= 191u8
@@ -213,7 +213,7 @@ machine utf8_valid_b1_3(
 machine utf8_valid_b1_4(
     b0: u8,
     b1: u8
-) -> bool {
+) -> bool8 {
     transition b0 == 240u8 {
         true -> {
             b1 >= 144u8 && b1 <= 191u8
@@ -281,20 +281,20 @@ public machine begin_filesystem_runtime(
 
 machine is_ascii_alpha(
     byte: u8
-) -> bool {
+) -> bool8 {
     (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
 }
 
 machine is_utf8_cont(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 128u8 && byte <= 191u8
 }
 
 public machine is_valid_utf8_span(
     pool: @[u8],
     span: |obl|::TextSpan
-) -> bool {
+) -> bool8 {
     transition span.offset <= pool.length && span.len <= pool.length - span.offset {
         false -> false,
         true -> scan_utf8(pool, span.offset, span.offset + span.len)
@@ -305,11 +305,10 @@ machine scan_utf8(
     pool: @[u8],
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires pos <= end
     requires end <= pool.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos == end {
         true -> true,
         false -> {
@@ -342,7 +341,7 @@ machine scan_utf8(
                                                 true -> {
                                                     let b1: u8 = pool[p1];
                                                     let b2: u8 = pool[p2];
-                                                    let valid_b1: bool = utf8_valid_b1_3(b0, b1);
+                                                    let valid_b1: bool8 = utf8_valid_b1_3(b0, b1);
                                                     transition valid_b1 && is_utf8_cont(b2) {
                                                         false -> false,
                                                         true -> scan_utf8(pool, p2 + 1u64, end)
@@ -369,7 +368,7 @@ machine scan_utf8(
                                                                     let b1: u8 = pool[p1];
                                                                     let b2: u8 = pool[p2];
                                                                     let b3: u8 = pool[p3];
-                                                                    let valid_b1: bool = utf8_valid_b1_4(b0, b1);
+                                                                    let valid_b1: bool8 = utf8_valid_b1_4(b0, b1);
                                                                     transition valid_b1 && is_utf8_cont(b2) && is_utf8_cont(b3) {
                                                                         false -> false,
                                                                         true -> scan_utf8(pool, p3 + 1u64, end)
@@ -397,11 +396,10 @@ machine segment_is_invalid(
     pool: @[u8],
     seg_start: u64,
     seg_end: u64,
-    reject_drive_prefix: bool
-) -> bool
+    reject_drive_prefix: bool8
+) -> bool8
     requires seg_start <= seg_end
-    requires seg_end <= pool.length
-{
+    requires seg_end <= pool.length {
     transition seg_start == seg_end {
         true -> true,
         false -> {
@@ -413,8 +411,8 @@ machine segment_is_invalid(
                 false -> {
                     let b0: u8 = pool[seg_start];
                     let b1: u8 = pool[p1];
-                    let is_dotdot: bool = (p1 + 1u64 == seg_end) && b0 == 46u8 && b1 == 46u8;
-                    let is_drive: bool = reject_drive_prefix && is_ascii_alpha(b0) && b1 == 58u8;
+                    let is_dotdot: bool8 = (p1 + 1u64 == seg_end) && b0 == 46u8 && b1 == 46u8;
+                    let is_drive: bool8 = reject_drive_prefix && is_ascii_alpha(b0) && b1 == 58u8;
                     is_dotdot || is_drive
                 }
             }
@@ -427,13 +425,12 @@ machine scan_canonical_segments(
     pos: u64,
     seg_start: u64,
     end: u64,
-    reject_drive_prefix: bool
-) -> bool
+    reject_drive_prefix: bool8
+) -> bool8
     requires seg_start <= pos
     requires pos <= end
     requires end <= pool.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos == end {
         true -> {
             !segment_is_invalid(pool, seg_start, end, reject_drive_prefix)
@@ -462,13 +459,12 @@ machine check_fs_root_relative_nonempty(
     pool: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start < end
-    requires end <= pool.length
-{
+    requires end <= pool.length {
     let first: u8 = pool[start];
     let p1: u64 = start + 1u64;
-    let has_colon_second: bool = p1 < end && pool[p1] == 58u8;
+    let has_colon_second: bool8 = p1 < end && pool[p1] == 58u8;
     transition first == 47u8 || has_colon_second {
         true -> false,
         false -> {
@@ -484,10 +480,9 @@ machine check_snapshot_relative_nonempty(
     pool: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start < end
-    requires end <= pool.length
-{
+    requires end <= pool.length {
     transition pool[start] == 47u8 {
         true -> false,
         false -> {
@@ -502,8 +497,8 @@ machine check_snapshot_relative_nonempty(
 public machine filesystem_root_relative_is_canonical(
     pool: @[u8],
     span: |obl|::TextSpan,
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     transition span.offset > pool.length || span.len > pool.length - span.offset {
         true -> false,
         false -> {
@@ -523,8 +518,8 @@ public machine filesystem_root_relative_is_canonical(
 public machine source_snapshot_relative_is_canonical(
     pool: @[u8],
     span: |obl|::TextSpan,
-    allow_root: bool
-) -> bool {
+    allow_root: bool8
+) -> bool8 {
     transition span.offset > pool.length || span.len > pool.length - span.offset {
         true -> false,
         false -> {
@@ -562,7 +557,7 @@ public machine resolve_relative(
     pool: @[u8],
     relative: |obl|::TextSpan
 ) -> u8 {
-    let host_backed: bool = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && scope.has_live_source);
+    let host_backed: bool8 = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && scope.has_live_source);
     transition host_backed {
         true -> {
             transition filesystem_root_relative_is_canonical(pool, relative, false) {
@@ -769,8 +764,7 @@ machine accumulate_forward_descendants(
 ) -> ForwardAccountingOutcome
     requires idx <= count
     requires count <= descendant_suffix_lens.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {
             let res: AccountReserveOutcome = reserve_account_storage(account, rows, bytes);
@@ -807,8 +801,7 @@ public machine forward_directory_reserve(
     descendant_suffix_lens: @[u64],
     descendant_count: u64
 ) -> ForwardAccountingOutcome
-    requires descendant_count <= descendant_suffix_lens.length
-{
+    requires descendant_count <= descendant_suffix_lens.length {
     let row: CheckedU64 = checked_add_u64(dir_entry_size, guest_len);
     let init_bytes: CheckedU64 = checked_add_if_ok(row, from_len);
     transition !row.ok || !init_bytes.ok {
@@ -839,11 +832,11 @@ public machine begin_observation(
     attempts: @mutable [OperationAttemptRow],
     operation_tag: u8,
     provider: u8,
-    has_authorized: bool,
+    has_authorized: bool8,
     authorized_root: u8,
     authorized_access: u8,
     authorized_name: |obl|::TextSpan,
-    has_handle: bool,
+    has_handle: bool8,
     handle_identity: u64
 ) -> BeginAttemptOutcome {
     transition provider > OBS_PROVIDER_REAL_SCOPED || (has_authorized && (authorized_root > BUILD_FS_ROOT_OUTPUT || authorized_access > GRANT_ACCESS_WRITE)) {
@@ -932,14 +925,14 @@ public machine begin_attempt(
     root_id: u64,
     relative: |obl|::TextSpan,
     access: u8,
-    has_descriptor: bool,
+    has_descriptor: bool8,
     descriptor: i32
 ) -> BeginAttemptOutcome {
     let gr: GrantRootOutcome = grant_root(root_id);
     transition gr.status != LEDGER_OK {
         true -> BeginAttemptOutcome { status: gr.status, ordinal: 0u64, state: state },
         false -> {
-            let is_real_scoped: bool = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && state.scope.has_live_source);
+            let is_real_scoped: bool8 = root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY || (root_id == |obl|::BUILD_SOURCE_ROOT_IDENTITY && state.scope.has_live_source);
             let provider: u8 = select_u8(is_real_scoped, OBS_PROVIDER_REAL_SCOPED, OBS_PROVIDER_CAPTURED);
             transition has_descriptor {
                 true -> {

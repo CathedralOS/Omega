@@ -69,21 +69,21 @@ public const FIELD_ERASED: u32 = 3u32;
 public data FieldDeclSpec [copy] {
     field_id: u64;
     identity: u32;
-    is_erased_relevance: bool;
+    is_erased_relevance: bool8;
     field_kind: u32;
-    has_valid_atomic_scalar: bool;
+    has_valid_atomic_scalar: bool8;
     structural_type_id: u64;
     erased_type_identity: u32;
-    has_storage: bool;
-    has_byte_offset: bool;
+    has_storage: bool8;
+    has_byte_offset: bool8;
     byte_offset: u64;
-    has_element_stride: bool;
+    has_element_stride: bool8;
     element_stride: u64;
     bit_start: u64;
     bit_end: u64;
-    has_bit_range: bool;
+    has_bit_range: bool8;
     overlay_group: u32;
-    has_overlay_group: bool;
+    has_overlay_group: bool8;
 }
 
 public data CaseDeclSpec [copy] {
@@ -97,23 +97,23 @@ public data TypeDeclSpec [copy] {
     declaration_identity: u32;
     identity: u32;
     shape_kind: u32;
-    target_sum_resolved: bool;
-    owns_linear_claim: bool;
+    target_sum_resolved: bool8;
+    owns_linear_claim: bool8;
     multiplicity: u32;
-    is_copyable: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_nominal_cleanup: bool;
-    has_erased_lifetimes: bool;
-    has_quotient_carrier: bool;
-    has_requires: bool;
-    has_scalar_restriction: bool;
-    restriction_requires_evidence: bool;
-    restriction_carrier_matches: bool;
+    is_copyable: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_nominal_cleanup: bool8;
+    has_erased_lifetimes: bool8;
+    has_quotient_carrier: bool8;
+    has_requires: bool8;
+    has_scalar_restriction: bool8;
+    restriction_requires_evidence: bool8;
+    restriction_carrier_matches: bool8;
     referent_or_element_id: u64;
     access: u32;
-    has_access: bool;
-    atomic_cell_supported: bool;
+    has_access: bool8;
+    atomic_cell_supported: bool8;
     record_storage_kind: u32;
     record_byte_size: u64;
     record_byte_alignment: u64;
@@ -123,13 +123,13 @@ public data BitRangeSpec [copy] {
     start: u64;
     end: u64;
     field_id: u64;
-    has_group: bool;
+    has_group: bool8;
     group: u32;
 }
 
 public machine valid_authored_alignment(
     alignment: u64
-) -> bool {
+) -> bool8 {
     alignment != 0 && (alignment & (alignment - 1)) == 0
 }
 
@@ -152,7 +152,7 @@ public machine authored_field_status(
 machine contains_u64_sorted(
     sorted: @[u64],
     needle: u64
-) -> bool {
+) -> bool8 {
     match sorted.length == 0u64 {
         true -> false,
         false -> {
@@ -188,7 +188,7 @@ machine contains_u64_sorted(
         needle: u64,
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= hi
         terminates by hi - lo {
         match lo >= hi {
@@ -233,7 +233,7 @@ public machine validate_field_storage_envelope(
     machine any_field_storage(
         fields: @[FieldDeclSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= fields.length
         terminates by fields.length - idx {
         match idx >= fields.length {
@@ -252,7 +252,7 @@ public machine validate_field_storage_envelope(
 public machine has_conflicting_bit_ranges(
     ranges: @[BitRangeSpec],
     count: u64
-) -> bool
+) -> bool8
     requires count <= ranges.length {
     match count <= 1u64 {
         true -> false,
@@ -263,7 +263,7 @@ public machine has_conflicting_bit_ranges(
         ranges: @[BitRangeSpec],
         count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= ranges.length
         requires i <= count
         terminates by count - i {
@@ -282,7 +282,7 @@ public machine has_conflicting_bit_ranges(
         count: u64,
         i: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires count <= ranges.length
         requires i < count
         requires j <= count
@@ -292,9 +292,9 @@ public machine has_conflicting_bit_ranges(
             false -> {
                 let a: BitRangeSpec = ranges[i];
                 let b: BitRangeSpec = ranges[j];
-                let same_field: bool = a.field_id == b.field_id;
-                let same_group: bool = a.has_group && b.has_group && a.group == b.group;
-                let intersects: bool = a.start < b.end && b.start < a.end;
+                let same_field: bool8 = a.field_id == b.field_id;
+                let same_group: bool8 = a.has_group && b.has_group && a.group == b.group;
+                let intersects: bool8 = a.start < b.end && b.start < a.end;
                 match !same_field && !same_group && intersects {
                     true -> true,
                     false -> inner(ranges, count, i, j + 1u64)
@@ -309,7 +309,7 @@ public machine has_conflicting_bit_ranges(
 public machine low_byte_transfer_bit_range(
     container_byte_offset: u64,
     container_width_bytes: u64,
-    little_endian: bool
+    little_endian: bool8
 ) -> BitRangeSpec
     requires container_width_bytes >= 1u64
     requires container_byte_offset <= 1000000u64
@@ -344,7 +344,7 @@ public machine validate_catalog_type_shape(
             match decl.multiplicity > MULT_LINEAR || (decl.owns_linear_claim && decl.multiplicity != MULT_LINEAR) {
                 true -> ERR_LINEAR_CLAIM_MULT,
                 false -> {
-                    let can_have_erased_lt: bool = decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED
+                    let can_have_erased_lt: bool8 = decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED
                         || decl.shape_kind == SHAPE_TARGET_SUM;
                     match decl.has_erased_lifetimes && !can_have_erased_lt {
                         true -> ERR_ERASED_LIFETIMES_SHAPE,
@@ -385,7 +385,7 @@ public machine validate_catalog_type_shape(
 
     machine is_valid_borrow_access(
         access: u32
-    ) -> bool {
+    ) -> bool8 {
         access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
     }
 
@@ -490,7 +490,7 @@ public machine validate_catalog_type_shape(
         start: u64,
         end: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= idx
         requires idx <= end
         requires end <= fields.length
@@ -512,7 +512,7 @@ public machine validate_catalog_type_shape(
         idx: u64,
         limit: u64,
         needle: u32
-    ) -> bool
+    ) -> bool8
         requires idx <= limit
         requires limit <= fields.length
         terminates by limit - idx {
@@ -529,7 +529,7 @@ public machine validate_catalog_type_shape(
     machine unique_nonempty_case_ids(
         cases: @[CaseDeclSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= cases.length
         terminates by cases.length - idx {
         match idx >= cases.length {
@@ -549,7 +549,7 @@ public machine validate_catalog_type_shape(
         idx: u64,
         limit: u64,
         needle: u32
-    ) -> bool
+    ) -> bool8
         requires idx <= limit
         requires limit <= cases.length
         terminates by limit - idx {
@@ -566,7 +566,7 @@ public machine validate_catalog_type_shape(
     machine validate_one_field(
         sorted_type_ids: @[u64],
         f: FieldDeclSpec,
-        allow_attachment_erased: bool
+        allow_attachment_erased: bool8
     ) -> u32 {
         match f.field_kind > FIELD_ERASED {
             true -> ERR_INVALID_FIELD_KIND,
@@ -604,7 +604,7 @@ public machine validate_catalog_type_shape(
         match decl.record_storage_kind > REC_STORAGE_ACCESS_VIEW {
             true -> ERR_FIELD_STORAGE_ENVELOPE,
             false -> {
-                let is_authored: bool = decl.record_storage_kind == REC_STORAGE_AUTHORED;
+                let is_authored: bool8 = decl.record_storage_kind == REC_STORAGE_AUTHORED;
                 match is_authored && !valid_authored_alignment(decl.record_byte_alignment) {
                     true -> ERR_AUTHORED_ALIGNMENT,
                     false ->
@@ -612,7 +612,7 @@ public machine validate_catalog_type_shape(
                             true -> ERR_DUPLICATE_OR_EMPTY_ID,
                             false -> {
                                 // Hoisted outside the field loop (1:1 with Rust optimization).
-                                let allow_att: bool = sorted_attachment_storage.length > 0u64 && contains_u64_sorted(sorted_attachment_storage, decl.id);
+                                let allow_att: bool8 = sorted_attachment_storage.length > 0u64 && contains_u64_sorted(sorted_attachment_storage, decl.id);
                                 let record_bits: u64 = match decl.record_byte_size > 2305843009213693951u64 {
                                     true -> 18446744073709551615u64,
                                     false -> decl.record_byte_size * 8u64
@@ -655,10 +655,10 @@ public machine validate_catalog_type_shape(
     }
 
     machine check_record_fields(
-        is_authored: bool,
+        is_authored: bool8,
         record_byte_size: u64,
         record_bits: u64,
-        allow_att: bool,
+        allow_att: bool8,
         sorted_type_ids: @[u64],
         fields: @[FieldDeclSpec],
         scratch_bits: @mutable [BitRangeSpec],

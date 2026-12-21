@@ -51,13 +51,13 @@ public data WindowsHandleTableState [copy] {
 }
 
 public data WindowsHandleAcquireResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     guest_handle: i64;
     table_state: WindowsHandleTableState;
 }
 
 public data WindowsMarkUncertainResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     table_state: WindowsHandleTableState;
 }
 
@@ -67,13 +67,13 @@ public data WindowsHandleTranslateResult [copy] {
 }
 
 public data UnicodeLengthResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     utf16_unit_count: u64;
 }
 
 public data WindowsCallArgumentResult [copy] {
     status: u8;
-    has_translated_handle: bool;
+    has_translated_handle: bool8;
     handle_argument_index: u64;
     translated_native_handle: i64;
 }
@@ -86,7 +86,7 @@ public data WindowsCallResultOutcome [copy] {
 
 public data WindowsOutputScalarResult [copy] {
     status: u8;
-    replaced: bool;
+    replaced: bool8;
     guest_handle: i64;
     table_state: WindowsHandleTableState;
 }
@@ -95,12 +95,12 @@ public data WindowsMappedAdmissionResult [copy] {
     status: u8;
     symbol_id: u8;
     effect: u8;
-    requires_original_storage: bool;
-    confined: bool;
+    requires_original_storage: bool8;
+    confined: bool8;
 }
 
 public data WindowsWideConvertBoundsResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     source_byte_count: u64;
     destination_byte_count: u64;
 }
@@ -323,7 +323,7 @@ public machine is_windows_path_argument(
     effect: u8,
     path_count: u64,
     argument_index: u64
-) -> bool {
+) -> bool8 {
     match effect == |win_contracts|::WIN_EFFECT_ACQUIRE {
         true -> argument_index == 0u64,
         false ->
@@ -337,7 +337,7 @@ public machine is_windows_path_argument(
 // Mirrors `windows/windows.rs::validate_wide_path_bytes`.
 public machine validate_wide_path_bytes(
     raw_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match (raw_bytes.length & 1u64) == 0u64 {
         false -> false,
         true -> scan_wide_nul_loop(raw_bytes, 0u64)
@@ -346,7 +346,7 @@ public machine validate_wide_path_bytes(
     machine scan_wide_nul_loop(
         bytes: @[u8],
         pair_offset: u64
-    ) -> bool
+    ) -> bool8
         requires pair_offset <= bytes.length
         terminates by bytes.length - pair_offset {
         transition pair_offset < bytes.length {
@@ -372,7 +372,7 @@ public machine validate_windows_call_path(
     path_count: u64,
     argument_index: u64,
     raw_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match is_windows_path_argument(effect, path_count, argument_index) {
         false -> true,
         true -> validate_wide_path_bytes(raw_bytes)
@@ -383,14 +383,14 @@ public machine validate_windows_call_path(
 public machine is_windows_readonly_record_argument(
     effect: u8,
     argument_index: u64
-) -> bool {
+) -> bool8 {
     (effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE && argument_index == 1u64) || (effect == |win_contracts|::WIN_EFFECT_DISPOSITION && argument_index == 0u64)
 }
 
 // Mirrors `windows/windows.rs::Call::prepare_readonly_record` disposition check.
 public machine validate_windows_disposition_bytes(
     record_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     record_bytes.length == 1u64 && record_bytes[0u64] == 1u8
 }
 
@@ -401,7 +401,7 @@ public machine validate_open_relative_attributes(
     attributes_flags: u32,
     security_descriptor_address: u64,
     quality_of_service_address: u64
-) -> bool {
+) -> bool8 {
     record_length == 48u32 && root_guest_handle != 0i64 && root_guest_handle != -1i64 && attributes_flags == 4096u32 && security_descriptor_address == 0u64
         && quality_of_service_address == 0u64
 }
@@ -425,7 +425,7 @@ public machine validate_open_relative_operands(
     desired_access: u32,
     share_access: u32,
     open_options: u32
-) -> bool {
+) -> bool8 {
     (desired_access == 1114240u32 || desired_access == 1114241u32) && share_access == 7u32 && open_options == 2113568u32
 }
 
@@ -503,7 +503,7 @@ public machine translate_open_relative_attributes_buffer(
     attributes_bytes: @mutable [u8],
     slots: @[WindowsHandleSlot],
     active_length: u64
-) -> bool
+) -> bool8
     requires active_length <= slots.length {
     match unicode_bytes.length != 16u64 || character_buffer_byte_length != 8192u64 || attributes_bytes.length != 48u64 {
         true -> false,
@@ -566,7 +566,7 @@ public machine translate_windows_call_arguments(
                         translated_native_handle: 0i64
                     },
                 false -> {
-                    let skips_handle: bool = contract.effect == |win_contracts|::WIN_EFFECT_ACQUIRE || contract.effect == |win_contracts|::WIN_EFFECT_PATH
+                    let skips_handle: bool8 = contract.effect == |win_contracts|::WIN_EFFECT_ACQUIRE || contract.effect == |win_contracts|::WIN_EFFECT_PATH
                         || contract.effect == |win_contracts|::WIN_EFFECT_PIPE || contract.effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE;
                     match skips_handle {
                         true ->
@@ -708,8 +708,8 @@ public machine translate_windows_output_scalar(
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length {
-    let nt_open_succeeded: bool = effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE && argument_index == 0u64 && completion_status == 0i64;
-    let win32_acquire_succeeded: bool = ((effect == |win_contracts|::WIN_EFFECT_DUPLICATE && argument_index == 0u64) || (effect == |win_contracts|::WIN_EFFECT_PIPE
+    let nt_open_succeeded: bool8 = effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE && argument_index == 0u64 && completion_status == 0i64;
+    let win32_acquire_succeeded: bool8 = ((effect == |win_contracts|::WIN_EFFECT_DUPLICATE && argument_index == 0u64) || (effect == |win_contracts|::WIN_EFFECT_PIPE
         && argument_index < 2u64)) && completion_status != 0i64;
     match nt_open_succeeded || win32_acquire_succeeded {
         false -> WindowsOutputScalarResult {
@@ -756,8 +756,8 @@ public machine admit_windows_mapped_import(
     host_profile: u8,
     contract: |win_contracts|::WindowsContractMatch,
     service_admission_status: u8,
-    aggregate_layouts_present: bool,
-    open_relative_fields_valid: bool
+    aggregate_layouts_present: bool8,
+    open_relative_fields_valid: bool8
 ) -> WindowsMappedAdmissionResult {
     let empty_result: WindowsMappedAdmissionResult = WindowsMappedAdmissionResult {
         status: WIN_MAPPED_ADMIT_NONE,
@@ -799,7 +799,7 @@ public machine admit_windows_mapped_import(
                                         confined: |fs_core|::is_context_confined(policy)
                                     },
                                 false -> {
-                                    let is_open_relative: bool = contract.effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE;
+                                    let is_open_relative: bool8 = contract.effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE;
                                     match is_open_relative && !open_relative_fields_valid {
                                         true ->
                                             WindowsMappedAdmissionResult {
@@ -873,7 +873,7 @@ public machine validate_wide_char_to_multi_byte_bounds(
 // Mirrors `windows/mapped.rs::LockFileEx` 32-byte zeroed synchronous OVERLAPPED check.
 public machine validate_lock_file_overlapped_zeroed(
     overlapped_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match overlapped_bytes.length < 32u64 {
         true -> false,
         false -> check_zero_loop(overlapped_bytes, 0u64)
@@ -882,7 +882,7 @@ public machine validate_lock_file_overlapped_zeroed(
     machine check_zero_loop(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires bytes.length >= 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -936,7 +936,7 @@ machine extract_sorted_utf16_loop(
     expected_element_index: u64,
     unit_count: u64,
     output_units: @mutable [u16]
-) -> bool
+) -> bool8
     requires entry_count <= sorted_entries.length
     requires cursor_index <= entry_count
     requires unit_count <= output_units.length
@@ -974,7 +974,7 @@ machine is_sorted_utf16_entries_loop(
     sorted_entries: @[SortedUtf16Entry],
     entry_count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= sorted_entries.length
     requires entry_index <= entry_count
     terminates by entry_count - entry_index {
@@ -994,7 +994,7 @@ machine can_extract_sorted_utf16_loop(
     cursor_index: u64,
     expected_element_index: u64,
     unit_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= sorted_entries.length
     requires cursor_index <= entry_count
     requires expected_element_index <= unit_count
@@ -1020,7 +1020,7 @@ public machine extract_sorted_utf16_path_units(
     entry_count: u64,
     unit_count: u64,
     output_units: @mutable [u16]
-) -> bool
+) -> bool8
     requires entry_count <= sorted_entries.length
     requires unit_count <= output_units.length {
     match is_sorted_utf16_entries_loop(sorted_entries, entry_count, 0u64) && can_extract_sorted_utf16_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count) {

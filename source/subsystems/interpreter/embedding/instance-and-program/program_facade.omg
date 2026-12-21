@@ -31,12 +31,12 @@ public data PreparedPrimitiveStoreEntry [copy] {
     operation_id: u64;
     destination_place: u64;
     path_fingerprint: u64;
-    has_plan: bool;
+    has_plan: bool8;
     plan_index: u64;
 }
 
 public data PreparedStoreLookupResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
@@ -46,27 +46,27 @@ public data ProviderCandidateEntry [copy] {
 
 public data BoundaryCallableInfo [copy] {
     boundary_id: u64;
-    role_is_callable: bool;
-    has_callable_declaration: bool;
+    role_is_callable: bool8;
+    has_callable_declaration: bool8;
     execution_kind: u8;
 }
 
 public data EntryResolutionInput [copy] {
-    has_installation: bool;
-    installation_identity_matches: bool;
-    has_folded_constant_target: bool;
+    has_installation: bool8;
+    installation_identity_matches: bool8;
+    has_folded_constant_target: bool8;
     folded_constant_target_id: u64;
-    installation_folded_target_matches: bool;
-    has_target_machines: bool;
+    installation_folded_target_matches: bool8;
+    has_target_machines: bool8;
     target_machines_target_id: u64;
-    has_installation_entry: bool;
+    has_installation_entry: bool8;
     installation_entry_machine: u64;
-    has_module_entry: bool;
+    has_module_entry: bool8;
     module_entry_machine: u64;
-    target_context_resolved: bool;
-    target_context_missing_machine: bool;
+    target_context_resolved: bool8;
+    target_context_missing_machine: bool8;
     resolved_machine_id: u64;
-    resolved_machine_exists: bool;
+    resolved_machine_exists: bool8;
 }
 
 public data EntryResolutionResult [copy] {
@@ -75,14 +75,14 @@ public data EntryResolutionResult [copy] {
 }
 
 public data LayoutSelectionValidationInput [copy] {
-    has_target_layouts: bool;
-    layouts_semantic_matches: bool;
-    has_target_machines: bool;
-    machines_semantic_matches: bool;
-    machines_target_matches_layouts: bool;
-    has_target_layout_application: bool;
+    has_target_layouts: bool8;
+    layouts_semantic_matches: bool8;
+    has_target_machines: bool8;
+    machines_semantic_matches: bool8;
+    machines_target_matches_layouts: bool8;
+    has_target_layout_application: bool8;
     first_missing_application_id: u64;
-    has_targeted_access_lifecycle_plan: bool;
+    has_targeted_access_lifecycle_plan: bool8;
 }
 
 public data LayoutSelectionValidationResult [copy] {
@@ -100,7 +100,7 @@ machine store_key_lt(
     left_operation: u64,
     right_machine: u64,
     right_operation: u64
-) -> bool {
+) -> bool8 {
     left_machine < right_machine || (left_machine == right_machine && left_operation < right_operation)
 }
 
@@ -109,7 +109,7 @@ machine store_key_eq(
     left_operation: u64,
     right_machine: u64,
     right_operation: u64
-) -> bool {
+) -> bool8 {
     left_machine == right_machine && left_operation == right_operation
 }
 
@@ -198,7 +198,7 @@ public machine program_has_provider(
     candidates: @[ProviderCandidateEntry],
     count: u64,
     boundary_id: u64
-) -> bool {
+) -> bool8 {
     match count == 0u64 || count > candidates.length {
         true -> false,
         false -> {
@@ -224,7 +224,7 @@ public machine program_has_provider(
                                                         true -> false,
                                                         false -> {
                                                             let dense_offset: u64 = boundary_id - first_id;
-                                                            let dense_hit: bool = match dense_offset < count && dense_offset < candidates.length {
+                                                            let dense_hit: bool8 = match dense_offset < count && dense_offset < candidates.length {
                                                                 true -> candidates[dense_offset].boundary_id == boundary_id,
                                                                 false -> false
                                                             };
@@ -250,7 +250,7 @@ public machine program_has_provider(
         wanted_boundary: u64,
         low_index: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires upper_bound <= entries.length && low_index <= upper_bound && span <= upper_bound - low_index
         terminates by span {
         match span == 0u64 {
@@ -280,7 +280,7 @@ public machine program_has_provider(
 
 public machine interpreter_owns_boundary_execution(
     info: BoundaryCallableInfo
-) -> bool {
+) -> bool8 {
     info.has_callable_declaration && info.execution_kind == CALLABLE_EXEC_INTERPRETER
 }
 
@@ -288,7 +288,7 @@ public machine program_is_host_import(
     candidates: @[ProviderCandidateEntry],
     candidate_count: u64,
     info: BoundaryCallableInfo
-) -> bool {
+) -> bool8 {
     match program_has_provider(candidates, candidate_count, info.boundary_id) {
         true -> false,
         false -> info.role_is_callable && !interpreter_owns_boundary_execution(info)
@@ -317,7 +317,7 @@ public machine resolve_program_entry(
                                 machine_id: 0u64
                             },
                         false -> {
-                            let has_root: bool = (input.has_installation && input.has_installation_entry) || input.has_module_entry;
+                            let has_root: bool8 = (input.has_installation && input.has_installation_entry) || input.has_module_entry;
                             match !has_root {
                                 true -> EntryResolutionResult { status: PROGRAM_ENTRY_ERR_MISSING_MACHINE, machine_id: 0u64 },
                                 false ->
@@ -382,7 +382,7 @@ public machine validate_program_layout_selection(
 public machine evaluate_entry_precondition(
     clauses: @[EntryClause],
     established_ids: @[u64],
-    has_membership_requires: bool
+    has_membership_requires: bool8
 ) -> u8 {
     scan_clauses(clauses, established_ids, has_membership_requires, 0u64)
 
@@ -390,7 +390,7 @@ public machine evaluate_entry_precondition(
         established: @[u64],
         wanted_id: u64,
         slot_index: u64
-    ) -> bool
+    ) -> bool8
         requires slot_index <= established.length
         terminates by established.length - slot_index {
         transition slot_index < established.length {
@@ -406,7 +406,7 @@ public machine evaluate_entry_precondition(
     machine scan_clauses(
         clause_table: @[EntryClause],
         established: @[u64],
-        undecided: bool,
+        undecided: bool8,
         clause_index: u64
     ) -> u8
         requires clause_index <= clause_table.length

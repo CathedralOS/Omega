@@ -85,33 +85,33 @@ public data SynchronizationRow [copy] {
 public data SynchronizationReport [copy] {
     rows: u64;
     obligations: u64;
-    has_first: bool;
+    has_first: bool8;
     first_row: u64;
     first_tag: u8;
 }
 
 public data SyncReviewResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     machine_id: u64;
     tag: u8;
 }
 
 public data BoundaryDeclRow [copy] {
     boundary_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     execution_kind: u8;
-    has_synchronous_entries: bool;
-    is_activation_operation: bool;
-    is_local_provider_native: bool;
-    is_local_provider_publication: bool;
-    is_pending_package_provider: bool;
+    has_synchronous_entries: bool8;
+    is_activation_operation: bool8;
+    is_local_provider_native: bool8;
+    is_local_provider_publication: bool8;
+    is_pending_package_provider: bool8;
 }
 
 public data SyncOperationRow [copy] {
     row: SynchronizationRow;
-    has_suspension_crossing: bool;
-    is_policy_allowed: bool;
-    has_direct_callee: bool;
+    has_suspension_crossing: bool8;
+    is_policy_allowed: bool8;
+    has_direct_callee: bool8;
     direct_callee_id: u64;
 }
 
@@ -120,39 +120,39 @@ public data SyncBlockRow [copy] {
     op_count: u64;
     terminator_kind: u8;
     exit_boundary_id: u64;
-    has_assembly_exit: bool;
-    has_cleanup_invoke: bool;
+    has_assembly_exit: bool8;
+    has_cleanup_invoke: bool8;
 }
 
 public data SyncMachineRow [copy] {
     machine_id: u64;
     block_start: u64;
     block_count: u64;
-    published_may_block: bool;
-    published_may_suspend: bool;
-    declared_must_block: bool;
-    declared_must_suspend: bool;
-    is_callback_registrar_or_body: bool;
+    published_may_block: bool8;
+    published_may_suspend: bool8;
+    declared_must_block: bool8;
+    declared_must_suspend: bool8;
+    is_callback_registrar_or_body: bool8;
 }
 
 public data SyncModuleSummary [copy] {
     entry_kind: u8;
     entry_id: u64;
-    caller_owned_transfers: bool;
-    direct_transfer_closed: bool;
-    has_task_activation_demands: bool;
-    has_suspension_tables: bool;
-    has_callback_applications_or_registrar: bool;
-    has_installed_interrupts: bool;
-    interrupts_reviewed: bool;
-    catalog_all_local: bool;
-    registrations_ok: bool;
-    has_calling_policy_requests: bool;
+    caller_owned_transfers: bool8;
+    direct_transfer_closed: bool8;
+    has_task_activation_demands: bool8;
+    has_suspension_tables: bool8;
+    has_callback_applications_or_registrar: bool8;
+    has_installed_interrupts: bool8;
+    interrupts_reviewed: bool8;
+    catalog_all_local: bool8;
+    registrations_ok: bool8;
+    has_calling_policy_requests: bool8;
 }
 
 public data DeclaredPolicyRow [copy] {
     machine_id: u64;
-    policy_declaration_ok: bool;
+    policy_declaration_ok: bool8;
 }
 
 public data PolicyReviewResult [copy] {
@@ -296,7 +296,7 @@ public machine sync_report_observe(
 // Mirrors `synchronization.rs::reviewed`.
 public machine sync_row_reviewed(
     row: SynchronizationRow
-) -> bool {
+) -> bool8 {
     match row.kind == SYNC_ROW_OTHER {
         true -> row.tag == TAG_ORDINARY,
         false ->
@@ -308,7 +308,7 @@ public machine sync_row_reviewed(
 // Mirrors `synchronization.rs::reviewed_for_publication`.
 public machine sync_row_reviewed_for_publication(
     row: SynchronizationRow
-) -> bool {
+) -> bool8 {
     sync_row_reviewed(row) || (row.kind == SYNC_ROW_OTHER && (row.tag == TAG_HARDWARE_OP || row.tag == TAG_PRIVILEGE_OR_ASM_EXIT))
 }
 
@@ -334,8 +334,8 @@ machine find_boundary_index(
 public machine reviewed_boundary(
     boundaries: @[BoundaryDeclRow],
     boundary_id: u64,
-    interrupts: bool
-) -> bool {
+    interrupts: bool8
+) -> bool8 {
     let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
     match idx < boundaries.length {
         false -> false,
@@ -369,7 +369,7 @@ machine boundary_pending_provider_allowed(
     boundaries: @[BoundaryDeclRow],
     boundary_id: u64,
     mode: u8
-) -> bool {
+) -> bool8 {
     match mode == ADMISSION_PSI {
         true -> false,
         false -> {
@@ -399,7 +399,7 @@ machine boundary_pending_provider_allowed(
 machine boundary_is_activation_op(
     boundaries: @[BoundaryDeclRow],
     boundary_id: u64
-) -> bool {
+) -> bool8 {
     let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
     match idx < boundaries.length {
         true -> boundaries[idx].is_activation_operation,
@@ -411,10 +411,10 @@ machine row_admitted(
     boundaries: @[BoundaryDeclRow],
     row: SynchronizationRow,
     mode: u8,
-    interrupts: bool,
-    caller_transfers: bool,
-    machines_empty: bool
-) -> bool {
+    interrupts: bool8,
+    caller_transfers: bool8,
+    machines_empty: bool8
+) -> bool8 {
     match row.kind == SYNC_ROW_PROCESS_EXIT {
         true -> reviewed_boundary(boundaries, row.boundary_id, false),
         false ->
@@ -497,11 +497,11 @@ machine scan_block_ops(
     op_index: u64,
     machine_id: u64,
     mode: u8,
-    interrupts: bool,
-    caller_transfers: bool,
-    transfer_closed: bool,
-    catalog_all_local: bool,
-    machines_empty: bool
+    interrupts: bool8,
+    caller_transfers: bool8,
+    transfer_closed: bool8,
+    catalog_all_local: bool8,
+    machines_empty: bool8
 ) -> SyncReviewResult
     requires op_end <= ops.length && op_index <= op_end
     terminates by op_end - op_index {
@@ -581,11 +581,11 @@ machine scan_machine_blocks(
     block_index: u64,
     machine_id: u64,
     mode: u8,
-    interrupts: bool,
-    caller_transfers: bool,
-    transfer_closed: bool,
-    catalog_all_local: bool,
-    machines_empty: bool
+    interrupts: bool8,
+    caller_transfers: bool8,
+    transfer_closed: bool8,
+    catalog_all_local: bool8,
+    machines_empty: bool8
 ) -> SyncReviewResult
     requires block_end <=
     blocks.length && block_index <= block_end
@@ -632,7 +632,7 @@ machine scan_machine_blocks(
                                         tag: sync_row_tag(term_row)
                                     },
                                 false -> {
-                                    let asm_ok: bool = !blk.has_assembly_exit || row_admitted(
+                                    let asm_ok: bool8 = !blk.has_assembly_exit || row_admitted(
                                         boundaries,
                                         sync_row_other(TAG_PRIVILEGE_OR_ASM_EXIT),
                                         mode,
@@ -679,10 +679,10 @@ machine scan_machines(
     ops: @[SyncOperationRow],
     machine_index: u64,
     mode: u8,
-    interrupts: bool,
-    caller_transfers: bool,
-    transfer_closed: bool,
-    catalog_all_local: bool
+    interrupts: bool8,
+    caller_transfers: bool8,
+    transfer_closed: bool8,
+    catalog_all_local: bool8
 ) -> SyncReviewResult
     requires machine_index <= machines.length
     terminates by machines.length - machine_index {
@@ -737,8 +737,8 @@ machine scan_machines(
                             match !blk_res.admitted {
                                 true -> blk_res,
                                 false -> {
-                                    let has_susp_row: bool = mach.published_may_suspend || mach.declared_must_block || mach.declared_must_suspend;
-                                    let effect_ok: bool = match has_susp_row {
+                                    let has_susp_row: bool8 = mach.published_may_suspend || mach.declared_must_block || mach.declared_must_suspend;
+                                    let effect_ok: bool8 = match has_susp_row {
                                         true -> {
                                             let susp_row: SynchronizationRow = match transfer_closed {
                                                 true -> sync_row_caller_transfer(),
@@ -796,14 +796,14 @@ public machine first_unreviewed_sync_row(
     entry_id: u64,
     mode: u8
 ) -> SyncReviewResult {
-    let interrupts: bool = (mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE)
+    let interrupts: bool8 = (mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE)
         && summary.interrupts_reviewed;
-    let caller_transfers: bool = entry_kind == ENTRY_MACHINE && summary.caller_owned_transfers;
-    let transfer_closed: bool = caller_transfers || summary.direct_transfer_closed;
-    let machines_empty: bool = machines.length == 0u64;
+    let caller_transfers: bool8 = entry_kind == ENTRY_MACHINE && summary.caller_owned_transfers;
+    let transfer_closed: bool8 = caller_transfers || summary.direct_transfer_closed;
+    let machines_empty: bool8 = machines.length == 0u64;
 
     // 1. Entry obligation row.
-    let entry_row_ok: bool = match entry_kind == ENTRY_BOUNDARY {
+    let entry_row_ok: bool8 = match entry_kind == ENTRY_BOUNDARY {
         true -> row_admitted(boundaries, sync_row_other(TAG_BOUNDARY_OR_EXIT), mode, interrupts, caller_transfers, machines_empty),
         false ->
             match entry_kind == ENTRY_MACHINE && find_machine_index(machines, 0u64, machines.length, entry_id) < machines.length {
@@ -823,7 +823,7 @@ public machine first_unreviewed_sync_row(
             },
         false -> {
             // 2. Global obligation rows (122, 121, 152, 153).
-            let task_ok: bool = caller_transfers || !summary.has_task_activation_demands || row_admitted(
+            let task_ok: bool8 = caller_transfers || !summary.has_task_activation_demands || row_admitted(
                 boundaries,
                 sync_row_other(TAG_TASK_ACTIVATION),
                 mode,
@@ -834,7 +834,7 @@ public machine first_unreviewed_sync_row(
             match !task_ok {
                 true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_TASK_ACTIVATION },
                 false -> {
-                    let susp_ok: bool = !summary.has_suspension_tables || transfer_closed || row_admitted(
+                    let susp_ok: bool8 = !summary.has_suspension_tables || transfer_closed || row_admitted(
                         boundaries,
                         sync_row_other(TAG_SUSPENSION),
                         mode,
@@ -845,7 +845,7 @@ public machine first_unreviewed_sync_row(
                     match !susp_ok {
                         true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_SUSPENSION },
                         false -> {
-                            let cb_ok: bool = !summary.has_callback_applications_or_registrar || row_admitted(
+                            let cb_ok: bool8 = !summary.has_callback_applications_or_registrar || row_admitted(
                                 boundaries,
                                 sync_row_other(TAG_CALLBACK_REGISTRATION),
                                 mode,
@@ -860,7 +860,7 @@ public machine first_unreviewed_sync_row(
                                         tag: TAG_CALLBACK_REGISTRATION
                                     },
                                 false -> {
-                                    let irq_ok: bool = !summary.has_installed_interrupts || row_admitted(
+                                    let irq_ok: bool8 = !summary.has_installed_interrupts || row_admitted(
                                         boundaries,
                                         sync_row_other(TAG_INTERRUPT_REGISTRATION),
                                         mode,
@@ -956,7 +956,7 @@ public machine admit_psi_publication(
 // =========================================================================
 
 machine clear_seen_flags(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -976,7 +976,7 @@ machine seed_policy_queue(
     root_count: u64,
     idx: u64,
     queue: @mutable [u64]
-) -> bool
+) -> bool8
     requires root_count <= roots.length && idx <= root_count
     terminates by root_count - idx {
     transition idx < root_count {
@@ -1008,7 +1008,7 @@ machine review_policy_block_ops(
         false -> queue_tail,
         true -> {
             let op: SyncOperationRow = ops[op_index];
-            let op_ok: bool = !op.has_suspension_crossing && op.is_policy_allowed && op.row.kind == SYNC_ROW_OTHER && op.row.tag == TAG_ORDINARY;
+            let op_ok: bool8 = !op.has_suspension_crossing && op.is_policy_allowed && op.row.kind == SYNC_ROW_OTHER && op.row.tag == TAG_ORDINARY;
             match !op_ok {
                 true -> {
                     $status_out = POLICY_ERR_UNSUPPORTED_OPERATION;
@@ -1088,7 +1088,7 @@ machine review_policy_queue_loop(
     machines: @[SyncMachineRow],
     blocks: @[SyncBlockRow],
     ops: @[SyncOperationRow],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     queue: @mutable [u64],
     head: u64,
     tail: u64
@@ -1118,7 +1118,7 @@ machine review_policy_queue_loop(
                         false -> {
                             seen[mach_idx] = true;
                             let mach: SyncMachineRow = machines[mach_idx];
-                            let unsafe_machine: bool = mach.block_count == 0u64 || mach.published_may_block || mach.published_may_suspend || mach.declared_must_block
+                            let unsafe_machine: bool8 = mach.block_count == 0u64 || mach.published_may_block || mach.published_may_suspend || mach.declared_must_block
                                 || mach.declared_must_suspend || mach.is_callback_registrar_or_body;
                             match unsafe_machine {
                                 true -> PolicyReviewResult {
@@ -1176,7 +1176,7 @@ public machine review_policy_bodies(
     ops: @[SyncOperationRow],
     roots: @[u64],
     root_count: u64,
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> PolicyReviewResult
     requires root_count <= roots.length && machines.length <= seen_scratch.length {
@@ -1189,7 +1189,7 @@ public machine review_policy_bodies(
             },
         false -> {
             clear_seen_flags(seen_scratch, machines.length, 0u64);
-            let seeded: bool = seed_policy_queue(roots, root_count, 0u64, queue_scratch);
+            let seeded: bool8 = seed_policy_queue(roots, root_count, 0u64, queue_scratch);
             match !seeded {
                 true -> PolicyReviewResult {
                         status: POLICY_ERR_SCRATCH_OVERFLOW,
@@ -1207,7 +1207,7 @@ machine is_declared_policy(
     declared: @[DeclaredPolicyRow],
     idx: u64,
     entry_machine_id: u64
-) -> bool
+) -> bool8
     requires idx <= declared.length
     terminates by declared.length - idx {
     transition idx < declared.length {
@@ -1225,7 +1225,7 @@ machine is_declared_policy(
 // Before selecting providers, a locally admitted program may compute an ABI plan
 // only with a declared, independently checked policy root.
 public machine admits_published_policy(
-    requires_host_trust: bool,
+    requires_host_trust: bool8,
     summary: @SyncModuleSummary,
     boundaries: @[BoundaryDeclRow],
     machines: @[SyncMachineRow],
@@ -1233,9 +1233,9 @@ public machine admits_published_policy(
     ops: @[SyncOperationRow],
     declared: @[DeclaredPolicyRow],
     entry_machine_id: u64,
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires machines.length <= seen_scratch.length {
     match requires_host_trust || summary.entry_kind == ENTRY_NONE || !is_declared_policy(declared, 0u64, entry_machine_id) {
         true -> false,
@@ -1254,7 +1254,7 @@ public machine admits_published_policy(
 }
 
 data CollectRootsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1467,7 +1467,7 @@ public machine package_policies(
     ops: @[SyncOperationRow],
     declared: @[DeclaredPolicyRow],
     roots_out: @mutable [u64],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> PolicyReviewResult
     requires machines.length <= seen_scratch.length
@@ -1589,26 +1589,26 @@ public data SuspensionCallSiteRow [copy] {
 public data TransferOperationRow [copy] {
     operation_id: u64;
     row: SynchronizationRow;
-    has_suspension_crossing: bool;
+    has_suspension_crossing: bool8;
     crossing_id: u64;
-    has_direct_callee: bool;
+    has_direct_callee: bool8;
     direct_callee_id: u64;
 }
 
 public data TransferBoundaryRow [copy] {
     boundary_id: u64;
-    result_is_unit: bool;
-    is_provider_execution: bool;
+    result_is_unit: bool8;
+    is_provider_execution: bool8;
 }
 
 public data TransferModuleTables [copy] {
     declared_plan_count: u64;
-    has_task_activation_demands: bool;
-    has_callable_descriptors: bool;
-    has_provider_candidates: bool;
-    has_callback_applications: bool;
-    has_installed_interrupts: bool;
-    has_invocation_scope: bool;
+    has_task_activation_demands: bool8;
+    has_callable_descriptors: bool8;
+    has_provider_candidates: bool8;
+    has_callback_applications: bool8;
+    has_installed_interrupts: bool8;
+    has_invocation_scope: bool8;
 }
 
 machine find_transfer_boundary_index(
@@ -1663,10 +1663,10 @@ machine find_suspension_plan_index(
 }
 
 machine all_flags_true(
-    flags: @[bool],
+    flags: @[bool8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= flags.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1686,13 +1686,13 @@ machine scan_transfer_ops(
     op_end: u64,
     op_index: u64,
     machine_id: u64,
-    machine_may_suspend: bool,
+    machine_may_suspend: bool8,
     waits: @[BuildCallSite],
     wait_cursor: u64,
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered: @mutable [bool],
-    ok_out: @mutable bool
+    covered: @mutable [bool8],
+    ok_out: @mutable bool8
 ) -> u64
     requires op_end <= ops.length && op_index <= op_end
     requires wait_cursor <= waits.length
@@ -1703,17 +1703,17 @@ machine scan_transfer_ops(
         false -> wait_cursor,
         true -> {
             let op: TransferOperationRow = ops[op_index];
-            let is_boundary_call: bool = op.row.kind == SYNC_ROW_BOUNDARY_CALL;
-            let is_local_or_atomic: bool = op.row.kind == SYNC_ROW_ATOMIC || (op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_ORDINARY || op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE
+            let is_boundary_call: bool8 = op.row.kind == SYNC_ROW_BOUNDARY_CALL;
+            let is_local_or_atomic: bool8 = op.row.kind == SYNC_ROW_ATOMIC || (op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_ORDINARY || op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE
                 || op.row.tag == TAG_CLAIM_RELEASE));
             match is_boundary_call && waits.length > 0u64 {
                 true -> {
-                    let wait_matches: bool = wait_cursor < waits.length && waits[wait_cursor].machine_id == machine_id && waits[wait_cursor].operation_id == op.operation_id
+                    let wait_matches: bool8 = wait_cursor < waits.length && waits[wait_cursor].machine_id == machine_id && waits[wait_cursor].operation_id == op.operation_id
                         && waits[wait_cursor].boundary_id == op.row.boundary_id;
                     match wait_matches {
                         true -> {
                             let b_idx: u64 = find_transfer_boundary_index(transfer_boundaries, 0u64, op.row.boundary_id);
-                            let boundary_ok: bool = b_idx < transfer_boundaries.length && transfer_boundaries[b_idx].result_is_unit && transfer_boundaries[b_idx].is_provider_execution;
+                            let boundary_ok: bool8 = b_idx < transfer_boundaries.length && transfer_boundaries[b_idx].result_is_unit && transfer_boundaries[b_idx].is_provider_execution;
                             match !boundary_ok || !op.has_suspension_crossing || !machine_may_suspend {
                                 true -> {
                                     $ok_out = false;
@@ -1721,7 +1721,7 @@ machine scan_transfer_ops(
                                 },
                                 false -> {
                                     let p_idx: u64 = find_suspension_plan_index(plans, 0u64, plans.length, op.operation_id, op.crossing_id);
-                                    let plan_ok: bool = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
+                                    let plan_ok: bool8 = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
                                         && sites[p_idx].crossing_id == op.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_BOUNDARY && sites[p_idx].target_id == op.row.boundary_id
                                         && plans[p_idx].target_kind == SUSP_TARGET_BOUNDARY && plans[p_idx].target_id == op.row.boundary_id;
                                     match !plan_ok {
@@ -1807,7 +1807,7 @@ machine scan_transfer_ops(
                                                                 op.operation_id,
                                                                 op.crossing_id
                                                             );
-                                                            let plan_ok: bool = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
+                                                            let plan_ok: bool8 = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
                                                                 && sites[p_idx].crossing_id == op.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_MACHINE
                                                                 && sites[p_idx].target_id == op.direct_callee_id && plans[p_idx].target_kind == SUSP_TARGET_MACHINE
                                                                 && plans[p_idx].target_id == op.direct_callee_id;
@@ -1901,13 +1901,13 @@ machine scan_transfer_blocks(
     block_end: u64,
     block_index: u64,
     machine_id: u64,
-    machine_may_suspend: bool,
+    machine_may_suspend: bool8,
     waits: @[BuildCallSite],
     wait_cursor: u64,
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered: @mutable [bool],
-    ok_out: @mutable bool
+    covered: @mutable [bool8],
+    ok_out: @mutable bool8
 ) -> u64
     requires block_end <=
     blocks.length && block_index <= block_end
@@ -1976,8 +1976,8 @@ machine scan_transfer_machines(
     wait_cursor: u64,
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered: @mutable [bool],
-    ok_out: @mutable bool
+    covered: @mutable [bool8],
+    ok_out: @mutable bool8
 ) -> u64
     requires machine_index <= machines.length
     requires wait_cursor <= waits.length
@@ -2038,33 +2038,33 @@ machine scan_transfer_machines(
 // callable or structural parameters and every descriptor is a checked local machine,
 // reconciling conservative suspension crossings with `call_may_suspend_in`.
 public data ClosedCallableCrossingInput [copy] {
-    has_closed_descriptors: bool;
-    entry_is_machine: bool;
-    entry_has_callable_param: bool;
-    entry_has_structural_param: bool;
-    resolved_callable_ok: bool;
+    has_closed_descriptors: bool8;
+    entry_is_machine: bool8;
+    entry_has_callable_param: bool8;
+    entry_has_structural_param: bool8;
+    resolved_callable_ok: bool8;
     unresolved_ceiling_count: u64;
     descriptor_count: u64;
     input_count: u64;
-    all_descriptors_local_checked: bool;
-    all_inputs_contract_present: bool;
-    any_descriptor_may_suspend: bool;
-    any_input_envelope_suspends: bool;
-    has_suspension_crossing: bool;
-    call_may_suspend_in_known: bool;
-    call_may_suspend_in_value: bool;
+    all_descriptors_local_checked: bool8;
+    all_inputs_contract_present: bool8;
+    any_descriptor_may_suspend: bool8;
+    any_input_envelope_suspends: bool8;
+    has_suspension_crossing: bool8;
+    call_may_suspend_in_known: bool8;
+    call_may_suspend_in_value: bool8;
 }
 
 public data ClosedCallableCrossingResult [copy] {
-    valid: bool;
-    suspends: bool;
+    valid: bool8;
+    suspends: bool8;
 }
 
 public machine review_closed_callable_crossing(
     crossing: ClosedCallableCrossingInput
 ) -> ClosedCallableCrossingResult {
-    let entry_closed_callables: bool = crossing.entry_is_machine && !crossing.entry_has_callable_param && !crossing.entry_has_structural_param;
-    let resolved_valid: bool = match crossing.has_closed_descriptors {
+    let entry_closed_callables: bool8 = crossing.entry_is_machine && !crossing.entry_has_callable_param && !crossing.entry_has_structural_param;
+    let resolved_valid: bool8 = match crossing.has_closed_descriptors {
         true -> crossing.all_descriptors_local_checked,
         false ->
             entry_closed_callables && crossing.resolved_callable_ok && crossing.unresolved_ceiling_count == 0u64 && (crossing.descriptor_count > 0u64
@@ -2073,11 +2073,11 @@ public machine review_closed_callable_crossing(
     match resolved_valid {
         false -> ClosedCallableCrossingResult { valid: false, suspends: false },
         true -> {
-            let base_suspends: bool = match crossing.has_closed_descriptors {
+            let base_suspends: bool8 = match crossing.has_closed_descriptors {
                 true -> crossing.any_descriptor_may_suspend,
                 false -> crossing.any_descriptor_may_suspend || crossing.any_input_envelope_suspends
             };
-            let final_suspends: bool = match !base_suspends && crossing.has_suspension_crossing {
+            let final_suspends: bool8 = match !base_suspends && crossing.has_suspension_crossing {
                 true -> crossing.call_may_suspend_in_known && crossing.call_may_suspend_in_value,
                 false -> base_suspends
             };
@@ -2098,16 +2098,16 @@ public machine direct_suspension_graph_valid(
     waits: @[BuildCallSite],
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered_scratch: @mutable [bool]
-) -> bool
+    covered_scratch: @mutable [bool8]
+) -> bool8
     requires plans.length <= covered_scratch.length {
-    let tables_ok: bool = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
+    let tables_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
         && !tables.has_provider_candidates && !tables.has_callback_applications && !tables.has_installed_interrupts;
     match !tables_ok {
         true -> false,
         false -> {
             clear_seen_flags(covered_scratch, plans.length, 0u64);
-            mutable ok: bool = true;
+            mutable ok: bool8 = true;
             let consumed_waits: u64 = scan_transfer_machines(
                 machines,
                 transfer_boundaries,
@@ -2128,10 +2128,10 @@ public machine direct_suspension_graph_valid(
 
 // Per-operation frontier & suspension metadata for `#19940` portable provider-call review.
 public data PortableTransferOpCheck [copy] {
-    may_suspend_known: bool;
-    call_may_suspend: bool;
-    frontier_plan_matches: bool;
-    frontier_site_matches: bool;
+    may_suspend_known: bool8;
+    call_may_suspend: bool8;
+    frontier_plan_matches: bool8;
+    frontier_site_matches: bool8;
 }
 
 machine scan_portable_ops(
@@ -2141,12 +2141,12 @@ machine scan_portable_ops(
     op_checks: @[PortableTransferOpCheck],
     op_end: u64,
     op_index: u64,
-    machine_may_suspend: bool,
+    machine_may_suspend: bool8,
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered: @mutable [bool],
-    has_provider_crossing_out: @mutable bool,
-    ok_out: @mutable bool
+    covered: @mutable [bool8],
+    has_provider_crossing_out: @mutable bool8,
+    ok_out: @mutable bool8
 )
     requires ops.length == op_checks.length
     requires op_end <= ops.length && op_index <= op_end
@@ -2157,13 +2157,13 @@ machine scan_portable_ops(
         true -> {
             let op: TransferOperationRow = ops[op_index];
             let chk: PortableTransferOpCheck = op_checks[op_index];
-            let is_boundary_call: bool = op.row.kind == SYNC_ROW_BOUNDARY_CALL;
-            let is_local_or_atomic: bool = op.row.kind == SYNC_ROW_ATOMIC || (op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_ORDINARY || op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE
+            let is_boundary_call: bool8 = op.row.kind == SYNC_ROW_BOUNDARY_CALL;
+            let is_local_or_atomic: bool8 = op.row.kind == SYNC_ROW_ATOMIC || (op.row.kind == SYNC_ROW_OTHER && (op.row.tag == TAG_ORDINARY || op.row.tag == TAG_CLAIM_ESTABLISH_SPLIT_MERGE
                 || op.row.tag == TAG_CLAIM_RELEASE));
             match is_boundary_call {
                 true -> {
                     let b_idx: u64 = find_transfer_boundary_index(transfer_boundaries, 0u64, op.row.boundary_id);
-                    let provider_ok: bool = b_idx < transfer_boundaries.length && transfer_boundaries[b_idx].is_provider_execution;
+                    let provider_ok: bool8 = b_idx < transfer_boundaries.length && transfer_boundaries[b_idx].is_provider_execution;
                     match !provider_ok || !chk.may_suspend_known {
                         true -> {
                             $ok_out = false;
@@ -2178,7 +2178,7 @@ machine scan_portable_ops(
                                         },
                                         false -> {
                                             let p_idx: u64 = find_suspension_plan_index(plans, 0u64, plans.length, op.operation_id, op.crossing_id);
-                                            let plan_ok: bool = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
+                                            let plan_ok: bool8 = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
                                                 && sites[p_idx].crossing_id == op.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_BOUNDARY
                                                 && sites[p_idx].target_id == op.row.boundary_id && plans[p_idx].target_kind == SUSP_TARGET_BOUNDARY
                                                 && plans[p_idx].target_id == op.row.boundary_id;
@@ -2259,7 +2259,7 @@ machine scan_portable_ops(
                                                                 op.operation_id,
                                                                 op.crossing_id
                                                             );
-                                                            let plan_ok: bool = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
+                                                            let plan_ok: bool8 = p_idx < plans.length && !covered[p_idx] && sites[p_idx].operation_id == op.operation_id
                                                                 && sites[p_idx].crossing_id == op.crossing_id && sites[p_idx].target_kind == SUSP_TARGET_MACHINE
                                                                 && sites[p_idx].target_id == op.direct_callee_id && plans[p_idx].target_kind == SUSP_TARGET_MACHINE
                                                                 && plans[p_idx].target_id == op.direct_callee_id;
@@ -2347,12 +2347,12 @@ machine scan_portable_blocks(
     op_checks: @[PortableTransferOpCheck],
     block_end: u64,
     block_index: u64,
-    machine_may_suspend: bool,
+    machine_may_suspend: bool8,
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered: @mutable [bool],
-    has_provider_crossing_out: @mutable bool,
-    ok_out: @mutable bool
+    covered: @mutable [bool8],
+    has_provider_crossing_out: @mutable bool8,
+    ok_out: @mutable bool8
 )
     requires ops.length == op_checks.length
     requires block_end <=
@@ -2416,9 +2416,9 @@ machine scan_portable_machines(
     machine_index: u64,
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered: @mutable [bool],
-    has_provider_crossing_out: @mutable bool,
-    ok_out: @mutable bool
+    covered: @mutable [bool8],
+    has_provider_crossing_out: @mutable bool8,
+    ok_out: @mutable bool8
 )
     requires ops.length == op_checks.length
     requires machine_index <= machines.length
@@ -2484,17 +2484,17 @@ public machine portable_provider_calls_valid(
     op_checks: @[PortableTransferOpCheck],
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered_scratch: @mutable [bool]
-) -> bool
+    covered_scratch: @mutable [bool8]
+) -> bool8
     requires ops.length == op_checks.length && plans.length <= covered_scratch.length {
-    let tables_ok: bool = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
+    let tables_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callable_descriptors
         && !tables.has_provider_candidates && !tables.has_callback_applications && !tables.has_installed_interrupts;
     match !tables_ok {
         true -> false,
         false -> {
             clear_seen_flags(covered_scratch, plans.length, 0u64);
-            mutable has_provider_crossing: bool = false;
-            mutable ok: bool = true;
+            mutable has_provider_crossing: bool8 = false;
+            mutable ok: bool8 = true;
             scan_portable_machines(
                 machines,
                 transfer_boundaries,
@@ -2521,10 +2521,10 @@ public data ProviderCandidateEdge [copy] {
 machine push_dormant_reach_slot(
     machines: @[SyncMachineRow],
     target_machine_id: u64,
-    live_scratch: @mutable [bool],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64],
     worklist_tail: u64,
-    ok_out: @mutable bool
+    ok_out: @mutable bool8
 ) -> u64
     requires machines.length <= live_scratch.length && worklist_tail <= worklist_scratch.length
     ensures result <= worklist_scratch.length {
@@ -2558,10 +2558,10 @@ machine push_boundary_candidates(
     candidates: @[ProviderCandidateEdge],
     candidate_index: u64,
     boundary_id: u64,
-    live_scratch: @mutable [bool],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64],
     worklist_tail: u64,
-    ok_out: @mutable bool
+    ok_out: @mutable bool8
 ) -> u64
     requires machines.length <= live_scratch.length && candidate_index <= candidates.length && worklist_tail <= worklist_scratch.length
     ensures result <= worklist_scratch.length
@@ -2583,10 +2583,10 @@ machine push_catalog_machines(
     machines: @[SyncMachineRow],
     catalog_machine_ids: @[u64],
     catalog_index: u64,
-    live_scratch: @mutable [bool],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64],
     worklist_tail: u64,
-    ok_out: @mutable bool
+    ok_out: @mutable bool8
 ) -> u64
     requires machines.length <= live_scratch.length && catalog_index <= catalog_machine_ids.length && worklist_tail <= worklist_scratch.length
     ensures result <= worklist_scratch.length
@@ -2608,11 +2608,11 @@ machine scan_dormant_reach_ops(
     catalog_machine_ids: @[u64],
     op_end: u64,
     op_index: u64,
-    live_scratch: @mutable [bool],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64],
     worklist_tail: u64,
-    catalog_expanded: @mutable bool,
-    ok_out: @mutable bool
+    catalog_expanded: @mutable bool8,
+    ok_out: @mutable bool8
 ) -> u64
     requires ops.length == op_checks.length
     requires op_index <= op_end && op_end <= ops.length
@@ -2691,11 +2691,11 @@ machine scan_dormant_reach_blocks(
     catalog_machine_ids: @[u64],
     block_end: u64,
     block_index: u64,
-    live_scratch: @mutable [bool],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64],
     worklist_tail: u64,
-    catalog_expanded: @mutable bool,
-    ok_out: @mutable bool
+    catalog_expanded: @mutable bool8,
+    ok_out: @mutable bool8
 ) -> u64
     requires ops.length == op_checks.length
     requires block_index <= block_end && block_end <=
@@ -2755,12 +2755,12 @@ machine walk_dormant_reach_queue(
     op_checks: @[PortableTransferOpCheck],
     candidates: @[ProviderCandidateEdge],
     catalog_machine_ids: @[u64],
-    live_scratch: @mutable [bool],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64],
     worklist_head: u64,
     worklist_tail: u64,
-    catalog_expanded: @mutable bool,
-    ok_out: @mutable bool
+    catalog_expanded: @mutable bool8,
+    ok_out: @mutable bool8
 )
     requires ops.length == op_checks.length
     requires machines.length <= live_scratch.length
@@ -2842,10 +2842,10 @@ public machine dormant_portable_provider_calls_valid(
     catalog_machine_ids: @[u64],
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered_scratch: @mutable [bool],
-    live_scratch: @mutable [bool],
+    covered_scratch: @mutable [bool8],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires ops.length == op_checks.length && plans.length <= covered_scratch.length
     requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
     match entry_kind != ENTRY_MACHINE || machines.length == 0u64 {
@@ -2858,8 +2858,8 @@ public machine dormant_portable_provider_calls_valid(
                     clear_seen_flags(live_scratch, machines.length, 0u64);
                     live_scratch[entry_slot] = true;
                     worklist_scratch[0u64] = entry_slot;
-                    mutable catalog_expanded: bool = false;
-                    mutable reach_ok: bool = true;
+                    mutable catalog_expanded: bool8 = false;
+                    mutable reach_ok: bool8 = true;
                     walk_dormant_reach_queue(
                         machines,
                         blocks,
@@ -2899,13 +2899,13 @@ public machine admit_psi_with_dormant_portable(
     catalog_machine_ids: @[u64],
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered_scratch: @mutable [bool],
-    live_scratch: @mutable [bool],
+    covered_scratch: @mutable [bool8],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64]
 ) -> SyncReviewResult
     requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
     requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
-    let dormant_ok: bool = dormant_portable_provider_calls_valid(
+    let dormant_ok: bool8 = dormant_portable_provider_calls_valid(
         summary.entry_kind,
         summary.entry_id,
         tables,
@@ -2944,13 +2944,13 @@ public machine admit_psi_native_with_dormant_portable(
     catalog_machine_ids: @[u64],
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered_scratch: @mutable [bool],
-    live_scratch: @mutable [bool],
+    covered_scratch: @mutable [bool8],
+    live_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64]
 ) -> SyncReviewResult
     requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
     requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
-    let dormant_ok: bool = dormant_portable_provider_calls_valid(
+    let dormant_ok: bool8 = dormant_portable_provider_calls_valid(
         summary.entry_kind,
         summary.entry_id,
         tables,
@@ -2989,7 +2989,7 @@ public machine admit_psi_publication_portable(
     op_checks: @[PortableTransferOpCheck],
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered_scratch: @mutable [bool]
+    covered_scratch: @mutable [bool8]
 ) -> SyncReviewResult
     requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length {
     let eff_kind: u8 = match summary.entry_kind != ENTRY_NONE {
@@ -3008,7 +3008,17 @@ public machine admit_psi_publication_portable(
                 false -> 0u64
             }
     };
-    let portable_ok: bool = portable_provider_calls_valid(tables, machines, transfer_boundaries, blocks, transfer_ops, op_checks, plans, sites, covered_scratch);
+    let portable_ok: bool8 = portable_provider_calls_valid(
+        tables,
+        machines,
+        transfer_boundaries,
+        blocks,
+        transfer_ops,
+        op_checks,
+        plans,
+        sites,
+        covered_scratch
+    );
     let mode: u8 = match portable_ok {
         true -> ADMISSION_PUBLICATION_PORTABLE,
         false -> ADMISSION_PUBLICATION
@@ -3032,14 +3042,14 @@ public machine review_build_waits(
     waits: @[BuildCallSite],
     plans: @[SuspensionCallPlanRow],
     sites: @[SuspensionCallSiteRow],
-    covered_scratch: @mutable [bool]
+    covered_scratch: @mutable [bool8]
 ) -> SyncReviewResult
     requires plans.length <= covered_scratch.length {
     match summary.entry_kind != ENTRY_MACHINE || waits.length == 0u64 || !tables.has_invocation_scope {
         true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_SUSPENSION },
         false -> {
             let entry_idx: u64 = find_machine_index(machines, 0u64, machines.length, summary.entry_id);
-            let entry_ok: bool = entry_idx < machines.length && machines[entry_idx].published_may_suspend;
+            let entry_ok: bool8 = entry_idx < machines.length && machines[entry_idx].published_may_suspend;
             match !entry_ok {
                 true -> SyncReviewResult {
                         admitted: false,
@@ -3047,7 +3057,7 @@ public machine review_build_waits(
                         tag: TAG_SUSPENSION
                     },
                 false -> {
-                    let graph_ok: bool = direct_suspension_graph_valid(
+                    let graph_ok: bool8 = direct_suspension_graph_valid(
                         tables,
                         machines,
                         transfer_boundaries,
@@ -3102,14 +3112,14 @@ public data CallbackApplicationRow [copy] {
     registrar_machine_id: u64;
     registrar_operation_id: u64;
     static_machine_ordinal: u32;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
-    entry_admitted: bool;
+    entry_admitted: bool8;
     requirement_digest: u64;
-    requirement_non_empty: bool;
+    requirement_non_empty: bool8;
     published_contract_digest: [u8; 32];
     owner_application_digest: u64;
-    owner_application_non_empty: bool;
+    owner_application_non_empty: bool8;
     body_declaration_id: u64;
     body_contract_digest: [u8; 32];
 }
@@ -3118,17 +3128,17 @@ public data CallbackBinderSiteRow [copy] {
     registrar_machine_id: u64;
     registrar_operation_id: u64;
     static_machine_ordinal: u32;
-    invokes_synchronously: bool;
-    storage_unresolved: bool;
+    invokes_synchronously: bool8;
+    storage_unresolved: bool8;
     requirement_digest: u64;
 }
 
 public data CallbackInboundBoundaryRow [copy] {
     boundary_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     identity_digest: u64;
     source_contract_digest: [u8; 32];
-    has_calling_abi: bool;
+    has_calling_abi: bool8;
     declaring_application_digest: u64;
 }
 
@@ -3147,7 +3157,7 @@ machine sync_digest32_eq(
     left: @[u8; 32],
     right: @[u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 32u64
     terminates by 32u64 - idx {
     transition idx < 32u64 {
@@ -3163,7 +3173,7 @@ machine sync_digest32_eq(
 machine sync_digest32_is_zero(
     digest: @[u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 32u64
     terminates by 32u64 - idx {
     transition idx < 32u64 {
@@ -3181,14 +3191,14 @@ machine app_slot_matches(
     machine_id: u64,
     op_id: u64,
     ordinal: u32
-) -> bool {
+) -> bool8 {
     app.registrar_machine_id == machine_id && app.registrar_operation_id == op_id && app.static_machine_ordinal == ordinal
 }
 
 machine has_duplicate_app_slot(
     apps: @[CallbackApplicationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= apps.length
     terminates by apps.length - idx {
     transition idx < apps.length {
@@ -3209,7 +3219,7 @@ machine has_duplicate_app_slot(
         machine_id: u64,
         op_id: u64,
         ordinal: u32
-    ) -> bool
+    ) -> bool8
         requires limit <= arr.length && probe <= limit
         terminates by limit - probe {
         transition probe < limit {
@@ -3262,7 +3272,7 @@ machine find_inbound_boundary(
 }
 
 data BodyLookupResult [copy] {
-    unique: bool;
+    unique: bool8;
     machine_id: u64;
 }
 
@@ -3297,7 +3307,7 @@ machine has_provider_candidate(
     idx: u64,
     boundary_id: u64,
     machine_id: u64
-) -> bool
+) -> bool8
     requires idx <= candidates.length
     terminates by candidates.length - idx {
     transition idx < candidates.length {
@@ -3314,7 +3324,7 @@ machine review_binders_loop(
     binders: @[CallbackBinderSiteRow],
     idx: u64,
     apps: @[CallbackApplicationRow],
-    matched_apps: @mutable [bool],
+    matched_apps: @mutable [bool8],
     inbounds: @[CallbackInboundBoundaryRow],
     bodies: @[CallbackBodyDeclRow],
     candidates: @[CallbackProviderCandidateRow]
@@ -3351,7 +3361,7 @@ machine review_binders_loop(
                                                 false -> CALLBACK_ERR_MISSING_INBOUND,
                                                 true -> {
                                                     let inb: CallbackInboundBoundaryRow = inbounds[inb_idx];
-                                                    let req_contract_ok: bool = app.entry_admitted && app.requirement_non_empty && binder.requirement_digest == app.requirement_digest
+                                                    let req_contract_ok: bool8 = app.entry_admitted && app.requirement_non_empty && binder.requirement_digest == app.requirement_digest
                                                         && inb.identity_digest == app.requirement_digest && sync_digest32_eq(
                                                         @inb.source_contract_digest,
                                                         @app.published_contract_digest,
@@ -3360,7 +3370,7 @@ machine review_binders_loop(
                                                     match !req_contract_ok {
                                                         true -> CALLBACK_ERR_CONTRACT_OR_REQUIREMENT_MISMATCH,
                                                         false -> {
-                                                            let owner_ok: bool = inb.has_calling_abi && app.owner_application_non_empty && inb.declaring_application_digest == app.owner_application_digest;
+                                                            let owner_ok: bool8 = inb.has_calling_abi && app.owner_application_non_empty && inb.declaring_application_digest == app.owner_application_digest;
                                                             match !owner_ok {
                                                                 true -> CALLBACK_ERR_OWNER_MISMATCH,
                                                                 false -> {
@@ -3375,7 +3385,7 @@ machine review_binders_loop(
                                                                     match !body_res.unique {
                                                                         true -> CALLBACK_ERR_MISSING_OR_AMBIGUOUS_BODY,
                                                                         false -> {
-                                                                            let provider_ok: bool = !sync_digest32_is_zero(@app.body_contract_digest, 0u64)
+                                                                            let provider_ok: bool8 = !sync_digest32_is_zero(@app.body_contract_digest, 0u64)
                                                                                 && has_provider_candidate(
                                                                                 candidates,
                                                                                 0u64,
@@ -3424,7 +3434,7 @@ public machine review_callback_registrations(
     inbounds: @[CallbackInboundBoundaryRow],
     bodies: @[CallbackBodyDeclRow],
     candidates: @[CallbackProviderCandidateRow],
-    matched_apps_scratch: @mutable [bool]
+    matched_apps_scratch: @mutable [bool8]
 ) -> u8
     requires apps.length <= matched_apps_scratch.length {
     match has_duplicate_app_slot(apps, 0u64) {
@@ -3462,7 +3472,7 @@ public data InterruptHelperCallRow [copy] {
     machine_id: u64;
     operation_id: u64;
     boundary_id: u64;
-    boundary_has_callbacks: bool;
+    boundary_has_callbacks: bool8;
     execution_kind: u8;
     selection_start: u64;
     selection_count: u64;
@@ -3472,18 +3482,18 @@ public data InterruptHelperAppRow [copy] {
     registrar_machine_id: u64;
     registrar_operation_id: u64;
     static_machine_ordinal: u32;
-    entry_admitted: bool;
-    has_boundary: bool;
+    entry_admitted: bool8;
+    has_boundary: bool8;
     body_identity_id: u64;
     body_declaration_id: u64;
     body_contract_digest: [u8; 32];
     committed_published_contract_digest: [u8; 32];
-    write_frame_ok: bool;
+    write_frame_ok: bool8;
 }
 
 public data InterruptRegistrationCallbackRow [copy] {
     static_machine_ordinal: u32;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
     requirement_digest: u64;
     published_contract_digest: [u8; 32];
@@ -3505,7 +3515,7 @@ machine interrupt_selection_matches(
     sel: @InterruptMachineSelectionRow,
     identity_id: u64,
     contract_digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     sel.identity_id == identity_id && sync_digest32_eq(@sel.contract_commitment, contract_digest, 0u64)
 }
 
@@ -3513,7 +3523,7 @@ machine boundary_belongs_to_interrupt_reg(
     registrations: @[InterruptRegistrationRow],
     idx: u64,
     boundary_id: u64
-) -> bool
+) -> bool8
     requires idx <= registrations.length
     terminates by registrations.length - idx {
     transition idx < registrations.length {
@@ -3531,14 +3541,14 @@ machine helper_slot_matches(
     machine_id: u64,
     op_id: u64,
     ordinal: u32
-) -> bool {
+) -> bool8 {
     helper.registrar_machine_id == machine_id && helper.registrar_operation_id == op_id && helper.static_machine_ordinal == ordinal
 }
 
 machine has_duplicate_helper_slot(
     helpers: @[InterruptHelperAppRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= helpers.length
     terminates by helpers.length - idx {
     transition idx < helpers.length {
@@ -3559,7 +3569,7 @@ machine has_duplicate_helper_slot(
         machine_id: u64,
         op_id: u64,
         ordinal: u32
-    ) -> bool
+    ) -> bool8
         requires limit <= arr.length && probe <= limit
         terminates by limit - probe {
         transition probe < limit {
@@ -3598,8 +3608,8 @@ machine match_helper_ordinal(
     ordinal: u32,
     selections: @[InterruptMachineSelectionRow],
     helpers: @[InterruptHelperAppRow],
-    matched_flags: @mutable [bool]
-) -> bool
+    matched_flags: @mutable [bool8]
+) -> bool8
     requires helpers.length <= matched_flags.length {
     let h_idx: u64 = find_helper_slot(helpers, 0u64, call.machine_id, call.operation_id, ordinal);
     match h_idx < helpers.length && !matched_flags[h_idx] {
@@ -3616,7 +3626,7 @@ machine match_helper_ordinal(
                     match ord_u64 < sel_count && sel_count <= tail.length && ord_u64 < tail.length {
                         false -> false,
                         true -> {
-                            let sel_ok: bool = interrupt_selection_matches(@tail[ord_u64], helper.body_identity_id, @helper.body_contract_digest);
+                            let sel_ok: bool8 = interrupt_selection_matches(@tail[ord_u64], helper.body_identity_id, @helper.body_contract_digest);
                             match sel_ok {
                                 false -> false,
                                 true -> {
@@ -3638,19 +3648,19 @@ machine match_interrupt_helper_calls(
     registrations: @[InterruptRegistrationRow],
     selections: @[InterruptMachineSelectionRow],
     helpers: @[InterruptHelperAppRow],
-    matched_flags: @mutable [bool]
-) -> bool
+    matched_flags: @mutable [bool8]
+) -> bool8
     requires idx <= calls.length && helpers.length <= matched_flags.length
     terminates by calls.length - idx {
     transition idx < calls.length {
         false -> true,
         true -> {
             let call: InterruptHelperCallRow = calls[idx];
-            let unrelated_cb_registrar: bool = call.boundary_has_callbacks && !boundary_belongs_to_interrupt_reg(registrations, 0u64, call.boundary_id);
+            let unrelated_cb_registrar: bool8 = call.boundary_has_callbacks && !boundary_belongs_to_interrupt_reg(registrations, 0u64, call.boundary_id);
             match unrelated_cb_registrar {
                 true -> false,
                 false -> {
-                    let call_ok: bool = match call.execution_kind == INTERRUPT_EXEC_INSTALL {
+                    let call_ok: bool8 = match call.execution_kind == INTERRUPT_EXEC_INSTALL {
                         true ->
                             match_helper_ordinal(@call, 1u32, selections, helpers, matched_flags) && match_helper_ordinal(
                                 @call,
@@ -3683,8 +3693,8 @@ public machine review_static_interrupt_helpers(
     registrations: @[InterruptRegistrationRow],
     selections: @[InterruptMachineSelectionRow],
     helpers: @[InterruptHelperAppRow],
-    matched_flags_scratch: @mutable [bool]
-) -> bool
+    matched_flags_scratch: @mutable [bool8]
+) -> bool8
     requires helpers.length <= matched_flags_scratch.length {
     match has_duplicate_helper_slot(helpers, 0u64) {
         true -> false,
@@ -3703,7 +3713,7 @@ machine verify_interrupt_helper_bodies(
     helpers: @[InterruptHelperAppRow],
     idx: u64,
     bodies: @[CallbackBodyDeclRow]
-) -> bool
+) -> bool8
     requires idx <= helpers.length
     terminates by helpers.length - idx {
     transition idx < helpers.length {
@@ -3711,7 +3721,7 @@ machine verify_interrupt_helper_bodies(
         true -> {
             let helper: InterruptHelperAppRow = helpers[idx];
             let body_res: BodyLookupResult = find_unique_callback_body(bodies, 0u64, helper.body_declaration_id, @helper.body_contract_digest, 0u64, 0u64);
-            let ok: bool = body_res.unique && helper.write_frame_ok && sync_digest32_eq(
+            let ok: bool8 = body_res.unique && helper.write_frame_ok && sync_digest32_eq(
                 @helper.committed_published_contract_digest,
                 @helper.body_contract_digest,
                 0u64
@@ -3731,7 +3741,7 @@ machine verify_registration_callbacks(
     reg_callbacks: @[InterruptRegistrationCallbackRow],
     inbounds: @[CallbackInboundBoundaryRow],
     bodies: @[CallbackBodyDeclRow]
-) -> bool
+) -> bool8
     requires reg.callback_count == reg.registrar_selection_count
     requires reg.registrar_selection_start <= selections.length && reg.registrar_selection_count <= selections.length - reg.registrar_selection_start
     requires reg.callback_start <= reg_callbacks.length && reg.callback_count <= reg_callbacks.length - reg.callback_start
@@ -3757,12 +3767,12 @@ machine verify_registration_callbacks(
                                 0u64,
                                 0u64
                             );
-                            let sel_ok: bool = interrupt_selection_matches(
+                            let sel_ok: bool8 = interrupt_selection_matches(
                                 @selections[reg.registrar_selection_start + cb_offset],
                                 cb.body_identity_id,
                                 @cb.body_contract_digest
                             );
-                            let ok: bool = body_res.unique && sel_ok && inb.identity_digest == cb.requirement_digest && sync_digest32_eq(
+                            let ok: bool8 = body_res.unique && sel_ok && inb.identity_digest == cb.requirement_digest && sync_digest32_eq(
                                 @inb.source_contract_digest,
                                 @cb.published_contract_digest,
                                 0u64
@@ -3786,14 +3796,14 @@ machine verify_interrupt_registrations_loop(
     reg_callbacks: @[InterruptRegistrationCallbackRow],
     inbounds: @[CallbackInboundBoundaryRow],
     bodies: @[CallbackBodyDeclRow]
-) -> bool
+) -> bool8
     requires idx <= registrations.length
     terminates by registrations.length - idx {
     transition idx < registrations.length {
         false -> true,
         true -> {
             let reg: InterruptRegistrationRow = registrations[idx];
-            let ranges_ok: bool = reg.callback_count == reg.registrar_selection_count && reg.registrar_selection_start <= selections.length && reg.registrar_selection_count <= selections.length - reg.registrar_selection_start
+            let ranges_ok: bool8 = reg.callback_count == reg.registrar_selection_count && reg.registrar_selection_start <= selections.length && reg.registrar_selection_count <= selections.length - reg.registrar_selection_start
                 && reg.callback_start <= reg_callbacks.length && reg.callback_count <= reg_callbacks.length - reg.callback_start;
             match !ranges_ok {
                 true -> false,
@@ -3811,7 +3821,7 @@ machine verify_interrupt_registrations_loop(
 // validates sealing, helper call/selection correspondence, unique helper bodies
 // with write-frame commitment, and 1-to-1 installed interrupt registration callbacks.
 public machine review_static_interrupt_scope(
-    sealing_valid: bool,
+    sealing_valid: bool8,
     calls: @[InterruptHelperCallRow],
     registrations: @[InterruptRegistrationRow],
     selections: @[InterruptMachineSelectionRow],
@@ -3819,8 +3829,8 @@ public machine review_static_interrupt_scope(
     reg_callbacks: @[InterruptRegistrationCallbackRow],
     inbounds: @[CallbackInboundBoundaryRow],
     bodies: @[CallbackBodyDeclRow],
-    matched_flags_scratch: @mutable [bool]
-) -> bool
+    matched_flags_scratch: @mutable [bool8]
+) -> bool8
     requires helpers.length <= matched_flags_scratch.length {
     registrations.length > 0u64 && sealing_valid && review_static_interrupt_helpers(calls, registrations, selections, helpers, matched_flags_scratch)
         && verify_interrupt_helper_bodies(helpers, 0u64, bodies) && verify_interrupt_registrations_loop(
@@ -3841,25 +3851,25 @@ public data AllowedUnsafeAtomRow [copy] {
 }
 
 public data PureCallbackContractInput [copy] {
-    caller_holds_tokens: bool;
-    envelope_suspends: bool;
-    envelope_blocks: bool;
-    envelope_invocations_empty: bool;
-    envelope_termination_ok: bool;
-    proof_may_suspend: bool;
-    proof_may_block: bool;
-    proof_synchronous_entries_empty: bool;
-    proof_terminates: bool;
-    proof_termination_premises_empty: bool;
-    has_trap_crash_route: bool;
-    touches_linear_sync_token: bool;
+    caller_holds_tokens: bool8;
+    envelope_suspends: bool8;
+    envelope_blocks: bool8;
+    envelope_invocations_empty: bool8;
+    envelope_termination_ok: bool8;
+    proof_may_suspend: bool8;
+    proof_may_block: bool8;
+    proof_synchronous_entries_empty: bool8;
+    proof_terminates: bool8;
+    proof_termination_premises_empty: bool8;
+    has_trap_crash_route: bool8;
+    touches_linear_sync_token: bool8;
 }
 
 machine reach_contains_service_id(
     reach: @[u64],
     target_service_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= reach.length
     terminates by reach.length - scan_index {
     match scan_index == reach.length {
@@ -3877,15 +3887,15 @@ machine service_id_is_allowed_atom_or_parent(
     reach: @[u64],
     allowed_atoms: @[AllowedUnsafeAtomRow],
     atom_index: u64
-) -> bool
+) -> bool8
     requires atom_index <= allowed_atoms.length
     terminates by allowed_atoms.length - atom_index {
     match atom_index == allowed_atoms.length {
         true -> false,
         false -> {
             let entry: AllowedUnsafeAtomRow = allowed_atoms[atom_index];
-            let matches_atom: bool = service_id == entry.atom_service_id;
-            let matches_parent_with_atom: bool = service_id == entry.parent_service_id && reach_contains_service_id(reach, entry.atom_service_id, 0u64);
+            let matches_atom: bool8 = service_id == entry.atom_service_id;
+            let matches_parent_with_atom: bool8 = service_id == entry.parent_service_id && reach_contains_service_id(reach, entry.atom_service_id, 0u64);
             match matches_atom || matches_parent_with_atom {
                 true -> true,
                 false -> service_id_is_allowed_atom_or_parent(service_id, reach, allowed_atoms, atom_index + 1u64)
@@ -3897,9 +3907,9 @@ machine service_id_is_allowed_atom_or_parent(
 machine reach_is_pure_for_callback(
     reach: @[u64],
     allowed_atoms: @[AllowedUnsafeAtomRow],
-    caller_holds_tokens: bool,
+    caller_holds_tokens: bool8,
     reach_index: u64
-) -> bool
+) -> bool8
     requires reach_index <= reach.length
     terminates by reach.length - reach_index {
     match caller_holds_tokens {
@@ -3926,11 +3936,11 @@ public machine pure_callback_contract_admitted(
     envelope_reach: @[u64],
     published_ceiling: @[u64],
     allowed_atoms: @[AllowedUnsafeAtomRow]
-) -> bool {
-    let base_ok: bool = !input.envelope_suspends && !input.envelope_blocks && input.envelope_invocations_empty && input.envelope_termination_ok
+) -> bool8 {
+    let base_ok: bool8 = !input.envelope_suspends && !input.envelope_blocks && input.envelope_invocations_empty && input.envelope_termination_ok
         && !input.proof_may_suspend && !input.proof_may_block && input.proof_synchronous_entries_empty && input.proof_terminates && input.proof_termination_premises_empty
         && !input.touches_linear_sync_token;
-    let trap_ok: bool = !input.caller_holds_tokens || !input.has_trap_crash_route;
+    let trap_ok: bool8 = !input.caller_holds_tokens || !input.has_trap_crash_route;
     base_ok && trap_ok && reach_is_pure_for_callback(envelope_reach, allowed_atoms, input.caller_holds_tokens, 0u64) && reach_is_pure_for_callback(
         published_ceiling,
         allowed_atoms,
@@ -3943,14 +3953,14 @@ public machine pure_callback_contract_admitted(
 
 public data SyncRequirementNode [copy] {
     boundary_id: u64;
-    is_local_provider: bool;
+    is_local_provider: bool8;
     entry_service_start: u64;
     entry_service_count: u64;
 }
 
 public data SyncServiceEdge [copy] {
     service_id: u64;
-    service_exists: bool;
+    service_exists: bool8;
     child_requirement_index: u64;
 }
 
@@ -4001,7 +4011,7 @@ machine dfs_closure_loop(
     frame_edges: @mutable [u64],
     depth: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires requirements.length <= visit_state.length
     requires requirements.length <= frame_nodes.length
     requires requirements.length <= frame_edges.length
@@ -4090,7 +4100,7 @@ public machine local_provider_choice_acyclic_closure(
     visit_state_scratch: @mutable [u8],
     frame_node_scratch: @mutable [u64],
     frame_edge_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires requirements.length <= visit_state_scratch.length
     requires requirements.length <= frame_node_scratch.length
     requires requirements.length <= frame_edge_scratch.length {
@@ -4124,11 +4134,11 @@ public machine local_provider_choice_acyclic_closure(
 // accepts closed descriptors directly, or accepts a reachable invocation strictly
 // when `targets_are_resolved` is true and target kind is `CALLBACK_TARGET_CALLABLE`.
 public machine callback_target_descriptors_admitted(
-    has_closed_descriptors: bool,
-    has_reachable_operation: bool,
-    targets_are_resolved: bool,
+    has_closed_descriptors: bool8,
+    has_reachable_operation: bool8,
+    targets_are_resolved: bool8,
     target_kind: u8
-) -> bool {
+) -> bool8 {
     has_closed_descriptors || (has_reachable_operation && targets_are_resolved && target_kind == CALLBACK_TARGET_CALLABLE)
 }
 
@@ -4136,15 +4146,15 @@ public machine callback_target_descriptors_admitted(
 
 public data ServiceWaitWakeRow [copy] {
     service_id: u64;
-    is_wait_wake: bool;
-    has_wait_wake_parent: bool;
+    is_wait_wake: bool8;
+    has_wait_wake_parent: bool8;
 }
 
 machine service_non_wait_wake(
     services: @[ServiceWaitWakeRow],
     service_id: u64,
     service_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires service_index <= services.length
     terminates by services.length - service_index {
@@ -4164,7 +4174,7 @@ machine reach_has_no_wait_wake(
     reach: @[u64],
     services: @[ServiceWaitWakeRow],
     reach_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires reach_index <= reach.length
     terminates by reach.length - reach_index {
@@ -4191,9 +4201,9 @@ public machine pure_callback_contract_admitted_non_waiting(
     published_ceiling: @[u64],
     published_sync_entries: @[u64],
     services: @[ServiceWaitWakeRow]
-) -> bool
+) -> bool8
     reaches none {
-    let base_ok: bool = !input.envelope_suspends && !input.envelope_blocks && !input.proof_may_suspend && !input.proof_may_block && input.envelope_termination_ok
+    let base_ok: bool8 = !input.envelope_suspends && !input.envelope_blocks && !input.proof_may_suspend && !input.proof_may_block && input.envelope_termination_ok
         && input.proof_terminates && !input.touches_linear_sync_token;
     match !base_ok {
         true -> false,

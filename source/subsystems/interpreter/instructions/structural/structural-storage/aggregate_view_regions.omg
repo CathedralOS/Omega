@@ -21,12 +21,12 @@ public data AggregateViewRegion [copy] {
 public data SelectedSubregion [copy] {
     byte_offset: u64;
     byte_length: u64;
-    is_scalar: bool;
+    is_scalar: bool8;
 }
 
 public data SingleFragmentMatch [copy] {
     fragment_count: u64;
-    addressable_cell: bool;
+    addressable_cell: bool8;
     fragment_bit_offset: u64;
     source_bit_offset: u64;
     fragment_bit_length: u64;
@@ -40,7 +40,7 @@ public data TranslatedAggregateRegion [copy] {
 }
 
 public data BitOverlapResult [copy] {
-    overlaps: bool;
+    overlaps: bool8;
     overlap_start_bit: u64;
     overlap_bit_length: u64;
 }
@@ -49,7 +49,7 @@ public machine aggregate_view_region_fits(
     view_region: AggregateViewRegion,
     declared_view_size: u64,
     declared_backing_size: u64
-) -> bool {
+) -> bool8 {
     view_region.byte_length == declared_view_size && view_region.byte_length <= declared_backing_size && view_region.byte_offset <= declared_backing_size - view_region.byte_length
 }
 
@@ -57,7 +57,7 @@ public machine single_fragment_matches_direct_scalar_cell(
     translated_byte_offset: u64,
     selected_byte_length: u64,
     fragment: SingleFragmentMatch
-) -> bool {
+) -> bool8 {
     let max_bytes_for_bits: u64 = U64_MAXIMUM / 8u64;
     match translated_byte_offset <= max_bytes_for_bits && selected_byte_length <= max_bytes_for_bits {
         false -> false,
@@ -74,8 +74,8 @@ public machine translate_aggregate_view_region(
     selected_subregion: SelectedSubregion,
     fragment_match: SingleFragmentMatch
 ) -> TranslatedAggregateRegion {
-    let fits_backing: bool = aggregate_view_region_fits(view_region, declared_view_size, declared_backing_size);
-    let fits_view: bool = selected_subregion.byte_length <= view_region.byte_length && selected_subregion.byte_offset <= view_region.byte_length - selected_subregion.byte_length;
+    let fits_backing: bool8 = aggregate_view_region_fits(view_region, declared_view_size, declared_backing_size);
+    let fits_view: bool8 = selected_subregion.byte_length <= view_region.byte_length && selected_subregion.byte_offset <= view_region.byte_length - selected_subregion.byte_length;
     match fits_backing && fits_view && view_region.byte_offset <= U64_MAXIMUM - selected_subregion.byte_offset {
         false -> TranslatedAggregateRegion {
                 tip_kind: AGGREGATE_TIP_INVALID,

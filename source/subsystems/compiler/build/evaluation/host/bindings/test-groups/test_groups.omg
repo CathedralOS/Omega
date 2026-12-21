@@ -15,7 +15,7 @@ use test_fixtures.omg;
 
 public machine valid_test_group_tag(
     tag: @[u8]
-) -> bool {
+) -> bool8 {
     |bytes|::non_empty(tag) && |bytes|::valid_utf8(tag) && |bytes|::no_nul(tag)
 }
 
@@ -36,7 +36,7 @@ public const ENGINE_CONFIG_UNKNOWN_GROUP: u8 = 4u8;
 public data DecodedEngineConfig [copy] {
     status: u8;
     target_code: u64;
-    is_native: bool;
+    is_native: bool8;
     policy: u8;
 }
 
@@ -47,14 +47,14 @@ public data TestTargetEngineRow [copy] {
 }
 
 public data UpsertEngineResult [copy] {
-    ok: bool;
+    ok: bool8;
     updated_count: u64;
-    inserted_new: bool;
+    inserted_new: bool8;
 }
 
 public machine decode_test_engine_config(
     target_code: u64,
-    target_is_known: bool,
+    target_is_known: bool8,
     engine_code: u64,
     policy_code: u64
 ) -> DecodedEngineConfig {
@@ -110,8 +110,7 @@ machine locate(
     search: |settings|::Search
 ) -> |settings|::Search
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor == rows.length || search.invalid {
         true -> search,
         false -> locate(rows, target, cursor + 1, |settings|::observe(search, cursor + 1, rows[cursor].target_code, target))
@@ -125,8 +124,7 @@ machine shift_engine_rows_right(
 )
     requires cursor_index < rows.length
     requires insert_index <= cursor_index
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     match cursor_index > insert_index {
         true -> {
             rows[cursor_index] = rows[cursor_index - 1u64];
@@ -138,7 +136,7 @@ machine shift_engine_rows_right(
 
 public machine apply_engine_policy(
     row: TestTargetEngineRow,
-    is_native: bool,
+    is_native: bool8,
     policy: u8
 ) -> TestTargetEngineRow {
     match is_native {
@@ -159,12 +157,11 @@ public machine upsert_test_target_engine(
     rows: @mutable [TestTargetEngineRow],
     row_count: u64,
     target_code: u64,
-    is_native: bool,
+    is_native: bool8,
     policy: u8
 ) -> UpsertEngineResult
     requires row_count <= rows.length
-    ensures result.updated_count <= rows.length
-{
+    ensures result.updated_count <= rows.length {
     let refused: UpsertEngineResult = UpsertEngineResult { updated_count: row_count, .. };
     let slot: |settings|::Search = locate(@rows[..row_count], target_code, 0, |settings|::Search { .. });
     let index: u64 = slot.index;
@@ -194,7 +191,7 @@ public machine upsert_test_target_engine(
 public machine test_groups_validate_fixture_request(
     setting: u64,
     path_length: u64,
-    path_is_canonical_relative: bool,
+    path_is_canonical_relative: bool8,
     maximum_segment_length: u64,
     payload_length: u64
 ) -> u8 {
@@ -203,13 +200,13 @@ public machine test_groups_validate_fixture_request(
 
 public machine test_groups_valid_group_tag(
     tag: @[u8]
-) -> bool {
+) -> bool8 {
     valid_test_group_tag(tag)
 }
 
 public machine test_groups_apply_engine_policy(
     row: TestTargetEngineRow,
-    is_native: bool,
+    is_native: bool8,
     policy: u8
 ) -> TestTargetEngineRow {
     apply_engine_policy(row, is_native, policy)

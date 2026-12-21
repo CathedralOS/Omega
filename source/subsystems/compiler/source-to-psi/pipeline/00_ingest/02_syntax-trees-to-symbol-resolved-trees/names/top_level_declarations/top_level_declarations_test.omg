@@ -21,8 +21,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -308,7 +308,7 @@ machine insert_template_subjects_reverse_step(
         true -> {},
         false -> {
             let item_index: u64 = remaining - 1u64;
-            let ok: bool = |declaration_child_matching|::template_subjects_insert(table, item_index, (item_index + 10u64) as u32);
+            let ok: bool8 = |declaration_child_matching|::template_subjects_insert(table, item_index, (item_index + 10u64) as u32);
             assert_equal_bool(ok, true);
             insert_template_subjects_reverse_step(table, item_index)
         }

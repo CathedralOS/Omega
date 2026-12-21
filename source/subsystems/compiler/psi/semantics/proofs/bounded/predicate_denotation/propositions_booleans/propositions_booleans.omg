@@ -38,8 +38,8 @@ public data BoolEvalResult [copy] {
 }
 
 public data DiscriminantBranches [copy] {
-    zero_is_self_id: bool;
-    one_is_self_id: bool;
+    zero_is_self_id: bool8;
+    one_is_self_id: bool8;
 }
 
 // 1:1 with `booleans.rs::boolean_eval` over arbitrarily many topologically ordered
@@ -157,12 +157,12 @@ public machine eval_boolean_expr(
 
 // 1:1 with `booleans.rs::boolean_negation_to_complement` classification.
 public machine classify_negation_to_complement(
-    codomain_is_falsehood: bool,
-    codomain_has_free_var0: bool,
-    carriers_are_two: bool,
-    left_terms_equal: bool,
-    dom_right_is_one: bool,
-    goal_right_is_one: bool
+    codomain_is_falsehood: bool8,
+    codomain_has_free_var0: bool8,
+    carriers_are_two: bool8,
+    left_terms_equal: bool8,
+    dom_right_is_one: bool8,
+    goal_right_is_one: bool8
 ) -> u64 {
     transition !codomain_is_falsehood || codomain_has_free_var0 || !carriers_are_two || !left_terms_equal {
         true -> NEG_COMP_NONE,
@@ -183,7 +183,7 @@ public machine classify_negation_to_complement(
 // 1:1 with `booleans.rs::compare_branch_hypothesis` relation mapping.
 public machine compare_branch_relation_kind(
     cmp_decl: u64,
-    is_one: bool
+    is_one: bool8
 ) -> u64 {
     transition cmp_decl == CMP_EQ_BOOL {
         true -> {
@@ -220,7 +220,7 @@ public machine compare_branch_relation_kind(
 public machine rewrite_variable_index(
     var_idx: u64,
     depth: u64,
-    is_binder_mode: bool
+    is_binder_mode: bool8
 ) -> u64 {
     transition is_binder_mode && var_idx >= depth && var_idx < 18446744073709551615u64 {
         true -> {
@@ -232,7 +232,7 @@ public machine rewrite_variable_index(
 
 // 1:1 with `booleans.rs::two_identity_discriminant` branch layout.
 public machine two_identity_discriminant_branches(
-    pl_lit: bool
+    pl_lit: bool8
 ) -> DiscriminantBranches {
     transition pl_lit {
         true -> DiscriminantBranches { zero_is_self_id: false, one_is_self_id: true },

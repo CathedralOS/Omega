@@ -10,7 +10,7 @@ public trait StructuralCleanupWireTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -173,7 +173,7 @@ public machine test_owned_path_transfer_and_proof_bytes()
         left: @[u8],
         right: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= left.length
         requires length <= right.length
         terminates by length {
@@ -216,7 +216,7 @@ public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
         claims: u64,
         proofs: u64,
         expected: u8
-    ) -> bool
+    ) -> bool8
         requires claims <= 1
         requires proofs <= 1 {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
@@ -236,7 +236,7 @@ public machine test_owned_cleanup_refuses_partial_and_malformed_rows()
     machine reject_prefixes(
         input: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= input.length
         terminates by length {
         transition {

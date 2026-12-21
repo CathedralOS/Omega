@@ -28,7 +28,7 @@ public data StepEntry [copy] {
 public data OpRecord [copy] {
     block_id: u64;
     ordinal: u64;
-    is_release_reference: bool;
+    is_release_reference: bool8;
     source_slot: u64;
     step_start: u64;
     step_count: u64;
@@ -38,18 +38,18 @@ public data BlockRecord [copy] {
     block_id: u64;
     op_start: u64;
     op_count: u64;
-    is_eliminate_empty: bool;
+    is_eliminate_empty: bool8;
     elim_source_slot: u64;
     elim_step_start: u64;
     elim_step_count: u64;
-    elim_proved_empty: bool;
+    elim_proved_empty: bool8;
 }
 
 public data SlotBinding [copy] {
     slot_id: u64;
-    is_write_only_borrow: bool;
+    is_write_only_borrow: bool8;
     structural_type: u64;
-    is_actual_slot: bool;
+    is_actual_slot: bool8;
 }
 
 public data EstablishedCaseFact [copy] {
@@ -68,29 +68,29 @@ public data MachineRecord [copy] {
     block_count: u64;
     slot_start: u64;
     slot_count: u64;
-    availability_complete: bool;
-    has_unavailable: bool;
+    availability_complete: bool8;
+    has_unavailable: bool8;
 }
 
 public data MachineScan [copy] {
-    relevant: bool;
-    has_eliminate_empty: bool;
-    needs_descriptor_analysis: bool;
+    relevant: bool8;
+    has_eliminate_empty: bool8;
+    needs_descriptor_analysis: bool8;
 }
 
 public data SlotLookup [copy] {
-    found: bool;
+    found: bool8;
     structural_type: u64;
 }
 
 public data ValidationOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     code: u32;
-    descriptor_analysis_used: bool;
+    descriptor_analysis_used: bool8;
 }
 
 public machine outcome_ok(
-    descriptor_analysis_used: bool
+    descriptor_analysis_used: bool8
 ) -> ValidationOutcome {
     ValidationOutcome {
         ok: true,
@@ -101,7 +101,7 @@ public machine outcome_ok(
 
 public machine outcome_err(
     code: u32,
-    descriptor_analysis_used: bool
+    descriptor_analysis_used: bool8
 ) -> ValidationOutcome {
     ValidationOutcome {
         ok: false,
@@ -114,7 +114,7 @@ public machine has_case_step(
     steps: @[StepEntry],
     start: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     match start > steps.length {
         true -> false,
         false ->
@@ -129,7 +129,7 @@ public machine has_case_step(
         start: u64,
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= steps.length
         requires count <= steps.length - start
         requires idx <= count
@@ -150,7 +150,7 @@ public machine has_case_step(
 public machine is_case_release(
     op: OpRecord,
     steps: @[StepEntry]
-) -> bool {
+) -> bool8 {
     match op.is_release_reference {
         false -> false,
         true -> has_case_step(steps, op.step_start, op.step_count)
@@ -186,7 +186,7 @@ public machine scan_machine(
         op_start: u64,
         op_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires op_start <= ops.length
         requires op_count <= ops.length - op_start
         requires idx <= op_count
@@ -210,8 +210,8 @@ public machine scan_machine(
         block_start: u64,
         block_count: u64,
         idx: u64,
-        has_elim: bool,
-        needs_desc: bool
+        has_elim: bool8,
+        needs_desc: bool8
     ) -> MachineScan
         requires block_start <=
         blocks.length
@@ -227,12 +227,12 @@ public machine scan_machine(
                 },
             false -> {
                 let blk: BlockRecord = blocks[block_start + idx];
-                let next_has_elim: bool = has_elim || blk.is_eliminate_empty;
-                let elim_needs_desc: bool = match blk.is_eliminate_empty {
+                let next_has_elim: bool8 = has_elim || blk.is_eliminate_empty;
+                let elim_needs_desc: bool8 = match blk.is_eliminate_empty {
                     false -> false,
                     true -> has_case_step(steps, blk.elim_step_start, blk.elim_step_count)
                 };
-                let ops_need_desc: bool = match needs_desc || elim_needs_desc {
+                let ops_need_desc: bool8 = match needs_desc || elim_needs_desc {
                     true -> true,
                     false ->
                         match blk.op_start > ops.length {
@@ -244,7 +244,7 @@ public machine scan_machine(
                                 }
                         }
                 };
-                let next_needs_desc: bool = needs_desc || elim_needs_desc || ops_need_desc;
+                let next_needs_desc: bool8 = needs_desc || elim_needs_desc || ops_need_desc;
                 walk_blocks(blocks, ops, steps, block_start, block_count, idx + 1u64, next_has_elim, next_needs_desc)
             }
         }
@@ -293,7 +293,7 @@ public machine is_write_only_slot(
     mach: MachineRecord,
     slots: @[SlotBinding],
     slot_id: u64
-) -> bool {
+) -> bool8 {
     match mach.slot_start > slots.length {
         true -> false,
         false ->
@@ -309,7 +309,7 @@ public machine is_write_only_slot(
         count: u64,
         idx: u64,
         slot_id: u64
-    ) -> bool
+    ) -> bool8
         requires start <= slots.length
         requires count <= slots.length - start
         requires idx <= count
@@ -337,7 +337,7 @@ public machine cases_established_with_root(
     root_type: u64,
     step_start: u64,
     step_count: u64
-) -> bool {
+) -> bool8 {
     match step_start > steps.length {
         true -> false,
         false ->
@@ -357,7 +357,7 @@ public machine cases_established_with_root(
         root_type: u64,
         prefix_len: u64,
         case_id: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= facts.length
         terminates by facts.length - idx {
         match idx >= facts.length {
@@ -384,7 +384,7 @@ public machine cases_established_with_root(
         step_start: u64,
         step_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires step_start <= steps.length
         requires step_count <= steps.length - step_start
         requires idx <= step_count
@@ -413,9 +413,9 @@ public machine validate_case_path_foundations(
     ops: @[OpRecord],
     steps: @[StepEntry],
     facts: @[EstablishedCaseFact],
-    descriptor_closure_complete: bool
+    descriptor_closure_complete: bool8
 ) -> ValidationOutcome {
-    let desc_used: bool = module_needs_descriptor(machines, blocks, ops, steps, 0u64);
+    let desc_used: bool8 = module_needs_descriptor(machines, blocks, ops, steps, 0u64);
     validate_machines(machines, slots, blocks, ops, steps, facts, descriptor_closure_complete, desc_used, 0u64)
 
     machine module_needs_descriptor(
@@ -424,7 +424,7 @@ public machine validate_case_path_foundations(
         ops: @[OpRecord],
         steps: @[StepEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= machines.length
         terminates by machines.length - idx {
         match idx >= machines.length {
@@ -445,8 +445,8 @@ public machine validate_case_path_foundations(
         ops: @[OpRecord],
         steps: @[StepEntry],
         facts: @[EstablishedCaseFact],
-        descriptor_closure_complete: bool,
-        desc_used: bool,
+        descriptor_closure_complete: bool8,
+        desc_used: bool8,
         op_start: u64,
         op_count: u64,
         idx: u64
@@ -466,7 +466,7 @@ public machine validate_case_path_foundations(
                             true -> outcome_err(ERR_RELEASE_ORDINAL_OVERFLOW, desc_used),
                             false -> {
                                 let root_lookup: SlotLookup = lookup_slot_type(mach, slots, op.source_slot);
-                                let established: bool = match descriptor_closure_complete && root_lookup.found {
+                                let established: bool8 = match descriptor_closure_complete && root_lookup.found {
                                     false -> false,
                                     true ->
                                         cases_established_with_root(
@@ -511,8 +511,8 @@ public machine validate_case_path_foundations(
         ops: @[OpRecord],
         steps: @[StepEntry],
         facts: @[EstablishedCaseFact],
-        descriptor_closure_complete: bool,
-        desc_used: bool,
+        descriptor_closure_complete: bool8,
+        desc_used: bool8,
         block_start: u64,
         block_count: u64,
         idx: u64
@@ -568,8 +568,8 @@ public machine validate_case_path_foundations(
                                                         match blk.op_count > 4294967295u64 {
                                                             true -> outcome_err(ERR_ELIM_ORDINAL_OVERFLOW, desc_used),
                                                             false -> {
-                                                                let needs_case_check: bool = has_case_step(steps, blk.elim_step_start, blk.elim_step_count);
-                                                                let ok_cases: bool = match needs_case_check {
+                                                                let needs_case_check: bool8 = has_case_step(steps, blk.elim_step_start, blk.elim_step_count);
+                                                                let ok_cases: bool8 = match needs_case_check {
                                                                     false -> true,
                                                                     true ->
                                                                         match descriptor_closure_complete {
@@ -624,8 +624,8 @@ public machine validate_case_path_foundations(
         ops: @[OpRecord],
         steps: @[StepEntry],
         facts: @[EstablishedCaseFact],
-        descriptor_closure_complete: bool,
-        desc_used: bool,
+        descriptor_closure_complete: bool8,
+        desc_used: bool8,
         idx: u64
     ) -> ValidationOutcome
         requires idx <= machines.length

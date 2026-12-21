@@ -116,7 +116,7 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -3298,8 +3298,8 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
     machine descends(
         program: @|lpir|::LoweredProgram,
         call: u32,
-        proved: bool
-    ) -> bool {
+        proved: bool8
+    ) -> bool8 {
         mutable graph: |progress|::CallGraph;
         mutable verdict: |cverdict|::CheckedProgramVerdict;
         |cverdict|::init_checked_verdict(@mutable verdict);
@@ -3808,7 +3808,7 @@ public machine test_parameter_carrier_discharges_exactly_the_indices_it_covers()
     machine check(
         index_type: u32,
         length: u64,
-        safe: bool
+        safe: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8045,10 +8045,10 @@ public machine test_affine_offset_length_guard_discharges_windowed_reads_and_wri
     check_case(false, 3u64, 1u64, false);
 
     machine check_case(
-        mutable_write: bool,
+        mutable_write: bool8,
         stride_offset: u64,
         add_policy: u64,
-        expect_admitted: bool
+        expect_admitted: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8151,9 +8151,9 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
     check_peer_length_window(false);
 
     machine check_diff_guard(
-        invert_lt: bool,
+        invert_lt: bool8,
         stride_offset: u64,
-        expect_admitted: bool
+        expect_admitted: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8233,7 +8233,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
     }
 
     machine check_branch_sum_window(
-        with_guard: bool
+        with_guard: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8310,7 +8310,7 @@ public machine test_difference_form_branch_bounds_and_peer_slice_windows()
     }
 
     machine check_peer_length_window(
-        with_equal_lengths: bool
+        with_equal_lengths: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8406,7 +8406,7 @@ public machine test_temporary_window_loan_retirement_and_refusal()
     run_window_beside_sibling(false);
 
     machine run_sequential_window_calls(
-        bind_window_to_local: bool
+        bind_window_to_local: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8497,7 +8497,7 @@ public machine test_temporary_window_loan_retirement_and_refusal()
     }
 
     machine run_window_beside_sibling(
-        value_storage_sibling: bool
+        value_storage_sibling: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8607,7 +8607,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
     run_peer_slice_read(false);
 
     machine run_guarded_field_read(
-        overwrite_before_read: bool
+        overwrite_before_read: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8695,7 +8695,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
     }
 
     machine run_peer_slice_read(
-        with_equal_lengths: bool
+        with_equal_lengths: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -8916,7 +8916,7 @@ public machine test_symbolic_subslice_window_length_relations()
     }
 
     machine run_prefix_window_eq(
-        matching_length: bool
+        matching_length: bool8
     )
         crashes? Trap {
         mutable program: |lpir|::LoweredProgram;
@@ -9087,7 +9087,7 @@ public machine test_negative_edge_difference_bounds_and_indexed_sums()
             _ -> |lpir|::OP_GT
         };
         let cond: u32 = |lpir|::append_inst(@mutable program, check_diff, cmp_op, |lowered_types|::TYPE_BOOL, cmp_lhs, rem, 0u64);
-        let positive_body: bool = mode == 3u8 || mode == 5u8;
+        let positive_body: bool8 = mode == 3u8 || mode == 5u8;
         match positive_body {
             true -> |lpir|::set_block_terminator(@mutable program, check_diff, |lpir|::TERM_BRANCH, cond, 0u32, body, exit),
             false -> |lpir|::set_block_terminator(@mutable program, check_diff, |lpir|::TERM_BRANCH, cond, 0u32, exit, body)
@@ -9136,7 +9136,7 @@ public machine test_negative_edge_difference_bounds_and_indexed_sums()
 
         mutable verdict: |cverdict|::CheckedProgramVerdict;
         |checker|::check_lowered_program(@program, @mutable verdict);
-        let expected_ok: bool = mode <= 3u8;
+        let expected_ok: bool8 = mode <= 3u8;
         require_ok(|checker|::is_admitted(@verdict) == expected_ok);
         match {
             mode == 4u8 -> require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS),
@@ -9253,7 +9253,7 @@ public machine test_length_difference_order_and_call_site_sum_sub_contracts()
 
         |lpir|::init_lowered_program(@mutable program);
 
-        let is_scalar_wrap: bool = mode == 4u8;
+        let is_scalar_wrap: bool8 = mode == 4u8;
         let callee_first_ty: u32 = match is_scalar_wrap {
             true -> |lowered_types|::TYPE_U64,
             false -> view_ty
@@ -9263,7 +9263,7 @@ public machine test_length_difference_order_and_call_site_sum_sub_contracts()
         let callee_idx: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
         let callee_entry: u32 = |lpir|::append_block(@mutable program);
         |lpir|::set_block_terminator(@mutable program, callee_entry, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-        let strict_callee: bool = mode == 1u8 || mode == 2u8 || mode == 3u8;
+        let strict_callee: bool8 = mode == 1u8 || mode == 2u8 || mode == 3u8;
         program.comparisons[0u64] = |lpir|::ParameterComparison {
             owner: 0u64,
             carrier: |lowered_types|::TYPE_U64,
@@ -9432,7 +9432,7 @@ public machine test_length_difference_order_and_call_site_sum_sub_contracts()
 
         mutable verdict: |cverdict|::CheckedProgramVerdict;
         |checker|::check_lowered_program(@program, @mutable verdict);
-        let expected_ok: bool = mode <= 2u8;
+        let expected_ok: bool8 = mode <= 2u8;
         require_ok(|checker|::is_admitted(@verdict) == expected_ok);
         match !expected_ok {
             true -> require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION),
@@ -9692,7 +9692,7 @@ public machine test_scalar_guard_not_equal_twins()
         local_start: 0u32,
         local_count: 1u32
     };
-    let guard_ok: bool = |lpir|::append_guard(
+    let guard_ok: bool8 = |lpir|::append_guard(
         @mutable program,
         |lpir|::EntryGuard {
             machine_id: 1u32,
@@ -9709,7 +9709,7 @@ public machine test_scalar_guard_not_equal_twins()
     let b_caller: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b_caller);
     let arg_val: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 10u64);
-    let arg_ok: bool = |lpir|::append_arg(@mutable program, arg_val);
+    let arg_ok: bool8 = |lpir|::append_arg(@mutable program, arg_val);
     let call_val: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CALL, |lowered_types|::TYPE_I32, 1u32, 0u32, 1u64);
     |lpir|::set_block_terminator(@mutable program, b_caller, |lpir|::TERM_RETURN, call_val, 0u32, 0u32, 0u32);
     program.machines[1] = |lpir|::LoweredMachine {
@@ -9831,9 +9831,9 @@ public machine test_const_byte_array_init_qualification_twins()
     let b0: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0u32, 0u32, 27u64);
     let b1: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0u32, 0u32, 91u64);
     let b2: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0u32, 0u32, 72u64);
-    let ok0: bool = |lpir|::append_arg(@mutable program, b0);
-    let ok1: bool = |lpir|::append_arg(@mutable program, b1);
-    let ok2: bool = |lpir|::append_arg(@mutable program, b2);
+    let ok0: bool8 = |lpir|::append_arg(@mutable program, b0);
+    let ok1: bool8 = |lpir|::append_arg(@mutable program, b1);
+    let ok2: bool8 = |lpir|::append_arg(@mutable program, b2);
     let raw: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_ARRAY_INIT, arr, 0u32, 3u32, 0u64);
     let cast: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, arr, raw, 0u32, 3u64);
     require_ok(ok0 && ok1 && ok2 && b0 == 1u32 && b1 == 2u32 && b2 == 3u32 && raw == 4u32 && cast == 5u32);
@@ -10281,7 +10281,7 @@ public machine test_midpoint_call_argument_bounds()
 }
 
 machine check_midpoint_bounds(
-    check_calls: bool
+    check_calls: bool8
 )
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram;
@@ -10481,7 +10481,7 @@ public machine test_window_over_mismatched_borrow_refuses()
 
 machine run_policy_record_loan_test(
     field_kind: u8,
-    include_ref_field: bool
+    include_ref_field: bool8
 )
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram;
@@ -10599,8 +10599,8 @@ machine run_policy_record_loan_test(
 }
 
 machine run_window_over_borrow_test(
-    save_borrow_to_local: bool,
-    mismatch_access: bool
+    save_borrow_to_local: bool8,
+    mismatch_access: bool8
 )
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram;
@@ -10741,9 +10741,9 @@ public machine test_array_length_entry_range_twins()
 }
 
 machine run_array_length_comparison_case(
-    use_mutable_ref: bool,
+    use_mutable_ref: bool8,
     guard_op: u8,
-    expect_admitted: bool
+    expect_admitted: bool8
 )
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram;
@@ -10847,7 +10847,7 @@ machine run_array_length_comparison_case(
 machine run_array_length_entry_range_case(
     required_min: i128,
     required_max: i128,
-    expect_admitted: bool
+    expect_admitted: bool8
 )
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram;

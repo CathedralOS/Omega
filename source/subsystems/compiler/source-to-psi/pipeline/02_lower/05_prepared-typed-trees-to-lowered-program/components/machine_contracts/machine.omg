@@ -10,10 +10,10 @@ public const VTYPE_RECORD: u64 = 1u64;
 public const VTYPE_RIGID: u64 = 2u64;
 
 public data PreparedFormalRow [copy] {
-    declared: bool;
-    erased: bool;
-    borrowed: bool;
-    has_value_id: bool;
+    declared: bool8;
+    erased: bool8;
+    borrowed: bool8;
+    has_value_id: bool8;
     value_id: u64;
 }
 
@@ -34,20 +34,20 @@ public data FixedArrayRow [copy] {
 public data CallbackParamDesc [copy] {
     kind: u64;
     type_id: u64;
-    is_borrowed: bool;
-    is_exclusive_borrow: bool;
+    is_borrowed: bool8;
+    is_exclusive_borrow: bool8;
 }
 
 public data ClauseOperandRow [copy] {
-    is_scalar: bool;
-    is_application: bool;
-    is_bool_true: bool;
+    is_scalar: bool8;
+    is_application: bool8;
+    is_bool_true: bool8;
     id_or_arg_count: u64;
     type_id: u64;
 }
 
 public data CallbackRelationResult [copy] {
-    has_relation: bool;
+    has_relation: bool8;
     arg_count: u64;
     left_index: u64;
     right_index: u64;
@@ -64,7 +64,7 @@ machine match_prepared_loop(
     prepared: @[PreparedFormalRow],
     sig: @[PreparedFormalRow],
     idx: u64
-) -> bool
+) -> bool8
     requires prepared.length == sig.length
     requires idx <= prepared.length
     terminates by prepared.length - idx {
@@ -73,7 +73,7 @@ machine match_prepared_loop(
         true -> {
             let p: PreparedFormalRow = prepared[idx];
             let s: PreparedFormalRow = sig[idx];
-            let ok: bool = p.declared == s.declared && p.erased == s.erased && p.borrowed == s.borrowed && (p.erased || (p.has_value_id == s.has_value_id
+            let ok: bool8 = p.declared == s.declared && p.erased == s.erased && p.borrowed == s.borrowed && (p.erased || (p.has_value_id == s.has_value_id
                 && p.value_id == s.value_id));
             match ok {
                 false -> false,
@@ -85,10 +85,10 @@ machine match_prepared_loop(
 
 public machine prepared_formal_values_match(
     prepared: @[PreparedFormalRow],
-    prepared_result_declared: bool,
+    prepared_result_declared: bool8,
     sig: @[PreparedFormalRow],
-    sig_result_declared: bool
-) -> bool {
+    sig_result_declared: bool8
+) -> bool8 {
     match prepared.length != sig.length || prepared_result_declared != sig_result_declared {
         true -> false,
         false -> match_prepared_loop(prepared, sig, 0u64)
@@ -98,10 +98,10 @@ public machine prepared_formal_values_match(
 // Verify open width and extent slots occupy the trailing slices of
 // `prepared_has_value` and every slot carries a valid input `ValueId`.
 machine all_slots_have_values_loop(
-    has_value: @[bool],
+    has_value: @[bool8],
     end_idx: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires end_idx <= has_value.length
     requires idx <= end_idx
     terminates by end_idx - idx {
@@ -116,7 +116,7 @@ machine all_slots_have_values_loop(
 }
 
 public machine validate_open_binder_slices(
-    prepared_has_value: @[bool],
+    prepared_has_value: @[bool8],
     width_count: u64,
     extent_count: u64
 ) -> OpenBinderSliceResult {
@@ -272,7 +272,7 @@ public machine callback_formal_owner_row(
 machine has_exclusive_borrow_loop(
     params: @[CallbackParamDesc],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx < params.length {
@@ -291,7 +291,7 @@ machine build_relation_params_loop(
     scalar_count: u64,
     place_count: u64,
     out_values: @mutable [ClauseOperandRow],
-    has_result: bool,
+    has_result: bool8,
     result_kind: u64,
     result_type_id: u64
 ) -> CallbackRelationResult
@@ -341,7 +341,7 @@ machine build_relation_params_loop(
             }
         },
         false -> {
-            let arg_count_ok: bool = !has_result || result_kind == VTYPE_SCALAR || result_kind == VTYPE_RECORD;
+            let arg_count_ok: bool8 = !has_result || result_kind == VTYPE_SCALAR || result_kind == VTYPE_RECORD;
             match !arg_count_ok {
                 true -> CallbackRelationResult {
                         has_relation: false,
@@ -403,9 +403,9 @@ machine build_relation_params_loop(
 }
 
 public machine build_callback_result_relation(
-    has_erased: bool,
+    has_erased: bool8,
     params: @[CallbackParamDesc],
-    has_result: bool,
+    has_result: bool8,
     result_kind: u64,
     result_type_id: u64,
     out_values: @mutable [ClauseOperandRow]
@@ -432,7 +432,7 @@ public machine close_open_qualification_params_csr(
     edge_offsets: @[u64],
     edge_binders: @[u64],
     seed_nodes: @[u64],
-    visited_scratch: @mutable [bool],
+    visited_scratch: @mutable [bool8],
     queue_out: @mutable [u64]
 ) -> u64
     requires node_count < edge_offsets.length
@@ -444,7 +444,7 @@ public machine close_open_qualification_params_csr(
     run_bfs(node_count, edge_offsets, edge_binders, visited_scratch, queue_out, 0u64, seeded_len, node_count)
 
     machine clear_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         node_count: u64,
         node_index: u64
     ) -> u64
@@ -464,7 +464,7 @@ public machine close_open_qualification_params_csr(
         seed_nodes: @[u64],
         node_count: u64,
         seed_index: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue_out: @mutable [u64],
         queue_len: u64
     ) -> u64
@@ -499,7 +499,7 @@ public machine close_open_qualification_params_csr(
         edge_binders: @[u64],
         end_pos: u64,
         cursor: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue_out: @mutable [u64],
         queue_len: u64
     ) -> u64
@@ -534,7 +534,7 @@ public machine close_open_qualification_params_csr(
         node_count: u64,
         edge_offsets: @[u64],
         edge_binders: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue_out: @mutable [u64],
         queue_head: u64,
         queue_len: u64,

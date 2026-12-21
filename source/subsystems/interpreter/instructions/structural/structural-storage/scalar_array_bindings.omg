@@ -9,7 +9,7 @@ public const SAB_ERR_CAPACITY: u8 = 3u8;
 
 public data BindingRow [copy] {
     place_id: u64;
-    live: bool;
+    live: bool8;
     backing_id: u64;
     payload_cells: u64;
 }
@@ -32,7 +32,7 @@ public data BindingsOpResult [copy] {
 }
 
 public data BindingLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     backing_id: u64;
 }
@@ -96,7 +96,7 @@ public machine bindings_get_backing(
 
 public machine bindings_has_retired(
     state: BindingsState
-) -> bool {
+) -> bool8 {
     state.row_len > state.live_count
 }
 
@@ -197,7 +197,7 @@ machine compact_retired_loop(
     read_idx: u64,
     write_idx: u64,
     kept_live_count: u64,
-    has_retained: bool,
+    has_retained: bool8,
     retained_place_id: u64,
     freed_cells: u64
 ) -> BindingsState
@@ -213,7 +213,7 @@ machine compact_retired_loop(
             },
         false -> {
             let row: BindingRow = rows[read_idx];
-            let keep: bool = row.live || (has_retained && row.place_id == retained_place_id);
+            let keep: bool8 = row.live || (has_retained && row.place_id == retained_place_id);
             transition (keep) {
                 true -> {
                     rows[write_idx] = row;
@@ -259,7 +259,7 @@ machine safe_add_u64(
 public machine bindings_collect_retired(
     rows: @mutable [BindingRow],
     state: BindingsState,
-    has_retained: bool,
+    has_retained: bool8,
     retained_place_id: u64
 ) -> BindingsState
     requires state.row_len <= rows.length

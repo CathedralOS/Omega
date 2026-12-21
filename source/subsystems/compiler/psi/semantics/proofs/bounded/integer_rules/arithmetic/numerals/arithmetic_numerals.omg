@@ -12,7 +12,7 @@ public const CTOR_ODD: u64 = 1u64;
 public const CTOR_NEGATE: u64 = 2u64;
 
 public data AdoptedNumeralResult [copy] {
-    valid: bool;
+    valid: bool8;
     value: i64;
 }
 
@@ -23,13 +23,13 @@ public data Pow2Plan [copy] {
 
 // 1:1 with zero-BigInt `numerals.rs::integer_le_numeral` signed-magnitude comparison.
 public machine cmp_signed_mag(
-    lo_neg: bool,
+    lo_neg: bool8,
     lo_mag: u64,
-    hi_neg: bool,
+    hi_neg: bool8,
     hi_mag: u64
 ) -> u64 {
-    let ln: bool = lo_neg && lo_mag != 0u64;
-    let hn: bool = hi_neg && hi_mag != 0u64;
+    let ln: bool8 = lo_neg && lo_mag != 0u64;
+    let hn: bool8 = hi_neg && hi_mag != 0u64;
     transition ln && !hn {
         true -> CMP_LT,
         false -> {
@@ -68,19 +68,19 @@ public machine cmp_signed_mag(
 
 // 1:1 with zero-BigInt `numerals.rs::numeral_quotient` sign/magnitude verification.
 public machine verify_trunc_quotient_mag(
-    dn: bool,
+    dn: bool8,
     dm: u64,
-    rn: bool,
+    rn: bool8,
     rm: u64,
-    qn: bool,
+    qn: bool8,
     qm: u64
-) -> bool {
+) -> bool8 {
     transition rm == 0u64 {
         true -> false,
         false -> {
             let exact_mag: u64 = dm / rm;
-            let exact_neg: bool = (dn != rn) && exact_mag != 0u64;
-            let quot_neg: bool = qn && qm != 0u64;
+            let exact_neg: bool8 = (dn != rn) && exact_mag != 0u64;
+            let quot_neg: bool8 = qn && qm != 0u64;
             exact_neg == quot_neg && exact_mag == qm
         }
     }
@@ -94,7 +94,7 @@ public machine decode_adopted_numeral_step(
     transition prefix_val < -1000000i64 || prefix_val > 1000000i64 {
         true -> AdoptedNumeralResult { valid: false, value: 0i64 },
         false -> {
-            let positive: bool = prefix_val > 0i64;
+            let positive: bool8 = prefix_val > 0i64;
             transition ctor == CTOR_DOUBLE {
                 true -> {
                     transition positive {
@@ -163,7 +163,7 @@ machine pow2_plan_loop(
         true -> Pow2Plan { squarings: squarings, odd_doubles: odd_doubles },
         false -> {
             let next_sq: u64 = (squarings & 127u64) + 1u64;
-            let is_odd: bool = (exp & 1u64) != 0u64;
+            let is_odd: bool8 = (exp & 1u64) != 0u64;
             let next_odd: u64 = select_u64(is_odd, (odd_doubles & 127u64) + 1u64, odd_doubles);
             pow2_plan_loop(exp >> 1u64, next_sq, next_odd, rem - 1u64)
         }
@@ -171,7 +171,7 @@ machine pow2_plan_loop(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {

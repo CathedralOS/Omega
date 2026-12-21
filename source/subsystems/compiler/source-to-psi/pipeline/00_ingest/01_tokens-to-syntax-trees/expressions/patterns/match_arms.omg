@@ -69,7 +69,7 @@ public machine introduce(
     name: |tokens|::TokenSpan,
     subject: |rel|::PageHandle,
     member_id: u32
-) -> bool {
+) -> bool8 {
     let count: u64 = pending.bound;
     transition count < pending.bindings.length {
         false -> false,
@@ -91,7 +91,7 @@ public machine introduce(
 public machine shadow_local(
     pending: @mutable Pending,
     span: |rel|::SyntaxSpan
-) -> bool {
+) -> bool8 {
     transition {
         pending.bound == 0 || span.start >= span.end -> true,
         span.start <= 4294967295 && span.end <= 4294967295 -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0),
@@ -188,11 +188,11 @@ public machine push(
     frame: Frame,
     value: |rel|::PageHandle,
     rest: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let next: u64 = table.pending_arms;
     let slot: u32 = table.pattern_count;
-    let destructure: bool = frame.decomposition.subject_binding.arena_index != 0 || frame.decomposition.head.arena_index != 0;
-    let has_pattern: bool = destructure || frame.pattern.arena_index != 0u32;
+    let destructure: bool8 = frame.decomposition.subject_binding.arena_index != 0 || frame.decomposition.head.arena_index != 0;
+    let has_pattern: bool8 = destructure || frame.pattern.arena_index != 0u32;
     transition {
         next >= table.arms.length || (table.arm_count as u64) >= table.arms.length - next -> false,
         has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
@@ -271,7 +271,7 @@ machine publish_rows(
     pending: u64,
     base: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= rows.length
     terminates by rows.length - offset {
     transition |row_publication|::placement(rows.length, published, pending, base, offset) {

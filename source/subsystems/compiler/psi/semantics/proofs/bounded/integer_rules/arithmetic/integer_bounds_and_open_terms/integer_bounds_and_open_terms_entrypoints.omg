@@ -6,7 +6,7 @@ use modular_normal_form.omg as mnf;
 use polynomial_normal_form.omg as pnf;
 
 public machine integer_bounds_evaluate_truth_bounds(
-    is_signed: bool,
+    is_signed: bool8,
     carrier_min: i64,
     carrier_max: i64,
     steps: @[|atb|::AffineStep],
@@ -49,7 +49,7 @@ public machine integer_bounds_poly_merge_csr(
     left_terms: @[|pnf|::PolyTermSpan],
     right_factors: @[|pnf|::Factor],
     right_terms: @[|pnf|::PolyTermSpan],
-    negate: bool,
+    negate: bool8,
     modulus: i64,
     out_factors: @mutable [|pnf|::Factor],
     out_terms: @mutable [|pnf|::PolyTermSpan]

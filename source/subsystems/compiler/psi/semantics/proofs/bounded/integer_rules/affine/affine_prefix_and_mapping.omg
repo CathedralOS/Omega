@@ -32,7 +32,7 @@ public data EndpointStep [copy] {
 }
 
 public data PrefixImageResult [copy] {
-    ok: bool;
+    ok: bool8;
     lower: u64;
     upper: u64;
 }
@@ -41,13 +41,13 @@ public data RelativeTranslationResult [copy] {
     status: u8;
     displacement: i64;
     wrapping_evidence_count: u32;
-    target_less_than_root: bool;
+    target_less_than_root: bool8;
 }
 
 public data ChainMapResult [copy] {
     status: u8;
     mapped: i64;
-    reverses_order: bool;
+    reverses_order: bool8;
     wrapping_evidence_count: u32;
 }
 
@@ -87,7 +87,7 @@ public machine bitwise_prefix_image(
     lower: u64,
     upper: u64,
     literal: u64,
-    is_and: bool
+    is_and: bool8
 ) -> PrefixImageResult {
     match upper < lower {
         true -> PrefixImageResult { ok: false, lower: 0u64, upper: 0u64 },
@@ -196,7 +196,7 @@ public machine check_relative_translation(
 
 machine step_preserves_strict(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == STEP_ADD || kind == STEP_SUB || kind == STEP_WRAP_ADD || kind == STEP_WRAP_ADD_BACK
 }
 
@@ -219,11 +219,11 @@ machine clamp_i64(
 // affine/shift/divide/remainder/bitwise chain, tracking order reversal and
 // wrapping-evidence count. Mirrors `bound_mapping.rs::walk_endpoint_steps` 1:1.
 public machine walk_affine_endpoint_steps(
-    signed: bool,
+    signed: bool8,
     cmin: i64,
     cmax: i64,
-    strict: bool,
-    root_is_lower: bool,
+    strict: bool8,
+    root_is_lower: bool8,
     init_bound: i64,
     steps: @[EndpointStep]
 ) -> ChainMapResult {
@@ -238,15 +238,15 @@ public machine walk_affine_endpoint_steps(
     }
 
     machine walk(
-        signed: bool,
+        signed: bool8,
         cmin: i64,
         cmax: i64,
-        strict: bool,
-        root_is_lower: bool,
+        strict: bool8,
+        root_is_lower: bool8,
         steps: @[EndpointStep],
         i: u64,
         mapped: i64,
-        rev: bool,
+        rev: bool8,
         ev: u32
     ) -> ChainMapResult
         requires i <= steps.length && cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
@@ -254,7 +254,7 @@ public machine walk_affine_endpoint_steps(
         transition i < steps.length {
             true -> {
                 let st: EndpointStep = steps[i];
-                let cur_lower: bool = root_is_lower != rev;
+                let cur_lower: bool8 = root_is_lower != rev;
                 match strict && !step_preserves_strict(st.kind) {
                     true -> ChainMapResult {
                             status: AFF_ERR_STRICT_NOT_TRANSLATION,
@@ -449,19 +449,19 @@ public machine walk_affine_endpoint_steps(
 // Correlated remainder-below-divisor eligibility checks mirroring
 // `affine/remainder/remainder.rs::map_bound` 1:1.
 public machine check_correlated_remainder_premises(
-    signed: bool,
+    signed: bool8,
     dividend_lower: i64,
-    dividend_strict: bool,
+    dividend_strict: bool8,
     divisor_lower: i64,
-    divisor_strict: bool
-) -> bool {
+    divisor_strict: bool8
+) -> bool8 {
     match signed {
         true -> {
-            let nonneg_ok: bool = match dividend_strict {
+            let nonneg_ok: bool8 = match dividend_strict {
                 true -> dividend_lower >= -1i64,
                 _ -> dividend_lower >= 0i64
             };
-            let pos_ok: bool = match divisor_strict {
+            let pos_ok: bool8 = match divisor_strict {
                 true -> divisor_lower >= 0i64,
                 _ -> divisor_lower >= 1i64
             };

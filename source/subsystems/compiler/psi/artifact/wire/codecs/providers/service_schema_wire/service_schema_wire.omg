@@ -207,7 +207,7 @@ public data ProviderSelectionCore [copy] {
     schema_application: u32;
     provider_declaration: u32;
     provider_identity: u32;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application: u32;
 }
 
@@ -345,11 +345,11 @@ public machine strict_carry_policy(
 
 public machine carry_policy_tags_valid(
     p: CarryPolicy
-) -> bool {
-    let s_ok: bool = p.suspension == TAG_CARRY_SUSPENSION_FORBIDDEN || p.suspension == TAG_CARRY_SUSPENSION_ALLOWED;
-    let c_ok: bool = p.cpu == TAG_CARRY_CPU_ORIGIN || p.cpu == TAG_CARRY_CPU_ANY;
-    let h_ok: bool = p.host_thread == TAG_CARRY_HOST_THREAD_ORIGIN || p.host_thread == TAG_CARRY_HOST_THREAD_ANY;
-    let a_ok: bool = p.address == TAG_CARRY_ADDRESS_STABLE || p.address == TAG_CARRY_ADDRESS_MOVABLE;
+) -> bool8 {
+    let s_ok: bool8 = p.suspension == TAG_CARRY_SUSPENSION_FORBIDDEN || p.suspension == TAG_CARRY_SUSPENSION_ALLOWED;
+    let c_ok: bool8 = p.cpu == TAG_CARRY_CPU_ORIGIN || p.cpu == TAG_CARRY_CPU_ANY;
+    let h_ok: bool8 = p.host_thread == TAG_CARRY_HOST_THREAD_ORIGIN || p.host_thread == TAG_CARRY_HOST_THREAD_ANY;
+    let a_ok: bool8 = p.address == TAG_CARRY_ADDRESS_STABLE || p.address == TAG_CARRY_ADDRESS_MOVABLE;
     s_ok && c_ok && h_ok && a_ok
 }
 
@@ -492,7 +492,7 @@ public machine encode_progress_route(
     offset: u64,
     route: ProgressRoute
 ) -> WireCursor {
-    let ok_kind: bool = route.kind == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || route.kind == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
+    let ok_kind: bool8 = route.kind == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || route.kind == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
     match ok_kind {
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         true -> {
@@ -517,7 +517,7 @@ public machine decode_progress_route(
     match r0.code == OK {
         false -> DecodeProgressRoute { code: r0.code, offset: offset, value: fallback },
         true -> {
-            let ok_kind: bool = r0.value == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || r0.value == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
+            let ok_kind: bool8 = r0.value == TAG_PROGRESS_KIND_CHECKED_REQUIREMENT || r0.value == TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT;
             match ok_kind {
                 false -> DecodeProgressRoute { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                 true -> {
@@ -784,7 +784,7 @@ public machine encode_provider_selection_core(
     offset: u64,
     core: ProviderSelectionCore
 ) -> WireCursor {
-    let mode_ok: bool = core.composition_mode == TAG_COMPOSITION_FUSED || core.composition_mode == TAG_COMPOSITION_INDEPENDENT;
+    let mode_ok: bool8 = core.composition_mode == TAG_COMPOSITION_FUSED || core.composition_mode == TAG_COMPOSITION_INDEPENDENT;
     match mode_ok {
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         true -> {
@@ -848,7 +848,7 @@ public machine decode_provider_selection_core(
     match r0.code == OK {
         false -> DecodeProviderSelectionCore { code: r0.code, offset: offset, value: fallback },
         true -> {
-            let mode_ok: bool = r0.value == TAG_COMPOSITION_FUSED || r0.value == TAG_COMPOSITION_INDEPENDENT;
+            let mode_ok: bool8 = r0.value == TAG_COMPOSITION_FUSED || r0.value == TAG_COMPOSITION_INDEPENDENT;
             match mode_ok {
                 false -> DecodeProviderSelectionCore { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                 true -> {
@@ -1091,19 +1091,19 @@ public machine read_text(
 public data DecodedPackage [copy] {
     code: u32;
     offset: u64;
-    present: bool;
+    present: bool8;
     digest: [u8; 32];
 }
 
 public machine package_has_identity(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(digest, 0)
 
     machine scan(
         digest: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32
         terminates by 32 - i {
         transition {
@@ -1140,7 +1140,7 @@ public machine decode_boundary_package(
 public machine encode_boundary_package(
     output: @mutable [u8],
     offset: u64,
-    present: bool,
+    present: bool8,
     digest: @[u8; 32]
 ) -> WireCursor {
     transition {
@@ -1159,7 +1159,7 @@ public machine spans_equal_loop(
     a_pos: u64,
     b_pos: u64,
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -1186,7 +1186,7 @@ public machine span_seen_before_loop(
     cand_start: u64,
     cand_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires filled <= seen.length
     requires idx <= filled
     terminates by filled - idx {

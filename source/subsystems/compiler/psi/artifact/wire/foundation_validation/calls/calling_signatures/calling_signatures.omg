@@ -54,19 +54,19 @@ public data BoundaryParamSpec [copy] {
 
 public data AbiParamSpec [copy] {
     structural_type_id: u64;
-    has_callback_backing: bool;
+    has_callback_backing: bool8;
     callback_backing_id: u64;
     access: u32;
-    has_complete_type: bool;
+    has_complete_type: bool8;
     primitive_scalar_type_id: u32;
-    has_foreign_descriptor: bool;
-    is_abstract_opaque_referent: bool;
+    has_foreign_descriptor: bool8;
+    is_abstract_opaque_referent: bool8;
 }
 
 public data GenericFormalSpec [copy] {
     ordinal: u32;
     kind: u32;
-    has_callback: bool;
+    has_callback: bool8;
     callback_binder: u64;
 }
 
@@ -85,7 +85,7 @@ public data CallbackBinderSpec [copy] {
     static_machine_ordinal: u32;
     requirement: u64;
     expected_requirement: u64;
-    has_requirement_text: bool;
+    has_requirement_text: bool8;
 }
 
 public data DirectCallbackSpec [copy] {
@@ -101,27 +101,27 @@ public data NativePosEntry [copy] {
 }
 
 public data PolicyInstanceSpec [copy] {
-    has_policy_decl: bool;
-    policy_decl_known: bool;
+    has_policy_decl: bool8;
+    policy_decl_known: bool8;
     policy_decl_id: u64;
-    policy_decl_refusal_nonempty: bool;
-    has_policy_callable: bool;
-    policy_callable_known: bool;
+    policy_decl_refusal_nonempty: bool8;
+    has_policy_callable: bool8;
+    policy_callable_known: bool8;
     policy_callable_decl_id: u64;
-    policy_callable_refusal_nonempty: bool;
-    has_declaring_application: bool;
-    signatures_ok: bool;
+    policy_callable_refusal_nonempty: bool8;
+    has_declaring_application: bool8;
+    signatures_ok: bool8;
 }
 
 // 1:1 with `calling_signatures::validate` boundary parameter & result roster matching.
 public machine validate_boundary_calling_signature(
-    has_declaration: bool,
+    has_declaration: bool8,
     boundary_params: @[BoundaryParamSpec],
     abi_params: @[AbiParamSpec],
     boundary_result_kind: u32,
     boundary_result_scalar: u32,
     boundary_result_structural: u64,
-    has_abi_result: bool,
+    has_abi_result: bool8,
     abi_result_structural: u64,
     abi_result_primitive_scalar: u32
 ) -> u32 {
@@ -193,11 +193,11 @@ public machine validate_boundary_calling_signature(
 
 // 1:1 with `calling_signatures::validate_census` fused parameter storage + callback backing + operand roster check.
 public machine validate_abi_storage_and_operands(
-    has_application_text: bool,
+    has_application_text: bool8,
     telescope_param_count: u64,
     abi_params: @[AbiParamSpec],
-    has_result: bool,
-    result_type_known: bool,
+    has_result: bool8,
+    result_type_known: bool8,
     formals: @[GenericFormalSpec],
     operands: @[StaticOperandSpec]
 ) -> u32 {
@@ -281,7 +281,7 @@ public machine validate_abi_storage_and_operands(
         operands: @[StaticOperandSpec],
         fi: u64,
         oi: u64
-    ) -> bool
+    ) -> bool8
         requires fi <= formals.length
         requires oi <= operands.length
         terminates by formals.length - fi {
@@ -356,7 +356,7 @@ public machine validate_callback_binder_bijection(
         expected_ord: u64,
         idx: u64,
         matches: u64,
-        wrong_ord: bool
+        wrong_ord: bool8
     ) -> u32
         requires idx <= binders.length
         terminates by binders.length - idx {
@@ -434,11 +434,11 @@ public machine validate_telescope(
     direct_callbacks: @[DirectCallbackSpec],
     scratch_positions: @mutable [NativePosEntry]
 ) -> u32 {
-    let p_ord_ok: bool = match params.length < 2u64 {
+    let p_ord_ok: bool8 = match params.length < 2u64 {
         true -> true,
         false -> params_strictly_increasing(params, 1u64)
     };
-    let b_ord_ok: bool = match binders.length < 2u64 {
+    let b_ord_ok: bool8 = match binders.length < 2u64 {
         true -> true,
         false -> binders_strictly_increasing(binders, 1u64)
     };
@@ -485,7 +485,7 @@ public machine validate_telescope(
     machine params_strictly_increasing(
         params: @[RuntimeFormalSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= params.length
         terminates by params.length - idx {
@@ -502,7 +502,7 @@ public machine validate_telescope(
     machine binders_strictly_increasing(
         binders: @[CallbackBinderSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= binders.length
         terminates by binders.length - idx {
@@ -543,7 +543,7 @@ public machine validate_telescope(
         limit: u64,
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= binders.length
         requires idx <= limit
         terminates by limit - idx {
@@ -581,7 +581,7 @@ public machine validate_telescope(
         binder_id: u64,
         req_id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= binders.length
         terminates by binders.length - idx {
         match idx >= binders.length {
@@ -617,7 +617,7 @@ public machine validate_telescope(
         limit: u64,
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= params.length
         requires idx <= limit
         terminates by limit - idx {
@@ -676,7 +676,7 @@ public machine validate_telescope(
         buf: @[NativePosEntry],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -779,7 +779,7 @@ public machine validate_telescope(
         buf: @[NativePosEntry],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -796,7 +796,7 @@ public machine validate_telescope(
         buf: @[NativePosEntry],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -899,7 +899,7 @@ public machine validate_telescope(
         buf: @[NativePosEntry],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -917,11 +917,11 @@ public machine validate_telescope(
 public machine validate_calling_policy_instance(
     inst: PolicyInstanceSpec
 ) -> u32 {
-    let decl_ok: bool = match inst.has_policy_decl {
+    let decl_ok: bool8 = match inst.has_policy_decl {
         true -> inst.policy_decl_known && (!inst.has_policy_callable || inst.policy_callable_decl_id == inst.policy_decl_id),
         false -> inst.policy_decl_refusal_nonempty
     };
-    let callable_ok: bool = match inst.has_policy_callable {
+    let callable_ok: bool8 = match inst.has_policy_callable {
         true -> inst.policy_callable_known,
         false -> inst.policy_callable_refusal_nonempty
     };

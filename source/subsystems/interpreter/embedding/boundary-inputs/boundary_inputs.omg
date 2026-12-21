@@ -22,14 +22,14 @@ use structural_contents.omg as sc;
 public machine bi_access_view_source_covers_target(
     source_access: u8,
     target_access: u8
-) -> bool {
+) -> bool8 {
     |avi|::access_view_source_covers_target(source_access, target_access)
 }
 
 public machine bi_validate_byte_view_handback(
-    projected_qualifications_empty: bool,
-    original_implies_required: bool,
-    required_implies_original: bool,
+    projected_qualifications_empty: bool8,
+    original_implies_required: bool8,
+    required_implies_original: bool8,
     argument_access: u8
 ) -> u8 {
     |bas|::validate_byte_view_handback(projected_qualifications_empty, original_implies_required, required_implies_original, argument_access)
@@ -62,12 +62,12 @@ public machine bi_validate_storage_buffer_reference_selection(
 }
 
 public machine bi_validate_bind_scalar_field_argument(
-    is_scalar_leaf: bool,
-    type_matches: bool,
-    belongs_to_type: bool,
-    stored_matches: bool,
-    fits_storage: bool,
-    has_conflicting_loan: bool
+    is_scalar_leaf: bool8,
+    type_matches: bool8,
+    belongs_to_type: bool8,
+    stored_matches: bool8,
+    fits_storage: bool8,
+    has_conflicting_loan: bool8
 ) -> u8 {
     |sfbc|::validate_bind_scalar_field_argument(is_scalar_leaf, type_matches, belongs_to_type, stored_matches, fits_storage, has_conflicting_loan)
 }
@@ -76,7 +76,7 @@ public machine bi_verify_contents_paths_strictly_sorted(
     paths: @[|sc|::ContentsPathSpan],
     count: u64,
     segs: @[|sc|::ContentsPathSegment]
-) -> bool
+) -> bool8
     requires count <= paths.length {
     |sc|::verify_contents_paths_strictly_sorted(paths, count, segs)
 }
@@ -101,7 +101,7 @@ public machine bi_advance_byte_array_prefix_cursor_slice(
     leaf_segs: @[|sc|::ContentsPathSegment],
     query_segs: @[|sc|::ContentsPathSegment],
     query_span: |sc|::ContentsPathSpan
-) -> bool
+) -> bool8
     requires leaf_count <= leaves.length
     requires hdr.count <= sorted_indices.length
     requires hdr.cursor <= hdr.count
@@ -120,7 +120,7 @@ public machine bi_type_contents_requires_contents_with_scratch(
     fields: @[|sfbc|::ScalarReqFieldDecl],
     root_type_id: u64,
     step_budget: u64
-) -> bool
+) -> bool8
     requires known_words.length == requiring_words.length
     requires known_words.length == visited_words.length
     requires decl_count <= decls.length {
@@ -202,7 +202,7 @@ public machine bi_type_contents_record_slice(
     known_words: @mutable [u64],
     requiring_words: @mutable [u64],
     type_id: u64,
-    required: bool
+    required: bool8
 )
     requires known_words.length == requiring_words.length {
     |sfbc|::type_contents_record_slice(known_words, requiring_words, type_id, required);
@@ -217,7 +217,7 @@ public machine bi_type_contents_begin_walk_slice(
 public machine bi_type_contents_visit_slice(
     visited_words: @mutable [u64],
     type_id: u64
-) -> bool {
+) -> bool8 {
     |sfbc|::type_contents_visit_slice(visited_words, type_id)
 }
 
@@ -249,6 +249,6 @@ public machine bi_entry_scratch_release(
     slot: @mutable |sc|::EntryScratchSlot,
     entry: @mutable |sc|::EntryDescriptionHeader,
     leaf_byte_size: u64
-) -> bool {
+) -> bool8 {
     |sc|::entry_scratch_release(slot, entry, leaf_byte_size)
 }

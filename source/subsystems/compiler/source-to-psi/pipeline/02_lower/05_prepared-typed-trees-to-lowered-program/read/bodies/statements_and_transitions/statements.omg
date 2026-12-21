@@ -24,18 +24,18 @@ public data TypeRefNode [copy] {
     child: u64;
     args_start: u64;
     args_len: u64;
-    is_closed_or_trivial: bool;
+    is_closed_or_trivial: bool8;
     expr_id: u64;
 }
 
 public data ConstCheckResult [copy] {
-    used_work_stack: bool;
-    capacity_ok: bool;
+    used_work_stack: bool8;
+    capacity_ok: bool8;
     out_len: u64;
 }
 
 machine clear_bool_visited(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -54,7 +54,7 @@ machine clear_bool_visited(
 machine peel_unary_ref_bool(
     nodes: @[TypeRefNode],
     cur: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> u64
     requires cur < nodes.length
@@ -69,7 +69,7 @@ machine peel_unary_ref_bool(
                 false -> {
                     visited[cur] = true;
                     let n: TypeRefNode = nodes[cur];
-                    let is_unary: bool = n.kind == TREF_REFERENCE || n.kind == TREF_FIXED_ARRAY || n.kind == TREF_SLICE || n.kind == TREF_CONSTRAINED;
+                    let is_unary: bool8 = n.kind == TREF_REFERENCE || n.kind == TREF_FIXED_ARRAY || n.kind == TREF_SLICE || n.kind == TREF_CONSTRAINED;
                     match is_unary && n.child < nodes.length {
                         true -> peel_unary_ref_bool(nodes, n.child, visited, rem_unvisited - 1u64),
                         false -> cur
@@ -80,7 +80,7 @@ machine peel_unary_ref_bool(
 }
 
 data PushArgsOut [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -116,7 +116,7 @@ machine push_rev_args(
 }
 
 data WalkChecksOut [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -198,15 +198,15 @@ machine walk_const_checks_loop(
 // preserving the zero-stack unary peel fast path and failing closed on
 // visited, work, output, or step-budget overflow.
 public machine collect_type_const_checks_into(
-    is_mathematical: bool,
-    is_relevant: bool,
-    type_is_inferred: bool,
-    names_indexed_data: bool,
+    is_mathematical: bool8,
+    is_relevant: bool8,
+    type_is_inferred: bool8,
+    names_indexed_data: bool8,
     nodes: @[TypeRefNode],
     arg_handles: @[u64],
     root: u64,
     work: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_exprs: @mutable [u64]
 ) -> ConstCheckResult
     ensures result.out_len <= out_exprs.length {
@@ -265,10 +265,10 @@ public machine collect_type_const_checks_into(
 // Mirrors statements.rs::type_const_argument_checks with a zero-stack unary peel
 // fast path (legacy 1024-node visited wrapper).
 public machine collect_type_const_checks(
-    is_mathematical: bool,
-    is_relevant: bool,
-    type_is_inferred: bool,
-    names_indexed_data: bool,
+    is_mathematical: bool8,
+    is_relevant: bool8,
+    type_is_inferred: bool8,
+    names_indexed_data: bool8,
     nodes: @[TypeRefNode],
     arg_handles: @[u64],
     root: u64,
@@ -276,7 +276,7 @@ public machine collect_type_const_checks(
     out_exprs: @mutable [u64]
 ) -> ConstCheckResult
     ensures result.out_len <= out_exprs.length {
-    mutable visited: [bool; 1024];
+    mutable visited: [bool8; 1024];
     collect_type_const_checks_into(
         is_mathematical,
         is_relevant,
@@ -293,25 +293,25 @@ public machine collect_type_const_checks(
 
 // Mirrors statements.rs::cite_theorem eligibility check.
 public machine can_cite_theorem(
-    is_mathematical: bool,
-    is_direct_machine_call: bool,
-    has_required_contract: bool,
-    has_static_reach_binding: bool,
-    has_designated: bool,
-    has_forwarded_binders: bool,
-    has_static_reach_args: bool,
-    has_proof_args: bool,
-    is_family_theorem: bool
-) -> bool {
+    is_mathematical: bool8,
+    is_direct_machine_call: bool8,
+    has_required_contract: bool8,
+    has_static_reach_binding: bool8,
+    has_designated: bool8,
+    has_forwarded_binders: bool8,
+    has_static_reach_args: bool8,
+    has_proof_args: bool8,
+    is_family_theorem: bool8
+) -> bool8 {
     !is_mathematical && is_direct_machine_call && !has_required_contract && !has_static_reach_binding && !has_designated && !has_forwarded_binders
         && !has_static_reach_args && !has_proof_args && is_family_theorem
 }
 
 // Mirrors statements.rs::require_whole_replacement.
 public machine check_whole_replacement(
-    is_borrowed: bool,
-    is_homed: bool,
-    referent_is_value: bool
+    is_borrowed: bool8,
+    is_homed: bool8,
+    referent_is_value: bool8
 ) -> u64 {
     match is_borrowed && !is_homed && !referent_is_value {
         true -> STMT_REJECT,
@@ -321,7 +321,7 @@ public machine check_whole_replacement(
 
 // Mirrors statements.rs::assignment write_refusal classification.
 public machine classify_write_refusal(
-    erased: bool,
+    erased: bool8,
     borrow_access: u64
 ) -> u64 {
     match erased {
@@ -348,11 +348,11 @@ public data ReferenceCaptureType [copy] {
 // erased carrier, and region arity when inferred; require exact region match
 // when authored.
 public machine reference_capture_matches_referent(
-    type_is_inferred: bool,
+    type_is_inferred: bool8,
     declared: ReferenceCaptureType,
     actual: ReferenceCaptureType
-) -> bool {
-    let access_valid: bool = declared.access == BORROW_SHARED || declared.access == BORROW_MUTABLE;
+) -> bool8 {
+    let access_valid: bool8 = declared.access == BORROW_SHARED || declared.access == BORROW_MUTABLE;
     match !access_valid || declared.access != actual.access || actual.erased_carrier != declared.erased_carrier || actual.region_arity != declared.region_arity {
         true -> false,
         false ->
@@ -366,7 +366,7 @@ public machine reference_capture_matches_referent(
 // Mirrors `(!local.type_is_inferred).then_some(declared)` (`#16878`):
 // only authored reference capture annotations constrain expression regions.
 public machine reference_capture_constrain_expected_regions(
-    type_is_inferred: bool
-) -> bool {
+    type_is_inferred: bool8
+) -> bool8 {
     !type_is_inferred
 }

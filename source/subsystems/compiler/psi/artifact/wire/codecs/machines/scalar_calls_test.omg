@@ -648,7 +648,7 @@ public machine test_native_service_reach_matches_both_contract_lists()
         encoded: @[u8],
         services: u64,
         synchronous: u64
-    ) -> bool {
+    ) -> bool8 {
         mutable table: |body|::ScalarBlocks;
         mutable types: [u32; 1];
         mutable params: [|body|::ScalarValue; 1];
@@ -775,7 +775,7 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
 
     machine read(
         input: @[u8],
-        marked: bool,
+        marked: bool8,
         binder: u32,
         callee: u64
     ) -> |callbacks|::Selection {

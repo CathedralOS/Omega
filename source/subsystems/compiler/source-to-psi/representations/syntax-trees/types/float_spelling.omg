@@ -30,7 +30,7 @@ public data FloatSpelling [copy] {
 }
 
 public data ResolvedFloatBytes [copy] {
-    valid: bool;
+    valid: bool8;
     len: u64;
     bytes: [u8; 32];
 }
@@ -211,7 +211,7 @@ machine bytes_eq_32(
     a_len: u64,
     b: @[u8; 32],
     b_len: u64
-) -> bool {
+) -> bool8 {
     transition a_len == b_len && a_len <= FLOAT_SPELLING_MAX_BYTES {
         true -> step(a, b, a_len, 0u64),
         _ -> false
@@ -222,7 +222,7 @@ machine bytes_eq_32(
         b: @[u8; 32],
         len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= len && len <= FLOAT_SPELLING_MAX_BYTES
         terminates by len - byte_index {
         transition byte_index < len {
@@ -361,14 +361,14 @@ machine copy_digits(
 public machine float_spelling_same_syntax(
     left: @FloatSpelling,
     right: @FloatSpelling,
-    same_owner: bool,
+    same_owner: bool8,
     left_owner: @|own|::SyntaxTextOwner,
     left_slab: @[u8],
     right_owner: @|own|::SyntaxTextOwner,
     right_slab: @[u8]
-) -> bool {
-    let l_mat: bool = left.kind == FLOAT_KIND_MATERIALIZED;
-    let r_mat: bool = right.kind == FLOAT_KIND_MATERIALIZED;
+) -> bool8 {
+    let l_mat: bool8 = left.kind == FLOAT_KIND_MATERIALIZED;
+    let r_mat: bool8 = right.kind == FLOAT_KIND_MATERIALIZED;
     transition l_mat || r_mat {
         true ->
             match l_mat && r_mat {
@@ -382,7 +382,7 @@ public machine float_spelling_same_syntax(
                     )
             },
         _ -> {
-            let fast_same: bool = same_owner && left.kind == FLOAT_KIND_SOURCE_BACKED && right.kind == FLOAT_KIND_SOURCE_BACKED && left.source_handle.arena_index == right.source_handle.arena_index
+            let fast_same: bool8 = same_owner && left.kind == FLOAT_KIND_SOURCE_BACKED && right.kind == FLOAT_KIND_SOURCE_BACKED && left.source_handle.arena_index == right.source_handle.arena_index
                 && left.source_handle.generation == right.source_handle.generation && left.span_start == right.span_start && left.span_end == right.span_end;
             transition fast_same {
                 true -> true,

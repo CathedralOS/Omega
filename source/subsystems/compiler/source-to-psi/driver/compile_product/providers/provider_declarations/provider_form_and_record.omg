@@ -38,35 +38,35 @@ public const MAX_IMPL_ROWS: u64 = 8u64;
 
 public data SlotDescriptor [copy] {
     symbol_id: u64;
-    is_valid: bool;
-    in_context: bool;
+    is_valid: bool8;
+    in_context: bool8;
     symbol_kind: u8;
-    is_boundary_trait: bool;
+    is_boundary_trait: bool8;
     trait_type_parameter_count: u64;
-    is_top_level_requirement: bool;
-    has_spelling: bool;
-    is_boundary_token_or_operator: bool;
-    has_application_identity: bool;
+    is_top_level_requirement: bool8;
+    has_spelling: bool8;
+    is_boundary_token_or_operator: bool8;
+    has_application_identity: bool8;
     application_identity_id: u64;
 }
 
 public data ProviderRecordDescriptor [copy] {
     symbol_id: u64;
-    is_valid: bool;
-    in_context: bool;
-    is_const_declaration: bool;
-    has_static_arguments: bool;
-    has_named_record_impl: bool;
+    is_valid: bool8;
+    in_context: bool8;
+    is_const_declaration: bool8;
+    has_static_arguments: bool8;
+    has_named_record_impl: bool8;
     record_impl_symbol_id: u64;
-    record_impl_in_context: bool;
-    all_record_constants_in_context: bool;
-    has_satisfied_application: bool;
+    record_impl_in_context: bool8;
+    all_record_constants_in_context: bool8;
+    has_satisfied_application: bool8;
     satisfied_trait_symbol_id: u64;
     satisfied_application_identity_id: u64;
-    is_named_implementation: bool;
+    is_named_implementation: bool8;
     impl_type_parameter_count: u64;
-    has_provider_application_identity: bool;
-    root_trait_present: bool;
+    has_provider_application_identity: bool8;
+    root_trait_present: bool8;
     root_trait_symbol_id: u64;
     root_trait_lifetime_count: u64;
     own_lifetime_count: u64;
@@ -76,7 +76,7 @@ public data ProviderRecordDescriptor [copy] {
 
 public data ImplementationRowLifetimeInfo [copy] {
     declaring_trait_symbol_id: u64;
-    declaring_trait_has_lifetimes: bool;
+    declaring_trait_has_lifetimes: bool8;
 }
 
 public data ProviderFormOutcome [copy] {
@@ -89,7 +89,7 @@ machine lifetime_args_spelled_slice(
     trait_lifetime_args: @[u64],
     own_lifetime_count: u64,
     arg_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires arg_index <= trait_lifetime_args.length
     terminates by trait_lifetime_args.length - arg_index {
@@ -104,11 +104,11 @@ machine lifetime_args_spelled_slice(
 }
 
 machine check_inherited_rows(
-    root_trait_present: bool,
+    root_trait_present: bool8,
     root_trait_symbol_id: u64,
     rows: @[ImplementationRowLifetimeInfo],
     row_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires row_index <= rows.length
     terminates by rows.length - row_index {
@@ -116,7 +116,7 @@ machine check_inherited_rows(
         true -> true,
         false -> {
             let row: ImplementationRowLifetimeInfo = rows[row_index];
-            let is_direct: bool = root_trait_present && root_trait_symbol_id == row.declaring_trait_symbol_id;
+            let is_direct: bool8 = root_trait_present && root_trait_symbol_id == row.declaring_trait_symbol_id;
             match is_direct || !row.declaring_trait_has_lifetimes {
                 false -> false,
                 true -> check_inherited_rows(root_trait_present, root_trait_symbol_id, rows, row_index + 1u64)
@@ -186,7 +186,7 @@ public machine validate_provider_form_with_lifetime_args(
                     true -> provider.record_impl_symbol_id,
                     false -> provider.symbol_id
                 };
-                let app_matches: bool = match !slot.has_application_identity {
+                let app_matches: bool8 = match !slot.has_application_identity {
                     true -> true,
                     false ->
                         provider.has_satisfied_application && provider.satisfied_trait_symbol_id == slot.symbol_id && provider.satisfied_application_identity_id == slot.application_identity_id
@@ -261,9 +261,9 @@ public machine validate_provider_form_with_lifetime_args(
                                                     resolved_provider_symbol_id: resolved_symbol_id
                                                 },
                                             true -> {
-                                                let spelled: bool = provider.root_trait_present && trait_lifetime_args.length == provider.root_trait_lifetime_count
+                                                let spelled: bool8 = provider.root_trait_present && trait_lifetime_args.length == provider.root_trait_lifetime_count
                                                     && lifetime_args_spelled_slice(trait_lifetime_args, provider.own_lifetime_count, 0u64);
-                                                let rows_valid: bool = match !spelled {
+                                                let rows_valid: bool8 = match !spelled {
                                                     true -> impl_rows.length == 0u64,
                                                     false -> check_inherited_rows(provider.root_trait_present, provider.root_trait_symbol_id, impl_rows, 0u64)
                                                 };

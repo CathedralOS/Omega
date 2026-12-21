@@ -19,9 +19,9 @@ public const ARM_TARGET_VALUE_EXPRESSION: u8 = 3u8;
 // the final call shape. The compact slice ends at the arm's cursor limit.
 public machine classify_transition_arm_target(
     kinds: @[u8],
-    starts_named_target: bool,
-    is_static_call_without_machine_arguments: bool,
-    has_empty_receiver_path: bool
+    starts_named_target: bool8,
+    is_static_call_without_machine_arguments: bool8,
+    has_empty_receiver_path: bool8
 ) -> u8 {
     let first: u64 = |tokens|::next_semantic(kinds, 0u64);
     transition {
@@ -159,7 +159,7 @@ public machine target_node(
 machine empty_receiver(
     table: @|values|::ExpressionTable,
     receiver: |relocation|::PageHandle
-) -> bool {
+) -> bool8 {
     let index: u64 = receiver.arena_index as u64;
     transition {
         index == 0 -> true,
@@ -179,7 +179,7 @@ public machine copy_subjects(
     page: @mutable [|relocation|::PageHandle],
     base: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -196,7 +196,7 @@ public machine copy_patterns(
     page: @mutable [|control_flow|::DispatchPattern],
     base: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,

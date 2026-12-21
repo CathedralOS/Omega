@@ -38,25 +38,25 @@ public data IntegerLanding [copy] {
 public data IntegerLiteral [copy] {
     magnitude: u64;
     landing: IntegerLanding;
-    is_large: bool;
+    is_large: bool8;
     radix: u8;
-    negative: bool;
-    has_landing: bool;
+    negative: bool8;
+    has_landing: bool8;
 }
 
 public data IntegerParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     literal: IntegerLiteral;
     large_len: u64;
 }
 
 public data OptI64 [copy] {
-    some: bool;
+    some: bool8;
     value: i64;
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -66,7 +66,7 @@ public data FloatSuffixSplit [copy] {
 }
 
 public data FloatParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     landing: u8;
     text_len: u64;
 }
@@ -80,7 +80,7 @@ public data EvaluatedConstantHeader [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -90,7 +90,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {
@@ -121,7 +121,7 @@ public machine landed_addr(
 }
 
 public machine landed_unbounded(
-    signed: bool
+    signed: bool8
 ) -> LandedIntegerType {
     match signed {
         true -> LandedIntegerType { kind: LANDED_UNBOUNDED_SIGNED, carrier: |ic|::fixed_int_u8() },
@@ -135,7 +135,7 @@ public machine landed_unbounded(
 public machine landed_eq(
     a: LandedIntegerType,
     b: LandedIntegerType
-) -> bool {
+) -> bool8 {
     match a.kind == b.kind {
         true ->
             match a.kind == LANDED_FIXED {
@@ -171,7 +171,7 @@ public machine landed_from_name(
 
 public machine landed_is_signed(
     lt: LandedIntegerType
-) -> bool {
+) -> bool8 {
     match lt.kind {
         1u8 -> |ic|::fixed_int_is_signed(lt.carrier),
         3u8 -> true,
@@ -192,7 +192,7 @@ public machine landed_bit_width(
 public machine landed_admits_i64(
     lt: LandedIntegerType,
     value: i64
-) -> bool {
+) -> bool8 {
     match lt.kind {
         1u8 -> |ic|::fixed_int_admits_i64(lt.carrier, value),
         2u8 -> value >= 0i64,
@@ -205,7 +205,7 @@ public machine landed_admits_i64(
 public machine landed_admits_u64(
     lt: LandedIntegerType,
     value: u64
-) -> bool {
+) -> bool8 {
     match lt.kind {
         1u8 -> |ic|::fixed_int_admits_u64(lt.carrier, value),
         2u8 -> true,
@@ -279,8 +279,8 @@ public machine int_lit_with_landing(
 public machine int_lit_negated(
     lit: IntegerLiteral
 ) -> IntegerLiteral {
-    let keep_pos: bool = !lit.is_large && lit.magnitude == 0u64 && lit.radix == RADIX_DECIMAL;
-    let next_neg: bool = match keep_pos {
+    let keep_pos: bool8 = !lit.is_large && lit.magnitude == 0u64 && lit.radix == RADIX_DECIMAL;
+    let next_neg: bool8 = match keep_pos {
         true -> false,
         _ -> !lit.negative
     };
@@ -298,7 +298,7 @@ public machine int_lit_negated(
 public machine int_lit_small_eq(
     a: IntegerLiteral,
     b: IntegerLiteral
-) -> bool {
+) -> bool8 {
     !a.is_large && !b.is_large && a.magnitude == b.magnitude && a.radix == b.radix && a.negative == b.negative
 }
 
@@ -483,7 +483,7 @@ public data Integer128 [copy] {
 
 public machine needs_integer128(
     value: IntegerLiteral
-) -> bool {
+) -> bool8 {
     value.is_large || (value.negative && value.magnitude > 9223372036854775808u64)
 }
 
@@ -507,7 +507,7 @@ public machine integer128(
         index: u64,
         low: u64,
         high: u64,
-        saw_digit: bool
+        saw_digit: bool8
     ) -> Integer128
         requires index <= digits.length && (radix == 2 || radix == 8 || radix == 10 || radix == 16)
         terminates by digits.length - index {
@@ -566,30 +566,30 @@ public machine integer128(
 // Keep recognition independent of storage. A large magnitude retains
 // the significant digits in the input until a caller needs canonical text.
 public data IntegerDigits [copy] {
-    ok: bool;
+    ok: bool8;
     literal: IntegerLiteral;
     significant_start: u64;
 }
 
 public machine int_lit_digits(
-    negative: bool,
+    negative: bool8,
     radix: u8,
     digits: @[u8]
 ) -> IntegerDigits {
-    let valid_radix: bool = radix == RADIX_BINARY || radix == RADIX_OCTAL || radix == RADIX_DECIMAL || radix == RADIX_HEXADECIMAL;
+    let valid_radix: bool8 = radix == RADIX_BINARY || radix == RADIX_OCTAL || radix == RADIX_DECIMAL || radix == RADIX_HEXADECIMAL;
     match !valid_radix {
         true -> IntegerDigits { ok: false, literal: int_lit_zero(), significant_start: 0u64 },
         _ -> scan_digits(negative, radix, digits, 0u64, 0u64, true, false, digits.length)
     }
 
     machine scan_digits(
-        negative: bool,
+        negative: bool8,
         radix: u8,
         digits: @[u8],
         digit_index: u64,
         mag: u64,
-        fits: bool,
-        saw_digit: bool,
+        fits: bool8,
+        saw_digit: bool8,
         first_nonzero_index: u64
     ) -> IntegerDigits
         requires digit_index <= digits.length
@@ -643,7 +643,7 @@ public machine int_lit_digits(
 }
 
 public machine int_lit_from_parts(
-    negative: bool,
+    negative: bool8,
     radix: u8,
     digits: @[u8],
     large_out: @mutable [u8]
@@ -669,7 +669,7 @@ public machine int_lit_from_parts(
         };
         let prefix_len: u64 = radix_prefix_len(literal.radix);
         let sig_digits: u64 = count_non_underscore(@digits[start_index..digits.length], 0u64, 0u64);
-        let fits_out: bool = sign_len <= out.length && prefix_len <= out.length - sign_len && sig_digits <= out.length - sign_len - prefix_len;
+        let fits_out: bool8 = sign_len <= out.length && prefix_len <= out.length - sign_len && sig_digits <= out.length - sign_len - prefix_len;
         match !fits_out {
             true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
             false -> {
@@ -743,7 +743,7 @@ public machine int_lit_canonical_spelling(
     lit: IntegerLiteral,
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    let valid_radix: bool = lit.radix == RADIX_BINARY || lit.radix == RADIX_OCTAL || lit.radix == RADIX_DECIMAL || lit.radix == RADIX_HEXADECIMAL;
+    let valid_radix: bool8 = lit.radix == RADIX_BINARY || lit.radix == RADIX_OCTAL || lit.radix == RADIX_DECIMAL || lit.radix == RADIX_HEXADECIMAL;
     match lit.is_large || !valid_radix {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
@@ -754,7 +754,7 @@ public machine int_lit_canonical_spelling(
                 false -> 0u64
             };
             let prefix_len: u64 = radix_prefix_len(lit.radix);
-            let fits_out: bool = sign_len <= out.length && prefix_len <= out.length - sign_len && n <= out.length - sign_len - prefix_len;
+            let fits_out: bool8 = sign_len <= out.length && prefix_len <= out.length - sign_len && n <= out.length - sign_len - prefix_len;
             match fits_out {
                 false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
                 true -> {
@@ -907,7 +907,7 @@ public machine float_strip_suffix(
 
 public machine float_accepts_decimal_str(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     match text.length == 0u64 {
         true -> false,
         _ -> {
@@ -934,7 +934,7 @@ public machine float_accepts_decimal_str(
 
     machine is_special_float(
         text: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         bytes_eq(text, @SP_NAN[..]) || bytes_eq(text, @SP_PNAN[..]) || bytes_eq(text, @SP_NNAN[..]) || bytes_eq(text, @SP_LNAN[..]) || bytes_eq(
             text,
             @SP_PLNAN[..]
@@ -947,8 +947,8 @@ public machine float_accepts_decimal_str(
     machine parse_whole(
         s: @[u8],
         byte_index: u64,
-        saw_digit: bool
-    ) -> bool
+        saw_digit: bool8
+    ) -> bool8
         requires byte_index <= s.length
         terminates by s.length - byte_index {
         transition byte_index < s.length {
@@ -974,8 +974,8 @@ public machine float_accepts_decimal_str(
     machine parse_frac(
         s: @[u8],
         byte_index: u64,
-        saw_digit: bool
-    ) -> bool
+        saw_digit: bool8
+    ) -> bool8
         requires byte_index <= s.length
         terminates by s.length - byte_index {
         transition byte_index < s.length {
@@ -997,7 +997,7 @@ public machine float_accepts_decimal_str(
     machine parse_exp_sign(
         s: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= s.length {
         match byte_index < s.length {
             true -> {
@@ -1015,8 +1015,8 @@ public machine float_accepts_decimal_str(
     machine parse_exp_digits(
         s: @[u8],
         byte_index: u64,
-        saw_digit: bool
-    ) -> bool
+        saw_digit: bool8
+    ) -> bool8
         requires byte_index <= s.length
         terminates by s.length - byte_index {
         transition byte_index < s.length {
@@ -1034,7 +1034,7 @@ public machine float_accepts_decimal_str(
 
 machine float_accepts_decimal_skip_underscores(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     let start0: u64 = next_non_underscore(text, 0u64);
     match start0 < text.length {
         false -> false,
@@ -1081,7 +1081,7 @@ machine float_accepts_decimal_skip_underscores(
     machine bytes_eq_skip_underscores(
         source: @[u8],
         target: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         cmp_skip(source, 0u64, target, 0u64)
 
         machine cmp_skip(
@@ -1089,7 +1089,7 @@ machine float_accepts_decimal_skip_underscores(
             src_index: u64,
             target: @[u8],
             dst_index: u64
-        ) -> bool
+        ) -> bool8
             requires src_index <= source.length && dst_index <= target.length
             terminates by source.length - src_index {
             transition src_index < source.length {
@@ -1111,7 +1111,7 @@ machine float_accepts_decimal_skip_underscores(
 
     machine is_special_float(
         text: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         bytes_eq_skip_underscores(text, @SP_NAN[..]) || bytes_eq_skip_underscores(text, @SP_PNAN[..]) || bytes_eq_skip_underscores(text, @SP_NNAN[..])
             || bytes_eq_skip_underscores(text, @SP_LNAN[..]) || bytes_eq_skip_underscores(text, @SP_PLNAN[..]) || bytes_eq_skip_underscores(text, @SP_NLNAN[..])
             || bytes_eq_skip_underscores(text, @SP_INF[..]) || bytes_eq_skip_underscores(text, @SP_PINF[..]) || bytes_eq_skip_underscores(text, @SP_NINF[..])
@@ -1124,8 +1124,8 @@ machine float_accepts_decimal_skip_underscores(
     machine parse_whole(
         s: @[u8],
         byte_index: u64,
-        saw_digit: bool
-    ) -> bool
+        saw_digit: bool8
+    ) -> bool8
         requires byte_index <= s.length
         terminates by s.length - byte_index {
         transition byte_index < s.length {
@@ -1155,8 +1155,8 @@ machine float_accepts_decimal_skip_underscores(
     machine parse_frac(
         s: @[u8],
         byte_index: u64,
-        saw_digit: bool
-    ) -> bool
+        saw_digit: bool8
+    ) -> bool8
         requires byte_index <= s.length
         terminates by s.length - byte_index {
         transition byte_index < s.length {
@@ -1182,7 +1182,7 @@ machine float_accepts_decimal_skip_underscores(
     machine parse_exp_sign(
         s: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= s.length {
         let sign_pos: u64 = next_non_underscore(s, byte_index);
         match sign_pos < s.length {
@@ -1201,8 +1201,8 @@ machine float_accepts_decimal_skip_underscores(
     machine parse_exp_digits(
         s: @[u8],
         byte_index: u64,
-        saw_digit: bool
-    ) -> bool
+        saw_digit: bool8
+    ) -> bool8
         requires byte_index <= s.length
         terminates by s.length - byte_index {
         transition byte_index < s.length {
@@ -1278,7 +1278,7 @@ public machine negated_float_spelling(
     match spelling.length > 0u64 && spelling[0u64] == 45u8 {
         true -> |cb|::write_bytes(out, 0u64, @spelling[1u64..spelling.length]),
         _ -> {
-            let has_plus: bool = spelling.length > 0u64 && spelling[0u64] == 43u8;
+            let has_plus: bool8 = spelling.length > 0u64 && spelling[0u64] == 43u8;
             let start: u64 = match has_plus {
                 true -> 1u64,
                 false -> 0u64
@@ -1300,6 +1300,6 @@ public machine negated_float_spelling(
 
 public machine evaluated_constant_has_encoding(
     header: EvaluatedConstantHeader
-) -> bool {
+) -> bool8 {
     header.kind == EVAL_CONST_ENCODED
 }

@@ -73,7 +73,7 @@ public trait CodecTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -104,7 +104,7 @@ machine sample_psi_id(
 machine slices_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> cmp(a, b, 0u64),
         _ -> false
@@ -114,7 +114,7 @@ machine slices_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         terminates by a.length - i {
         transition i < a.length {
@@ -426,8 +426,8 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
         }
     ];
     let waits: [|cm|::BuildCallSite; 1] = [|cm|::BuildCallSite { machine_id: 2u64, operation_id: 200u64, boundary_id: 7u64 }];
-    mutable covered: [bool; 4];
-    let graph_ok: bool = |cm|::direct_suspension_graph_admits_waits(globals, @machines[..], @ops[..], @plans[..], @plans[..], @waits[..], @mutable covered[..]);
+    mutable covered: [bool8; 4];
+    let graph_ok: bool8 = |cm|::direct_suspension_graph_admits_waits(globals, @machines[..], @ops[..], @plans[..], @plans[..], @waits[..], @mutable covered[..]);
     require_ok(graph_ok);
     require_ok(|cm|::review_build_waits_for_module(@local_inv, true, true, 1u64, graph_ok, true) == |cm|::CLOSED_OK);
 
@@ -526,9 +526,15 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
     ];
     let good_roots: [u64; 1] = [10u64];
     let bad_roots: [u64; 1] = [30u64];
-    mutable seen: [bool; 4];
+    mutable seen: [bool8; 4];
     mutable wl: [u64; 4];
-    let good_policy_ok: bool = |codec_ep|::review_policy_bodies_into(@policy_machines[..], @policy_ops[..], @good_roots[..], @mutable seen[..], @mutable wl[..]);
+    let good_policy_ok: bool8 = |codec_ep|::review_policy_bodies_into(
+        @policy_machines[..],
+        @policy_ops[..],
+        @good_roots[..],
+        @mutable seen[..],
+        @mutable wl[..]
+    );
     require_ok(good_policy_ok);
     require_ok(|cm|::admits_published_policy(@local_port, true, 10u64, @good_roots[..], true, good_policy_ok));
     // Undeclared helper 20, received module, or policy reaching prohibited op 30 fail closed.
@@ -1342,7 +1348,7 @@ public machine test_public_contracts(
         bufs: @mutable PublishTestBufs,
         expected: @[u8; 32],
         header: u64
-    ) -> bool
+    ) -> bool8
         requires header <= 32
         crashes? Trap {
         let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -1355,7 +1361,7 @@ public machine test_public_contracts(
         start: u64,
         expected: @[u8; 32],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires start <= 65504, 65536 <= encoded.length, offset <= 32
         terminates by 32 - offset {
         transition {
@@ -1980,7 +1986,7 @@ public machine test_scalar_leaf_program(
 
     machine inspect_join(
         bufs: @mutable PublishTestBufs
-    ) -> bool {
+    ) -> bool8 {
         let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
         let used: u64 = result.written;
         transition result.ok && used <= 8192 {
@@ -2028,7 +2034,7 @@ public machine test_scalar_leaf_program(
 
 machine check_independent_bodies(
     bufs: @mutable PublishTestBufs,
-    accepted: bool
+    accepted: bool8
 )
     crashes? Trap {
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -2161,7 +2167,7 @@ public machine test_publication_schema_owners(
 // promise, but only the acyclic one has local termination evidence.
 machine check_opt_out(
     artifact: @[u8],
-    terminates_locally: bool
+    terminates_locally: bool8
 )
     crashes? Trap {
     mutable graph: |scope|::ScalarGraph;
@@ -2358,7 +2364,7 @@ public machine test_unit_call_sites(
 
     machine check_calls(
         bufs: @mutable PublishTestBufs,
-        accepted: bool
+        accepted: bool8
     )
         crashes? Trap {
         let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
@@ -2493,7 +2499,7 @@ public machine test_published_mixed_call_arguments(
 
 machine repeated_calls(
     input: @mutable |canon|::CanonicalPublishInput,
-    mixed: bool
+    mixed: bool8
 )
     crashes? Trap {
     input.ops[0] = |scalar|::ScalarOperation {
@@ -2522,7 +2528,7 @@ machine repeated_calls(
 
     machine fill(
         input: @mutable |canon|::CanonicalPublishInput,
-        mixed: bool,
+        mixed: bool8,
         index: u64
     )
         requires index <= 2048
@@ -2815,8 +2821,8 @@ public machine test_published_trapping_observations(
         terminates by 8u8 - primitive
         crashes? Trap {
         unit_program(bufs);
-        let conversion: bool = primitive == |sop_enc|::TRAPPING_CONVERT;
-        let shift: bool = primitive == |sop_enc|::TRAPPING_SHIFT_LEFT || primitive == |sop_enc|::TRAPPING_SHIFT_RIGHT;
+        let conversion: bool8 = primitive == |sop_enc|::TRAPPING_CONVERT;
+        let shift: bool8 = primitive == |sop_enc|::TRAPPING_SHIFT_LEFT || primitive == |sop_enc|::TRAPPING_SHIFT_RIGHT;
         let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 3, scalar_type: |scalar|::signed_type(16) };
         let wide: |scalar|::ScalarType = |scalar|::unsigned_type(64);
         let left: |scalar|::ScalarType = match conversion {
@@ -3267,7 +3273,7 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
 machine native_entry(
     bufs: @mutable PublishTestBufs,
     length: u64
-) -> bool {
+) -> bool8 {
     transition length <= bufs.artifact.length {
         false -> false,
         true ->
@@ -3372,7 +3378,7 @@ public machine test_canonical_entry_contracts(
     machine executable(
         bufs: @mutable PublishTestBufs,
         length: u64
-    ) -> bool {
+    ) -> bool8 {
         mutable tables: |catalog|::ModuleCatalogTables;
         transition length <= bufs.artifact.length {
             false -> false,
@@ -3414,7 +3420,7 @@ public machine test_canonical_entry_contracts(
         bufs: @mutable PublishTestBufs,
         length: u64,
         target: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition length <= bufs.artifact.length {
             false -> false,
             true ->
@@ -3737,7 +3743,7 @@ public machine test_canonical_publish_roundtrip(
     bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::ReturnUnit { edge: 8589934595u64 };
     let wide: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let used: u64 = wide.written;
-    let roundtrip: bool = match wide.ok && used <= 8192 {
+    let roundtrip: bool8 = match wide.ok && used <= 8192 {
         true ->
             match |si|::read_with_arguments(
                     @bufs.artifact[0..used],
@@ -5280,7 +5286,7 @@ machine check_boundary_directory(
 machine contains_slice(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     transition needle.length > haystack.length {
         true -> false,
         _ -> scan(haystack, needle, 0u64, haystack.length - needle.length)
@@ -5291,7 +5297,7 @@ machine contains_slice(
         needle: @[u8],
         pos: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= limit, limit <= haystack.length, needle.length <= haystack.length - limit
         terminates by limit - pos {
         transition pos <= haystack.length && needle.length <= haystack.length - pos {
@@ -5778,7 +5784,7 @@ public machine test_canonical_publish_boundary_machines(
 
     // 2 & 3. Verify end-to-end admission through module_inspection::read AND report rendering through module_psi_report::format_module_summary.
     mutable report_buf: [u8; 4096];
-    let inspected_and_reported: bool = match |mi|::read(
+    let inspected_and_reported: bool8 = match |mi|::read(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.scratch.identity_slots[..],
@@ -5787,7 +5793,7 @@ public machine test_canonical_publish_boundary_machines(
             @mutable tables
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
-            let counts_ok: bool = summary.counts.boundary_machine_count == 2u64 && summary.counts.concrete_reach_count == 1u64 && summary.counts.reach_dependency_count == 1u64
+            let counts_ok: bool8 = summary.counts.boundary_machine_count == 2u64 && summary.counts.concrete_reach_count == 1u64 && summary.counts.reach_dependency_count == 1u64
                 && summary.counts.reach_upper_bound_count == 2u64;
             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
                 sem_bytes,
@@ -6425,7 +6431,7 @@ public machine test_canonical_publish_floor_structural_capacity(
         wire_u32: |places|::ScalarTypeWire,
         idx: u64,
         total: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= total, total <= 48u64
         terminates by total - idx {
         transition idx == total {
@@ -6942,7 +6948,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     machine check_entries(
         bufs: @mutable PublishTestBufs,
         tables: @mutable |catalog|::ModuleCatalogTables,
-        declared: bool,
+        declared: bool8,
         count: u64
     )
         crashes? Trap {
@@ -6991,7 +6997,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         src: @[u8],
         start: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= 65504u64, 65536u64 <= src.length, idx <= 32u64
         terminates by 32u64 - idx {
         transition {
@@ -8130,7 +8136,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
     require_ok(tables.machines[1].body.structural_place_count == 2u64 && tables.machines[1].contract.result_tag == |contract|::MACHINE_RESULT_STRUCTURAL);
 
     mutable report_buf: [u8; 32768];
-    let inspected_and_reported: bool = match |mi|::read(
+    let inspected_and_reported: bool8 = match |mi|::read(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.scratch.identity_slots[..],
@@ -8631,7 +8637,7 @@ public machine test_canonical_publish_conditional_structural_edges(
     require_ok(tables.machines[0].body.block_count == 3u64 && tables.machines[0].body.operation_count == 2u64);
 
     mutable report_buf: [u8; 32768];
-    let inspected_and_reported: bool = match |mi|::read(
+    let inspected_and_reported: bool8 = match |mi|::read(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.scratch.identity_slots[..],
@@ -9531,7 +9537,7 @@ public machine test_mixed_width_shift_seals(
         obligation: u64,
         value: u64,
         amount: |evidence|::OperandFact
-    ) -> bool {
+    ) -> bool8 {
         let operand: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: value, .. };
         |canon|::canonical_push_safety_int_seal_with_facts(
             input,

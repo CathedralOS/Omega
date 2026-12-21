@@ -6,10 +6,9 @@ public trait BuildProgramLaunchTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_logical_path_validation_and_remapping()
     satisfies BuildProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "/tools/packer" (13)
     let p_packer: [u8; 13] = [
         47u8,
@@ -161,8 +159,7 @@ public machine test_logical_path_validation_and_remapping()
 
 public machine test_sorted_launch_grants_and_fixture_upsert()
     satisfies BuildProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable left_rows: [|pl|::LaunchGrantRow; 8];
     mutable left_pool: [u8; 64];
     mutable left_count: u64 = 0u64;
@@ -294,8 +291,7 @@ public machine test_sorted_launch_grants_and_fixture_upsert()
 
 public machine test_program_launch_fail_closed_tables_and_atomic_remap()
     satisfies BuildProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unsorted grant table is rejected by insert_launch_grant, upsert_fixture_file, and same_launch_grants.
     mutable pool: [u8; 16] = [
         47u8,

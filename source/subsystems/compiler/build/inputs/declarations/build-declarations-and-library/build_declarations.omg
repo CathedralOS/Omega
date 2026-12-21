@@ -35,57 +35,57 @@ public const PRODUCT_ROOT_SIBLING_MAIN_OMG: u8 = 2u8;
 public const PRODUCT_ROOT_PACKAGE_ROOT_MAIN_OMG: u8 = 3u8;
 
 public data StageSelectionInput [copy] {
-    is_successor: bool;
-    root_is_dir: bool;
-    dir_has_build_omg: bool;
-    same_canonical_spelling: bool;
-    selected_is_regular_file: bool;
+    is_successor: bool8;
+    root_is_dir: bool8;
+    dir_has_build_omg: bool8;
+    same_canonical_spelling: bool8;
+    selected_is_regular_file: bool8;
     free_build_machine_count: u64;
-    has_free_main_machine: bool;
-    candidate_main_differs_from_entry: bool;
-    candidate_main_is_file: bool;
+    has_free_main_machine: bool8;
+    candidate_main_differs_from_entry: bool8;
+    candidate_main_is_file: bool8;
 }
 
 public data StageSelectionOutcome [copy] {
     status: u8;
     resolved_entry_kind: u8;
-    has_build_root: bool;
+    has_build_root: bool8;
     product_root_kind: u8;
 }
 
 machine is_ascii_lowercase(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 97u8 && b <= 122u8
 }
 
 machine is_ascii_uppercase(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 65u8 && b <= 90u8
 }
 
 machine is_ascii_alphabetic(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_lowercase(b) || is_ascii_uppercase(b)
 }
 
 machine is_ascii_digit(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 48u8 && b <= 57u8
 }
 
 machine is_ascii_control(
     b: u8
-) -> bool {
+) -> bool8 {
     b <= 31u8 || b == 127u8
 }
 
 machine is_portable_member_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_alphabetic(b) || is_ascii_digit(b) || b == 46u8 || b == 45u8 || b == 95u8
 }
 
@@ -113,14 +113,14 @@ public machine dependency_purpose_canonical_tag(
 
 public machine dependency_purpose_is_product(
     purpose: u8
-) -> bool {
+) -> bool8 {
     purpose == PURPOSE_PRODUCT
 }
 
 // Mirrors `build_declaration.rs::is_snake_case` (`ProjectName::is_valid`).
 public machine project_name_is_valid(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length == 0u64 {
         true -> false,
         _ -> {
@@ -132,14 +132,14 @@ public machine project_name_is_valid(
             }
         }
     }
+
     machine scan(
         bytes: @[u8],
         idx: u64,
-        prev_sep: bool
-    ) -> bool
+        prev_sep: bool8
+    ) -> bool8
         requires idx <= bytes.length
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx == bytes.length {
             true -> true,
             _ -> {
@@ -167,10 +167,9 @@ machine segment_is_dot_or_dotdot(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
-    requires end <= bytes.length
-{
+    requires end <= bytes.length {
     transition start < end {
         true -> {
             let s1: u64 = start + 1u64;
@@ -196,7 +195,7 @@ machine segment_is_dot_or_dotdot(
 // Mirrors `build_declaration.rs::WorkspaceMemberPath::is_valid`.
 public machine workspace_member_is_valid(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length == 0u64 {
         true -> false,
         _ -> {
@@ -208,15 +207,15 @@ public machine workspace_member_is_valid(
             }
         }
     }
+
     machine scan(
         bytes: @[u8],
         idx: u64,
         seg_start: u64
-    ) -> bool
+    ) -> bool8
         requires seg_start <= idx
         requires idx <= bytes.length
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx == bytes.length {
             true -> {
                 let seg_len: u64 = idx - seg_start;
@@ -256,22 +255,22 @@ public machine workspace_member_is_valid(
 
 machine is_utf8_cont(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 128u8 && b <= 191u8
 }
 
 // Strict RFC 3629 UTF-8 validation matching `std::str::from_utf8`.
 public machine is_valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     walk(bytes, 0u64)
+
     machine walk(
         bytes: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= bytes.length
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx == bytes.length {
             true -> true,
             _ -> {
@@ -298,7 +297,7 @@ public machine is_valid_utf8(
                                                 let i3: u64 = i2 + 1u64;
                                                 transition b0 >= 224u8 && b0 <= 239u8 {
                                                     true -> {
-                                                        let ok_b1: bool = match b0 == 224u8 {
+                                                        let ok_b1: bool8 = match b0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             _ ->
                                                                 match b0 == 237u8 {
@@ -315,7 +314,7 @@ public machine is_valid_utf8(
                                                         transition b0 >= 240u8 && b0 <= 244u8 && i3 < bytes.length {
                                                             true -> {
                                                                 let b3: u8 = bytes[i3];
-                                                                let ok_b1: bool = match b0 == 240u8 {
+                                                                let ok_b1: bool8 = match b0 == 240u8 {
                                                                     true -> b1 >= 144u8 && b1 <= 191u8,
                                                                     _ ->
                                                                         match b0 == 244u8 {
@@ -351,10 +350,9 @@ machine segment_has_drive_prefix(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
-    requires end <= bytes.length
-{
+    requires end <= bytes.length {
     transition start < end {
         true -> {
             let s1: u64 = start + 1u64;
@@ -373,11 +371,10 @@ machine canonical_segment_is_valid(
     bytes: @[u8],
     start: u64,
     end: u64,
-    reject_drive_prefix: bool
-) -> bool
+    reject_drive_prefix: bool8
+) -> bool8
     requires start <= end
-    requires end <= bytes.length
-{
+    requires end <= bytes.length {
     let len: u64 = end - start;
     transition len == 0u64 {
         true -> false,
@@ -398,9 +395,9 @@ machine canonical_segment_is_valid(
 // Mirrors `selection.rs::scan_canonical_path`.
 public machine scan_canonical_relative(
     relative: @[u8],
-    allow_empty: bool,
-    reject_drive_prefix: bool
-) -> bool {
+    allow_empty: bool8,
+    reject_drive_prefix: bool8
+) -> bool8 {
     transition relative.length > FILESYSTEM_ROOT_RELATIVE_BYTE_LIMIT {
         true -> false,
         _ -> {
@@ -415,16 +412,16 @@ public machine scan_canonical_relative(
             }
         }
     }
+
     machine scan(
         relative: @[u8],
         idx: u64,
         seg_start: u64,
-        reject_drive_prefix: bool
-    ) -> bool
+        reject_drive_prefix: bool8
+    ) -> bool8
         requires seg_start <= idx
         requires idx <= relative.length
-        terminates by relative.length - idx
-    {
+        terminates by relative.length - idx {
         transition idx == relative.length {
             true -> canonical_segment_is_valid(relative, seg_start, idx, reject_drive_prefix),
             _ -> {
@@ -451,8 +448,8 @@ public machine scan_canonical_relative(
 // Mirrors `selection.rs::source_snapshot_path_is_canonical`.
 public machine source_snapshot_relative_is_canonical(
     relative: @[u8],
-    allow_root: bool
-) -> bool {
+    allow_root: bool8
+) -> bool8 {
     scan_canonical_relative(relative, allow_root, true) && is_valid_utf8(relative)
 }
 
@@ -464,8 +461,7 @@ machine find_last_slash_plus_one(
     requires idx <= bytes.length
     requires last_after <= idx
     ensures result <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx == bytes.length {
         true -> last_after,
         _ -> {
@@ -481,7 +477,7 @@ machine find_last_slash_plus_one(
 // Mirrors `build_request.rs::BuildEntryPath::validate`.
 public machine build_entry_is_valid(
     relative: @[u8]
-) -> bool {
+) -> bool8 {
     transition !source_snapshot_relative_is_canonical(relative, false) {
         true -> false,
         _ -> {
@@ -508,21 +504,21 @@ public machine same_file_spelling(
     left: @[u8],
     right: @[u8],
     main_separator: u8
-) -> bool {
+) -> bool8 {
     transition left.length != right.length {
         true -> false,
         _ -> walk(left, right, main_separator, 0u64)
     }
+
     machine walk(
         left: @[u8],
         right: @[u8],
         main_separator: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= left.length
         requires left.length == right.length
-        terminates by left.length - idx
-    {
+        terminates by left.length - idx {
         transition idx == left.length {
             true -> true,
             _ -> {
@@ -573,7 +569,7 @@ public machine select_stage_roots(
                         product_root_kind: PRODUCT_ROOT_NONE
                     },
                 _ -> {
-                    let has_build: bool = input.free_build_machine_count == 1u64;
+                    let has_build: bool8 = input.free_build_machine_count == 1u64;
                     transition input.is_successor && !has_build {
                         true ->
                             StageSelectionOutcome {

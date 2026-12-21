@@ -24,7 +24,7 @@ public machine st_claim_paths_equal(
     segs: @[|sc|::ClaimPathSeg],
     a: |sc|::ClaimPathRange,
     b: |sc|::ClaimPathRange
-) -> bool {
+) -> bool8 {
     |sc|::claim_paths_equal(segs, a, b)
 }
 
@@ -35,8 +35,8 @@ public machine st_discardable_store_value(
     fields: @[|ss|::StructuralFieldRow],
     root_type_id: u32,
     multiplicity: u8,
-    has_claims: bool
-) -> bool
+    has_claims: bool8
+) -> bool8
     requires types_len <= types.length {
     |ss|::discardable_store_value(types, types_len, fields, root_type_id, multiplicity, has_claims)
 }
@@ -47,10 +47,10 @@ public machine st_discardable_store_value_with_scratch(
     fields: @[|ss|::StructuralFieldRow],
     root_type_id: u32,
     multiplicity: u8,
-    has_claims: bool,
+    has_claims: bool8,
     frames: @mutable [|ss|::WalkFrame],
     visit_marks: @mutable [u8]
-) -> bool
+) -> bool8
     requires types_len <= types.length {
     |ss|::discardable_store_value_with_scratch(types, types_len, fields, root_type_id, multiplicity, has_claims, frames, visit_marks)
 }

@@ -16,19 +16,19 @@ public const EMPTY_PREDECESSOR_EDGE: u32 = 4294967295u32;
 public const INVALID_TARGET_POSITION: u32 = 4294967295u32;
 
 public data OccurrenceInternOutcome [copy] {
-    found_or_inserted: bool;
-    inserted: bool;
+    found_or_inserted: bool8;
+    inserted: bool8;
     occurrence_id: u32;
     next_occurrence_count: u64;
 }
 
 public data StampOutcome [copy] {
-    newly_marked: bool;
+    newly_marked: bool8;
     next_touched_count: u64;
 }
 
 public data EscapePropagationOutcome [copy] {
-    has_escape: bool;
+    has_escape: bool8;
     next_touched_live_count: u64;
 }
 
@@ -328,13 +328,13 @@ public machine mark_live_stamped(
 
 // Exact per-place dead-tail cutoff predicate (1:1 port of `DeadTailCutoff::stops_after`).
 public machine dead_tail_stops_after(
-    stop_present: @[bool],
+    stop_present: @[bool8],
     stop_blocks: @[u32],
     stop_ordinals: @[u32],
     place_id: u32,
     position_block: u32,
     position_ordinal: u32
-) -> bool
+) -> bool8
     reaches none
     requires stop_present.length == stop_blocks.length
     requires stop_present.length == stop_ordinals.length {
@@ -357,7 +357,7 @@ public machine propagate_observations_backward(
     predecessor_head: @[u32],
     predecessor_source: @[u32],
     predecessor_next: @[u32],
-    observed: @mutable [bool],
+    observed: @mutable [bool8],
     observation_worklist: @mutable [u32],
     initial_worklist_count: u64,
     live_position_stamp: @mutable [u32],
@@ -400,7 +400,7 @@ public machine propagate_observations_backward(
     machine push_predecessors(
         predecessor_source: @[u32],
         predecessor_next: @[u32],
-        observed: @[bool],
+        observed: @[bool8],
         observation_worklist: @mutable [u32],
         worklist_count: u64,
         edge_cursor: u32,
@@ -422,7 +422,7 @@ public machine propagate_observations_backward(
                         let source_occurrence: u32 = predecessor_source[edge_slot];
                         let next_edge: u32 = predecessor_next[edge_slot];
                         let source_slot: u64 = source_occurrence as u64;
-                        let should_push: bool = match source_slot < observed.length {
+                        let should_push: bool8 = match source_slot < observed.length {
                             true -> !observed[source_slot],
                             _ -> false
                         };
@@ -453,7 +453,7 @@ public machine propagate_observations_backward(
         predecessor_head: @[u32],
         predecessor_source: @[u32],
         predecessor_next: @[u32],
-        observed: @mutable [bool],
+        observed: @mutable [bool8],
         observation_worklist: @mutable [u32],
         worklist_count: u64,
         live_position_stamp: @mutable [u32],
@@ -619,7 +619,7 @@ public machine propagate_escapes_forward(
             true -> {
                 let target_position: u32 = successor_targets[range_start + offset_index];
                 let target_slot: u64 = target_position as u64;
-                let should_push: bool = target_position != INVALID_TARGET_POSITION && target_slot < escaped_position_stamp.length && escaped_position_stamp[target_slot] != stamp;
+                let should_push: bool8 = target_position != INVALID_TARGET_POSITION && target_slot < escaped_position_stamp.length && escaped_position_stamp[target_slot] != stamp;
                 let next_worklist_count: u64 = match should_push && worklist_count < escaped_worklist.length {
                     true -> {
                         escaped_worklist[worklist_count] = target_position;

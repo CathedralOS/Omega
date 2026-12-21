@@ -58,7 +58,7 @@ public data BoundaryDemandRow [copy] {
     requirement_declaration: u32;
     overload_start: u64;
     overload_length: u64;
-    has_package: bool;
+    has_package: bool8;
     package_start: u64;
     argument_count: u64;
 }
@@ -80,10 +80,10 @@ public data CallbackApplicationRow [copy] {
     requirement_length: u64;
     calling_owner_start: u64;
     calling_owner_length: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary: u64;
     published_contract_start: u64;
-    entry_admitted: bool;
+    entry_admitted: bool8;
     body_start: u64;
     body_end: u64;
     body_machine: u32;
@@ -129,11 +129,11 @@ public data BoundaryCandidateRow [copy] {
     requirement_declaration: u32;
     overload_start: u64;
     overload_length: u64;
-    has_requirement_package: bool;
+    has_requirement_package: bool8;
     argument_count: u64;
     selection_identity: u32;
-    has_selection_package: bool;
-    has_target: bool;
+    has_selection_package: bool8;
+    has_target: bool8;
     target_start: u64;
     target_length: u64;
     body_start: u64;
@@ -156,9 +156,9 @@ public data TaskActivationDemandRow [copy] {
     report_fingerprint: u64;
     machine_callable_identity: u32;
     entry: u32;
-    may_suspend: bool;
-    may_block: bool;
-    cancellation_required: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    cancellation_required: bool8;
     signature_argument_count: u64;
     root_frame: u64;
     frame_count: u64;
@@ -240,12 +240,12 @@ public data TailApplicationCatalogsResult [copy] {
 data ReadDigestResult [copy] {
     status: u8;
     start: u64;
-    is_all_zero: bool;
+    is_all_zero: bool8;
 }
 
 data ReadOptionalPackageResult [copy] {
     status: u8;
-    present: bool;
+    present: bool8;
     start: u64;
 }
 
@@ -259,7 +259,7 @@ data ReadBoundaryRequirementResult [copy] {
     declaration: u32;
     overload_start: u64;
     overload_length: u64;
-    has_package: bool;
+    has_package: bool8;
     package_start: u64;
 }
 
@@ -304,7 +304,7 @@ machine map_callable_status(
 machine slice_is_all_zero(
     digest_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= digest_bytes.length
     terminates by digest_bytes.length - byte_index {
     transition byte_index < digest_bytes.length {
@@ -330,7 +330,7 @@ machine read_digest(
             },
         true -> {
             let end_offset: u64 = start_offset + 32u64;
-            let all_zero: bool = slice_is_all_zero(@bytes[start_offset..end_offset], 0u64);
+            let all_zero: bool8 = slice_is_all_zero(@bytes[start_offset..end_offset], 0u64);
             reader.offset = end_offset;
             ReadDigestResult {
                 status: |codec|::CODEC_OK,
@@ -482,7 +482,7 @@ machine u64_pair_strictly_greater(
     previous_second: u64,
     current_first: u64,
     current_second: u64
-) -> bool {
+) -> bool8 {
     current_first > previous_first || (current_first == previous_first && current_second > previous_second)
 }
 
@@ -493,7 +493,7 @@ machine task_demand_key_strictly_greater(
     current_fingerprint: u64,
     current_machine: u32,
     current_entry: u32
-) -> bool {
+) -> bool8 {
     current_fingerprint > previous_fingerprint || (current_fingerprint == previous_fingerprint && current_machine > previous_machine) || (current_fingerprint == previous_fingerprint
         && current_machine == previous_machine && current_entry > previous_entry)
 }
@@ -521,7 +521,7 @@ machine read_operand_structural_path(
         input: @[u8],
         segment_index: u64,
         total_segments: u64,
-        saw_disallowed: bool
+        saw_disallowed: bool8
     ) -> u8
         requires segment_index <= total_segments
         terminates by total_segments - segment_index {
@@ -540,7 +540,7 @@ machine read_operand_structural_path(
                         match segment_result.status == |codec|::CODEC_OK {
                             false -> segment_result.status,
                             true -> {
-                                let disallowed_here: bool = tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS;
+                                let disallowed_here: bool8 = tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS;
                                 scan_segments(position, input, segment_index + 1u64, total_segments, saw_disallowed || disallowed_here)
                             }
                         }
@@ -734,7 +734,7 @@ machine read_boundary_demand_row(
 machine decode_boundary_demands_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_rows: @mutable [BoundaryDemandRow]
 ) -> ReadCountResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -753,7 +753,7 @@ machine decode_boundary_demands_stream(
     machine scan_demands(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [BoundaryDemandRow],
         row_index: u64,
         row_count: u64,
@@ -912,7 +912,7 @@ machine read_callback_application_row(
 machine decode_callback_applications_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_rows: @mutable [CallbackApplicationRow],
     parameter_types_scratch: @mutable [u32]
 ) -> ReadCountResult {
@@ -932,7 +932,7 @@ machine decode_callback_applications_stream(
     machine scan_callbacks(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [CallbackApplicationRow],
         scratch: @mutable [u32],
         row_index: u64,
@@ -1171,7 +1171,7 @@ machine read_installed_interrupt_row(
 machine decode_installed_interrupts_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_rows: @mutable [InstalledInterruptRow],
     parameter_types_scratch: @mutable [u32]
 ) -> ReadInterruptTotalsResult {
@@ -1194,7 +1194,7 @@ machine decode_installed_interrupts_stream(
     machine scan_registrations(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [InstalledInterruptRow],
         scratch: @mutable [u32],
         row_index: u64,
@@ -1364,7 +1364,7 @@ machine read_boundary_candidate_row(
 machine decode_boundary_candidates_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_rows: @mutable [BoundaryCandidateRow],
     parameter_types_scratch: @mutable [u32]
 ) -> ReadCountResult {
@@ -1384,7 +1384,7 @@ machine decode_boundary_candidates_stream(
     machine scan_candidates(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [BoundaryCandidateRow],
         scratch: @mutable [u32],
         row_index: u64,
@@ -2154,7 +2154,7 @@ machine read_task_activation_demand_row(
 machine decode_task_activation_demands_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_rows: @mutable [TaskActivationDemandRow]
 ) -> ReadTaskTotalsResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -2179,7 +2179,7 @@ machine decode_task_activation_demands_stream(
     machine scan_task_demands(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [TaskActivationDemandRow],
         row_index: u64,
         row_count: u64,
@@ -2291,7 +2291,7 @@ public machine decode_task_activation_demands(
 machine decode_package_schemas_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_schemas: @mutable [PackageSchemaRow]
 ) -> ReadCountResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -2310,7 +2310,7 @@ machine decode_package_schemas_stream(
     machine scan_schemas(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [PackageSchemaRow],
         schema_index: u64,
         schema_count: u64,
@@ -2355,7 +2355,7 @@ machine decode_package_schemas_stream(
 machine decode_package_openings_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_openings: @mutable [PackageOpeningRow]
 ) -> ReadCountResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -2374,7 +2374,7 @@ machine decode_package_openings_stream(
     machine scan_openings(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [PackageOpeningRow],
         opening_index: u64,
         opening_count: u64
@@ -2528,7 +2528,7 @@ machine read_package_site_row(
 machine decode_package_sites_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_sites: @mutable [PackageSiteRow]
 ) -> ReadCountResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -2547,7 +2547,7 @@ machine decode_package_sites_stream(
     machine scan_sites(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [PackageSiteRow],
         site_index: u64,
         site_count: u64,
@@ -2583,7 +2583,7 @@ machine decode_package_sites_stream(
 machine decode_package_catalog_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_schemas: @mutable [PackageSchemaRow],
     out_openings: @mutable [PackageOpeningRow],
     out_sites: @mutable [PackageSiteRow]
@@ -2662,7 +2662,7 @@ public machine decode_package_catalog(
 machine decode_assembly_linear_disposals_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    record_rows: bool,
+    record_rows: bool8,
     out_rows: @mutable [AssemblyLinearDisposalRow]
 ) -> ReadCountResult {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
@@ -2681,7 +2681,7 @@ machine decode_assembly_linear_disposals_stream(
     machine scan_disposals(
         position: @mutable |wire|::WireReader,
         input: @[u8],
-        should_record: bool,
+        should_record: bool8,
         destination: @mutable [AssemblyLinearDisposalRow],
         row_index: u64,
         row_count: u64,

@@ -10,8 +10,8 @@ const CRASH_CAUSE_ABORT: u8 = 2u8;
 // callee. The no-normal-return promise belongs to the declaring machine.
 data DeclaredCrashes [copy] {
     mask: u8;
-    guaranteed: bool;
-    invalid: bool;
+    guaranteed: bool8;
+    invalid: bool8;
 }
 
 // A release after the call cannot discharge a loan on a crash edge.
@@ -20,7 +20,7 @@ machine has_loan_consumer(
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     remaining: u64
-) -> bool {
+) -> bool8 {
     let next: u64 = match slot < program.insts.length && remaining > 1 {
         true -> |returned_borrow|::consumer_slot(typed, program, program.insts[slot].type_id, slot + 1, remaining - 1),
         false -> 0
@@ -54,7 +54,7 @@ machine declared_crashes(
         program: @|lowered_ir|::LoweredProgram,
         slot: u64,
         route: |lowered_ir|::LoweredCrashRoute
-    ) -> bool {
+    ) -> bool8 {
         transition route.unconditional {
             true -> true,
             false -> {

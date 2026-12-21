@@ -50,13 +50,13 @@ public data FilesystemMetadataFieldLayout [copy] {
 
 public machine grant_root_identity_is_valid(
     value: u32
-) -> bool {
+) -> bool8 {
     value != 0u32
 }
 
 public machine logical_handle_identity_is_valid(
     value: u64
-) -> bool {
+) -> bool8 {
     value != 0
 }
 
@@ -77,16 +77,15 @@ public machine field_semantic_width_bits(
 
 machine is_valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0)
 
     machine scan(
         s: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= s.length
-        terminates by s.length - byte_index
-    {
+        terminates by s.length - byte_index {
         transition byte_index < s.length {
             true -> {
                 let b0: u8 = s[byte_index];
@@ -114,7 +113,7 @@ machine is_valid_utf8(
                                                     true -> {
                                                         let b1: u8 = s[index1];
                                                         let b2: u8 = s[index2];
-                                                        let b1_ok: bool = match b0 == 224u8 {
+                                                        let b1_ok: bool8 = match b0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             _ ->
                                                                 match b0 == 237u8 {
@@ -146,7 +145,7 @@ machine is_valid_utf8(
                                                                         let b1: u8 = s[index1];
                                                                         let b2: u8 = s[index2];
                                                                         let b3: u8 = s[index3];
-                                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                                        let b1_ok: bool8 = match b0 == 240u8 {
                                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                                             _ ->
                                                                                 match b0 == 244u8 {
@@ -184,8 +183,7 @@ machine find_slash_from(
 ) -> u64
     requires byte_index <= bytes.length
     ensures result >= byte_index && result <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         true ->
             match bytes[byte_index] == 47u8 {
@@ -198,16 +196,15 @@ machine find_slash_from(
 
 machine has_nul_or_backslash(
     s: @[u8]
-) -> bool {
+) -> bool8 {
     scan(s, 0)
 
     machine scan(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true ->
                 match bytes[byte_index] == 0u8 || bytes[byte_index] == 92u8 {
@@ -221,7 +218,7 @@ machine has_nul_or_backslash(
 
 machine component_is_dot_or_dotdot(
     c: @[u8]
-) -> bool {
+) -> bool8 {
     match c.length {
         0 -> true,
         1 -> c[0] == 46u8,
@@ -232,16 +229,15 @@ machine component_is_dot_or_dotdot(
 
 public machine canonical_slash_components_valid(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     walk(path, 0)
 
     machine walk(
         full: @[u8],
         byte_offset: u64
-    ) -> bool
+    ) -> bool8
         requires byte_offset <= full.length
-        terminates by full.length - byte_offset
-    {
+        terminates by full.length - byte_offset {
         let sep: u64 = find_slash_from(full, byte_offset);
         match component_is_dot_or_dotdot(@full[byte_offset..sep]) {
             true -> false,
@@ -262,8 +258,8 @@ public machine canonical_slash_components_valid(
 
 public machine filesystem_root_relative_path_is_canonical(
     relative: @[u8],
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     match relative.length > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
         true -> false,
         _ ->
@@ -276,7 +272,7 @@ public machine filesystem_root_relative_path_is_canonical(
                             match relative[0] == 47u8 {
                                 true -> false,
                                 _ -> {
-                                    let has_drive_colon: bool = match relative.length >= 2 {
+                                    let has_drive_colon: bool8 = match relative.length >= 2 {
                                         true -> relative[1] == 58u8,
                                         _ -> false
                                     };
@@ -312,8 +308,7 @@ public machine validate_metadata_layout(
     ) -> u8
         requires fs.length == FIELD_COUNT
         requires field_index <= fs.length
-        terminates by fs.length - field_index
-    {
+        terminates by fs.length - field_index {
         transition field_index < fs.length {
             true -> {
                 let f: FilesystemMetadataFieldLayout = fs[field_index];
@@ -323,7 +318,7 @@ public machine validate_metadata_layout(
                         match (seen_mask & bit) != 0u32 {
                             true -> LAYOUT_MISSING_OR_DUPLICATE_FIELD,
                             _ -> {
-                                let width_ok: bool = (f.stored_width_bits == 16u16 || f.stored_width_bits == 32u16 || f.stored_width_bits == 64u16)
+                                let width_ok: bool8 = (f.stored_width_bits == 16u16 || f.stored_width_bits == 32u16 || f.stored_width_bits == 64u16)
                                     && f.stored_width_bits <= field_semantic_width_bits(f.field);
                                 match width_ok {
                                     true -> {
@@ -357,8 +352,7 @@ public machine validate_metadata_layout(
     ) -> u8
         requires fs.length == FIELD_COUNT
         requires right_index <= fs.length
-        terminates by fs.length - right_index
-    {
+        terminates by fs.length - right_index {
         transition right_index < fs.length {
             true -> {
                 let right: FilesystemMetadataFieldLayout = fs[right_index];
@@ -384,8 +378,7 @@ public machine validate_metadata_layout(
     ) -> u8
         requires fs.length == FIELD_COUNT
         requires left_index <= fs.length
-        terminates by fs.length - left_index
-    {
+        terminates by fs.length - left_index {
         transition left_index < fs.length {
             true -> {
                 let left: FilesystemMetadataFieldLayout = fs[left_index];

@@ -19,14 +19,14 @@ public machine pow2_u64(
 public machine ieee_lt(
     x: |imo|::IeeeMeaning,
     y: |imo|::IeeeMeaning
-) -> bool {
+) -> bool8 {
     |imo|::ieee_lt(x, y)
 }
 
 public machine ieee_eq(
     x: |imo|::IeeeMeaning,
     y: |imo|::IeeeMeaning
-) -> bool {
+) -> bool8 {
     |imo|::ieee_eq(x, y)
 }
 

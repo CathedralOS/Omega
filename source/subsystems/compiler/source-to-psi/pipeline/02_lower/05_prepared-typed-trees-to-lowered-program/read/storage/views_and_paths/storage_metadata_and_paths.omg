@@ -26,10 +26,10 @@ public const TYPE_PURPOSE_STORAGE_DESCRIPTION: u64 = 1u64;
 public data CallingSubstitutionEntry [copy] {
     parameter_symbol: u64;
     actual_type_reference: u64;
-    symbol_valid: bool;
-    type_reference_valid: bool;
-    data_parameter_present: bool;
-    data_parameter_is_type: bool;
+    symbol_valid: bool8;
+    type_reference_valid: bool8;
+    data_parameter_present: bool8;
+    data_parameter_is_type: bool8;
 }
 
 public data SubstitutionCheckResult [copy] {
@@ -39,25 +39,25 @@ public data SubstitutionCheckResult [copy] {
 }
 
 public data CallingProjectionInput [copy] {
-    in_selected_context: bool;
+    in_selected_context: bool8;
     formals_hash: u64;
-    default_eligible: bool;
-    physical_owner_ok: bool;
+    default_eligible: bool8;
+    physical_owner_ok: bool8;
     physical_owner_id: u64;
-    telescope_ok: bool;
+    telescope_ok: bool8;
     telescope_parameter_count: u64;
     telescope_hash: u64;
-    storage_ok: bool;
+    storage_ok: bool8;
     storage_parameter_count: u64;
     substitution_offset: u64;
     substitution_count: u64;
-    all_parameters_abi_ok: bool;
+    all_parameters_abi_ok: bool8;
     parameters_hash: u64;
-    result_is_valid: bool;
-    declaration_return_omitted: bool;
-    result_in_table: bool;
-    result_is_unit: bool;
-    result_abi_ok: bool;
+    result_is_valid: bool8;
+    declaration_return_omitted: bool8;
+    result_in_table: bool8;
+    result_is_unit: bool8;
+    result_abi_ok: bool8;
     result_abi_hash: u64;
 }
 
@@ -66,7 +66,7 @@ public data CallingSignatureStorageResult [copy] {
     detail: u64;
     physical_owner_id: u64;
     parameters_hash: u64;
-    has_result: bool;
+    has_result: bool8;
     result_abi_hash: u64;
     telescope_hash: u64;
     checked_projections: u64;
@@ -77,7 +77,7 @@ machine has_prior_binder_loop(
     cursor: u64,
     limit: u64,
     target_symbol: u64
-) -> bool
+) -> bool8
     requires cursor <= limit && limit <= entries.length
     terminates by limit - cursor {
     transition cursor < limit {
@@ -168,9 +168,9 @@ machine check_projections_loop(
     substitutions: @[CallingSubstitutionEntry],
     selected: CallingProjectionInput,
     cursor: u64,
-    has_agreed: bool,
+    has_agreed: bool8,
     agreed_parameters_hash: u64,
-    agreed_has_result: bool,
+    agreed_has_result: bool8,
     agreed_result_hash: u64,
     agreed_telescope_hash: u64,
     checked_count: u64
@@ -195,7 +195,7 @@ machine check_projections_loop(
                         checked_count
                     ),
                 false -> {
-                    let declaration_mismatch: bool = has_agreed && (current.formals_hash != selected.formals_hash || current.default_eligible != selected.default_eligible
+                    let declaration_mismatch: bool8 = has_agreed && (current.formals_hash != selected.formals_hash || current.default_eligible != selected.default_eligible
                         || current.physical_owner_ok != selected.physical_owner_ok || current.physical_owner_id != selected.physical_owner_id);
                     match declaration_mismatch {
                         true ->
@@ -280,7 +280,7 @@ machine check_projections_loop(
                                                                         checked_projections: checked_count
                                                                     },
                                                                 false -> {
-                                                                    let omitted_unit: bool = !current.result_is_valid && current.declaration_return_omitted;
+                                                                    let omitted_unit: bool8 = !current.result_is_valid && current.declaration_return_omitted;
                                                                     match !omitted_unit && !current.result_in_table {
                                                                         true ->
                                                                             CallingSignatureStorageResult {
@@ -294,7 +294,7 @@ machine check_projections_loop(
                                                                                 checked_projections: checked_count
                                                                             },
                                                                         false -> {
-                                                                            let is_unit_result: bool = omitted_unit || current.result_is_unit;
+                                                                            let is_unit_result: bool8 = omitted_unit || current.result_is_unit;
                                                                             match !is_unit_result && !current.result_abi_ok {
                                                                                 true ->
                                                                                     CallingSignatureStorageResult {
@@ -308,12 +308,12 @@ machine check_projections_loop(
                                                                                         checked_projections: checked_count
                                                                                     },
                                                                                 false -> {
-                                                                                    let current_has_result: bool = !is_unit_result;
+                                                                                    let current_has_result: bool8 = !is_unit_result;
                                                                                     let current_result_hash: u64 = match current_has_result {
                                                                                         true -> current.result_abi_hash,
                                                                                         false -> 0u64
                                                                                     };
-                                                                                    let storage_disagrees: bool = has_agreed && (agreed_parameters_hash != current.parameters_hash
+                                                                                    let storage_disagrees: bool8 = has_agreed && (agreed_parameters_hash != current.parameters_hash
                                                                                         || agreed_has_result != current_has_result || agreed_result_hash != current_result_hash
                                                                                         || agreed_telescope_hash != current.telescope_hash);
                                                                                     match storage_disagrees {
@@ -453,7 +453,7 @@ public data StorageExpressionNode [copy] {
     base_index: u64;
     slot_id: u64;
     capture_id: u64;
-    projection_allowed: bool;
+    projection_allowed: bool8;
 }
 
 public data CaptureBinding [copy] {
@@ -471,7 +471,7 @@ public data StoragePathWalkResult [copy] {
     status: u64;
     root_expression_index: u64;
     visited_projections: u64;
-    has_root_slot: bool;
+    has_root_slot: bool8;
     root_slot_id: u64;
 }
 
@@ -548,7 +548,7 @@ public machine resolve_capture(
 
 machine is_projection_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == EXPR_FIELD || kind == EXPR_PAYLOAD || kind == EXPR_INDEX || kind == EXPR_BYTE_ELEMENT || kind == EXPR_REFERENT
 }
 
@@ -556,8 +556,8 @@ machine walk_storage_path_loop(
     nodes: @[StorageExpressionNode],
     subjects: @[CaptureBinding],
     current_index: u64,
-    resolve_captures: bool,
-    enforce_projection_policy: bool,
+    resolve_captures: bool8,
+    enforce_projection_policy: bool8,
     followed: u64,
     visited_projections: u64,
     step_count: u64,
@@ -674,8 +674,8 @@ machine walk_storage_path_with_policy(
     nodes: @[StorageExpressionNode],
     subjects: @[CaptureBinding],
     start_expression_index: u64,
-    resolve_captures: bool,
-    enforce_projection_policy: bool
+    resolve_captures: bool8,
+    enforce_projection_policy: bool8
 ) -> StoragePathWalkResult {
     let maximum_u64: u64 = 18446744073709551615u64;
     let combined_length: u64 = match subjects.length <= maximum_u64 - nodes.length {
@@ -694,7 +694,7 @@ public machine walk_storage_path(
     nodes: @[StorageExpressionNode],
     subjects: @[CaptureBinding],
     start_expression_index: u64,
-    resolve_captures: bool
+    resolve_captures: bool8
 ) -> StoragePathWalkResult {
     walk_storage_path_with_policy(nodes, subjects, start_expression_index, resolve_captures, true)
 }
@@ -703,7 +703,7 @@ public machine walk_storage_path(
 public machine names_storage(
     nodes: @[StorageExpressionNode],
     start_expression_index: u64
-) -> bool {
+) -> bool8 {
     let empty_subjects: [CaptureBinding; 0] = [];
     let walked: StoragePathWalkResult = walk_storage_path_with_policy(nodes, @empty_subjects[..], start_expression_index, false, false);
     match walked.status == PATH_OK && walked.root_expression_index < nodes.length {
@@ -757,7 +757,7 @@ machine memberships_sorted_loop(
     items: @[u64],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= items.length
     requires pos <= count
     terminates by count - pos {
@@ -930,13 +930,13 @@ public data PrimitiveCarrierEntry [copy] {
 
 public data PrimitiveCarrierTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [PrimitiveCarrierEntry; 64];
     slots: [u16; 128];
 }
 
 public data PrimitiveCarrierLookup [copy] {
-    found: bool;
+    found: bool8;
     carrier_type_id: u64;
 }
 
@@ -1116,7 +1116,7 @@ public machine primitive_carrier_get(
 // (<= 50% load factor), and fail-closed `bool` overflow reporting.
 public data PrimitiveCarrierSliceState [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     active_slots: u64;
 }
 
@@ -1127,7 +1127,7 @@ public machine primitive_carrier_slice_empty(
 
 machine carrier_slice_is_pow2_ge_32(
     n: u64
-) -> bool {
+) -> bool8 {
     n >= 32u64 && (n & (n - 1u64)) == 0u64
 }
 
@@ -1286,7 +1286,7 @@ machine carrier_slice_place_slot(
     entry_index: u64,
     slot_pos: u64,
     step: u64
-) -> bool
+) -> bool8
     requires entry_index < 4294967295u64 && active_slots > 0u64 && active_slots <= slots.length
     requires slot_pos < active_slots && step <= active_slots
     terminates by active_slots - step {
@@ -1315,7 +1315,7 @@ machine carrier_slice_rebuild_slots(
     slots: @mutable [u32],
     active_slots: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && entry_count < 4294967295u64
     requires active_slots > 0u64 && active_slots <= slots.length
     requires idx <= entry_count
@@ -1338,7 +1338,7 @@ public machine primitive_carrier_record_min_slices(
     slots: @mutable [u32],
     scalar_key: u64,
     carrier_type_id: u64
-) -> bool {
+) -> bool8 {
     match state.entry_count > entries.length {
         true -> false,
         false -> {
@@ -1366,7 +1366,7 @@ public machine primitive_carrier_record_min_slices(
                                     true
                                 },
                                 false -> {
-                                    let need_rehash: bool = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length
+                                    let need_rehash: bool8 = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length
                                         || !carrier_slice_is_pow2_ge_32(state.active_slots) || next_count > state.active_slots / 2u64;
                                     match need_rehash {
                                         false -> {

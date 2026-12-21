@@ -84,7 +84,7 @@ public data MemoryExtentAndHomeRequest [copy] {
     claim_bound: u64;
     claim_alignment: u64;
     claim_committed: u64;
-    mapping_established: bool;
+    mapping_established: bool8;
     native_fd: i32;
     translate_guest_fd: i32;
     home_namespace: u64;
@@ -95,7 +95,7 @@ public data MemoryExtentAndHomeRequest [copy] {
     ram_accessor_kind: u8;
     ram_offset: u64;
     ram_width_bits: u16;
-    backing_is_live: bool;
+    backing_is_live: bool8;
 }
 
 public data MemoryExtentAndHomeOutcome [copy] {
@@ -119,26 +119,26 @@ public data MemoryCustodyAndSlotsRequest [copy] {
     resident_transfer: |mstor_res|::ResidentTransferInput;
     frontier_place_id: u64;
     restore_place_id: u64;
-    restore_is_owned_affine: bool;
+    restore_is_owned_affine: bool8;
 }
 
 public data MemoryCustodyAndSlotsOutcome [copy] {
     status: u8;
     detail_code: u8;
     stored_slot_value: u64;
-    loans_alias: bool;
-    frontier_removed: bool;
+    loans_alias: bool8;
+    frontier_removed: bool8;
     restore_outcome: u8;
 }
 
 public data RecordConstructionRequest [copy] {
     source_access: u64;
-    has_live_loan: bool;
+    has_live_loan: bool8;
     multiplicity: u64;
-    has_claims: bool;
+    has_claims: bool8;
     source_place: u64;
-    overlaps_prior_consumed: bool;
-    dest_occupied: bool;
+    overlaps_prior_consumed: bool8;
+    dest_occupied: bool8;
     expected_field_type: u64;
     actual_field_type: u64;
     array_declared_length: u64;
@@ -161,7 +161,7 @@ public data RecordConstructionOutcome [copy] {
 public data StructuralStorageAndMutateRequest [copy] {
     establish_place: u64;
     establish_multiplicity: u64;
-    second_establish_same_place: bool;
+    second_establish_same_place: bool8;
     array_binding_cells: u64;
     array_cell_limit: u64;
     lent_host_identity: u64;
@@ -169,20 +169,20 @@ public data StructuralStorageAndMutateRequest [copy] {
     byte_record_byte_0: u64;
     byte_record_byte_1: u64;
     byte_record_max_value: u64;
-    leaf_copy_is_case: bool;
+    leaf_copy_is_case: bool8;
     leaf_copy_multiplicity: u64;
     byte_read_index: u64;
     byte_read_length: u64;
     scalar_store_check: |smut_store|::ScalarFieldStoreCheck;
     move_source_access: u64;
-    move_dest_in_use: bool;
+    move_dest_in_use: bool8;
 }
 
 public data StructuralStorageAndMutateOutcome [copy] {
     status: u8;
     decoded_field_value: u64;
     observed_byte_value: u64;
-    array_binding_live: bool;
+    array_binding_live: bool8;
     mutation_route: u64;
 }
 
@@ -413,7 +413,7 @@ public machine admit_memory_extent_and_home(
                                         byte_offset: 0u64,
                                         byte_length: 8u64
                                     };
-                                    let view_fits: bool = |mref_av|::region_fits(view_region, 8u64, 16u64);
+                                    let view_fits: bool8 = |mref_av|::region_fits(view_region, 8u64, 16u64);
                                     let empty_ref: |mref_ret|::ReferentKey = |mref_ret|::empty_referent_key();
                                     let ref_keys: [|mref_ret|::ReferentKey; 8] = [
                                         empty_ref,
@@ -503,7 +503,7 @@ public machine execute_memory_custody_and_slots(
                 0u64,
                 request.slot_cell_limit
             );
-            let loans_alias: bool = |mstor_scalar|::scalar_loan_may_alias(request.first_loan, request.second_loan);
+            let loans_alias: bool8 = |mstor_scalar|::scalar_loan_may_alias(request.first_loan, request.second_loan);
             match ins_res.status != |mstor_slots|::SLOT_OK || !loans_alias {
                 true ->
                     MemoryCustodyAndSlotsOutcome {
@@ -780,7 +780,7 @@ public machine construct_and_verify_record(
                     },
                 false -> {
                     let carrier_fields: [|rbytes_carr|::ByteCarrierFieldSpec; 1] = [|rbytes_carr|::ByteCarrierFieldSpec { bit_width: request.byte_field_bit_width, byte_offset: request.byte_field_offset, is_erased: false, carrier_kind: |rbytes_carr|::FIELD_CARRIER_INTEGER, has_known_bit_width: true, logical_matches_stored: true }];
-                    let carrier_valid: bool = |rbytes_carr|::validate_byte_carrier_fields(@carrier_fields[..], 1u64, request.byte_layout_size);
+                    let carrier_valid: bool8 = |rbytes_carr|::validate_byte_carrier_fields(@carrier_fields[..], 1u64, request.byte_layout_size);
                     let byte_field_status: u64 = |rbytes_field|::prepare_constructor_byte_field_check(request.byte_field_input);
                     let coords: |rbytes_stor|::LeafCoords = |rbytes_stor|::leaf_coords_for_ordinal([2u64, 4u64, 1u64, 1u64], 2u64, request.leaf_ordinal);
                     match !carrier_valid || byte_field_status == |rbytes_field|::BYTE_FIELD_MALFORMED || !coords.ok {
@@ -875,7 +875,7 @@ public machine execute_structural_storage_copy_observe_mutate(
                 expected_case: 0u64,
                 actual_case: 0u64
             });
-            let view_fits: bool = |sstor_avr|::aggregate_view_region_fits(
+            let view_fits: bool8 = |sstor_avr|::aggregate_view_region_fits(
                 |sstor_avr|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 },
                 8u64,
                 16u64
@@ -948,7 +948,7 @@ public machine execute_structural_storage_copy_observe_mutate(
                         8u64
                     );
                     // This facade reads one two-byte field from the wider record API.
-                    let fits_field: bool = decoded.values[0u64] <= 65535u128;
+                    let fits_field: bool8 = decoded.values[0u64] <= 65535u128;
                     let decoded_field: u64 = match fits_field {
                         true -> decoded.values[0u64] as u64,
                         false -> 0u64
@@ -1085,8 +1085,8 @@ public data MemoryPrimitivesProvidersRefsOutcome [copy] {
     status: u8;
     aligned_offset: u64;
     encoded_lsb: u8;
-    ranges_intersect: bool;
-    access_covered: bool;
+    ranges_intersect: bool8;
+    access_covered: bool8;
 }
 
 // Exercises all 27 modules across `memory-primitives` (11), `memory-providers` (8), and
@@ -1101,12 +1101,12 @@ public machine verify_memory_primitives_providers_and_references(
     backing_type_size: u64
 ) -> MemoryPrimitivesProvidersRefsOutcome {
     let aligned: u64 = |mprim_ep|::mp_align_up_u64(unaligned_offset, alignment);
-    let load_ok: bool = |mprim_ep|::mp_ordering_valid_for_load(load_ordering);
-    let intersect: bool = |mprov_ep|::mprov_ranges_intersect(0u64, 8u64, 4u64, 12u64);
+    let load_ok: bool8 = |mprim_ep|::mp_ordering_valid_for_load(load_ordering);
+    let intersect: bool8 = |mprov_ep|::mprov_ranges_intersect(0u64, 8u64, 4u64, 12u64);
     let encoded: |mprov_vi|::EncodedScalarBytes = |mprov_ep|::mprov_encode_scalar_bytes(scalar_bits, 2u64, true);
-    let covers: bool = |mref_ep|::mref_access_covers(available_access, requested_access);
+    let covers: bool8 = |mref_ep|::mref_access_covers(available_access, requested_access);
     let view: |mref_av|::AggregateViewRegion = |mref_av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
-    let fits: bool = |mref_ep|::mref_region_fits(view, 8u64, backing_type_size);
+    let fits: bool8 = |mref_ep|::mref_region_fits(view, 8u64, backing_type_size);
     match load_ok && encoded.ok && covers && fits {
         true ->
             MemoryPrimitivesProvidersRefsOutcome {

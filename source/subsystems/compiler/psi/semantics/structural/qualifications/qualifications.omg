@@ -37,7 +37,7 @@ public machine sq_find_domain_row(
 public machine sq_displayed_domain_eq(
     left: |mv|::DisplayedDomain,
     right: |mv|::DisplayedDomain
-) -> bool {
+) -> bool8 {
     |mv|::displayed_domain_eq(left, right)
 }
 
@@ -62,7 +62,7 @@ public machine sq_answer_table_upsert_presorted(
     count: @mutable u64,
     key: |op|::AnswerKey,
     state: u8
-) -> bool {
+) -> bool8 {
     |op|::answer_table_upsert_presorted(entries, count, key, state)
 }
 
@@ -72,7 +72,7 @@ public machine sq_collect_exposed_positions_sorted_edges(
     exposed: @mutable [|op|::FlowPosition],
     exposed_count: @mutable u64,
     worklist: @mutable [|op|::FlowPosition]
-) -> bool {
+) -> bool8 {
     |op|::collect_exposed_positions_sorted_edges(edges, seeds, exposed, exposed_count, worklist)
 }
 
@@ -89,7 +89,7 @@ public machine sq_retain_unexposed_candidates_checked(
 public machine sq_path_segment_eq(
     left: |sq|::PathSegment,
     right: |sq|::PathSegment
-) -> bool {
+) -> bool8 {
     |sq|::path_segment_eq(left, right)
 }
 
@@ -100,7 +100,7 @@ public machine sq_path_slices_eq_loop(
     start_b: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len {
     |sq|::path_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx)
 }
@@ -112,7 +112,7 @@ public machine sq_path_slices_eq(
     pool_b: @[|sq|::PathSegment],
     start_b: u64,
     len_b: u64
-) -> bool {
+) -> bool8 {
     |sq|::path_slices_eq(pool_a, start_a, len_a, pool_b, start_b, len_b)
 }
 
@@ -122,7 +122,7 @@ public machine sq_u64_slice_contains_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len {
     |sq|::u64_slice_contains_loop(items, start, len, target, idx)
 }
@@ -132,6 +132,6 @@ public machine sq_u64_slice_contains(
     start: u64,
     len: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     |sq|::u64_slice_contains(items, start, len, target)
 }

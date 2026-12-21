@@ -13,9 +13,9 @@ use static_argument_and_build_routing.omg as sabr;
 
 public machine decl_targets_normalize_terminal_call_target(
     target_symbol: u32,
-    target_is_state: bool,
+    target_is_state: bool8,
     parent_symbol: u32,
-    parent_is_machine: bool
+    parent_is_machine: bool8
 ) -> u32 {
     |ctt|::normalize_terminal_call_target(target_symbol, target_is_state, parent_symbol, parent_is_machine)
 }
@@ -29,7 +29,7 @@ public machine decl_targets_generic_substitution_init(
 public machine decl_targets_generic_substitution_contains(
     table: @|dh|::GenericSubstitutionTable,
     parameter_id: u64
-) -> bool {
+) -> bool8 {
     |dh|::generic_substitution_contains(table, parameter_id)
 }
 
@@ -47,7 +47,7 @@ public machine decl_targets_generic_substitution_contains_slices(
     state: |dh|::GenericSubstitutionSliceState,
     slots: @[u64],
     parameter_id: u64
-) -> bool {
+) -> bool8 {
     |dh|::generic_substitution_contains_slices(rows, state, slots, parameter_id)
 }
 

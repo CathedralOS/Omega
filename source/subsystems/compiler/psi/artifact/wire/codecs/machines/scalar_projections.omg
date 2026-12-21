@@ -21,7 +21,7 @@ public machine read_membership(
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals
-) -> bool {
+) -> bool8 {
     let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let id: u64 = |local_records|::local_id(locals, place.value);
     let selected: u64 = |local_records|::active_case(locals, id);
@@ -61,8 +61,8 @@ public machine readable_field(
     locals: @|local_records|::Locals,
     place: u64,
     path: @|local_records|::FieldPath,
-    entry: bool
-) -> bool {
+    entry: bool8
+) -> bool8 {
     entry || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::readable_record(locals, place) || |local_records|::live_sum(
         locals,
         place
@@ -78,15 +78,15 @@ public machine read_scalar_projection(
     op: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     layout: @|scalar|::FieldLayout,
-    entry: bool
-) -> bool {
-    let store: bool = op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    let observe: bool = |scalar|::storage_observation(op.kind);
-    let address: bool = op.kind == |structural|::OP_STORAGE_ADDRESS;
+    entry: bool8
+) -> bool8 {
+    let store: bool8 = op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    let observe: bool8 = |scalar|::storage_observation(op.kind);
+    let address: bool8 = op.kind == |structural|::OP_STORAGE_ADDRESS;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
     let place: u64 = |local_records|::local_id(locals, source.value);
-    let valid: bool = match observe {
+    let valid: bool8 = match observe {
         true -> {
             let access: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
             let expected: |scalar|::ScalarType = match address {

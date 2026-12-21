@@ -11,7 +11,7 @@ public trait PreludeAndProofScopeCatalogTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -53,7 +53,7 @@ machine put_u8(
 machine put_bool(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     require_true(|wire|::write_bool(writer, buffer, value) == |codec|::CODEC_OK);
@@ -128,7 +128,7 @@ machine put_digest_32(
 machine put_optional_package(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    present: bool,
+    present: bool8,
     digest_seed: u64
 )
     crashes? Trap {
@@ -162,7 +162,7 @@ machine put_scalar_bool(
 machine put_scalar_term_bool(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    literal: bool
+    literal: bool8
 )
     crashes? Trap {
     put_u32(writer, buffer, 1u32); // 1 postorder row
@@ -207,7 +207,7 @@ machine put_proof_evidence_truth(
 machine put_bigint_single_word(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    negative: bool,
+    negative: bool8,
     magnitude: u64
 )
     crashes? Trap {
@@ -234,7 +234,7 @@ machine put_machine_declaration(
     parameter_count: u32,
     callable_identity: u32,
     result_identity: u32,
-    with_extensions: bool
+    with_extensions: bool8
 )
     crashes? Trap {
     put_u32(writer, buffer, machine_identity);

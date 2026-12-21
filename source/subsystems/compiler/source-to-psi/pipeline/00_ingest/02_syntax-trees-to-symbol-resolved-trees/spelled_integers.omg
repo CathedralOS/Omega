@@ -33,7 +33,7 @@ machine record(
 ) {
     // The fixed integer root roster is present on every page. Boolean
     // widths have no fixed slots, including those used by the roster.
-    let additional: bool = match spelling.length > 4 && |side|::spelling_equals(@spelling[..4], "bool") {
+    let additional: bool8 = match spelling.length > 4 && |side|::spelling_equals(@spelling[..4], "bool") {
         true -> |carrier|::positive_decimal_width(@spelling[4..]) != 0,
         false -> {
             let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
@@ -80,7 +80,7 @@ machine selection(
     source: @[u8],
     table: @|values|::ExpressionTable,
     path: |rel|::PageHandleSpan,
-    include_last: bool,
+    include_last: bool8,
     resolved: @mutable |side|::ResolvedSyntaxSideTable
 ) {
     let first: u64 = path.start.arena_index as u64;
@@ -185,7 +185,7 @@ public machine literal_application(
                 head.kind != |ids|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length -> 0,
                 _ -> {
                     let family: @[u8] = @source[start..end];
-                    let integer: bool = family.length == 1 && (family[0] == 117 || family[0] == 105);
+                    let integer: bool8 = family.length == 1 && (family[0] == 117 || family[0] == 105);
                     let argument: |rel|::PageHandle = tables.type_references.arguments[at - 1];
                     let width: u64 = literal_width(tables, argument);
                     transition {

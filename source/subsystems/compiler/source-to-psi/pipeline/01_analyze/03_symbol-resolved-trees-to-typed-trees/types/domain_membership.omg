@@ -84,7 +84,7 @@ machine late_membership_domain(
             true -> {
                 let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
                 let sym: u32 = item.symbol;
-                let applies: bool = item.leaf_name == leaf && |tside|::domain_arity_matches(typed, sym, arity) && |type_declarations|::get_sym_type(typed, sym) == subject;
+                let applies: bool8 = item.leaf_name == leaf && |tside|::domain_arity_matches(typed, sym, arity) && |type_declarations|::get_sym_type(typed, sym) == subject;
                 transition {
                     !applies -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, found, typed),
                     found == 0 -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, sym, typed),
@@ -102,7 +102,7 @@ machine const_parameter(
     page: @|decl|::GenericParameterPage,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
         false -> false,
         true -> {

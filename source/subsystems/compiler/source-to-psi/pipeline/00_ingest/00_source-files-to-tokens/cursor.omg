@@ -15,10 +15,10 @@ use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted_literals;
 
 public data CompactLexResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     err_pos: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public machine cursor_init_range(
@@ -46,7 +46,7 @@ public machine cursor_init(
 }
 
 data RawStep [copy] {
-    ok: bool;
+    ok: bool8;
     tok: |lex|::Token;
     next_pos: u64;
 }
@@ -342,9 +342,9 @@ machine scan_bad_digits(
                 _ -> {
                     let run: u64 = |int_ops|::trailing_zeros_u64(rem) % 64u64;
                     let end_bit: u64 = d + run;
-                    let is_dot: bool = end_bit < 64u64 && win[end_bit] == 46u8;
+                    let is_dot: bool8 = end_bit < 64u64 && win[end_bit] == 46u8;
                     let run_mask: u64 = (1u64 <<% run) -% 1u64;
-                    let may_exponent: bool = ((exponents >> d) & run_mask) != 0u64;
+                    let may_exponent: bool8 = ((exponents >> d) & run_mask) != 0u64;
                     match is_dot || may_exponent {
                         true -> acc | (1u64 <<% d),
                         _ -> acc
@@ -382,7 +382,7 @@ machine has_split_radix(
     pos: u64,
     end: u64,
     candidates: u64
-) -> bool
+) -> bool8
     requires end >= 72u64 && pos <= end - 72u64 && end <= src.length
     terminates by candidates {
     match candidates != 0u64 {
@@ -390,7 +390,7 @@ machine has_split_radix(
             let lane: u64 = |int_ops|::trailing_zeros_u64(candidates) % 64u64;
             let bounded: @[u8] = @src[0u64..end];
             let candidate: u64 = (pos + 72u64) - (72u64 - lane);
-            let split: bool = match candidate < bounded.length {
+            let split: bool8 = match candidate < bounded.length {
                 true -> {
                     let number: |numbers|::NumericSpan = |numbers|::scan_number(bounded, candidate);
                     let offset: u64 = number.end_offset;
@@ -659,7 +659,7 @@ public machine cursor_drain_count(
                     has_split_radix(src, pos, end, ch.radix) -> tail_count(src, pos, end, count),
                     ch.last_bit < 64u64 -> {
                         let p_end: u64 = pos + 72u64;
-                        let has_bad: bool = ch.bad != 0u64;
+                        let has_bad: bool8 = ch.bad != 0u64;
                         let first_bad: u64 = match has_bad {
                             true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
                             _ -> 64u64
@@ -775,7 +775,7 @@ public machine lex_compact_soa(
                 transition {
                     has_split_radix(src, pos, end, ch.radix) -> tail_soa(src, pos, end, kinds, starts, lens, cap, out_len),
                     ch.last_bit < 64u64 -> {
-                        let has_bad: bool = ch.bad != 0u64;
+                        let has_bad: bool8 = ch.bad != 0u64;
                         let first_bad: u64 = match has_bad {
                             true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
                             _ -> 64u64
@@ -1017,7 +1017,7 @@ public machine lex_compact_soa_packed(
                 transition {
                     has_split_radix(src, pos, end, ch.radix) -> tail_packed(src, pos, end, kinds, packed_spans, cap, out_len),
                     ch.last_bit < 64u64 -> {
-                        let has_bad: bool = ch.bad != 0u64;
+                        let has_bad: bool8 = ch.bad != 0u64;
                         let first_bad: u64 = match has_bad {
                             true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
                             _ -> 64u64

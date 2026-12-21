@@ -11,7 +11,7 @@ public trait JoinsScopeTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -382,7 +382,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     //   3 -> 4 (exact=true) => None
     let edge_offsets: [u32; 6] = [0u32, 1u32, 2u32, 4u32, 5u32, 5u32];
     let edge_targets: [u32; 5] = [1u32, 2u32, 1u32, 3u32, 4u32];
-    let edge_exacts: [bool; 5] = [true, true, false, true, true];
+    let edge_exacts: [bool8; 5] = [true, true, false, true, true];
     mutable roots: [|inf|::ViewRootState; 5] = [
         |inf|::ViewRootState {
             kind: |inf|::VIEW_ROOT_FORMAL,
@@ -410,7 +410,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
             exact: false
         }
     ];
-    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
     let leftover: u64 = |inf|::solve_forwarded_view_roots_worklist(
@@ -438,7 +438,7 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     let m_targets: [u32; 3] = [1u32, 2u32, 3u32];
     let m_preserves: [u8; 3] = [3u8, 2u8, 1u8];
     mutable bound_masks: [u8; 4] = [1u8, 3u8, 3u8, 3u8];
-    mutable m_in_wl: [bool; 4] = [false, false, false, false];
+    mutable m_in_wl: [bool8; 4] = [false, false, false, false];
     mutable m_wl: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
 
     let m_left: u64 = |inf|::solve_monotone_bound_drops_worklist(
@@ -813,8 +813,8 @@ public machine test_precomputed_edge_bound_slots_and_fail_closed()
 public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
     satisfies JoinsScopeTests::run
     crashes? Trap {
-    let tracked: [bool; 4] = [true, true, true, false];
-    mutable has_arrival: [bool; 4] = [false, false, false, false];
+    let tracked: [bool8; 4] = [true, true, true, false];
+    mutable has_arrival: [bool8; 4] = [false, false, false, false];
     mutable roots: [|inf|::ViewRootState; 4] = [
         |inf|::ViewRootState {
             kind: |inf|::VIEW_ROOT_UNKNOWN,
@@ -1117,7 +1117,7 @@ machine fill_reverse_conjunct_leaves_step(
 machine verify_sorted_u64_48_step(
     arr: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 48u64
     requires arr.length >= 48u64
     terminates by 48u64 - idx {
@@ -1170,11 +1170,11 @@ public machine test_normalize_connective_reverse_leaves_heapsort()
 data LargeJoinsWorklistScratch {
     offsets: [u32; 4201];
     targets: [u32; 4199];
-    exacts: [bool; 4199];
+    exacts: [bool8; 4199];
     preserves: [u8; 4199];
     roots: [|inf|::ViewRootState; 4200];
     bound_masks: [u8; 4200];
-    in_worklist: [bool; 4200];
+    in_worklist: [bool8; 4200];
     worklist: [u32; 4200];
 }
 
@@ -1251,11 +1251,11 @@ public machine test_lifted_4096_worklist_caps_forwarded_roots_and_monotone_bound
     machine fill_4200_chain(
         offsets: @mutable [u32],
         targets: @mutable [u32],
-        exacts: @mutable [bool],
+        exacts: @mutable [bool8],
         preserves: @mutable [u8],
         roots: @mutable [|inf|::ViewRootState],
         bound_masks: @mutable [u8],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         idx: u64
     )
         requires offsets.length == 4201u64 && targets.length == 4199u64 && exacts.length == 4199u64 && preserves.length == 4199u64

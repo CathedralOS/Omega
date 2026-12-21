@@ -10,7 +10,7 @@ public trait MathematicalTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {

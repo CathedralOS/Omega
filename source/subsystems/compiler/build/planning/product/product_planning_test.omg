@@ -10,11 +10,10 @@ public trait BuildPlanningProductTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_process_exit_and_crash_observations()
     satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exited_70: |observations|::ProcessExitObservation = |observations|::observation_exited(70i32);
     require_true(|observations|::matches_host_presentation(exited_70, 70i32, true) == |observations|::PRESENTATION_MATCHED);
     require_true(|observations|::matches_host_presentation(|observations|::observation_signaled(5i32), 5i32, true) == |observations|::PRESENTATION_MISMATCHED);
@@ -67,8 +65,7 @@ public machine test_process_exit_and_crash_observations()
 
 public machine test_outgoing_operations_classification_and_entry_resolution()
     satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let imported: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
         true,
         true,
@@ -163,8 +160,7 @@ public machine test_outgoing_operations_classification_and_entry_resolution()
 
 public machine test_checked_product_partitioning_and_queries()
     satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bit_lx64: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_LINUX_X64);
     let bit_marm: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_MACOS_ARM64);
     let bit_w32: u16 = |checked_product|::target_profile_bit(|catalog|::PROFILE_WASM32_WASI);
@@ -266,8 +262,7 @@ public machine test_checked_product_partitioning_and_queries()
 
 public machine test_service_closure_and_sort_dedup_fast_paths()
     satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Service DAG:
     //   0: no parents (leaf)
     //   1: parent [0] (single-leaf-parent zero-scratch fast path)
@@ -360,8 +355,7 @@ public machine test_service_closure_and_sort_dedup_fast_paths()
 
 public machine test_checked_catalog_identity_and_source_partitions()
     satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let all: u16 = |checked_product|::ALL_SUPPORTED_PROFILES_MASK;
     let plan: |checked_product|::TargetCheckPlan = |checked_product|::plan_checked_targets(all, all, 0u16, true);
     require_true(plan.status == |checked_product|::CHECKED_OK && plan.partition_count == 3u8);
@@ -396,8 +390,7 @@ public machine test_checked_catalog_identity_and_source_partitions()
     )
         crashes? Trap
         requires index <= 15 && deployments.length == 15
-        terminates by 15 - index
-    {
+        terminates by 15 - index {
         transition index < 15 {
             false -> require_true(seen == |checked_product|::ALL_SUPPORTED_PROFILES_MASK),
             true -> {
@@ -412,8 +405,7 @@ public machine test_checked_catalog_identity_and_source_partitions()
 
 public machine test_wired_product_planning_entrypoints()
     satisfies BuildPlanningProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::uses_default_product_entry(true, false));
     require_true(!|entrypoints|::uses_default_product_entry(true, true));
 

@@ -13,7 +13,7 @@ public data ScalarOriginRow [copy] {
 }
 
 public data UnchangedIdentityResult [copy] {
-    found: bool;
+    found: bool8;
     identity: u64;
 }
 
@@ -30,7 +30,7 @@ public data DfsFrame [copy] {
     row_position: u64;
     next_idx: u64;
     end_idx: u64;
-    has_first: bool;
+    has_first: bool8;
     first_id: u64;
 }
 
@@ -285,7 +285,7 @@ machine has_duplicate_origin_inner(
     target_id: u32,
     row_cursor: u64,
     rows_len: u64
-) -> bool
+) -> bool8
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
     terminates by rows_len - row_cursor {
@@ -304,7 +304,7 @@ machine has_duplicate_origin_rows(
     rows: @[ScalarOriginRow],
     row_cursor: u64,
     rows_len: u64
-) -> bool
+) -> bool8
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
     terminates by rows_len - row_cursor {

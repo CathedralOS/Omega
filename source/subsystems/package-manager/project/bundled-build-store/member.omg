@@ -15,8 +15,8 @@ public data Entry [copy] {
     end: u64;
     body: u64;
     limit: u64;
-    directory: bool;
-    executable: bool;
+    directory: bool8;
+    executable: bool8;
 }
 
 public data Limits [copy] {
@@ -47,7 +47,7 @@ public data Result [copy] {
 machine equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
 }
 
@@ -55,7 +55,7 @@ machine before(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= left.length
     terminates by left.length - index {
     transition {
@@ -70,7 +70,7 @@ machine observe(
     entry: Entry,
     bytes: @[u8],
     state: @mutable |tree|::TreeIdentity
-) -> bool {
+) -> bool8 {
     transition {
         entry.start >= entry.end || entry.end > bytes.length || entry.body > entry.limit || entry.limit > bytes.length -> false,
         entry.directory && (entry.executable || entry.body != entry.limit) -> false,
@@ -135,7 +135,7 @@ machine fits(
     path: @[u8],
     depth: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= path.length
     terminates by path.length - index {
     transition {
@@ -149,7 +149,7 @@ machine fits(
 machine select(
     path: @[u8],
     directory: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         directory.length >= path.length || path[directory.length] != 47 -> false,
         !equal(@path[..directory.length], directory) -> false,
@@ -237,7 +237,7 @@ machine finish(
         entries: @[Entry],
         state: @mutable |tree|::TreeIdentity,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= entries.length
         terminates by entries.length - index {
         transition {

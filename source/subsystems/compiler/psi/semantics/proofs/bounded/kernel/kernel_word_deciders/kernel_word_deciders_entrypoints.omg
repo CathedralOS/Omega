@@ -10,11 +10,11 @@ public machine kernel_word_deciders_decide_additive_implication(
     literals: @[u64],
     atom_count: u8,
     width: u16,
-    is_signed: bool,
+    is_signed: bool8,
     initial: u16,
     required: u16,
     goal: u16,
-    values: @mutable [bool],
+    values: @mutable [bool8],
     seen: @mutable [u64],
     cur_states: @mutable [u16],
     next_states: @mutable [u16]
@@ -43,7 +43,7 @@ public machine kernel_word_deciders_decide_bitwise_relation(
     right_slot: u64,
     atom_count: u8,
     bits: u8,
-    is_signed: bool,
+    is_signed: bool8,
     goal: |bitwise|::BitwiseGoalKind
 ) -> |bitwise|::BitwiseDecision {
     |bitwise|::decide_bitwise_relation(tape, values, left_slot, right_slot, atom_count, bits, is_signed, goal)

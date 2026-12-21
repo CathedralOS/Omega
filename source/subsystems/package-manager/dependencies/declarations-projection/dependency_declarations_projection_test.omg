@@ -31,7 +31,7 @@ public machine with_projection_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -167,7 +167,7 @@ machine make_name_expr(
 machine make_str_expr(
     bufs: @mutable ProjectionBufs,
     val: @[u8],
-    valid_utf8: bool
+    valid_utf8: bool8
 ) -> |pp|::ExprNode {
     let e: |pp|::ExprNode = |pp|::empty_expr();
     |pp|::ExprNode {
@@ -227,10 +227,10 @@ machine make_struct_expr(
 
 machine make_call_expr(
     bufs: @mutable ProjectionBufs,
-    recv_valid: bool,
+    recv_valid: bool8,
     recv_expr: u64,
     target: @[u8],
-    is_static: bool,
+    is_static: bool8,
     astart: u64,
     alen: u64
 ) -> |pp|::ExprNode {
@@ -260,7 +260,7 @@ machine make_call_expr(
 }
 
 machine make_borrow_expr(
-    is_exclusive: bool,
+    is_exclusive: bool8,
     target: u64
 ) -> |pp|::ExprNode {
     let e: |pp|::ExprNode = |pp|::empty_expr();

@@ -30,7 +30,7 @@ public machine with_closure_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -725,7 +725,7 @@ public machine test_unbounded_slice_closure_and_reachability(
     mutable nodes: [|cg|::ClosureNode; 2100];
     mutable edges: [|cg|::ClosureEdge; 2100];
     mutable resolved_targets: [u64; 2100];
-    mutable reachable: [bool; 2100];
+    mutable reachable: [bool8; 2100];
     mutable queue: [u64; 2100];
     mutable color: [u8; 2100];
     mutable stack_node: [u64; 2100];
@@ -820,7 +820,7 @@ public machine test_unbounded_slice_closure_and_reachability(
         transition node_index < 2100u64 {
             false -> {},
             true -> {
-                let has_next: bool = node_index < 2099u64;
+                let has_next: bool8 = node_index < 2099u64;
                 nodes[node_index] = |cg|::ClosureNode {
                     key_id: (node_index + 1u64) as u32,
                     resolution_hash: node_index,

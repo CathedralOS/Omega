@@ -58,8 +58,8 @@ machine mark_call(
         at == 0 || at > table.count || at > table.nodes.length || span.start >= span.end || span.end > source.length -> {},
         _ -> {
             let operation: |ops|::BuildOperationResult = |ops|::build_op_from_call_target(@source[span.start..span.end]);
-            let tests: bool = |ops|::build_op_uses_tests_facet(operation.op);
-            let receiver: bool = match table.nodes[at - 1] {
+            let tests: bool8 = |ops|::build_op_uses_tests_facet(operation.op);
+            let receiver: bool8 = match table.nodes[at - 1] {
                 |values|::ExpressionNode::Member { value } -> tests && call.arguments.count == 0 && |roots|::named(source, value.member, "tests"),
                 |values|::ExpressionNode::Name { name, members, application } ->
                     !tests && call.target_is_static && members.count == 1 && !|values|::has_application(application) && application.member.arena_index == 0
@@ -145,7 +145,7 @@ machine description_member(
     text: @|ids|::IdentifierTextArena,
     target: |ids|::Identifier,
     alias_length: u64
-) -> bool {
+) -> bool8 {
     let span: |rel|::SyntaxSpan = target.source_span.span;
     let start: u64 = target.owned_start;
     transition {
@@ -159,7 +159,7 @@ machine description_member(
     machine matches(
         name: @[u8],
         length: u64
-    ) -> bool {
+    ) -> bool8 {
         transition name.length >= 4 && length <= name.length - 4 {
             false -> false,
             true -> {

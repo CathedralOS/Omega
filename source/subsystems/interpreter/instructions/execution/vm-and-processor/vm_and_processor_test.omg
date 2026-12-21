@@ -12,7 +12,7 @@ public trait VmAndProcessorTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -120,7 +120,7 @@ public machine test_fast_ops_and_edge_swap()
 
     let swap_args: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let swap_params: [u64; 8] = [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let swap_self_rebind: bool = |vm|::compute_edge_has_self_rebind(swap_args, swap_params, 2u64);
+    let swap_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind(swap_args, swap_params, 2u64);
     assert_true(swap_self_rebind);
     let edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
         target_block: 2u64,
@@ -139,7 +139,7 @@ public machine test_fast_ops_and_edge_swap()
     // Non-aliasing edge (slot 0 preserved via self-copy, slot 1 copied to slot 5) takes direct path.
     let direct_args: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let direct_params: [u64; 8] = [0u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let direct_self_rebind: bool = |vm|::compute_edge_has_self_rebind(direct_args, direct_params, 2u64);
+    let direct_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind(direct_args, direct_params, 2u64);
     assert_true(!direct_self_rebind);
     let direct_edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
         target_block: 3u64,
@@ -577,7 +577,7 @@ machine register_overflow_reverse_range(
 }
 
 machine init_slots_and_cyclic_edge(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     arg_slots: @mutable [u64],
     param_slots: @mutable [u64],
@@ -606,7 +606,7 @@ machine init_slots_and_cyclic_edge(
 machine populate_eight_fast_arrays(
     state: |vm|::FastArrayTableState,
     descriptors: @mutable [|vm|::FastArraySlotDescriptor],
-    present_pool: @mutable [bool],
+    present_pool: @mutable [bool8],
     value_pool: @mutable [u64],
     field_index: u64,
     total_fields: u64
@@ -663,7 +663,7 @@ public machine test_vm_dispatch_unbounded_slices()
         has_structural_params: true,
         has_structural_ops: false
     };
-    mutable dominates_144: [bool; 144];
+    mutable dominates_144: [bool8; 144];
     dominates_144[0u64] = true;
     dominates_144[1u64] = true;
     dominates_144[2u64] = true;
@@ -675,7 +675,7 @@ public machine test_vm_dispatch_unbounded_slices()
     dominates_144[8u64] = true;
     dominates_144[9u64] = true;
     mutable scratch_12: [u64; 12];
-    mutable retires_12: [bool; 12];
+    mutable retires_12: [bool8; 12];
     let ret_out: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_slices(
         @blocks_12[..],
         12u64,
@@ -689,7 +689,7 @@ public machine test_vm_dispatch_unbounded_slices()
     // Bitmask dominator variant via facade: bitmask 0x3ff (blocks 0..9) matches matrix; no-structural skips dominators.
     mutable dom_masks_12: [u64; 12];
     dom_masks_12[0u64] = 1023u64;
-    mutable mask_retires_12: [bool; 12];
+    mutable mask_retires_12: [bool8; 12];
     let mask_ret_out: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
         @blocks_12[..],
         12u64,
@@ -709,7 +709,7 @@ public machine test_vm_dispatch_unbounded_slices()
     assert_true(no_struct_mask.block_count == 11u64 && !no_struct_mask.computed_dominators);
 
     // 3. Fast scalar ops and 12-argument cyclic self-rebind edge over 20 frame slots (>8 slots & >8 edge args).
-    mutable present_20: [bool; 20];
+    mutable present_20: [bool8; 20];
     mutable values_20: [u64; 20];
     mutable arg_slots_12: [u64; 12];
     mutable param_slots_12: [u64; 12];
@@ -768,7 +768,7 @@ public machine test_vm_dispatch_unbounded_slices()
 
     // 4. Fast array table with 8 arrays (> legacy 4) of length 10 (> legacy 4) and version turnover reuse.
     mutable array_descs_8: [|vm|::FastArraySlotDescriptor; 8];
-    mutable array_present_80: [bool; 80];
+    mutable array_present_80: [bool8; 80];
     mutable array_values_80: [u64; 80];
     let arr_state_0: |vm|::FastArrayTableState = |vm|::empty_fast_array_table_state();
     let arr_state_1: |vm|::FastArrayTableState = populate_eight_fast_arrays(
@@ -995,7 +995,7 @@ public machine test_vm_and_processor_hardening_invariants()
     };
     let short_dom_masks: [u64; 1] = [7u64];
     mutable scratch_3: [u64; 3];
-    mutable retires_3: [bool; 3];
+    mutable retires_3: [bool8; 3];
     let ret_short: |vm|::StructuralRetirementSliceResult = |entry|::compute_block_retires_structural_mask_slices(
         @blocks_3[..],
         3u64,
@@ -1007,7 +1007,7 @@ public machine test_vm_and_processor_hardening_invariants()
     assert_true(retires_3[0u64] && retires_3[1u64] && !retires_3[2u64]);
 
     // 3. Edge binding detects aliasing self-rebind even if caller passes stale `has_self_rebind = false`.
-    mutable present_2: [bool; 2] = [true, true];
+    mutable present_2: [bool8; 2] = [true, true];
     mutable values_2: [u64; 2] = [100u64, 200u64];
     let swap_args: [u64; 2] = [0u64, 1u64];
     let swap_params: [u64; 2] = [1u64, 0u64];
@@ -1038,7 +1038,7 @@ public machine test_vm_and_processor_hardening_invariants()
 
     // 4. Fast array table miss returns zeroed value (no stale payload leakage) and resets element_pool_used on empty-descriptor version turnover.
     mutable descs_1: [|vm|::FastArraySlotDescriptor; 1];
-    mutable pres_4: [bool; 4];
+    mutable pres_4: [bool8; 4];
     mutable vals_4: [u64; 4] = [0xdeadbeefu64, 0xfeedfaceu64, 0x1111u64, 0x2222u64];
     let st_v1: |vm|::FastArrayTableState = |entry|::fast_array_table_set_slices(
         |vm|::empty_fast_array_table_state(),

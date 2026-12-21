@@ -91,7 +91,7 @@ machine empty_record(
     vm: @|storage|::InterpreterState,
     place: |storage|::PlaceBinding,
     access: u8
-) -> bool {
+) -> bool8 {
     place.kind == |storage|::PLACE_HOME && place.access == access && place.type_id != 0 && place.root_id != 0 && place.root_id <= vm.next_root_id
         && (place.path.len as u64) <= |storage|::MAX_PATH_DEPTH && vm.cell_count <= vm.cells.length && vacant(vm, place, 0)
 
@@ -99,7 +99,7 @@ machine empty_record(
         vm: @|storage|::InterpreterState,
         place: |storage|::PlaceBinding,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= vm.cell_count && vm.cell_count <= vm.cells.length
         terminates by vm.cell_count - index {
         transition {
@@ -116,8 +116,8 @@ public machine retain(
     view: |storage|::PlaceBinding,
     output: @mutable [u8],
     start: u64,
-    name: bool
-) -> bool {
+    name: bool8
+) -> bool8 {
     transition {
         start > output.length || view.len > output.length - start -> false,
         !|request_text|::retain(semantic, vm, view, output, start) -> false,
@@ -133,7 +133,7 @@ machine retain_reach(
     vm: @|storage|::InterpreterState,
     value: |storage|::PlaceBinding,
     row: @mutable Dependency
-) -> bool {
+) -> bool8 {
     let count: u64 = host.registrations.count;
     let marker: u64 = |storage|::opaque_identity(vm, value);
     let parents: u64 = host.roots.catalog.parent_count;
@@ -208,7 +208,7 @@ machine issue(
         slot >= host.dependencies.length || host.site_count > host.sites.length -> 0,
         _ -> {
             let source: Source = source_at(@host.sites[..host.site_count], call.site, 0, Source::Unknown);
-            let git: bool = source in Source::Git;
+            let git: bool8 = source in Source::Git;
             let options: u64 = match git {
                 true -> 5,
                 false -> 3
@@ -273,10 +273,10 @@ machine retain_git(
     output: @mutable [u8],
     row: @mutable Dependency,
     end: @mutable u64
-) -> bool {
+) -> bool8 {
     let revision: |storage|::PlaceBinding = vm.tmp_places[3];
     let package_name: |storage|::PlaceBinding = vm.tmp_places[4];
-    let named: bool = vm.tmp_scalars[1].lo == 1;
+    let named: bool8 = vm.tmp_scalars[1].lo == 1;
     let start: u64 = $end;
     let next: u64 = start +| revision.len;
     transition {
@@ -338,15 +338,15 @@ machine complete(
     host: @mutable Host,
     invocation: |engine|::RecordInvocation
 ) -> |engine|::RecordInvocation {
-    let returned: bool = invocation.event in |engine|::RunEvent::CompleteUnit;
-    let accepted: bool = match host.roots.active {
+    let returned: bool8 = invocation.event in |engine|::RunEvent::CompleteUnit;
+    let accepted: bool8 = match host.roots.active {
         false -> host.roots.count == 0,
         true -> {
             let owner: |tickets|::Owner = |tickets|::Owner {
                 invocation: host.registrations.owner.activation_id,
                 fingerprint: host.roots.owner.fingerprint
             };
-            let original: bool = invocation.root_id == host.roots.original.root && host.receiver_type == host.roots.original.record_type;
+            let original: bool8 = invocation.root_id == host.roots.original.root && host.receiver_type == host.roots.original.record_type;
             |tickets|::finish(@mutable host.roots, owner, returned && original) in |tickets|::Completion::Returned
         }
     };

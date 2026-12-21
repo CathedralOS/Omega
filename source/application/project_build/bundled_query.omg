@@ -345,7 +345,7 @@ public machine check_entry(
     work: @mutable Workspace,
     work_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
-) -> bool
+) -> bool8
     crashes? Trap {
     let limit: u64 = match library.library {
         |toolchain|::Snapshot::Verified { used as length,.. } -> length,
@@ -449,7 +449,7 @@ machine discover(
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= |authored|::IMPORT_CAPACITY
     terminates by |authored|::IMPORT_CAPACITY - cursor
     crashes? Trap {

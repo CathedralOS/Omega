@@ -25,28 +25,28 @@ public data CaptureStepRow [copy] {
 
 public data CaptureEdgeRow [copy] {
     target_step: u64;
-    included: bool;
+    included: bool8;
     param_start: u64;
     param_len: u64;
 }
 
 public data VersionStepRow [copy] {
-    modifies_home: bool;
+    modifies_home: bool8;
     edge_start: u64;
     edge_len: u64;
 }
 
 public data VersionEdgeRow [copy] {
     target_step: u64;
-    included: bool;
-    replaces_on_arrival: bool;
+    included: bool8;
+    replaces_on_arrival: bool8;
 }
 
 machine values_contain_loop(
     values: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     transition (idx == values.length) {
@@ -65,7 +65,7 @@ machine slice_intersects_values_loop(
     idx: u64,
     end: u64,
     values: @[u64]
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= ids.length
     terminates by end - idx {
@@ -82,7 +82,7 @@ machine slice_intersects_values_loop(
 
 machine join_version_state(
     existing: u8,
-    arrival: bool
+    arrival: bool8
 ) -> u8 {
     transition (existing == STATE_UNSEEN) {
         true -> {
@@ -101,12 +101,12 @@ machine join_version_state(
 }
 
 machine slice_redefs_if_active(
-    active: bool,
+    active: bool8,
     ids: @[u64],
     start: u64,
     len: u64,
     values: @[u64]
-) -> bool {
+) -> bool8 {
     transition (active && len > 0u64 && start <= ids.length && len <= ids.length - start) {
         true -> slice_intersects_values_loop(ids, start, start + len, values),
         false -> false
@@ -128,9 +128,9 @@ machine propagate_capture_edges_loop(
     values: @[u64],
     idx: u64,
     end: u64,
-    after: bool,
+    after: bool8,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_tail: u64
 ) -> u64
@@ -147,8 +147,8 @@ machine propagate_capture_edges_loop(
             transition (!edge.included || edge.target_step >= versions.length) {
                 true -> propagate_capture_edges_loop(edges, params, values, idx + 1u64, end, after, versions, queued, queue, q_tail),
                 false -> {
-                    let redef: bool = slice_redefs_if_active(after, params, edge.param_start, edge.param_len, values);
-                    let arrival: bool = after && !redef;
+                    let redef: bool8 = slice_redefs_if_active(after, params, edge.param_start, edge.param_len, values);
+                    let arrival: bool8 = after && !redef;
                     let target: u64 = edge.target_step;
                     let joined: u8 = join_version_state(versions[target], arrival);
                     transition (versions[target] == joined) {
@@ -179,7 +179,7 @@ machine capture_bfs_loop(
     source_step: u64,
     values: @[u64],
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
@@ -203,8 +203,8 @@ machine capture_bfs_loop(
                         true -> VER_ERR_INVALID_FLOW,
                         false -> {
                             let step: CaptureStepRow = steps[cur];
-                            let def_hit: bool = slice_redefs_if_active(cur != source_step && st == STATE_TRUE, defs, step.def_start, step.def_len, values);
-                            let after: bool = cur == source_step || (st == STATE_TRUE && !def_hit);
+                            let def_hit: bool8 = slice_redefs_if_active(cur != source_step && st == STATE_TRUE, defs, step.def_start, step.def_len, values);
+                            let after: bool8 = cur == source_step || (st == STATE_TRUE && !def_hit);
                             let e_start: u64 = step.edge_start;
                             let e_len: u64 = step.edge_len;
                             transition (e_start <= edges.length && e_len <= edges.length - e_start) {
@@ -260,7 +260,7 @@ public machine solve_scalar_capture(
     obs_step: u64,
     values: @[u64],
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     fuel: u64
 ) -> u8
@@ -290,9 +290,9 @@ machine propagate_version_edges_loop(
     edges: @[VersionEdgeRow],
     idx: u64,
     end: u64,
-    after: bool,
+    after: bool8,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_tail: u64
 ) -> u64
@@ -309,7 +309,7 @@ machine propagate_version_edges_loop(
             transition (!edge.included || edge.target_step >= versions.length) {
                 true -> propagate_version_edges_loop(edges, idx + 1u64, end, after, versions, queued, queue, q_tail),
                 false -> {
-                    let arrival: bool = after && !edge.replaces_on_arrival;
+                    let arrival: bool8 = after && !edge.replaces_on_arrival;
                     let target: u64 = edge.target_step;
                     let joined: u8 = join_version_state(versions[target], arrival);
                     transition (versions[target] == joined) {
@@ -338,7 +338,7 @@ machine version_bfs_loop(
     start_kind: u8,
     start_step: u64,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
@@ -362,7 +362,7 @@ machine version_bfs_loop(
                         true -> VER_ERR_INVALID_FLOW,
                         false -> {
                             let step: VersionStepRow = steps[cur];
-                            let after: bool = (start_kind == START_COMPLETED && cur == start_step) || ((st == STATE_TRUE || (start_kind == START_BEFORE
+                            let after: bool8 = (start_kind == START_COMPLETED && cur == start_step) || ((st == STATE_TRUE || (start_kind == START_BEFORE
                                 && cur == start_step)) && !step.modifies_home);
                             let e_start: u64 = step.edge_start;
                             let e_len: u64 = step.edge_len;
@@ -393,7 +393,7 @@ public machine version_flow_from(
     start_step: u64,
     obs_step: u64,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     fuel: u64
 ) -> u8
@@ -431,7 +431,7 @@ public const ENTRY_FAST_PATH_ABSENT: u8 = 2u8;
 public machine edge_mask_contains(
     edge_mask: @[u64],
     edge_id: u64
-) -> bool {
+) -> bool8 {
     let word_idx: u64 = edge_id / 64u64;
     let bit: u64 = edge_id % 64u64;
     match word_idx < edge_mask.length {
@@ -446,12 +446,12 @@ public machine edge_mask_contains(
 // preservation directly in O(1) without running predecessor/version BFS.
 public machine check_entry_version_fast_path(
     start_kind: u8,
-    has_unresolved_writes: bool,
-    has_invalidations: bool,
-    has_def_root: bool,
-    has_param_root: bool,
-    has_overlapping_reachable_derivation: bool,
-    obs_entry_reachable: bool
+    has_unresolved_writes: bool8,
+    has_invalidations: bool8,
+    has_def_root: bool8,
+    has_param_root: bool8,
+    has_overlapping_reachable_derivation: bool8,
+    obs_entry_reachable: bool8
 ) -> u8 {
     match start_kind == START_ENTRY && !has_unresolved_writes && !has_invalidations && !has_def_root && !has_param_root && !has_overlapping_reachable_derivation {
         false -> ENTRY_FAST_PATH_FALLBACK,
@@ -468,9 +468,9 @@ machine propagate_dense_version_edges_loop(
     edge_mask: @[u64],
     idx: u64,
     end: u64,
-    after: bool,
+    after: bool8,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_tail: u64
 ) -> u64
@@ -487,7 +487,7 @@ machine propagate_dense_version_edges_loop(
             transition (!edge_mask_contains(edge_mask, idx) || edge.target_step >= versions.length) {
                 true -> propagate_dense_version_edges_loop(edges, edge_mask, idx + 1u64, end, after, versions, queued, queue, q_tail),
                 false -> {
-                    let arrival: bool = after && !edge.replaces_on_arrival;
+                    let arrival: bool8 = after && !edge.replaces_on_arrival;
                     let target: u64 = edge.target_step;
                     let joined: u8 = join_version_state(versions[target], arrival);
                     transition (versions[target] == joined) {
@@ -517,7 +517,7 @@ machine version_bfs_dense_loop(
     start_kind: u8,
     start_step: u64,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
@@ -541,7 +541,7 @@ machine version_bfs_dense_loop(
                         true -> VER_ERR_INVALID_FLOW,
                         false -> {
                             let step: VersionStepRow = steps[cur];
-                            let after: bool = (start_kind == START_COMPLETED && cur == start_step) || ((st == STATE_TRUE || (start_kind == START_BEFORE
+                            let after: bool8 = (start_kind == START_COMPLETED && cur == start_step) || ((st == STATE_TRUE || (start_kind == START_BEFORE
                                 && cur == start_step)) && !step.modifies_home);
                             let e_start: u64 = step.edge_start;
                             let e_len: u64 = step.edge_len;
@@ -598,7 +598,7 @@ public machine version_flow_from_dense(
     start_step: u64,
     obs_step: u64,
     versions: @mutable [u8],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     fuel: u64
 ) -> u8

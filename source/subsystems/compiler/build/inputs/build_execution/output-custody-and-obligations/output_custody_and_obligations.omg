@@ -10,13 +10,13 @@ use output_custody.omg;
 public machine is_descendant_path(
     path: @[u8],
     parent: @[u8]
-) -> bool {
+) -> bool8 {
     |obligations_runtime|::is_descendant_path(path, parent)
 }
 
 public machine metadata_unchanged(
     initial: |output_custody|::EntryMetadata,
     observed: |output_custody|::EntryMetadata
-) -> bool {
+) -> bool8 {
     |output_custody|::metadata_unchanged(initial, observed)
 }

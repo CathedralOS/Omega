@@ -46,7 +46,7 @@ public data SelectionKindSpec [copy] {
     request_kind: u64;
     // For REQ_BUNDLED: requested package name id; for REQ_GIT: requested lineage id.
     request_target_id: u64;
-    git_selection_valid: bool;
+    git_selection_valid: bool8;
     requester_lineage_kind: u64;
     requester_lineage_id: u64;
     requester_resolution_id: u64;
@@ -77,7 +77,7 @@ public machine validate_dependency_selection_kind(
 ) -> u64 {
     transition (spec.request_kind == REQ_BUNDLED) {
         true -> {
-            let ok: bool = spec.selected_name_id == spec.request_target_id && spec.selected_lineage_kind == LINEAGE_BUNDLED && spec.selected_resolution_kind == RES_BUNDLED
+            let ok: bool8 = spec.selected_name_id == spec.request_target_id && spec.selected_lineage_kind == LINEAGE_BUNDLED && spec.selected_resolution_kind == RES_BUNDLED
                 && spec.selected_nav == NAV_ROOT;
             transition (ok) {
                 true -> SEL_OK,
@@ -89,7 +89,7 @@ public machine validate_dependency_selection_kind(
                 true -> {
                     transition (spec.selected_lineage_kind == LINEAGE_BUNDLED) {
                         true -> {
-                            let ok: bool = spec.requester_lineage_kind == LINEAGE_BUNDLED && spec.requester_lineage_id == spec.selected_lineage_id
+                            let ok: bool8 = spec.requester_lineage_kind == LINEAGE_BUNDLED && spec.requester_lineage_id == spec.selected_lineage_id
                                 && spec.selected_resolution_kind == RES_BUNDLED && spec.selected_nav == NAV_ROOT;
                             transition (ok) {
                                 true -> SEL_OK,
@@ -108,7 +108,7 @@ public machine validate_dependency_selection_kind(
                                     transition (spec.selected_lineage_kind != LINEAGE_GIT) {
                                         true -> SEL_ERR_INVALID_KIND,
                                         false -> {
-                                            let ok: bool = spec.requester_lineage_kind == spec.selected_lineage_kind && spec.requester_lineage_id == spec.selected_lineage_id
+                                            let ok: bool8 = spec.requester_lineage_kind == spec.selected_lineage_kind && spec.requester_lineage_id == spec.selected_lineage_id
                                                 && spec.selected_resolution_kind == RES_GIT && spec.requester_resolution_id == spec.selected_resolution_id
                                                 && spec.selected_nav == NAV_MEMBER;
                                             transition (ok) {
@@ -126,7 +126,7 @@ public machine validate_dependency_selection_kind(
                     transition (spec.request_kind != REQ_GIT) {
                         true -> SEL_ERR_INVALID_KIND,
                         false -> {
-                            let src_ok: bool = spec.selected_lineage_kind == LINEAGE_GIT && spec.selected_lineage_id == spec.request_target_id
+                            let src_ok: bool8 = spec.selected_lineage_kind == LINEAGE_GIT && spec.selected_lineage_id == spec.request_target_id
                                 && spec.selected_resolution_kind == RES_GIT && (spec.selected_nav == NAV_ROOT || spec.selected_nav == NAV_MEMBER);
                             transition (!src_ok) {
                                 true -> SEL_ERR_GIT_SOURCE_MISMATCH,
@@ -151,7 +151,7 @@ data AuthoredCheck [copy] {
 }
 
 data CheckedAddResult [copy] {
-    ok: bool;
+    ok: bool8;
     sum: u64;
 }
 
@@ -210,7 +210,7 @@ machine check_pkgs_slice_loop(
 machine edge_strictly_before(
     a: SubjectEdgeRow,
     b: SubjectEdgeRow
-) -> bool {
+) -> bool8 {
     a.requester_key < b.requester_key || (a.requester_key == b.requester_key && a.purpose < b.purpose) || (a.requester_key == b.requester_key
         && a.purpose == b.purpose && a.dependency_index < b.dependency_index)
 }
@@ -219,7 +219,7 @@ machine check_edges_order_slice_loop(
     edges: @[SubjectEdgeRow],
     edge_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires edge_len <= edges.length
     requires idx <= edge_len
     terminates by edge_len - idx {
@@ -298,7 +298,7 @@ machine check_contiguous_aliases_unique_slice(
     edges: @[SubjectEdgeRow],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition end <= start || start >= edges.length || end > edges.length {
         true -> true,
         false -> {
@@ -320,7 +320,7 @@ machine check_contiguous_aliases_unique_slice(
         end: u64,
         target_alias: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires end <= edges.length
         requires scan_index <= end
         terminates by end - scan_index {
@@ -339,7 +339,7 @@ machine check_contiguous_aliases_unique_slice(
         edges: @[SubjectEdgeRow],
         end: u64,
         outer_index: u64
-    ) -> bool
+    ) -> bool8
         requires end <= edges.length
         requires outer_index <= end
         terminates by end - outer_index {
@@ -433,7 +433,7 @@ public const CAT_ERR_INVALID_PURPOSE: u64 = 5u64;
 
 public data CatalogDependencyRow [copy] {
     observer_id: u64;
-    has_preparation: bool;
+    has_preparation: bool8;
     preparation_ordinal: u64;
     successor_id: u64;
     purpose: u64;
@@ -445,7 +445,7 @@ public data CatalogDependencyRow [copy] {
 machine catalog_row_strictly_before(
     left: CatalogDependencyRow,
     right: CatalogDependencyRow
-) -> bool {
+) -> bool8 {
     transition left.observer_id != right.observer_id {
         true -> left.observer_id < right.observer_id,
         false -> {
@@ -511,7 +511,7 @@ machine validate_catalog_rows_slice_loop(
                                                             transition !catalog_row_strictly_before(previous, row) {
                                                                 true -> CAT_ERR_ORDER,
                                                                 false -> {
-                                                                    let same_stage: bool = previous.observer_id == row.observer_id && previous.has_preparation
+                                                                    let same_stage: bool8 = previous.observer_id == row.observer_id && previous.has_preparation
                                                                         && row.has_preparation && previous.preparation_ordinal == row.preparation_ordinal;
                                                                     transition same_stage && previous.successor_id != row.successor_id {
                                                                         true -> CAT_ERR_SUCCESSOR_CONFLICT,

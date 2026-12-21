@@ -20,7 +20,7 @@ public machine case_set_singleton(
 public machine case_set_contains(
     set: |cs|::CaseSet8,
     target: u64
-) -> bool
+) -> bool8
     requires set.len <= 8u64 {
     |cs|::case_set_contains(set, target)
 }
@@ -33,18 +33,18 @@ public machine case_set_unique(
 }
 
 public machine classify_survival(
-    writes_known: bool,
+    writes_known: bool8,
     writes_count: u64,
-    all_writes_owned: bool
+    all_writes_owned: bool8
 ) -> u64 {
     |cs|::classify_survival(writes_known, writes_count, all_writes_owned)
 }
 
 public machine survival_keeps_subject(
     survival_mode: u64,
-    subject_owned: bool,
-    any_write_invalidates: bool
-) -> bool {
+    subject_owned: bool8,
+    any_write_invalidates: bool8
+) -> bool8 {
     |cs|::survival_keeps_subject(survival_mode, subject_owned, any_write_invalidates)
 }
 
@@ -72,7 +72,7 @@ public machine loc_1(
 public machine loc_equal(
     a: |doi|::Loc4,
     b: |doi|::Loc4
-) -> bool
+) -> bool8
     requires a.len <= 4u64
     requires b.len <= 4u64 {
     |doi|::loc_equal(a, b)
@@ -81,7 +81,7 @@ public machine loc_equal(
 public machine loc_overlaps(
     a: |doi|::Loc4,
     b: |doi|::Loc4
-) -> bool
+) -> bool8
     requires a.len <= 4u64
     requires b.len <= 4u64 {
     |doi|::loc_overlaps(a, b)
@@ -91,7 +91,7 @@ public machine case_set_contains_slice(
     items: @[u64],
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     requires len <= items.length {
     |cs|::case_set_contains_slice(items, len, target)
 }
@@ -118,7 +118,7 @@ public machine case_set_union_slices(
 }
 
 public machine membership_feasibility_slice(
-    has_known_cases: bool,
+    has_known_cases: bool8,
     items: @[u64],
     len: u64,
     predicate_case: u64
@@ -134,7 +134,7 @@ public machine loc_equal_slices(
     b_root: u64,
     b_segs: @[|doi|::PathSeg],
     b_len: u64
-) -> bool
+) -> bool8
     requires a_len <= a_segs.length
     requires b_len <= b_segs.length {
     |doi|::loc_equal_slices(a_root, a_segs, a_len, b_root, b_segs, b_len)
@@ -147,7 +147,7 @@ public machine loc_overlaps_slices(
     b_root: u64,
     b_segs: @[|doi|::PathSeg],
     b_len: u64
-) -> bool
+) -> bool8
     requires a_len <= a_segs.length
     requires b_len <= b_segs.length {
     |doi|::loc_overlaps_slices(a_root, a_segs, a_len, b_root, b_segs, b_len)
@@ -157,7 +157,7 @@ public machine derivation_is_disjoint_slice(
     pairs: @[|doi|::DerivationPair],
     len: u64,
     index: u64
-) -> bool
+) -> bool8
     requires len <= pairs.length
     requires index < len {
     |doi|::derivation_is_disjoint_slice(pairs, len, index)
@@ -168,7 +168,7 @@ public machine derivation_is_disjoint_csr(
     len: u64,
     segs: @[|doi|::PathSeg],
     index: u64
-) -> bool
+) -> bool8
     requires len <= pairs.length
     requires index < len {
     |doi|::derivation_is_disjoint_csr(pairs, len, segs, index)

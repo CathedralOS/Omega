@@ -4,7 +4,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 
 public data Roster [copy] {
-    valid: bool;
+    valid: bool8;
     variant: u64;
     source: u64;
     published: u64;
@@ -44,7 +44,7 @@ public machine case_destination(
         start: u64,
         last: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || remaining > program.blocks.length -> false,
@@ -63,7 +63,7 @@ public machine case_destination(
         program: @|ir|::LoweredProgram,
         first: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         terminates by end {
         transition {
             end <= first -> true,

@@ -327,7 +327,7 @@ machine check_occ_profiles(
     expected_exec_id: u64,
     target_profile_id: u64
 ) -> u64 {
-    let exec_mismatch: bool = occ.has_build_exec_profile > 1u64 || expected_has_exec > 1u64 || occ.has_build_exec_profile != expected_has_exec
+    let exec_mismatch: bool8 = occ.has_build_exec_profile > 1u64 || expected_has_exec > 1u64 || occ.has_build_exec_profile != expected_has_exec
         || (occ.has_build_exec_profile == 1u64 && occ.build_exec_profile_id != expected_exec_id);
     transition (exec_mismatch) {
         true -> |oa|::ERR_EXECUTION_PROFILE_MISMATCH,
@@ -635,7 +635,7 @@ public machine validate_lock_target(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -721,7 +721,7 @@ machine validate_targets_slice_loop(
                                         total_decisions: acc_decs
                                     },
                                 true -> {
-                                    let reqs_ok: bool = match idx == 0u64 {
+                                    let reqs_ok: bool8 = match idx == 0u64 {
                                         true -> t.dep_request_count <= max_r && t.authored_request_sum <= max_r - t.dep_request_count,
                                         false -> true
                                     };

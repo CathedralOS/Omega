@@ -8,7 +8,7 @@ public trait LockfileTargetAndAcceptanceTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -871,7 +871,7 @@ machine verify_rows_sorted_loop(
     rows: @[|oa|::AcceptanceRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     transition (idx >= count) {
@@ -882,7 +882,7 @@ machine verify_rows_sorted_loop(
                 false -> {
                     let prev: |oa|::AcceptanceRow = rows[idx - 1u64];
                     let cur: |oa|::AcceptanceRow = rows[idx];
-                    let ok: bool = prev.kind < cur.kind || (prev.kind == cur.kind && prev.key_id <= cur.key_id);
+                    let ok: bool8 = prev.kind < cur.kind || (prev.kind == cur.kind && prev.key_id <= cur.key_id);
                     transition (ok) {
                         true -> verify_rows_sorted_loop(rows, count, idx + 1u64),
                         false -> false

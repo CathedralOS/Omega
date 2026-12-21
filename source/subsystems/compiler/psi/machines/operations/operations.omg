@@ -22,13 +22,13 @@ public machine mo_store_disposition_required_access(
 // 2. operation_result.omg
 public machine mo_structural_result_is_unrestricted_plain(
     res: |ores|::StructuralOperationResult
-) -> bool {
+) -> bool8 {
     |ores|::structural_result_is_unrestricted_plain(res)
 }
 
 public machine mo_structural_result_is_affine_plain(
     res: |ores|::StructuralOperationResult
-) -> bool {
+) -> bool8 {
     |ores|::structural_result_is_affine_plain(res)
 }
 
@@ -36,7 +36,7 @@ public machine mo_structural_result_is_affine_plain(
 public machine mo_psi_can_end_the_process(
     machines: @[|instr|::MachineProcessSummary],
     machine_count: u64
-) -> bool
+) -> bool8
     requires machine_count <= machines.length {
     |instr|::psi_can_end_the_process(machines, machine_count)
 }
@@ -47,7 +47,7 @@ public machine mo_psi_can_end_the_process_from_into(
     providers: @[|instr|::ProviderCandidateRow],
     provider_count: u64,
     entry_machine_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64]
 ) -> |instr|::ProcessExitReachResult
     requires machine_count <= machines.length
@@ -57,7 +57,7 @@ public machine mo_psi_can_end_the_process_from_into(
 
 public machine mo_psi_can_end_the_process_slice(
     machines: @[|instr|::MachineProcessSliceSummary]
-) -> bool {
+) -> bool8 {
     |instr|::psi_can_end_the_process_slice(machines)
 }
 
@@ -68,7 +68,7 @@ public machine mo_psi_can_end_the_process_from_csr_into(
     cleanup_callees_pool: @[u32],
     providers: @[|instr|::ProviderCandidateRow],
     entry_machine_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64]
 ) -> |instr|::ProcessExitReachResult {
     |instr|::psi_can_end_the_process_from_csr_into(
@@ -89,10 +89,10 @@ public machine mo_psi_excludes_zero_exit_status_csr(
     direct_callees_pool: @[u32],
     cleanup_callees_pool: @[u32],
     providers: @[|instr|::ProviderCandidateRow],
-    has_entry_machine: bool,
+    has_entry_machine: bool8,
     entry_machine_id: u32,
-    any_call_machine_op: bool
-) -> bool {
+    any_call_machine_op: bool8
+) -> bool8 {
     |instr|::psi_excludes_zero_exit_status_csr(
         sites,
         machines,

@@ -97,10 +97,9 @@ machine scope_slice_has_binder(
     symbol_id: u32,
     binder_index: u64,
     binder_count: u64
-) -> bool
+) -> bool8
     requires binder_index <= binder_count && binder_count <= binders.length
-    terminates by binder_count - binder_index
-{
+    terminates by binder_count - binder_index {
     transition binder_index < binder_count {
         true ->
             match binders[binder_index].symbol_id == symbol_id {
@@ -116,10 +115,9 @@ machine slice_has_u32(
     symbol_id: u32,
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= values.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match values[idx] == symbol_id {
@@ -141,9 +139,8 @@ public machine signature_scope_extend_slices(
     add_lifetime_count: u32,
     namespace_kind: u8
 ) -> SignatureScopeExtendOutcome
-    ensures result.status != TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length)
-{
-    let namespace_valid: bool = namespace_kind == BINDER_NS_DECLARATION || namespace_kind == BINDER_NS_SERVICE_PARAMETER || namespace_kind == BINDER_NS_TYPE_PARAMETER;
+    ensures result.status != TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length) {
+    let namespace_valid: bool8 = namespace_kind == BINDER_NS_DECLARATION || namespace_kind == BINDER_NS_SERVICE_PARAMETER || namespace_kind == BINDER_NS_TYPE_PARAMETER;
     match !namespace_valid {
         true -> SignatureScopeExtendOutcome {
                 status: TT_ERR_INVALID_NAMESPACE,
@@ -198,8 +195,7 @@ public machine signature_scope_extend_slices(
         symbol_index: u64
     ) -> u8
         requires existing_count <= existing_binders.length && symbol_index <= symbols.length
-        terminates by symbols.length - symbol_index
-    {
+        terminates by symbols.length - symbol_index {
         transition symbol_index < symbols.length {
             true -> {
                 let symbol: u32 = symbols[symbol_index];
@@ -227,8 +223,7 @@ public machine signature_scope_extend_slices(
         requires base_count <= target_binders.length
         requires symbols.length <= target_binders.length - base_count
         requires symbol_index <= symbols.length
-        terminates by symbols.length - symbol_index
-    {
+        terminates by symbols.length - symbol_index {
         transition symbol_index < symbols.length {
             true -> {
                 let ordinal_u64: u64 = match base_ordinal <= 4294967295u64 && symbol_index <= 4294967295u64 - base_ordinal {
@@ -256,8 +251,7 @@ public machine signature_scope_extend_slices(
         requires base_count <= target_lifetimes.length
         requires total_count <= target_lifetimes.length - base_count
         requires cursor_index <= total_count && total_count <= 4294967295u64
-        terminates by total_count - cursor_index
-    {
+        terminates by total_count - cursor_index {
         transition cursor_index < total_count {
             true -> {
                 let slot_index: u64 = base_count + cursor_index;
@@ -328,13 +322,13 @@ public machine validate_structural_machine_parameter_contract(
     type_param_count: u32,
     conformance_bound_count: u32,
     native_callback_param_count: u32,
-    closed_reach: bool,
-    service_reach_is_installation_bound: bool,
+    closed_reach: bool8,
+    service_reach_is_installation_bound: bool8,
     service_reach_count: u32,
     termination_kind: u8,
     termination_premise_count: u32
 ) -> u8 {
-    let invalid_shape: bool = type_param_count != 0u32 || conformance_bound_count != 0u32 || native_callback_param_count != 0u32 || (!closed_reach
+    let invalid_shape: bool8 = type_param_count != 0u32 || conformance_bound_count != 0u32 || native_callback_param_count != 0u32 || (!closed_reach
         && (service_reach_is_installation_bound || service_reach_count != 0u32));
     match invalid_shape {
         true -> TT_ERR_STRUCTURAL_CONTRACT,
@@ -357,14 +351,14 @@ public machine validate_structural_machine_parameter_contract(
 public data ConformanceBoundInput [copy] {
     binder_symbol: u32;
     trait_symbol: u32;
-    has_lifetime_arg: bool;
+    has_lifetime_arg: bool8;
     lifetime_name_id: u32;
 }
 
 public data ConformanceBoundRow [copy] {
     binder_ordinal: u32;
     trait_symbol: u32;
-    has_lifetime_arg: bool;
+    has_lifetime_arg: bool8;
     lifetime_ordinal: u32;
 }
 
@@ -379,8 +373,7 @@ machine find_u32_index(
     idx: u64
 ) -> u64
     requires idx <= haystack.length
-    terminates by haystack.length - idx
-{
+    terminates by haystack.length - idx {
     transition idx < haystack.length {
         true ->
             match haystack[idx] == needle {
@@ -394,7 +387,7 @@ machine find_u32_index(
 machine bound_less(
     a: ConformanceBoundRow,
     b: ConformanceBoundRow
-) -> bool {
+) -> bool8 {
     match a.binder_ordinal < b.binder_ordinal {
         true -> true,
         _ ->
@@ -429,8 +422,7 @@ machine heapsort_bounds(
     rows: @mutable [ConformanceBoundRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -445,8 +437,7 @@ machine heapsort_bounds(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -482,8 +473,7 @@ machine heapsort_bounds(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -499,8 +489,7 @@ machine heapsort_bounds(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -535,8 +524,7 @@ public machine resolve_conformance_bounds(
         idx: u64
     ) -> ResolveBoundsOutcome
         requires idx <= bs.length && bs.length <= dst.length
-        terminates by bs.length - idx
-    {
+        terminates by bs.length - idx {
         transition idx < bs.length {
             true -> {
                 let b: ConformanceBoundInput = bs[idx];
@@ -586,8 +574,8 @@ public machine resolve_conformance_bounds(
 
 // Mirrors `traits.rs::public_traits` and `trait_shape` admission checks.
 public machine validate_public_trait_shape(
-    in_build_scope: bool,
-    has_refines: bool,
+    in_build_scope: bool8,
+    has_refines: bool8,
     refinement_clause_count: u32
 ) -> u8 {
     match in_build_scope {
@@ -611,9 +599,9 @@ public machine validate_trait_parent(
     formal_arg_count: u32,
     actual_lifetime_count: u32,
     formal_lifetime_count: u32,
-    all_impl_args_closed_or_param: bool,
-    all_lifetimes_declared: bool,
-    parent_is_boundary: bool
+    all_impl_args_closed_or_param: bool8,
+    all_lifetimes_declared: bool8,
+    parent_is_boundary: bool8
 ) -> TraitParentVerdict {
     match actual_arg_count != formal_arg_count || actual_lifetime_count != formal_lifetime_count {
         true -> TraitParentVerdict { status: TT_ERR_PARENT_TELESCOPE, composition_kind: 0u8 },
@@ -644,16 +632,16 @@ public data TraitRequirementVerdict [copy] {
 
 // Mirrors `traits.rs::requirement` and `scoped_requirement_parameters`.
 public machine validate_trait_requirement(
-    trait_is_public: bool,
-    trait_is_boundary: bool,
-    sig_is_default: bool,
+    trait_is_public: bool8,
+    trait_is_boundary: bool8,
+    sig_is_default: bool8,
     sig_conformance_bound_count: u32,
     sig_native_callback_count: u32,
     formal_param_count: u32,
     metadata_param_type_count: u32,
-    metadata_terminates: bool
+    metadata_terminates: bool8
 ) -> TraitRequirementVerdict {
-    let bad_contract: bool = (sig_is_default && trait_is_boundary) || sig_conformance_bound_count != 0u32 || (sig_native_callback_count != 0u32
+    let bad_contract: bool8 = (sig_is_default && trait_is_boundary) || sig_conformance_bound_count != 0u32 || (sig_native_callback_count != 0u32
         && !trait_is_boundary);
     match bad_contract {
         true -> TraitRequirementVerdict {
@@ -746,8 +734,7 @@ machine search_u32_sorted(
     span: u64
 ) -> u64
     requires lo <= sorted.length && span <= sorted.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -780,7 +767,7 @@ machine search_u32_sorted(
 machine qual_less(
     a: ParameterQualificationRow,
     b: ParameterQualificationRow
-) -> bool {
+) -> bool8 {
     match a.structural_index < b.structural_index {
         true -> true,
         _ ->
@@ -794,7 +781,7 @@ machine qual_less(
 machine qual_eq(
     a: ParameterQualificationRow,
     b: ParameterQualificationRow
-) -> bool {
+) -> bool8 {
     a.structural_index == b.structural_index && a.domain_symbol == b.domain_symbol
 }
 
@@ -802,8 +789,7 @@ machine heapsort_quals(
     rows: @mutable [ParameterQualificationRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -818,8 +804,7 @@ machine heapsort_quals(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -855,8 +840,7 @@ machine heapsort_quals(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -872,8 +856,7 @@ machine heapsort_quals(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -895,8 +878,7 @@ machine dedup_quals(
     write_len: u64
 ) -> u64
     requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx
-{
+    terminates by n - read_idx {
     transition read_idx < n {
         true -> {
             let cur: ParameterQualificationRow = rows[read_idx];
@@ -939,8 +921,7 @@ public machine project_parameter_qualifications(
         out_len: u64
     ) -> ProjectQualificationsOutcome
         requires idx <= ins.length && out_len <= dst.length
-        terminates by ins.length - idx
-    {
+        terminates by ins.length - idx {
         transition idx < ins.length {
             true -> {
                 let q: ParameterQualificationInput = ins[idx];
@@ -979,19 +960,19 @@ public machine project_parameter_qualifications(
 // requirements; fails closed on lifetimes, bounds, parents, fields, refines,
 // or duplicate requirement identities.
 public machine validate_public_trait_policy_shape(
-    is_public: bool,
+    is_public: bool8,
     lifetime_param_count: u32,
     conformance_bound_count: u32,
     parent_count: u32,
     requires_count: u32,
     field_count: u32,
     requires_fact_count: u32,
-    has_refines: bool,
+    has_refines: bool8,
     refinement_clause_count: u32,
-    all_type_params_are_type_kind: bool,
-    requirement_identities_unique: bool
+    all_type_params_are_type_kind: bool8,
+    requirement_identities_unique: bool8
 ) -> u8 {
-    let invalid_shape: bool = !is_public || lifetime_param_count != 0u32 || conformance_bound_count != 0u32 || parent_count != 0u32 || requires_count != 0u32
+    let invalid_shape: bool8 = !is_public || lifetime_param_count != 0u32 || conformance_bound_count != 0u32 || parent_count != 0u32 || requires_count != 0u32
         || field_count != 0u32 || requires_fact_count != 0u32 || has_refines || refinement_clause_count != 0u32 || !all_type_params_are_type_kind;
     match invalid_shape {
         true -> TT_ERR_UNSUPPORTED_TRAIT_POLICY,
@@ -1008,23 +989,23 @@ public machine validate_public_trait_policy_shape(
 // open reaches with explicit service_reaches, non-boundary same-stack budgets,
 // or unsupported modifiers.
 public machine validate_public_trait_policy_requirement(
-    is_boundary: bool,
-    has_spelling: bool,
+    is_boundary: bool8,
+    has_spelling: bool8,
     lifetime_param_count: u32,
     type_param_count: u32,
     conformance_bound_count: u32,
     native_callback_count: u32,
     invokes_count: u32,
-    service_reach_is_installation_bound: bool,
-    suspends: bool,
-    blocks: bool,
-    has_default_body: bool,
+    service_reach_is_installation_bound: bool8,
+    suspends: bool8,
+    blocks: bool8,
+    has_default_body: bool8,
     contract_count: u32,
     admitted_same_stack_bytes: u64,
-    reaches_is_open: bool,
+    reaches_is_open: bool8,
     service_reach_count: u32
 ) -> u8 {
-    let invalid_req: bool = has_spelling || lifetime_param_count != 0u32 || type_param_count != 0u32 || conformance_bound_count != 0u32 || native_callback_count != 0u32
+    let invalid_req: bool8 = has_spelling || lifetime_param_count != 0u32 || type_param_count != 0u32 || conformance_bound_count != 0u32 || native_callback_count != 0u32
         || invokes_count != 0u32 || service_reach_is_installation_bound || suspends || blocks || has_default_body || contract_count != 0u32 || (admitted_same_stack_bytes != 0u64
         && !is_boundary) || (reaches_is_open && service_reach_count != 0u32);
     match invalid_req {
@@ -1038,16 +1019,16 @@ public machine validate_public_trait_policy_requirement(
 // targets from selected sources, rejecting private non-toolchain services in
 // public reaches.
 public machine validate_public_service_reach_target(
-    is_named_type_ref: bool,
-    unique_trait_match: bool,
-    target_is_boundary: bool,
+    is_named_type_ref: bool8,
+    unique_trait_match: bool8,
+    target_is_boundary: bool8,
     target_lifetime_param_count: u32,
     target_type_param_count: u32,
-    target_source_selected: bool,
-    target_is_public: bool,
-    target_is_toolchain: bool
+    target_source_selected: bool8,
+    target_is_public: bool8,
+    target_is_toolchain: bool8
 ) -> u8 {
-    let invalid_target: bool = !is_named_type_ref || !unique_trait_match || !target_is_boundary || target_lifetime_param_count != 0u32 || target_type_param_count != 0u32
+    let invalid_target: bool8 = !is_named_type_ref || !unique_trait_match || !target_is_boundary || target_lifetime_param_count != 0u32 || target_type_param_count != 0u32
         || !target_source_selected;
     match invalid_target {
         true -> TT_ERR_REQUIREMENT_CONTRACT,
@@ -1064,24 +1045,24 @@ public machine validate_public_service_reach_target(
 // conformances as of `#21400`), verifying checked machine helper instances and
 // rejecting private non-toolchain traits or arity mismatches.
 public machine validate_public_conformance_policy_shape(
-    is_public: bool,
-    has_alias: bool,
+    is_public: bool8,
+    has_alias: bool8,
     lifetime_param_count: u32,
     type_param_count: u32,
     trait_lifetime_arg_count: u32,
-    witness_symbol_matches: bool,
-    unique_trait_match: bool,
-    trait_source_selected: bool,
-    trait_is_public: bool,
-    trait_is_toolchain: bool,
+    witness_symbol_matches: bool8,
+    unique_trait_match: bool8,
+    trait_source_selected: bool8,
+    trait_is_public: bool8,
+    trait_is_toolchain: bool8,
     member_count: u64,
-    all_members_are_machines: bool,
-    has_indexed_helper_instances: bool,
-    all_helper_instances_checked_ok: bool,
+    all_members_are_machines: bool8,
+    has_indexed_helper_instances: bool8,
+    all_helper_instances_checked_ok: bool8,
     trait_arg_count: u64,
     trait_type_param_count: u64
 ) -> u8 {
-    let header_invalid: bool = !is_public || !has_alias || lifetime_param_count != 0u32 || type_param_count != 0u32 || trait_lifetime_arg_count != 0u32
+    let header_invalid: bool8 = !is_public || !has_alias || lifetime_param_count != 0u32 || type_param_count != 0u32 || trait_lifetime_arg_count != 0u32
         || !witness_symbol_matches || !unique_trait_match || !trait_source_selected || trait_arg_count != trait_type_param_count;
     match header_invalid {
         true -> TT_ERR_UNSUPPORTED_CONFORMANCE_POLICY,

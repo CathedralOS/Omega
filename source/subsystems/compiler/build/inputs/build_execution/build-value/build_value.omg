@@ -11,7 +11,7 @@ use optimization.omg;
 
 public machine decode_x86_deployment_claim(
     variant: @[u8],
-    has_payload: bool
+    has_payload: bool8
 ) -> |configuration|::X86ClaimDecodeResult {
     |configuration|::decode_x86_deployment_claim(variant, has_payload)
 }

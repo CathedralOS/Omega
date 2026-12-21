@@ -12,7 +12,7 @@ public machine conclusions_match(
     index: u64,
     premises: @[|prop|::Statement],
     conclusion: |prop|::Statement
-) -> bool {
+) -> bool8 {
     transition {
         tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_TRUTH as u64) -> premises.length == 0 && conclusion.tag == |prop|::TRUTH,
         |relation|::checks(tag, index) -> |relation|::conclusions_match(bytes, tag, index, premises, conclusion),
@@ -47,7 +47,7 @@ public machine conclusions_match(
         parent: |prop|::Statement,
         index: u64,
         child: |prop|::Statement
-    ) -> bool {
+    ) -> bool8 {
         let expected: [|prop|::Statement; 1] = [child];
         |prop|::matches_children(bytes, parent, index, @expected[..])
     }
@@ -57,7 +57,7 @@ public machine conclusions_match(
         premises: @[|prop|::Statement],
         conclusion: |prop|::Statement,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= premises.length
         terminates by premises.length - index {
         transition {

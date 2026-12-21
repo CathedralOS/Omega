@@ -21,7 +21,7 @@ public machine rewrite_line_col_at_offset(
 
 public machine rewrite_rule_is_valid(
     rule: u8
-) -> bool
+) -> bool8
     reaches none {
     |rl|::rewrite_rule_is_valid(rule)
 }
@@ -29,7 +29,7 @@ public machine rewrite_rule_is_valid(
 public machine rewrite_scan_code_tokens(
     source: @[u8],
     table: @mutable |tok|::CodeTokenTable
-) -> bool
+) -> bool8
     reaches none {
     |tok|::scan_code_tokens(source, table)
 }
@@ -82,7 +82,7 @@ public machine rewrite_apply_deletion_edits_slice(
 
 public machine rewrite_is_control_or_delimiter_byte(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     |txn|::is_control_or_delimiter_byte(byte)
 }

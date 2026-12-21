@@ -74,8 +74,8 @@ public data ScalarNode [copy] {
     kind: u8;
     type_kind: u8; // 0=open, 1=bool, 2=unsigned int, 3=signed int, 4=f32, 5=f64
     bit_width: u16;
-    bool_val: bool;
-    int_neg: bool;
+    bool_val: bool8;
+    int_neg: bool8;
     val_lo: u64; // u64/u128 low bits or f32/f64 raw bits or wide_pool index
     val_hi: u64; // u128 high bits
     wide_bits: u64; // bit_length for SCALAR_WIDE_INT
@@ -86,7 +86,7 @@ public data ScalarNode [copy] {
 
 public data MathNode [copy] {
     kind: u8;
-    neg: bool;
+    neg: bool8;
     mag_lo: u64;
     mag_hi: u64;
     left: u32; // left operand or scalar_id for MATH_EMBED
@@ -117,14 +117,14 @@ public machine budget_new(
 
 public machine admits_literal_bits(
     bits: u64
-) -> bool {
+) -> bool8 {
     bits < NODE_LIMIT
 }
 
 public machine budget_count(
     budget: @mutable PredicateBudget,
     count: u64
-) -> bool {
+) -> bool8 {
     transition count <= budget.remaining {
         true -> {
             budget.remaining = budget.remaining - count;
@@ -137,7 +137,7 @@ public machine budget_count(
 public machine budget_step(
     budget: @mutable PredicateBudget,
     depth: u64
-) -> bool {
+) -> bool8 {
     transition depth < MAX_BUDGET_DEPTH {
         true -> budget_count(budget, 1u64),
         _ -> false
@@ -147,7 +147,7 @@ public machine budget_step(
 public machine budget_include(
     budget: @mutable PredicateBudget,
     checked: PredicateBudget
-) -> bool {
+) -> bool8 {
     transition checked.remaining <= NODE_LIMIT {
         true -> budget_count(budget, NODE_LIMIT - checked.remaining),
         _ -> false
@@ -155,7 +155,7 @@ public machine budget_include(
 }
 
 data PushRes [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -229,7 +229,7 @@ public machine budget_charge_proposition(
     content_children: @[u32],
     work_stack: @mutable [BudgetWorkItem],
     root_id: u32
-) -> bool {
+) -> bool8 {
     let initial_steps: u64 = budget.remaining;
     let init: PushRes = push_work(work_stack, 0u64, initial_steps, WORK_PROP, root_id, 0u64);
     transition init.ok && init.sp <= work_stack.length {
@@ -248,7 +248,7 @@ public machine budget_charge_proposition(
         stack: @mutable [BudgetWorkItem],
         sp: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires sp <= stack.length
         terminates by remaining_steps {
         transition sp == 0u64 {

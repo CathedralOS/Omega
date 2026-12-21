@@ -8,7 +8,7 @@ machine write_u64_slice(
     out: @mutable [u8],
     offset: u64,
     values: @[u64],
-    service_invocations: bool,
+    service_invocations: bool8,
     idx: u64
 ) -> |codec_bytes|::WriteResult
     requires idx <= values.length
@@ -45,7 +45,7 @@ machine write_id_list(
     out: @mutable [u8],
     offset: u64,
     values: @[u64],
-    service_invocations: bool
+    service_invocations: bool8
 ) -> |codec_bytes|::WriteResult {
     match values.length > 4294967295u64 {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
@@ -65,7 +65,7 @@ machine collect_sorted_machine_service_idents(
     fsr: u64,
     src: u64,
     out_ids: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match input.service_count <= |canon|::CANONICAL_MAX_SERVICES && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
             && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr && src <= |canon|::CANONICAL_MAX_SERVICES
             && src <= out_ids.length {
@@ -80,7 +80,7 @@ machine collect_sorted_machine_service_idents(
         count: u64,
         offset: u64,
         out_ids: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires offset <= count, count <= |canon|::CANONICAL_MAX_SERVICES, count <= out_ids.length
         requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES, input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
         requires first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
@@ -183,7 +183,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= left.length
     terminates by left.length - byte_index {
     transition {
@@ -198,7 +198,7 @@ machine bytes_less_than(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= left.length && byte_index <= right.length
     terminates by left.length - byte_index {
     transition {
@@ -214,7 +214,7 @@ machine slices_equal_u64(
     left: @[u64],
     right: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= left.length
     terminates by left.length - idx {
     transition {

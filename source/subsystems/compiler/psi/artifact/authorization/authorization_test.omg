@@ -38,7 +38,7 @@ public machine with_authorization_bufs<const Test: AuthTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -837,8 +837,8 @@ public machine test_unbounded_selection_questions_slices(
     );
 
     mutable counts: |sq|::ValidateScratchCounts;
-    mutable covered_calls: [bool; 70];
-    mutable covered_descs: [bool; 1];
+    mutable covered_calls: [bool8; 70];
+    mutable covered_descs: [bool8; 1];
     mutable joined_questions: [u64; 70];
     mutable origin_machine: [u64; 70];
     mutable origin_decl: [u64; 70];

@@ -190,7 +190,7 @@ machine owners(
 machine closed_supplier(
     invocation: |receiver|::Invocation,
     execution: @|activation|::InterpreterWorkspace
-) -> bool {
+) -> bool8 {
     transition invocation {
         |receiver|::Invocation::Completed { destination,.. } ->
             |returned|::product_kind(destination) == |planner|::PRODUCT_KIND_PACKAGE && |leaf|::closed(@execution.dependencies),

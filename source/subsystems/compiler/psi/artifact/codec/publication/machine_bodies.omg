@@ -17,7 +17,7 @@ machine write_ranked_scc(
         false -> {
             let frc: u64 = spec.first_ranked_component;
             let rcc: u64 = spec.ranked_component_count;
-            let ok_bounds: bool = input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS && input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
+            let ok_bounds: bool8 = input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS && input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
                 && input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES && input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
                 && frc <= input.ranked_component_count && rcc <= input.ranked_component_count - frc;
             match ok_bounds {

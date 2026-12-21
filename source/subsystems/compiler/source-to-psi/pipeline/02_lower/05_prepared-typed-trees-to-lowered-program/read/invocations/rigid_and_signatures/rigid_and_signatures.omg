@@ -70,7 +70,7 @@ public machine check_visible_declaration(
 public machine region_eq(
     a: |s|::Region,
     b: |s|::Region
-) -> bool {
+) -> bool8 {
     |s|::region_eq(a, b)
 }
 
@@ -109,9 +109,9 @@ public machine call_with_signature_values(
     initial_bound_count: u64,
     record_lifetimes: @[|s|::RegionBinding],
     record_lifetime_count: u64,
-    has_result: bool,
+    has_result: bool8,
     declared_result_region: |s|::Region,
-    has_expected_result: bool,
+    has_expected_result: bool8,
     expected_result_region: |s|::Region
 ) -> |s|::CallCheckResult {
     |s|::call_with_signature_values(
@@ -143,6 +143,6 @@ public machine const_array_extent_agrees(
     const_count: u64,
     const_scope: @[|s|::ConstScopeInput],
     const_scope_count: u64
-) -> bool {
+) -> bool8 {
     |s|::const_array_extent_agrees(caller, callee, actual, expected, const_formals, const_values, const_count, const_scope, const_scope_count)
 }

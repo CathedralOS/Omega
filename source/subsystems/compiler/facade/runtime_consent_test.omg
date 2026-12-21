@@ -7,7 +7,7 @@ public trait RuntimeConsentTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

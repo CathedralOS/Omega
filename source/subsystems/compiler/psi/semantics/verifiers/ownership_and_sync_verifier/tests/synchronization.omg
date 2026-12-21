@@ -218,7 +218,7 @@ public machine suspension(
     mutable surviving_entries: [|suspension_loans|::SurvivingEntry; 4] = input.loan_surviving;
     mutable materialized_loans: [|suspension_loans|::LoanRecord; 8];
     mutable birth_handles: [u64; 4];
-    mutable birth_emitted: [bool; 4];
+    mutable birth_emitted: [bool8; 4];
     mutable parent_handles: [u64; 4];
     transition input.suspension.frontier_op_count > input.frontier_op_defs.length || input.suspension.frontier_op_count > input.frontier_op_uses.length {
         true -> {

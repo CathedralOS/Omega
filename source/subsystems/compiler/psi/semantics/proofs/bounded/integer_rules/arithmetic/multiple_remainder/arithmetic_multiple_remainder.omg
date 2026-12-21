@@ -53,7 +53,7 @@ public machine known_divisible_insert(
 public machine known_divisible_contains(
     mask: u64,
     var_id: u64
-) -> bool {
+) -> bool8 {
     (mask & var_bit(var_id)) != 0u64
 }
 
@@ -70,7 +70,7 @@ public machine sort_monomial_pair(
 public machine coeff_divisible_by(
     coeff: i64,
     divisor: i64
-) -> bool {
+) -> bool8 {
     transition divisor == 0i64 {
         true -> false,
         false -> {
@@ -86,15 +86,15 @@ public machine term_is_multiple(
     term: PolyTerm,
     divisor: i64,
     known_mask: u64
-) -> bool {
+) -> bool8 {
     transition term.coeff == 0i64 {
         true -> true,
         false -> {
             transition coeff_divisible_by(term.coeff, divisor) {
                 true -> true,
                 false -> {
-                    let v0_ok: bool = term.v0 < NO_VAR && known_divisible_contains(known_mask, term.v0);
-                    let v1_ok: bool = term.v1 < NO_VAR && known_divisible_contains(known_mask, term.v1);
+                    let v0_ok: bool8 = term.v0 < NO_VAR && known_divisible_contains(known_mask, term.v0);
+                    let v1_ok: bool8 = term.v1 < NO_VAR && known_divisible_contains(known_mask, term.v1);
                     v0_ok || v1_ok
                 }
             }
@@ -108,7 +108,7 @@ public machine poly3_is_multiple(
     t2: PolyTerm,
     divisor: i64,
     known_mask: u64
-) -> bool {
+) -> bool8 {
     term_is_multiple(t0, divisor, known_mask) && term_is_multiple(t1, divisor, known_mask) && term_is_multiple(t2, divisor, known_mask)
 }
 
@@ -120,12 +120,12 @@ public machine discharge_factor_disjunction(
     base_known_mask: u64,
     disj_var0: u64,
     disj_var1: u64
-) -> bool {
+) -> bool8 {
     transition divisor == 0i64 {
         true -> false,
         false -> {
-            let branch0: bool = poly3_is_multiple(t0, t1, t2, divisor, known_divisible_insert(base_known_mask, disj_var0));
-            let branch1: bool = poly3_is_multiple(t0, t1, t2, divisor, known_divisible_insert(base_known_mask, disj_var1));
+            let branch0: bool8 = poly3_is_multiple(t0, t1, t2, divisor, known_divisible_insert(base_known_mask, disj_var0));
+            let branch1: bool8 = poly3_is_multiple(t0, t1, t2, divisor, known_divisible_insert(base_known_mask, disj_var1));
             branch0 && branch1
         }
     }
@@ -133,7 +133,7 @@ public machine discharge_factor_disjunction(
 
 public machine numeral_neg_route(
     c: i64,
-    admits_budget: bool
+    admits_budget: bool8
 ) -> u64 {
     transition c == 0i64 {
         true -> NEG_ROUTE_ZERO,

@@ -16,22 +16,22 @@ use refusals.omg as ref;
 public data ConstantInitializerCheck [copy] {
     int_spec: |schema_input_pkg|::IntSpec;
     evaluated_value: i64;
-    observes_target: bool;
-    scalar_result: bool;
-    has_evaluate_application: bool;
+    observes_target: bool8;
+    scalar_result: bool8;
+    has_evaluate_application: bool8;
 }
 
 public data ConstantsPipelineOutcome [copy] {
     refusal: |ref|::CtiRefusal;
-    carrier_requires_predicate: bool;
+    carrier_requires_predicate: bool8;
     extent_status: u8;
-    found_owner: bool;
+    found_owner: bool8;
     owner_symbol: u32;
     holder_count: u64;
     resolved_provider_count: u64;
     dispatch_kind: u8;
-    defer_array_extent: bool;
-    defer_to_target: bool;
+    defer_array_extent: bool8;
+    defer_to_target: bool8;
     retained_entry_count: u64;
     deployment_assignment_count: u64;
     demanded_job_count: u64;
@@ -83,7 +83,7 @@ machine copy_initial_symbols(
 }
 
 machine clear_bools(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     flag_index: u64,
     flag_count: u64
 )
@@ -107,10 +107,10 @@ public machine orchestrate_constants_pipeline(
     carrier_field_refs: @[u64],
     carrier_subs: @[|const_args_pkg|::CarrierSubRow],
     carrier_root: u64,
-    allow_aggregate_carrier: bool,
+    allow_aggregate_carrier: bool8,
     pending_argument: |const_args_pkg|::PendingArgInfo,
     known_argument_ids: @[u64],
-    has_explicit_extent_carrier: bool,
+    has_explicit_extent_carrier: bool8,
     explicit_extent_symbol: u32,
     explicit_extent_domain: u32,
     extent_exprs: @[|const_args_pkg|::ExtentExprNode],
@@ -118,7 +118,7 @@ public machine orchestrate_constants_pipeline(
     owner_decls: @[|const_args_pkg|::OwnerDeclRow],
     target_count: u64,
     provider_requirements: @[|const_prov_pkg|::TargetRequirementRow],
-    needs_selected_provider: bool,
+    needs_selected_provider: bool8,
     anchor_target: u64,
     init_decls: @[|const_init_pkg|::ConstDeclRow],
     existing_machines: @[u64],
@@ -148,8 +148,8 @@ public machine orchestrate_constants_pipeline(
     init_jobs: @mutable [|const_init_pkg|::InitJobRow],
     wanted_symbols: @mutable [|const_val_pkg|::SymbolKey],
     receipt_slots: @mutable [|const_val_pkg|::ReceiptSlot],
-    override_used: @mutable [bool],
-    default_used: @mutable [bool],
+    override_used: @mutable [bool8],
+    default_used: @mutable [bool8],
     working_symbols: @mutable [|const_val_pkg|::SymbolKey],
     reached_symbols: @mutable [|const_val_pkg|::SymbolKey],
     visited_symbols: @mutable [|const_val_pkg|::SymbolKey],
@@ -157,7 +157,7 @@ public machine orchestrate_constants_pipeline(
 ) -> ConstantsPipelineOutcome
     reaches none {
     // 1. Validate constant carrier, pending argument admission, and array extent carrier.
-    let carrier_scratch_ok: bool = carrier_nodes.length < 18446744073709551615u64 && carrier_nodes.length <= walk_stack.length && carrier_nodes.length <= walk_visited.length
+    let carrier_scratch_ok: bool8 = carrier_nodes.length < 18446744073709551615u64 && carrier_nodes.length <= walk_stack.length && carrier_nodes.length <= walk_visited.length
         && extent_exprs.length <= walk_stack.length && extent_exprs.length <= walk_visited.length;
     transition carrier_scratch_ok {
         false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED, 1u8, carrier_nodes.length)),
@@ -174,14 +174,14 @@ public machine orchestrate_constants_pipeline(
             transition carrier_resolution.supported {
                 false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED, 0u8, carrier_root)),
                 true -> {
-                    let requires_predicate: bool = |const_args_pkg|::carrier_requires_predicate_check_with_scratch(
+                    let requires_predicate: bool8 = |const_args_pkg|::carrier_requires_predicate_check_with_scratch(
                         carrier_nodes,
                         carrier_field_refs,
                         carrier_root,
                         walk_stack,
                         walk_visited
                     );
-                    let admitted_arg: bool = |const_args_pkg|::admit_pending_argument(pending_argument, carrier_resolution, known_argument_ids);
+                    let admitted_arg: bool8 = |const_args_pkg|::admit_pending_argument(pending_argument, carrier_resolution, known_argument_ids);
                     transition admitted_arg {
                         false ->
                             empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED, 0u8, pending_argument.argument_id)),
@@ -277,7 +277,7 @@ public machine orchestrate_constants_pipeline(
                                                                         anchor_target,
                                                                         merged_count
                                                                     );
-                                                                    let defer_array_extent: bool = |const_args_pkg|::should_defer_array_extent(
+                                                                    let defer_array_extent: bool8 = |const_args_pkg|::should_defer_array_extent(
                                                                         true,
                                                                         initializer_check.observes_target,
                                                                         dispatch_outcome.kind == |const_prov_pkg|::DISPATCH_INDEPENDENT
@@ -343,12 +343,12 @@ public machine orchestrate_constants_pipeline(
 }
 
 machine orchestrate_initializers_and_receipts_with_scratch(
-    requires_predicate: bool,
+    requires_predicate: bool8,
     extent_status: u8,
     owner_collect: |const_args_pkg|::OwnerCollectResult,
     resolved_provider_count: u64,
     dispatch_kind: u8,
-    defer_array_extent: bool,
+    defer_array_extent: bool8,
     target_count: u64,
     init_decls: @[|const_init_pkg|::ConstDeclRow],
     existing_machines: @[u64],
@@ -371,8 +371,8 @@ machine orchestrate_initializers_and_receipts_with_scratch(
     init_jobs: @mutable [|const_init_pkg|::InitJobRow],
     wanted_symbols: @mutable [|const_val_pkg|::SymbolKey],
     receipt_slots: @mutable [|const_val_pkg|::ReceiptSlot],
-    override_used: @mutable [bool],
-    default_used: @mutable [bool],
+    override_used: @mutable [bool8],
+    default_used: @mutable [bool8],
     working_symbols: @mutable [|const_val_pkg|::SymbolKey],
     reached_symbols: @mutable [|const_val_pkg|::SymbolKey],
     visited_symbols: @mutable [|const_val_pkg|::SymbolKey],
@@ -380,7 +380,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
 ) -> ConstantsPipelineOutcome
     reaches none {
     // 3. Enforce constant initializer integer range/overflow check.
-    let value_admitted: bool = |schema_input_pkg|::integer_admits(initializer_check.int_spec, initializer_check.evaluated_value);
+    let value_admitted: bool8 = |schema_input_pkg|::integer_admits(initializer_check.int_spec, initializer_check.evaluated_value);
     transition value_admitted {
         false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_OVERFLOW, initializer_check.int_spec.width_bits, 0u64)),
         true -> {
@@ -409,7 +409,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                             transition demanded_init.error == |const_init_pkg|::INIT_OK {
                                 false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_MISSING_ENTRY, demanded_init.error, 1u64)),
                                 true -> {
-                                    let defer_to_target: bool = |const_init_pkg|::should_defer_to_target(
+                                    let defer_to_target: bool8 = |const_init_pkg|::should_defer_to_target(
                                         initializer_check.observes_target,
                                         target_count,
                                         initializer_check.scalar_result,
@@ -441,7 +441,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                                         0u64
                                                     )),
                                                 true -> {
-                                                    let provider_scratch_ok: bool = provider_overrides.length <= override_used.length && provider_defaults.length <= default_used.length
+                                                    let provider_scratch_ok: bool8 = provider_overrides.length <= override_used.length && provider_defaults.length <= default_used.length
                                                         && initial_reached_symbols.length <= working_symbols.length;
                                                     transition provider_scratch_ok {
                                                         false ->

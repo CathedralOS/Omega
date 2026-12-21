@@ -34,7 +34,7 @@ public data SumCaseDescriptor [copy] {
 }
 
 public data SumResidualItem [copy] {
-    is_payload_field: bool;
+    is_payload_field: bool8;
     case_id: u64;
     field_id: u64;
     child_type: u64;
@@ -52,7 +52,7 @@ public machine compare_path_slices(
 public machine is_strictly_sorted_prefix_free(
     segments: @[|core|::PathSeg],
     paths: @[|core|::PathSlice]
-) -> bool
+) -> bool8
     reaches none {
     |core|::is_prefix_free_sorted(segments, paths)
 }
@@ -62,7 +62,7 @@ public machine static_paths_overlap(
     segments: @[|core|::PathSeg],
     left: |core|::PathSlice,
     right: |core|::PathSlice
-) -> bool
+) -> bool8
     reaches none {
     |core|::compare_paths(segments, left, right).prefix_overlap
 }
@@ -86,7 +86,7 @@ public machine check_region_vacancy_preflight(
         missing_paths: @[|core|::PathSlice],
         region: |core|::PathSlice,
         path_index: u64,
-        exact_match: bool
+        exact_match: bool8
     ) -> u32
         requires path_index <= missing_paths.length
         requires region.start <= segments.length && region.len <= segments.length - region.start
@@ -167,7 +167,7 @@ public machine select_active_sum_case_slices(
     segments: @[|core|::PathSeg],
     moved_paths: @[|core|::PathSlice],
     cases: @[SumCaseDescriptor],
-    has_direct_fields: bool,
+    has_direct_fields: bool8,
     admitted_case_words: @[u64]
 ) -> CaseSelectionResult
     reaches none {
@@ -179,7 +179,7 @@ public machine select_active_sum_case_slices(
         segments: @[|core|::PathSeg],
         moved_paths: @[|core|::PathSlice],
         cases: @[SumCaseDescriptor],
-        has_direct_fields: bool,
+        has_direct_fields: bool8,
         admitted_case_words: @[u64],
         path_index: u64,
         selected: u64
@@ -250,7 +250,7 @@ public machine select_active_sum_case_slices(
             admitted_case_words: @[u64],
             scan_limit: u64,
             word_index: u64,
-            found: bool,
+            found: bool8,
             found_index: u64
         ) -> CaseSelectionResult
             requires word_index <= scan_limit && scan_limit <= admitted_case_words.length
@@ -308,7 +308,7 @@ public machine select_active_sum_case(
     segments: @[|core|::PathSeg],
     moved_paths: @[|core|::PathSlice],
     cases: @[SumCaseDescriptor],
-    has_direct_fields: bool,
+    has_direct_fields: bool8,
     admitted_case_mask: u64
 ) -> CaseSelectionResult
     requires cases.length <= MAX_SUM_CASES
@@ -327,12 +327,12 @@ public machine sum_and_mixed_residuals_slices(
     cases: @[SumCaseDescriptor],
     payload_fields: @[|core|::RecordFieldDesc],
     common_fields: @[|core|::RecordFieldDesc],
-    has_direct_fields: bool,
+    has_direct_fields: bool8,
     admitted_case_words: @[u64],
     payload_moved_words: @[u64],
     common_moved_words: @[u64],
-    has_regions: bool,
-    requests_payload_region: bool,
+    has_regions: bool8,
+    requests_payload_region: bool8,
     payload_region_words: @[u64],
     common_region_words: @[u64],
     max_residuals: u64,
@@ -340,7 +340,7 @@ public machine sum_and_mixed_residuals_slices(
 ) -> |core|::ResidualResult
     requires max_residuals <= output_residuals.length
     reaches none {
-    let needs_payload: bool = (!has_regions) || requests_payload_region;
+    let needs_payload: bool8 = (!has_regions) || requests_payload_region;
     let payload_result: |core|::ResidualResult = match needs_payload {
         false -> |core|::ResidualResult { status: |core|::PART_OK, count: 0u64 },
         true -> {
@@ -402,10 +402,10 @@ public machine sum_and_mixed_residuals_slices(
 
     machine emit_fields_reverse(
         fields: @[|core|::RecordFieldDesc],
-        is_payload_field: bool,
+        is_payload_field: bool8,
         case_id: u64,
         moved_words: @[u64],
-        has_regions: bool,
+        has_regions: bool8,
         region_words: @[u64],
         max_residuals: u64,
         output_residuals: @mutable [SumResidualItem],
@@ -460,12 +460,12 @@ public machine sum_and_mixed_residuals(
     cases: @[SumCaseDescriptor],
     payload_fields: @[|core|::RecordFieldDesc],
     common_fields: @[|core|::RecordFieldDesc],
-    has_direct_fields: bool,
+    has_direct_fields: bool8,
     admitted_case_mask: u64,
     payload_moved_mask: u64,
     common_moved_mask: u64,
-    has_regions: bool,
-    requests_payload_region: bool,
+    has_regions: bool8,
+    requests_payload_region: bool8,
     payload_region_mask: u64,
     common_region_mask: u64,
     max_residuals: u64,

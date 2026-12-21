@@ -12,7 +12,7 @@ public trait InitialScalarFieldTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -84,7 +84,7 @@ public machine test_nested_policy_uses_field_id_only_on_its_parent(
     terminates?
     crashes? Trap {
     let root: u64 = stage(@mutable bufs.vm, 3);
-    let zeroed: [bool; 1] = [true];
+    let zeroed: [bool8; 1] = [true];
     let layout: |storage|::ScalarViewLayout = |storage|::plain_layout();
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, layout));
     bufs.vm.field_zeros[0] = |vals|::bool_val(false);
@@ -125,7 +125,7 @@ public machine test_only_zeroed_staged_arguments_accept_scalar_contents(
     let root: u64 = stage(@mutable bufs.vm, 3);
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 2, 9, 0, |storage|::plain_layout()));
     bufs.vm.field_zeros[0] = |vals|::u64_val(0);
-    let zeroed: [bool; 2] = [false, true];
+    let zeroed: [bool8; 2] = [false, true];
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 2, value: |vals|::u64_val(1), .. };
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     input.argument_index = 1;
@@ -162,7 +162,7 @@ public machine test_indexed_parent_must_fit_the_declared_array_and_path(
     check(|storage|::register_array_shape(@mutable bufs.vm, 11, 12, 2));
     check(|storage|::register_field_map(@mutable bufs.vm, 12, 9, 3, 0, |storage|::plain_layout()));
     bufs.vm.field_zeros[0] = |vals|::u64_val(0);
-    let zeroed: [bool; 1] = [true];
+    let zeroed: [bool8; 1] = [true];
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 9, value: |vals|::u64_val(23), .. };
     input.parent.len = 8;
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));

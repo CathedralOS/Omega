@@ -47,7 +47,7 @@ machine segs_match_prefix_slices(
     a: @[u64],
     b: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length <= b.length
     requires idx <= a.length
     terminates by a.length - idx {
@@ -67,7 +67,7 @@ public machine loc_contains_slices(
     outer_segs: @[u64],
     inner_root: u64,
     inner_segs: @[u64]
-) -> bool {
+) -> bool8 {
     transition (outer_root == inner_root && outer_segs.length <= inner_segs.length) {
         false -> false,
         true -> segs_match_prefix_slices(outer_segs, inner_segs, 0u64)
@@ -79,7 +79,7 @@ public machine loc_equal_slices(
     a_segs: @[u64],
     b_root: u64,
     b_segs: @[u64]
-) -> bool {
+) -> bool8 {
     transition (a_root == b_root && a_segs.length == b_segs.length) {
         false -> false,
         true -> segs_match_prefix_slices(a_segs, b_segs, 0u64)
@@ -89,7 +89,7 @@ public machine loc_equal_slices(
 public machine loc_contains(
     outer: Location4,
     inner: Location4
-) -> bool
+) -> bool8
     requires outer.len <= 4u64
     requires inner.len <= 4u64 {
     loc_contains_slices(outer.root, @outer.segs[0u64..outer.len], inner.root, @inner.segs[0u64..inner.len])
@@ -98,7 +98,7 @@ public machine loc_contains(
 public machine loc_equal(
     a: Location4,
     b: Location4
-) -> bool
+) -> bool8
     requires a.len <= 4u64
     requires b.len <= 4u64 {
     loc_equal_slices(a.root, @a.segs[0u64..a.len], b.root, @b.segs[0u64..b.len])
@@ -106,19 +106,19 @@ public machine loc_equal(
 
 public data WriteDestination [copy] {
     location: Location4;
-    strong: bool;
+    strong: bool8;
     parameter: u64;
 }
 
 machine writes_conflict(
     previous: WriteDestination,
     candidate: WriteDestination
-) -> bool
+) -> bool8
     requires previous.location.len <= 4u64 && candidate.location.len <= 4u64 {
     let earlier: Location4 = previous.location;
     let later: Location4 = candidate.location;
-    let same_parameter: bool = previous.parameter == candidate.parameter;
-    let selected_alternative: bool = previous.strong != candidate.strong && same_parameter && loc_equal(earlier, later);
+    let same_parameter: bool8 = previous.parameter == candidate.parameter;
+    let selected_alternative: bool8 = previous.strong != candidate.strong && same_parameter && loc_equal(earlier, later);
     (previous.strong || candidate.strong) && !selected_alternative && (loc_contains(earlier, later) || loc_contains(later, earlier))
 }
 
@@ -138,7 +138,7 @@ machine entries_valid_and_sorted(
     entries: @[WriteDestination],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -161,7 +161,7 @@ public machine overlap_tracker_check_and_insert(
     entries: @mutable [WriteDestination],
     count: u64,
     location: Location4,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> InsertOutcome
     requires count <= entries.length
@@ -276,7 +276,7 @@ machine compact_locations_loop(
         true -> {
             let kept_prior: Location4 = locations[write_cursor - 1u64];
             let candidate: Location4 = locations[read_cursor];
-            let subsumed: bool = match kept_prior.len <= 4u64 && candidate.len <= 4u64 {
+            let subsumed: bool8 = match kept_prior.len <= 4u64 && candidate.len <= 4u64 {
                 true -> loc_contains(kept_prior, candidate),
                 false -> false
             };
@@ -295,7 +295,7 @@ machine locations_valid_and_sorted(
     locations: @[Location4],
     item_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires item_count <= locations.length && idx <= item_count
     terminates by item_count - idx {
     transition idx >= item_count {
@@ -477,7 +477,7 @@ const DIRECT_LOOKUP_LIMIT: u64 = 8u64;
 machine keyed_rows_valid_and_strictly_sorted(
     rows: @[KeyedUpdateRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx >= rows.length {
@@ -511,7 +511,7 @@ public machine retain_changed_assignments(
         index: u64,
         retained: u64,
         cursor: u64,
-        scanning: bool
+        scanning: bool8
     ) -> UpdateBatch
         requires retained <= index && index <= assigned.length && cursor <= slots.length
         terminates by assigned.length - index {
@@ -524,8 +524,8 @@ public machine retain_changed_assignments(
                     location.root == 0u64 || location.len > 4u64 -> UpdateBatch::InvalidLocation,
                     index > 0u64 && location_order(assigned[index - 1u64].location, location) != LocationOrder::Before -> UpdateBatch::InvalidLocation,
                     _ -> {
-                        let new_root: bool = index == 0u64 || assigned[index - 1u64].location.root != location.root;
-                        let scan_root: bool = match new_root {
+                        let new_root: bool8 = index == 0u64 || assigned[index - 1u64].location.root != location.root;
+                        let scan_root: bool8 = match new_root {
                             true -> long_run(@assigned[index..], location.root),
                             false -> scanning
                         };
@@ -551,7 +551,7 @@ public machine retain_changed_assignments(
     machine long_run(
         remaining: @[KeyedUpdateRow],
         root: u64
-    ) -> bool {
+    ) -> bool8 {
         remaining.length > DIRECT_LOOKUP_LIMIT && remaining[DIRECT_LOOKUP_LIMIT].location.root == root
     }
 
@@ -580,7 +580,7 @@ public data LocationSpan [copy] {
 
 public data WriteDestinationSpan [copy] {
     location: LocationSpan;
-    strong: bool;
+    strong: bool8;
     parameter: u64;
 }
 
@@ -592,7 +592,7 @@ public data KeyedUpdateSpanRow [copy] {
 machine loc_span_valid(
     loc: LocationSpan,
     segs_len: u64
-) -> bool {
+) -> bool8 {
     loc.root != 0u64 && loc.seg_start <= segs_len && loc.seg_len <= segs_len - loc.seg_start
 }
 
@@ -600,7 +600,7 @@ machine loc_span_contains(
     segs: @[u64],
     outer: LocationSpan,
     inner: LocationSpan
-) -> bool {
+) -> bool8 {
     match outer.seg_start <= segs.length && outer.seg_len <= segs.length - outer.seg_start && inner.seg_start <= segs.length && inner.seg_len <= segs.length - inner.seg_start {
         false -> false,
         true -> {
@@ -615,7 +615,7 @@ machine loc_span_equal(
     segs: @[u64],
     a: LocationSpan,
     b: LocationSpan
-) -> bool {
+) -> bool8 {
     match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
         false -> false,
         true -> {
@@ -678,11 +678,11 @@ machine writes_conflict_spans(
     segs: @[u64],
     previous: WriteDestinationSpan,
     candidate: WriteDestinationSpan
-) -> bool {
+) -> bool8 {
     let earlier: LocationSpan = previous.location;
     let later: LocationSpan = candidate.location;
-    let same_parameter: bool = previous.parameter == candidate.parameter;
-    let selected_alternative: bool = previous.strong != candidate.strong && same_parameter && loc_span_equal(segs, earlier, later);
+    let same_parameter: bool8 = previous.parameter == candidate.parameter;
+    let selected_alternative: bool8 = previous.strong != candidate.strong && same_parameter && loc_span_equal(segs, earlier, later);
     (previous.strong || candidate.strong) && !selected_alternative && (loc_span_contains(segs, earlier, later) || loc_span_contains(segs, later, earlier))
 }
 
@@ -691,7 +691,7 @@ machine span_entries_valid_and_sorted(
     count: u64,
     segs_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -713,7 +713,7 @@ public machine overlap_tracker_check_and_insert_spans(
     count: u64,
     segs: @[u64],
     location: LocationSpan,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> InsertOutcome
     requires count <= entries.length
@@ -812,7 +812,7 @@ machine location_spans_valid_and_sorted(
     item_count: u64,
     segs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires item_count <= locations.length && idx <= item_count
     terminates by item_count - idx {
     transition idx >= item_count {
@@ -981,7 +981,7 @@ machine keyed_span_rows_valid_and_strictly_sorted(
     rows: @[KeyedUpdateSpanRow],
     segs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx >= rows.length {
@@ -1015,7 +1015,7 @@ public machine retain_changed_assignments_spans(
         index: u64,
         retained: u64,
         cursor: u64,
-        scanning: bool
+        scanning: bool8
     ) -> UpdateBatch
         requires retained <= index && index <= assigned.length && cursor <= slots.length
         terminates by assigned.length - index {
@@ -1029,8 +1029,8 @@ public machine retain_changed_assignments_spans(
                     index > 0u64 && location_span_order(segs, assigned[index - 1u64].location, location) != LocationOrder::Before ->
                         UpdateBatch::InvalidLocation,
                     _ -> {
-                        let new_root: bool = index == 0u64 || assigned[index - 1u64].location.root != location.root;
-                        let scan_root: bool = match new_root {
+                        let new_root: bool8 = index == 0u64 || assigned[index - 1u64].location.root != location.root;
+                        let scan_root: bool8 = match new_root {
                             true -> long_run_spans(@assigned[index..], location.root),
                             false -> scanning
                         };
@@ -1056,7 +1056,7 @@ public machine retain_changed_assignments_spans(
     machine long_run_spans(
         remaining: @[KeyedUpdateSpanRow],
         root: u64
-    ) -> bool {
+    ) -> bool8 {
         remaining.length > DIRECT_LOOKUP_LIMIT && remaining[DIRECT_LOOKUP_LIMIT].location.root == root
     }
 

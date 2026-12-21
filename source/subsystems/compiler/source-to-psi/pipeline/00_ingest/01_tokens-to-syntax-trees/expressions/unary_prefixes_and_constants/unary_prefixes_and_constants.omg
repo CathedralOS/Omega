@@ -153,7 +153,7 @@ machine starts_non_clause_call_target(
     stream: @|tokens|::CompactTokenStream,
     kinds: @[u8],
     index: u64
-) -> bool {
+) -> bool8 {
     let kind: u8 = |tokens|::code_at(kinds, index);
     transition {
         kind == LEFT_PAREN -> {
@@ -178,7 +178,7 @@ public machine classify_unary_prefix(
     stream: @|tokens|::CompactTokenStream,
     start: u64,
     end: u64,
-    allows_type_expression: bool
+    allows_type_expression: bool8
 ) -> UnaryPrefixResult
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = @stream.kinds[0u64..end];
@@ -233,7 +233,7 @@ public machine classify_unary_prefix(
 public machine starts_named_transition_target(
     kinds: @[u8],
     prefix: UnaryPrefixResult
-) -> bool
+) -> bool8
     requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length {
     let head: u8 = |tokens|::code_at(kinds, prefix.next_index);
     |tokens|::compact_is_identifier_for_parser(head) && (prefix.prefix_kind == PREFIX_ACKNOWLEDGE || (prefix.prefix_kind == PREFIX_NONE && !|tokens|::compact_is_boolean_literal(head)))
@@ -247,18 +247,18 @@ machine classify_acknowledgement(
     first_word: u8
 ) -> UnaryPrefixResult {
     let after_first: u64 = |tokens|::following(kinds, index);
-    let first_optional: bool = |tokens|::code_at(kinds, after_first) == QUESTION;
+    let first_optional: bool8 = |tokens|::code_at(kinds, after_first) == QUESTION;
     let second_index: u64 = match first_optional {
         true -> |tokens|::following(kinds, after_first),
         false -> after_first
     };
     let second_word: u8 = word_at(source, stream, kinds, second_index);
-    let has_second: bool = second_word == SUSPENDS || second_word == BLOCKS;
+    let has_second: bool8 = second_word == SUSPENDS || second_word == BLOCKS;
     let after_second: u64 = match has_second {
         true -> |tokens|::following(kinds, second_index),
         false -> second_index
     };
-    let second_optional: bool = has_second && |tokens|::code_at(kinds, after_second) == QUESTION;
+    let second_optional: bool8 = has_second && |tokens|::code_at(kinds, after_second) == QUESTION;
     let target: u64 = match second_optional {
         true -> |tokens|::following(kinds, after_second),
         false -> after_second
@@ -282,8 +282,8 @@ machine classify_acknowledgement(
     }
 
     machine modality(
-        present: bool,
-        optional: bool
+        present: bool8,
+        optional: bool8
     ) -> u8 {
         match {
             !present -> MODALITY_NEVER,

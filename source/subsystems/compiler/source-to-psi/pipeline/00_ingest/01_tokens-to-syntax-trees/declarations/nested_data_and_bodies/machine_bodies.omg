@@ -24,7 +24,7 @@ machine at_contextual(
     kinds: @[u8],
     index: u64,
     word: @[u8]
-) -> bool {
+) -> bool8 {
     transition |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
         false -> false,
         true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, index)), word)
@@ -36,7 +36,7 @@ public machine assembly_prefix(
     stream: @|tokens|::CompactTokenStream,
     kinds: @[u8],
     index: u64
-) -> bool {
+) -> bool8 {
     at_contextual(source, stream, kinds, index, "asm") && |tokens|::code_at(kinds, |tokens|::following(kinds, index)) == MACHINE
 }
 
@@ -46,7 +46,7 @@ public machine starts_machine_declaration(
     stream: @|tokens|::CompactTokenStream,
     kinds: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= kinds.length
     terminates by kinds.length - index {
     transition index < kinds.length {
@@ -68,7 +68,7 @@ machine is_retired_entry_signature_tail(
     stream: @|tokens|::CompactTokenStream,
     kinds: @[u8],
     index: u64
-) -> bool {
+) -> bool8 {
     let kind: u8 = |tokens|::code_at(kinds, index);
     transition {
         kind == |delimiters|::LEFT_BRACE || kind == ARROW -> true,
@@ -92,7 +92,7 @@ machine starts_retired_entry_member(
     stream: @|tokens|::CompactTokenStream,
     kinds: @[u8],
     after_name: u64
-) -> bool {
+) -> bool8 {
     let kind: u8 = |tokens|::code_at(kinds, after_name);
     transition {
         |tokens|::compact_is_identifier_for_parser(kind) -> true,

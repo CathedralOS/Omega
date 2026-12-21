@@ -8,7 +8,7 @@ public trait PackageSubstitutionTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -665,7 +665,7 @@ machine insert_seen_comparisons_loop(
     seen: @mutable [|ps|::Comparison],
     slots: @mutable [u16],
     seen_len: u64,
-    promoted: bool,
+    promoted: bool8,
     step: u64,
     limit: u64
 ) -> |ps|::SeenInsertOutcome
@@ -968,7 +968,7 @@ public machine test_unbounded_substitution_slices_beyond_64()
         seen: @mutable [|ps|::Comparison],
         slots: @mutable [u32],
         seen_len: u64,
-        promoted: bool,
+        promoted: bool8,
         step: u64
     ) -> |ps|::SeenInsertOutcome
         requires seen.length == 80u64 && seen_len <= 80u64 && step <= 80u64

@@ -14,7 +14,7 @@ public trait PackageManagerEnvelopeTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -170,7 +170,7 @@ public machine test_package_manager_entrypoints_wiring()
         4096u64,
         4096u64
     );
-    let is_invalid_journal: bool = match pub_act {
+    let is_invalid_journal: bool8 = match pub_act {
         |pm_precov|::Action::InvalidJournal -> true,
         _ -> false
     };
@@ -186,7 +186,7 @@ public machine test_package_manager_entrypoints_wiring()
         false,
         @empty_bytes[..]
     );
-    let is_missing_build: bool = match rev_state {
+    let is_missing_build: bool8 = match rev_state {
         |pm_radm|::ReviewState::MissingBuild -> true,
         _ -> false
     };

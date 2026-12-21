@@ -22,13 +22,13 @@ public data ArtifactIdentity [copy] {
 public machine artifact_identity_eq(
     a: ArtifactIdentity,
     b: ArtifactIdentity
-) -> bool {
+) -> bool8 {
     a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3
 }
 
 public data SelectedProviderChoice [copy] {
     composition_mode: u8;
-    has_provider_package: bool;
+    has_provider_package: bool8;
     provider_package_id: u32;
 }
 
@@ -43,7 +43,7 @@ public data SourceProviderDemand [copy] {
     labels_len: u64;
     bindings_start: u64;
     bindings_len: u64;
-    has_review: bool;
+    has_review: bool8;
 }
 
 /// One publication's selected deployment. Receiving it requires the same program and target.
@@ -93,7 +93,7 @@ public machine receive_target_provider_demand(
     artifact_manifest: ArtifactIdentity,
     target_id: u32
 ) -> ReceiveDemandOutcome {
-    let same_manifest: bool = artifact_identity_eq(published.manifest, artifact_manifest);
+    let same_manifest: bool8 = artifact_identity_eq(published.manifest, artifact_manifest);
     transition (!same_manifest || published.target_id != target_id) {
         true -> ReceiveDemandOutcome {
                 status: PUB_ERR_FOREIGN_PROVIDER_DEMAND,
@@ -142,7 +142,7 @@ machine is_strictly_sorted_u32(
     buf: @[u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -159,7 +159,7 @@ machine is_non_decreasing_u32(
     buf: @[u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx < count {

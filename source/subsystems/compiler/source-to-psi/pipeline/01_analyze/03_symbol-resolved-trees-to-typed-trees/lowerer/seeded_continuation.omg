@@ -28,7 +28,7 @@ public data MachineCompletionRow [copy] {
 machine symbol_key_eq(
     left: SymbolHandleKey,
     right: SymbolHandleKey
-) -> bool {
+) -> bool8 {
     (left.arena_index == right.arena_index) && (left.generation == right.generation)
 }
 
@@ -54,7 +54,7 @@ machine find_selected_ordinal(
 machine scan_selected_duplicates(
     selected: @[SymbolHandleKey],
     outer: u64
-) -> bool
+) -> bool8
     requires outer <= selected.length
     terminates by selected.length - outer {
     transition outer == selected.length {
@@ -73,7 +73,7 @@ machine scan_selected_duplicates(
 // separating distinct generations at the same arena slot.
 public machine validate_unique_selected_machines(
     selected: @[SymbolHandleKey]
-) -> bool {
+) -> bool8 {
     scan_selected_duplicates(selected, 0u64)
 }
 
@@ -81,10 +81,10 @@ machine scan_retained_machines(
     base: @[MachineCompletionRow],
     candidate: @[MachineCompletionRow],
     selected: @[SymbolHandleKey],
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     cursor: u64,
     unique_matched: u64
-) -> bool
+) -> bool8
     requires base.length <= 1048576u64
     requires base.length <= candidate.length
     requires selected.length == matched_flags.length
@@ -101,7 +101,7 @@ machine scan_retained_machines(
             let sel_ord: u64 = find_selected_ordinal(selected, old_row.symbol, 0u64);
             transition sel_ord == selected.length {
                 true -> {
-                    let unchanged: bool = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == new_row.body_status) && (old_row.header_hash == new_row.header_hash)
+                    let unchanged: bool8 = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == new_row.body_status) && (old_row.header_hash == new_row.header_hash)
                         && (old_row.full_body_hash == new_row.full_body_hash) && (old_row.state_count == new_row.state_count) && (old_row.owned_data_count == new_row.owned_data_count)
                         && (old_row.satisfies_count == new_row.satisfies_count);
                     transition unchanged {
@@ -110,15 +110,15 @@ machine scan_retained_machines(
                     }
                 },
                 false -> {
-                    let already_matched: bool = matched_flags[sel_ord];
+                    let already_matched: bool8 = matched_flags[sel_ord];
                     matched_flags[sel_ord] = true;
                     let next_matched: u64 = match already_matched {
                         true -> unique_matched,
                         false -> unique_matched + 1u64
                     };
-                    let transition_ok: bool = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == BODY_STATUS_DEFERRED) && (new_row.body_status == BODY_STATUS_COMPLETE)
-                        && (old_row.header_hash == new_row.header_hash) && (new_row.state_count >= old_row.state_count) && (old_row.owned_data_count == new_row.owned_data_count)
-                        && (old_row.satisfies_count == new_row.satisfies_count);
+                    let transition_ok: bool8 = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == BODY_STATUS_DEFERRED)
+                        && (new_row.body_status == BODY_STATUS_COMPLETE) && (old_row.header_hash == new_row.header_hash) && (new_row.state_count >= old_row.state_count)
+                        && (old_row.owned_data_count == new_row.owned_data_count) && (old_row.satisfies_count == new_row.satisfies_count);
                     transition transition_ok {
                         false -> false,
                         true -> scan_retained_machines(base, candidate, selected, matched_flags, cursor + 1u64, next_matched)
@@ -130,7 +130,7 @@ machine scan_retained_machines(
 }
 
 machine clear_matched_flags(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     cursor: u64
 )
     requires cursor <= flags.length
@@ -152,11 +152,11 @@ public machine check_completion_retains_declarations(
     base: @[MachineCompletionRow],
     candidate: @[MachineCompletionRow],
     selected: @[SymbolHandleKey],
-    matched_flags: @mutable [bool]
-) -> bool
+    matched_flags: @mutable [bool8]
+) -> bool8
     requires base.length <= 1048576u64
     requires selected.length == matched_flags.length {
-    let lengths_ok: bool = (candidate.length >= base.length) && (selected.length <= base.length);
+    let lengths_ok: bool8 = (candidate.length >= base.length) && (selected.length <= base.length);
     transition lengths_ok {
         false -> false,
         true -> {
@@ -175,7 +175,7 @@ machine prefix_u64_equal(
     base: @[u64],
     candidate: @[u64],
     cursor: u64
-) -> bool
+) -> bool8
     requires base.length <= candidate.length
     requires cursor <= base.length
     terminates by base.length - cursor {
@@ -199,8 +199,8 @@ public machine check_normalized_prefix_retained(
     candidate_targets: @[u64],
     base_types: @[u64],
     candidate_types: @[u64]
-) -> bool {
-    let counts_ok: bool = (candidate_statements.length >= base_statements.length) && (candidate_targets.length >= base_targets.length) && (candidate_types.length >= base_types.length);
+) -> bool8 {
+    let counts_ok: bool8 = (candidate_statements.length >= base_statements.length) && (candidate_targets.length >= base_targets.length) && (candidate_types.length >= base_types.length);
     transition counts_ok {
         false -> false,
         true -> {
@@ -219,10 +219,10 @@ public machine classify_semantic_join_plan(
     source_len: u64,
     base_len: u64,
     candidate_len: u64,
-    source_starts_with_base: bool,
-    source_starts_with_candidate: bool
+    source_starts_with_base: bool8,
+    source_starts_with_candidate: bool8
 ) -> u32 {
-    let prefixes_ok: bool = source_starts_with_base && source_starts_with_candidate && (source_len >= base_len) && (source_len >= candidate_len);
+    let prefixes_ok: bool8 = source_starts_with_base && source_starts_with_candidate && (source_len >= base_len) && (source_len >= candidate_len);
     transition prefixes_ok {
         false -> JOIN_PLAN_ERR_PREFIX_CHANGED,
         true -> {

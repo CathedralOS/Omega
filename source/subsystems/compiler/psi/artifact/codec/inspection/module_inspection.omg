@@ -46,7 +46,7 @@ public machine derive_manifest(
     summary: @ModuleSummary,
     enc: @mutable |digest_encoder|::DomainDigestEncoder,
     out: @mutable |loading|::TerminalArtifactManifest
-) -> bool {
+) -> bool8 {
     let at: |envelope|::EnvelopeSlices = summary.sections;
     let start: u64 = at.publication_start;
     let size: u64 = at.publication_len;
@@ -250,7 +250,7 @@ public machine validate_declaration_references_with_scratch(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
     visits: @mutable [|foundation|::ServiceVisit]
-) -> bool {
+) -> bool8 {
     let services: u64 = counts.service_count;
     let parents: u64 = counts.service_parent_count;
     let roots: u64 = counts.concrete_reach_count;
@@ -291,7 +291,7 @@ public machine validate_declaration_references(
     identities: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     mutable visits: [|foundation|::ServiceVisit; 128];
     validate_declaration_references_with_scratch(semantic, identities, counts, tables, @mutable visits[..])
 }
@@ -306,7 +306,7 @@ public machine validate_attached_publication_with_scratch(
     entry_scratch: @mutable [u32],
     calling_scratch: @mutable [u32],
     known_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let entries: u64 = counts.program_entry_contract_count;
     let requests: u64 = counts.calling_policy_request_count;
     let machines: u64 = counts.machine_count;
@@ -407,7 +407,7 @@ public machine validate_attached_publication_with_scratch(
             rows: @[u32],
             limit: u64,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires limit <= rows.length && index >= 1u64 && index <= limit
             terminates by limit - index {
             transition index < limit {
@@ -524,7 +524,7 @@ public machine validate_attached_publication(
     metadata: @|publication|::PublishedEntryMetadata,
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     mutable entry: [u32; 256];
     mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
     mutable known: [u64; |catalog|::MAX_MACHINES];

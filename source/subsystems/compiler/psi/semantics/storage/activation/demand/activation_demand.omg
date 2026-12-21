@@ -50,7 +50,7 @@ public const PREP_ERR_BAD_RETAINED_BACKING: u64 = 7u64;
 public const PREP_ERR_BAD_ARGUMENTS: u64 = 8u64;
 
 public data FrameMachineRow [copy] {
-    has_declaration: bool;
+    has_declaration: bool8;
     frame_identity: u64;
     call_start: u64;
     call_len: u64;
@@ -71,7 +71,7 @@ public data CallableDescRow [copy] {
 
 public data CrossingRow [copy] {
     crossing_id: u64;
-    has_plan: bool;
+    has_plan: bool8;
 }
 
 public data DemandResult [copy] {
@@ -90,9 +90,9 @@ public data PrepCaseRow [copy] {
 public data PrepFieldRow [copy] {
     id: u64;
     tag: u64;
-    is_erased: bool;
-    has_storage: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    has_storage: bool8;
+    is_structural: bool8;
     type_id: u64;
 }
 
@@ -101,22 +101,22 @@ public data BackingCarrierRow [copy] {
     shape: u64;
     declared_access: u64;
     value_access: u64;
-    decl_identity_absent: bool;
+    decl_identity_absent: bool8;
 }
 
 public data PrepShapeInput [copy] {
-    is_activation_preparation_sum: bool;
-    multiplicity_matches: bool;
-    has_result_quals: bool;
-    owner_is_linear_ready_activation: bool;
-    carries_owner: bool;
-    param_order_valid: bool;
-    backing_pos_matches: bool;
+    is_activation_preparation_sum: bool8;
+    multiplicity_matches: bool8;
+    has_result_quals: bool8;
+    owner_is_linear_ready_activation: bool8;
+    carries_owner: bool8;
+    param_order_valid: bool8;
+    backing_pos_matches: bool8;
     backing_access: u64;
     backing_input: BackingCarrierRow;
     retained_output: BackingCarrierRow;
-    arguments_match: bool;
-    forwarded_quals_ok: bool;
+    arguments_match: bool8;
+    forwarded_quals_ok: bool8;
 }
 
 public data PrepShapeResult [copy] {
@@ -137,7 +137,7 @@ machine push_dynamic_descriptors_loop(
     descs: @[CallableDescRow],
     contract: u64,
     idx: u64,
-    found_any: bool,
+    found_any: bool8,
     children: @mutable [u64],
     children_len: @mutable [u64]
 ) -> u64
@@ -375,7 +375,7 @@ machine has_dup_sorted_u64_loop(
     buf: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= buf.length
     terminates by len - idx {
     match len > 1u64 && idx < len - 1u64 {
@@ -413,7 +413,7 @@ machine push_children_rev_loop(
 }
 
 machine clear_seen_loop(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     idx: u64
 )
     requires idx <= seen.length
@@ -432,7 +432,7 @@ machine demand_dfs_loop(
     calls: @[FrameCallRow],
     descs: @[CallableDescRow],
     crossings: @[CrossingRow],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     queue: @mutable [u64],
     queue_len: @mutable [u64],
     q_len: u64,
@@ -575,7 +575,7 @@ public machine project_caller_demand(
     descs: @[CallableDescRow],
     crossings: @[CrossingRow],
     root_machine: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     queue: @mutable [u64],
     children_scratch: @mutable [u64],
     out_frames: @mutable [u64],
@@ -666,14 +666,14 @@ public machine project_caller_demand(
 
 public machine retained_backing_carrier(
     backing_access: u64,
-    field_erased: bool,
+    field_erased: bool8,
     input: BackingCarrierRow,
     output: BackingCarrierRow
-) -> bool {
+) -> bool8 {
     match field_erased || output.value_access != ACCESS_MUTABLE {
         true -> false,
         false -> {
-            let shape_ok: bool = (input.shape == SHAPE_BORROWED_BYTE_VIEW && output.shape == SHAPE_BORROWED_BYTE_VIEW) || (input.shape == SHAPE_ELEMENT_VIEW_U8
+            let shape_ok: bool8 = (input.shape == SHAPE_BORROWED_BYTE_VIEW && output.shape == SHAPE_BORROWED_BYTE_VIEW) || (input.shape == SHAPE_ELEMENT_VIEW_U8
                 && output.shape == SHAPE_ELEMENT_VIEW_U8);
             match shape_ok {
                 false -> false,
@@ -712,8 +712,8 @@ public machine check_preparation_result_shape(
         true -> {
             let c0: PrepCaseRow = cases[0u64];
             let c1: PrepCaseRow = cases[1u64];
-            let ready_is_0: bool = c0.tag == CASE_READY && c1.tag == CASE_REJECTED;
-            let ready_is_1: bool = c1.tag == CASE_READY && c0.tag == CASE_REJECTED;
+            let ready_is_0: bool8 = c0.tag == CASE_READY && c1.tag == CASE_REJECTED;
+            let ready_is_1: bool8 = c1.tag == CASE_READY && c0.tag == CASE_REJECTED;
             match ready_is_0 || ready_is_1 {
                 false ->
                     PrepShapeResult {
@@ -774,8 +774,8 @@ public machine check_preparation_result_shape(
                                         true -> {
                                             let rf0: PrepFieldRow = fields[rejected.field_start];
                                             let rf1: PrepFieldRow = fields[rejected.field_start + 1u64];
-                                            let args_is_0: bool = rf0.tag == FIELD_ARGUMENTS && rf1.tag == FIELD_RETAINED;
-                                            let args_is_1: bool = rf1.tag == FIELD_ARGUMENTS && rf0.tag == FIELD_RETAINED;
+                                            let args_is_0: bool8 = rf0.tag == FIELD_ARGUMENTS && rf1.tag == FIELD_RETAINED;
+                                            let args_is_1: bool8 = rf1.tag == FIELD_ARGUMENTS && rf0.tag == FIELD_RETAINED;
                                             match args_is_0 || args_is_1 {
                                                 false ->
                                                     PrepShapeResult {

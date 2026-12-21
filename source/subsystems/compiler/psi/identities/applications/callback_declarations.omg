@@ -9,13 +9,13 @@ public const BOUNDARY_CALLBACK_CAPACITY: u64 = 64u64;
 
 machine commitment_is_zero(
     commitment: [u8; 32]
-) -> bool {
+) -> bool8 {
     scan_zero(commitment, 0u64)
 
     machine scan_zero(
         commitment: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -32,14 +32,14 @@ machine commitment_is_zero(
 machine commitment_eq(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool {
+) -> bool8 {
     compare_bytes(left, right, 0u64)
 
     machine compare_bytes(
         left: [u8; 32],
         right: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -63,8 +63,8 @@ public machine private_callback_slot_validate(
     report_fingerprint: u64,
     commitment: [u8; 32],
     application_encoding: @[u8]
-) -> bool {
-    let complete: bool = declaration_len > 0u64 && trait_len > 0u64 && semantic_len > 0u64 && layout_len > 0u64 && requirement_len > 0u64 && !commitment_is_zero(commitment)
+) -> bool8 {
+    let complete: bool8 = declaration_len > 0u64 && trait_len > 0u64 && semantic_len > 0u64 && layout_len > 0u64 && requirement_len > 0u64 && !commitment_is_zero(commitment)
         && application_encoding.length > 0u64;
     match complete {
         false -> false,

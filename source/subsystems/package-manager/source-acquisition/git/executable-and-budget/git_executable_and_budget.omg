@@ -25,7 +25,7 @@ public const EXEC_NOT_DIRECT_WINDOWS_EXE: u64 = 5u64;
 
 public data GitCommandDeadline [copy] {
     timeout_ms: u64;
-    has_resolution_timeout: bool;
+    has_resolution_timeout: bool8;
     resolution_timeout_ms: u64;
 }
 
@@ -49,7 +49,7 @@ public data ProjectedError [copy] {
 public data ExplicitSelectionOutcome [copy] {
     err: u64;
     stat_calls: u64;
-    deduped_canonical_root: bool;
+    deduped_canonical_root: bool8;
 }
 
 public machine git_command_deadline_new(
@@ -152,7 +152,7 @@ machine ascii_lower(
 
 public machine is_direct_windows_git_executable_slice(
     basename: @[u8]
-) -> bool {
+) -> bool8 {
     transition (basename.length == 7u64) {
         false -> false,
         true -> {
@@ -166,7 +166,7 @@ public machine is_direct_windows_git_executable_slice(
 public machine is_direct_windows_git_executable(
     basename: @[u8; 16],
     len: u64
-) -> bool {
+) -> bool8 {
     transition (len <= 16u64) {
         true -> is_direct_windows_git_executable_slice(@basename[0u64..len]),
         false -> false
@@ -174,12 +174,12 @@ public machine is_direct_windows_git_executable(
 }
 
 public machine verify_explicit_git_selection_slice(
-    is_absolute: bool,
-    raw_in_excluded: bool,
-    canonical_in_excluded: bool,
-    root_canonical_equals_raw: bool,
-    is_regular_file: bool,
-    is_windows: bool,
+    is_absolute: bool8,
+    raw_in_excluded: bool8,
+    canonical_in_excluded: bool8,
+    root_canonical_equals_raw: bool8,
+    is_regular_file: bool8,
+    is_windows: bool8,
     unix_mode: u64,
     basename: @[u8]
 ) -> ExplicitSelectionOutcome {
@@ -247,12 +247,12 @@ public machine verify_explicit_git_selection_slice(
 }
 
 public machine verify_explicit_git_selection(
-    is_absolute: bool,
-    raw_in_excluded: bool,
-    canonical_in_excluded: bool,
-    root_canonical_equals_raw: bool,
-    is_regular_file: bool,
-    is_windows: bool,
+    is_absolute: bool8,
+    raw_in_excluded: bool8,
+    canonical_in_excluded: bool8,
+    root_canonical_equals_raw: bool8,
+    is_regular_file: bool8,
+    is_windows: bool8,
     unix_mode: u64,
     basename: @[u8; 16],
     basename_len: u64

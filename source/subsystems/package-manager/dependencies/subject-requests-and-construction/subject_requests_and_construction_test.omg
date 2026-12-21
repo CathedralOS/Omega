@@ -8,7 +8,7 @@ public trait SubjectRequestsAndConstructionTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -684,7 +684,7 @@ machine verify_forty_sorted_pkgs_and_deps(
     navs: @[u64],
     projs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires 40u64 <= pkgs.length && 40u64 <= deps.length && 40u64 <= navs.length && 40u64 <= projs.length && idx <= 40u64
     terminates by 40u64 - idx {
     transition idx == 40u64 {
@@ -696,7 +696,7 @@ machine verify_forty_sorted_pkgs_and_deps(
                 true -> |req|::NAV_ROOT,
                 false -> |req|::NAV_MEMBER
             };
-            let ok: bool = pkgs[idx].package_key_id == expected_key && deps[idx].requester_key_id == expected_key && navs[idx] == expected_nav
+            let ok: bool8 = pkgs[idx].package_key_id == expected_key && deps[idx].requester_key_id == expected_key && navs[idx] == expected_nav
                 && projs[idx] == rank;
             match ok {
                 true -> verify_forty_sorted_pkgs_and_deps(pkgs, deps, navs, projs, idx + 1u64),

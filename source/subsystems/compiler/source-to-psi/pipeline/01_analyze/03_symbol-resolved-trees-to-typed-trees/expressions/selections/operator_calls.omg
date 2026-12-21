@@ -24,22 +24,22 @@ public const CORE_MEANING_CORE_INT: u32 = 2u32;
 public const CORE_MEANING_POLICY_OPERANDS: u32 = 3u32;
 
 public data ShiftNarrowResult [copy] {
-    narrowed_to_one: bool;
+    narrowed_to_one: bool8;
     winning_index: u32;
 }
 
 public data OperatorSelectionCounts [copy] {
-    all_operands_anonymous: bool;
-    is_indexed: bool;
+    all_operands_anonymous: bool8;
+    is_indexed: bool8;
     direct_candidate_count: u32;
     bound_meaning_count: u32;
     boundary_requirement_count: u32;
-    direct_has_write_only_borrow: bool;
+    direct_has_write_only_borrow: bool8;
 }
 
 public data OperatorOccurrenceRow [copy] {
-    is_operator_kind: bool;
-    span_matches: bool;
+    is_operator_kind: bool8;
+    span_matches: bool8;
     occurrence_id: u32;
 }
 
@@ -49,18 +49,18 @@ public data OperatorOccurrenceDecision [copy] {
 }
 
 public data CoreBinaryInput [copy] {
-    policy_is_exact: bool;
-    is_bool_eq_or_ne: bool;
-    both_unqualified_bool: bool;
-    has_scoped_operator: bool;
-    both_int_or_anon: bool;
-    at_least_one_typed_int: bool;
-    both_exact_policy: bool;
-    op_supports_non_exact_policy: bool;
-    is_shift: bool;
-    is_comparison: bool;
-    same_carrier: bool;
-    has_core_signature: bool;
+    policy_is_exact: bool8;
+    is_bool_eq_or_ne: bool8;
+    both_unqualified_bool: bool8;
+    has_scoped_operator: bool8;
+    both_int_or_anon: bool8;
+    at_least_one_typed_int: bool8;
+    both_exact_policy: bool8;
+    op_supports_non_exact_policy: bool8;
+    is_shift: bool8;
+    is_comparison: bool8;
+    same_carrier: bool8;
+    has_core_signature: bool8;
 }
 
 machine scan_shift_candidates(
@@ -163,8 +163,8 @@ public machine classify_operator_selection_outcome(
 
 machine scan_operator_occurrences(
     rows: @[OperatorOccurrenceRow],
-    allow_kind_fallback: bool,
-    allow_synthetic_skip: bool,
+    allow_kind_fallback: bool8,
+    allow_synthetic_skip: bool8,
     cursor: u64,
     exact_count: u32,
     exact_id: u32,
@@ -178,7 +178,7 @@ machine scan_operator_occurrences(
     terminates by rows.length - cursor {
     transition cursor == rows.length {
         true -> {
-            let use_exact: bool = !allow_kind_fallback || (exact_count > 0u32);
+            let use_exact: bool8 = !allow_kind_fallback || (exact_count > 0u32);
             let final_count: u32 = match use_exact {
                 true -> exact_count,
                 false -> kind_count
@@ -247,8 +247,8 @@ machine scan_operator_occurrences(
 // and `prepare_site` without allocating a temporary Vec.
 public machine select_unique_operator_occurrence(
     rows: @[OperatorOccurrenceRow],
-    allow_kind_fallback: bool,
-    allow_synthetic_skip: bool
+    allow_kind_fallback: bool8,
+    allow_synthetic_skip: bool8
 ) -> OperatorOccurrenceDecision
     requires rows.length <= 1048576u64 {
     scan_operator_occurrences(rows, allow_kind_fallback, allow_synthetic_skip, 0u64, 0u32, OP_ABSENT, 0u32, OP_ABSENT)
@@ -259,7 +259,7 @@ public machine select_unique_operator_occurrence(
 public machine classify_core_binary_meaning(
     input: CoreBinaryInput
 ) -> u32 {
-    let bool_builtin: bool = input.policy_is_exact && input.is_bool_eq_or_ne && input.both_unqualified_bool;
+    let bool_builtin: bool8 = input.policy_is_exact && input.is_bool_eq_or_ne && input.both_unqualified_bool;
     transition bool_builtin {
         true -> {
             transition input.has_scoped_operator {
@@ -268,13 +268,13 @@ public machine classify_core_binary_meaning(
             }
         },
         false -> {
-            let int_ready: bool = input.both_int_or_anon && input.at_least_one_typed_int;
+            let int_ready: bool8 = input.both_int_or_anon && input.at_least_one_typed_int;
             transition int_ready {
                 false -> CORE_MEANING_NONE,
                 true -> {
                     transition input.policy_is_exact {
                         false -> {
-                            let policy_ok: bool = input.op_supports_non_exact_policy && input.both_exact_policy && (input.is_shift || input.same_carrier);
+                            let policy_ok: bool8 = input.op_supports_non_exact_policy && input.both_exact_policy && (input.is_shift || input.same_carrier);
                             transition policy_ok {
                                 true -> CORE_MEANING_POLICY_OPERANDS,
                                 false -> CORE_MEANING_NONE
@@ -287,7 +287,7 @@ public machine classify_core_binary_meaning(
                                     transition input.has_core_signature {
                                         true -> CORE_MEANING_CORE_INT,
                                         false -> {
-                                            let exact_builtin: bool = input.both_exact_policy && (input.is_shift || input.is_comparison || input.same_carrier);
+                                            let exact_builtin: bool8 = input.both_exact_policy && (input.is_shift || input.is_comparison || input.same_carrier);
                                             transition exact_builtin {
                                                 true -> CORE_MEANING_BUILTIN,
                                                 false -> CORE_MEANING_NONE

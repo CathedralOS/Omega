@@ -10,14 +10,14 @@ public data WindowParameter [copy] {
 
 public data WindowOrigin [copy] {
     place: u64;
-    is_live_storage: bool;
+    is_live_storage: bool8;
 }
 
 public machine structural_window_origins(
     parameters: @[WindowParameter],
     origins: @[WindowOrigin],
     required_access: |capabilities|::StructuralAccess
-) -> bool {
+) -> bool8 {
     origins.length != 0u64 && check_origins(parameters, origins, required_access, 0u64)
 
     machine check_origins(
@@ -25,7 +25,7 @@ public machine structural_window_origins(
         origins: @[WindowOrigin],
         required_access: |capabilities|::StructuralAccess,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= origins.length
         terminates by origins.length - index {
         transition {
@@ -41,7 +41,7 @@ public machine structural_window_origins(
         place: u64,
         required_access: |capabilities|::StructuralAccess,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= parameters.length
         terminates by parameters.length - index {
         transition {
@@ -55,14 +55,14 @@ public machine structural_window_origins(
 
 public machine structural_window_selects_child(
     path: @[|sp|::PathSegment],
-    has_extra_field: bool
-) -> bool {
+    has_extra_field: bool8
+) -> bool8 {
     has_extra_field || selects_child(path, path.length)
 
     machine selects_child(
         path: @[|sp|::PathSegment],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= path.length
         terminates by remaining {
         transition remaining == 0u64 {
@@ -82,8 +82,8 @@ public machine structural_window_selects_child(
 public machine structural_window_step_admitted(
     segment_kind: u8,
     current_shape: u8,
-    has_literal_length: bool
-) -> bool {
+    has_literal_length: bool8
+) -> bool8 {
     match {
         segment_kind == |sp|::SP_SEG_FIELD || segment_kind == |sp|::SP_SEG_CASE || segment_kind == |sp|::SP_SEG_REFERENT -> true,
         segment_kind == |sp|::SP_SEG_FIXED_INDEX -> current_shape == |sp|::SP_SHAPE_FIXED_ARRAY && has_literal_length,

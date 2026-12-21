@@ -328,7 +328,7 @@ machine insert_generic_sub_reverse_step(
         true -> {},
         false -> {
             let param_index: u64 = remaining - 1u64;
-            let ok: bool = |domain_homes_and_static_namespaces|::generic_substitution_insert(table, param_index, (param_index + 1u64) as u32);
+            let ok: bool8 = |domain_homes_and_static_namespaces|::generic_substitution_insert(table, param_index, (param_index + 1u64) as u32);
             assert_equal_u32(
                 match ok {
                     true -> 1u32,
@@ -377,7 +377,7 @@ public machine test_generic_substitution_open_table_promotion()
         },
         1u32
     );
-    let updated: bool = |domain_homes_and_static_namespaces|::generic_substitution_insert(@mutable table, 5u64, 999u32);
+    let updated: bool8 = |domain_homes_and_static_namespaces|::generic_substitution_insert(@mutable table, 5u64, 999u32);
     assert_equal_u32(
         match updated {
             true -> 1u32,

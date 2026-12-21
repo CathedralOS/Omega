@@ -50,7 +50,7 @@ public data SlotAllocationResult [copy] {
 }
 
 public data SlotRecycleResult [copy] {
-    ok: bool;
+    ok: bool8;
     state: FreeListState;
 }
 
@@ -70,7 +70,7 @@ public data FlockDecision [copy] {
 }
 
 public data DirectoryParentEntry [copy] {
-    is_directory: bool;
+    is_directory: bool8;
     parent_node_id: u64;
 }
 
@@ -79,7 +79,7 @@ machine free_list_contains_loop(
     free_count: u64,
     idx: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires free_count <= free_stack.length
     requires idx <= free_count
     terminates by free_count - idx {
@@ -187,7 +187,7 @@ public machine compute_lseek_offset(
     delta_offset: i64,
     whence: i64
 ) -> SeekResult {
-    let valid_whence: bool = (whence == SEEK_SET) || (whence == SEEK_CUR) || (whence == SEEK_END);
+    let valid_whence: bool8 = (whence == SEEK_SET) || (whence == SEEK_CUR) || (whence == SEEK_END);
     match valid_whence {
         false -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
         true -> {
@@ -230,10 +230,10 @@ public machine compute_lseek_offset(
 
 public machine evaluate_flock_request(
     current_lock_kind: u8,
-    has_other_holders: bool,
+    has_other_holders: bool8,
     operation: i64
 ) -> FlockDecision {
-    let nonblocking: bool = (operation & LOCK_OP_NB) != 0i64;
+    let nonblocking: bool8 = (operation & LOCK_OP_NB) != 0i64;
     let base_op: i64 = operation & (0i64 - 1i64 - LOCK_OP_NB);
     match base_op == LOCK_OP_UN {
         true ->
@@ -245,8 +245,8 @@ public machine evaluate_flock_request(
                 }
             },
         false -> {
-            let is_shared: bool = base_op == LOCK_OP_SH;
-            let is_exclusive: bool = base_op == LOCK_OP_EX;
+            let is_shared: bool8 = base_op == LOCK_OP_SH;
+            let is_exclusive: bool8 = base_op == LOCK_OP_EX;
             match is_shared || is_exclusive {
                 false -> FlockDecision { errno: FS_EINVAL, next_lock_kind: current_lock_kind },
                 true -> {
@@ -254,7 +254,7 @@ public machine evaluate_flock_request(
                         true -> LOCK_KIND_SHARED,
                         false -> LOCK_KIND_EXCLUSIVE
                     };
-                    let conflicts: bool = has_other_holders && ((current_lock_kind == LOCK_KIND_EXCLUSIVE) || (requested_kind == LOCK_KIND_EXCLUSIVE));
+                    let conflicts: bool8 = has_other_holders && ((current_lock_kind == LOCK_KIND_EXCLUSIVE) || (requested_kind == LOCK_KIND_EXCLUSIVE));
                     match conflicts {
                         true ->
                             FlockDecision {
@@ -295,7 +295,7 @@ machine directory_ancestry_loop(
     moving_node_id: u64,
     current_ancestor_id: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     terminates by remaining_steps {
     match current_ancestor_id == moving_node_id {
@@ -319,7 +319,7 @@ public machine directory_is_ancestor_of(
     node_count: u64,
     moving_node_id: u64,
     destination_parent_id: u64
-) -> bool {
+) -> bool8 {
     match node_count > nodes.length {
         true -> true,
         false -> directory_ancestry_loop(nodes, node_count, moving_node_id, destination_parent_id, node_count)
@@ -381,7 +381,7 @@ public data PrivateGuestAllocResult [copy] {
 
 public data PrivateGuestCloseResult [copy] {
     errno: i64;
-    was_open_description: bool;
+    was_open_description: bool8;
     description_index: u64;
 }
 
@@ -392,14 +392,14 @@ public data PrivateGuestLookupResult [copy] {
 
 public data PrivateOpenatFlagsResult [copy] {
     errno: i64;
-    readable: bool;
-    writable: bool;
-    create: bool;
-    exclusive: bool;
-    follow: bool;
-    truncate: bool;
-    append: bool;
-    require_directory: bool;
+    readable: bool8;
+    writable: bool8;
+    create: bool8;
+    exclusive: bool8;
+    follow: bool8;
+    truncate: bool8;
+    append: bool8;
+    require_directory: bool8;
     created_permissions: u32;
 }
 
@@ -414,15 +414,15 @@ public data TransferOutPlan [copy] {
     errno: i64;
     start_offset: u64;
     end_offset: u64;
-    needs_resize: bool;
+    needs_resize: bool8;
     next_stored_bytes: u64;
     next_offset: u64;
 }
 
 public data RenameDecision [copy] {
     errno: i64;
-    noop: bool;
-    replace_destination: bool;
+    noop: bool8;
+    replace_destination: bool8;
 }
 
 public data ReadlinkPlan [copy] {
@@ -447,7 +447,7 @@ public data PrivateStatMetrics [copy] {
 public machine owner_permits_bit(
     permissions: u32,
     bit: u32
-) -> bool {
+) -> bool8 {
     let mask: u32 = match bit == 4u32 {
         true -> 256u32,
         false ->
@@ -482,8 +482,8 @@ public machine validate_private_chown_ids(
     uid: i64,
     gid: i64
 ) -> i64 {
-    let keeps_uid: bool = uid == -1i64 || uid == 0i64 || uid == 4294967295i64;
-    let keeps_gid: bool = gid == -1i64 || gid == 0i64 || gid == 4294967295i64;
+    let keeps_uid: bool8 = uid == -1i64 || uid == 0i64 || uid == 4294967295i64;
+    let keeps_gid: bool8 = gid == -1i64 || gid == 0i64 || gid == 4294967295i64;
     match keeps_uid && keeps_gid {
         true -> FS_OK,
         false -> FS_EPERM
@@ -492,8 +492,8 @@ public machine validate_private_chown_ids(
 
 // Mirrors `PrivateLinuxFilesystem::creatable`.
 public machine validate_private_creatable_lookup(
-    name_is_empty: bool,
-    target_exists: bool,
+    name_is_empty: bool8,
+    target_exists: bool8,
     parent_permissions: u32
 ) -> i64 {
     match name_is_empty {
@@ -515,7 +515,7 @@ public machine should_release_private_node(
     links: u64,
     descriptions: u64,
     node_id: u64
-) -> bool {
+) -> bool8 {
     links == 0u64 && descriptions == 0u64 && node_id != 0u64
 }
 
@@ -589,7 +589,7 @@ public machine private_models_standard(
     guests: @[PrivateGuestSlot],
     active_length: u64,
     guest_fd: i32
-) -> bool
+) -> bool8
     requires active_length <= guests.length {
     match guest_fd < 0i32 {
         true -> false,
@@ -714,9 +714,9 @@ public machine decode_private_openat_flags(
                 created_permissions: 0u32
             },
         false -> {
-            let create: bool = (flags & PRIVATE_O_CREAT) != 0i64;
-            let exclusive: bool = create && (flags & PRIVATE_O_EXCL) != 0i64;
-            let follow: bool = (flags & nofollow_flag) == 0i64 && !exclusive;
+            let create: bool8 = (flags & PRIVATE_O_CREAT) != 0i64;
+            let exclusive: bool8 = create && (flags & PRIVATE_O_EXCL) != 0i64;
+            let follow: bool8 = (flags & nofollow_flag) == 0i64 && !exclusive;
             PrivateOpenatFlagsResult {
                 errno: FS_OK,
                 readable: access != PRIVATE_O_WRONLY,
@@ -766,8 +766,8 @@ public machine validate_private_openat_existing_node(
 
 // Mirrors `PrivateLinuxFilesystem::openat` creation branch guards.
 public machine validate_private_openat_create(
-    trailing_slash: bool,
-    name_is_empty: bool,
+    trailing_slash: bool8,
+    name_is_empty: bool8,
     parent_permissions: u32
 ) -> i64 {
     match trailing_slash {
@@ -778,12 +778,12 @@ public machine validate_private_openat_create(
 
 // Mirrors `PrivateLinuxFilesystem::transfer_in` bounds & cursor update.
 public machine plan_private_transfer_in(
-    readable: bool,
-    is_file: bool,
+    readable: bool8,
+    is_file: bool8,
     file_len: u64,
     offset: u64,
     buf_len: u64,
-    is_positioned: bool
+    is_positioned: bool8
 ) -> TransferInPlan {
     match !readable {
         true -> TransferInPlan {
@@ -831,14 +831,14 @@ public machine plan_private_transfer_in(
 
 // Mirrors `PrivateLinuxFilesystem::transfer_out` (append overrides positioned writes; resize checked via 64 MiB tmpfs limit).
 public machine plan_private_transfer_out(
-    writable: bool,
-    is_file: bool,
-    append: bool,
+    writable: bool8,
+    is_file: bool8,
+    append: bool8,
     total_stored: u64,
     file_len: u64,
     offset: u64,
     input_len: u64,
-    is_positioned: bool
+    is_positioned: bool8
 ) -> TransferOutPlan {
     match !writable {
         true ->
@@ -943,8 +943,8 @@ public machine plan_private_transfer_out(
 
 // Mirrors `PrivateLinuxFilesystem::ftruncate`.
 public machine validate_private_ftruncate_request(
-    writable: bool,
-    is_file: bool,
+    writable: bool8,
+    is_file: bool8,
     total_stored: u64,
     file_len: u64,
     requested_length: i64
@@ -957,19 +957,19 @@ public machine validate_private_ftruncate_request(
 
 // Mirrors `PrivateLinuxFilesystem::unlinkat`.
 public machine validate_private_unlinkat_request(
-    target_exists: bool,
-    name_is_empty: bool,
-    is_root: bool,
+    target_exists: bool8,
+    name_is_empty: bool8,
+    is_root: bool8,
     node_kind: u8,
     dir_entry_count: u64,
-    trailing_slash: bool,
+    trailing_slash: bool8,
     flags: i64,
     parent_permissions: u32
 ) -> i64 {
     match !target_exists {
         true -> FS_ENOENT,
         false -> {
-            let remove_dir: bool = (flags & PRIVATE_AT_REMOVEDIR) != 0i64;
+            let remove_dir: bool8 = (flags & PRIVATE_AT_REMOVEDIR) != 0i64;
             match name_is_empty {
                 true ->
                     match is_root {
@@ -1000,18 +1000,18 @@ public machine validate_private_unlinkat_request(
 
 // Mirrors `PrivateLinuxFilesystem::renameat`.
 public machine validate_private_renameat_request(
-    source_exists: bool,
-    source_name_empty: bool,
-    dest_name_empty: bool,
+    source_exists: bool8,
+    source_name_empty: bool8,
+    dest_name_empty: bool8,
     source_parent_perms: u32,
     dest_parent_perms: u32,
-    moving_dir: bool,
-    source_trailing_slash: bool,
-    dest_trailing_slash: bool,
-    same_node: bool,
-    dest_is_descendant: bool,
-    dest_exists: bool,
-    dest_is_dir: bool,
+    moving_dir: bool8,
+    source_trailing_slash: bool8,
+    dest_trailing_slash: bool8,
+    same_node: bool8,
+    dest_is_descendant: bool8,
+    dest_exists: bool8,
+    dest_is_dir: bool8,
     dest_dir_entry_count: u64
 ) -> RenameDecision {
     match !source_exists {
@@ -1070,9 +1070,9 @@ public machine validate_private_renameat_request(
 
 // Mirrors `PrivateLinuxFilesystem::linkat`.
 public machine validate_private_linkat_request(
-    source_is_dir: bool,
-    dest_exists: bool,
-    dest_name_empty: bool,
+    source_is_dir: bool8,
+    dest_exists: bool8,
+    dest_name_empty: bool8,
     dest_parent_perms: u32
 ) -> i64 {
     match source_is_dir {
@@ -1088,8 +1088,8 @@ public machine validate_private_linkat_request(
 // Mirrors `PrivateLinuxFilesystem::symlinkat`.
 public machine validate_private_symlinkat_request(
     target_len: u64,
-    dest_exists: bool,
-    dest_name_empty: bool,
+    dest_exists: bool8,
+    dest_name_empty: bool8,
     dest_parent_perms: u32
 ) -> i64 {
     match target_len == 0u64 {
@@ -1104,7 +1104,7 @@ public machine validate_private_symlinkat_request(
 
 // Mirrors `PrivateLinuxFilesystem::dispatch` `Readlinkat` validation & count clamping.
 public machine plan_private_readlink(
-    is_symlink: bool,
+    is_symlink: bool8,
     target_len: u64,
     out_buf_len: u64
 ) -> ReadlinkPlan {
@@ -1123,7 +1123,7 @@ public machine plan_private_readlink(
 
 // Mirrors `PrivateLinuxFilesystem::dispatch` `Newfstatat` flag dispatch.
 public machine classify_private_newfstatat_lookup(
-    path_is_empty: bool,
+    path_is_empty: bool8,
     flags: i64
 ) -> NewfstatatLookupMode {
     match path_is_empty && (flags & PRIVATE_AT_EMPTY_PATH) != 0i64 {

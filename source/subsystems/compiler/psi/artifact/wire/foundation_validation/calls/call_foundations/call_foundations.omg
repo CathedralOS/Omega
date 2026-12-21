@@ -67,19 +67,19 @@ public data ClaimTransferEntry [copy] {
 
 public data ResultClaimEntry [copy] {
     claim_id: u64;
-    is_whole_root: bool;
+    is_whole_root: bool8;
     target_key: u64;
 }
 
 public data OutcomeSubjectEntry [copy] {
     argument_position: u32;
     parameter_position: u32;
-    is_structural: bool;
-    structural_field_projection_valid: bool;
+    is_structural: bool8;
+    structural_field_projection_valid: bool8;
 }
 
 public data ModuleInvocationSpec [copy] {
-    callee_found: bool;
+    callee_found: bool8;
     actual_args: u64;
     formal_args: u64;
     actual_erased: u64;
@@ -93,11 +93,11 @@ public data ModuleInvocationSpec [copy] {
 }
 
 public data NoNormalSpec [copy] {
-    contract_found: bool;
-    result_proved_empty: bool;
-    has_required_contract: bool;
-    any_ensures_false: bool;
-    callee_normal_completion_possible: bool;
+    contract_found: bool8;
+    result_proved_empty: bool8;
+    has_required_contract: bool8;
+    any_ensures_false: bool8;
+    callee_normal_completion_possible: bool8;
 }
 
 public data StructuralResultSpec [copy] {
@@ -112,7 +112,7 @@ public data StructuralResultSpec [copy] {
 }
 
 public data BoundaryCallSpec [copy] {
-    boundary_found: bool;
+    boundary_found: bool8;
     completion: u8;
     role: u8;
     expected_result: StructuralResultSpec;
@@ -124,28 +124,28 @@ public data BoundaryCallSpec [copy] {
     actual_obligs: u64;
     formal_obligs: u64;
     matching_provider_count: u64;
-    providers_claims_match: bool;
+    providers_claims_match: bool8;
 }
 
 public data RegisterAccessSpec [copy] {
-    op_admitted: bool;
-    has_service: bool;
-    requires_service: bool;
-    service_known: bool;
-    expects_result: bool;
+    op_admitted: bool8;
+    has_service: bool8;
+    requires_service: bool8;
+    service_known: bool8;
+    expects_result: bool8;
     expected_result_bits: u16;
-    actual_result_is_unit: bool;
-    actual_result_is_unsigned_non_addr: bool;
+    actual_result_is_unit: bool8;
+    actual_result_is_unsigned_non_addr: bool8;
     actual_result_bits: u16;
-    is_prefetch: bool;
-    prefetch_source_is_byte_seq: bool;
-    is_msr_write: bool;
-    msr_target_known: bool;
+    is_prefetch: bool8;
+    prefetch_source_is_byte_seq: bool8;
+    is_msr_write: bool8;
+    msr_target_known: bool8;
 }
 
 public data RegisterInputSpec [copy] {
     expected_bits: u16;
-    is_unsigned_non_addr: bool;
+    is_unsigned_non_addr: bool8;
     actual_bits: u16;
 }
 
@@ -153,7 +153,7 @@ machine has_duplicate_from(
     items: @[u64],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -169,7 +169,7 @@ machine has_duplicate_from(
 machine all_distinct_loop(
     items: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -184,7 +184,7 @@ machine all_distinct_loop(
 
 public machine all_distinct_u64(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     all_distinct_loop(items, 0u64)
 }
 
@@ -195,7 +195,7 @@ machine slices_equal_u64_loop(
     b_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires a_start <= a.length && len <= a.length - a_start
     requires b_start <= b.length && len <= b.length - b_start
     requires off <= len
@@ -216,7 +216,7 @@ machine slices_equal_u64(
     b: @[u64],
     b_start: u64,
     rem: u64
-) -> bool {
+) -> bool8 {
     match a_start <= a.length && rem <= a.length - a_start && b_start <= b.length && rem <= b.length - b_start {
         false -> false,
         true -> slices_equal_u64_loop(a, a_start, b, b_start, rem, 0u64)
@@ -229,7 +229,7 @@ machine slice_contains_u64_loop(
     len: u64,
     off: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires start <= items.length && len <= items.length - start && off <= len
     terminates by len - off {
     match off < len {
@@ -247,7 +247,7 @@ machine slice_contains_u64(
     start: u64,
     rem: u64,
     needle: u64
-) -> bool {
+) -> bool8 {
     match start <= items.length && rem <= items.length - start {
         false -> false,
         true -> slice_contains_u64_loop(items, start, rem, 0u64, needle)
@@ -258,7 +258,7 @@ machine strictly_increasing_u64(
     items: @[u64],
     idx: u64,
     prev: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -276,7 +276,7 @@ machine binary_search_u64(
     needle: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= items.length
     terminates by hi - lo {
@@ -306,7 +306,7 @@ machine check_transfers_in_bounds(
     transfers: @[ClaimTransferEntry],
     formal_struct_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= transfers.length
     terminates by transfers.length - idx {
     match idx >= transfers.length {
@@ -333,7 +333,7 @@ public machine validate_module_invocation_entry(
     match spec.callee_found {
         false -> ERR_UNKNOWN_CALLEE,
         true -> {
-            let arity_ok: bool = spec.actual_args == spec.formal_args && spec.actual_erased == spec.formal_erased && spec.actual_proofs == spec.formal_proofs
+            let arity_ok: bool8 = spec.actual_args == spec.formal_args && spec.actual_erased == spec.formal_erased && spec.actual_proofs == spec.formal_proofs
                 && spec.actual_struct == spec.formal_struct && spec.actual_obligs == spec.formal_obligs && actual_scalar_types.length == spec.actual_args
                 && formal_scalar_types.length == spec.formal_args && actual_erased_types.length == spec.actual_erased && formal_erased_types.length == spec.formal_erased;
             match arity_ok {
@@ -402,7 +402,7 @@ public machine validate_no_normal_invocation(
 
 public machine validate_call_unit(
     op_result_kind: u8,
-    callee_found: bool,
+    callee_found: bool8,
     callee_result_kind: u8,
     actual_struct_args: u64,
     callee_struct_params: u64
@@ -429,7 +429,7 @@ machine transfer_matches_entry_list(
     entry_transfers: @[ClaimTransferEntry],
     t: ClaimTransferEntry,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entry_transfers.length
     terminates by entry_transfers.length - idx {
     match idx >= entry_transfers.length {
@@ -452,7 +452,7 @@ machine all_transfers_match_contract(
     actual: @[ClaimTransferEntry],
     expected: @[ClaimTransferEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= actual.length
     terminates by actual.length - idx {
     match idx >= actual.length {
@@ -469,7 +469,7 @@ machine result_binding_keys_distinct_from(
     bindings: @[ResultClaimEntry],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     match idx >= bindings.length {
@@ -485,7 +485,7 @@ machine result_binding_keys_distinct_from(
 machine result_binding_keys_distinct(
     bindings: @[ResultClaimEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     match idx >= bindings.length {
@@ -502,7 +502,7 @@ machine all_result_claims_in_sorted_expected(
     bindings: @[ResultClaimEntry],
     expected_keys: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     match idx >= bindings.length {
@@ -516,9 +516,9 @@ machine all_result_claims_in_sorted_expected(
 }
 
 public machine validate_call_machine(
-    contract_found: bool,
-    callee_carrier_matches: bool,
-    shape_matches: bool,
+    contract_found: bool8,
+    callee_carrier_matches: bool8,
+    shape_matches: bool8,
     obligations: @[u64],
     actual_transfers: @[ClaimTransferEntry],
     expected_entry_transfers: @[ClaimTransferEntry],
@@ -540,7 +540,7 @@ public machine validate_call_machine(
                                     match all_transfers_match_contract(actual_transfers, expected_entry_transfers, 0u64) {
                                         false -> ERR_MACHINE_CALL_TRANSFER_MISMATCH,
                                         true -> {
-                                            let expected_sorted: bool = match expected_result_keys.length <= 1u64 {
+                                            let expected_sorted: bool8 = match expected_result_keys.length <= 1u64 {
                                                 true -> true,
                                                 false -> strictly_increasing_u64(expected_result_keys, 1u64, expected_result_keys[0u64])
                                             };
@@ -568,7 +568,7 @@ public machine validate_call_machine(
 }
 
 public machine validate_call_structural_scalar(
-    callee_found: bool,
+    callee_found: bool8,
     actual_args: u64,
     callee_args: u64,
     op_result_kind: u8,
@@ -581,7 +581,7 @@ public machine validate_call_structural_scalar(
     match callee_found {
         false -> ERR_UNKNOWN_CALLEE,
         true -> {
-            let ok: bool = actual_args == callee_args && op_result_kind == RESULT_SCALAR && callee_result_kind == RESULT_SCALAR && op_result_scalar == callee_result_scalar
+            let ok: bool8 = actual_args == callee_args && op_result_kind == RESULT_SCALAR && callee_result_kind == RESULT_SCALAR && op_result_scalar == callee_result_scalar
                 && actual_struct_args == callee_struct_params;
             match ok {
                 false -> ERR_STRUCTURAL_SCALAR_SIG,
@@ -599,7 +599,7 @@ machine all_expected_in_actual_loop(
     actual: @[u64],
     a_start: u64,
     a_count: u64
-) -> bool
+) -> bool8
     requires e_start <= expected.length && e_len <= expected.length - e_start && off <= e_len
     requires a_start <= actual.length && a_count <= actual.length - a_start
     terminates by e_len - off {
@@ -620,7 +620,7 @@ machine all_expected_in_actual(
     actual: @[u64],
     a_start: u64,
     a_count: u64
-) -> bool {
+) -> bool8 {
     match e_start <= expected.length && e_rem <= expected.length - e_start && a_start <= actual.length && a_count <= actual.length - a_start {
         false -> false,
         true -> all_expected_in_actual_loop(expected, e_start, e_rem, 0u64, actual, a_start, a_count)
@@ -636,7 +636,7 @@ machine has_extra_unpreserved_loop(
     e_start: u64,
     e_count: u64,
     preserved: @[u64]
-) -> bool
+) -> bool8
     requires a_start <= actual.length && a_len <= actual.length - a_start && off <= a_len
     requires e_start <= expected.length && e_count <= expected.length - e_start
     terminates by a_len - off {
@@ -664,7 +664,7 @@ machine has_extra_unpreserved(
     e_start: u64,
     e_count: u64,
     preserved: @[u64]
-) -> bool {
+) -> bool8 {
     match a_start <= actual.length && a_rem <= actual.length - a_start && e_start <= expected.length && e_count <= expected.length - e_start {
         false -> true,
         true -> has_extra_unpreserved_loop(actual, a_start, a_rem, 0u64, expected, e_start, e_count, preserved)
@@ -672,14 +672,14 @@ machine has_extra_unpreserved(
 }
 
 public machine validate_call_structural(
-    callee_found: bool,
+    callee_found: bool8,
     actual_args: u64,
     callee_args: u64,
     actual_struct_args: u64,
     callee_struct_params: u64,
     selected_evidence_count: u64,
-    selected_evidence_matches: bool,
-    exact_payloadless: bool,
+    selected_evidence_matches: bool8,
+    exact_payloadless: bool8,
     actual_result: StructuralResultSpec,
     expected_result: StructuralResultSpec,
     actual_quals: @[u64],
@@ -693,15 +693,15 @@ public machine validate_call_structural(
     match callee_found {
         false -> ERR_UNKNOWN_CALLEE,
         true -> {
-            let evidence_payloadless_ok: bool = match selected_evidence_count == 0u64 {
+            let evidence_payloadless_ok: bool8 = match selected_evidence_count == 0u64 {
                 true -> true,
                 false -> exact_payloadless
             };
-            let quals_eq: bool = match actual_result.qual_count == expected_result.qual_count {
+            let quals_eq: bool8 = match actual_result.qual_count == expected_result.qual_count {
                 false -> false,
                 true -> slices_equal_u64(actual_quals, actual_result.qual_start, expected_quals, expected_result.qual_start, actual_result.qual_count)
             };
-            let sig_ok: bool = actual_args == callee_args && actual_struct_args == callee_struct_params && evidence_payloadless_ok && actual_result.kind == RESULT_STRUCTURAL
+            let sig_ok: bool8 = actual_args == callee_args && actual_struct_args == callee_struct_params && evidence_payloadless_ok && actual_result.kind == RESULT_STRUCTURAL
                 && expected_result.kind == RESULT_STRUCTURAL && actual_result.multiplicity <= MULT_LINEAR && actual_result.structural_type == expected_result.structural_type
                 && actual_result.multiplicity == expected_result.multiplicity && quals_eq && all_expected_in_actual(
                 expected_proj,
@@ -747,7 +747,7 @@ machine claims_ids_distinct_from(
     claims: @[ResultClaimEntry],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     match idx >= claims.length {
@@ -763,7 +763,7 @@ machine claims_ids_distinct_from(
 machine claims_ids_distinct(
     claims: @[ResultClaimEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     match idx >= claims.length {
@@ -779,7 +779,7 @@ machine claims_ids_distinct(
 machine any_whole_root_claim(
     claims: @[ResultClaimEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     match idx >= claims.length {
@@ -793,20 +793,20 @@ machine any_whole_root_claim(
 }
 
 public machine validate_result_claim_shape(
-    owns_linear_claim: bool,
+    owns_linear_claim: bool8,
     multiplicity: u8,
     claims: @[ResultClaimEntry]
 ) -> u32 {
-    let valid_mult: bool = multiplicity <= MULT_LINEAR;
-    let whole_root_only: bool = match claims.length == 1u64 {
+    let valid_mult: bool8 = multiplicity <= MULT_LINEAR;
+    let whole_root_only: bool8 = match claims.length == 1u64 {
         true -> claims[0u64].is_whole_root,
         false -> false
     };
-    let linear_ok: bool = match owns_linear_claim {
+    let linear_ok: bool8 = match owns_linear_claim {
         true -> whole_root_only,
         false -> !any_whole_root_claim(claims, 0u64)
     };
-    let unrestricted_ok: bool = match multiplicity == MULT_UNRESTRICTED {
+    let unrestricted_ok: bool8 = match multiplicity == MULT_UNRESTRICTED {
         true -> claims.length == 0u64,
         false -> valid_mult
     };
@@ -825,24 +825,24 @@ public machine validate_result_claim_shape(
 }
 
 public machine validate_external_completion(
-    boundary_found: bool,
+    boundary_found: bool8,
     role: u8,
-    completion_matches: bool,
+    completion_matches: bool8,
     result_kind: u8,
-    result_proved_empty: bool,
+    result_proved_empty: bool8,
     formal_scalar_count: u64,
-    first_formal_is_i32_non_addr: bool,
+    first_formal_is_i32_non_addr: bool8,
     formal_struct_count: u64,
     actual_args: u64,
     actual_struct_args: u64,
     actual_obligs: u64,
     formal_obligs: u64,
-    all_arg_types_match: bool
+    all_arg_types_match: bool8
 ) -> u32 {
     match boundary_found {
         false -> ERR_UNKNOWN_CALLEE,
         true -> {
-            let result_ok: bool = match result_kind == RESULT_UNIT {
+            let result_ok: bool8 = match result_kind == RESULT_UNIT {
                 true -> true,
                 false ->
                     match result_kind == RESULT_STRUCTURAL {
@@ -850,12 +850,12 @@ public machine validate_external_completion(
                         false -> false
                     }
             };
-            let sig_ok: bool = role == ROLE_CALLABLE && completion_matches && result_ok && formal_scalar_count == 1u64 && first_formal_is_i32_non_addr
+            let sig_ok: bool8 = role == ROLE_CALLABLE && completion_matches && result_ok && formal_scalar_count == 1u64 && first_formal_is_i32_non_addr
                 && formal_struct_count == 0u64;
             match sig_ok {
                 false -> ERR_EXT_COMPLETION_SIG,
                 true -> {
-                    let arity_ok: bool = actual_args == formal_scalar_count && actual_struct_args == formal_struct_count && actual_obligs == formal_obligs;
+                    let arity_ok: bool8 = actual_args == formal_scalar_count && actual_struct_args == formal_struct_count && actual_obligs == formal_obligs;
                     match arity_ok {
                         false -> ERR_EXT_COMPLETION_ARITY,
                         true ->
@@ -877,7 +877,7 @@ machine boundary_results_equal(
     actual_quals: @[u64],
     expected_proj: @[u64],
     actual_proj: @[u64]
-) -> bool {
+) -> bool8 {
     match expected.kind == actual.kind {
         false -> false,
         true ->
@@ -924,7 +924,7 @@ public machine validate_boundary_call(
                             match boundary_results_equal(spec.expected_result, spec.actual_result, expected_quals, actual_quals, expected_proj, actual_proj) {
                                 false -> ERR_BOUNDARY_CALL_RESULT,
                                 true -> {
-                                    let providers_ok: bool = match spec.actual_result.kind == RESULT_STRUCTURAL {
+                                    let providers_ok: bool8 = match spec.actual_result.kind == RESULT_STRUCTURAL {
                                         false -> true,
                                         true ->
                                             match spec.matching_provider_count == 0u64 {
@@ -935,7 +935,7 @@ public machine validate_boundary_call(
                                     match providers_ok {
                                         false -> ERR_BOUNDARY_CALL_PROVIDER_CLAIMS,
                                         true -> {
-                                            let arity_ok: bool = spec.actual_scalar_args == spec.formal_scalar_args && spec.actual_struct_args == spec.formal_struct_args
+                                            let arity_ok: bool8 = spec.actual_scalar_args == spec.formal_scalar_args && spec.actual_struct_args == spec.formal_struct_args
                                                 && spec.actual_obligs == spec.formal_obligs;
                                             match arity_ok {
                                                 false -> ERR_BOUNDARY_CALL_ARITY,
@@ -956,7 +956,7 @@ public machine validate_boundary_call(
 
 public machine validate_port_write(
     op_result_kind: u8,
-    service_known: bool
+    service_known: bool8
 ) -> u32 {
     match op_result_kind == RESULT_UNIT {
         false -> ERR_PORT_WRITE_RESULT,
@@ -971,7 +971,7 @@ public machine validate_port_write(
 machine check_register_inputs(
     inputs: @[RegisterInputSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= inputs.length
     terminates by inputs.length - idx {
     match idx >= inputs.length {
@@ -994,11 +994,11 @@ public machine validate_register_access(
     spec: RegisterAccessSpec,
     inputs: @[RegisterInputSpec]
 ) -> u32 {
-    let auth_ok: bool = spec.op_admitted && spec.has_service == spec.requires_service && (!spec.has_service || spec.service_known);
+    let auth_ok: bool8 = spec.op_admitted && spec.has_service == spec.requires_service && (!spec.has_service || spec.service_known);
     match auth_ok {
         false -> ERR_REGISTER_AUTHORITY,
         true -> {
-            let res_ok: bool = match spec.expects_result {
+            let res_ok: bool8 = match spec.expects_result {
                 false -> spec.actual_result_is_unit,
                 true -> !spec.actual_result_is_unit && spec.actual_result_is_unsigned_non_addr && spec.actual_result_bits == spec.expected_result_bits
             };
@@ -1044,7 +1044,7 @@ machine check_outcome_subjects_loop(
     scalar_param_count: u64,
     struct_param_count: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_pos: u32
 ) -> u32
     requires idx <= subjects.length
@@ -1054,7 +1054,7 @@ machine check_outcome_subjects_loop(
         false -> {
             let s: OutcomeSubjectEntry = subjects[idx];
             let arg_pos_u64: u64 = s.argument_position as u64;
-            let pos_bad: bool = match has_prev {
+            let pos_bad: bool8 = match has_prev {
                 true ->
                     match prev_pos >= s.argument_position {
                         true -> true,
@@ -1066,7 +1066,7 @@ machine check_outcome_subjects_loop(
                 true -> ERR_OUTCOME_SUBJECT_POSITIONS,
                 false -> {
                     let param_pos_u64: u64 = s.parameter_position as u64;
-                    let valid: bool = match s.is_structural {
+                    let valid: bool8 = match s.is_structural {
                         false -> param_pos_u64 < scalar_param_count,
                         true ->
                             match param_pos_u64 < struct_param_count {
@@ -1086,7 +1086,7 @@ machine check_outcome_subjects_loop(
 }
 
 public machine validate_outcome_subjects(
-    is_atom_proposition: bool,
+    is_atom_proposition: bool8,
     prop_arg_count: u64,
     scalar_param_count: u64,
     struct_param_count: u64,

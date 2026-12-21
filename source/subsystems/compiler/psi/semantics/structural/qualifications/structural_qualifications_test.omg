@@ -11,7 +11,7 @@ public trait PsiSemanticsStructuralQualificationsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -417,7 +417,7 @@ public machine test_machine_validation_and_provisional_uses()
     // Provisional zero uses: valid single delivery vs double delivery.
     let prov: [|mv|::ProvisionalZeroRow; 1] = [|mv|::ProvisionalZeroRow { place: 42u64, block_id: 1u64, op_id: 3u64 }];
     let uses_ok: [|mv|::StorageUseRow; 1] = [|mv|::StorageUseRow { root: 42u64, block_id: 1u64, op_id: 5u64, is_owned_aggregate_init: true, is_terminator: false }];
-    mutable delivered1: [bool; 1];
+    mutable delivered1: [bool8; 1];
     delivered1[0u64] = false;
     assert_true(|mv|::validate_provisional_uses(@prov[..], 1u64, @uses_ok[..], 1u64, @mutable delivered1[..]));
 
@@ -437,7 +437,7 @@ public machine test_machine_validation_and_provisional_uses()
             is_terminator: false
         }
     ];
-    mutable delivered2: [bool; 1];
+    mutable delivered2: [bool8; 1];
     delivered2[0u64] = false;
     assert_true(!|mv|::validate_provisional_uses(@prov[..], 1u64, @uses_dup[..], 2u64, @mutable delivered2[..]));
 }
@@ -532,7 +532,7 @@ public machine test_operation_permissions_flat_tables()
     mutable exposed: [|op|::FlowPosition; 4] = [p10, p10, p10, p10];
     mutable exposed_count: u64 = 0u64;
     mutable worklist: [|op|::FlowPosition; 8] = [p10, p10, p10, p10, p10, p10, p10, p10];
-    let ok: bool = |op|::collect_exposed_positions(@edges[..], @seeds[..], @mutable exposed[..], @mutable exposed_count, @mutable worklist[..], 16u64);
+    let ok: bool8 = |op|::collect_exposed_positions(@edges[..], @seeds[..], @mutable exposed[..], @mutable exposed_count, @mutable worklist[..], 16u64);
     assert_true(ok);
     assert_true(exposed_count == 3u64);
     assert_true(|op|::position_set_contains(@exposed[..], exposed_count, p10));
@@ -658,7 +658,7 @@ public machine test_borrowed_block_params_precomputation_and_sorted_lookups()
     mutable sbc: [u8; 8];
     mutable sc: [|sq|::BorrowedBlockParamCandidate; 8];
     mutable spc: [u8; 8];
-    mutable spm: [bool; 8];
+    mutable spm: [bool8; 8];
     mutable out_places: [u64; 8];
 
     let count: u64 = |sq|::collect_borrowed_block_params(
@@ -1004,7 +1004,7 @@ public machine test_collect_borrowed_block_params_heapsort_large()
     mutable scratch_block_counts: [u8; 64];
     mutable scratch_candidates: [|sq|::BorrowedBlockParamCandidate; 64];
     mutable scratch_place_counts: [u8; 64];
-    mutable scratch_place_matches: [bool; 64];
+    mutable scratch_place_matches: [bool8; 64];
     mutable out_places: [u64; 64];
 
     let count: u64 = |sq|::collect_borrowed_block_params(

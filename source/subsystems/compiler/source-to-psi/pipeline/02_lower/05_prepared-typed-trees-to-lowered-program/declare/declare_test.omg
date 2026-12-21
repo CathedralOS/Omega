@@ -11,7 +11,7 @@ public trait Stage05DeclareTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -477,7 +477,7 @@ public machine test_specializations_reverse_caller_worklist_two_phase()
         ops_param_mask: 0u64
     };
     mutable rows: [|spec|::StagedDependencyRow; 3] = [empty_row, empty_row, empty_row];
-    mutable in_worklist: [bool; 3] = [false, false, false];
+    mutable in_worklist: [bool8; 3] = [false, false, false];
     mutable worklist: [u32; 3] = [0u32, 0u32, 0u32];
 
     // Phase 1 (apply_conservative = false): owner 2 propagates concrete reach=1, binder->1->2, ops=1 up to 1 and 0.
@@ -798,7 +798,7 @@ public machine test_specializations_worklist_fails_closed_on_bad_csr_and_oob_cal
     let good_callers: [u32; 1] = [0u32];
     let bad_callers: [u32; 1] = [9u32];
     let empty_row: |spec|::StagedDependencyRow = |spec|::StagedDependencyRow { .. };
-    mutable in_wl: [bool; 2] = [false, false];
+    mutable in_wl: [bool8; 2] = [false, false];
     mutable wl: [u32; 2] = [0u32, 0u32];
 
     // Malformed forwarded_calls span must return non-zero.
@@ -926,7 +926,7 @@ public machine test_targets_referenced_outside_into_unbounded()
 
     // Caller-owned 80-slot target_keys and found slices find all 80 hits cleanly.
     mutable target_keys_ok: [|dref|::SymbolKey; 80];
-    mutable found_ok: [bool; 80];
+    mutable found_ok: [bool8; 80];
     let ok_res: |dref|::ScanTargetsResult = |decl_ep|::declare_targets_referenced_outside_into(
         @units[..],
         @targets[..],
@@ -941,7 +941,7 @@ public machine test_targets_referenced_outside_into_unbounded()
     require_true(ok_res.hit_count == 80u64 && ok_res.units_scanned == 1u64 && out_hits[79u64].arena_index == 179u32);
 
     // Negative twin: undersized found slice (64 < 80) fails closed.
-    mutable found_small: [bool; 64];
+    mutable found_small: [bool8; 64];
     let small_res: |dref|::ScanTargetsResult = |decl_ep|::declare_targets_referenced_outside_into(
         @units[..],
         @targets[..],
@@ -984,7 +984,7 @@ public machine test_specializations_300_owners_and_commitment_fail_closed()
     mutable rev_offsets: [u32; 301];
     mutable rev_callers: [u32; 299];
     mutable rows: [|spec|::StagedDependencyRow; 300];
-    mutable in_wl: [bool; 300];
+    mutable in_wl: [bool8; 300];
     mutable wl: [u32; 300];
     init_300_chain(@mutable specs[..], @mutable forwarded[..], @mutable rev_offsets[..], @mutable rev_callers[..], @mutable rows[..], 0u64);
     rev_offsets[300u64] = 299u32;

@@ -14,7 +14,7 @@ public trait PathsAndCopyingTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -342,7 +342,7 @@ machine same_bytes(
     actual: @[u8],
     expected: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= expected.length
     terminates by expected.length - index {
     transition {
@@ -793,11 +793,11 @@ public machine test_wired_all_paths_and_copying_entrypoints()
     satisfies PathsAndCopyingTests::run
     crashes? Trap {
     // 1. body_copy_rules.omg
-    let reuse_ok: bool = match |pace|::pac_decide_supplied_type_disposition(false, 0u64) {
+    let reuse_ok: bool8 = match |pace|::pac_decide_supplied_type_disposition(false, 0u64) {
         |bcr|::SuppliedTypeDisposition::ReuseActualDirect -> true,
         _ -> false
     };
-    let fresh_ok: bool = match |pace|::pac_decide_supplied_type_disposition(true, 0u64) {
+    let fresh_ok: bool8 = match |pace|::pac_decide_supplied_type_disposition(true, 0u64) {
         |bcr|::SuppliedTypeDisposition::FreshOccurrenceAndRetainOrigins -> true,
         _ -> false
     };
@@ -818,11 +818,11 @@ public machine test_wired_all_paths_and_copying_entrypoints()
     require_true(!bad_path.valid && bad_path.len == 0u64);
 
     // 4. static_arg_remap.omg
-    let named_ok: bool = match |pace|::pac_classify_actual_type_for_static_arg(|sar|::ActualTypeKind::Named) {
+    let named_ok: bool8 = match |pace|::pac_classify_actual_type_for_static_arg(|sar|::ActualTypeKind::Named) {
         |sar|::StaticArgKind::NamedPath -> true,
         _ -> false
     };
-    let const_ok: bool = match |pace|::pac_classify_actual_type_for_static_arg(|sar|::ActualTypeKind::ConstInteger) {
+    let const_ok: bool8 = match |pace|::pac_classify_actual_type_for_static_arg(|sar|::ActualTypeKind::ConstInteger) {
         |sar|::StaticArgKind::ConstLiteral -> true,
         _ -> false
     };

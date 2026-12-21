@@ -21,7 +21,7 @@ public trait ManifestPlannerTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -35,7 +35,7 @@ machine require_true(
 machine digest_is_nonzero(
     digest_bytes: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= 32u64
     terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
@@ -901,7 +901,7 @@ public machine test_plan_package_graph_slices_above_257_packages()
     mutable offsets: [u64; 265];
     mutable targets: [u64; 263];
     mutable inbound: [u64; 264];
-    mutable visited: [bool; 264];
+    mutable visited: [bool8; 264];
     mutable stack: [u64; 264];
 
     // Legacy fixed-cap plan_package_graph refuses 264 packages with CAPACITY_EXCEEDED.

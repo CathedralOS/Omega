@@ -22,7 +22,7 @@ public machine exit_obs_exited(
 public machine inline_queue_init(
     queue: @mutable |package_job_queue|::InlinePackageJobQueue,
     package_count: u64
-) -> bool {
+) -> bool8 {
     |package_job_queue|::inline_queue_init(queue, package_count)
 }
 

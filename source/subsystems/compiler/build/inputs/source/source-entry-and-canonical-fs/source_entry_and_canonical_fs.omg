@@ -20,6 +20,6 @@ public machine same_file_spelling(
     left: |stage_entry_roots|::TextSpan,
     right: |stage_entry_roots|::TextSpan,
     main_separator: u8
-) -> bool {
+) -> bool8 {
     |stage_entry_roots|::same_file_spelling(pool, left, right, main_separator)
 }

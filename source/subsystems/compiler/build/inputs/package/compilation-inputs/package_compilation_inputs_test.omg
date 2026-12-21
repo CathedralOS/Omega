@@ -8,19 +8,19 @@ public trait PackageCompilationInputsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -36,8 +36,7 @@ machine push_str(
     src: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
-    ensures result.next_offset <= pool.length
-{
+    ensures result.next_offset <= pool.length {
     let n: u64 = src.length;
     transition n <= pool.length - offset {
         false -> PoolWrite {
@@ -52,6 +51,7 @@ machine push_str(
             }
         }
     }
+
     machine copy(
         pool: @mutable [u8],
         offset: u64,
@@ -63,8 +63,7 @@ machine push_str(
         requires n <= src.length
         requires n <= pool.length - offset
         requires idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx == n {
             true -> {},
             _ -> {
@@ -87,16 +86,16 @@ machine make_digest(
 machine digests_equal(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
+
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx == 32u64 {
             true -> true,
             _ -> {
@@ -111,8 +110,7 @@ machine digests_equal(
 
 public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let w_root_dir: PoolWrite = push_str(@mutable pool[..], 0u64, "/ws/root");
     let w_child_dir: PoolWrite = push_str(@mutable pool[..], w_root_dir.next_offset, "/ws/root/nested/child");
@@ -270,8 +268,7 @@ public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
 
 public machine test_execution_context_bindings_and_components()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 64];
     let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "a");
     let z: [u8; 32] = make_digest(0u8);
@@ -434,8 +431,7 @@ public machine test_execution_context_bindings_and_components()
 
 public machine test_package_inputs_fail_closed_and_atomic_errors()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 64];
     let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "/a");
     let w_b: PoolWrite = push_str(@mutable pool[..], w_a.next_offset, "/b");
@@ -584,8 +580,7 @@ public machine test_package_inputs_fail_closed_and_atomic_errors()
 
 public machine test_package_graph_streams_selected_entries()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let key: [u8; 32] = [
         9u8,

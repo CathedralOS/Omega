@@ -71,7 +71,7 @@ machine param_place_seen_before(
     limit: u64,
     target_place: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= boundary_params.length
     requires idx <= limit
     terminates by limit - idx {
@@ -90,7 +90,7 @@ machine params_strictly_increasing_step(
     boundary_params: @[ParamSlot],
     param_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires param_count <= boundary_params.length
     requires idx <= param_count
     terminates by param_count - idx {
@@ -115,7 +115,7 @@ machine params_sorted_contains_place(
     lo: u64,
     hi: u64,
     target_place: u32
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= boundary_params.length
     terminates by hi - lo {
     transition lo < hi {
@@ -150,7 +150,7 @@ machine has_dup_boundary_formal_places_scan(
     param_count: u64,
     boundary_result_place: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires param_count <= boundary_params.length
     requires idx <= param_count
     terminates by param_count - idx {
@@ -169,7 +169,7 @@ machine has_dup_boundary_formal_places(
     boundary_params: @[ParamSlot],
     param_count: u64,
     boundary_result_place: u32
-) -> bool
+) -> bool8
     requires param_count <= boundary_params.length {
     match params_strictly_increasing_step(boundary_params, param_count, 0u64) {
         true -> params_sorted_contains_place(boundary_params, 0u64, param_count, boundary_result_place),
@@ -205,7 +205,7 @@ machine mappings_is_sorted_step(
     arr: @[FormalMapping],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= arr.length
     terminates by len - idx {
     match idx < len {
@@ -363,14 +363,14 @@ public machine build_formal_places(
 }
 
 public data PlaceLookup [copy] {
-    found: bool;
+    found: bool8;
     actual_place: u32;
 }
 
 machine mappings_strictly_sorted(
     arr: @[FormalMapping],
     len: u64
-) -> bool
+) -> bool8
     requires len <= arr.length {
     transition len <= 1u64 {
         true -> true,
@@ -381,7 +381,7 @@ machine mappings_strictly_sorted(
         xs: @[FormalMapping],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
         terminates by limit - idx {
         transition idx < limit {
@@ -443,7 +443,7 @@ machine ensures_contains_step(
     idx: u64,
     left: u32,
     right: u32
-) -> bool
+) -> bool8
     requires idx <=
     ensures.length
     terminates by

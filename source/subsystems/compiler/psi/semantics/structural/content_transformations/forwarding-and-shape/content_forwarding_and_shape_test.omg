@@ -8,7 +8,7 @@ public trait ContentForwardingAndShapeTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -228,7 +228,7 @@ public machine test_wired_all_content_forwarding_and_shape_entrypoints()
         has_structural_result: false,
         all_structural_args_owned: true
     };
-    let _allowed: bool = |entrypoints|::content_forwarding_operation_allowed(op);
+    let _allowed: bool8 = |entrypoints|::content_forwarding_operation_allowed(op);
 
     let canonical_keys: [u64; 2] = [1u64, 2u64];
     let bad_keys: [u64; 2] = [2u64, 1u64];

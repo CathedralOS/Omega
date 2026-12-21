@@ -17,15 +17,15 @@ public data DecodedRows [copy] {
 }
 
 public data PreparedRowsResult [copy] {
-    has_duplicate: bool;
-    was_already_sorted: bool;
+    has_duplicate: bool8;
+    was_already_sorted: bool8;
     rows: DecodedRows;
 }
 
 public data DecodedCheckResult [copy] {
     // 0 = Ok, 1 = Violated, 2 = Unsupported
     status: u64;
-    was_already_sorted: bool;
+    was_already_sorted: bool8;
 }
 
 public machine row_at(
@@ -97,7 +97,7 @@ machine swap_rows(
 machine rows_strictly_sorted_loop(
     rows: DecodedRows,
     idx: u64
-) -> bool
+) -> bool8
     requires rows.len <= 4u64
     requires idx <= rows.len
     terminates by rows.len - idx {
@@ -116,7 +116,7 @@ machine rows_strictly_sorted_loop(
 
 public machine rows_strictly_sorted(
     rows: DecodedRows
-) -> bool
+) -> bool8
     requires rows.len <= 4u64 {
     rows_strictly_sorted_loop(rows, 0u64)
 }
@@ -159,7 +159,7 @@ machine sort_rows_small(
 machine has_adjacent_duplicate_loop(
     rows: DecodedRows,
     idx: u64
-) -> bool
+) -> bool8
     requires rows.len <= 4u64
     requires idx <= rows.len
     terminates by rows.len - idx {
@@ -234,12 +234,12 @@ machine bsearch_row_loop(
 // and matching scalar type.
 public machine check_less_than_requirement(
     rows: DecodedRows,
-    left_version_is_current: bool,
+    left_version_is_current: bool8,
     left_root: u64,
     left_path_len: u64,
     left_field_id: u64,
     left_scalar_type: u64,
-    right_version_is_current: bool,
+    right_version_is_current: bool8,
     right_root: u64,
     right_path_len: u64,
     right_field_id: u64,
@@ -250,7 +250,7 @@ public machine check_less_than_requirement(
     transition (prep.has_duplicate) {
         true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
         false -> {
-            let valid_subjects: bool = left_version_is_current && left_root == 1u64 && left_path_len == 1u64 && right_version_is_current && right_root == 1u64
+            let valid_subjects: bool8 = left_version_is_current && left_root == 1u64 && left_path_len == 1u64 && right_version_is_current && right_root == 1u64
                 && right_path_len == 1u64;
             transition (!valid_subjects) {
                 true -> DecodedCheckResult { status: 2u64, was_already_sorted: prep.was_already_sorted },
@@ -286,7 +286,7 @@ public data CarrierTypeSpec [copy] {
     id: u64;
     shape_kind: u64;
     scalar_or_cell_type: u64;
-    has_scalar_restriction: bool;
+    has_scalar_restriction: bool8;
     restriction_min: u64;
     restriction_max: u64;
     byte_len: u64;
@@ -303,8 +303,8 @@ public data CarrierTypeTable [copy] {
 
 public data InlineFieldSpec [copy] {
     field_id: u64;
-    is_erased: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    is_structural: bool8;
     inline_carrier_id: u64;
     // 1 = Scalar, 2 = AtomicCell, 3 = ByteSequence, 4 = Structural
     field_kind: u64;
@@ -395,10 +395,10 @@ public machine inline_carrier_declaration(
                 true -> 0u64,
                 false -> {
                     let carrier: CarrierTypeSpec = carrier_at(table, slot);
-                    let scalar_ok: bool = field.field_kind == 1u64 && carrier.shape_kind == 1u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type;
-                    let atomic_ok: bool = field.field_kind == 2u64 && carrier.shape_kind == 2u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type
+                    let scalar_ok: bool8 = field.field_kind == 1u64 && carrier.shape_kind == 1u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type;
+                    let atomic_ok: bool8 = field.field_kind == 2u64 && carrier.shape_kind == 2u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type
                         && !carrier.has_scalar_restriction;
-                    let bytes_ok: bool = field.field_kind == 3u64 && carrier.shape_kind == 3u64 && field.byte_len == carrier.byte_len && field.byte_align == carrier.byte_align;
+                    let bytes_ok: bool8 = field.field_kind == 3u64 && carrier.shape_kind == 3u64 && field.byte_len == carrier.byte_len && field.byte_align == carrier.byte_align;
                     transition (scalar_ok || atomic_ok || bytes_ok) {
                         true -> carrier.id,
                         false -> 0u64
@@ -426,11 +426,11 @@ public machine validate_inline_carrier(
                         true -> 2u64,
                         false -> {
                             let carrier: CarrierTypeSpec = carrier_at(table, slot);
-                            let scalar_entails: bool = field.field_kind == 1u64 && carrier.shape_kind == 1u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type
+                            let scalar_entails: bool8 = field.field_kind == 1u64 && carrier.shape_kind == 1u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type
                                 && (!carrier.has_scalar_restriction || (field.range_min >= carrier.restriction_min && field.range_max <= carrier.restriction_max));
-                            let atomic_ok: bool = field.field_kind == 2u64 && carrier.shape_kind == 2u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type
+                            let atomic_ok: bool8 = field.field_kind == 2u64 && carrier.shape_kind == 2u64 && field.scalar_or_cell_type == carrier.scalar_or_cell_type
                                 && !carrier.has_scalar_restriction;
-                            let bytes_ok: bool = field.field_kind == 3u64 && carrier.shape_kind == 3u64 && field.byte_len == carrier.byte_len
+                            let bytes_ok: bool8 = field.field_kind == 3u64 && carrier.shape_kind == 3u64 && field.byte_len == carrier.byte_len
                                 && field.byte_align == carrier.byte_align;
                             transition (scalar_entails || atomic_ok || bytes_ok) {
                                 true -> 0u64,
@@ -448,9 +448,9 @@ public machine inline_field_presentation(
     table: CarrierTypeTable,
     field: InlineFieldSpec,
     expected_id: u64,
-    has_contract: bool,
-    contract_declares_leaf: bool,
-    borrowed_referent_matches: bool
+    has_contract: bool8,
+    contract_declares_leaf: bool8,
+    borrowed_referent_matches: bool8
 ) -> u64
     requires table.len <= 4u64 {
     let declared_id: u64 = inline_carrier_declaration(table, field);
@@ -464,7 +464,7 @@ public machine inline_field_presentation(
                     transition (expected_slot >= table.len) {
                         true -> 0u64,
                         false -> {
-                            let compatible: bool = presentation_compatible(
+                            let compatible: bool8 = presentation_compatible(
                                 has_contract,
                                 contract_declares_leaf,
                                 field.field_kind == 3u64,
@@ -483,11 +483,11 @@ public machine inline_field_presentation(
 }
 
 machine presentation_compatible(
-    has_contract: bool,
-    contract_declares_leaf: bool,
-    is_byte_sequence: bool,
-    borrowed_referent_matches: bool
-) -> bool {
+    has_contract: bool8,
+    contract_declares_leaf: bool8,
+    is_byte_sequence: bool8,
+    borrowed_referent_matches: bool8
+) -> bool8 {
     transition (has_contract) {
         true -> contract_declares_leaf,
         false -> {

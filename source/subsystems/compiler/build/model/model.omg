@@ -26,7 +26,7 @@ public machine bm_sponsor_new(
 public machine bm_require_admitted_invocation(
     receipt: |adm|::AdmittedEvaluationReceipt,
     artifact_id: u64,
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     declaration_id: u64
 ) -> u8 {
@@ -36,7 +36,7 @@ public machine bm_require_admitted_invocation(
 public machine bm_source_span_eq(
     a: |be|::SourceSpanRecord,
     b: |be|::SourceSpanRecord
-) -> bool {
+) -> bool8 {
     |be|::source_span_eq(a, b)
 }
 
@@ -52,7 +52,7 @@ public machine bm_published_exclusion_span_eq(
     a: @|be|::PublishedBehaviorExclusionSpan,
     pool_b: @[u8],
     b: @|be|::PublishedBehaviorExclusionSpan
-) -> bool {
+) -> bool8 {
     |be|::published_exclusion_span_eq(pool_a, a, pool_b, b)
 }
 
@@ -72,7 +72,7 @@ public machine bm_measurement_current(
 public machine bm_preparations_add(
     preps: @mutable |rec|::DependencyPreparations,
     item: |rec|::DependencyPreparation
-) -> bool {
+) -> bool8 {
     |rec|::preparations_add(preps, item)
 }
 
@@ -107,7 +107,7 @@ public machine bm_value_retained_counts_slice(
 }
 
 public machine bm_unsponsored_meter(
-    has_quantum: bool,
+    has_quantum: bool8,
     quantum: u64
 ) -> |wk|::EvaluationWorkMeter {
     |wk|::unsponsored_meter(has_quantum, quantum)

@@ -36,25 +36,25 @@ public data TaskValueRow [copy] {
     // Structural byte size or integer bit width.
     size_or_bits: u64;
     // layout_ok for Structural; closed for ScalarInteger.
-    known: bool;
+    known: bool8;
     // Opaque / BorrowingOpaque fallback for Structural when layout is absent.
-    is_opaque: bool;
+    is_opaque: bool8;
 }
 
 public data SizeOption [copy] {
-    valid: bool;
+    valid: bool8;
     bytes: u64;
 }
 
 public data SlotOption [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
 public data TaskFrameRow [copy] {
     identity: u64;
-    may_suspend: bool;
-    has_unresolved_calls: bool;
+    may_suspend: bool8;
+    has_unresolved_calls: bool8;
     state_start: u64;
     state_len: u64;
     call_start: u64;
@@ -304,7 +304,7 @@ public machine frame_bytes(
 machine include_frame(
     frame: TaskFrameRow,
     filter: u64
-) -> bool {
+) -> bool8 {
     match filter {
         0u64 -> true,
         1u64 -> frame.may_suspend,
@@ -433,7 +433,7 @@ public machine find_sorted_frame_slot(
 }
 
 data PushCalleesResult [copy] {
-    ok: bool;
+    ok: bool8;
     stack_len: u64;
 }
 
@@ -444,7 +444,7 @@ machine push_callees_loop(
     end: u64,
     filter: u64,
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     stack_len: u64
 ) -> PushCalleesResult
     requires idx <= end && end <= calls.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
@@ -514,10 +514,10 @@ machine path_bound_worklist_loop(
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     stack_len: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
     terminates by fuel {
     match stack_len == 0u64 {
@@ -528,7 +528,7 @@ machine path_bound_worklist_loop(
                 false -> {
                     let top: u64 = stack_len - 1u64;
                     let slot: u64 = pending_slot[top];
-                    let leaving: bool = pending_leaving[top];
+                    let leaving: bool8 = pending_leaving[top];
                     match slot < frames.length && slot < sizes.length && slot < visit_states.length {
                         false -> false,
                         true ->
@@ -679,7 +679,7 @@ public machine path_bound_in_workspace(
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     fuel: u64
 ) -> SizeOption
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
@@ -695,7 +695,7 @@ public machine path_bound_in_workspace(
                         false -> {
                             pending_slot[0u64] = lookup.slot;
                             pending_leaving[0u64] = false;
-                            let ok: bool = path_bound_worklist_loop(
+                            let ok: bool8 = path_bound_worklist_loop(
                                 frames,
                                 sizes,
                                 calls,
@@ -727,7 +727,7 @@ public machine path_bound(
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     fuel: u64
 ) -> SizeOption
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
@@ -748,9 +748,9 @@ public machine supports_retained(
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     fuel: u64
-) -> bool
+) -> bool8
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
     let needed: SizeOption = match storage == STORAGE_FIXED {
         true -> path_bound(root_id, frames, sizes, calls, FILTER_ALL, visit_states, bounds, pending_slot, pending_leaving, fuel),
@@ -783,7 +783,7 @@ machine split_execution_callees_loop(
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     fuel: u64,
     needed: u64
 ) -> SizeOption
@@ -857,7 +857,7 @@ machine split_execution_frames_loop(
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     fuel: u64,
     needed: u64
 ) -> SizeOption
@@ -919,9 +919,9 @@ public machine supports_split_execution(
     visit_states: @mutable [u64],
     bounds: @mutable [u64],
     pending_slot: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     fuel: u64
-) -> bool
+) -> bool8
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
     let lookup: SlotOption = find_frame_slot(frames, root_id);
     match lookup.found && lookup.slot < frames.length {
@@ -952,15 +952,15 @@ public machine supports_split_execution(
 
 public machine owned_activation_token_access_admitted(
     argument_access: u8,
-    has_activation_atom: bool
-) -> bool {
+    has_activation_atom: bool8
+) -> bool8 {
     |dar|::owned_activation_token_access_admitted(argument_access, has_activation_atom)
 }
 
 public machine borrowed_activation_token_access_admitted(
     argument_access: u8,
-    has_activation_atom: bool
-) -> bool {
+    has_activation_atom: bool8
+) -> bool8 {
     |dar|::borrowed_activation_token_access_admitted(argument_access, has_activation_atom)
 }
 
@@ -1042,6 +1042,6 @@ public machine claim_paths_match_csr(
     actual_segs: @[|dar|::ActivationPathSegment],
     actual_spans: @mutable [|dar|::ActivationPathSpan],
     actual_count: u64
-) -> bool {
+) -> bool8 {
     |dar|::claim_paths_match_csr(expected_segs, expected_spans, expected_count, actual_segs, actual_spans, actual_count)
 }

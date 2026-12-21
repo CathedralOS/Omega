@@ -4,7 +4,7 @@
 use {omega_source_text}/source_text.omg as st;
 
 public data Utf8ValidationOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     valid_up_to: u64;
     span_end: u64;
 }

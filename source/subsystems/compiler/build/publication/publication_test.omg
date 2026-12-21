@@ -11,27 +11,26 @@ public trait PublicationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_wit_naming_owner_records_and_companions()
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 256];
 
     // 1. Companion `.wit` file naming (mirrors `companion_wit_name_replaces_wasm_suffix`).
@@ -162,8 +161,7 @@ public machine test_wit_naming_owner_records_and_companions()
 
 public machine test_completed_product_lifecycle_and_package_consistency()
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let app: |out_mod|::NativeApplicationMeta = |out_mod|::NativeApplicationMeta {
         intent: |out_mod|::INTENT_GUI,
         has_name: true,
@@ -289,8 +287,7 @@ public machine test_completed_product_lifecycle_and_package_consistency()
 
 public machine test_shared_psi_admission_and_spilled_reload_identity()
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unchecked Psi cannot construct PublishedPsi.
     let unchecked: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(false, 11u64, 22u64, 512u64);
     require_true(unchecked.status == |out_mod|::OUT_ERR_UNCHECKED_PSI);
@@ -341,8 +338,7 @@ public machine test_shared_psi_admission_and_spilled_reload_identity()
 
 public machine test_build_directory_uses_host_paths_and_batch_suffixes()
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check("/proj", "", "", false, "/proj/build");
     check("", "", "", false, "build");
     check("/", "", "linux_arm64", false, "/build/linux_arm64");
@@ -358,11 +354,10 @@ public machine test_build_directory_uses_host_paths_and_batch_suffixes()
         parent: @[u8],
         requested: @[u8],
         target: @[u8],
-        windows: bool,
+        windows: bool8,
         expected: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable buffer: [u8; 96];
         let result: |cw|::WriteNameResult = |od|::build_directory_path(parent, requested, target, windows, @mutable buffer[..]);
         transition result.ok && result.len <= buffer.length {
@@ -374,8 +369,7 @@ public machine test_build_directory_uses_host_paths_and_batch_suffixes()
 
 public machine test_lease_conflicts_and_record_boundaries()
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable message: [u8; 384];
     let actual: u64 = |od|::format_conflict(|od|::Conflict::AliasedRoot, "/out", "one.omg", "two.omg", @mutable message[..]);
     let expected: @[u8] = "build directory `/out` is already the output of a different source root `one.omg` (this invocation compiles `two.omg`); pass a separate --build-dir or remove the directory";
@@ -398,8 +392,7 @@ public machine test_lease_conflicts_and_record_boundaries()
 
 public machine test_alpha_tape_publication_and_path_staging()
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Alpha tape file naming and output path joins (POSIX, Windows, trailing separator, empty dir, overflow).
     mutable path_buf: [u8; 64];
     let r_posix: |cw|::WriteNameResult = |alpha_pub|::alpha_tape_output_path("/tmp/out", false, @mutable path_buf[..]);
@@ -487,8 +480,7 @@ public machine test_alpha_tape_publication_and_path_staging()
 
 public machine test_wired_publication_entrypoints()
     satisfies PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::check_alpha_tape_staging(16u64, 0u64, false) == |out_mod|::OUT_OK);
     require_true(|entrypoints|::check_alpha_tape_staging(0u64, 0u64, false) == |out_mod|::OUT_ERR_EMPTY_ALPHA_TAPE);
 

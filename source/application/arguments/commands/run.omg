@@ -10,18 +10,18 @@ use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
 
 data RunParseState {
-    help: bool;
-    tests: bool;
-    has_root: bool;
+    help: bool8;
+    tests: bool8;
+    has_root: bool8;
     root_len: u64;
-    root_is_psi_ext: bool;
-    has_max_bytes: bool;
+    root_is_psi_ext: bool8;
+    has_max_bytes: bool8;
     max_bytes: u64;
     options: |request|::RunOptions;
-    has_trusted_artifact: bool;
+    has_trusted_artifact: bool8;
     trusted_arg_index: u64;
-    current_program_has_timeout: bool;
-    current_program_has_artifact_store: bool;
+    current_program_has_timeout: bool8;
+    current_program_has_artifact_store: bool8;
 }
 
 machine finalize_run(
@@ -122,7 +122,7 @@ machine parse_run_loop(
                     let token: @[u8] = @scratch[0u64..length];
                     transition {
                         |tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") -> {
-                            let optional: bool = |tokens|::bytes_equal(token, "--optional-build-input");
+                            let optional: bool8 = |tokens|::bytes_equal(token, "--optional-build-input");
                             let missing: |request|::Invocation = |request|::Invocation::InputUsage {
                                 issue: |capture|::Issue::Missing { optional: optional },
                                 run: true
@@ -279,7 +279,7 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") || |tokens|::bytes_equal(token, "--run-directories-readonly") || |tokens|::bytes_equal(token, "--run-directories-readwrite") -> {
-                            let is_build_dir: bool = |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(
+                            let is_build_dir: bool8 = |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(
                                 token,
                                 "--build-directories-readwrite"
                             );
@@ -374,15 +374,15 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--run-program-read") || |tokens|::bytes_equal(token, "--run-program-write") || |tokens|::bytes_equal(token, "--run-program-timeout") || |tokens|::bytes_equal(token, "--run-program-artifact-store") -> {
-                            let is_timeout: bool = |tokens|::bytes_equal(token, "--run-program-timeout");
-                            let is_artifact_store: bool = |tokens|::bytes_equal(token, "--run-program-artifact-store");
+                            let is_timeout: bool8 = |tokens|::bytes_equal(token, "--run-program-timeout");
+                            let is_artifact_store: bool8 = |tokens|::bytes_equal(token, "--run-program-artifact-store");
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as val_len } -> {
                                     transition val_len <= scratch.length {
                                         false -> |request|::Invocation::ReadError,
                                         true -> {
                                             let val_slice: @[u8] = @scratch[0u64..val_len];
-                                            let timeout_valid: bool = is_timeout && |policies|::parse_positive_u64(val_slice).found;
+                                            let timeout_valid: bool8 = is_timeout && |policies|::parse_positive_u64(val_slice).found;
                                             match |policies|::option_value_admissible(val_slice) {
                                                 false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
                                                 true ->

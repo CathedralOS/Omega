@@ -15,20 +15,20 @@ public data FlowEdgeSpec [copy] {
 }
 
 public data BlockGraphResult [copy] {
-    is_acyclic: bool;
-    dense: bool;
+    is_acyclic: bool8;
+    dense: bool8;
 }
 
 public machine is_dense_block_ids(
     ids: @[u64]
-) -> bool {
+) -> bool8 {
     is_dense_ids_loop(ids, 0u64)
 }
 
 machine is_dense_ids_loop(
     ids: @[u64],
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= ids.length
     terminates by ids.length - slot_index {
     match slot_index >= ids.length {
@@ -42,13 +42,13 @@ machine is_dense_ids_loop(
 }
 
 public data SlotLookup [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
 public machine block_slot_of(
     ids: @[u64],
-    dense: bool,
+    dense: bool8,
     id: u64
 ) -> SlotLookup {
     match dense {
@@ -98,8 +98,8 @@ public data BlockSuccessor [copy] {
 public machine analyze_block_graph(
     block_ids: @[u64],
     edges: @[FlowEdgeSpec],
-    in_cycle: @mutable [bool],
-    unsafe_block: @mutable [bool],
+    in_cycle: @mutable [bool8],
+    unsafe_block: @mutable [bool8],
     visits: @mutable [BlockVisit],
     successors: @mutable [BlockSuccessor]
 ) -> BlockGraphResult
@@ -108,18 +108,18 @@ public machine analyze_block_graph(
     requires block_ids.length <= visits.length
     requires edges.length <= successors.length
     requires edges.length <= 18446744073709551615u64 - block_ids.length {
-    let dense: bool = is_dense_block_ids(block_ids);
+    let dense: bool8 = is_dense_block_ids(block_ids);
     reset_blocks(visits, in_cycle, unsafe_block, block_ids.length, 0u64);
-    let all_known: bool = index_edges(block_ids, dense, edges, visits, successors, in_cycle, unsafe_block, 0u64, true);
+    let all_known: bool8 = index_edges(block_ids, dense, edges, visits, successors, in_cycle, unsafe_block, 0u64, true);
     mark_block_cycles(visits, @successors[..], in_cycle, block_ids.length, 0u64, block_ids.length + edges.length);
-    let cyclic: bool = any_bool_true(in_cycle, block_ids.length, 0u64);
+    let cyclic: bool8 = any_bool_true(in_cycle, block_ids.length, 0u64);
     BlockGraphResult { is_acyclic: all_known && !cyclic, dense: dense }
 }
 
 machine reset_blocks(
     visits: @mutable [BlockVisit],
-    in_cycle: @mutable [bool],
-    unsafe_block: @mutable [bool],
+    in_cycle: @mutable [bool8],
+    unsafe_block: @mutable [bool8],
     count: u64,
     slot: u64
 )
@@ -145,15 +145,15 @@ machine reset_blocks(
 
 machine index_edges(
     block_ids: @[u64],
-    dense: bool,
+    dense: bool8,
     edges: @[FlowEdgeSpec],
     visits: @mutable [BlockVisit],
     successors: @mutable [BlockSuccessor],
-    in_cycle: @mutable [bool],
-    unsafe_block: @mutable [bool],
+    in_cycle: @mutable [bool8],
+    unsafe_block: @mutable [bool8],
     edge_index: u64,
-    all_known: bool
-) -> bool
+    all_known: bool8
+) -> bool8
     requires block_ids.length <= visits.length && block_ids.length <= in_cycle.length && block_ids.length <= unsafe_block.length
     requires edge_index <= edges.length && edges.length <= successors.length
     terminates by edges.length - edge_index {
@@ -161,7 +161,7 @@ machine index_edges(
         true -> {
             let edge: FlowEdgeSpec = edges[edge_index];
             let source: SlotLookup = block_slot_of(block_ids, dense, edge.src_block_id);
-            let known: bool = match source.found && source.slot < block_ids.length {
+            let known: bool8 = match source.found && source.slot < block_ids.length {
                 true ->
                     match edge.src_block_id == edge.dst_block_id {
                         true -> {
@@ -207,10 +207,10 @@ machine index_edges(
 // contributes every member, including the root, to the cyclic set.
 machine finish_component(
     visits: @mutable [BlockVisit],
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     root: u64,
     head: u64,
-    multiple: bool,
+    multiple: bool8,
     remaining: u64
 ) -> u64
     terminates by remaining {
@@ -234,7 +234,7 @@ machine finish_component(
 machine visit_blocks(
     visits: @mutable [BlockVisit],
     successors: @[BlockSuccessor],
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     current: u64,
     head: u64,
     discovery: u64,
@@ -244,7 +244,7 @@ machine visit_blocks(
     transition current > 0u64 && current <= visits.length && steps > 0u64 {
         true -> {
             let block: u64 = current - 1u64;
-            let unseen: bool = visits[block].discovery == 0u64;
+            let unseen: bool8 = visits[block].discovery == 0u64;
             let number: u64 = match unseen && discovery < 18446744073709551615u64 {
                 true -> discovery + 1u64,
                 false -> discovery
@@ -314,7 +314,7 @@ machine visit_blocks(
 machine mark_block_cycles(
     visits: @mutable [BlockVisit],
     successors: @[BlockSuccessor],
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     count: u64,
     start: u64,
     steps: u64
@@ -336,7 +336,7 @@ machine mark_block_cycles(
 }
 
 machine clear_bools(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     slot: u64
 )
@@ -353,10 +353,10 @@ machine clear_bools(
 }
 
 machine any_bool_true(
-    flags: @[bool],
+    flags: @[bool8],
     count: u64,
     slot: u64
-) -> bool
+) -> bool8
     requires count <= flags.length
     requires slot <= count
     terminates by count - slot {
@@ -371,23 +371,23 @@ machine any_bool_true(
 }
 
 public data DeadTailCheck [copy] {
-    ineligible: bool;
-    block_unsafe: bool;
-    block_in_cycle: bool;
-    has_derivation: bool;
-    has_whole_def: bool;
+    ineligible: bool8;
+    block_unsafe: bool8;
+    block_in_cycle: bool8;
+    has_derivation: bool8;
+    has_whole_def: bool8;
     first_whole_def: u64;
-    has_non_def_touch: bool;
+    has_non_def_touch: bool8;
     first_non_def_touch: u64;
-    single_plain_fallthrough_next: bool;
+    single_plain_fallthrough_next: bool8;
     next_predecessor_count: u64;
 }
 
 // Mirrors per-place cutoff admission in `build_dead_tail_cutoff`.
 public machine dead_tail_cutoff_admitted(
     c: DeadTailCheck
-) -> bool {
-    let cycle_ok: bool = match !c.block_in_cycle {
+) -> bool8 {
+    let cycle_ok: bool8 = match !c.block_in_cycle {
         true -> true,
         false -> !c.has_derivation && c.has_whole_def && (!c.has_non_def_touch || c.first_non_def_touch > c.first_whole_def)
     };
@@ -425,7 +425,7 @@ machine clear_live_slots(
 // each initially live child, so every stack entry has a parent to visit.
 machine index_live_parents(
     dependencies: @[DepPair],
-    live: @[bool],
+    live: @[bool8],
     count: u64,
     slots: @mutable [LiveSlot],
     previous_parent: @mutable [u64],
@@ -464,7 +464,7 @@ machine index_live_parents(
 // its parent also handles fan-out and cycles without revisiting any edge.
 machine visit_live_parents(
     dependencies: @[DepPair],
-    live: @mutable [bool],
+    live: @mutable [bool8],
     count: u64,
     slots: @mutable [LiveSlot],
     previous_parent: @[u64],
@@ -514,7 +514,7 @@ machine visit_live_parents(
 // Mirrors LiveParents::propagate over dense candidate indices.
 public machine propagate_live_deps(
     dependencies: @[DepPair],
-    live: @mutable [bool],
+    live: @mutable [bool8],
     count: u64,
     slots: @mutable [LiveSlot],
     previous_parent: @mutable [u64]
@@ -539,10 +539,10 @@ public data OrderResult [copy] {
 // Mirrors parent-pruning + lexicographic Kahn ordering in `machine_candidates`.
 public machine order_reference_ends(
     count: u64,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     deps: @[DepPair],
     in_degree: @mutable [u64],
-    emitted: @mutable [bool],
+    emitted: @mutable [bool8],
     out_order: @mutable [u64]
 ) -> OrderResult
     requires count <= selected.length
@@ -567,7 +567,7 @@ public machine order_reference_ends(
 
 machine emit_selected_ascending(
     count: u64,
-    selected: @[bool],
+    selected: @[bool8],
     out_order: @mutable [u64],
     idx: u64,
     out_len: u64
@@ -592,11 +592,11 @@ machine emit_selected_ascending(
 
 machine prune_parents_step(
     count: u64,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     deps: @[DepPair],
     idx: u64,
-    removed: bool
-) -> bool
+    removed: bool8
+) -> bool8
     requires count <= selected.length
     requires idx <= deps.length
     terminates by deps.length - idx {
@@ -617,7 +617,7 @@ machine prune_parents_step(
 
 machine prune_parents_rounds(
     count: u64,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     deps: @[DepPair],
     rounds: u64
 )
@@ -652,7 +652,7 @@ machine clear_u64s(
 
 machine count_in_degrees_loop(
     count: u64,
-    selected: @[bool],
+    selected: @[bool8],
     deps: @[DepPair],
     in_degree: @mutable [u64],
     idx: u64
@@ -684,7 +684,7 @@ machine count_in_degrees_loop(
 
 machine count_selected_loop(
     count: u64,
-    selected: @[bool],
+    selected: @[bool8],
     idx: u64,
     acc: u64
 ) -> u64
@@ -706,9 +706,9 @@ machine count_selected_loop(
 
 machine find_smallest_ready(
     count: u64,
-    selected: @[bool],
+    selected: @[bool8],
     in_degree: @[u64],
-    emitted: @[bool],
+    emitted: @[bool8],
     idx: u64
 ) -> SlotLookup
     requires count <= selected.length
@@ -728,7 +728,7 @@ machine find_smallest_ready(
 
 machine decrement_parents_loop(
     count: u64,
-    selected: @[bool],
+    selected: @[bool8],
     deps: @[DepPair],
     in_degree: @mutable [u64],
     child_idx: u64,
@@ -761,10 +761,10 @@ machine decrement_parents_loop(
 
 machine kahn_emit_loop(
     count: u64,
-    selected: @[bool],
+    selected: @[bool8],
     deps: @[DepPair],
     in_degree: @mutable [u64],
-    emitted: @mutable [bool],
+    emitted: @mutable [bool8],
     out_order: @mutable [u64],
     emitted_count: u64,
     total_selected: u64,
@@ -923,7 +923,7 @@ machine clear_release_slots(
 
 machine index_release_parents(
     count: u64,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     dependencies: @[DepPair],
     slots: @mutable [ReleaseSlot],
     previous_parent: @mutable [u64],
@@ -969,7 +969,7 @@ machine index_release_parents(
 // Their slots arrive in ascending order, which is already a min-heap.
 machine seed_release_heap(
     count: u64,
-    selected: @[bool],
+    selected: @[bool8],
     slots: @[ReleaseSlot],
     ready_heap: @mutable [u64],
     slot: u64,
@@ -981,7 +981,7 @@ machine seed_release_heap(
     terminates by count - slot {
     transition slot < count {
         true -> {
-            let ready: bool = match selected[slot] {
+            let ready: bool8 = match selected[slot] {
                 true -> slots[slot].remaining_children == 0u64,
                 false -> slots[slot].first_parent != 0u64
             };
@@ -1000,11 +1000,11 @@ machine seed_release_heap(
 // A retained child keeps every ancestor alive. A parent can enter the heap
 // only once, either on its first retained child or on its last release.
 machine update_release_parent(
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     slots: @mutable [ReleaseSlot],
     parent: u64,
-    released: bool
-) -> bool
+    released: bool8
+) -> bool8
     requires parent < selected.length && parent < slots.length {
     match selected[parent] {
         false -> false,
@@ -1030,13 +1030,13 @@ machine update_release_parent(
 
 machine update_release_parents(
     count: u64,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     dependencies: @[DepPair],
     slots: @mutable [ReleaseSlot],
     previous_parent: @[u64],
     ready_heap: @mutable [u64],
     heap_size: u64,
-    released: bool,
+    released: bool8,
     link: u64
 ) -> u64
     requires count <= selected.length && count <= slots.length && count <= ready_heap.length
@@ -1048,7 +1048,7 @@ machine update_release_parents(
             let edge_index: u64 = link - 1u64;
             let edge: DepPair = dependencies[edge_index];
             let parent: u64 = edge.parent_idx;
-            let enqueue: bool = match parent < count {
+            let enqueue: bool8 = match parent < count {
                 true -> update_release_parent(selected, slots, parent, released),
                 false -> false
             };
@@ -1068,7 +1068,7 @@ machine update_release_parents(
 
 machine emit_ready_releases(
     count: u64,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     dependencies: @[DepPair],
     slots: @mutable [ReleaseSlot],
     previous_parent: @[u64],
@@ -1088,7 +1088,7 @@ machine emit_ready_releases(
             let child: u64 = popped.next_slot;
             transition child < count {
                 true -> {
-                    let released: bool = selected[child];
+                    let released: bool8 = selected[child];
                     let next_count: u64 = match released {
                         true -> {
                             out_order[emitted_count] = child;
@@ -1132,7 +1132,7 @@ machine emit_ready_releases(
 // previous-parent link per dependency. Both buffers can be reused.
 public machine order_reference_ends_heap(
     count: u64,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     dependencies: @[DepPair],
     slots: @mutable [ReleaseSlot],
     previous_parent: @mutable [u64],
@@ -1187,15 +1187,15 @@ public data CandidateEntry [copy] {
 }
 
 public data PositionLookup [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
 public data TableInsertResult [copy] {
     entry_count: u64;
     entry_index: u64;
-    replaced: bool;
-    applied: bool;
+    replaced: bool8;
+    applied: bool8;
 }
 
 public machine position_compare(
@@ -1348,7 +1348,7 @@ machine candidate_ends_monotonic_bounded(
     index: u64,
     min_end: u64,
     max_end: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && index <= count
     terminates by count - index {
     transition index < count {
@@ -1429,7 +1429,7 @@ public machine candidates_upsert_position(
     releases: @mutable [u64],
     target: PositionKey,
     group: @[u64],
-    append: bool
+    append: bool8
 ) -> TableInsertResult
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length {
@@ -1441,7 +1441,7 @@ public machine candidates_upsert_position(
         replaced: false,
         applied: false
     };
-    let found: bool = lookup.found && index < entry_count;
+    let found: bool8 = lookup.found && index < entry_count;
     let start: u64 = candidate_start(@entries[..], index);
     let end: u64 = match index < entry_count && lookup.found {
         true -> entries[index].candidate_end,
@@ -1697,14 +1697,14 @@ public data SegmentKey [copy] {
 }
 
 public data ResolvedSegmentHit [copy] {
-    found: bool;
-    has_resolved: bool;
+    found: bool8;
+    has_resolved: bool8;
     resolved_tag: u64;
 }
 
 public data ResolvedSegmentSliceMeta [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine resolved_segment_slice_meta_init(
@@ -1714,17 +1714,17 @@ public machine resolved_segment_slice_meta_init(
 
 public data ResolvedSegmentTable {
     keys: [SegmentKey; 24];
-    has_resolved: [bool; 24];
+    has_resolved: [bool8; 24];
     resolved_tags: [u64; 24];
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
     slots: [u64; 32];
 }
 
 machine segment_key_eq(
     left: SegmentKey,
     right: SegmentKey
-) -> bool {
+) -> bool8 {
     left.seg_len == right.seg_len && left.seg0 == right.seg0 && left.seg1 == right.seg1
 }
 
@@ -1771,7 +1771,7 @@ machine resolved_segment_place_slot_slices(
     entry_index: u64,
     slot_index: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length && entry_index < slots.length
     terminates by steps_remaining {
     match steps_remaining == 0u64 {
@@ -1792,7 +1792,7 @@ machine resolved_segment_promote_slices_loop(
     slots: @mutable [u64],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= keys.length && count <= slots.length && slots.length > 0u64 && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -1866,7 +1866,7 @@ machine resolved_segment_probe_slot_slices(
 public machine resolved_segment_lookup_slices(
     meta: @ResolvedSegmentSliceMeta,
     keys: @[SegmentKey],
-    has_resolved: @[bool],
+    has_resolved: @[bool8],
     resolved_tags: @[u64],
     slots: @[u64],
     key: SegmentKey
@@ -1919,13 +1919,13 @@ public machine resolved_segment_lookup_slices(
 public machine resolved_segment_insert_slices(
     meta: @mutable ResolvedSegmentSliceMeta,
     keys: @mutable [SegmentKey],
-    has_resolved: @mutable [bool],
+    has_resolved: @mutable [bool8],
     resolved_tags: @mutable [u64],
     slots: @mutable [u64],
     key: SegmentKey,
-    has_resolved_value: bool,
+    has_resolved_value: bool8,
     resolved_tag: u64
-) -> bool {
+) -> bool8 {
     let capacity: u64 = keys.length;
     match has_resolved.length == capacity && resolved_tags.length == capacity && meta.entry_count <= capacity {
         false -> false,
@@ -2018,14 +2018,14 @@ public machine resolved_segment_lookup(
 public machine resolved_segment_insert(
     table: @mutable ResolvedSegmentTable,
     key: SegmentKey,
-    has_resolved: bool,
+    has_resolved: bool8,
     resolved_tag: u64
-) -> bool {
+) -> bool8 {
     mutable meta: ResolvedSegmentSliceMeta = ResolvedSegmentSliceMeta {
         entry_count: table.entry_count,
         using_open_slots: table.using_open_slots
     };
-    let inserted: bool = resolved_segment_insert_slices(
+    let inserted: bool8 = resolved_segment_insert_slices(
         @mutable meta,
         @mutable table.keys[..],
         @mutable table.has_resolved[..],

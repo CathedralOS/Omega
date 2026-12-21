@@ -23,7 +23,7 @@ public data RankLookup [copy] {
 machine position_before(
     left: FlowPosition,
     right: FlowPosition
-) -> bool
+) -> bool8
     reaches none {
     left.block_id < right.block_id || (left.block_id == right.block_id && left.op_index < right.op_index)
 }
@@ -80,7 +80,7 @@ machine link_order(
     order: @[FlowPosition],
     links: @mutable [RankLink],
     rank: u64
-) -> bool
+) -> bool8
     requires rows.length == order.length && order.length == links.length && rank <= order.length
     reaches none
     terminates by order.length - rank {
@@ -106,12 +106,12 @@ public machine rank_table_build(
     rows: @[FlowPosition],
     order: @[FlowPosition],
     links: @mutable [RankLink]
-) -> bool
+) -> bool8
     reaches none {
     clear_links(links, 0u64);
     transition rows.length == order.length && rows.length == links.length {
         true -> {
-            let complete: bool = link_order(rows, order, links, 0u64);
+            let complete: bool8 = link_order(rows, order, links, 0u64);
             transition complete {
                 true -> true,
                 false -> {
@@ -248,7 +248,7 @@ machine dest_path_starts_with_slices_loop(
     full: @[u64],
     prefix: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires prefix.length <= full.length && i <= prefix.length
     reaches none
     terminates by prefix.length - i {
@@ -265,7 +265,7 @@ machine dest_path_starts_with_slices_loop(
 public machine dest_path_starts_with_slices(
     full: @[u64],
     prefix: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     match prefix.length > full.length {
         true -> false,
@@ -276,7 +276,7 @@ public machine dest_path_starts_with_slices(
 public machine dest_path_starts_with(
     full: DestPath,
     prefix: DestPath
-) -> bool
+) -> bool8
     reaches none {
     let f_len: u64 = match full.len > RD_MAX_SEGMENTS {
         true -> RD_MAX_SEGMENTS,
@@ -303,7 +303,7 @@ public data Destination [copy] {
 }
 
 public data DestinationInsert [copy] {
-    inserted: bool;
+    inserted: bool8;
     count: u64;
 }
 
@@ -342,7 +342,7 @@ public machine root_destinations_insert(
     rows: @mutable [Destination],
     count: u64,
     path: DestPath,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> DestinationInsert
     requires count <= rows.length
@@ -400,8 +400,8 @@ public machine root_destinations_insert(
 
 machine overlaps_strict_path(
     writes: DestinationWrites,
-    strong: bool
-) -> bool
+    strong: bool8
+) -> bool8
     reaches none {
     match writes {
         DestinationWrites::Strong { parameter as _parameter } -> true,
@@ -414,9 +414,9 @@ machine overlaps_strict_path(
 public machine root_destinations_accepts(
     rows: @[Destination],
     path: DestPath,
-    strong: bool,
+    strong: bool8,
     parameter: u64
-) -> bool
+) -> bool8
     reaches none {
     let position: u64 = lower_bound(rows, 0u64, rows.length, path);
     transition {
@@ -424,7 +424,7 @@ public machine root_destinations_accepts(
         ancestor_conflict(rows, path, strong, 0u64) -> false,
         position < rows.length && dest_path_cmp(rows[position].path, path) == 0i8 -> {
             let current: DestinationWrites = rows[position].writes;
-            let compatible: bool = match current {
+            let compatible: bool8 = match current {
                 DestinationWrites::Strong { parameter as existing } -> !strong && existing == parameter,
                 DestinationWrites::Weak { parameter as existing } -> !strong || existing == parameter,
                 DestinationWrites::MultipleWeak -> !strong
@@ -439,9 +439,9 @@ public machine root_destinations_accepts(
     machine ancestor_conflict(
         rows: @[Destination],
         path: DestPath,
-        strong: bool,
+        strong: bool8,
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= path.len
         reaches none
         terminates by path.len - length {
@@ -463,9 +463,9 @@ public machine root_destinations_accepts(
     machine descendant_conflict(
         rows: @[Destination],
         path: DestPath,
-        strong: bool,
+        strong: bool8,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         reaches none
         terminates by rows.length - index {
@@ -505,7 +505,7 @@ machine span_starts_with(
     segs: @[u64],
     full: DestPathSpan,
     prefix: DestPathSpan
-) -> bool
+) -> bool8
     reaches none {
     match full.seg_start <= segs.length && full.seg_len <= segs.length - full.seg_start && prefix.seg_start <= segs.length && prefix.seg_len <= segs.length - prefix.seg_start {
         false -> false,
@@ -521,7 +521,7 @@ machine span_rows_valid_and_sorted(
     rows: @[DestinationSpan],
     segs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     reaches none
     terminates by rows.length - idx {
@@ -532,7 +532,7 @@ machine span_rows_valid_and_sorted(
             match cur.seg_start <= segs.length && cur.seg_len <= segs.length - cur.seg_start {
                 false -> false,
                 true -> {
-                    let ordered: bool = match idx == 0u64 {
+                    let ordered: bool8 = match idx == 0u64 {
                         true -> true,
                         false -> span_cmp(segs, rows[idx - 1u64].path, cur) < 0i8
                     };
@@ -583,7 +583,7 @@ public machine root_destinations_insert_spans(
     count: u64,
     segs: @[u64],
     path: DestPathSpan,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> DestinationInsert
     requires count <= rows.length
@@ -649,9 +649,9 @@ public machine root_destinations_accepts_spans(
     rows: @[DestinationSpan],
     segs: @[u64],
     path: DestPathSpan,
-    strong: bool,
+    strong: bool8,
     parameter: u64
-) -> bool
+) -> bool8
     reaches none {
     transition !(path.seg_start <= segs.length && path.seg_len <= segs.length - path.seg_start && span_rows_valid_and_sorted(rows, segs, 0u64)) {
         true -> false,
@@ -661,7 +661,7 @@ public machine root_destinations_accepts_spans(
                 ancestor_conflict_spans(rows, segs, path, strong, 0u64) -> false,
                 position < rows.length && span_cmp(segs, rows[position].path, path) == 0i8 -> {
                     let current: DestinationWrites = rows[position].writes;
-                    let compatible: bool = match current {
+                    let compatible: bool8 = match current {
                         DestinationWrites::Strong { parameter as existing } -> !strong && existing == parameter,
                         DestinationWrites::Weak { parameter as existing } -> !strong || existing == parameter,
                         DestinationWrites::MultipleWeak -> !strong
@@ -677,9 +677,9 @@ public machine root_destinations_accepts_spans(
         rows: @[DestinationSpan],
         segs: @[u64],
         path: DestPathSpan,
-        strong: bool,
+        strong: bool8,
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= path.seg_len
         reaches none
         terminates by path.seg_len - length {
@@ -700,9 +700,9 @@ public machine root_destinations_accepts_spans(
         rows: @[DestinationSpan],
         segs: @[u64],
         path: DestPathSpan,
-        strong: bool,
+        strong: bool8,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         reaches none
         terminates by rows.length - index {

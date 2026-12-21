@@ -25,7 +25,7 @@ public data StagedOutputRow [copy] {
     kind: u8;
     rel_name: ByteSliceRef;
     content: ByteSliceRef;
-    executable: bool;
+    executable: bool8;
 }
 
 public data ManifestBuildResult [copy] {
@@ -36,14 +36,14 @@ public data ManifestBuildResult [copy] {
 }
 
 data WriteStep [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
 machine span_valid(
     span: ByteSliceRef,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     match span.offset <= pool_len {
         true -> span.len <= pool_len - span.offset,
         _ -> false
@@ -56,8 +56,7 @@ machine write_u8(
     val: u8
 ) -> WriteStep
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     transition pos == buf.length {
         true -> WriteStep { ok: false, next_pos: pos },
         _ -> {
@@ -76,8 +75,7 @@ machine write_slice(
     requires pos <= buf.length
     requires idx <= src.length
     ensures result.next_pos <= buf.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx == src.length {
         true -> WriteStep { ok: true, next_pos: pos },
         _ -> {
@@ -96,8 +94,7 @@ machine write_u64_le(
     val: u64
 ) -> WriteStep
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     let r0: WriteStep = write_u8(buf, pos, (val & 255u64) as u8);
     let r1: WriteStep = match r0.ok {
         true -> write_u8(buf, r0.next_pos, ((val >> 8) & 255u64) as u8),
@@ -141,7 +138,7 @@ public machine content_identity(
 data FileScanResult [copy] {
     status: u8;
     file_count: u64;
-    fits: bool;
+    fits: bool8;
 }
 
 // Pre-validates every row's kind, rel_name/content span bounds, and total framed
@@ -152,14 +149,13 @@ machine validate_and_measure_rows(
     row_len: u64,
     idx: u64,
     count: u64,
-    fits: bool,
+    fits: bool8,
     rem_bytes: u64
 ) -> FileScanResult
     requires row_len <= rows.length
     requires idx <= row_len
     requires count <= idx
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     transition idx < row_len {
         false -> FileScanResult { status: MANIFEST_OK, file_count: count, fits: fits },
         true -> {
@@ -194,12 +190,12 @@ machine validate_and_measure_rows(
                                             },
                                         _ -> {
                                             // Per-file framing: 8B name_len + rel_name.len + 8B content_len + 32B digest = 48 + rel_name.len
-                                            let fits_fixed: bool = fits && rem_bytes >= 48u64;
+                                            let fits_fixed: bool8 = fits && rem_bytes >= 48u64;
                                             let rem_after_fixed: u64 = match fits_fixed {
                                                 true -> rem_bytes - 48u64,
                                                 _ -> 0u64
                                             };
-                                            let next_fits: bool = fits_fixed && row.rel_name.len <= rem_after_fixed;
+                                            let next_fits: bool8 = fits_fixed && row.rel_name.len <= rem_after_fixed;
                                             let next_rem: u64 = match next_fits {
                                                 true -> rem_after_fixed - row.rel_name.len,
                                                 _ -> 0u64
@@ -224,8 +220,7 @@ machine write_pool_span(
     span: ByteSliceRef
 ) -> WriteStep
     requires pos <= buf.length
-    ensures result.next_pos <= buf.length
-{
+    ensures result.next_pos <= buf.length {
     transition span.offset <= pool.length {
         false -> WriteStep { ok: false, next_pos: pos },
         true -> {
@@ -242,8 +237,7 @@ machine hash_pool_span(
     span: ByteSliceRef
 ) -> [u8; 32]
     requires span.offset <= pool.length
-    requires span.len <= pool.length - span.offset
-{
+    requires span.len <= pool.length - span.offset {
     content_identity(@pool[span.offset..span.offset + span.len])
 }
 
@@ -259,8 +253,7 @@ machine write_file_entries(
     requires idx <= row_len
     requires pos <= buf.length
     ensures result.next_pos <= buf.length
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     transition idx == row_len {
         true -> WriteStep { ok: true, next_pos: pos },
         _ -> {
@@ -312,11 +305,10 @@ public machine build_completed_outputs_manifest(
     row_len: u64,
     out_manifest: @mutable [u8]
 ) -> ManifestBuildResult
-    requires row_len <= rows.length
-{
+    requires row_len <= rows.length {
     mutable out: ManifestBuildResult;
     // Header is 33B magic + 32B observation_id + 32B tree_digest + 8B file_count = 105 bytes.
-    let header_fits: bool = out_manifest.length >= 105u64;
+    let header_fits: bool8 = out_manifest.length >= 105u64;
     let body_rem: u64 = match header_fits {
         true -> out_manifest.length - 105u64,
         _ -> 0u64
@@ -385,7 +377,7 @@ public machine build_completed_outputs_manifest(
 
 // Mirrors `RetainedBuildOutputs::publish` single-publication guard.
 public machine check_publish_once(
-    already_published: bool
+    already_published: bool8
 ) -> u8 {
     transition already_published {
         true -> MANIFEST_ERR_ALREADY_PUBLISHED,

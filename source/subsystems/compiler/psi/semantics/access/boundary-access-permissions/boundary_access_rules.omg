@@ -7,7 +7,7 @@
 //   4 = Callable
 public machine non_address_scalar(
     scalar_kind: u64
-) -> bool {
+) -> bool8 {
     scalar_kind <= 2u64
 }
 
@@ -20,11 +20,11 @@ public machine non_address_scalar(
 //   5 = ReferenceOrViewOrNonPackedOrOpaque
 public data InlineTypeDecl [copy] {
     type_id: u64;
-    has_erased_lifetimes: bool;
+    has_erased_lifetimes: bool8;
     shape_kind: u64;
     scalar_kind: u64;
-    has_custom_storage: bool;
-    leaf_fields_inline_ok: bool;
+    has_custom_storage: bool8;
+    leaf_fields_inline_ok: bool8;
     child_a: u64;
     child_b: u64;
 }
@@ -48,7 +48,7 @@ machine includes_identity(
     scheduled: @[u64],
     identity: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= scheduled.length
     terminates by count {
     match {
@@ -103,7 +103,7 @@ machine check_scheduled_types(
     scheduled: @mutable [u64],
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires cursor <= scheduled.length && count <= scheduled.length
     terminates by scheduled.length - cursor {
     match {
@@ -127,7 +127,7 @@ public machine inline_data_with_scratch(
     declarations: @[InlineTypeDecl],
     root: u64,
     scheduled: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match root == 0u64 || scheduled.length == 0u64 {
         true -> false,
         false -> {
@@ -140,7 +140,7 @@ public machine inline_data_with_scratch(
 public machine inline_data_is_pure(
     decls: @[InlineTypeDecl],
     root: u64
-) -> bool {
+) -> bool8 {
     mutable scheduled: [u64; 32];
     inline_data_with_scratch(decls, root, @mutable scheduled[..])
 }
@@ -148,9 +148,9 @@ public machine inline_data_is_pure(
 // AccessOperation: 0 = Read, 1 = Write, 2 = CompoundMutation
 // FormalAccess: 0 = Owned, 1 = MutableBorrow, 2 = SharedBorrow, 3 = WriteOnlyBorrow
 public data ClassifiedBoundaryAccess [copy] {
-    ok: bool;
+    ok: bool8;
     operation: u64;
-    is_borrowed_byte_view: bool;
+    is_borrowed_byte_view: bool8;
 }
 
 // ArgShapeKind:
@@ -163,13 +163,13 @@ public data ClassifiedBoundaryAccess [copy] {
 public machine classify_closed_boundary_arg_access(
     formal_access: u64,
     arg_shape_kind: u64,
-    has_shared_mutation: bool
+    has_shared_mutation: bool8
 ) -> ClassifiedBoundaryAccess {
     transition (arg_shape_kind >= 5u64 || formal_access >= 4u64) {
         true -> ClassifiedBoundaryAccess { ok: false, operation: 0u64, is_borrowed_byte_view: false },
         false -> {
-            let shared_can_write: bool = arg_shape_kind == 0u64 || ((arg_shape_kind == 2u64 || arg_shape_kind == 4u64) && has_shared_mutation);
-            let is_bytes: bool = arg_shape_kind == 2u64;
+            let shared_can_write: bool8 = arg_shape_kind == 0u64 || ((arg_shape_kind == 2u64 || arg_shape_kind == 4u64) && has_shared_mutation);
+            let is_bytes: bool8 = arg_shape_kind == 2u64;
             transition (formal_access == 2u64 && (!shared_can_write)) {
                 true -> ClassifiedBoundaryAccess { ok: true, operation: 0u64, is_borrowed_byte_view: is_bytes },
                 false -> {
@@ -197,7 +197,7 @@ public data SliceRange [copy] {
 machine routed_rows_sorted_loop(
     rows: @[RoutedBodyRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= rows.length
     terminates by rows.length - idx {
     transition (idx >= rows.length) {
@@ -213,7 +213,7 @@ machine routed_rows_sorted_loop(
 
 machine routed_rows_non_decreasing(
     rows: @[RoutedBodyRow]
-) -> bool {
+) -> bool8 {
     transition (rows.length <= 1u64) {
         true -> true,
         false -> routed_rows_sorted_loop(rows, 1u64)
@@ -301,10 +301,10 @@ public machine routed_bodies_range(
 // Mirrors `boundary_accesses::witness_supplies_root` with early return on extra uses.
 public data WitnessOpRow [copy] {
     op_id: u64;
-    is_move_from_formal: bool;
+    is_move_from_formal: bool8;
     result_place: u64;
-    result_type_matches: bool;
-    uses_root_outside_forward: bool;
+    result_type_matches: bool8;
+    uses_root_outside_forward: bool8;
 }
 
 machine scan_witness_ops_loop(
@@ -312,15 +312,15 @@ machine scan_witness_ops_loop(
     forward_op_id: u64,
     root: u64,
     idx: u64,
-    from_formal: bool
-) -> bool
+    from_formal: bool8
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     transition (idx >= ops.length) {
         true -> from_formal,
         false -> {
             let op: WitnessOpRow = ops[idx];
-            let next_from: bool = from_formal || (op.is_move_from_formal && op.result_place == root && op.result_type_matches);
+            let next_from: bool8 = from_formal || (op.is_move_from_formal && op.result_place == root && op.result_type_matches);
             transition (op.op_id != forward_op_id && op.uses_root_outside_forward) {
                 true -> false,
                 false -> scan_witness_ops_loop(ops, forward_op_id, root, idx + 1u64, next_from)
@@ -331,15 +331,15 @@ machine scan_witness_ops_loop(
 
 public machine witness_supplies_root_check(
     formal_place: u64,
-    formal_owned: bool,
-    actual_owned: bool,
+    formal_owned: bool8,
+    actual_owned: bool8,
     actual_place: u64,
-    actual_path_empty: bool,
+    actual_path_empty: bool8,
     root: u64,
     forward_op_id: u64,
     ops: @[WitnessOpRow],
-    any_other_terminator_uses_root: bool
-) -> bool {
+    any_other_terminator_uses_root: bool8
+) -> bool8 {
     transition (formal_place == root) {
         true -> true,
         false -> {
@@ -367,27 +367,27 @@ public const MULTIPLICITY_LINEAR: u64 = 1u64;
 // otherwise the view's descriptor value access declaration governs.
 public machine inline_view_elements_admitted_with_scratch(
     declarations: @[InlineTypeDecl],
-    is_element_view: bool,
-    view_has_declared_access: bool,
-    descriptor_value_access_known: bool,
+    is_element_view: bool8,
+    view_has_declared_access: bool8,
+    descriptor_value_access_known: bool8,
     descriptor_value_access: u64,
     formal_access: u64,
     formal_multiplicity: u64,
     element_type_id: u64,
-    element_shared_mutation_is_none: bool,
-    has_query: bool,
+    element_shared_mutation_is_none: bool8,
+    has_query: bool8,
     target_access: u64,
     scheduled: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match !is_element_view || !has_query || formal_access >= 4u64 || target_access >= 4u64 || formal_multiplicity > MULTIPLICITY_LINEAR || !element_shared_mutation_is_none {
         true -> false,
         false -> {
-            let direct_mut_slice: bool = !view_has_declared_access && formal_access == FORMAL_ACCESS_MUTABLE_BORROW && formal_multiplicity == MULTIPLICITY_UNRESTRICTED;
-            let declared_matches: bool = match direct_mut_slice {
+            let direct_mut_slice: bool8 = !view_has_declared_access && formal_access == FORMAL_ACCESS_MUTABLE_BORROW && formal_multiplicity == MULTIPLICITY_UNRESTRICTED;
+            let declared_matches: bool8 = match direct_mut_slice {
                 true -> target_access == FORMAL_ACCESS_MUTABLE_BORROW,
                 false -> descriptor_value_access_known && descriptor_value_access == target_access
             };
-            let formal_matches: bool = formal_access == FORMAL_ACCESS_OWNED || formal_access == target_access;
+            let formal_matches: bool8 = formal_access == FORMAL_ACCESS_OWNED || formal_access == target_access;
             match formal_matches && declared_matches {
                 false -> false,
                 true -> inline_data_with_scratch(declarations, element_type_id, scheduled)
@@ -398,17 +398,17 @@ public machine inline_view_elements_admitted_with_scratch(
 
 public machine inline_view_elements_admitted(
     declarations: @[InlineTypeDecl],
-    is_element_view: bool,
-    view_has_declared_access: bool,
-    descriptor_value_access_known: bool,
+    is_element_view: bool8,
+    view_has_declared_access: bool8,
+    descriptor_value_access_known: bool8,
     descriptor_value_access: u64,
     formal_access: u64,
     formal_multiplicity: u64,
     element_type_id: u64,
-    element_shared_mutation_is_none: bool,
-    has_query: bool,
+    element_shared_mutation_is_none: bool8,
+    has_query: bool8,
     target_access: u64
-) -> bool {
+) -> bool8 {
     mutable scheduled: [u64; 32];
     inline_view_elements_admitted_with_scratch(
         declarations,

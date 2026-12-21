@@ -97,14 +97,14 @@ machine applied_subject(
 public machine selected(
     typed: @|side|::TypedSyntaxSideTable,
     target: u32
-) -> bool {
+) -> bool8 {
     target != 0 && typed.projection.machine_symbol != 0 && typed.projection.embed == target
 }
 
 public machine is_natural(
     typed: @|side|::TypedSyntaxSideTable,
     target: u32
-) -> bool {
+) -> bool8 {
     typed.projection.natural != 0 && |side|::type_kind(@typed.pool, target) == |side|::TY_KIND_DATA && |side|::type_data_a(@typed.pool, target) == typed.projection.natural
 }
 
@@ -119,7 +119,7 @@ public machine embedding(
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
     let first: u64 = call.arguments.start.arena_index as u64;
-    let ok: bool = match {
+    let ok: bool8 = match {
         call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
             false,
         first == 0 || first > tables.expressions.expression_handles.length || first >(tables.expressions.handle_count as u64) -> false,
@@ -149,14 +149,14 @@ machine integer_carrier(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     handle: |spans|::PageHandle,
     typed: @|side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let id: u64 = handle.arena_index as u64;
     transition id > 0 && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let ty: u32 = typed.expr_types[id - 1];
             let kind: u8 = |side|::type_kind(@typed.pool, ty);
-            let policy_int: bool = |side|::runtime_type(@typed.pool, ty).domain != 0;
+            let policy_int: bool8 = |side|::runtime_type(@typed.pool, ty).domain != 0;
             ty == |side|::TYPE_ADDRESS || kind == |side|::TY_KIND_INT || policy_int || |declared|::policy_integer_parameter(resolved, typed, ty)
         }
     }
@@ -197,7 +197,7 @@ public machine contract_operands_into(
 
 public machine integer_arithmetic(
     op: |exprs|::BinaryOperator
-) -> bool {
+) -> bool8 {
     op in |exprs|::BinaryOperator::Add || op in |exprs|::BinaryOperator::Subtract || op in |exprs|::BinaryOperator::Multiply
 }
 
@@ -209,7 +209,7 @@ public machine literals_into(
     tables: @|trees|::SyntaxTreeTables,
     handle: |spans|::PageHandle,
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition pending.length == 0u64 {
         true -> false,
         false -> {
@@ -223,7 +223,7 @@ public machine literals_into(
         pending: @mutable [u32],
         top: u64,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         terminates by fuel {
         transition {
             top == 0u64 -> true,
@@ -265,7 +265,7 @@ machine subject_field(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     handle: |spans|::PageHandle,
     typed: @|side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let id: u64 = handle.arena_index as u64;
     transition {
         id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.member_fields.length || id > typed.expr_types.length ->
@@ -273,7 +273,7 @@ machine subject_field(
         _ -> {
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
             let ty: u32 = typed.expr_types[id - 1];
-            let unsigned: bool = ty == |side|::TYPE_U8 || ty == |side|::TYPE_U16 || ty == |side|::TYPE_U32 || ty == |side|::TYPE_U64 || ty == |side|::TYPE_ADDRESS;
+            let unsigned: bool8 = ty == |side|::TYPE_U8 || ty == |side|::TYPE_U16 || ty == |side|::TYPE_U32 || ty == |side|::TYPE_U64 || ty == |side|::TYPE_ADDRESS;
             match node {
                 |exprs|::ExpressionNode::Member { value } -> {
                     let root: u64 = value.receiver.arena_index as u64;
@@ -292,7 +292,7 @@ machine parameter(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
     owner: u32
-) -> bool {
+) -> bool8 {
     transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> {
@@ -307,7 +307,7 @@ public machine sum(
     expression: |exprs|::TableBinaryExpression,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     typed.projection.machine_symbol != 0 && expression.operator in |exprs|::BinaryOperator::Add && expression.policy == |numeric|::ARITH_EXACT
         && left == right && |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER
 }

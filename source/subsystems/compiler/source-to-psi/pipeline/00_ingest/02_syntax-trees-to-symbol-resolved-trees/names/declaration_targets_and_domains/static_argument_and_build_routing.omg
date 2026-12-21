@@ -42,7 +42,7 @@ public const BINDER_KIND_PROOF: u8 = 4u8;
 public const BINDER_KIND_IMPLEMENTATION: u8 = 5u8;
 
 public data StaticArgResolutionInputs [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     role: u8;
     // Unqualified machine-scoped bindings
     machine_type_param: u32;
@@ -68,12 +68,12 @@ public data RoleBinderEntry [copy] {
     symbol: u32;
     name_hash: u64;
     kind: u8;
-    introduces_type: bool;
+    introduces_type: bool8;
 }
 
 public data RoleArgOutcome [copy] {
     selected_symbol: u32;
-    consulted_runtime_subject: bool;
+    consulted_runtime_subject: bool8;
 }
 
 public data ScopeChainNode [copy] {
@@ -196,7 +196,7 @@ public machine resolve_static_machine_argument(
 // Mirrors `calls.rs::assign_call_machine_argument_symbols` operand dispatch.
 public machine route_call_machine_argument(
     build_op: u8,
-    is_layout_query: bool,
+    is_layout_query: bool8,
     arg_index: u64
 ) -> u8 {
     match build_op == BUILD_OP_NONE {
@@ -219,7 +219,7 @@ public machine route_call_machine_argument(
                                         false -> ROUTE_REPRESENTATION_CONFORMANCE
                                     },
                                 false -> {
-                                    let allow_family: bool = (build_op == BUILD_OP_PROVIDER_SELECTION || build_op == BUILD_OP_PROVIDER_EXPORT
+                                    let allow_family: bool8 = (build_op == BUILD_OP_PROVIDER_SELECTION || build_op == BUILD_OP_PROVIDER_EXPORT
                                         || build_op == BUILD_OP_PROVIDER_READINESS || build_op == BUILD_OP_BOUNDARY_ACCEPTANCE) && arg_index == 0u64;
                                     match allow_family {
                                         true -> ROUTE_PROVIDER_ALLOW_FAMILY,
@@ -235,7 +235,7 @@ public machine route_call_machine_argument(
 machine binder_matches_role(
     entry: RoleBinderEntry,
     role: u8
-) -> bool {
+) -> bool8 {
     match role == ROLE_TYPE {
         true -> entry.introduces_type,
         false ->
@@ -279,9 +279,9 @@ machine find_role_binder(
 // for a single-segment unapplied name.
 public machine resolve_role_argument(
     binders: @[RoleBinderEntry],
-    is_single_segment: bool,
-    has_application: bool,
-    has_valid_subjects: bool,
+    is_single_segment: bool8,
+    has_application: bool8,
+    has_valid_subjects: bool8,
     name_hash: u64,
     role: u8,
     runtime_subject_sym: u32,
@@ -347,7 +347,7 @@ machine walk_proposition_scope_chain(
 public machine resolve_proposition_binder_argument(
     scopes: @[ScopeChainNode],
     start_scope_idx: u32,
-    is_single_segment: bool,
+    is_single_segment: bool8,
     concrete_type_sym: u32,
     static_declaration_sym: u32
 ) -> u32 {

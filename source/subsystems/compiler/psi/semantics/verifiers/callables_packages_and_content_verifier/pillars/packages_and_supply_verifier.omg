@@ -28,24 +28,24 @@ public data PackageOpeningRestorationOwnedScalarConfig [copy] {
     opening_projection: |package_opening|::ProjectionCheckInput;
     opening_invocation_arg: |package_opening|::OpenedInvocationArg;
     opening_witness_preserve_op: |package_versions|::WitnessPreserveOp;
-    opening_same_block: bool;
+    opening_same_block: bool8;
     opening_read_ordinal: u32;
     opening_use_ordinal: u32;
     restoration_field_opening: |restoration_fields|::FieldOpeningInput;
-    restoration_schemas_empty: bool;
-    restoration_is_release_ref_hidden_field: bool;
+    restoration_schemas_empty: bool8;
+    restoration_is_release_ref_hidden_field: bool8;
     restoration_event_kind: u8;
-    restoration_has_checked_store_type: bool;
-    restoration_path_empty: bool;
-    restoration_has_hidden_member: bool;
+    restoration_has_checked_store_type: bool8;
+    restoration_path_empty: bool8;
+    restoration_has_hidden_member: bool8;
     restoration_member_access: u8;
-    restoration_member_has_runtime_index: bool;
+    restoration_member_has_runtime_index: bool8;
     restoration_member_record: u64;
-    restoration_path_ends_with_referent: bool;
-    restoration_carrier_has_field_tail: bool;
+    restoration_path_ends_with_referent: bool8;
+    restoration_carrier_has_field_tail: bool8;
     restoration_location_root: u64;
-    restoration_homes_found: bool;
-    restoration_any_home_runtime_index: bool;
+    restoration_homes_found: bool8;
+    restoration_any_home_runtime_index: bool8;
     owned_write_spec: |package_owned|::OwnedWriteSpec;
     owned_place_count: u64;
     owned_cut_count: u64;
@@ -57,7 +57,7 @@ public data PackageOpeningRestorationOwnedScalarConfig [copy] {
 public data PackageWitnessesAndSupplyScalarConfig [copy] {
     witness_use_opening_index: u64;
     witness_use_operation_id: u64;
-    witness_use_copy_observed: bool;
+    witness_use_copy_observed: bool8;
     witness_store_check: |package_witnesses|::StoreCheckInput;
     supply_contract_mask: u64;
     supply_declaration: |supply_issuance|::CheckedMachineDeclRow;
@@ -106,20 +106,20 @@ public machine verify_catalog_construction_and_paths(
     catalog_projected: @mutable [|package_catalog|::ProjectedOrigin],
 
     construction_witnesses: @[u64],
-    construction_witness_resolved: @[bool],
+    construction_witness_resolved: @[bool8],
     construction_abstract_types: @[u64],
     construction_openings: @[|package_construction|::OpeningWitnessRow],
     construction_declared_fields: @[|package_construction|::DeclaredFieldRow],
     construction_supplied_inits: @[|package_construction|::SuppliedInitRow],
     field_path_types: @[|package_field_paths|::TypeDecl],
     field_path_fields: @[|package_field_paths|::FieldDecl],
-    field_path_active_public_scratch: @mutable [bool],
+    field_path_active_public_scratch: @mutable [bool8],
     field_path_work_scratch: @mutable [|package_field_paths|::WorkFrame],
     field_path_pairs_scratch: @mutable [|package_field_paths|::PathPair],
     field_path_pool_scratch: @mutable [|package_field_paths|::PathSeg],
     field_path_array_quals: @[|package_field_paths|::ProjectedQual],
-    field_path_common_domains_scratch: @mutable [bool],
-    field_path_index_domains_scratch: @mutable [bool]
+    field_path_common_domains_scratch: @mutable [bool8],
+    field_path_index_domains_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
     transition construction_witnesses.length != construction_witness_resolved.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 1u64),
@@ -134,7 +134,7 @@ public machine verify_catalog_construction_and_paths(
             transition catalog_status != |package_catalog|::CAT_OK {
                 true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CATALOG_INVALID, catalog_status as u64),
                 false -> {
-                    let subst_ok: bool = |package_catalog|::bind_witness_substitution(
+                    let subst_ok: bool8 = |package_catalog|::bind_witness_substitution(
                         catalog_types,
                         catalog_opened_witnesses,
                         catalog_subst_pairs,
@@ -233,7 +233,7 @@ public machine verify_opening_restoration_and_owned(
     restoration_establish_sites: @[|restoration_homes|::EstablishSiteRow],
     restoration_call_write_args: @[|restoration_homes|::CallWriteArgRow],
     owned_reach_links: @[|package_owned|::ReachLink],
-    owned_seen_scratch: @mutable [bool]
+    owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
     let proj_result: |package_opening|::ProjectionCheckResult = |package_opening|::validate_package_projection(config.opening_projection);
     transition !proj_result.ok {
@@ -243,11 +243,11 @@ public machine verify_opening_restoration_and_owned(
             transition !arg_result.ok {
                 true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, arg_result.role as u64),
                 false -> {
-                    let witness_preserved: bool = |package_versions|::preserves_package_witness_op(config.opening_witness_preserve_op);
+                    let witness_preserved: bool8 = |package_versions|::preserves_package_witness_op(config.opening_witness_preserve_op);
                     transition !witness_preserved {
                         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_NOT_PRESERVED, 1u64),
                         false -> {
-                            let version_preserved: bool = |package_versions|::same_block_between_preserves_version(
+                            let version_preserved: bool8 = |package_versions|::same_block_between_preserves_version(
                                 config.opening_same_block,
                                 config.opening_read_ordinal,
                                 config.opening_use_ordinal,
@@ -256,7 +256,7 @@ public machine verify_opening_restoration_and_owned(
                             transition !version_preserved {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_VERSION_NOT_PRESERVED, config.opening_use_ordinal as u64),
                                 false -> {
-                                    let _needs_opening: bool = |restoration_fields|::field_needs_opening(config.restoration_field_opening);
+                                    let _needs_opening: bool8 = |restoration_fields|::field_needs_opening(config.restoration_field_opening);
                                     let access_status: u8 = |restoration_fields|::check_field_accesses(
                                         config.restoration_schemas_empty,
                                         config.restoration_is_release_ref_hidden_field,
@@ -267,7 +267,7 @@ public machine verify_opening_restoration_and_owned(
                                     transition access_status != |restoration_fields|::ACCESS_CHECK_OK {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED, access_status as u64),
                                         false -> {
-                                            let homes_resolved: bool = |restoration_homes|::resolve_local_mutable_field_homes(
+                                            let homes_resolved: bool8 = |restoration_homes|::resolve_local_mutable_field_homes(
                                                 config.restoration_schemas_empty,
                                                 config.restoration_path_empty,
                                                 config.restoration_has_hidden_member,
@@ -283,7 +283,7 @@ public machine verify_opening_restoration_and_owned(
                                                         config.restoration_member_record
                                                     ),
                                                 false -> {
-                                                    let writes_resolved: bool = |restoration_homes|::local_call_write_origins_resolved(
+                                                    let writes_resolved: bool8 = |restoration_homes|::local_call_write_origins_resolved(
                                                         config.restoration_schemas_empty,
                                                         config.restoration_path_ends_with_referent,
                                                         config.restoration_carrier_has_field_tail,
@@ -364,7 +364,7 @@ public machine verify_witnesses_and_supply(
     supply_candidates: @[|supply_issuance|::ProviderCandidateRow],
     supply_formal_rows: @[|supply_package_issuance|::FormalParamRow],
     supply_owned_nodes: @[|supply_owned|::OwnedOriginNode],
-    supply_owned_seen_scratch: @mutable [bool]
+    supply_owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
     transition supply_machine_initial_rows.length > supply_service_reach_rows_scratch.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 3u64),
@@ -437,7 +437,7 @@ public machine verify_witnesses_and_supply(
                                                                         propagate_status as u64
                                                                     ),
                                                                 false -> {
-                                                                    let issuance_authorized: bool = |supply_issuance|::issuer_route_authorizes(
+                                                                    let issuance_authorized: bool8 = |supply_issuance|::issuer_route_authorizes(
                                                                         config.supply_declaration,
                                                                         config.supply_issuance_route,
                                                                         supply_conformances,
@@ -452,7 +452,7 @@ public machine verify_witnesses_and_supply(
                                                                                 config.supply_issuance_route.issuer_declaration_id as u64
                                                                             ),
                                                                         false -> {
-                                                                            let route_authorized: bool = |supply_package_issuance|::issuer_route_authorizes(config.supply_route_check);
+                                                                            let route_authorized: bool8 = |supply_package_issuance|::issuer_route_authorizes(config.supply_route_check);
                                                                             transition !route_authorized {
                                                                                 true ->
                                                                                     |refusals|::refused(

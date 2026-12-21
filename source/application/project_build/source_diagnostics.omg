@@ -14,7 +14,7 @@ use {wire}/codec_bytes.omg as wire;
 
 public machine report_error(
     message: @[u8],
-    verbose: bool
+    verbose: bool8
 )
     reaches |process|::StandardError {
     mutable rendered: [u8; 68608];
@@ -47,7 +47,7 @@ public machine join_message(
 public machine report_machine_selection(
     requested: @[u8],
     reason: @[u8],
-    verbose: bool
+    verbose: bool8
 )
     reaches |process|::StandardError {
     mutable message: [u8; 4608];
@@ -62,7 +62,7 @@ public machine report_preparation(
     failure: |staged|::Preparation,
     entry: @[u8],
     path: @[u8],
-    verbose: bool
+    verbose: bool8
 )
     reaches |process|::StandardError {
     mutable message: [u8; 12288];
@@ -205,7 +205,7 @@ public machine report_resolution(
     path: @[u8],
     package_name: @[u8],
     location: Position
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
     transition {
@@ -232,7 +232,7 @@ machine render(
     path: @[u8],
     package_name: @[u8],
     location: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let missing: @[u8] = name_text(pool, unknown);
     let label: @[u8] = name_text(pool, owner);
@@ -341,7 +341,7 @@ public machine report_type(
     path: @[u8],
     package_name: @[u8],
     position: Position
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     transition refusal.evidence {
         |types|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> {
@@ -452,7 +452,7 @@ machine report_body(
     path: @[u8],
     package_name: @[u8],
     position: Position
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let owner: @[u8] = symbol_text(table, refusal.body_symbol);
     let local: @[u8] = symbol_text(table, refusal.binding_symbol);
@@ -482,10 +482,10 @@ machine report_refinement(
     path: @[u8],
     package_name: @[u8],
     position: Position
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let name: @[u8] = symbol_text(table, refusal.requirement_symbol);
-    let blocking: bool = refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING;
+    let blocking: bool8 = refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING;
     transition {
         !blocking && refusal.kind != |types|::TYPE_REFUSAL_REFINED_SUSPENSION -> false,
         name.length == 0 || position.length == 0 || position.length > position.bytes.length -> false,
@@ -621,7 +621,7 @@ public machine report_requires(
     path: @[u8],
     package_name: @[u8],
     location: Position
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     transition refusal.evidence {
         |verdict|::RefusalEvidence::Requires { callee, range_parameter } -> {
@@ -648,7 +648,7 @@ public machine report_exit(
     path: @[u8],
     package_name: @[u8],
     location: Position
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let block: u64 = refusal.block_index as u64;
     let owner: @[u8] = machine_name(workspace, refusal.machine_index);
@@ -681,7 +681,7 @@ public machine report_operation(
     path: @[u8],
     package_name: @[u8],
     location: Position
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let program: @|ir|::LoweredProgram = @workspace.lowered;
     let id: u64 = refusal.inst_index as u64;
@@ -696,7 +696,7 @@ public machine report_operation(
             let owner: @[u8] = machine_name(workspace, refusal.machine_index);
             let local: u64 = program.origins[id - 1].initializer as u64;
             let body: |ir|::LoweredBlock = program.blocks[block - 1];
-            let arithmetic: bool = refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+            let arithmetic: bool8 = refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
             let prefix: @[u8] = match arithmetic {
                 true -> "exact arithmetic in machine `",
                 false -> "cannot prove operation safety in machine `"
@@ -773,7 +773,7 @@ machine report_named(
     path: @[u8],
     package_name: @[u8],
     location: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let label: |wire|::WriteResult = |wire|::write_bytes(message, count, name);
     let tail: |wire|::WriteResult = |wire|::write_bytes(message, label.next_pos, suffix);

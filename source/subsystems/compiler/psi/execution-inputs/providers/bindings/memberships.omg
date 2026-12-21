@@ -30,8 +30,8 @@ public data EstablishmentRouteEntry [copy] {
     kind: u8;
     declaration_identity: u32;
     route_identity: u32;
-    declaration_is_invocation_local: bool;
-    route_is_invocation_local: bool;
+    declaration_is_invocation_local: bool8;
+    route_is_invocation_local: bool8;
 }
 
 public data StructuralDomainEntry [copy] {
@@ -40,21 +40,21 @@ public data StructuralDomainEntry [copy] {
     identity: u32;
     carrier: u32;
     carrier_identity: u32;
-    complete_predicate_theory: bool;
-    has_predicate: bool;
-    predicate_observes_no_storage: bool;
+    complete_predicate_theory: bool8;
+    has_predicate: bool8;
+    predicate_observes_no_storage: bool8;
     predicate_hash: u64;
-    has_byte_predicate: bool;
+    has_byte_predicate: bool8;
     byte_predicate_hash: u64;
-    has_content_projection: bool;
+    has_content_projection: bool8;
     content_projection_hash: u64;
-    has_access_policy: bool;
+    has_access_policy: bool8;
     access_policy_hash: u64;
-    has_required_memberships: bool;
+    has_required_memberships: bool8;
     required_count: u64;
     required_semantic_domains: [u32; 4];
     // `false` = unrestricted issuance (`None`); `true` with `route_count == 0` = explicit empty denial (`Some([])`).
-    has_establishment_routes: bool;
+    has_establishment_routes: bool8;
     route_count: u64;
     routes: [EstablishmentRouteEntry; 4];
 }
@@ -69,7 +69,7 @@ public data BoundaryResultSpec [copy] {
     kind: u8;
     scalar_contract_hash: u64;
     structural_type: u32;
-    has_projected_qualifications: bool;
+    has_projected_qualifications: bool8;
     qualification_count: u64;
     qualifications: [u32; 8];
 }
@@ -96,13 +96,13 @@ public data IndexPair [copy] {
 }
 
 data FindResult [copy] {
-    found: bool;
-    ambiguous: bool;
+    found: bool8;
+    ambiguous: bool8;
     index: u64;
 }
 
 data PushParentsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -137,7 +137,7 @@ machine find_required_domain_slice(
         carrier: u32,
         semantic_domain: u32,
         i: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> FindResult
         requires count <= domains.length && i <= count
@@ -169,7 +169,7 @@ public machine has_valid_required_closure_slice(
     stack_idx: @mutable [u64],
     stack_child: @mutable [u64],
     max_steps: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length
         && root_idx < domain_count
         && domain_count <= visited.length
@@ -195,7 +195,7 @@ public machine has_valid_required_closure_slice(
         stack_child: @mutable [u64],
         top: u64,
         steps_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires domain_count <= domains.length
             && domain_count <= visited.length
             && domain_count <= stack_idx.length
@@ -276,7 +276,7 @@ public machine has_valid_required_closure_slice(
 public machine has_valid_required_closure(
     module: @DomainModuleView,
     root_idx: u64
-) -> bool
+) -> bool8
     requires root_idx < MAX_DOMAINS {
     match module.domain_count > MAX_DOMAINS || root_idx >= module.domain_count {
         true -> false,
@@ -300,7 +300,7 @@ public machine has_valid_required_closure(
 machine route_is_valid(
     ids: @|prov|::IdentityTable,
     route: EstablishmentRouteEntry
-) -> bool {
+) -> bool8 {
     match route.declaration_is_invocation_local || route.route_is_invocation_local {
         true -> false,
         _ ->
@@ -318,7 +318,7 @@ machine routes_equal_entry(
     a: EstablishmentRouteEntry,
     right_ids: @|prov|::IdentityTable,
     b: EstablishmentRouteEntry
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && |prov|::identity_tables_same_nonempty(left_ids, a.declaration_identity, right_ids, b.declaration_identity) && |prov|::identity_tables_same_nonempty(
         left_ids,
         a.route_identity,
@@ -334,7 +334,7 @@ machine same_establishment_routes(
     source: StructuralDomainEntry,
     right_ids: @|prov|::IdentityTable,
     target: StructuralDomainEntry
-) -> bool {
+) -> bool8 {
     match source.has_establishment_routes != target.has_establishment_routes {
         true -> false,
         _ ->
@@ -344,7 +344,7 @@ machine same_establishment_routes(
                     match source.route_count != target.route_count || source.route_count > MAX_ROUTES {
                         true -> false,
                         _ -> {
-                            mutable used: [bool; 4];
+                            mutable used: [bool8; 4];
                             match_routes(left_ids, source, right_ids, target, @mutable used[..], 0u64)
                         }
                     }
@@ -356,9 +356,9 @@ machine same_establishment_routes(
         source: StructuralDomainEntry,
         right_ids: @|prov|::IdentityTable,
         target: StructuralDomainEntry,
-        used: @mutable [bool],
+        used: @mutable [bool8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires source.route_count <= MAX_ROUTES && target.route_count == source.route_count && i <= source.route_count && used.length >= MAX_ROUTES
         terminates by source.route_count - i {
         transition i < source.route_count {
@@ -382,9 +382,9 @@ machine same_establishment_routes(
         s_route: EstablishmentRouteEntry,
         right_ids: @|prov|::IdentityTable,
         target: StructuralDomainEntry,
-        used: @mutable [bool],
+        used: @mutable [bool8],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires target.route_count <= MAX_ROUTES && j <= target.route_count && used.length >= MAX_ROUTES
         terminates by target.route_count - j {
         transition j < target.route_count {
@@ -408,8 +408,8 @@ public machine same_domain_definition_slice(
     source: StructuralDomainEntry,
     right_ids: @|prov|::IdentityTable,
     target: StructuralDomainEntry
-) -> bool {
-    let basic_ok: bool = source.has_establishment_routes == target.has_establishment_routes && source.has_access_policy == target.has_access_policy
+) -> bool8 {
+    let basic_ok: bool8 = source.has_establishment_routes == target.has_establishment_routes && source.has_access_policy == target.has_access_policy
         && (!source.has_access_policy || source.access_policy_hash == target.access_policy_hash) && source.complete_predicate_theory && target.complete_predicate_theory
         && source.has_predicate && target.has_predicate && source.predicate_observes_no_storage && target.predicate_observes_no_storage && source.predicate_hash == target.predicate_hash
         && source.has_byte_predicate == target.has_byte_predicate && (!source.has_byte_predicate || source.byte_predicate_hash == target.byte_predicate_hash)
@@ -417,7 +417,7 @@ public machine same_domain_definition_slice(
     match !basic_ok {
         true -> false,
         _ -> {
-            let names_ok: bool = |prov|::identity_tables_same_nonempty(left_ids, source.identity, right_ids, target.identity) && |prov|::identity_tables_same_nonempty(
+            let names_ok: bool8 = |prov|::identity_tables_same_nonempty(left_ids, source.identity, right_ids, target.identity) && |prov|::identity_tables_same_nonempty(
                 left_ids,
                 source.carrier_identity,
                 right_ids,
@@ -436,7 +436,7 @@ public machine same_domain_definition(
     source: StructuralDomainEntry,
     right: @DomainModuleView,
     target: StructuralDomainEntry
-) -> bool {
+) -> bool8 {
     same_domain_definition_slice(@left.identities, source, @right.identities, target)
 }
 
@@ -456,7 +456,7 @@ public machine same_domain_slice(
     pending_scratch: @mutable [IndexPair],
     paired_scratch: @mutable [DomainPair],
     max_steps: u64
-) -> bool
+) -> bool8
     requires left_count <= left_domains.length
         && right_count <= right_domains.length
         && source_idx < left_count
@@ -498,7 +498,7 @@ public machine same_domain_slice(
         s_id: u32,
         t_id: u32,
         i: u64,
-        found_exact: bool
+        found_exact: bool8
     ) -> u8
         requires paired_count <= paired.length && i <= paired_count
         terminates by paired_count - i {
@@ -530,7 +530,7 @@ public machine same_domain_slice(
         right_count: u64,
         target: StructuralDomainEntry,
         j: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> FindResult
         requires right_count <= right_domains.length && target.required_count <= MAX_REQUIRED_PARENTS && j <= target.required_count
@@ -541,7 +541,7 @@ public machine same_domain_slice(
                 match cand.found && !cand.ambiguous && cand.index < right_count {
                     true -> {
                         let parent: StructuralDomainEntry = right_domains[cand.index];
-                        let same_id: bool = |prov|::identity_tables_same_nonempty(left_ids, source_parent.identity, right_ids, parent.identity);
+                        let same_id: bool8 = |prov|::identity_tables_same_nonempty(left_ids, source_parent.identity, right_ids, parent.identity);
                         match same_id {
                             true ->
                                 match seen {
@@ -645,7 +645,7 @@ public machine same_domain_slice(
         paired: @mutable [DomainPair],
         paired_count: u64,
         steps_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires left_count <= left_domains.length && right_count <= right_domains.length && pending_count <= pending.length && paired_count <= paired.length
         terminates by steps_remaining {
         transition pending_count > 0u64 {
@@ -740,7 +740,7 @@ public machine same_domain(
     source_idx: u64,
     right: @DomainModuleView,
     target_idx: u64
-) -> bool
+) -> bool8
     requires source_idx < MAX_DOMAINS && target_idx < MAX_DOMAINS {
     match left.domain_count > MAX_DOMAINS || right.domain_count > MAX_DOMAINS || source_idx >= left.domain_count || target_idx >= right.domain_count {
         true -> false,
@@ -827,7 +827,7 @@ public machine admit_memberships_slice(
                     match source_required.length == 0u64 && target_required.length == 0u64 {
                         true -> res,
                         _ -> {
-                            let mapped_ok: bool = map_required(source_required, @dst[0u64..res.binding_count], mapped_scratch, 0u64);
+                            let mapped_ok: bool8 = map_required(source_required, @dst[0u64..res.binding_count], mapped_scratch, 0u64);
                             match !mapped_ok {
                                 true -> AdmitMembershipsResult { status: MEM_ERR_THEORIES_DIFFER, binding_count: 0u64 },
                                 _ -> {
@@ -863,7 +863,7 @@ public machine admit_memberships_slice(
         paired_scratch: @mutable [DomainPair],
         max_steps: u64,
         j: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> FindResult
         requires src_count <= source_domains.length
@@ -1112,7 +1112,7 @@ public machine admit_memberships_slice(
         bindings: @[|comp|::MembershipMapEntry],
         mapped: @mutable [u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires source_required.length <= mapped.length && i <= source_required.length
         terminates by source_required.length - i {
         transition i < source_required.length {
@@ -1134,7 +1134,7 @@ public machine admit_memberships_slice(
         xs: @[u32],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= xs.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -1239,7 +1239,7 @@ public machine admit_memberships_slice(
         a: @[u32],
         b: @[u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         terminates by a.length - i {
         match a.length != b.length {

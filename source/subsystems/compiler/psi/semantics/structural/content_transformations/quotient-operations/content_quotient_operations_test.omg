@@ -7,7 +7,7 @@ public trait ContentQuotientOperationsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -21,17 +21,17 @@ machine assert_true(
 machine mk_op(
     op_id: u64,
     kind: u64,
-    has_struct: bool,
+    has_struct: bool8,
     res_place: u64,
     res_sty: u64,
-    res_unres: bool,
-    res_clean: bool,
-    has_scalar: bool,
+    res_unres: bool8,
+    res_clean: bool8,
+    has_scalar: bool8,
     res_val: u64,
     res_vty: u64,
     src_place: u64,
     src_val: u64,
-    path_empty: bool,
+    path_empty: bool8,
     callee: u64,
     use_a: u64,
     use_b: u64

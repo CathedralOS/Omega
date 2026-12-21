@@ -17,7 +17,7 @@ public trait BundledConsumptionTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -201,13 +201,13 @@ machine product(
 machine copy(
     input: @[u8],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |views|::view_copy_slice(input, |views|::FieldSpan { offset: 0, length: input.length }, out).ok
 }
 
 machine start_union(
     work: @mutable |consumed|::Workspace
-) -> bool {
+) -> bool8 {
     mutable selection: |sources|::SourceSelection;
     selection.kind = |sources|::SEL_ALL;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
@@ -323,7 +323,7 @@ machine build_inputs(
     files: @mutable [|custody|::SourceFile],
     pool: @mutable [u8],
     selection: @mutable |sources|::SourceSelection,
-    include_unsafe: bool
+    include_unsafe: bool8
 ) -> |prelude|::PreparedSources {
     mutable requests: |imports|::EntryImports;
     requests.edges[0] = |imports|::Occurrence {

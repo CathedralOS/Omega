@@ -11,7 +11,7 @@ public trait CallsAndComponentsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -25,7 +25,7 @@ machine assert_true(
 public machine test_direct_call_roles_and_provider_partition()
     satisfies CallsAndComponentsTests::run
     crashes? Trap {
-    let role_ok: bool = |cd|::direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK && |cd|::direct_call_role_matches(
+    let role_ok: bool8 = |cd|::direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK && |cd|::direct_call_role_matches(
         |cd|::ROLE_STRUCTURAL,
         |cd|::ROLE_UNIT
     ) == |cd|::ROLE_MISSING_STRUCTURAL_RESULT && |cd|::direct_call_role_matches(|cd|::ROLE_SCALAR, |cd|::ROLE_UNIT) == |cd|::ROLE_MALFORMED;
@@ -597,7 +597,7 @@ machine fill_twelve_byte_view_args(
     match arg_index < total_args {
         false -> {},
         true -> {
-            let is_mutable: bool = (arg_index % 2u64) == 1u64;
+            let is_mutable: bool8 = (arg_index % 2u64) == 1u64;
             let access_mode: u8 = match is_mutable {
                 true -> |carg|::ACCESS_MUTABLE_BORROW,
                 false -> |carg|::ACCESS_SHARED_BORROW
@@ -790,7 +790,7 @@ public machine test_component_arguments_unbounded_slices()
 
     // 2. Establish 10 byte bindings + 1 opaque host atom into unbounded child slices (> legacy 8).
     mutable bound_byte_places_12: [u64; 12];
-    mutable bound_byte_mutable_12: [bool; 12];
+    mutable bound_byte_mutable_12: [bool8; 12];
     mutable lent_atom_places_12: [u64; 12];
     mutable lent_atom_ids_12: [u64; 12];
     let child_summary: |carg|::ChildComponentBindingsSummary = |cc_ep|::cc_establish_lent_inputs_slices(
@@ -1080,7 +1080,7 @@ public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
         byte_view_access: 0u8
     };
     mutable out_bp: [u64; 2] = [777u64, 778u64];
-    mutable out_bm: [bool; 2] = [true, true];
+    mutable out_bm: [bool8; 2] = [true, true];
     mutable out_lp: [u64; 2] = [888u64, 889u64];
     mutable out_li: [u64; 2] = [999u64, 1000u64];
     let forged_res: |carg|::ChildComponentBindingsSummary = |carg|::establish_lent_inputs_slices(

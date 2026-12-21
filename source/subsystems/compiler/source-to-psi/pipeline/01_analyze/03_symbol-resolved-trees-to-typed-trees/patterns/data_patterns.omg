@@ -37,8 +37,8 @@ public const HEAD_ERR_SUBJECT_NOT_SUM: u8 = 7u8;
 public data DeclaredField [copy] {
     symbol: u32;
     name_id: u32;
-    exact_owner: bool;
-    is_variant: bool;
+    exact_owner: bool8;
+    is_variant: bool8;
 }
 
 public data DataDefSummary [copy] {
@@ -57,7 +57,7 @@ public data PatternRowInput [copy] {
 public data ResolvedFieldRow [copy] {
     field_symbol: u32;
     action: u8;
-    written: bool;
+    written: bool8;
 }
 
 public data DefinedRecordCheck [copy] {
@@ -80,7 +80,7 @@ public data HeadCheckResult [copy] {
 machine bit_is_set(
     mask: u64,
     pos: u64
-) -> bool {
+) -> bool8 {
     match pos < 64u64 {
         true -> ((mask >> pos) & 1u64) != 0u64,
         _ -> false
@@ -230,8 +230,8 @@ machine find_named_field(
 }
 
 data RowShape [copy] {
-    names_only: bool;
-    positional: bool;
+    names_only: bool8;
+    positional: bool8;
 }
 
 machine classify_rows_shape(
@@ -242,16 +242,16 @@ machine classify_rows_shape(
     machine scan(
         rows: @[PatternRowInput],
         idx: u64,
-        names_only: bool,
-        positional: bool
+        names_only: bool8,
+        positional: bool8
     ) -> RowShape
         requires idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let sel: u8 = rows[idx].selector;
-                let n_only: bool = names_only && sel == SEL_NAME;
-                let pos: bool = positional || sel == SEL_POSITION;
+                let n_only: bool8 = names_only && sel == SEL_NAME;
+                let pos: bool8 = positional || sel == SEL_POSITION;
                 scan(rows, idx + 1u64, n_only, pos)
             },
             _ -> RowShape { names_only: names_only, positional: positional }
@@ -345,8 +345,8 @@ public machine resolve_record_field_rows(
         idx: u64,
         selected_mask: u64,
         components: u64,
-        has_rest: bool,
-        positional: bool,
+        has_rest: bool8,
+        positional: bool8,
         out: @mutable [ResolvedFieldRow],
         out_len: u64
     ) -> FieldRowsResult
@@ -475,7 +475,7 @@ public machine resolve_case_field_rows(
         rows: @[PatternRowInput],
         idx: u64,
         selected_mask: u64,
-        has_rest: bool,
+        has_rest: bool8,
         out: @mutable [ResolvedFieldRow],
         out_len: u64
     ) -> FieldRowsResult
@@ -557,7 +557,7 @@ public machine resolve_case_field_rows(
 // Validates `let Head { .. } = subject;` agreement between nominal head and subject
 // (mirrors `data_patterns::check_head`).
 public machine check_pattern_head_agreement(
-    head_is_variant: bool,
+    head_is_variant: bool8,
     head_symbol: u32,
     head_owner_sum_symbol: u32,
     head_kind: u8,
@@ -612,16 +612,16 @@ public const VARIANT_LOOKUP_AMBIGUOUS: u8 = 2u8;
 
 // Dense symbol-indexed entry mirroring `DataDefinitions::symbol_position`.
 public data DataSymbolPosition [copy] {
-    present: bool;
+    present: bool8;
     definition_index: u32;
-    has_duplicate: bool;
+    has_duplicate: bool8;
 }
 
 public data VariantLookupResult [copy] {
     status: u8;
     owner_sum_symbol: u32;
     variant_symbol: u32;
-    used_parent_fast_path: bool;
+    used_parent_fast_path: bool8;
 }
 
 machine scan_defined_members_indexed(
@@ -826,7 +826,7 @@ public data GenericInstanceEntry [copy] {
 }
 
 public data GenericInstanceLookup [copy] {
-    found: bool;
+    found: bool8;
     definition_index: u32;
     inspected_count: u64;
 }

@@ -9,7 +9,7 @@ public const STORAGE_ERR_EMPTY: u8 = 3u8;
 
 public data StorageWriteRow [copy] {
     location_id: u64;
-    is_copy: bool;
+    is_copy: bool8;
     source_location_or_term: u64;
 }
 
@@ -23,7 +23,7 @@ machine contains_u64_loop(
     len: u64,
     idx: u64,
     target: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx <= len
     terminates by len - idx {
@@ -42,7 +42,7 @@ machine u64_strictly_sorted(
     arr: @[u64],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -176,7 +176,7 @@ machine contains_sorted_u64_loop(
     low_index: u64,
     remaining_span: u64,
     target: u64
-) -> bool
+) -> bool8
     requires low_index <= arr.length && remaining_span <= arr.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -210,7 +210,7 @@ machine contains_sorted_u64_loop(
 }
 
 data PushTermResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -248,10 +248,10 @@ machine push_unique_term(
 }
 
 data ExpandWritesResult [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
     out_len: u64;
-    found_any: bool;
+    found_any: bool8;
 }
 
 machine expand_writes_loop(
@@ -263,7 +263,7 @@ machine expand_writes_loop(
     pending_len: u64,
     out_terms: @mutable [u64],
     out_len: u64,
-    found_any: bool
+    found_any: bool8
 ) -> ExpandWritesResult
     requires write_len <= writes.length && pending_len <= pending.length && out_len <= out_terms.length
     ensures result.pending_len <= pending.length && result.out_len <= out_terms.length
@@ -427,21 +427,21 @@ public data StorageWriteBucket [copy] {
 }
 
 public data StorageWriteLookup [copy] {
-    found: bool;
+    found: bool8;
     write_count: u64;
 }
 
 public data StorageWriteUpdateSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data StorageWriteTable [copy] {
     entries: [StorageWriteBucket; 64];
     entry_count: u64;
     slots: [u64; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data VisitedReadKey [copy] {
@@ -451,10 +451,10 @@ public data VisitedReadKey [copy] {
 }
 
 public data VisitedReadInsertSliceResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data VisitedReadSet [copy] {
@@ -462,7 +462,7 @@ public data VisitedReadSet [copy] {
     entries: [VisitedReadKey; 64];
     entry_count: u64;
     slots: [u64; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine storage_write_table_new(
@@ -478,7 +478,7 @@ public machine visited_read_set_new(
 machine storage_write_pos_eq(
     left: StorageWritePos,
     right: StorageWritePos
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.operation_index == right.operation_index
 }
 
@@ -494,7 +494,7 @@ machine hash_storage_write_pos(
 machine visited_read_key_eq(
     left: VisitedReadKey,
     right: VisitedReadKey
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.operation_index == right.operation_index && left.location_id == right.location_id
 }
 
@@ -541,7 +541,7 @@ machine storage_open_place_slot_slice(
     entry_index: u64,
     slot_position: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires entry_index < 18446744073709551615u64 && slot_position < slots.length
     terminates by remaining_probes {
     transition remaining_probes == 0u64 {
@@ -621,7 +621,7 @@ machine storage_write_promote_slice_loop(
     entry_count: u64,
     slots: @mutable [u64],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_count && entry_count <= entries.length && entry_count < 18446744073709551615u64 && slots.length > 0u64
     terminates by entry_count - entry_index {
     transition entry_index == entry_count {
@@ -641,7 +641,7 @@ public machine storage_write_table_get_slices(
     entries: @[StorageWriteBucket],
     entry_count: u64,
     slots: @[u64],
-    promoted: bool,
+    promoted: bool8,
     at: StorageWritePos
 ) -> StorageWriteLookup {
     match entry_count > entries.length {
@@ -684,7 +684,7 @@ public machine storage_write_table_extend_slices(
     entries: @mutable [StorageWriteBucket],
     entry_count: u64,
     slots: @mutable [u64],
-    promoted: bool,
+    promoted: bool8,
     at: StorageWritePos,
     added_count: u64
 ) -> StorageWriteUpdateSliceResult {
@@ -717,7 +717,7 @@ public machine storage_write_table_extend_slices(
                                                 false -> {
                                                     entries[entry_count] = StorageWriteBucket { at: at, write_count: added_count };
                                                     storage_zero_slots_loop(slots, 0u64);
-                                                    let placed: bool = storage_write_promote_slice_loop(@entries[..], next_count, slots, 0u64);
+                                                    let placed: bool8 = storage_write_promote_slice_loop(@entries[..], next_count, slots, 0u64);
                                                     match placed {
                                                         true -> StorageWriteUpdateSliceResult { ok: true, entry_count: next_count, promoted: true },
                                                         false -> StorageWriteUpdateSliceResult { ok: false, entry_count: entry_count, promoted: false }
@@ -787,7 +787,7 @@ public machine storage_write_table_extend(
     table: @mutable StorageWriteTable,
     at: StorageWritePos,
     added_count: u64
-) -> bool {
+) -> bool8 {
     let res: StorageWriteUpdateSliceResult = storage_write_table_extend_slices(
         @mutable table.entries[..],
         table.entry_count,
@@ -813,7 +813,7 @@ machine visited_read_scan_inline(
     hash_value: u64,
     key: VisitedReadKey,
     position: u64
-) -> bool
+) -> bool8
     requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
     terminates by entry_count - position {
     transition position == entry_count {
@@ -872,7 +872,7 @@ machine visited_read_promote_slice_loop(
     entry_count: u64,
     slots: @mutable [u64],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_count && entry_count <= hashes.length && entry_count < 18446744073709551615u64 && slots.length > 0u64
     terminates by entry_count - entry_index {
     transition entry_index == entry_count {
@@ -893,7 +893,7 @@ public machine visited_read_set_insert_slices(
     entries: @mutable [VisitedReadKey],
     entry_count: u64,
     slots: @mutable [u64],
-    promoted: bool,
+    promoted: bool8,
     key: VisitedReadKey
 ) -> VisitedReadInsertSliceResult {
     match entry_count > hashes.length || entry_count > entries.length {
@@ -937,7 +937,7 @@ public machine visited_read_set_insert_slices(
                                                     hashes[entry_count] = hash_value;
                                                     entries[entry_count] = key;
                                                     storage_zero_slots_loop(slots, 0u64);
-                                                    let placed: bool = visited_read_promote_slice_loop(@hashes[..], next_count, slots, 0u64);
+                                                    let placed: bool8 = visited_read_promote_slice_loop(@hashes[..], next_count, slots, 0u64);
                                                     match placed {
                                                         true ->
                                                             VisitedReadInsertSliceResult {
@@ -1037,7 +1037,7 @@ public machine visited_read_set_insert_slices(
 public machine visited_read_set_insert(
     set: @mutable VisitedReadSet,
     key: VisitedReadKey
-) -> bool {
+) -> bool8 {
     let res: VisitedReadInsertSliceResult = visited_read_set_insert_slices(
         @mutable set.hashes[..],
         @mutable set.entries[..],

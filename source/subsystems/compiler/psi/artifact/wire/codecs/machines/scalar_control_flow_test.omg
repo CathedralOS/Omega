@@ -273,9 +273,9 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         template: @[u8],
         table: @mutable |body|::ScalarBlocks,
         second_argument: u64,
-        expected: bool,
-        reverse: bool
-    ) -> bool
+        expected: bool8,
+        reverse: bool8
+    ) -> bool8
         requires template.length == 939
         crashes? Trap {
         mutable out: [u8; 939];
@@ -351,7 +351,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
     machine read(
         raw: @[u8],
         table: @mutable |body|::ScalarBlocks,
-        native_admission: bool
+        native_admission: bool8
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
         mutable parameters: [|body|::ScalarValue; 0];

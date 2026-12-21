@@ -19,7 +19,7 @@ public machine imported_scope(
     requires index <= resolved.file_aliases.length {
     // The symbol pass indexes a complete batch. Synthetic bindings and
     // edits to the registered count can still require the original scan.
-    let indexed: bool = index == 0 && resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length;
+    let indexed: bool8 = index == 0 && resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length;
     let first: u64 = match indexed && resolved.file_alias_count != 0 {
         true -> resolved.first_file_alias[source_id % |rside|::MAX_IMPORTED_FILES] as u64,
         false -> index + 1
@@ -31,7 +31,7 @@ public machine imported_scope(
         source_id: u64,
         alias: u32,
         cursor: u64,
-        indexed: bool,
+        indexed: bool8,
         remaining: u64
     ) -> |rside|::FileAlias
         terminates by remaining {
@@ -86,7 +86,7 @@ public machine identifier_name(
     source: @[u8],
     arena: @|ids|::IdentifierTextArena,
     name: |ids|::Identifier,
-    insert: bool,
+    insert: bool8,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32 {
     let span: |rel|::SyntaxSpan = name.source_span.span;
@@ -106,7 +106,7 @@ public machine identifier_name(
     machine select_name(
         spelling: @[u8],
         span: |rel|::SyntaxSpan,
-        insert: bool,
+        insert: bool8,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     ) -> u32 {
         // An imported value includes its file selector. The name pool
@@ -174,7 +174,7 @@ public machine static_argument_symbol(
                 false -> {
                     let value: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticValue);
                     let value_kind: u8 = declaration_kind(resolved, value);
-                    let concrete: bool = type_kind == |rside|::KIND_DATA || type_kind == |rside|::KIND_BUILTIN_TYPE;
+                    let concrete: bool8 = type_kind == |rside|::KIND_DATA || type_kind == |rside|::KIND_BUILTIN_TYPE;
                     transition {
                         concrete && value_kind == |rside|::KIND_CONSTANT -> |rside|::SYMBOL_NONE,
                         concrete -> type_symbol,
@@ -314,7 +314,7 @@ machine candidates(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parent: u32,
     name: u32,
-    public_only: bool,
+    public_only: bool8,
     start_slot: u32,
     limit: u32,
     found: |lookup|::SymbolLookup
@@ -329,7 +329,7 @@ machine candidates(
     machine walk_indexed(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         cursor: u32,
-        public_only: bool,
+        public_only: bool8,
         start_slot: u32,
         limit: u32,
         found: |lookup|::SymbolLookup,
@@ -348,7 +348,7 @@ machine candidates(
                             false -> found,
                             true -> {
                                 let kind: u8 = resolved.symbol_kind[at];
-                                let selected: bool = (kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_MEASURE) && (!public_only || resolved.symbol_is_public[at]);
+                                let selected: bool8 = (kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_MEASURE) && (!public_only || resolved.symbol_is_public[at]);
                                 match selected {
                                     true -> |lookup|::lookup_push_candidate(found, cursor),
                                     false -> found
@@ -366,7 +366,7 @@ machine candidates(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         parent: u32,
         name: u32,
-        public_only: bool,
+        public_only: bool8,
         slot: u32,
         limit: u32,
         found: |lookup|::SymbolLookup
@@ -377,7 +377,7 @@ machine candidates(
             _ -> {
                 let at: u64 = slot as u64;
                 let kind: u8 = resolved.symbol_kind[at];
-                let selected: bool = resolved.symbol_parent[at] == parent && resolved.symbol_name[at] == name && (kind == |rside|::KIND_MACHINE
+                let selected: bool8 = resolved.symbol_parent[at] == parent && resolved.symbol_name[at] == name && (kind == |rside|::KIND_MACHINE
                     || kind == |rside|::KIND_MEASURE) && (!public_only || resolved.symbol_is_public[at]);
                 let next: |lookup|::SymbolLookup = match selected {
                     true -> |lookup|::lookup_push_candidate(found, slot + 1),
@@ -395,7 +395,7 @@ public machine scoped_name_id(
     source: @[u8],
     carrier: |ids|::Identifier,
     member: |ids|::Identifier,
-    declare: bool,
+    declare: bool8,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32 {
     let left: |rel|::SyntaxSpan = carrier.source_span.span;
@@ -643,7 +643,7 @@ public machine select_membership(
                 head.kind == |ids|::IDENT_KIND_OWNED -> |rside|::SYMBOL_NONE,
                 _ -> {
                     let leaf: u32 = membership_name(source, right, resolved);
-                    let scoped: bool = path.count == 2;
+                    let scoped: bool8 = path.count == 2;
                     let owner_name: u32 = match scoped {
                         true -> membership_name(source, left, resolved),
                         false -> 0u32
@@ -656,7 +656,7 @@ public machine select_membership(
                         true -> resolved.symbol_kind[(owner - 1) as u64],
                         false -> |rside|::KIND_ROOT
                     };
-                    let carrier: bool = scoped && (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_TRAIT
+                    let carrier: bool8 = scoped && (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_TRAIT
                         || |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, owner_name, |rside|::KIND_MACHINE) != |rside|::SYMBOL_NONE);
                     let variant: u32 = membership_variant(resolved, owner, leaf, |rside|::MAX_WALK_DEPTH);
                     let domains: DomainMembership = membership_domain_lookup(
@@ -692,7 +692,7 @@ machine refinement_path_matches(
     spelling: @[u8],
     remaining: u64,
     end: u64
-) -> bool
+) -> bool8
     requires remaining <= members.length && end <= spelling.length
     terminates by remaining {
     transition {
@@ -725,7 +725,7 @@ machine refinement_path_matches(
     machine single_carrier(
         prefix: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= prefix.length
         terminates by prefix.length - offset {
         transition {
@@ -741,7 +741,7 @@ machine domain_name_reaches(
     members: @[|ids|::Identifier],
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     transition {
         symbol == |rside|::SYMBOL_NONE || symbol > resolved.symbol_count || (symbol as u64) > |rside|::MAX_SYMBOLS -> false,
         _ -> {
@@ -774,7 +774,7 @@ machine domain_name_reaches(
 
 data DomainMembership [copy] {
     symbol: u32;
-    multiple: bool;
+    multiple: bool8;
 }
 
 // Like membership_domain_lookup, stop on the second distinct declaration.
@@ -784,7 +784,7 @@ machine membership_domain_lookup(
     members: @[|ids|::Identifier],
     resolved: @|rside|::ResolvedSyntaxSideTable,
     leaf: u32,
-    carrier: bool,
+    carrier: bool8,
     first: u32,
     remaining: u64
 ) -> DomainMembership
@@ -793,7 +793,7 @@ machine membership_domain_lookup(
         false -> DomainMembership { symbol: first, .. },
         true -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
-            let matches: bool = item.leaf_name == leaf && item.symbol != first && (members.length == 1 || (item.generic && carrier) || domain_name_reaches(
+            let matches: bool8 = item.leaf_name == leaf && item.symbol != first && (members.length == 1 || (item.generic && carrier) || domain_name_reaches(
                 source,
                 members,
                 resolved,
@@ -820,7 +820,7 @@ public machine array_domain_name(
     tables: @|trees|::SyntaxTreeTables,
     base: |rel|::PageHandle,
     leaf: |ids|::Identifier,
-    declare: bool,
+    declare: bool8,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32 {
     let index: u64 = base.arena_index as u64;
@@ -893,7 +893,7 @@ public machine array_domain_name(
         element: @[u8],
         extent: u64,
         member: @[u8],
-        declare: bool,
+        declare: bool8,
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     ) -> u32 {
         mutable text: [u8; 1044];
@@ -989,7 +989,7 @@ machine is_byte_element(
     tables: @|trees|::SyntaxTreeTables,
     handle: |rel|::PageHandle,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let index: u64 = handle.arena_index as u64;
     transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         false -> false,
@@ -1011,7 +1011,7 @@ public machine is_byte_slice(
     tables: @|trees|::SyntaxTreeTables,
     handle: |rel|::PageHandle,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let index: u64 = handle.arena_index as u64;
     transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         false -> false,
@@ -1029,7 +1029,7 @@ public machine direct_byte_domain(
     pool: @|rside|::NamePool,
     name: u32,
     leaf: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = name as u64;
     let tail: u64 = leaf as u64;
     let prefix: @[u8] = "[u8]::";
@@ -1085,7 +1085,7 @@ machine unique_domain_leaf(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     scope: u32,
     leaf: u32,
-    bytes_only: bool,
+    bytes_only: bool8,
     remaining: u64,
     selected: u32
 ) -> u32
@@ -1096,7 +1096,7 @@ machine unique_domain_leaf(
         _ -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
             let id: u64 = item.symbol as u64;
-            let applicable: bool = (!bytes_only || item.byte_slice) && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length
+            let applicable: bool8 = (!bytes_only || item.byte_slice) && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length
                 && resolved.symbol_parent[id - 1] == scope;
             transition {
                 !applicable -> unique_domain_leaf(resolved, scope, leaf, bytes_only, remaining - 1, selected),
@@ -1305,7 +1305,7 @@ public machine attached_scoped_domain(
                 let domain: u64 = item.symbol as u64;
                 let owner_slot: u64 = (owner - 1u32) as u64;
                 let owner_name: u32 = resolved.symbol_name[owner_slot];
-                let matches_owner: bool = item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == carrier_scope(resolved, owner_slot)
+                let matches_owner: bool8 = item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == carrier_scope(resolved, owner_slot)
                     && domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module;
                 transition matches_owner && matches_full_name(resolved, resolved.symbol_name[domain - 1], owner_name, seg0, seg1) {
                     true -> item.symbol,
@@ -1321,7 +1321,7 @@ public machine attached_scoped_domain(
         owner_id: u32,
         seg0: @[u8],
         seg1: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition candidate_id == 0u32 || candidate_id > resolved.names.count || (candidate_id as u64) > |rside|::MAX_NAMES || owner_id == 0u32
                 || owner_id > resolved.names.count || (owner_id as u64) > |rside|::MAX_NAMES {
             true -> false,
@@ -1360,7 +1360,7 @@ public machine attached_scoped_domain(
         pos: u64,
         phase: u8,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= cand.length
         terminates by cand.length - pos {
         transition phase {
@@ -1442,7 +1442,7 @@ public machine invoked_trait(
 public machine is_universe(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     symbol != 0 && symbol == fixed_member(resolved, |builtin|::CORE_TYPE)
 }
 
@@ -1770,7 +1770,7 @@ public machine lexical_static(
             _ -> {
                 let slot: u64 = remaining - 1;
                 let identity: |vocabulary|::CoreVocabularyResult = resolved.core_vocabulary[slot];
-                let matches: bool = identity.found && identity.vocab.tag == |vocabulary|::CV_PROOF_NATURAL && resolved.symbol_kind[slot] == |rside|::KIND_DATA
+                let matches: bool8 = identity.found && identity.vocab.tag == |vocabulary|::CV_PROOF_NATURAL && resolved.symbol_kind[slot] == |rside|::KIND_DATA
                     && resolved.symbol_is_public[slot] && resolved.symbol_name[slot] == name;
                 transition {
                     !matches -> natural(resolved, name, slot, found),
@@ -1817,7 +1817,7 @@ public machine resolve_static_name(
                         },
                         true -> {
                             let head: |ids|::Identifier = tables.type_references.names[start_slot];
-                            let scoped: bool = namespace_mask == |rside|::NS_DOMAIN && count > 1u64;
+                            let scoped: bool8 = namespace_mask == |rside|::NS_DOMAIN && count > 1u64;
                             let end_slot: u64 = start_slot + count;
                             let site: |ids|::Identifier = match scoped && end_slot > 0u64 && end_slot <= tables.type_references.names.length {
                                 true -> tables.type_references.names[end_slot - 1u64],
@@ -1834,7 +1834,7 @@ public machine resolve_static_name(
                             transition !|rside|::is_ok(resolved) || (!scoped && name_id == 0u32) {
                                 true -> |rside|::SYMBOL_NONE,
                                 false -> {
-                                    let nested: bool = count > 1 && (namespace_mask & |rside|::NS_TYPE) != 0;
+                                    let nested: bool8 = count > 1 && (namespace_mask & |rside|::NS_TYPE) != 0;
                                     let mask: u32 = match nested {
                                         true -> |rside|::NS_TYPE | |rside|::NS_VALUE | |rside|::NS_DOMAIN | |rside|::NS_CONFORMANCE,
                                         false -> namespace_mask

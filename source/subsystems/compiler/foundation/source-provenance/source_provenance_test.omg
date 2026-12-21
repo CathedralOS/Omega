@@ -24,7 +24,7 @@ public machine with_prov_bufs<const Test: ProvTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -44,14 +44,14 @@ machine require_true(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         left: [u8; 32],
         right: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -176,9 +176,9 @@ public machine test_rejects_invalid_coordinates_and_paths(
 machine verify_streaming_case(
     bufs: @mutable ProvTestBufs,
     kind: u8,
-    has_package: bool,
+    has_package: bool8,
     package: |prov|::PackageKeyIdentity,
-    has_namespace: bool,
+    has_namespace: bool8,
     namespace: @[u8],
     path_pool: @[u8],
     comp_starts: @[u64],

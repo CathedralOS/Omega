@@ -36,7 +36,7 @@ public trait RegistrationTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -57,7 +57,7 @@ data Entry {
 
 machine prepare(
     pool: @[u8],
-    build: bool,
+    build: bool8,
     output: @mutable Entry
 )
     requires pool.length > 165
@@ -66,7 +66,7 @@ machine prepare(
     // resolves its logical filename in the package's own storage.
     let bytes: @[u8] = match build {
         true ->
-            "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Tests { disabled: bool; } public data Inputs { private_filesystem: bool; } public data Settings { disabled: bool; inputs: Inputs; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }",
+            "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Tests { disabled: bool8; } public data Inputs { private_filesystem: bool8; } public data Settings { disabled: bool8; inputs: Inputs; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }",
         false -> pool
     };
     mutable additional: [|batch|::ParsedSource; 2];
@@ -227,7 +227,7 @@ machine prepare_test_product(
     workspace: @mutable |frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     pages: @[|typing|::TypedPage]
-) -> bool {
+) -> bool8 {
     workspace.verdict.admitted = false;
     let additional: [|batch|::ParsedSource; 0] = [];
     let bindings: [|resolution|::ResolvedPage; 0] = [];
@@ -241,7 +241,7 @@ machine prepare_test_product(
         !(|lowering|::lower_with_entry(@pool[start..start + len], @workspace.parsed, binding, pool, @additional[..], @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
             false,
         !|frontend|::load_application_entry(binding, @pages[0], @facts[0], workspace) -> false,
-        _ -> |frontend|::check_workspace_lowered(workspace)
+        _ -> |frontend|::check_workspace_lowered(workspace) == true
     }
 }
 
@@ -292,7 +292,7 @@ machine check_selection(
     pool: @[u8],
     build: @Entry,
     product: @Entry,
-    selected: @[bool],
+    selected: @[bool8],
     expected: u64,
     failures: u64,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -441,8 +441,8 @@ machine check_entries(
     };
     // Check the real execution path. Neither registered satisfier has
     // a test_ prefix, and the unregistered test_helper must never run.
-    let both: [bool; 2] = [true, true];
-    let alpha_only: [bool; 2] = [false, true];
+    let both: [bool8; 2] = [true, true];
+    let alpha_only: [bool8; 2] = [false, true];
     check_selection(session, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable vm);
     check_selection(session, pool, build, product, @alpha_only[..], 1, 0, @mutable workspace, @mutable vm);
     let owner: u32 = product.binding.type_syms[0];
@@ -461,7 +461,7 @@ machine check_entries(
 
     // A missing input page rejects preparation before lowering. The old
     // test must no longer publish, even with its original binding.
-    check(product.workspace.verdict.admitted);
+    check(product.workspace.verdict.admitted == true);
     check(!prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..0]));
     check(!product.workspace.verdict.admitted);
     let stale: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);

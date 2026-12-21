@@ -147,7 +147,7 @@ machine scalar_field_path(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    require_field: bool
+    require_field: bool8
 ) -> u8 {
     let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
     transition {
@@ -326,7 +326,7 @@ machine scalar_row(
                 false -> ty.status,
                 true -> {
                     let neg: |w|::ReadBoolResult = |w|::read_bool(reader, bytes);
-                    let is_unsigned: bool = ty.value.sub_tag == |places|::INT_WIRE_UNSIGNED || ty.value.sub_tag == |places|::INT_WIRE_ADDRESS
+                    let is_unsigned: bool8 = ty.value.sub_tag == |places|::INT_WIRE_UNSIGNED || ty.value.sub_tag == |places|::INT_WIRE_ADDRESS
                         || ty.value.sub_tag == |places|::INT_WIRE_UNBOUNDED_UNSIGNED;
                     transition {
                         neg.status != |err|::CODEC_OK -> neg.status,

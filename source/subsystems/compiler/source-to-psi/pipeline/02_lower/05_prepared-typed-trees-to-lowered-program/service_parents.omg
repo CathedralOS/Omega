@@ -16,7 +16,7 @@ data Graph {
 machine add(
     graph: @mutable Graph,
     owner: u64
-) -> bool {
+) -> bool8 {
     let at: u64 = graph.count;
     transition {
         owner == 0 -> false,
@@ -33,7 +33,7 @@ machine add(
         defs: @[|reach|::ServiceNodeDef],
         count: u64,
         owner: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 || count > defs.length -> false,
@@ -50,14 +50,14 @@ machine add_subjects(
     graph: @mutable Graph,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 || resolved.build_plan != |symbols|::SYMBOL_NONE -> true,
         n > resolved.symbol_kind.length -> false,
         _ -> {
             let i: u64 = n - 1;
-            let closed: bool = resolved.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION && resolved.symbol_is_boundary_trait[i] && resolved.symbol_kind[i] == |symbols|::KIND_TRAIT
+            let closed: bool8 = resolved.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION && resolved.symbol_is_boundary_trait[i] && resolved.symbol_kind[i] == |symbols|::KIND_TRAIT
                 && resolved.symbol_parent[i] == |symbols|::ROOT_SYMBOL && resolved.type_parameters[i].count == 0 && resolved.generic_binders[i].lifetimes == 0
                 && !resolved.has_applied_boundary_parent[i];
             transition {
@@ -72,7 +72,7 @@ machine add_rows(
     graph: @mutable Graph,
     rows: @|ir|::ServiceRows,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> true,
@@ -86,7 +86,7 @@ machine add_rows(
         row: @[u64],
         at: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         terminates by n {
         transition {
             n == 0 -> true,
@@ -102,7 +102,7 @@ machine add_calls(
     typed: @|types|::TypedSyntaxSideTable,
     insts: @[|ir|::LoweredInst],
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> true,
@@ -120,7 +120,7 @@ machine add_requirement(
     graph: @mutable Graph,
     typed: @|types|::TypedSyntaxSideTable,
     selection: u64
-) -> bool {
+) -> bool8 {
     transition {
         selection == 0 -> true,
         selection > typed.selection_count || selection > typed.selections.length -> false,
@@ -157,7 +157,7 @@ machine expand(
     graph: @mutable Graph,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     at: u64
-) -> bool
+) -> bool8
     requires at <= |ir|::MAX_SERVICE_REACH
     terminates by |ir|::MAX_SERVICE_REACH - at {
     transition {
@@ -185,7 +185,7 @@ machine append_parents(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u64,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     let at: u64 = graph.used;
     transition {
@@ -235,7 +235,7 @@ machine retain(
     graph: @Graph,
     rows: @mutable [|ir|::ServiceClosure],
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> true,
@@ -258,7 +258,7 @@ machine close_rows(
     graph: @Graph,
     rows: @mutable |ir|::ServiceRows,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> true,
@@ -305,7 +305,7 @@ public machine close(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     let n: u64 = program.machine_count as u64;
     mutable graph: Graph;
     graph.count = 0;

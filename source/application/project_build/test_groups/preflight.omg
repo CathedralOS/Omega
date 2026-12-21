@@ -8,7 +8,7 @@ use {compiler_facade}/test_discovery.omg as tests;
 
 public data Route [copy] {
     case Psi;
-    case Build(host: u8, compare: bool);
+    case Build(host: u8, compare: bool8);
 }
 
 public data Reason [copy] {
@@ -37,7 +37,7 @@ public machine prepare(
     plan: @mutable |roster|::Plan,
     registrations: @[|returned|::Registration],
     admitted: @[|policy|::AdmittedTestGroupRow],
-    selected: @[bool],
+    selected: @[bool8],
     discovered: @[|tests|::Entry],
     target: u8,
     route: Route
@@ -65,7 +65,7 @@ machine visit(
     plan: @mutable |roster|::Plan,
     registrations: @[|returned|::Registration],
     admitted: @[|policy|::AdmittedTestGroupRow],
-    selected: @[bool],
+    selected: @[bool8],
     discovered: @[|tests|::Entry],
     target: u8,
     route: Route,
@@ -90,7 +90,7 @@ machine for_group(
     plan: @mutable |roster|::Plan,
     registration: @|returned|::Registration,
     row: @|policy|::AdmittedTestGroupRow,
-    selected: bool,
+    selected: bool8,
     discovered: @[|tests|::Entry],
     target: u8,
     route: Route,

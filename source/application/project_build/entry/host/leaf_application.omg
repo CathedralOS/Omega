@@ -24,7 +24,7 @@ public machine validate(
     profile: u8,
     plan: @|planner|::ValidatedBuildPlan,
     incoming: @|supplied|::Library
-) -> bool {
+) -> bool8 {
     let used: u64 = plan.normalized_pool_len;
     transition {
         !|profiles|::profile_is_valid(target) || !|profiles|::profile_is_valid(profile) || plan.selected_target_profile != target -> false,
@@ -79,7 +79,7 @@ public machine validate(
 machine sealed(
     incoming: @|supplied|::Library,
     profile: u8
-) -> bool {
+) -> bool8 {
     let marker: u64 = incoming.record.marker.opaque_identity;
     let custody: |checked|::CheckedSourceCustody = incoming.record.custody;
     let saved: |checked|::HandoffBuildResult = incoming.handoff;
@@ -96,14 +96,14 @@ machine sealed(
 machine singleton(
     key: |graph|::PackageKeyDigest,
     role: u8
-) -> bool {
+) -> bool8 {
     let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key.bytes };
     let packages: [|graph|::PackageKeyDigest; 1] = [key];
     mutable edges: [|graph|::PackageDependencyEdge; 1];
     mutable offsets: [u64; 2];
     mutable targets: [u64; 1];
     mutable inbound: [u64; 1];
-    mutable visited: [bool; 1];
+    mutable visited: [bool8; 1];
     mutable stack: [u64; 1];
     |provenance|::package_key_is_valid(owner) && |graph|::validate_canonical_closure(
         @key,
@@ -125,7 +125,7 @@ machine handoff(
     incoming: @|supplied|::Library,
     target: u8,
     profile: u8
-) -> bool {
+) -> bool8 {
     let edges: [|graph|::PackageDependencyEdge; 1] = [edge];
     mutable required: |bundles|::RequiredInstanceTable;
     |bundles|::collect_required_handoff_instances(edge.requester, |graph|::PURPOSE_PRODUCT, @edges[..], @mutable required);
@@ -156,7 +156,7 @@ machine sources(
     packages: @[|graph|::PackageKeyDigest],
     edge: |graph|::PackageDependencyEdge,
     incoming: @|supplied|::Library
-) -> bool {
+) -> bool8 {
     let root: u64 = |graph|::binary_search_package(packages, @edge.requester);
     let target: u64 = |graph|::binary_search_package(packages, @edge.target);
     let retained: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: incoming.record.key };

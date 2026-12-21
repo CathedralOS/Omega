@@ -47,7 +47,7 @@ public const GUEST_ORDER_EQUAL: u8 = 1u8;
 public const GUEST_ORDER_GREATER: u8 = 2u8;
 
 public data CheckedU64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -62,7 +62,7 @@ public data GuestSpanRow [copy] {
 }
 
 public data FindSpanResult [copy] {
-    found: bool;
+    found: bool8;
     span_idx: u64;
     offset: u64;
 }
@@ -83,13 +83,13 @@ public data GuestExposedSpanMeta [copy] {
     base: u64;
     byte_len: u64;
     frame_depth: u64;
-    has_referent: bool;
+    has_referent: bool8;
     referent_place: u64;
-    has_scalar_array_place: bool;
+    has_scalar_array_place: bool8;
     scalar_array_place: u64;
     scalar_array_path_start: u64;
     scalar_array_path_len: u64;
-    has_structural_type: bool;
+    has_structural_type: bool8;
     structural_type: u64;
     pointer_bytes: u64;
 }
@@ -103,19 +103,19 @@ public data GuestAddressTableState [copy] {
 }
 
 public data GuestAllocResult [copy] {
-    ok: bool;
+    ok: bool8;
     address: u64;
     next_state: GuestAddressTableState;
 }
 
 public data GuestLookupResult [copy] {
-    found: bool;
+    found: bool8;
     address: u64;
 }
 
 public data GuestInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     address: u64;
     next_state: GuestAddressTableState;
 }
@@ -123,8 +123,8 @@ public data GuestInsertResult [copy] {
 public data GuestScalarType [copy] {
     kind: u8;
     bits: u64;
-    is_signed: bool;
-    is_address: bool;
+    is_signed: bool8;
+    is_address: bool8;
 }
 
 public data GuestStructuralTypeDecl [copy] {
@@ -132,7 +132,7 @@ public data GuestStructuralTypeDecl [copy] {
     shape: u8;
     scalar: GuestScalarType;
     element_type_id: u64;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     literal_length: u64;
     owned_capacity: u64;
     fields_start: u64;
@@ -142,12 +142,12 @@ public data GuestStructuralTypeDecl [copy] {
 }
 
 public data GuestRecordFieldDecl [copy] {
-    is_erased: bool;
-    is_scalar: bool;
+    is_erased: bool8;
+    is_scalar: bool8;
     scalar: GuestScalarType;
-    is_structural: bool;
+    is_structural: bool8;
     structural_type_id: u64;
-    has_authored_offset: bool;
+    has_authored_offset: bool8;
     authored_byte_offset: u64;
 }
 
@@ -159,27 +159,27 @@ public data RecordFieldOffsetRow [copy] {
 
 public data GuestScalarValue [copy] {
     value_kind: u8;
-    bool_value: bool;
+    bool_value: bool8;
     f32_bits: u64;
     f64_bits: u64;
     int_lo: u64;
     int_hi: u64;
-    int_is_signed: bool;
+    int_is_signed: bool8;
     host_address: u64;
 }
 
 public data GuestScalarDecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: GuestScalarValue;
 }
 
 public data GuestScalarEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     written_len: u64;
 }
 
 public data GuestByteOverlap [copy] {
-    has_overlap: bool;
+    has_overlap: bool8;
     req_rel_start: u64;
     node_rel_start: u64;
     copy_len: u64;
@@ -191,7 +191,7 @@ public data GuestElementWindow [copy] {
 }
 
 public data ScalarArraySliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     base_index: u64;
     elem_count: u64;
 }
@@ -591,7 +591,7 @@ machine checked_mul_u64_loop(
     transition (remaining == 0u64 || a == 0u64 || b == 0u64) {
         true -> CheckedU64Result { ok: true, value: acc },
         false -> {
-            let add_overflow: bool = (b % 2u64) == 1u64 && acc > U64_MAX_VALUE - a;
+            let add_overflow: bool8 = (b % 2u64) == 1u64 && acc > U64_MAX_VALUE - a;
             transition (add_overflow) {
                 true -> CheckedU64Result { ok: false, value: 0u64 },
                 false -> {
@@ -759,7 +759,7 @@ public machine guest_address_table_alloc_machine(
             transition (index >= by_machine.length) {
                 true -> GuestAllocResult { ok: false, address: 0u64, next_state: state },
                 false -> {
-                    let has_existing: bool = index < state.by_machine_len && by_machine[index] != UNALLOCATED_GUEST_MACHINE;
+                    let has_existing: bool8 = index < state.by_machine_len && by_machine[index] != UNALLOCATED_GUEST_MACHINE;
                     transition (has_existing) {
                         true -> GuestAllocResult { ok: true, address: by_machine[index], next_state: state },
                         false -> {
@@ -800,7 +800,7 @@ public machine guest_address_table_alloc_machine(
 }
 
 data StorageBinarySearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -1068,7 +1068,7 @@ public machine guest_scalar_type_size_align(
 }
 
 data TypeLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -1093,7 +1093,7 @@ machine find_type_decl_loop(
 public machine is_u8_primitive_scalar_type(
     types: @[GuestStructuralTypeDecl],
     type_id: u64
-) -> bool {
+) -> bool8 {
     let found: TypeLookupResult = find_type_decl_loop(types, type_id, 0u64);
     transition (!found.found || found.index >= types.length) {
         true -> false,
@@ -1116,7 +1116,7 @@ data LayoutStackFrame [copy] {
     next_idx: u64;
     acc_size: u64;
     acc_align: u64;
-    awaiting_child: bool;
+    awaiting_child: bool8;
     pending_field_offset: u64;
 }
 
@@ -1127,7 +1127,7 @@ machine layout_eval_stack_loop(
     stack: @mutable [LayoutStackFrame],
     depth: u64,
     max_depth: u64,
-    has_child_result: bool,
+    has_child_result: bool8,
     child_result: SizeAlign,
     pending_type_id: u64,
     fuel: u64
@@ -1659,7 +1659,7 @@ public machine guest_record_field_offsets(
     fields: @[GuestRecordFieldDecl],
     fields_start: u64,
     fields_len: u64,
-    is_authored: bool,
+    is_authored: bool8,
     pointer_bytes: u64,
     max_depth: u64,
     out_rows: @mutable [RecordFieldOffsetRow]
@@ -1934,7 +1934,7 @@ machine sign_extend_128(
         false -> {
             transition (bits == 64u64) {
                 true -> {
-                    let is_neg: bool = ((lo >> 63u64) & 1u64) != 0u64;
+                    let is_neg: bool8 = ((lo >> 63u64) & 1u64) != 0u64;
                     let ext_hi: u64 = match is_neg {
                         true -> U64_MAX_VALUE,
                         false -> 0u64
@@ -2228,7 +2228,7 @@ machine copy_byte_slice_loop(
 // Mirrors partial-byte read-modify-write of a scalar cell in `write_structural_range`
 // and `write_scalar_array_range`.
 public machine read_modify_write_scalar_cell(
-    has_current: bool,
+    has_current: bool8,
     current: GuestScalarValue,
     scalar: GuestScalarType,
     pointer_bytes: u64,
@@ -2281,7 +2281,7 @@ machine read_scalar_array_range_loop(
     last_elem: u64,
     elem_byte_start: u64,
     out: @mutable [u8]
-) -> bool
+) -> bool8
     requires elem_i <= last_elem
     terminates by last_elem - elem_i {
     transition (elem_i >= last_elem) {
@@ -2338,7 +2338,7 @@ public machine read_scalar_array_range_bytes(
     pointer_bytes: u64,
     offset: u64,
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     zero_bytes_loop(out, out.length, 0u64);
     transition (out.length == 0u64) {
         true -> true,
@@ -2375,7 +2375,7 @@ public machine read_scalar_array_range_bytes(
 
 machine write_scalar_array_range_loop(
     cells: @mutable [GuestScalarValue],
-    initialized: @mutable [bool],
+    initialized: @mutable [bool8],
     base_index: u64,
     leaf_scalar: GuestScalarType,
     pointer_bytes: u64,
@@ -2385,7 +2385,7 @@ machine write_scalar_array_range_loop(
     last_elem: u64,
     elem_byte_start: u64,
     bytes: @[u8]
-) -> bool
+) -> bool8
     requires elem_i <= last_elem
     terminates by last_elem - elem_i {
     transition (elem_i >= last_elem) {
@@ -2438,14 +2438,14 @@ machine write_scalar_array_range_loop(
 // Mirrors `write_scalar_array_range`.
 public machine write_scalar_array_range_bytes(
     cells: @mutable [GuestScalarValue],
-    initialized: @mutable [bool],
+    initialized: @mutable [bool8],
     base_index: u64,
     elem_count: u64,
     leaf_scalar: GuestScalarType,
     pointer_bytes: u64,
     offset: u64,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition (bytes.length == 0u64) {
         true -> true,
         false -> {

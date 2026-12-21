@@ -45,7 +45,7 @@ public machine record(
     caller: u64,
     ordinal: u64,
     callee: u64
-) -> bool {
+) -> bool8 {
     let index: u64 = scope.call_count;
     transition {
         component == 0 || component > MACHINE_LIMIT || caller == 0 || caller > MACHINE_LIMIT || callee == 0 || callee > MACHINE_LIMIT -> false,
@@ -132,7 +132,7 @@ machine write_members(
     component: u64,
     machines: u64,
     slot: u64,
-    sites: bool
+    sites: bool8
 ) -> |bytes|::WriteResult
     requires slot <= machines && machines <= MACHINE_LIMIT
     terminates by machines - slot {

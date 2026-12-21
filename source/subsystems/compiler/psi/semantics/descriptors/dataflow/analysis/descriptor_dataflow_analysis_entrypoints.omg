@@ -12,19 +12,19 @@ public machine classify_stored_effect_write(
 
 public machine transfers_invocation_authority(
     input: |fi|::AuthorityTransferInput
-) -> bool {
+) -> bool8 {
     |fi|::transfers_invocation_authority(input)
 }
 
 public machine clears_may_escape_for_pure_call(
     input: |fi|::PureCallEscapeInput
-) -> bool {
+) -> bool8 {
     |fi|::clears_may_escape_for_pure_call(input)
 }
 
 public machine can_resolve_copied_field_step(
     input: |fi|::CopiedFieldStepInput
-) -> bool {
+) -> bool8 {
     |fi|::can_resolve_copied_field_step(input)
 }
 
@@ -37,7 +37,7 @@ public machine write_target_empty(
 public machine write_target_contains(
     prior: |sr|::WriteTarget,
     other: |sr|::WriteTarget
-) -> bool
+) -> bool8
     requires prior.len <= 4u64
     requires other.len <= 4u64 {
     |sr|::write_target_contains(prior, other)
@@ -71,7 +71,7 @@ public machine write_target_contains_slices(
     other_root: u64,
     other_kinds: @[u64],
     other_ids: @[u64]
-) -> bool {
+) -> bool8 {
     |sr|::write_target_contains_slices(prior_root, prior_kinds, prior_ids, other_root, other_kinds, other_ids)
 }
 

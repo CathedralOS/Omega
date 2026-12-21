@@ -17,6 +17,6 @@ public machine signature_validate_data_members(
 public machine signature_validate_lifetimes(
     ordinals: @[u32],
     scope_lifetimes: u64
-) -> bool {
+) -> bool8 {
     |st|::validate_lifetimes(ordinals, scope_lifetimes)
 }

@@ -17,21 +17,21 @@ public const DISPATCH_NEEDS_RESULT_TYPE: u8 = 2u8;
 public data ReceiverPathNode [copy] {
     kind: u8;
     child: u32;
-    has_case_variant: bool;
+    has_case_variant: bool8;
     existing_head_symbol: u32;
     existing_symbol: u32;
 }
 
 public data StampOutcome [copy] {
-    reached_name: bool;
+    reached_name: bool8;
     target_node: u32;
     final_head_symbol: u32;
     final_symbol: u32;
-    needs_write: bool;
+    needs_write: bool8;
 }
 
 public data UniqueFieldResult [copy] {
-    found_unique: bool;
+    found_unique: bool8;
     field_ordinal: u32;
 }
 
@@ -42,7 +42,7 @@ public data UniqueFieldResult [copy] {
 machine classify_receiver_dispatch_loop(
     nodes: @[ReceiverPathNode],
     current: u32,
-    saw_projection: bool,
+    saw_projection: bool8,
     remaining_budget: u32
 ) -> u8
     terminates by remaining_budget {

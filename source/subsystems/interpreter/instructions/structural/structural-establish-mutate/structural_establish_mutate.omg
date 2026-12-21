@@ -35,7 +35,7 @@ public machine validate_sorted_reference_path_set(
     declared_count: u64,
     offered_path_keys: @[u64],
     offered_count: u64
-) -> bool
+) -> bool8
     reaches none {
     |ec|::validate_sorted_reference_path_set(declared_path_keys, declared_count, offered_path_keys, offered_count)
 }
@@ -59,21 +59,21 @@ public machine scalar_store_projection_access(
 }
 
 public machine select_scalar_store_route(
-    has_aggregate_view: bool,
-    has_any_referents: bool,
-    has_any_arg_backings: bool
+    has_aggregate_view: bool8,
+    has_any_referents: bool8,
+    has_any_arg_backings: bool8
 ) -> u64 {
     |fm|::select_scalar_store_route(has_aggregate_view, has_any_referents, has_any_arg_backings)
 }
 
 public machine validate_move_structural_header(
     source_access: u64,
-    dest_in_use: bool,
+    dest_in_use: bool8,
     result_multiplicity: u64,
     whole_multiplicity: u64,
-    path_empty: bool,
-    has_empty_path_claim: bool,
-    has_establishments: bool
+    path_empty: bool8,
+    has_empty_path_claim: bool8,
+    has_establishments: bool8
 ) -> u64 {
     |fm|::validate_move_structural_header(
         source_access,
@@ -87,8 +87,8 @@ public machine validate_move_structural_header(
 }
 
 public machine validate_move_field_qualifications(
-    is_aggregate_view: bool,
-    types_match: bool,
+    is_aggregate_view: bool8,
+    types_match: bool8,
     required_whole: u64,
     available_whole: u64,
     required_active_projections: u64,
@@ -112,8 +112,8 @@ public machine validate_scalar_field_store_type(
 }
 
 public machine select_scalar_store_route_by_identity(
-    has_aggregate_view: bool,
-    has_matching_byte_region: bool
+    has_aggregate_view: bool8,
+    has_matching_byte_region: bool8
 ) -> u8
     reaches none {
     |sv|::select_scalar_store_route_by_identity(has_aggregate_view, has_matching_byte_region)
@@ -144,15 +144,15 @@ public machine establish_byte_sequence_literal(
     place: u64,
     structural_type: u64,
     digest: u64,
-    qualifications_hold: bool
+    qualifications_hold: bool8
 ) -> |est|::EstablishOutcome {
     |est|::establish_byte_sequence_literal(st, place, structural_type, digest, qualifications_hold)
 }
 
 public machine lookup_scalar_field_contents(
-    stored_present: [bool; 8],
+    stored_present: [bool8; 8],
     stored_values: [u64; 8],
-    zero_fallback_present: [bool; 8],
+    zero_fallback_present: [bool8; 8],
     slot: u64
 ) -> |est|::ScalarCellLookup {
     |est|::lookup_scalar_field_contents(stored_present, stored_values, zero_fallback_present, slot)
@@ -171,7 +171,7 @@ public machine establish_byte_sequence_literal_slice(
     place_index: u64,
     structural_type: u64,
     digest: u64,
-    qualifications_hold: bool
+    qualifications_hold: bool8
 ) -> |est|::EstablishSliceOutcome {
     |est|::establish_byte_sequence_literal_slice(places, place_index, structural_type, digest, qualifications_hold)
 }
@@ -184,9 +184,9 @@ public machine validate_host_reference_tree_slice(
 }
 
 public machine lookup_scalar_field_contents_slices(
-    stored_present: @[bool],
+    stored_present: @[bool8],
     stored_values: @[u64],
-    zero_fallback_present: @[bool],
+    zero_fallback_present: @[bool8],
     slot_index: u64
 ) -> |est|::ScalarCellLookup {
     |est|::lookup_scalar_field_contents_slices(stored_present, stored_values, zero_fallback_present, slot_index)
@@ -196,7 +196,7 @@ public machine repair_enclosing_memberships_slice(
     owners: @mutable [|fm|::EnclosingOwner],
     owner_count: u64,
     hole_identity: u64,
-    is_aggregate_view: bool,
+    is_aggregate_view: bool8,
     new_whole_mask: u64,
     new_proj_mask: u64
 ) -> |fm|::MembershipRepairSliceOutcome {

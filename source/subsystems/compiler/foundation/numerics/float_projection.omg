@@ -34,7 +34,7 @@ public data FloatProjectionContractIdentity [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -44,7 +44,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {
@@ -80,7 +80,7 @@ public machine float_proj_contract_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     op: u8
 ) -> FloatProjectionContractIdentity {
-    let is64: bool = op == FLOAT_PROJ_MEANING64;
+    let is64: bool8 = op == FLOAT_PROJ_MEANING64;
     let format: u16 = match is64 {
         true -> 64u16,
         _ -> 32u16

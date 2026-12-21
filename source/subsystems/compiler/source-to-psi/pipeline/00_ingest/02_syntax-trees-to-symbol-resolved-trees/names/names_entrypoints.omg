@@ -23,18 +23,18 @@ public machine names_spelled_integer_bits(
 }
 
 public machine names_should_try_nested_receiver_call_fallback(
-    normalized_found: bool,
-    target_valid: bool,
-    needs_declared_projection: bool,
+    normalized_found: bool8,
+    target_valid: bool8,
+    needs_declared_projection: bool8,
     chain_len: u64
-) -> bool {
+) -> bool8 {
     |n_body|::should_try_nested_receiver_call_fallback(normalized_found, target_valid, needs_declared_projection, chain_len)
 }
 
 public machine names_membership_gates_zero(
-    has_membership_fact: bool,
-    all_memberships_admit_zero: bool
-) -> bool {
+    has_membership_fact: bool8,
+    all_memberships_admit_zero: bool8
+) -> bool8 {
     let summary: |n_clause|::DeclarationFactSummary = |n_clause|::DeclarationFactSummary {
         has_membership_fact: has_membership_fact,
         all_memberships_admit_zero: all_memberships_admit_zero,
@@ -50,9 +50,9 @@ public machine names_membership_gates_zero(
 }
 
 public machine names_validate_content_projection_home(
-    is_content_projection: bool,
+    is_content_projection: bool8,
     resolved_domain_symbol: u32,
-    same_source_package: bool
+    same_source_package: bool8
 ) -> u32 {
     |n_decl|::validate_content_projection_home(is_content_projection, resolved_domain_symbol, same_source_package)
 }
@@ -69,17 +69,17 @@ public machine names_lookup_single_trait_requirement_symbol(
 }
 
 public machine names_should_register_file_import(
-    has_non_product_qualifier: bool,
-    has_code_qualifier: bool,
-    is_build_dependency_scope: bool
-) -> bool {
+    has_non_product_qualifier: bool8,
+    has_code_qualifier: bool8,
+    is_build_dependency_scope: bool8
+) -> bool8 {
     |n_nsval|::should_register_file_import(has_non_product_qualifier, has_code_qualifier, is_build_dependency_scope)
 }
 
 public machine names_expr_has_type_role(
     expression_kind: u32,
     symbol_kind: u32
-) -> bool {
+) -> bool8 {
     let rows: [|n_pred|::PredicateExpressionRow; 1] = [|n_pred|::PredicateExpressionRow { expression_kind: expression_kind, left_child: 0u32, right_child: 0u32, symbol: 1u32, symbol_kind: symbol_kind, is_single_builtin_spelling: false }];
     let bitmap: [u64; 1] = [0u64];
     |n_pred|::has_type_role(@rows[..], @bitmap[..], 0u32)
@@ -90,7 +90,7 @@ public machine names_handle_key_lt(
     a_gen: u32,
     b_idx: u32,
     b_gen: u32
-) -> bool {
+) -> bool8 {
     |n_tab|::hkey_lt(|n_tab|::HandleKey { arena_index: a_idx, generation: a_gen }, |n_tab|::HandleKey { arena_index: b_idx, generation: b_gen })
 }
 
@@ -102,21 +102,21 @@ public machine names_expected_trait_binder_kind(
 
 public machine names_classify_trait_slot_flags(
     parameter_kind: u32,
-    const_names_trait: bool
+    const_names_trait: bool8
 ) -> u8 {
     |n_tref_ep|::trr_classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
 }
 
 public machine names_sym_key_is_valid(
     key: |dp|::SymKey
-) -> bool {
+) -> bool8 {
     |dp|::sym_key_is_valid(key)
 }
 
 public machine names_classify_root_extension_entry(
     kind: u8,
-    has_alias: bool,
-    has_lexical_parent: bool
+    has_alias: bool8,
+    has_lexical_parent: bool8
 ) -> u8 {
     |ste|::classify_root_extension_entry(kind, has_alias, has_lexical_parent)
 }

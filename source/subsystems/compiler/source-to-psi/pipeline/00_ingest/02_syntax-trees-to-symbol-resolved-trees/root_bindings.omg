@@ -9,17 +9,17 @@ use {stage02_body_lowering}/statement_lowering.omg as dispatch;
 public data Binding [copy] {
     case Ordinary;
     case Invalid(span: |rel|::SyntaxSpan);
-    case Selected(builder: |rel|::PageHandle, implementation: |rel|::PageHandle, path: bool, description: bool);
+    case Selected(builder: |rel|::PageHandle, implementation: |rel|::PageHandle, path: bool8, description: bool8);
 }
 
 public machine select(
     table: @|expressions|::ExpressionTable,
     call: |expressions|::TableCallExpression,
-    target_is_bind: bool,
-    owner_is_build: bool,
-    record_owner: bool,
-    discarded: bool,
-    block_value: bool
+    target_is_bind: bool8,
+    owner_is_build: bool8,
+    record_owner: bool8,
+    discarded: bool8,
+    block_value: bool8
 ) -> Binding {
     let candidate: |grammar|::CallCandidate = |grammar|::candidate(call, target_is_bind, owner_is_build);
     let plan: |dispatch|::CallDispatchPlan = |dispatch|::classify_call_statement_lowering(|dispatch|::CallDispatchInput {

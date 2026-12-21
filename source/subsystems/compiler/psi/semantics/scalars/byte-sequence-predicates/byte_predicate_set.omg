@@ -10,7 +10,7 @@ public machine predicate_closure(
 public machine set_implies(
     established: u8,
     required: u8
-) -> bool {
+) -> bool8 {
     byte_predicate_requirement_missing(required, established) == 0u8
 }
 
@@ -49,28 +49,28 @@ public const THEORY_OTHER: u8 = 3u8;
 public data ByteDomainRow [copy] {
     domain_id: u64;
     carrier_type_id: u64;
-    complete_predicate_theory: bool;
-    has_byte_predicate: bool;
+    complete_predicate_theory: bool8;
+    has_byte_predicate: bool8;
     byte_predicate_bit: u8;
-    has_content_projection: bool;
-    has_establishment_routes: bool;
-    has_no_required_memberships: bool;
+    has_content_projection: bool8;
+    has_establishment_routes: bool8;
+    has_no_required_memberships: bool8;
     theory_kind: u8;
     theory_subject: u64;
     theory_pred_bit: u8;
     theory_root: u64;
-    theory_path_empty: bool;
+    theory_path_empty: bool8;
 }
 
 public data ByteQualificationResult [copy] {
-    ok: bool;
+    ok: bool8;
     predicates_mask: u8;
 }
 
 // Mirrors zero-allocation `primitive_byte_domain_theory_matches(domain)`.
 public machine primitive_byte_domain_theory_matches(
     domain: @ByteDomainRow
-) -> bool {
+) -> bool8 {
     transition !domain.complete_predicate_theory || !domain.has_byte_predicate || !|predicates|::bp_is_predicate_bit(domain.byte_predicate_bit) {
         true -> false,
         false -> {
@@ -121,7 +121,7 @@ public machine byte_qualification_predicates_in(
     machine valid_domain(
         domain: @ByteDomainRow,
         carrier_id: u64
-    ) -> bool {
+    ) -> bool8 {
         domain.carrier_type_id == carrier_id && !domain.has_content_projection && !domain.has_establishment_routes && domain.has_no_required_memberships
             && primitive_byte_domain_theory_matches(domain)
     }
@@ -146,8 +146,8 @@ public machine byte_qualification_predicates_in(
 // callee `ensures` clauses for `ByteSequencePredicate(target_place) == true`.
 public data ClauseBytePredicateRow [copy] {
     subject_place: u64;
-    path_empty: bool;
-    equals_true: bool;
+    path_empty: bool8;
+    equals_true: bool8;
     predicate_bit: u8;
 }
 
@@ -172,7 +172,7 @@ public machine shared_clause_byte_predicates(
             true -> mask,
             false -> {
                 let row: ClauseBytePredicateRow = clauses[position];
-                let valid: bool = row.subject_place == target_place && row.path_empty && row.equals_true && |predicates|::bp_is_predicate_bit(row.predicate_bit);
+                let valid: bool8 = row.subject_place == target_place && row.path_empty && row.equals_true && |predicates|::bp_is_predicate_bit(row.predicate_bit);
                 let next_mask: u8 = match valid {
                     true -> mask | row.predicate_bit,
                     false -> mask
@@ -187,7 +187,7 @@ public machine byte_result_predicates_with_ensures(
     domains: @[ByteDomainRow],
     carrier_id: u64,
     qualifications: @[u64],
-    has_callee_result: bool,
+    has_callee_result: bool8,
     callee_result_place: u64,
     callee_ensures: @[ClauseBytePredicateRow]
 ) -> ByteQualificationResult {

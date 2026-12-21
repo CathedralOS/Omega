@@ -59,23 +59,23 @@ public const MAX_SCRATCH_SLOTS: u8 = 16u8;
 public data RegisterEdgeBinding [copy] {
     slot: u8;
     reg_target: u8;
-    value_live_32bit_non_addr: bool;
+    value_live_32bit_non_addr: bool8;
     value_scalar_type: u64;
     successor_param_scalar_type: u64;
 }
 
 public data MachineBlockSummary [copy] {
-    is_ordinary_return: bool;
-    has_hw_exit: bool;
+    is_ordinary_return: bool8;
+    has_hw_exit: bool8;
     hw_entry: u8;
 }
 
 public data HwStructParam [copy] {
     access: u8;
     multiplicity: u8;
-    is_u64_fixed_array: bool;
+    is_u64_fixed_array: bool8;
     array_len: u64;
-    is_opaque: bool;
+    is_opaque: bool8;
 }
 
 // --- Wire tag validation ---
@@ -112,7 +112,7 @@ public machine validate_hardware_entry_tag(
 
 machine is_concrete_register_target(
     target: u8
-) -> bool {
+) -> bool8 {
     target == TARGET_X86_64 || target == TARGET_AARCH64
 }
 
@@ -121,7 +121,7 @@ public machine validate_scalar_return(
     cleanup_count: u64,
     machine_target: u8,
     reg_target: u8,
-    value_live_32bit_non_addr: bool
+    value_live_32bit_non_addr: bool8
 ) -> u32 {
     match term_kind == TERM_RETURN {
         false -> ERR_SCALAR_RETURN_TERM,
@@ -187,7 +187,7 @@ public machine validate_adjacent(
     edge_target: u64,
     constraint_target: u64,
     cleanup_count: u64,
-    successor_found: bool,
+    successor_found: bool8,
     arg_count: u64,
     succ_param_count: u64,
     machine_target: u8,
@@ -244,14 +244,14 @@ machine check_blocks_hw_consistency(
 
 machine is_linear_opaque_param(
     p: HwStructParam
-) -> bool {
+) -> bool8 {
     p.access == ACCESS_OWNED && p.multiplicity == MULT_LINEAR && p.is_opaque
 }
 
 machine is_borrowed_u64_frame(
     p: HwStructParam,
     expected_words: u64
-) -> bool {
+) -> bool8 {
     (p.access == ACCESS_SHARED_BORROW || p.access == ACCESS_MUTABLE_BORROW) && p.is_u64_fixed_array && p.array_len == expected_words
 }
 
@@ -260,8 +260,8 @@ machine check_idt_params(
     expected_words: u64,
     entry: u8,
     idx: u64,
-    saw_frame: bool,
-    saw_ack: bool
+    saw_frame: bool8,
+    saw_ack: bool8
 ) -> u32
     requires idx <= params.length
     terminates by params.length - idx {
@@ -288,7 +288,7 @@ machine check_idt_params(
 machine all_linear_opaque(
     params: @[HwStructParam],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx >= params.length {
@@ -304,11 +304,11 @@ machine all_linear_opaque(
 public machine validate_hardware_entry(
     term_kind: u8,
     machine_target: u8,
-    result_is_unit: bool,
+    result_is_unit: bool8,
     entry: u8,
     blocks: @[MachineBlockSummary],
     scalar_param_count: u64,
-    all_scalar_params_u64: bool,
+    all_scalar_params_u64: bool8,
     struct_params: @[HwStructParam]
 ) -> u32 {
     match term_kind == TERM_PRIVILEGE_EXIT {
@@ -347,7 +347,7 @@ public machine validate_hardware_entry(
                                                     match entry == HW_SYSCALL {
                                                         false -> ERR_INVALID_TAG,
                                                         true -> {
-                                                            let scalar_ok: bool = scalar_param_count == 0u64 || (scalar_param_count == 3u64 && all_scalar_params_u64);
+                                                            let scalar_ok: bool8 = scalar_param_count == 0u64 || (scalar_param_count == 3u64 && all_scalar_params_u64);
                                                             match scalar_ok {
                                                                 false -> ERR_HW_SYSCALL_SCALAR_PARAMS,
                                                                 true ->

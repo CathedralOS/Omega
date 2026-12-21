@@ -11,11 +11,11 @@ public const WITNESS_BODY_SCOPE_UP_TO_CALLEE: u8 = 1u8;
 
 public data WitnessRefinementScope [copy] {
     body_scope: u8;
-    installation_bound_refinement: bool;
+    installation_bound_refinement: bool8;
 }
 
 public data MachineEnvelopeSlot [copy] {
-    present: bool;
+    present: bool8;
     machine_id: u64;
 }
 
@@ -25,7 +25,7 @@ public data RelocatedProgramPoint [copy] {
 }
 
 public data ObligationPointRow [copy] {
-    precedes_execution: bool;
+    precedes_execution: bool8;
     created_at_point: u64;
 }
 
@@ -36,9 +36,9 @@ public data RelocationSummary [copy] {
 
 // Mirrors `prepare_witness` scope selection and `installation_bound_refinement` marking.
 public machine classify_witness_refinement_scope(
-    is_boundary_owner: bool,
-    service_reach_is_installation_bound: bool,
-    has_callee_summaries: bool
+    is_boundary_owner: bool8,
+    service_reach_is_installation_bound: bool8,
+    has_callee_summaries: bool8
 ) -> WitnessRefinementScope {
     let body_scope: u8 = match has_callee_summaries {
         true -> WITNESS_BODY_SCOPE_UP_TO_CALLEE,
@@ -54,7 +54,7 @@ public machine classify_witness_refinement_scope(
 public machine sorted_u64_contains(
     sorted_ids: @[u64],
     target_id: u64
-) -> bool {
+) -> bool8 {
     search_span(sorted_ids, target_id, 0u64, sorted_ids.length)
 
     machine search_span(
@@ -62,7 +62,7 @@ public machine sorted_u64_contains(
         target_id: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= sorted_ids.length && remaining_span <= sorted_ids.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
@@ -99,13 +99,13 @@ public machine sorted_u64_contains(
 // summaries when summaries were used, lowered domain types carry operation access
 // rules, and at least one requirement machine used a summarized callee.
 public machine should_rebuild_witness_without_summaries(
-    has_callee_summaries: bool,
-    has_structural_access_rules: bool,
-    has_scalar_access_rules: bool,
+    has_callee_summaries: bool8,
+    has_structural_access_rules: bool8,
+    has_scalar_access_rules: bool8,
     requirement_ids: @[u64],
     sorted_summarized_ids: @[u64]
-) -> bool {
-    let has_access_rules: bool = has_structural_access_rules || has_scalar_access_rules;
+) -> bool8 {
+    let has_access_rules: bool8 = has_structural_access_rules || has_scalar_access_rules;
     transition !has_callee_summaries || !has_access_rules || sorted_summarized_ids.length == 0u64 {
         true -> false,
         false -> scan_requirements(requirement_ids, sorted_summarized_ids, 0u64)
@@ -115,7 +115,7 @@ public machine should_rebuild_witness_without_summaries(
         requirement_ids: @[u64],
         sorted_summarized_ids: @[u64],
         requirement_index: u64
-    ) -> bool
+    ) -> bool8
         requires requirement_index <= requirement_ids.length
         terminates by requirement_ids.length - requirement_index {
         transition requirement_index >= requirement_ids.length {

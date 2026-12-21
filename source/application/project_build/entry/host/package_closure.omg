@@ -62,7 +62,7 @@ public const ADMISSION_CHILD_SELECTIONS_CAPTURE: u8 = 12u8;
 // separately to each issuer, never to the transitive package graph.
 public data Closure {
     status: Status;
-    requires_admission: bool;
+    requires_admission: bool8;
     admission_reason: u8;
     // Accounted root selections may enter declaration checking only.
     pending_providers: u64;
@@ -108,7 +108,7 @@ public machine reset(
 public machine retain_requests(
     result: @mutable Closure,
     host: @|requests|::Host,
-    application: bool
+    application: bool8
 ) {
     retain_requests_scoped(result, host, application, false)
 }
@@ -116,7 +116,7 @@ public machine retain_requests(
 public machine retain_child_requests(
     result: @mutable Closure,
     host: @|requests|::Host,
-    bundled: bool
+    bundled: bool8
 ) {
     retain_requests_scoped(result, host, false, bundled)
 }
@@ -124,8 +124,8 @@ public machine retain_child_requests(
 machine retain_requests_scoped(
     result: @mutable Closure,
     host: @|requests|::Host,
-    application: bool,
-    bundled_child: bool
+    application: bool8,
+    bundled_child: bool8
 ) {
     let committed: u64 = host.roots.committed;
     let count: u64 = host.registrations.count;
@@ -138,26 +138,26 @@ machine retain_requests_scoped(
     // The receiver already checked each group against the returning
     // Build's companion. Its ticket belongs to test discovery alone.
     let groups: u64 = host.roots.group_count;
-    let returned: bool = host.roots.owner.invocation != 0 && host.roots.owner.invocation == host.registrations.owner.activation_id && |tickets|::returned_to(
+    let returned: bool8 = host.roots.owner.invocation != 0 && host.roots.owner.invocation == host.registrations.owner.activation_id && |tickets|::returned_to(
         @host.roots,
         host.roots.owner
     );
-    let pending: bool = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
-    let child_provider_ok: bool = !application && committed == 0 && providers != 0 && providers <= host.roots.providers.length && returned;
-    let native_ok: bool = natives != 0 && natives <= host.roots.native_rows.length && returned;
+    let pending: bool8 = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    let child_provider_ok: bool8 = !application && committed == 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    let native_ok: bool8 = natives != 0 && natives <= host.roots.native_rows.length && returned;
     // retain_reach already resolved each option against this issuer.
     // Count every ticket even if two descriptions interned one service.
     let described: u64 = host.roots.descriptions;
     let services: u64 = host.roots.service_count;
     let pending_services: u64 = host.roots.deferred_count;
     let known: u64 = services +| pending_services;
-    let reflected: bool = returned && known != 0 && known <= described && services <= host.roots.services.length && pending_services <= host.roots.deferred.length
+    let reflected: bool8 = returned && known != 0 && known <= described && services <= host.roots.services.length && pending_services <= host.roots.deferred.length
         && host.roots.option_count <= host.roots.options.length;
     let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables;
     let consumed_after_commit: u64 = consumed -| committed;
     // Only bundled toolchain libraries (e.g. {system}) may enable unsafe atoms
     // for their own native bindings; ordinary packages remain strictly fail-closed.
-    let unsafe_ok: bool = match host.roots.unsafe_enables == 0 {
+    let unsafe_ok: bool8 = match host.roots.unsafe_enables == 0 {
         true -> host.roots.enabled_unsafe_atoms.bits == 0,
         false -> bundled_child && !application && returned && host.roots.enabled_unsafe_atoms.bits != 0
     };
@@ -216,12 +216,12 @@ machine retain_requests_scoped(
 
     machine ordinary(
         rows: @[|requests|::Dependency],
-        reflected: bool,
+        reflected: bool8,
         capacity: u64,
-        allow_deferred: bool,
+        allow_deferred: bool8,
         deferred_capacity: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition {
@@ -271,7 +271,7 @@ public machine admission_reason_message(
 
 public machine readable(
     result: @Closure
-) -> bool {
+) -> bool8 {
     result.status in Status::Closed && !result.requires_admission && result.count != 0 && result.count <= result.packages.length && result.length <= result.edges.length
         && result.used <= result.aliases.length && result.extent <= result.paths.length
 }
@@ -298,7 +298,7 @@ public machine location(
 machine same_root(
     prior: Root,
     incoming: Root
-) -> bool {
+) -> bool8 {
     match prior {
         Root::Path -> incoming in Root::Path,
         Root::Snapshot { first, end } ->
@@ -330,7 +330,7 @@ machine insert(
     key: |graph|::PackageKeyDigest,
     root: Root,
     path: @[u8]
-) -> bool {
+) -> bool8 {
     let count: u64 = result.count;
     let start: u64 = result.extent;
     transition {
@@ -638,7 +638,7 @@ public machine validate(
             mutable offsets: [u64; |acquisition|::MAX_CLOSURE_PACKAGES + 1];
             mutable targets: [u64; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
             mutable inbound: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
-            mutable visited: [bool; |acquisition|::MAX_CLOSURE_PACKAGES];
+            mutable visited: [bool8; |acquisition|::MAX_CLOSURE_PACKAGES];
             mutable stack: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
             let code: u8 = |graph|::validate_canonical_closure(
                 @result.root,

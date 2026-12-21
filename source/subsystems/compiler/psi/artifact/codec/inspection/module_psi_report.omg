@@ -40,17 +40,17 @@ const PATH_MODE_DECLARED_LIFETIME: u8 = 1u8;
 const PATH_MODE_QUALIFICATION: u8 = 2u8;
 
 public data ReportWriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
 data ReportCursor [copy] {
     pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data ContractReportOffsets [copy] {
-    ok: bool;
+    ok: bool8;
     params_offset: u64;
     struct_params_offset: u64;
     entry_claims_offset: u64;
@@ -64,7 +64,7 @@ data ContractReportOffsets [copy] {
 // switching to declaration inspection.
 machine has_reportable_declarations(
     counts: @|catalog|::ModuleSectionCounts
-) -> bool {
+) -> bool8 {
     counts.provider_candidate_count > 0 || counts.structural_type_count > 0 || counts.structural_domain_count > 0 || counts.service_count > 0
         || counts.boundary_machine_count > 0
 }
@@ -194,7 +194,7 @@ machine validate_identity_slots(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= identities.length
     terminates by identities.length - idx {
     transition idx == identities.length {
@@ -265,7 +265,7 @@ machine write_slice(
 machine write_bool(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
-    value: bool
+    value: bool8
 ) {
     match value {
         true -> write_slice(cursor, out, "true"),
@@ -394,7 +394,7 @@ machine write_attachment_identity(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types_table: @[|structural|::StructuralRow],
-    has_attachment: bool,
+    has_attachment: bool8,
     attachment_id: u64
 ) {
     match !has_attachment || attachment_id == 0u64 {
@@ -1887,7 +1887,7 @@ machine write_service_ceiling(
         bytes: @[u8],
         idx: u64,
         count: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_id: u64
     )
         requires idx <= count
@@ -2013,7 +2013,7 @@ machine write_structural_path_debug(
                     },
                     true -> {
                         let seg: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, bytes, raw_tag.value);
-                        let allowed: bool = seg.status == |codec|::CODEC_OK && segment_allowed_in_mode(seg.value.tag, path_mode);
+                        let allowed: bool8 = seg.status == |codec|::CODEC_OK && segment_allowed_in_mode(seg.value.tag, path_mode);
                         match allowed {
                             false -> {
                                 cursor.ok = false;
@@ -2284,7 +2284,7 @@ machine write_structural_parameters(
         bytes: @[u8],
         idx: u64,
         count: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_id: u64
     )
         requires idx <= count
@@ -2459,7 +2459,7 @@ machine write_entry_claims(
         bytes: @[u8],
         idx: u64,
         count: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_id: u64
     )
         requires idx <= count
@@ -2503,7 +2503,7 @@ machine write_entry_claims(
 machine segment_allowed_in_mode(
     seg_tag: u8,
     path_mode: u8
-) -> bool {
+) -> bool8 {
     match {
         path_mode == PATH_MODE_QUALIFICATION -> true,
         path_mode == PATH_MODE_OPERAND -> seg_tag != |places|::SEG_REPRESENTATION_VIEW && seg_tag != |places|::SEG_ALL_ELEMENTS,
@@ -2533,7 +2533,7 @@ machine bytes_range_all_zero(
     start: u64,
     byte_count: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires start <= bytes.length && byte_count <= bytes.length - start && byte_index <= byte_count
     terminates by byte_count - byte_index {
     match byte_index == byte_count {
@@ -2644,8 +2644,8 @@ machine skip_ids_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining: u64,
-    require_strictly_increasing: bool,
-    has_previous: bool,
+    require_strictly_increasing: bool8,
+    has_previous: bool8,
     previous_id: u64
 ) -> u8
     terminates by remaining {
@@ -2665,7 +2665,7 @@ machine skip_ids_loop(
 machine skip_ids_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    require_strictly_increasing: bool
+    require_strictly_increasing: bool8
 ) -> u8 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
     match count.status != |codec|::CODEC_OK {
@@ -2677,7 +2677,7 @@ machine skip_ids_list(
 machine skip_optional_ids_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    require_strictly_increasing: bool
+    require_strictly_increasing: bool8
 ) -> u8 {
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
@@ -2875,8 +2875,8 @@ machine skip_checked_machine_declaration(
                 ext.status != |codec|::CODEC_OK -> ext.status,
                 ext.value > 3u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
-                    let has_spec: bool = ext.value == 1u8 || ext.value == 3u8;
-                    let has_crypto: bool = ext.value == 2u8 || ext.value == 3u8;
+                    let has_spec: bool8 = ext.value == 1u8 || ext.value == 3u8;
+                    let has_crypto: bool8 = ext.value == 2u8 || ext.value == 3u8;
                     let spec_s: u8 = match has_spec {
                         true -> skip_checked_machine_specialization(reader, bytes),
                         false -> |codec|::CODEC_OK
@@ -3142,7 +3142,7 @@ machine skip_crash_route_buckets_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_cause: u8
 ) -> u8
     terminates by remaining {
@@ -3497,7 +3497,7 @@ machine skip_entry_claims_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_id: u64
 ) -> u8
     terminates by remaining {
@@ -3730,7 +3730,7 @@ machine skip_reach_kinds(
 machine skip_reach_machine_binding(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    has_upper_bound: bool
+    has_upper_bound: bool8
 ) -> u8 {
     let has_nom: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     let nom_s: u8 = match {
@@ -4062,7 +4062,7 @@ machine skip_content_entry_claims_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_id: u64
 ) -> u8
     terminates by remaining {
@@ -4347,7 +4347,7 @@ machine sync_has_machine_id(
     machines: @[|catalog|::MachineEntryRow],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= machines.length
     terminates by machines.length - idx {
     transition {
@@ -4361,7 +4361,7 @@ machine sync_all_descriptors_local(
     descriptors: @[|callable_contract|::MachineDescriptorRow],
     machines: @[|catalog|::MachineEntryRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= descriptors.length
     terminates by descriptors.length - idx {
     transition {
@@ -4373,7 +4373,7 @@ machine sync_all_descriptors_local(
 
 machine sync_machine_has_trailing_row(
     contract: @|callable_contract|::MachineContractSummary
-) -> bool {
+) -> bool8 {
     contract.published_may_suspend || contract.declared_must_block || contract.declared_must_suspend || contract.published_may_block
 }
 
@@ -4415,7 +4415,7 @@ machine observe_global_sync_rows(
 machine scan_machines_sync(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    local_catalog: bool,
+    local_catalog: bool8,
     mode: u8,
     state: @mutable |machine_body|::MachineSyncScanState,
     out: @mutable [u8],
@@ -4463,7 +4463,7 @@ public machine synchronization_free(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     classify_calls(semantic, summary, tables, 0, CallReview::NoEffects).dispatch in ExecutionCalls::Ready
 }
 
@@ -4477,8 +4477,8 @@ public machine review_declaration_only_inventory(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
-    let entry_is_none: bool = match summary.entry {
+) -> bool8 {
+    let entry_is_none: bool8 = match summary.entry {
         |prefix|::CallableEntry::None -> true,
         _ -> false
     };
@@ -4505,7 +4505,7 @@ public machine matches_sync_obligation_count(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
-) -> bool {
+) -> bool8 {
     classify_calls(semantic, summary, tables, expected_calls, CallReview::Direct).dispatch in ExecutionCalls::Ready
 }
 
@@ -4517,7 +4517,7 @@ public machine matches_execution_calls(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
-) -> bool {
+) -> bool8 {
     execution_calls(semantic, summary, tables, expected_calls) in ExecutionCalls::Ready
 }
 
@@ -4542,7 +4542,7 @@ public machine execution_calls(
 // A boundary declaration alone says nothing about how a block can end.
 public data ExecutionReview [copy] {
     dispatch: ExecutionCalls;
-    can_exit: bool;
+    can_exit: bool8;
 }
 
 public machine execution_review(
@@ -4560,8 +4560,8 @@ public machine matches_execution_calls_with_exits(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64,
     expected_exits: u64,
-    allow_process_exits: bool
-) -> bool {
+    allow_process_exits: bool8
+) -> bool8 {
     classify_calls_with_exits(semantic, summary, tables, expected_calls, expected_exits, allow_process_exits, CallReview::Execution).dispatch in ExecutionCalls::Ready
 }
 
@@ -4587,12 +4587,12 @@ machine classify_calls_with_exits(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64,
     expected_exits: u64,
-    allow_process_exits: bool,
+    allow_process_exits: bool8,
     review: CallReview
 ) -> ExecutionReview {
     // The scan includes dormant bodies. A local descriptor call can
     // coexist with a provider slot elsewhere in the same inventory.
-    let allow_catalog: bool = review in CallReview::Execution;
+    let allow_catalog: bool8 = review in CallReview::Execution;
     let count: u64 = summary.counts.machine_count;
     let descriptors: u64 = summary.counts.callable_descriptor_count;
     let refused: ExecutionReview = ExecutionReview { dispatch: ExecutionCalls::Refused, can_exit: false };
@@ -4605,7 +4605,7 @@ machine classify_calls_with_exits(
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
             mutable unused: [u8; 1];
             observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
-            let local: bool = allow_catalog && descriptors != 0 && sync_all_descriptors_local(@tables.callable_descriptors[..descriptors], machines, 0);
+            let local: bool8 = allow_catalog && descriptors != 0 && sync_all_descriptors_local(@tables.callable_descriptors[..descriptors], machines, 0);
             scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
             let reviewed: u64 = match review {
                 CallReview::NoEffects -> 0,
@@ -4638,7 +4638,7 @@ machine uninstalled_declarations(
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
     counts: @|catalog|::ModuleSectionCounts
-) -> bool {
+) -> bool8 {
     counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0 && counts.provider_export_count == 0 && counts.external_provider_count == 0
         && counts.provider_instance_requirements_count == 0 && counts.callable_descriptor_count == 0 && counts.boundary_machine_count <= tables.boundary_machines.length
         && counts.boundary_envelope_count <= tables.boundary_envelopes.length && |access_calling|::closed_boundary_envelopes(
@@ -4793,7 +4793,7 @@ machine write_sync_machines(
     out: @mutable [u8],
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    local_catalog: bool,
+    local_catalog: bool8,
     mode: u8,
     state: @mutable |machine_body|::MachineSyncScanState,
     idx: u64
@@ -4908,7 +4908,7 @@ machine write_synchronization_projection(
     match cursor.ok {
         false -> {},
         true -> {
-            let local_catalog: bool = descriptors.length > 0u64 && sync_all_descriptors_local(descriptors, machines, 0u64);
+            let local_catalog: bool8 = descriptors.length > 0u64 && sync_all_descriptors_local(descriptors, machines, 0u64);
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
             observe_global_sync_rows(summary, machines, @mutable stats, out, |machine_body|::SYNC_SCAN_STATS);
             scan_machines_sync(semantic, machines, local_catalog, |machine_body|::SYNC_SCAN_STATS, @mutable stats, out, 0u64);
@@ -5416,7 +5416,7 @@ machine write_empty_counted_list_or_fail(
 machine write_optional_obligation_debug(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
-    present: bool,
+    present: bool8,
     obligation_id: u64
 ) {
     match present {
@@ -6549,8 +6549,8 @@ machine write_store_structural_field_op(
     out: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    streaming: bool,
-    replace_discardable: bool
+    streaming: bool8,
+    replace_discardable: bool8
 ) {
     let dest: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match dest.status == |codec|::CODEC_OK {
@@ -6699,7 +6699,7 @@ machine write_structural_field_read_op(
     out: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    is_boolean: bool
+    is_boolean: bool8
 ) {
     let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match src.status == |codec|::CODEC_OK {
@@ -6737,7 +6737,7 @@ machine write_structural_scalar_field_store_op(
     out: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    has_obligation: bool
+    has_obligation: bool8
 ) {
     let dest: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match dest.status == |codec|::CODEC_OK {
@@ -6808,7 +6808,7 @@ machine write_write_only_primitive_store_op(
                 true -> |wire|::read_id(reader, bytes),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
             };
-            let has_obl: bool = op_tag == 116u8;
+            let has_obl: bool8 = op_tag == 116u8;
             let obl_id: |wire|::ReadU64Result = match {
                 val_id.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: val_id.status, value: 0u64 },
                 has_obl -> |wire|::read_id(reader, bytes),
@@ -6835,7 +6835,7 @@ machine write_establish_reference_op(
     out: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    has_storage: bool
+    has_storage: bool8
 ) {
     write_slice(cursor, out, "EstablishReference { source: ");
     write_structural_argument_debug(cursor, out, reader, bytes);
@@ -7019,7 +7019,7 @@ machine write_place_read(
     out: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    membership: bool
+    membership: bool8
 ) {
     let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     match src.status == |codec|::CODEC_OK {

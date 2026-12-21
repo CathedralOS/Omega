@@ -13,7 +13,7 @@ public machine matches(
     bytes: @[u8],
     boundary: @|calling|::BoundaryMachineRow,
     body: @|contracts|::MachineContractSummary
-) -> bool {
+) -> bool8 {
     transition {
         boundary.scalar_parameter_count != body.scalar_parameter_count || boundary.structural_parameter_count != body.structural_parameter_count -> false,
         body.erased_scalar_formal_count != 0 || body.erased_proof_formal_count != 0 -> false,
@@ -36,7 +36,7 @@ public machine matches(
 machine same_type(
     a: |places|::ScalarTypeWire,
     b: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.sub_tag == b.sub_tag && a.width_bits == b.width_bits && a.contract_id == b.contract_id
 }
 
@@ -46,8 +46,8 @@ machine parameters(
     actual: @[u8],
     right: u64,
     count: u64,
-    structural: bool
-) -> bool {
+    structural: bool8
+) -> bool8 {
     mutable a: |wire|::WireReader = |wire|::WireReader { offset: left };
     mutable b: |wire|::WireReader = |wire|::WireReader { offset: right };
     transition count == 0 {
@@ -73,15 +73,15 @@ machine parameters(
         actual: @[u8],
         b: @mutable |wire|::WireReader,
         count: u64,
-        structural: bool,
+        structural: bool8,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index {
         transition index == count {
             true -> true,
             false -> {
-                let ok: bool = match structural {
+                let ok: bool8 = match structural {
                     true -> {
                         let x: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(a, required, index, true);
                         let y: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(b, actual, index, true);
@@ -108,7 +108,7 @@ machine result(
     actual: @[u8],
     right: u64,
     tag: u8
-) -> bool {
+) -> bool8 {
     mutable a: |wire|::WireReader = |wire|::WireReader { offset: left };
     mutable b: |wire|::WireReader = |wire|::WireReader { offset: right };
     transition {

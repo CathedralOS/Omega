@@ -8,11 +8,10 @@ public trait ProviderAndNativeBindingsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_native_build_outputs_validation_and_target_materialization()
     satisfies ProviderAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_decl: |nb|::NativeDeclarationRecord = |nb|::NativeDeclarationRecord {
         producer_package: 7u32,
         has_decl_path: true,
@@ -92,8 +90,7 @@ public machine test_native_build_outputs_validation_and_target_materialization()
 
 public machine test_provider_source_seed_reachability_and_verified_cache()
     satisfies ProviderAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let key1: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
         bundle_package: 1u32,
         origin: 1u8,
@@ -200,8 +197,7 @@ public machine test_provider_source_seed_reachability_and_verified_cache()
 
 public machine test_verified_cache_binary_search_order_and_boundaries()
     satisfies ProviderAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let key_fifty: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
         bundle_package: 2u32,
         origin: 1u8,
@@ -309,8 +305,7 @@ public machine test_verified_cache_binary_search_order_and_boundaries()
 
 public machine test_reached_source_seeds_sorted_unsorted_and_non_base_cases()
     satisfies ProviderAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted entries with duplicates, non-base subject, and dep alias.
     let entries: [|ps|::ProviderSeedEntry; 5] = [
         |ps|::ProviderSeedEntry {
@@ -396,8 +391,7 @@ public machine test_reached_source_seeds_sorted_unsorted_and_non_base_cases()
 
 public machine test_wired_provider_and_native_bindings_entrypoints()
     satisfies ProviderAndNativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_decls: [|nb|::NativeDeclarationRecord; 0] = [];
     let empty_intents: [|nb|::NativeIntentRecord; 0] = [];
     require_true(|entrypoints|::validate_native_build_outputs(1u32, @empty_decls[..], @empty_intents[..], false, false) == 0u8);

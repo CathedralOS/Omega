@@ -6,7 +6,7 @@ public trait LoanChoicesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -355,7 +355,7 @@ public machine test_unbounded_loan_choices_slices()
     // 1. Returned-reference family with 72 alternatives (> 64-bit mask ceiling) in reverse order.
     mutable cands72: [|lc|::ReturnedCandidate; 72];
     fill_cands72(@mutable cands72[..], 0u64);
-    mutable seen72: [bool; 72];
+    mutable seen72: [bool8; 72];
     require_true(|lc|::returned_family_valid_slice(@cands72[..], @mutable seen72[..]));
     // Undersized seen slice (64 < 72) fails closed.
     require_true(!|lc|::returned_family_valid_slice(@cands72[..], @mutable seen72[0u64..64u64]));
@@ -368,7 +368,7 @@ public machine test_unbounded_loan_choices_slices()
     mutable arr_from40: [u32; 40];
     mutable arr_to40: [u32; 40];
     fill_grounding40(@mutable kinds40[..], @mutable arr_from40[..], @mutable arr_to40[..], 0u64);
-    mutable grounded40: [bool; 40];
+    mutable grounded40: [bool8; 40];
     mutable worklist40: [u64; 40];
     mutable rev_counts40: [u64; 40];
     mutable rev_offsets40: [u64; 41];
@@ -423,7 +423,7 @@ public machine test_unbounded_loan_choices_slices()
     mutable arrival_to48: [u32; 48];
     mutable handled_from8: [u32; 8];
     mutable handled_edge8: [u32; 8];
-    mutable grounded32: [bool; 32];
+    mutable grounded32: [bool8; 32];
     mutable worklist32: [u64; 32];
     mutable rev_counts32: [u64; 32];
     mutable rev_offsets33: [u64; 33];

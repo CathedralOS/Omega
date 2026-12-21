@@ -23,8 +23,8 @@ public const BINDING_TABLE_BYTE_OFFSET: u8 = 12u8;
 
 // Mirrors `bindings.rs::describe_with!` precondition guard.
 public machine validate_binding_inventory_receipt(
-    has_runtime: bool,
-    has_artifact: bool
+    has_runtime: bool8,
+    has_artifact: bool8
 ) -> u8 {
     match !has_runtime {
         true -> INVENTORY_NO_RUNTIME_RECEIPT,
@@ -47,13 +47,13 @@ public data BindingInventoryRow [copy] {
 public data CollectBindingsOutcome [copy] {
     status: u8;
     count: u64;
-    is_none: bool;
+    is_none: bool8;
 }
 
 machine binding_less(
     a: BindingInventoryRow,
     b: BindingInventoryRow
-) -> bool {
+) -> bool8 {
     match a.program_fingerprint < b.program_fingerprint {
         true -> true,
         _ ->
@@ -92,12 +92,11 @@ machine bindings_is_sorted(
     rows: @[BindingInventoryRow],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires n <= rows.length
     requires idx >= 1u64
     requires idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         false -> true,
         true ->
@@ -115,8 +114,7 @@ machine sift_down_bindings(
 )
     requires heap_size <= rows.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -153,8 +151,7 @@ machine build_bindings_heap(
 )
     requires heap_size <= rows.length
     requires remaining <= heap_size
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -170,8 +167,7 @@ machine drain_bindings_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -190,8 +186,7 @@ machine sort_bindings(
     n: u64,
     _i: u64
 )
-    requires n <= rows.length
-{
+    requires n <= rows.length {
     match n <= 1u64 {
         true -> {},
         false ->
@@ -209,8 +204,8 @@ machine sort_bindings(
 // copies root + component binding entries, sorts deterministically, and flags
 // `"bindings: none"` when empty.
 public machine collect_binding_inventory(
-    has_runtime: bool,
-    has_artifact: bool,
+    has_runtime: bool8,
+    has_artifact: bool8,
     raw_bindings: @[BindingInventoryRow],
     out: @mutable [BindingInventoryRow]
 ) -> CollectBindingsOutcome {
@@ -238,8 +233,7 @@ public machine collect_binding_inventory(
         idx: u64
     )
         requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 dst[idx] = src[idx];

@@ -12,26 +12,26 @@ public const ARR_MULT_LINEAR: u8 = 2u8;
 
 public data ArrivalTypeRow [copy] {
     type_id: u32;
-    is_element_view: bool;
-    is_canonical_view_descriptor: bool;
-    is_view_descriptor: bool;
-    has_stored_ref_access: bool;
+    is_element_view: bool8;
+    is_canonical_view_descriptor: bool8;
+    is_view_descriptor: bool8;
+    has_stored_ref_access: bool8;
     stored_ref_access: u8;
-    has_descriptor_value_access: bool;
+    has_descriptor_value_access: bool8;
     descriptor_value_access: u8;
-    has_declared_access: bool;
+    has_declared_access: bool8;
 }
 
 public data ArrivalParamRow [copy] {
     structural_type_id: u32;
     access: u8;
     multiplicity: u8;
-    has_projected_quals: bool;
-    all_projected_are_element_membership: bool;
+    has_projected_quals: bool8;
+    all_projected_are_element_membership: bool8;
 }
 
 data UniqueTypeHit [copy] {
-    unique: bool;
+    unique: bool8;
     index: u64;
 }
 
@@ -65,7 +65,7 @@ machine find_unique_arr_type_step(
 machine access_admits_referent(
     outer: u8,
     ceiling: u8
-) -> bool {
+) -> bool8 {
     transition outer == ARR_ACCESS_SHARED {
         true -> {
             ceiling == ARR_ACCESS_SHARED || ceiling == ARR_ACCESS_MUTABLE
@@ -83,7 +83,7 @@ machine access_admits_referent(
 
 machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ARR_ACCESS_SHARED || access == ARR_ACCESS_MUTABLE
 }
 
@@ -91,11 +91,11 @@ machine is_reading_borrow(
 machine view_descriptor_matches(
     param: ArrivalParamRow,
     decl: ArrivalTypeRow
-) -> bool {
-    let reading: bool = is_reading_borrow(param.access);
-    let mult_ok: bool = param.multiplicity == ARR_MULT_UNRESTRICTED || param.multiplicity == ARR_MULT_AFFINE;
-    let proj_ok: bool = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
-    let shape_ok: bool = decl.is_canonical_view_descriptor || (decl.has_descriptor_value_access && access_admits_referent(
+) -> bool8 {
+    let reading: bool8 = is_reading_borrow(param.access);
+    let mult_ok: bool8 = param.multiplicity == ARR_MULT_UNRESTRICTED || param.multiplicity == ARR_MULT_AFFINE;
+    let proj_ok: bool8 = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
+    let shape_ok: bool8 = decl.is_canonical_view_descriptor || (decl.has_descriptor_value_access && access_admits_referent(
         param.access,
         decl.descriptor_value_access
     ));
@@ -104,13 +104,13 @@ machine view_descriptor_matches(
 
 machine is_valid_borrow_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ARR_ACCESS_SHARED || access == ARR_ACCESS_MUTABLE || access == ARR_ACCESS_WRITE_ONLY
 }
 
 machine is_valid_descriptor_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ARR_ACCESS_OWNED || is_valid_borrow_access(access)
 }
 
@@ -119,7 +119,7 @@ machine borrowed_storage_ceiling_for_decl(
     param: ArrivalParamRow,
     decl: ArrivalTypeRow
 ) -> u8 {
-    let borrowed_ok: bool = param.access != ARR_ACCESS_OWNED && param.multiplicity == ARR_MULT_UNRESTRICTED && !decl.is_canonical_view_descriptor
+    let borrowed_ok: bool8 = param.access != ARR_ACCESS_OWNED && param.multiplicity == ARR_MULT_UNRESTRICTED && !decl.is_canonical_view_descriptor
         && decl.has_stored_ref_access && is_valid_borrow_access(decl.stored_ref_access);
     transition !borrowed_ok {
         true -> ARR_ACCESS_NONE,
@@ -152,7 +152,7 @@ public machine descriptor_parameter_access(
             let decl: ArrivalTypeRow = types[hit.index];
             transition param.access == ARR_ACCESS_OWNED {
                 true -> {
-                    let proj_ok: bool = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
+                    let proj_ok: bool8 = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
                     transition proj_ok && decl.has_descriptor_value_access && is_valid_descriptor_access(decl.descriptor_value_access) {
                         true -> decl.descriptor_value_access,
                         false -> ARR_ACCESS_NONE
@@ -191,8 +191,8 @@ public data SeenBlockRootsTable [copy] {
 }
 
 public data SeenBlockRootsInsertSliceResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     occupied: u64;
 }
 
@@ -275,7 +275,7 @@ public machine seen_block_roots_insert_slices(
 public machine seen_block_roots_insert(
     table: @mutable SeenBlockRootsTable,
     pair: BlockRootPair
-) -> bool {
+) -> bool8 {
     let res: SeenBlockRootsInsertSliceResult = seen_block_roots_insert_slices(@mutable table.slots[..], table.occupied, pair);
     match res.ok && res.inserted {
         true -> {
@@ -289,7 +289,7 @@ public machine seen_block_roots_insert(
 machine block_root_gt(
     left: BlockRootPair,
     right: BlockRootPair
-) -> bool {
+) -> bool8 {
     match left.block_id != right.block_id {
         true -> left.block_id > right.block_id,
         false -> left.root_id > right.root_id
@@ -319,7 +319,7 @@ public machine finalize_sorted_block_roots(
         rows: @[BlockRootPair],
         limit: u64,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
         terminates by limit - row_index {
         transition row_index < limit {

@@ -19,7 +19,7 @@ public machine ss_aggregate_view_region_fits(
     view_region: |ss_avr|::AggregateViewRegion,
     declared_view_size: u64,
     declared_backing_size: u64
-) -> bool {
+) -> bool8 {
     |ss_avr|::aggregate_view_region_fits(view_region, declared_view_size, declared_backing_size)
 }
 
@@ -38,7 +38,7 @@ public machine ss_owned_allocation_at(
 public machine ss_region_may_retain_field_parent(
     region: |ss_rr|::RetainedRegion,
     parent: |ss_rr|::RuntimePlace
-) -> bool
+) -> bool8
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
     requires parent.len <= 8u64 {
@@ -52,7 +52,7 @@ public machine ss_paths_equal(
     b_len: u64,
     b_seg0: u64,
     b_seg1: u64
-) -> bool {
+) -> bool8 {
     |ss_rss|::paths_equal(a_len, a_seg0, a_seg1, b_len, b_seg0, b_seg1)
 }
 
@@ -66,9 +66,9 @@ public machine ss_bindings_get_live(
 }
 
 public machine ss_include_atomic_leaf(
-    lend_atomic_cells: bool,
+    lend_atomic_cells: bool8,
     access: u64
-) -> bool {
+) -> bool8 {
     |ss_sc|::include_atomic_leaf(lend_atomic_cells, access)
 }
 
@@ -81,7 +81,7 @@ public machine ss_region_may_retain_field_parent_slice(
     proj: @[|ss_rr|::OriginProjection],
     parent_identity: u64,
     parent_segments: @[|ss_rr|::PathSegment]
-) -> bool {
+) -> bool8 {
     |ss_rr|::region_may_retain_field_parent_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, parent_identity, parent_segments)
 }
 
@@ -124,7 +124,7 @@ public machine ss_retained_index_csr_reference_is_retained(
     state: |ss_rr|::RetainedIndexCsrState,
     place_identity: u64,
     place_segments: @[|ss_rr|::PathSegment]
-) -> bool {
+) -> bool8 {
     |ss_rr|::retained_index_csr_reference_is_retained(regions, root_segments, projections, next_in_bucket, buckets, state, place_identity, place_segments)
 }
 
@@ -137,7 +137,7 @@ public machine ss_retained_index_csr_view_is_retained(
     state: |ss_rr|::RetainedIndexCsrState,
     place_identity: u64,
     place_segments: @[|ss_rr|::PathSegment]
-) -> bool {
+) -> bool8 {
     |ss_rr|::retained_index_csr_view_is_retained(regions, root_segments, projections, next_in_bucket, buckets, state, place_identity, place_segments)
 }
 
@@ -163,7 +163,7 @@ public machine ss_region_retains_reference_slice(
     proj: @[|ss_rr|::OriginProjection],
     place_identity: u64,
     place_segments: @[|ss_rr|::PathSegment]
-) -> bool {
+) -> bool8 {
     |ss_rr|::region_retains_reference_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments)
 }
 
@@ -176,7 +176,7 @@ public machine ss_region_retains_view_slice(
     proj: @[|ss_rr|::OriginProjection],
     place_identity: u64,
     place_segments: @[|ss_rr|::PathSegment]
-) -> bool {
+) -> bool8 {
     |ss_rr|::region_retains_view_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments)
 }
 
@@ -193,7 +193,7 @@ public machine ss_retained_region_eq_slice(
     b_window_start: u64,
     b_window_end: u64,
     b_proj: @[|ss_rr|::OriginProjection]
-) -> bool {
+) -> bool8 {
     |ss_rr|::retained_region_eq_slice(
         a_kind,
         a_identity,

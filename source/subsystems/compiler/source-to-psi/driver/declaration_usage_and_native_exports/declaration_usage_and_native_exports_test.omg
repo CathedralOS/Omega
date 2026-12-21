@@ -8,7 +8,7 @@ public trait CompilerDriverDeclarationUsageAndNativeExportsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -422,7 +422,7 @@ public machine test_declaration_usage_merge_and_count_into_exceed_legacy_32_cap(
         dst: @mutable [|usage|::UsageAdvisoryRow],
         idx: u64,
         base_path: u64,
-        is_used: bool
+        is_used: bool8
     )
         reaches none
         requires idx <= dst.length

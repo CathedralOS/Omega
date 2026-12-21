@@ -60,7 +60,7 @@ public data PublishedWriteSpec [copy] {
 }
 
 public data StoredScalarMatch [copy] {
-    matched: bool;
+    matched: bool8;
     place_id: u64;
     structural_type_id: u64;
 }
@@ -71,11 +71,11 @@ public data ObsTermNode [copy] {
     value_or_app_id: u64;
     catalog_scalar_type_id: u32;
     root_place: u64;
-    field_is_bool_or_int: bool;
+    field_is_bool_or_int: bool8;
     field_version: u32;
     field_path_start: u64;
     field_path_len: u64;
-    is_closed_fixed_array_tip: bool;
+    is_closed_fixed_array_tip: bool8;
     resolved_read_scalar_type_id: u32;
     child_start: u64;
     child_len: u64;
@@ -83,7 +83,7 @@ public data ObsTermNode [copy] {
 
 public data WorkItem [copy] {
     node_idx: u64;
-    selector: bool;
+    selector: bool8;
 }
 
 // Binary search helper on sorted `StructuralParamSpec` by `place_id`.
@@ -157,7 +157,7 @@ machine find_structural_param(
 // Resolve one leaf of a normal return guarantee. A write to a sibling
 // or the same field at entry cannot supply its current scalar value.
 public machine match_returned_stored_scalar(
-    field_is_bool_or_int: bool,
+    field_is_bool_or_int: bool8,
     field_version: u32,
     field_root: u64,
     field_path: @[PathSegSpec],
@@ -196,7 +196,7 @@ public machine match_returned_stored_scalar(
     machine all_field_segments(
         path: @[PathSegSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= path.length
         terminates by path.length - idx {
         match idx >= path.length {
@@ -215,7 +215,7 @@ public machine match_returned_stored_scalar(
         p_end: u64,
         path: @[PathSegSpec],
         path_idx: u64
-    ) -> bool
+    ) -> bool8
         requires p_idx <= p_end
         requires p_end <= pool.length
         requires path_idx <= path.length
@@ -240,7 +240,7 @@ public machine match_returned_stored_scalar(
         position: u32,
         path: @[PathSegSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= writes.length
         terminates by writes.length - idx {
         match idx >= writes.length {
@@ -323,7 +323,7 @@ public machine validate_observation_terms(
 
     machine push(
         indices: @[u64],
-        selector: bool,
+        selector: bool8,
         slots: @mutable [WorkItem],
         index: u64
     )
@@ -376,7 +376,7 @@ public machine validate_observation_terms(
     machine has_readable_root(
         params: @[StructuralParamSpec],
         place: u64
-    ) -> bool {
+    ) -> bool8 {
         let slot: u64 = find_structural_param(params, place);
         match slot >= params.length {
             true -> false,
@@ -393,7 +393,7 @@ public machine validate_observation_terms(
         paths: @[PathSegSpec],
         writes: @[PublishedWriteSpec],
         pool: @[u64]
-    ) -> bool {
+    ) -> bool8 {
         match node.kind != TERM_FIELD || node.field_path_start > paths.length || node.field_path_len > paths.length - node.field_path_start {
             true -> false,
             false ->
@@ -414,7 +414,7 @@ public machine validate_observation_terms(
         id: u64,
         ty: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= params.length
         terminates by params.length - idx {
         match idx >= params.length {
@@ -431,7 +431,7 @@ public machine validate_observation_terms(
 
     machine validate_node(
         node: ObsTermNode,
-        selector: bool,
+        selector: bool8,
         params: @[StructuralParamSpec],
         values: @[ScalarParamSpec],
         paths: @[PathSegSpec],
@@ -501,7 +501,7 @@ public machine validate_observation_terms(
                     _ -> {
                         let node: ObsTermNode = nodes[item.node_idx];
                         let check: u32 = validate_node(node, item.selector, s_params, v_params, field_paths, returned_writes, written_field_pool);
-                        let leaf: bool = node.kind == TERM_FIELD || node.kind == TERM_VIEW_EXTENT;
+                        let leaf: bool8 = node.kind == TERM_FIELD || node.kind == TERM_VIEW_EXTENT;
                         let start: u64 = match leaf {
                             true -> 0u64,
                             false -> node.child_start

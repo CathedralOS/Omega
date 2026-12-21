@@ -97,7 +97,7 @@ machine unique_id(
     owner: u64,
     source_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
     terminates by files.length - index {
     transition {

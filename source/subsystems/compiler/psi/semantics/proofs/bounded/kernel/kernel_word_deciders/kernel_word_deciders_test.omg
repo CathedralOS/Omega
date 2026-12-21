@@ -8,7 +8,7 @@ public trait KernelWordDecidersTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -202,7 +202,7 @@ public machine test_additive_automaton_wrapping_implications()
     let comparisons: [|aa|::AddComparison; 2] = increment_comparisons();
     let literals: [u64; 2] = [1u64, 254u64];
 
-    mutable values: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable values: [bool8; 8] = zero_value::<[bool8; 8]>();
     mutable seen: [u64; 16] = zero_value::<[u64; 16]>();
     mutable cur_states: [u16; 64] = zero_value::<[u16; 64]>();
     mutable next_states: [u16; 64] = zero_value::<[u16; 64]>();
@@ -373,7 +373,7 @@ public machine test_wide_additive_literal_rows_and_work_limits()
 machine increment_under_guard(
     literals: @[u64],
     width: u16,
-    signed: bool
+    signed: bool8
 ) -> |aa|::AdditiveResult {
     decide_increment(literals, width, signed, 1u8)
 }
@@ -381,12 +381,12 @@ machine increment_under_guard(
 machine decide_increment(
     literals: @[u64],
     width: u16,
-    signed: bool,
+    signed: bool8,
     atom_count: u8
 ) -> |aa|::AdditiveResult {
     let terms: [|aa|::AddTerm; 4] = increment_terms();
     let comparisons: [|aa|::AddComparison; 2] = increment_comparisons();
-    mutable values: [bool; 4];
+    mutable values: [bool8; 4];
     mutable seen: [u64; 16];
     mutable current: [u16; 8];
     mutable next: [u16; 8];
@@ -427,7 +427,7 @@ public machine test_wired_all_kernel_word_deciders_entrypoints()
     let terms: [|aa|::AddTerm; 4] = increment_terms();
     let comps: [|aa|::AddComparison; 2] = increment_comparisons();
     let lits: [u64; 2] = [1u64, 10u64];
-    mutable vals: [bool; 4];
+    mutable vals: [bool8; 4];
     mutable seen: [u64; 16];
     mutable cur_s: [u16; 8];
     mutable nxt_s: [u16; 8];

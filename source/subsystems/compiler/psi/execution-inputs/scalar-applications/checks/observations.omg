@@ -33,36 +33,36 @@ public const OBS_ERR_CAPACITY: u8 = 22u8;
 public data ScalarObservations [copy] {
     artifact_hash: u64;
     custody_hash: u64;
-    has_target: bool;
+    has_target: bool8;
     target_hash: u64;
-    has_layouts: bool;
-    has_carrier_layout: bool;
+    has_layouts: bool8;
+    has_carrier_layout: bool8;
     carrier_layout_hash: u64;
     condition_scope: u8;
     root_count: u64;
-    has_inherited: bool;
+    has_inherited: bool8;
     inherited_address_model_hash: u64;
     app_count: u64;
 }
 
 public data ExtentResult [copy] {
     status: u8;
-    has_value: bool;
+    has_value: bool8;
     value: u64;
 }
 
 machine validate_init_inputs(
     artifact_hash: u64,
     custody_hash: u64,
-    has_target: bool,
+    has_target: bool8,
     target_terminal_hash: u64,
     target_hash: u64,
     provider_custody_hash: u64,
-    has_folded_target: bool,
+    has_folded_target: bool8,
     folded_target_hash: u64,
-    provider_folded_has_target: bool,
+    provider_folded_has_target: bool8,
     provider_folded_target_hash: u64,
-    has_target_layout: bool
+    has_target_layout: bool8
 ) -> u8 {
     match (has_target && artifact_hash != target_terminal_hash) || custody_hash != provider_custody_hash {
         true -> OBS_ERR_ARTIFACT_MISMATCH,
@@ -82,21 +82,21 @@ machine validate_init_inputs(
 public machine init_observations(
     artifact_hash: u64,
     custody_hash: u64,
-    has_target: bool,
+    has_target: bool8,
     target_terminal_hash: u64,
     target_hash: u64,
     provider_custody_hash: u64,
-    has_folded_target: bool,
+    has_folded_target: bool8,
     folded_target_hash: u64,
-    provider_folded_has_target: bool,
+    provider_folded_has_target: bool8,
     provider_folded_target_hash: u64,
-    has_target_layout: bool,
+    has_target_layout: bool8,
     app_count: u64,
     out_header: @mutable ScalarObservations,
     out_apps: @mutable [|sa|::ApplicationObservations],
-    out_inherited_has_value: @mutable [bool],
+    out_inherited_has_value: @mutable [bool8],
     out_inherited_value: @mutable [i64],
-    out_reexecuted: @mutable [bool]
+    out_reexecuted: @mutable [bool8]
 ) -> u8 {
     let check_status: u8 = validate_init_inputs(
         artifact_hash,
@@ -137,9 +137,9 @@ public machine init_observations(
 
     machine clear_apps(
         out_apps: @mutable [|sa|::ApplicationObservations],
-        out_inherited_has_value: @mutable [bool],
+        out_inherited_has_value: @mutable [bool8],
         out_inherited_value: @mutable [i64],
-        out_reexecuted: @mutable [bool],
+        out_reexecuted: @mutable [bool8],
         app_count: u64,
         app_index: u64
     )
@@ -220,7 +220,7 @@ public machine configure_uniform_entry_result_spans(
         pool_len: u64,
         app_index: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires app_index <= app_count && cursor <= pool_len
         terminates by app_count - app_index {
         transition app_index < app_count {
@@ -262,7 +262,7 @@ public machine configure_uniform_entry_result_spans(
 // Mirrors `ScalarApplicationObservations::with_target_carriers` over `ScalarObservations`.
 public machine set_target_carriers(
     header: @mutable ScalarObservations,
-    has_carriers: bool,
+    has_carriers: bool8,
     carrier_layout_hash: u64
 ) -> u8 {
     match header.has_inherited && (header.has_carrier_layout != has_carriers || (has_carriers && header.carrier_layout_hash != carrier_layout_hash)) {
@@ -363,10 +363,10 @@ public machine set_abi_storage_scope(
 // Mirrors `ScalarApplicationObservations::extends_completed_application` over caller-owned slices.
 public machine extends_completed_application(
     header: @ScalarObservations,
-    inherited_has_value: @[bool],
-    reexecuted: @[bool],
+    inherited_has_value: @[bool8],
+    reexecuted: @[bool8],
     app_idx: u64
-) -> bool {
+) -> bool8 {
     header.has_inherited && app_idx < header.app_count && app_idx < inherited_has_value.length && app_idx < reexecuted.length && !reexecuted[app_idx]
         && inherited_has_value[app_idx]
 }
@@ -376,8 +376,8 @@ public machine request_additional_entry_result(
     header: @ScalarObservations,
     apps: @mutable [|sa|::ApplicationObservations],
     entry_results: @[|sa|::EntryResult],
-    inherited_has_value: @[bool],
-    reexecuted: @[bool],
+    inherited_has_value: @[bool8],
+    reexecuted: @[bool8],
     app_idx: u64,
     needed_value_id: u64
 ) -> u8 {
@@ -397,7 +397,7 @@ public machine request_additional_entry_result(
                             match span_start <= span_end && span_end <= entry_results.length {
                                 false -> OBS_ERR_CAPACITY,
                                 _ -> {
-                                    let ext: bool = extends_completed_application(header, inherited_has_value, reexecuted, app_idx);
+                                    let ext: bool8 = extends_completed_application(header, inherited_has_value, reexecuted, app_idx);
                                     let existing: |sa|::EntryResult = |sa|::find_entry_result(@entry_results[span_start..span_end], needed_value_id);
                                     match !ext || !apps[app_idx].has_value || existing.observed {
                                         true -> OBS_ERR_NO_ADDITIONAL_RESULT,
@@ -421,10 +421,10 @@ machine validate_application_value(
     value: i64,
     carrier_min: i64,
     carrier_max: i64,
-    extending: bool,
-    inherited_has_value: bool,
+    extending: bool8,
+    inherited_has_value: bool8,
     inherited_value: i64,
-    already_has_value: bool
+    already_has_value: bool8
 ) -> u8 {
     match actual_tag != expected_tag {
         true -> OBS_ERR_CARRIER_MISMATCH,
@@ -448,9 +448,9 @@ machine validate_application_value(
 public machine record_application_value(
     header: @ScalarObservations,
     apps: @mutable [|sa|::ApplicationObservations],
-    inherited_has_value: @[bool],
+    inherited_has_value: @[bool8],
     inherited_value: @[i64],
-    reexecuted: @mutable [bool],
+    reexecuted: @mutable [bool8],
     app_idx: u64,
     expected_tag: u8,
     actual_tag: u8,
@@ -464,7 +464,7 @@ public machine record_application_value(
             match app_idx < apps.length && app_idx < inherited_has_value.length && app_idx < inherited_value.length && app_idx < reexecuted.length {
                 false -> OBS_ERR_CAPACITY,
                 _ -> {
-                    let extending: bool = extends_completed_application(header, inherited_has_value, @reexecuted[..], app_idx);
+                    let extending: bool8 = extends_completed_application(header, inherited_has_value, @reexecuted[..], app_idx);
                     let status: u8 = validate_application_value(
                         expected_tag,
                         actual_tag,
@@ -501,8 +501,8 @@ public machine record_entry_result_value(
     header: @ScalarObservations,
     apps: @mutable [|sa|::ApplicationObservations],
     entry_results: @mutable [|sa|::EntryResult],
-    inherited_has_value: @[bool],
-    reexecuted: @[bool],
+    inherited_has_value: @[bool8],
+    reexecuted: @[bool8],
     app_idx: u64,
     result_value_id: u64,
     expected_tag: u8,
@@ -587,14 +587,14 @@ machine validate_layout_measurement(
 public machine observe_layout_measurement(
     header: @ScalarObservations,
     apps: @mutable [|sa|::ApplicationObservations],
-    inherited_has_value: @[bool],
+    inherited_has_value: @[bool8],
     inherited_value: @[i64],
-    reexecuted: @mutable [bool],
+    reexecuted: @mutable [bool8],
     app_idx: u64,
     semantics_version: u32,
     size: u64,
     alignment: u64,
-    measure_size: bool,
+    measure_size: bool8,
     expected_tag: u8
 ) -> u8 {
     let check_status: u8 = validate_layout_measurement(semantics_version, alignment, expected_tag);
@@ -627,7 +627,7 @@ public machine observe_layout_measurement(
 }
 
 machine convert_extent(
-    has_value: bool,
+    has_value: bool8,
     scalar_type_tag: u8,
     int_value: i64
 ) -> ExtentResult {
@@ -667,11 +667,11 @@ public machine extent_u64(
 
 // Mirrors `ScalarApplicationObservations::discharge_range`.
 public machine discharge_range_observation(
-    has_inherited: bool,
+    has_inherited: bool8,
     inherited_ranges: @[u64],
     position: u64,
-    needs_address_model: bool,
-    has_address_model: bool,
+    needs_address_model: bool8,
+    has_address_model: bool8,
     minimum: i64,
     maximum: i64,
     observed_low: i64,

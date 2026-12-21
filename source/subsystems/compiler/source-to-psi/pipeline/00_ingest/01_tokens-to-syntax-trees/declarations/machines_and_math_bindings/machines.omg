@@ -22,7 +22,7 @@ public data MachineResult [copy] {
     case Parsed(declaration: |declarations|::Machine, body_span: |spans|::SyntaxSpan, rest: |input|::ParserCursor);
     case Refused(refusal: |input|::ParseRefusal);
     case Expected(site: |input|::ParserCursor, code: u8);
-    case InvalidOperator(site: |input|::ParserCursor, symbol_end: u64, policy: bool);
+    case InvalidOperator(site: |input|::ParserCursor, symbol_end: u64, policy: bool8);
     case Generic(error: |generics|::Error, site: |input|::ParserCursor);
     case Signature(error: |callable|::Error, site: |input|::ParserCursor);
     case Statement(issue: |body|::Issue, site: |input|::ParserCursor);
@@ -42,9 +42,9 @@ public machine parse_machine_prefix(
     seq_stack: @mutable |body|::SequenceStack,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    is_public: bool,
-    boundary: bool,
-    assembly_body: bool,
+    is_public: bool8,
+    boundary: bool8,
+    assembly_body: bool8,
     trait_name: |ids|::Identifier,
     generation: u32,
     members: @mutable [|ids|::Identifier],
@@ -152,10 +152,10 @@ machine parse_machine_path(
     members: @mutable [|ids|::Identifier],
     first: u32,
     trait_name: |ids|::Identifier,
-    assembly_body: bool
+    assembly_body: bool8
 ) -> MachineResult
     crashes? Trap {
-    let is_requirement: bool = trait_name.kind != |ids|::IDENT_KIND_MISSING;
+    let is_requirement: bool8 = trait_name.kind != |ids|::IDENT_KIND_MISSING;
     let head: |input|::FileQualifierResult = match is_requirement {
         false -> |input|::take_optional_file_qualifier(stream, cursor, generation),
         true -> |input|::FileQualifierResult::Taken { qualifier: |ids|::ident_missing(), offset: 0, rest: cursor }
@@ -234,7 +234,7 @@ machine path_members(
     members: @mutable [|ids|::Identifier],
     first: u32,
     index: u32,
-    is_requirement: bool
+    is_requirement: bool8
 ) -> MachinePath
     requires first <= index
     terminates by 4294967295u32 - index {
@@ -279,7 +279,7 @@ machine parse_body(
     start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
     declaration: |declarations|::Machine,
-    assembly_body: bool
+    assembly_body: bool8
 ) -> MachineResult
     crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -345,7 +345,7 @@ machine parse_contracts(
     cursor: |input|::ParserCursor,
     initial: |declarations|::Machine,
     trait_name: |ids|::Identifier,
-    assembly_body: bool,
+    assembly_body: bool8,
     method: |spans|::SyntaxSpan
 ) -> MachineResult
     crashes? Trap {

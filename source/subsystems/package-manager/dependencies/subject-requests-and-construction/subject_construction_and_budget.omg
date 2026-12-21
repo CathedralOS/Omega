@@ -80,7 +80,7 @@ public machine compiler_bounded_limits(
 machine dep_key_lt(
     left: ResolvedDepRequestEntry,
     right: ResolvedDepRequestEntry
-) -> bool {
+) -> bool8 {
     left.requester_key_id < right.requester_key_id || (left.requester_key_id == right.requester_key_id && left.purpose < right.purpose) || (left.requester_key_id == right.requester_key_id
         && left.purpose == right.purpose && left.dependency_index < right.dependency_index)
 }
@@ -88,7 +88,7 @@ machine dep_key_lt(
 machine dep_key_eq(
     left: ResolvedDepRequestEntry,
     right: ResolvedDepRequestEntry
-) -> bool {
+) -> bool8 {
     left.requester_key_id == right.requester_key_id && left.purpose == right.purpose && left.dependency_index == right.dependency_index
 }
 
@@ -396,7 +396,7 @@ machine all_pkg_navs_valid_slice(
     pkgs: @[ResolvedPackageEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= pkgs.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -415,7 +415,7 @@ machine pkgs_strictly_ascending_slice_step(
     pkgs: @[ResolvedPackageEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= pkgs.length && idx <= count
     terminates by count - idx {
     transition idx >= 1u64 && idx < count {
@@ -434,7 +434,7 @@ machine has_dup_pkg_inner_slice(
     key: u64,
     j: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= pkgs.length && j <= count
     terminates by count - j {
     transition j < count {
@@ -452,7 +452,7 @@ machine has_dup_pkg_outer_slice(
     pkgs: @[ResolvedPackageEntry],
     i: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= pkgs.length && i <= count
     terminates by count - i {
     transition i < count {
@@ -469,7 +469,7 @@ machine has_dup_pkg_outer_slice(
 machine has_dup_pkg_slice(
     pkgs: @[ResolvedPackageEntry],
     count: u64
-) -> bool
+) -> bool8
     requires count <= pkgs.length {
     transition count <= 1u64 {
         true -> false,
@@ -486,7 +486,7 @@ machine all_dep_purposes_valid_slice(
     deps: @[ResolvedDepRequestEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= deps.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -504,7 +504,7 @@ machine deps_strictly_ascending_slice_step(
     deps: @[ResolvedDepRequestEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= deps.length && idx <= count
     terminates by count - idx {
     transition idx >= 1u64 && idx < count {
@@ -523,7 +523,7 @@ machine has_dup_dep_inner_slice(
     target: ResolvedDepRequestEntry,
     j: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= deps.length && j <= count
     terminates by count - j {
     transition j < count {
@@ -541,7 +541,7 @@ machine has_dup_dep_outer_slice(
     deps: @[ResolvedDepRequestEntry],
     i: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= deps.length && i <= count
     terminates by count - i {
     transition i < count {
@@ -558,7 +558,7 @@ machine has_dup_dep_outer_slice(
 machine has_dup_dep_slice(
     deps: @[ResolvedDepRequestEntry],
     count: u64
-) -> bool
+) -> bool8
     requires count <= deps.length {
     transition count <= 1u64 {
         true -> false,

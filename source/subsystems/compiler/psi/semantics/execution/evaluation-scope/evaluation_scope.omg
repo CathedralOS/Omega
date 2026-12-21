@@ -19,12 +19,12 @@ public const FLOOR_ERR_CAPACITY: u32 = 256u32;
 
 public data CompilerEvaluationFactRow [copy] {
     declaration_id: u32;
-    has_refusal: bool;
+    has_refusal: bool8;
     services_mask: u64;
-    may_suspend: bool;
-    may_block: bool;
-    has_linear_carrier: bool;
-    local_terminates: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    has_linear_carrier: bool8;
+    local_terminates: bool8;
 }
 
 public data InvocationEdgeRow [copy] {
@@ -32,8 +32,8 @@ public data InvocationEdgeRow [copy] {
     source_machine: u32;
     target_app: u64;
     target_machine: u32;
-    provider: bool;
-    has_call_ordinal: bool;
+    provider: bool8;
+    has_call_ordinal: bool8;
     call_ordinal: u32;
 }
 
@@ -95,7 +95,7 @@ public machine lookup_evaluation_header(
     headers: @[CompilerEvaluationFactRow],
     headers_len: u64,
     decl_id: u32,
-    require_no_refusal: bool
+    require_no_refusal: bool8
 ) -> HeaderLookupResult
     requires headers_len <= headers.length {
     let acc: HeaderScanAcc = scan_headers_step(headers, 0u64, headers_len, decl_id, HeaderScanAcc { count: 0u64, index: 0u64 });
@@ -126,7 +126,7 @@ machine u32_span_contains_step(
     idx: u64,
     end: u64,
     target: u32
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= items.length
     terminates by end - idx {
@@ -146,7 +146,7 @@ machine u32_span_contains(
     start: u64,
     len: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     transition start <= items.length {
         false -> false,
         true -> {
@@ -165,7 +165,7 @@ machine calls_span_contains_step(
     caller: u32,
     callee: u32,
     ordinal: u32
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= calls.length
     terminates by end - idx {
@@ -188,7 +188,7 @@ machine calls_span_contains(
     caller: u32,
     callee: u32,
     ordinal: u32
-) -> bool {
+) -> bool8 {
     transition start <= calls.length {
         false -> false,
         true -> {
@@ -207,7 +207,7 @@ machine covered_by_component_step(
     members: @[u32],
     calls: @[RecursiveCallRow],
     edge: InvocationEdgeRow
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= comps.length
     terminates by len - idx {
@@ -215,9 +215,9 @@ machine covered_by_component_step(
         true -> false,
         false -> {
             let comp: RecursiveComponentRow = comps[idx];
-            let has_src: bool = u32_span_contains(members, comp.members_start, comp.members_len, edge.source_machine);
-            let has_dst: bool = u32_span_contains(members, comp.members_start, comp.members_len, edge.target_machine);
-            let has_call: bool = calls_span_contains(calls, comp.calls_start, comp.calls_len, edge.source_machine, edge.target_machine, edge.call_ordinal);
+            let has_src: bool8 = u32_span_contains(members, comp.members_start, comp.members_len, edge.source_machine);
+            let has_dst: bool8 = u32_span_contains(members, comp.members_start, comp.members_len, edge.target_machine);
+            let has_call: bool8 = calls_span_contains(calls, comp.calls_start, comp.calls_len, edge.source_machine, edge.target_machine, edge.call_ordinal);
             transition has_src && has_dst && has_call {
                 true -> true,
                 false -> covered_by_component_step(comps, idx + 1u64, len, members, calls, edge)
@@ -233,7 +233,7 @@ public machine covered_recursive_edge(
     members: @[u32],
     calls: @[RecursiveCallRow],
     edge: InvocationEdgeRow
-) -> bool
+) -> bool8
     requires comps_len <= comps.length {
     transition edge.provider || !edge.has_call_ordinal {
         true -> false,
@@ -246,7 +246,7 @@ machine u64_contains_step(
     idx: u64,
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= items.length
     terminates by len - idx {
@@ -360,7 +360,7 @@ machine check_invocations(
 
 machine or_if(
     mask: u32,
-    cond: bool,
+    cond: bool8,
     flag: u32
 ) -> u32 {
     match cond {
@@ -373,7 +373,7 @@ machine or_if(
 
 machine accumulate_one_machine_floor(
     machine_id: u32,
-    is_supplied: bool,
+    is_supplied: bool8,
     headers: @[CompilerEvaluationFactRow],
     headers_len: u64,
     acc_viols: u32
@@ -406,7 +406,7 @@ machine accumulate_machine_floor_step(
     machines: @[u32],
     machine_cursor: u64,
     machines_len: u64,
-    supplied_flags: @[bool],
+    supplied_flags: @[bool8],
     headers: @[CompilerEvaluationFactRow],
     headers_len: u64,
     acc_viols: u32
@@ -420,7 +420,7 @@ machine accumulate_machine_floor_step(
         true -> acc_viols,
         false -> {
             let machine_id: u32 = machines[machine_cursor];
-            let is_supplied: bool = supplied_flags[machine_cursor];
+            let is_supplied: bool8 = supplied_flags[machine_cursor];
             let next_viols: u32 = accumulate_one_machine_floor(machine_id, is_supplied, headers, headers_len, acc_viols);
             transition (next_viols & FLOOR_VIOL_HEADER_ERR) != 0u32 {
                 true -> next_viols,
@@ -434,13 +434,13 @@ machine accumulate_machine_floor_step(
 // carries the termination proof. Flags are parallel to closure_machines.
 public machine require_hermetic_evaluation(
     closure_machines: @[u32],
-    supplied_flags: @[bool],
+    supplied_flags: @[bool8],
     headers: @[CompilerEvaluationFactRow],
     edges: @[InvocationEdgeRow],
     comps: @[RecursiveComponentRow],
     members: @[u32],
     calls: @[RecursiveCallRow],
-    has_selection_violation: bool,
+    has_selection_violation: bool8,
     reached: @mutable [u64]
 ) -> u32
     requires closure_machines.length == supplied_flags.length {

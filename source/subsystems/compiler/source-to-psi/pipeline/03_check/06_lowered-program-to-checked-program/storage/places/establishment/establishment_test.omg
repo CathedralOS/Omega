@@ -11,7 +11,7 @@ public trait StorageEstablishmentTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -110,7 +110,7 @@ public machine test_owed_are_minted_completeness_duplicate_and_missing_detection
         |est|::DataDomainRow { operation_id: 10u64, obligation_id: 1u64, clause_index: 0u64 },
         |est|::DataDomainRow { operation_id: 10u64, obligation_id: 2u64, clause_index: 1u64 }
     ];
-    mutable scratch: [bool; 4];
+    mutable scratch: [bool8; 4];
 
     let r_ok: |est|::MintedCheckResult = |est|::verify_owed_are_minted(@ops[..], @ok_rows[..], @mutable scratch[..]);
     assert_true(r_ok.status == |est|::MINTED_OK);

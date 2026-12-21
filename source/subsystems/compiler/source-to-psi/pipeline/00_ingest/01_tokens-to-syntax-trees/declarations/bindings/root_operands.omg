@@ -17,7 +17,7 @@ public machine named(
     source: @[u8],
     name: |ids|::Identifier,
     word: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = name.source_span.span.start;
     let end: u64 = name.source_span.span.end;
     name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
@@ -28,7 +28,7 @@ public machine mark_calls(
     tables: @|trees|::SyntaxTreeTables,
     first: u32,
     pending: @mutable |qualifiers|::Pending
-) -> bool {
+) -> bool8 {
     let start: u64 = first as u64;
     let end: u64 = tables.statements.count as u64;
     let count: u64 = pending.count;
@@ -88,7 +88,7 @@ machine mark_call(
             && call.arguments.count == 3 && first + 2 <= (table.handle_count as u64) && first + 2 <= table.expression_handles.length {
         false -> {},
         true -> {
-            let plain: bool = match table.nodes[at - 1] {
+            let plain: bool8 = match table.nodes[at - 1] {
                 |values|::ExpressionNode::Name { name, members, application } ->
                     members.count == 1 && !|values|::has_application(application) && application.member.arena_index == 0 && named(source, name, "Build"),
                 _ -> false

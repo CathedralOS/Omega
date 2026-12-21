@@ -13,7 +13,7 @@ public const MPS_MAX_PARAMS: u64 = 128u64;
 public data ScopeParamRow [copy] {
     symbol: u32;
     name_id: u32;
-    is_machine_kind: bool;
+    is_machine_kind: bool8;
     contract_id: u32;
 }
 
@@ -39,12 +39,12 @@ public data MachineScopeScratch [copy] {
 }
 
 public data MachineContractLookup [copy] {
-    found: bool;
+    found: bool8;
     contract_id: u32;
 }
 
 machine mps_clear_flags_slice(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     i: u64,
     n: u64
 )
@@ -64,7 +64,7 @@ machine mps_scopes_strictly_sorted_slice(
     scopes: @[LexicalScopeRow],
     scope_index: u64,
     scope_count: u64
-) -> bool
+) -> bool8
     requires scope_count <= scopes.length && scope_index <= scope_count
     reaches none
     terminates by scope_count - scope_index {
@@ -154,7 +154,7 @@ machine mps_lookup_scope_index_slice(
     scopes: @[LexicalScopeRow],
     scope_symbol: u32,
     scope_count: u64,
-    scopes_sorted: bool
+    scopes_sorted: bool8
 ) -> u64
     requires scope_count <= scopes.length
     ensures result <= scope_count
@@ -202,7 +202,7 @@ machine mps_slice_contains_name_id(
     target_name_id: u32,
     param_index: u64,
     param_end: u64
-) -> bool
+) -> bool8
     requires param_index <= param_end && param_end <= params.length
     reaches none
     terminates by param_end - param_index {
@@ -226,7 +226,7 @@ machine mps_nearer_scopes_shadow_name_slice(
     target_name_id: u32,
     visited_cursor: u64,
     visited_count: u64
-) -> bool
+) -> bool8
     requires scope_count <= scopes.length && param_count <= params.length
     requires visited_count <= visited_scopes.length && visited_cursor <= visited_count
     reaches none
@@ -289,11 +289,11 @@ machine mps_nearer_scopes_shadow_name_slice(
 machine mps_walk_scopes_slice(
     scopes: @[LexicalScopeRow],
     params: @[ScopeParamRow],
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     visited_scopes: @mutable [u32],
     scope_count: u64,
     param_count: u64,
-    scopes_sorted: bool,
+    scopes_sorted: bool8,
     current_scope_symbol: u32,
     target_symbol: u32,
     visited_depth: u64
@@ -381,7 +381,7 @@ public machine mps_lookup_machine_parameter_contract_slices(
     scope_count: u64,
     params: @[ScopeParamRow],
     param_count: u64,
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     visited_scopes: @mutable [u32],
     machine_scope_sym: u32,
     target_sym: u32
@@ -392,7 +392,7 @@ public machine mps_lookup_machine_parameter_contract_slices(
         false -> MachineContractLookup { found: false, contract_id: 0u32 },
         true -> {
             mps_clear_flags_slice(visited_flags, 0u64, scope_count);
-            let scopes_sorted: bool = mps_scopes_strictly_sorted_slice(scopes, 0u64, scope_count);
+            let scopes_sorted: bool8 = mps_scopes_strictly_sorted_slice(scopes, 0u64, scope_count);
             mps_walk_scopes_slice(scopes, params, visited_flags, visited_scopes, scope_count, param_count, scopes_sorted, machine_scope_sym, target_sym, 0u64)
         }
     }
@@ -407,7 +407,7 @@ public machine mps_lookup_machine_parameter_contract(
     reaches none {
     scratch.nearer_len = 0u64;
     scratch.visited_len = 0u64;
-    mutable visited_flags: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable visited_flags: [bool8; 64] = zero_value::<[bool8; 64]>();
     mps_lookup_machine_parameter_contract_slices(
         @graph.scopes[..],
         graph.scopes_len,

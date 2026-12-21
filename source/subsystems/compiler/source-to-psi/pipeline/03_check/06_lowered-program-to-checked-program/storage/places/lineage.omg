@@ -59,7 +59,7 @@ public data AddressFamily [copy] {
 public data BoundaryOrigin [copy] {
     kind: u8;
     place: u64;
-    has_after: bool;
+    has_after: bool8;
     after_call: u64;
     case_id: u64;
 }
@@ -165,15 +165,15 @@ public machine compare_segment(
 public machine segment_eq(
     x: Segment,
     y: Segment
-) -> bool {
+) -> bool8 {
     x.kind == y.kind && x.a == y.a && x.b == y.b
 }
 
 machine compare_root_native(
     ra: u64,
-    na: bool,
+    na: bool8,
     rb: u64,
-    nb: bool
+    nb: bool8
 ) -> u8 {
     let ord_r: u8 = compare_u64(ra, rb);
     match ord_r == ORD_EQUAL {
@@ -196,7 +196,7 @@ machine search_u64_sorted(
     lo: u64,
     hi: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= siblings.length
     requires lo <= hi
     requires hi <= limit
@@ -230,7 +230,7 @@ public machine fields_intersects(
     field_siblings: @[u64],
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     match a == b {
         true -> true,
         false ->
@@ -254,19 +254,19 @@ public machine fields_intersects(
 
 machine is_dynamic_index(
     seg: Segment
-) -> bool {
+) -> bool8 {
     seg.kind == SEG_RUNTIME_INDEX || seg.kind == SEG_ANY_ELEMENT
 }
 
 machine is_any_element_index(
     seg: Segment
-) -> bool {
+) -> bool8 {
     seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_RUNTIME_INDEX || seg.kind == SEG_ANY_ELEMENT
 }
 
 machine is_fixed_or_runtime_index(
     seg: Segment
-) -> bool {
+) -> bool8 {
     seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_RUNTIME_INDEX
 }
 
@@ -281,7 +281,7 @@ public machine may_overlap_paths(
     right: @[Segment],
     rs: u64,
     re: u64
-) -> bool
+) -> bool8
     requires ls <= le && le <= left.length
     requires rs <= re && re <= right.length
     terminates by le - ls {
@@ -327,7 +327,7 @@ public machine may_overlap_paths(
 machine single_segment_may_overlap_empty_fields(
     l: Segment,
     r: Segment
-) -> bool {
+) -> bool8 {
     match segment_eq(l, r) {
         true -> true,
         false ->
@@ -468,9 +468,9 @@ machine addr_seg(
 
 machine partition_same_root(
     roots: @[u64],
-    natives: @[bool],
+    natives: @[bool8],
     target_root: u64,
-    target_native: bool,
+    target_native: bool8,
     lo: u64,
     hi: u64,
     limit: u64
@@ -498,9 +498,9 @@ machine partition_same_root(
 
 machine partition_less_root(
     roots: @[u64],
-    natives: @[bool],
+    natives: @[bool8],
     target_root: u64,
-    target_native: bool,
+    target_native: bool8,
     lo: u64,
     hi: u64,
     limit: u64
@@ -593,7 +593,7 @@ machine any_seg_overlaps_first(
     first: Segment,
     at: u64,
     end: u64
-) -> bool
+) -> bool8
     requires at <= end && end < seg_offsets.length
     terminates by end - at {
     match at < end {
@@ -621,7 +621,7 @@ machine check_field_siblings_in_right(
     r_start: u64,
     r_end: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires sib_at <= sib_end && sib_end <= field_siblings.length
     requires r_start <= r_end && r_end < r_offsets.length
     terminates by sib_end - sib_at {
@@ -651,7 +651,7 @@ machine check_overlapping_field_groups(
     r_start: u64,
     r_end: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires l_at <= l_end && l_end < l_offsets.length
     requires r_start <= r_end && r_end < r_offsets.length
     terminates by l_end - l_at {
@@ -659,7 +659,7 @@ machine check_overlapping_field_groups(
         false -> false,
         true -> {
             let seg: Segment = addr_seg(l_offsets, l_segs, l_at, depth);
-            let matched: bool = match seg.kind == SEG_FIELD && seg.a < fields.field_count && seg.a + 1u64 < field_offsets.length {
+            let matched: bool8 = match seg.kind == SEG_FIELD && seg.a < fields.field_count && seg.a + 1u64 < field_offsets.length {
                 false -> false,
                 true -> {
                     let s0: u64 = field_offsets[seg.a];
@@ -723,7 +723,7 @@ data OverlapFrame [copy] {
     rs: u64;
     re: u64;
     depth: u64;
-    merging: bool;
+    merging: bool8;
     li: u64;
     ri: u64;
 }
@@ -740,7 +740,7 @@ machine overlap_paths_step(
     stack: @mutable [OverlapFrame],
     sp: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length
     terminates by steps_remaining {
     match sp == 0u64 {
@@ -912,7 +912,7 @@ machine overlap_paths_step(
                                             let l1: u64 = l_offsets[frame.ls + 1u64];
                                             let r0: u64 = r_offsets[frame.rs];
                                             let r1: u64 = r_offsets[frame.rs + 1u64];
-                                            let hit: bool = match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
+                                            let hit: bool8 = match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
                                                 false -> true,
                                                 true -> {
                                                     let l_cur: u64 = clamped_advance(l0, frame.depth, l1);
@@ -975,7 +975,7 @@ machine overlap_paths_step(
                                                             )
                                                         },
                                                         false -> {
-                                                            let direct_hit: bool = any_seg_overlaps_first(
+                                                            let direct_hit: bool8 = any_seg_overlaps_first(
                                                                 l_offsets,
                                                                 l_segs,
                                                                 frame.depth,
@@ -986,7 +986,7 @@ machine overlap_paths_step(
                                                             match direct_hit {
                                                                 true -> true,
                                                                 false -> {
-                                                                    let field_hit: bool = match fields.edge_count > 0u64 {
+                                                                    let field_hit: bool8 = match fields.edge_count > 0u64 {
                                                                         true ->
                                                                             check_overlapping_field_groups(
                                                                                 fields,
@@ -1059,7 +1059,7 @@ machine overlap_paths(
     rs: u64,
     re: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires ls < le && le < l_offsets.length
     requires rs < re && re < r_offsets.length {
     mutable stack: [OverlapFrame; 64];
@@ -1081,19 +1081,19 @@ machine overlap_root_groups(
     field_offsets: @[u64],
     field_siblings: @[u64],
     l_roots: @[u64],
-    l_natives: @[bool],
+    l_natives: @[bool8],
     l_offsets: @[u64],
     l_segs: @[Segment],
     li: u64,
     l_count: u64,
     r_roots: @[u64],
-    r_natives: @[bool],
+    r_natives: @[bool8],
     r_offsets: @[u64],
     r_segs: @[Segment],
     ri: u64,
     r_count: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires li <= l_count && l_count <= l_roots.length && l_count <= l_natives.length && l_count < l_offsets.length
     requires ri <= r_count && r_count <= r_roots.length && r_count <= r_natives.length && r_count < r_offsets.length
     terminates by remaining {
@@ -1101,9 +1101,9 @@ machine overlap_root_groups(
         false -> false,
         true -> {
             let lr: u64 = l_roots[li];
-            let ln: bool = l_natives[li];
+            let ln: bool8 = l_natives[li];
             let rr: u64 = r_roots[ri];
-            let rn: bool = r_natives[ri];
+            let rn: bool8 = r_natives[ri];
             let root_ord: u8 = compare_root_native(lr, ln, rr, rn);
             match root_ord == ORD_LESS {
                 true -> {
@@ -1206,15 +1206,15 @@ public machine overlap_families(
     field_siblings: @[u64],
     left: AddressFamily,
     l_roots: @[u64],
-    l_natives: @[bool],
+    l_natives: @[bool8],
     l_offsets: @[u64],
     l_segs: @[Segment],
     right: AddressFamily,
     r_roots: @[u64],
-    r_natives: @[bool],
+    r_natives: @[bool8],
     r_offsets: @[u64],
     r_segs: @[Segment]
-) -> bool
+) -> bool8
     requires left.count <= l_roots.length && left.count <= l_natives.length && left.count < l_offsets.length
     requires right.count <= r_roots.length && right.count <= r_natives.length && right.count < r_offsets.length {
     match left.count == 1u64 && right.count == 1u64 {
@@ -1260,12 +1260,12 @@ public machine overlap_families(
 
 machine content_key_gt(
     prev_place: u64,
-    prev_has_after: bool,
+    prev_has_after: bool8,
     prev_after: u64,
     place: u64,
-    has_after: bool,
+    has_after: bool8,
     after: u64
-) -> bool {
+) -> bool8 {
     match place > prev_place {
         true -> true,
         false ->
@@ -1286,14 +1286,14 @@ machine content_key_gt(
 
 machine case_key_gt(
     prev_place: u64,
-    prev_has_after: bool,
+    prev_has_after: bool8,
     prev_after: u64,
     prev_case: u64,
     place: u64,
-    has_after: bool,
+    has_after: bool8,
     after: u64,
     case_id: u64
-) -> bool {
+) -> bool8 {
     match content_key_gt(prev_place, prev_has_after, prev_after, place, has_after, after) {
         true -> true,
         false ->
@@ -1325,13 +1325,13 @@ machine boundaries_pass1(
     idx: u64,
     place_count: u64,
     op_count: u64,
-    has_prev_content: bool,
+    has_prev_content: bool8,
     prev_c_place: u64,
-    prev_c_has_after: bool,
+    prev_c_has_after: bool8,
     prev_c_after: u64,
-    has_prev_case: bool,
+    has_prev_case: bool8,
     prev_k_place: u64,
-    prev_k_has_after: bool,
+    prev_k_has_after: bool8,
     prev_k_after: u64,
     prev_k_case: u64,
     entry_values: @mutable [u64],
@@ -1363,7 +1363,7 @@ machine boundaries_pass1(
             let row: BoundaryOrigin = origins[idx];
             match row.kind == ORIGIN_STORAGE_CONTENT {
                 true -> {
-                    let order_ok: bool = !has_prev_content || content_key_gt(
+                    let order_ok: bool8 = !has_prev_content || content_key_gt(
                         prev_c_place,
                         prev_c_has_after,
                         prev_c_after,
@@ -1453,7 +1453,7 @@ machine boundaries_pass1(
                 false ->
                     match row.kind == ORIGIN_STORAGE_CASE {
                         true -> {
-                            let order_ok: bool = !has_prev_case || case_key_gt(
+                            let order_ok: bool8 = !has_prev_case || case_key_gt(
                                 prev_k_place,
                                 prev_k_has_after,
                                 prev_k_after,

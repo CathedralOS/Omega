@@ -433,7 +433,7 @@ machine publish_for_analysis(
     mutable machine_name_bytes: [u8; 4096];
     mutable selected_id: u32 = 0u32;
     mutable selected_symbol: u32 = 0u32;
-    mutable selection_failed: bool = false;
+    mutable selection_failed: bool8 = false;
 
     match request.has_machine {
         true -> {
@@ -510,11 +510,11 @@ machine publish_for_analysis(
 }
 
 machine analyze_checked_workspace(
-    use_bound: bool,
+    use_bound: bool8,
     target: u8,
     request: |args|::ComplexityRequest,
     effective_limit: u64,
-    write_baseline: bool,
+    write_baseline: bool8,
     ws: @mutable ComplexityWorkspace,
     frontend_workspace: @|frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
@@ -550,7 +550,7 @@ machine analyze_checked_workspace(
 machine analyze_extraction(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
-    write_baseline: bool,
+    write_baseline: bool8,
     selected_id: u32,
     fingerprint: [u8; 32],
     machine_count: u64,
@@ -558,9 +558,9 @@ machine analyze_extraction(
 ) -> SingleAnalysisOutcome
     reaches |process|::ProcessArguments + |process|::StandardError {
     mutable entry_index: u64 = (selected_id as u64) -| 1u64;
-    mutable has_entry: bool = selected_id != 0u32 && entry_index < machine_count;
+    mutable has_entry: bool8 = selected_id != 0u32 && entry_index < machine_count;
     mutable entry_id: u64 = selected_id as u64;
-    mutable helper_failed: bool = false;
+    mutable helper_failed: bool8 = false;
 
     match request.has_helper {
         true -> {
@@ -686,7 +686,7 @@ machine build_and_analyze_with_slabs(
     target: u8,
     request: |args|::ComplexityRequest,
     effective_limit: u64,
-    write_baseline: bool,
+    write_baseline: bool8,
     ws: @mutable ComplexityWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
@@ -744,7 +744,7 @@ machine build_and_analyze_inner(
     target: u8,
     request: |args|::ComplexityRequest,
     effective_limit: u64,
-    write_baseline: bool,
+    write_baseline: bool8,
     ws: @mutable ComplexityWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
@@ -786,7 +786,7 @@ machine build_and_analyze_inner(
                 @mutable slabs.child,
                 @mutable slabs.query
             );
-            let ready: bool = blocks? |project|::prepare_application(
+            let ready: bool8 = blocks? |project|::prepare_application(
                 command,
                 display_path,
                 logical_path,
@@ -824,7 +824,7 @@ machine check_product_and_analyze_with_slabs(
     target: u8,
     request: |args|::ComplexityRequest,
     effective_limit: u64,
-    write_baseline: bool,
+    write_baseline: bool8,
     ws: @mutable ComplexityWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
@@ -873,7 +873,7 @@ machine compile_and_analyze_path(
     target: u8,
     request: |args|::ComplexityRequest,
     effective_limit: u64,
-    write_baseline: bool,
+    write_baseline: bool8,
     ws: @mutable ComplexityWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
@@ -980,7 +980,7 @@ machine compile_and_analyze_path(
 }
 
 data BinaryHashOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     hex: [u8; 64];
 }
 
@@ -1227,8 +1227,8 @@ machine execute_complexity_in_workspace(
                                                                             |console|::Console::write_line("Current");
                                                                             write_stdout_chunks(@ws.current_text[..current.rendered.written_length], 0u64);
 
-                                                                            mutable measurement_error: bool = false;
-                                                                            mutable measured_regression: bool = false;
+                                                                            mutable measurement_error: bool8 = false;
+                                                                            mutable measured_regression: bool8 = false;
                                                                             match request.has_measurements {
                                                                                 false -> {},
                                                                                 true -> {
@@ -1247,7 +1247,7 @@ machine execute_complexity_in_workspace(
 
                                                                                     mutable base_bin_hex: [u8; 64];
                                                                                     mutable cand_bin_hex: [u8; 64];
-                                                                                    let verify_bins: bool = request.has_baseline_binary && request.has_candidate_binary;
+                                                                                    let verify_bins: bool8 = request.has_baseline_binary && request.has_candidate_binary;
                                                                                     match verify_bins {
                                                                                         false -> {},
                                                                                         true -> {

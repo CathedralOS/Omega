@@ -36,18 +36,18 @@ public const REPR_ERR_CAPACITY: u8 = 13u8;
 // ---------------------------------------------------------------------------
 
 public data ProducerConformanceInput [copy] {
-    is_public: bool;
+    is_public: bool8;
     core_vocab_tag: u8;
     owner_package: [u8; 32];
-    in_build_scope: bool;
+    in_build_scope: bool8;
     type_param_count: u32;
     lifetime_param_count: u32;
     trait_lifetime_arg_count: u32;
     row_count: u32;
     arg_count: u32;
-    opaque_arg_is_named: bool;
+    opaque_arg_is_named: bool8;
     opaque_supply_mode: u8;
-    carrier_is_closed_data: bool;
+    carrier_is_closed_data: bool8;
     opaque_symbol: u32;
     conformance_symbol: u32;
     carrier_symbol: u32;
@@ -69,7 +69,7 @@ public data OpaqueProducerOutcome [copy] {
 machine producer_row_less(
     left_row: OpaqueProducerRow,
     right_row: OpaqueProducerRow
-) -> bool {
+) -> bool8 {
     match left_row.conformance_sort_key != right_row.conformance_sort_key {
         true -> left_row.conformance_sort_key < right_row.conformance_sort_key,
         false ->
@@ -88,8 +88,7 @@ machine heapsort_producer_rows(
     rows: @mutable [OpaqueProducerRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -104,8 +103,7 @@ machine heapsort_producer_rows(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -141,8 +139,7 @@ machine heapsort_producer_rows(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -158,8 +155,7 @@ machine heapsort_producer_rows(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -190,8 +186,7 @@ public machine collect_opaque_producer_availability(
         out_len: u64
     ) -> OpaqueProducerOutcome
         requires idx <= cs.length && out_len <= dst.length
-        terminates by cs.length - idx
-    {
+        terminates by cs.length - idx {
         transition idx < cs.length {
             true -> {
                 let c: ProducerConformanceInput = cs[idx];
@@ -301,10 +296,9 @@ machine typed_has_commitment(
     typed_selections: @[TypedOpaqueSelectionInput],
     commitment: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= typed_selections.length
-    terminates by typed_selections.length - idx
-{
+    terminates by typed_selections.length - idx {
     transition idx < typed_selections.length {
         true ->
             match |ar|::bytes_eq(@typed_selections[idx].selected_application_commitment[..], commitment) {
@@ -319,10 +313,9 @@ machine check_config_selections_present(
     config_commitments: @[Commitment32],
     typed_selections: @[TypedOpaqueSelectionInput],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= config_commitments.length
-    terminates by config_commitments.length - idx
-{
+    terminates by config_commitments.length - idx {
     transition idx < config_commitments.length {
         true ->
             match typed_has_commitment(typed_selections, @config_commitments[idx].bytes[..], 0u64) {
@@ -339,10 +332,9 @@ machine records_match_relation(
     rel_selected: @[u8],
     rel_conformance: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= records.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match |ar|::bytes_eq(@records[idx].selected_application_commitment[..], rel_selected) && |ar|::bytes_eq(
@@ -361,10 +353,9 @@ machine check_terminal_relations_present(
     records: @[SelectedOpaqueRecordRow],
     record_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= relations.length && record_count <= records.length
-    terminates by relations.length - idx
-{
+    terminates by relations.length - idx {
     transition idx < relations.length {
         true -> {
             let rel: TerminalOpaqueRelationInput = relations[idx];
@@ -380,7 +371,7 @@ machine check_terminal_relations_present(
 machine selected_record_less(
     left_row: SelectedOpaqueRecordRow,
     right_row: SelectedOpaqueRecordRow
-) -> bool {
+) -> bool8 {
     match left_row.opaque_sort_key != right_row.opaque_sort_key {
         true -> left_row.opaque_sort_key < right_row.opaque_sort_key,
         false ->
@@ -399,8 +390,7 @@ machine heapsort_selected_records(
     rows: @mutable [SelectedOpaqueRecordRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -415,8 +405,7 @@ machine heapsort_selected_records(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -452,8 +441,7 @@ machine heapsort_selected_records(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -469,8 +457,7 @@ machine heapsort_selected_records(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -526,8 +513,7 @@ public machine collect_opaque_selected_availability(
     ) -> OpaqueSelectionOutcome
         requires idx <= sels.length && sels.length <= dst.length
         ensures result.count <= dst.length
-        terminates by sels.length - idx
-    {
+        terminates by sels.length - idx {
         transition idx < sels.length {
             true -> {
                 let s: TypedOpaqueSelectionInput = sels[idx];
@@ -541,7 +527,7 @@ public machine collect_opaque_selected_availability(
                                 match s.selection_owner_kind != OWNER_KIND_PACKAGE || !|ar|::bytes_eq(@s.selection_owner_package[..], @pkg[..]) {
                                     true -> OpaqueSelectionOutcome { status: REPR_ERR_SELECTION_OWNER_MISMATCH, count: idx },
                                     _ -> {
-                                        let valid_disp: bool = s.origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && s.lifecycle == OPAQUE_LIFECYCLE_INERT
+                                        let valid_disp: bool8 = s.origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && s.lifecycle == OPAQUE_LIFECYCLE_INERT
                                             && (s.copy_disposition == OPAQUE_COPY_PLACEMENT_ONLY || s.copy_disposition == OPAQUE_COPY_CHECKED_SEMANTIC_COPY);
                                         match !valid_disp {
                                             true -> OpaqueSelectionOutcome { status: REPR_ERR_INVALID_DISPOSITION, count: idx },
@@ -590,7 +576,7 @@ public data CollectDemandsOutcome [copy] {
 machine demand_less(
     a: RepresentationDemandRow,
     b: RepresentationDemandRow
-) -> bool {
+) -> bool8 {
     match a.opaque_sort_key < b.opaque_sort_key {
         true -> true,
         _ ->
@@ -620,7 +606,7 @@ machine demand_less(
 machine demand_eq(
     a: RepresentationDemandRow,
     b: RepresentationDemandRow
-) -> bool {
+) -> bool8 {
     a.opaque_sort_key == b.opaque_sort_key && a.calling_sort_key == b.calling_sort_key && a.opaque_symbol == b.opaque_symbol && a.calling_index == b.calling_index
 }
 
@@ -628,8 +614,7 @@ machine heapsort_demands(
     rows: @mutable [RepresentationDemandRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -644,8 +629,7 @@ machine heapsort_demands(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -681,8 +665,7 @@ machine heapsort_demands(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -698,8 +681,7 @@ machine heapsort_demands(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -721,8 +703,7 @@ machine dedup_demands(
     write_len: u64
 ) -> u64
     requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx
-{
+    terminates by n - read_idx {
     transition read_idx < n {
         true -> {
             let cur: RepresentationDemandRow = rows[read_idx];
@@ -769,8 +750,7 @@ public machine collect_representation_demands(
         idx: u64
     )
         requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 dst[idx] = src[idx];

@@ -18,14 +18,14 @@ public const VALIDATE_RESTRICTION: u64 = 4u64;
 public const VALIDATE_KIND_MISMATCH: u64 = 5u64;
 
 public data LeafValidationInput [copy] {
-    path_matches: bool;
+    path_matches: bool8;
     expected_kind: u64;
     actual_kind: u64;
-    logical_type_matches: bool;
-    belongs_to_type: bool;
-    storage_type_matches: bool;
-    fits_storage: bool;
-    satisfies_restriction: bool;
+    logical_type_matches: bool8;
+    belongs_to_type: bool8;
+    storage_type_matches: bool8;
+    fits_storage: bool8;
+    satisfies_restriction: bool8;
     expected_case: u64;
     actual_case: u64;
 }
@@ -72,17 +72,17 @@ public machine validate_leaf_value(
 
 // Mirrors atomic cell inclusion rule in `collect` and `collect_fields`.
 public machine include_atomic_leaf(
-    lend_atomic_cells: bool,
+    lend_atomic_cells: bool8,
     access: u64
-) -> bool {
+) -> bool8 {
     lend_atomic_cells || access == ACCESS_MUTABLE
 }
 
 // Mirrors `collect` FixedArray element range narrowing under `selected_path`.
 public machine fixed_array_element_range(
     length: u64,
-    has_selected: bool,
-    selected_is_fixed_index: bool,
+    has_selected: bool8,
+    selected_is_fixed_index: bool8,
     selected_index: u64
 ) -> ElementRange
     requires length < 1000000u64 {

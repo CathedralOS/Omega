@@ -11,7 +11,7 @@ use {cli_options}/subcommands.omg as tokens;
 // Keep the path in the caller's buffer while checking for trailing arguments.
 machine finish_parse(
     args: @mutable |cursor|::Arguments,
-    literal: bool,
+    literal: bool8,
     request: |request|::Invocation
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
@@ -27,7 +27,7 @@ machine finish_parse(
 machine parse_file(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
-    literal: bool
+    literal: bool8
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates? {

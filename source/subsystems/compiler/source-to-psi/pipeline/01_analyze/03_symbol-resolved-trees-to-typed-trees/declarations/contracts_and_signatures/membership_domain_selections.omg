@@ -14,7 +14,7 @@ public const SELECTION_STATUS_ARITY_MISMATCH: u32 = 3u32;
 public const SELECTION_STATUS_CONFLICTING_DECLARATIONS: u32 = 4u32;
 
 public data HolderCarrierRow [copy] {
-    has_carrier: bool;
+    has_carrier: bool8;
     unconstrained_type_identity: u64;
 }
 
@@ -39,9 +39,9 @@ public machine validate_holder_carrier_identities(
     machine scan_holders(
         holders: @[HolderCarrierRow],
         holder_index: u64,
-        has_first_identity: bool,
+        has_first_identity: bool8,
         first_identity: u64,
-        saw_missing: bool
+        saw_missing: bool8
     ) -> u32
         requires holder_index <= holders.length
         terminates by holders.length - holder_index {

@@ -12,8 +12,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -23,10 +22,9 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -37,8 +35,7 @@ machine assert_true(
 
 public machine test_source_receiver_accepts_exact_and_refuses_invalid()
     satisfies Stage07BuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_refs: [|r|::TypeRefEntry; 4] = [
         |r|::TypeRefEntry {
             kind: |r|::TYPE_REF_REFERENCE,
@@ -145,8 +142,7 @@ public machine test_source_receiver_accepts_exact_and_refuses_invalid()
 
 public machine test_build_receiver_and_parameter_for_roundtrip()
     satisfies Stage07BuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_refs: [|r|::TypeRefEntry; 2] = [
         |r|::TypeRefEntry {
             kind: |r|::TYPE_REF_REFERENCE,
@@ -312,8 +308,7 @@ public machine test_build_receiver_and_parameter_for_roundtrip()
 
 public machine test_build_receiver_rejects_duplicate_or_mismatched_source_record()
     satisfies Stage07BuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_refs: [|r|::TypeRefEntry; 2] = [
         |r|::TypeRefEntry {
             kind: |r|::TYPE_REF_REFERENCE,
@@ -395,8 +390,7 @@ public machine test_build_receiver_rejects_duplicate_or_mismatched_source_record
 
 public machine test_portable_publication_custody_and_consent()
     satisfies Stage07BuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |c|::ProducedProgramMeta = |c|::ProducedProgramMeta {
         has_portable_artifact: true,
         artifact_view_id: 300u64,
@@ -459,8 +453,7 @@ public machine test_portable_publication_custody_and_consent()
 
 public machine test_wired_all_build_custody_entrypoints()
     satisfies Stage07BuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // custody.omg through facade
     let c_ok: |c|::TerminalProductionCustody = |c|::TerminalProductionCustody { has_invocation_consent: true };
     let c_no: |c|::TerminalProductionCustody = |c|::TerminalProductionCustody { has_invocation_consent: false };

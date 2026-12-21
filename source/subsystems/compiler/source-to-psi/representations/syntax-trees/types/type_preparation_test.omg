@@ -25,7 +25,7 @@ public machine with_type_prep_bufs<const Test: TypePrepTestFn>()
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

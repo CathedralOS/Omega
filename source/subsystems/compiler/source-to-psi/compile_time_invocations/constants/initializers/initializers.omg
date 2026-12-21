@@ -17,12 +17,12 @@ public const TARGET_INPUTS_DEFERRED: u8 = 1u8;
 public data ConstDeclRow [copy] {
     handle_id: u64;
     symbol_key: u64;
-    has_evaluated_value: bool;
-    has_evaluation_entry: bool;
-    evaluation_entry_valid: bool;
+    has_evaluated_value: bool8;
+    has_evaluation_entry: bool8;
+    evaluation_entry_valid: bool8;
     evaluation_entry_symbol: u64;
-    pending_target_observation: bool;
-    selected: bool;
+    pending_target_observation: bool8;
+    selected: bool8;
 }
 
 public data RetainOutcome [copy] {
@@ -33,14 +33,14 @@ public data RetainOutcome [copy] {
 public data LayoutScopeRow [copy] {
     target_id: u64;
     facts_hash: u64;
-    has_entries_or_providers: bool;
+    has_entries_or_providers: bool8;
     reached_const_mask: u64;
 }
 
 public data LayoutScopeCsrRow [copy] {
     target_id: u64;
     facts_hash: u64;
-    has_entries_or_providers: bool;
+    has_entries_or_providers: bool8;
     reached_start: u64;
     reached_count: u64;
 }
@@ -75,7 +75,7 @@ public data DemandedInitOutcome [copy] {
 }
 
 public data DeploymentOutcomeRow [copy] {
-    has_encoding: bool;
+    has_encoding: bool8;
     encoding_hash: u64;
 }
 
@@ -91,7 +91,7 @@ machine contains_u64_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx <= len
     terminates by len - idx {
@@ -127,7 +127,7 @@ machine retain_entries_loop(
                         true -> RetainOutcome { error: INIT_ERR_MISSING_ENTRY, added_count: out_len },
                         false -> {
                             let sym: u64 = d.evaluation_entry_symbol;
-                            let already_present: bool = contains_u64_loop(existing_machines, existing_machines.length, sym, 0u64) || contains_u64_loop(
+                            let already_present: bool8 = contains_u64_loop(existing_machines, existing_machines.length, sym, 0u64) || contains_u64_loop(
                                 @out_symbols[..],
                                 out_len,
                                 sym,
@@ -165,7 +165,7 @@ public machine plan_retained_evaluation_entries(
 
 data ScopeCollectResult [copy] {
     count: u64;
-    already_sorted: bool;
+    already_sorted: bool8;
 }
 
 machine collect_nonempty_scopes_loop(
@@ -173,8 +173,8 @@ machine collect_nonempty_scopes_loop(
     idx: u64,
     out: @mutable [LayoutScopeRow],
     out_len: u64,
-    already_sorted: bool,
-    has_prev: bool,
+    already_sorted: bool8,
+    has_prev: bool8,
     prev_target: u64
 ) -> ScopeCollectResult
     requires idx <= scopes.length
@@ -192,7 +192,7 @@ machine collect_nonempty_scopes_loop(
                         false -> ScopeCollectResult { count: out_len, already_sorted: already_sorted },
                         true -> {
                             out[out_len] = s;
-                            let next_sorted: bool = already_sorted && (!has_prev || prev_target <= s.target_id);
+                            let next_sorted: bool8 = already_sorted && (!has_prev || prev_target <= s.target_id);
                             collect_nonempty_scopes_loop(scopes, idx + 1u64, out, out_len + 1u64, next_sorted, true, s.target_id)
                         }
                     }
@@ -291,7 +291,7 @@ machine apply_scope_to_constants_loop(
     scope: LayoutScopeRow,
     const_count: u64,
     cidx: u64,
-    last_has: @mutable [bool],
+    last_has: @mutable [bool8],
     last_target: @mutable [u64],
     last_facts: @mutable [u64],
     out: @mutable [ConstantTargetAssignment],
@@ -347,7 +347,7 @@ machine apply_ordered_scopes_loop(
     ordered_len: u64,
     sidx: u64,
     const_count: u64,
-    last_has: @mutable [bool],
+    last_has: @mutable [bool8],
     last_target: @mutable [u64],
     last_facts: @mutable [u64],
     out: @mutable [ConstantTargetAssignment],
@@ -409,7 +409,7 @@ public machine plan_deployment_targets(
                                 },
                                 false -> {}
                             };
-                            mutable last_has: [bool; 64];
+                            mutable last_has: [bool8; 64];
                             mutable last_target: [u64; 64];
                             mutable last_facts: [u64; 64];
                             apply_ordered_scopes_loop(
@@ -431,9 +431,9 @@ public machine plan_deployment_targets(
 }
 
 data CsrScopeCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
-    already_sorted: bool;
+    already_sorted: bool8;
 }
 
 machine collect_nonempty_csr_scopes_loop(
@@ -441,8 +441,8 @@ machine collect_nonempty_csr_scopes_loop(
     idx: u64,
     out: @mutable [LayoutScopeCsrRow],
     out_len: u64,
-    already_sorted: bool,
-    has_prev: bool,
+    already_sorted: bool8,
+    has_prev: bool8,
     prev_target: u64
 ) -> CsrScopeCollectResult
     requires idx <= scopes.length && out_len <= out.length
@@ -459,7 +459,7 @@ machine collect_nonempty_csr_scopes_loop(
                         false -> CsrScopeCollectResult { ok: false, count: out_len, already_sorted: already_sorted },
                         true -> {
                             out[out_len] = s;
-                            let next_sorted: bool = already_sorted && (!has_prev || prev_target <= s.target_id);
+                            let next_sorted: bool8 = already_sorted && (!has_prev || prev_target <= s.target_id);
                             collect_nonempty_csr_scopes_loop(scopes, idx + 1u64, out, out_len + 1u64, next_sorted, true, s.target_id)
                         }
                     }
@@ -555,7 +555,7 @@ machine sort_csr_scopes_heapsort(
 }
 
 machine clear_last_has_loop(
-    last_has: @mutable [bool],
+    last_has: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -576,7 +576,7 @@ machine apply_csr_scope_loop(
     pos: u64,
     end_idx: u64,
     const_count: u64,
-    last_has: @mutable [bool],
+    last_has: @mutable [bool8],
     last_target: @mutable [u64],
     last_facts: @mutable [u64],
     out: @mutable [ConstantTargetAssignment],
@@ -653,7 +653,7 @@ machine apply_ordered_csr_scopes_loop(
     reached_consts: @[u64],
     sidx: u64,
     const_count: u64,
-    last_has: @mutable [bool],
+    last_has: @mutable [bool8],
     last_target: @mutable [u64],
     last_facts: @mutable [u64],
     out: @mutable [ConstantTargetAssignment],
@@ -713,7 +713,7 @@ public machine plan_deployment_targets_csr(
     reached_consts: @[u64],
     const_count: u64,
     ordered_scratch: @mutable [LayoutScopeCsrRow],
-    last_has: @mutable [bool],
+    last_has: @mutable [bool8],
     last_target: @mutable [u64],
     last_facts: @mutable [u64],
     out: @mutable [ConstantTargetAssignment]
@@ -764,7 +764,7 @@ public machine plan_deployment_targets_csr(
 data SelectedDeclsResult [copy] {
     error: u8;
     count: u64;
-    already_sorted: bool;
+    already_sorted: bool8;
 }
 
 machine collect_selected_decls_loop(
@@ -772,8 +772,8 @@ machine collect_selected_decls_loop(
     idx: u64,
     out: @mutable [ConstDeclRow],
     out_len: u64,
-    already_sorted: bool,
-    has_prev: bool,
+    already_sorted: bool8,
+    has_prev: bool8,
     prev_key: u64
 ) -> SelectedDeclsResult
     requires idx <= decls.length
@@ -799,7 +799,7 @@ machine collect_selected_decls_loop(
                             },
                         true -> {
                             out[out_len] = d;
-                            let next_sorted: bool = already_sorted && (!has_prev || prev_key <= d.symbol_key);
+                            let next_sorted: bool8 = already_sorted && (!has_prev || prev_key <= d.symbol_key);
                             collect_selected_decls_loop(decls, idx + 1u64, out, out_len + 1u64, next_sorted, true, d.symbol_key)
                         }
                     }
@@ -995,19 +995,19 @@ public machine plan_demanded_initializers(
 // --- Target observation deferral & outcome folding (`evaluate_job`) ---
 
 public machine should_defer_to_target(
-    observes_target: bool,
+    observes_target: bool8,
     target_count: u64,
-    scalar_result: bool,
-    has_evaluate_application: bool,
-    awaiting_target_dispatch: bool
-) -> bool {
+    scalar_result: bool8,
+    has_evaluate_application: bool8,
+    awaiting_target_dispatch: bool8
+) -> bool8 {
     (observes_target && (target_count == 0u64 || scalar_result)) || has_evaluate_application || awaiting_target_dispatch
 }
 
 machine fold_outcomes_loop(
     outcomes: @[DeploymentOutcomeRow],
     idx: u64,
-    has_first: bool,
+    has_first: bool8,
     first_encoding: u64
 ) -> FoldOutcomeResult
     requires idx <=
