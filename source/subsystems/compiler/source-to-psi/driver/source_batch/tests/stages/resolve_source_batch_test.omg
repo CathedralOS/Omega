@@ -365,7 +365,8 @@ public machine test_measure_components_and_signature_across_pages()
     check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(bindings[0].root_syms[0] != 0 && bindings[1].root_syms[1] != 0 && bindings[0].root_syms[0] != bindings[1].root_syms[1]);
     check(bindings[0].type_syms[0] != 0 && bindings[0].type_syms[0] == bindings[1].root_syms[0]);
-    check(bindings[0].type_syms[1] != 0 && bindings[1].expr_syms[0] == 0);
+    |resolve_batch|::load_binding(@bindings[1], @mutable symbols);
+    check(bindings[0].type_syms[1] != 0 && symbols.expr_syms[0] == 0);
 }
 
 public machine test_invalid_computed_measures_point_at_the_final_name()
@@ -456,11 +457,13 @@ public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
     let first: u32 = |side|::lookup_lexical(@symbols, bindings[0].root_syms[0], name, |side|::NS_VALUE);
     let second: u32 = |side|::lookup_lexical(@symbols, bindings[1].root_syms[0], name, |side|::NS_VALUE);
     check(first != 0 && second != 0 && first != second);
-    check(bindings[0].expr_syms[0] == first && bindings[0].expr_syms[2] == first);
+    |resolve_batch|::load_binding(@bindings[0], @mutable symbols);
+    check(symbols.expr_syms[0] == first && symbols.expr_syms[2] == first);
     // A unique call resolves on its callee name. Only an overload group
     // needs a separate binding on the call expression.
-    check(bindings[0].expr_syms[1] == bindings[1].root_syms[0] && bindings[1].root_syms[0] != 0);
-    check(bindings[1].expr_syms[0] == second && bindings[1].expr_syms[1] == second);
+    check(symbols.expr_syms[1] == bindings[1].root_syms[0] && bindings[1].root_syms[0] != 0);
+    |resolve_batch|::load_binding(@bindings[1], @mutable symbols);
+    check(symbols.expr_syms[0] == second && symbols.expr_syms[1] == second);
 }
 
 public machine test_ranking_inputs_refuse_the_first_unbound_name()

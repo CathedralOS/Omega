@@ -241,7 +241,7 @@ machine type_fields(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool {
-    let provider: |bindings|::ResolvedPage = |pages|::current_binding(table);
+    let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
     let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: scope, .. };
     mutable saved: |pages|::TypedPage;
     let blank: |pages|::TypedPage = |pages|::TypedPage { .. };
@@ -250,7 +250,8 @@ machine type_fields(
     |pages|::load_page(@blank, typed);
     mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
     let ready: bool = fields(source, roots, scope, table, typed, 0) && predicates(source, roots, table, typed, @mutable record_symbols[..], source_id, 0);
-    records_page.binding = |pages|::current_binding(table);
+    records_page.binding = |bindings|::ResolvedPage { module_scope: table.active_module, .. };
+    |bindings|::save_binding(table, @mutable records_page.binding, roots.tables.expressions.count);
     records_page.binding.root_syms = record_symbols;
     records_page.binding.source_id = source_id;
     records_page.binding.generation = generation;
@@ -259,7 +260,7 @@ machine type_fields(
     records_page.types.module_scope = scope;
     |pages|::save_page(typed, @mutable records_page.types);
     |pages|::load_page(@saved, typed);
-    |pages|::load_binding(@provider, table);
+    |pages|::restore_binding(@provider, table);
     ready
 
     machine fields(
@@ -693,7 +694,7 @@ machine type_shapes(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool {
-    let provider: |bindings|::ResolvedPage = |pages|::current_binding(table);
+    let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
     mutable saved: |pages|::TypedPage;
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@page.binding, table);
@@ -710,7 +711,7 @@ machine type_shapes(
     );
     match ready {
         true -> {
-            |bindings|::save_binding(table, @mutable page.binding);
+            |bindings|::save_binding(table, @mutable page.binding, page.parsed.roots.tables.expressions.count);
             page.types.source_id = page.binding.source_id;
             page.types.generation = page.binding.generation;
             page.types.module_scope = page.binding.module_scope;
@@ -719,7 +720,7 @@ machine type_shapes(
         false -> {}
     };
     |pages|::load_page(@saved, typed);
-    |pages|::load_binding(@provider, table);
+    |pages|::restore_binding(@provider, table);
     ready
 }
 
@@ -933,7 +934,8 @@ public machine prepare_policy(
         workspace.symbols.file_aliases[1].scope != helpers.binding.module_scope || workspace.symbols.file_aliases[2].scope != plan.scope -> false,
         root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
         _ -> {
-            mutable entry: |bindings|::ResolvedPage = |pages|::current_binding(@workspace.symbols);
+            mutable entry: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: workspace.symbols.active_module, .. };
+            |bindings|::save_binding(@mutable workspace.symbols, @mutable entry, workspace.page.roots.tables.expressions.count);
             entry.source_id = source_id;
             entry.generation = generation;
             entry.root_syms = plan.root_syms;

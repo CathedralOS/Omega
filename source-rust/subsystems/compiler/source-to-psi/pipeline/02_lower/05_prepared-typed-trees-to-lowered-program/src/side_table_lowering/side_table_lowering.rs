@@ -4454,6 +4454,7 @@ fn lower_from_side_tables_internal(
     context.defaults = &defaults;
     context.prepared_provider_selections = prepared_provider_selections;
     context.target = target;
+    context.publication = publication;
     context.bind_contract_sources(sources);
 
     if let Some(source_map) = context.sources {

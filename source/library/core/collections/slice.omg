@@ -15,3 +15,25 @@ public machine slice_range<'backing, Element>(
     ensures result.length == end - start {
     @items[start..end]
 }
+
+// Copy between disjoint slices. Validate both extents before the first
+// write so a refused copy leaves the destination unchanged.
+public machine copy_range<Element [copy]>(
+    input: @[Element],
+    output: @mutable [Element],
+    first: u64,
+    destination: u64,
+    count: u64
+) -> bool
+    terminates by count {
+    transition {
+        first > input.length || count > input.length - first -> false,
+        destination > output.length || count > output.length - destination -> false,
+        count == 0 -> true,
+        first >= input.length || destination >= output.length -> false,
+        _ -> {
+            output[destination] = input[first];
+            copy_range::<Element>(input, output, first + 1, destination + 1, count - 1)
+        }
+    }
+}

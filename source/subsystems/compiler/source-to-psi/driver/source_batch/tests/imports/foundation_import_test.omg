@@ -233,7 +233,8 @@ machine identity_call(
             check(symbols.first_fixed_core != 0 && carrier != 0);
             // The call and its callee share the fixed symbol. Only the
             // authored static operand selects the local Nat declaration.
-            check(count_uses(@first.expr_syms[..], fixed, 0, 0) == 2);
+            |resolve_batch|::load_binding(@first, @mutable symbols);
+            check(count_uses(@symbols.expr_syms[..], fixed, 0, 0) == 2);
             check(count_uses(@first.static_syms[..], carrier, 0, 0) == 1);
         },
         _ -> {
@@ -333,8 +334,9 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     let owner: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "address"), |side|::NS_TYPE);
     let bound: u32 = |side|::find_direct_child_in_namespace(@symbols, owner, |side|::lookup_name_id(@symbols.names, "Bound"), |side|::NS_MATHEMATICAL);
     check(embed_fn != 0 && owner != 0 && bound != 0);
-    check(count_uses(@first.expr_syms[..], embed_fn, 0, 0) == 2);
-    check(count_uses(@first.expr_syms[..], bound, 0, 0) == 1);
+    |resolve_batch|::load_binding(@first, @mutable symbols);
+    check(count_uses(@symbols.expr_syms[..], embed_fn, 0, 0) == 2);
+    check(count_uses(@symbols.expr_syms[..], bound, 0, 0) == 1);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, embed_id, |side|::NS_VALUE) == 0);
 
     // Extent::Granted calls no_wrap, and next calls a later declaration.
@@ -342,8 +344,8 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     let predicate: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "no_wrap"), |side|::NS_MATHEMATICAL);
     let later: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "same"), |side|::NS_MATHEMATICAL);
     check(predicate != 0 && later != 0 && predicate != later);
-    check(count_uses(@first.expr_syms[..], predicate, 0, 0) == 1);
-    check(count_uses(@first.expr_syms[..], later, 0, 0) == 1);
+    check(count_uses(@symbols.expr_syms[..], predicate, 0, 0) == 1);
+    check(count_uses(@symbols.expr_syms[..], later, 0, 0) == 1);
 }
 
 public machine test_domain_facts_use_the_resolved_mathematical_signature()

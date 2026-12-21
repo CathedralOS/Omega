@@ -8,6 +8,7 @@ use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
@@ -165,7 +166,7 @@ machine allocate_with_parsed(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_parsed(page_count) {
+    transition allocate_parsed(|packed|::blocks_for(page_count)) {
         ParsedAllocation::Failed -> Allocation::Failed,
         ParsedAllocation::Ready { storage as additional } -> allocate_with_resolved(page_count, move additional)
     }
@@ -195,7 +196,7 @@ machine allocate_with_typed(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_typed(page_count) {
+    transition allocate_typed(|batch|::block_count(page_count)) {
         TypedAllocation::Failed -> {
             release_parsed(move additional);
             release_resolved(move additional_bindings);
@@ -214,7 +215,7 @@ machine allocate_with_prepared(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_prepared(page_count) {
+    transition allocate_prepared(|batch|::block_count(page_count)) {
         PreparedAllocation::Failed -> {
             release_parsed(move additional);
             release_resolved(move additional_bindings);

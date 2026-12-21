@@ -11,6 +11,7 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
 use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/packed_syntax.omg as packed;
 use driver/source_batch/resolve_source_batch.omg as resolve;
 use driver/source_batch/type_source_batch.omg as typing;
 
@@ -732,7 +733,19 @@ public machine prepare_typed_file(
 
 // Symbol constants, layouts and specializations have module identities.
 // Expression slots restart on each syntax page.
+// Block zero retains the standalone entry. Subsequent blocks store two
+// parallel columns indexed by the concatenated expression domains. A file
+// may cross a block boundary without changing any page-local handles.
+public data PreparedRange [copy] {
+    source_id: u64;
+    generation: u32;
+    module_scope: u32;
+    start: u64;
+    len: u64;
+}
+
 public data PreparedPage {
+    ranges: [PreparedRange; |batch|::RANGES_PER_BLOCK];
     source_id: u64;
     generation: u32;
     module_scope: u32;
@@ -811,13 +824,11 @@ machine visit(
 machine finish(
     result: ModuleResult,
     source_id: u64,
-    saved: @|resolve|::ResolvedPage,
     prior: @|typing|::TypedPage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> ModuleResult {
-    |typing|::load_binding(saved, resolved);
     |typing|::load_page(prior, typed);
     let empty: PreparedPage = PreparedPage { .. };
     load_page(@empty, prepared);
@@ -895,7 +906,8 @@ public machine prepare_forwarding_call(
                 true -> visit(helpers, imported, helper_types, bodies, resolved, typed, prepared, @mutable output[1]),
                 false -> body
             };
-            match finish(result, entry.source_id, entry, entry_types, resolved, typed, prepared) {
+            |typing|::load_binding(entry, resolved);
+            match finish(result, entry.source_id, entry_types, resolved, typed, prepared) {
                 ModuleResult::Complete -> {
                     let owner: u32 = |pside|::find_monomorphic_spec(@prepared.specs, provider);
                     let target: u32 = |pside|::find_monomorphic_spec(@prepared.specs, helper);
@@ -923,21 +935,22 @@ public machine prepare_with_entry(
     |stage04_prepare|::init_prepared_side_table(prepared);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
-        bindings.length != additional.length || pages.length <= additional.length || output.length <= additional.length -> ModuleResult::Capacity,
+        bindings.length != |packed|::length(additional) || pages.length == 0 || output.length == 0 -> ModuleResult::Capacity,
         _ -> {
-            let saved: |resolve|::ResolvedPage = |typing|::current_binding(resolved);
+            let saved: |typing|::ActiveBinding = |typing|::current_binding(resolved);
             mutable prior: |typing|::TypedPage;
             |typing|::save_page(typed, @mutable prior);
-            let declarations: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Declarations, 0);
+            let declarations: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Declarations, 0, 0);
             let result: ModuleResult = match declarations in ModuleResult::Complete {
                 false -> declarations,
-                true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0)
+                true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0, 0)
             };
             let complete: ModuleResult = match result in ModuleResult::Complete && prepared.pending_bodies > 0 {
                 false -> result,
                 true -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, |pside|::MAX_PREPARED_SYMS)
             };
-            finish(complete, entry.source_id, @saved, @prior, resolved, typed, prepared)
+            |typing|::restore_binding(@saved, resolved);
+            finish(complete, entry.source_id, @prior, resolved, typed, prepared)
         }
     }
 
@@ -955,13 +968,13 @@ public machine prepare_with_entry(
         output: @mutable [PreparedPage],
         fuel: u64
     ) -> ModuleResult
-        requires additional.length == bindings.length && additional.length < output.length && additional.length < pages.length
+        requires output.length > 0 && pages.length > 0
         terminates by fuel {
         transition fuel > 0 {
             false -> ModuleResult::Capacity,
             true -> {
                 let prior: u64 = prepared.prepared_bodies;
-                let result: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Requested, 0);
+                let result: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Requested, 0, 0);
                 transition {
                     !(result in ModuleResult::Complete) || prepared.pending_bodies == 0 -> result,
                     prepared.prepared_bodies == prior -> {
@@ -985,24 +998,172 @@ public machine prepare_with_entry(
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         output: @mutable [PreparedPage],
         phase: Pass,
-        index: u64
+        index: u64,
+        start: u64
     ) -> ModuleResult
-        requires index <= additional.length && additional.length == bindings.length && additional.length < output.length && additional.length < pages.length
-        terminates by additional.length - index {
+        requires index <= bindings.length && output.length > 0 && pages.length > 0
+        terminates by bindings.length - index {
+        mutable restored: |batch|::ParsedSource;
         let result: ModuleResult = match index == 0 {
             true -> visit(roots, entry, @pages[0], phase, resolved, typed, prepared, @mutable output[0]),
             false -> {
                 let prior: u64 = index - 1;
-                let id: u64 = additional[prior].file.source_id.index;
-                match bindings[prior].source_id != id || id <= pages[prior].source_id || bindings[prior].generation <= pages[prior].generation {
+                let id: u64 = |packed|::source_file(additional, prior).source_id.index;
+                let previous: |typing|::PageIdentity = |typing|::identity(pages, prior);
+                mutable types: |typing|::TypedPage;
+                match !|packed|::read(additional, prior, @mutable restored.parsed) || !previous.present || bindings[prior].source_id != id || id <= previous.source_id
+                        || bindings[prior].generation <= previous.generation || !|typing|::unpack(
+                        @pages[1..],
+                        prior,
+                        start,
+                        restored.parsed.roots.tables.expressions.count,
+                        @mutable types
+                    ) {
                     true -> ModuleResult::InvalidPage { source_id: id },
-                    false -> visit(@additional[prior].parsed.roots, @bindings[prior], @pages[index], phase, resolved, typed, prepared, @mutable output[index])
+                    false ->
+                        visit_packed(@restored.parsed.roots, @bindings[prior], @types, phase, resolved, typed, prepared, @mutable output[1..], prior, start)
                 }
             }
         };
-        transition index < additional.length && result in ModuleResult::Complete {
-            true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, phase, index + 1),
+        transition index < bindings.length && result in ModuleResult::Complete {
+            true -> {
+                let count: u64 = match index == 0 {
+                    true -> 0,
+                    false -> restored.parsed.roots.tables.expressions.count
+                };
+                transition start > 18446744073709551615u64 - count {
+                    true -> ModuleResult::Capacity,
+                    false -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, phase, index + 1, start + count)
+                }
+            },
             false -> result
+        }
+    }
+}
+
+public machine unpack(
+    blocks: @[PreparedPage],
+    index: u64,
+    start: u64,
+    count: u64,
+    page: @mutable PreparedPage
+) -> bool {
+    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
+    transition {
+        block >= blocks.length || count > page.calls.length -> false,
+        _ -> {
+            let storage: @PreparedPage = @blocks[block];
+            let span: PreparedRange = storage.ranges[index % |batch|::RANGES_PER_BLOCK];
+            transition {
+                span.start != start || span.len != count || start > 18446744073709551615u64 - count -> false,
+                _ -> {
+                    page.source_id = span.source_id;
+                    page.generation = span.generation;
+                    page.module_scope = span.module_scope;
+                    let empty: PreparedPage = PreparedPage { .. };
+                    page.expr_const = empty.expr_const;
+                    page.calls = empty.calls;
+                    read_rows(blocks, page, start, count, 0)
+                }
+            }
+        }
+    }
+}
+
+machine read_rows(
+    blocks: @[PreparedPage],
+    page: @mutable PreparedPage,
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        index >= page.calls.length || index >= page.expr_const.length || start > 18446744073709551615u64 - index -> false,
+        _ -> {
+            let position: u64 = start + index;
+            let block: u64 = position / |pside|::MAX_PREPARED_EXPRS;
+            let slot: u64 = position % |pside|::MAX_PREPARED_EXPRS;
+            transition block < blocks.length && slot < blocks[block].calls.length && slot < blocks[block].expr_const.length {
+                false -> false,
+                true -> {
+                    let storage: @PreparedPage = @blocks[block];
+                    page.calls[index] = storage.calls[slot];
+                    page.expr_const[index] = storage.expr_const[slot];
+                    read_rows(blocks, page, start, count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine write_rows(
+    blocks: @mutable [PreparedPage],
+    page: @PreparedPage,
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        index >= page.calls.length || index >= page.expr_const.length || start > 18446744073709551615u64 - index -> false,
+        _ -> {
+            let position: u64 = start + index;
+            let block: u64 = position / |pside|::MAX_PREPARED_EXPRS;
+            let slot: u64 = position % |pside|::MAX_PREPARED_EXPRS;
+            transition block < blocks.length && slot < blocks[block].calls.length && slot < blocks[block].expr_const.length {
+                false -> false,
+                true -> {
+                    let storage: @mutable PreparedPage = @mutable blocks[block];
+                    storage.calls[slot] = page.calls[index];
+                    storage.expr_const[slot] = page.expr_const[index];
+                    write_rows(blocks, page, start, count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine visit_packed(
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    phase: Pass,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    blocks: @mutable [PreparedPage],
+    index: u64,
+    start: u64
+) -> ModuleResult {
+    let count: u64 = roots.tables.expressions.count;
+    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
+    mutable page: PreparedPage;
+    transition {
+        block >= blocks.length || count > page.calls.length || start > 18446744073709551615u64 - count -> ModuleResult::Capacity,
+        !declares(phase) && (!unpack(@blocks[..], index, start, count, @mutable page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope) ->
+            ModuleResult::InvalidPage { source_id: binding.source_id },
+        _ -> {
+            let result: ModuleResult = visit(roots, binding, types, phase, resolved, typed, prepared, @mutable page);
+            transition {
+                !(result in ModuleResult::Complete) -> result,
+                !write_rows(blocks, @page, start, count, 0) -> ModuleResult::Capacity,
+                _ -> {
+                    let storage: @mutable PreparedPage = @mutable blocks[block];
+                    storage.ranges[index % |batch|::RANGES_PER_BLOCK] = PreparedRange {
+                        source_id: page.source_id,
+                        generation: page.generation,
+                        module_scope: page.module_scope,
+                        start: start,
+                        len: count
+                    };
+                    result
+                }
+            }
         }
     }
 }

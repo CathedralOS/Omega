@@ -26,6 +26,7 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {omega_interpreter}/engine.omg;
@@ -296,9 +297,10 @@ machine reply_from_additional(
 ) -> |receiver|::Invocation
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
-    transition id == 0 || id > input_additional.length {
+    mutable restored: |batch|::ParsedSource;
+    transition id == 0 || !|packed|::read(input_additional, id - 1, @mutable restored.parsed) {
         true -> stop(execution, invalid),
-        false -> reply(entry, artifact, publication, @input_additional[id - 1].parsed.roots, build, member, used, execution, work, work_slabs, product)
+        false -> reply(entry, artifact, publication, @restored.parsed.roots, build, member, used, execution, work, work_slabs, product)
     }
 }
 
@@ -417,7 +419,7 @@ machine resolve_member(
     transition {
         !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
-        length > used || used > inputs.pool.length || count > additional.length || count > additional_bindings.length ->
+        length > used || used > inputs.pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         inputs.prepared.units.count != 0 || inputs.prepared.units.has_alias || inputs.prepared.roots.namespace_count != 0 || inputs.prepared.roots.shared_count != 0 ->
@@ -429,7 +431,7 @@ machine resolve_member(
                 inputs.files[0],
                 @product.parsed.roots,
                 @inputs.pool[..used],
-                @additional[..count],
+                |packed|::prefix(additional, count),
                 inputs.prepared.roots,
                 @inputs.prepared.imports[..edges],
                 @mutable inputs.entry_binding,

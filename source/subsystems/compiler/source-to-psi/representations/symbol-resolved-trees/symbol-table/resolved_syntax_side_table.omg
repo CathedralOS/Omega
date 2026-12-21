@@ -35,6 +35,7 @@ public const MAX_NAME_BYTES: u64 = 4194304u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
 public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
+public const RETAINED_EXPRESSIONS: u64 = 4194304u64;
 public const MAX_WALK_DEPTH: u64 = 64u64;
 
 public const SYMBOL_NONE: u32 = 0u32;
@@ -300,6 +301,12 @@ public data BoundaryParent [copy] {
 }
 
 public data ResolvedSyntaxSideTable {
+    // Page-local occurrences share a dense module arena. Only the active
+    // page uses the full parser limit during resolution.
+    occurrence_count: u64;
+    occurrence_symbols: [u32; RETAINED_EXPRESSIONS];
+    occurrence_owners: [u32; RETAINED_EXPRESSIONS];
+    occurrence_routes: [CallRoute; RETAINED_EXPRESSIONS];
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
     active_module: u32;
@@ -2162,6 +2169,7 @@ public machine init_side_table(
     resolved.static_syms = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     resolved.type_syms = zero_value::<[u32; MAX_TYPE_SYMS]>();
     resolved.local_syms = zero_value::<[u32; MAX_LOCAL_SYMS]>();
+    resolved.occurrence_count = 0;
     resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
     resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
     resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();

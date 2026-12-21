@@ -124,9 +124,10 @@ public machine test_end_to_end_multi_declaration_positive_resolution()
     let expressions: u64 = pages[0].parsed.roots.tables.expressions.count;
     require_ok(contains (@first.type_syms[..], custom, types_used));
     require_ok(contains (@first.type_syms[..], bindings[0].root_syms[0], types_used));
-    require_ok(contains (@first.expr_syms[..], first.root_syms[5], expressions));
-    require_ok(contains (@first.expr_syms[..], helper, expressions));
-    require_ok(contains (@first.expr_syms[..], bindings[0].root_syms[1], expressions));
+    |resolve_batch|::load_binding(@first, @mutable symbols);
+    require_ok(contains (@symbols.expr_syms[..], first.root_syms[5], expressions));
+    require_ok(contains (@symbols.expr_syms[..], helper, expressions));
+    require_ok(contains (@symbols.expr_syms[..], bindings[0].root_syms[1], expressions));
 }
 
 public machine test_scoped_field_uses_the_imported_record()
@@ -158,8 +159,9 @@ public machine test_scoped_field_uses_the_imported_record()
     let imported: u32 = child(@symbols, bindings[0].module_scope, "Header", |side|::KIND_DATA);
     let local: u32 = child(@symbols, first.module_scope, "Header", |side|::KIND_DATA);
     let count: u64 = pages[0].parsed.roots.tables.expressions.count;
-    require_ok(contains (@first.expr_syms[..], child(@symbols, imported, "stamp", |side|::KIND_FIELD), count));
-    require_ok(!contains (@first.expr_syms[..], child(@symbols, local, "stamp", |side|::KIND_FIELD), count));
+    |resolve_batch|::load_binding(@first, @mutable symbols);
+    require_ok(contains (@symbols.expr_syms[..], child(@symbols, imported, "stamp", |side|::KIND_FIELD), count));
+    require_ok(!contains (@symbols.expr_syms[..], child(@symbols, local, "stamp", |side|::KIND_FIELD), count));
 }
 
 public machine test_callback_relation_resolves_borrowed_subject_and_result()

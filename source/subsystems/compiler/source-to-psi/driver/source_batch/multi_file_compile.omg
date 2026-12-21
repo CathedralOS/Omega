@@ -1172,7 +1172,8 @@ public machine compile_multi_file_with_slices(
                                             let loaded_count: u64 = full_load.loaded_count;
                                             let extra_count: u64 = loaded_count - 1u64;
                                             let import_count: u64 = full_load.import_count;
-                                            transition extra_count > bindings.length || loaded_count > typed_pages.length || loaded_count > prepared_pages.length {
+                                            transition extra_count > bindings.length || |batch|::block_count(loaded_count) > typed_pages.length
+                                                    || |batch|::block_count(loaded_count) > prepared_pages.length {
                                                 true -> failed_result(MULTI_FILE_ERR_CAPACITY),
                                                 false ->
                                                     run_stages_02_to_07(
@@ -1185,8 +1186,8 @@ public machine compile_multi_file_with_slices(
                                                         entry_name,
                                                         entry_binding,
                                                         @mutable bindings[..extra_count],
-                                                        @mutable typed_pages[..loaded_count],
-                                                        @mutable prepared_pages[..loaded_count],
+                                                        typed_pages,
+                                                        prepared_pages,
                                                         resolved,
                                                         typed,
                                                         prepared,

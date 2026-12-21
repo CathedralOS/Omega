@@ -79,6 +79,7 @@ use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as res
 use project_build/build_sources.omg;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 // Parse once and retain the checked workspace for every requested target.
 use read_file.omg as input;
 use project_build/source_diagnostics.omg as diagnostics;
@@ -550,7 +551,7 @@ public machine check_product<'stage, 'library>(
         false -> check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace),
         true ->
             blocks? retry_check_product(
-                |page_slabs|::next_product_capacity(slabs.additional.length),
+                |page_slabs|::next_product_capacity(slabs.additional_bindings.length),
                 origin,
                 source,
                 logical_path,
@@ -978,19 +979,19 @@ machine warn_pages_loop(
     requires index <= inputs.files.length
     reaches |process|::StandardError
     terminates by inputs.files.length - index {
-    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length && index <= additional.length {
+    mutable restored: |batch|::ParsedSource;
+    transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length && |packed|::read(
+            additional,
+            index - 1,
+            @mutable restored.parsed
+        ) {
         false -> {},
         true -> {
             let path: |custody|::TextSpan = inputs.files[index].path;
             let body: |custody|::TextSpan = inputs.files[index].source;
             match body.start <= inputs.pool.length && body.len <= inputs.pool.length - body.start && path.start <= inputs.pool.length && path.len <= inputs.pool.length - path.start {
                 true ->
-                    unused_imports(
-                        @inputs.pool[body.start..body.start + body.len],
-                        @inputs.pool[path.start..path.start + path.len],
-                        @additional[index - 1].parsed.roots,
-                        0
-                    ),
+                    unused_imports(@inputs.pool[body.start..body.start + body.len], @inputs.pool[path.start..path.start + path.len], @restored.parsed.roots, 0),
                 false -> {}
             };
             warn_pages_loop(inputs, additional, index + 1)
@@ -1822,12 +1823,13 @@ machine lower_batch(
     let prepared_pages: @mutable [|preparation|::PreparedPage] = @mutable slabs.prepared_pages[..];
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
-        count > additional.length || count > additional_bindings.length -> BatchStep::Failed { reason: BuildInputResult::Capacity },
+        (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
+            BatchStep::Failed { reason: BuildInputResult::Capacity },
         _ -> {
             let result: |preparation|::ModuleResult = |preparation|::prepare_with_entry(
                 @frontend_workspace.parsed.roots,
                 @inputs.entry_binding,
-                @additional[..count],
+                |packed|::prefix(additional, count),
                 @additional_bindings[..count],
                 typed_pages,
                 @mutable frontend_workspace.resolved,
@@ -1842,7 +1844,7 @@ machine lower_batch(
                         @frontend_workspace.parsed,
                         @inputs.entry_binding,
                         @inputs.pool[..used],
-                        @additional[..count],
+                        |packed|::prefix(additional, count),
                         @additional_bindings[..count],
                         typed_pages,
                         @prepared_pages[..],
@@ -3306,7 +3308,7 @@ machine evaluate_and_accept_child(
         false -> accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs),
         true ->
             retry_bundled_child_with_capacity(
-                |page_slabs|::next_product_capacity(child_slabs.additional.length),
+                |page_slabs|::next_product_capacity(child_slabs.additional_bindings.length),
                 command,
                 path,
                 target,
@@ -4698,7 +4700,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     transition loaded in SourceCheck::PageCapacity {
         true ->
             blocks? retry_bound_member_with_capacity(
-                |page_slabs|::next_product_capacity(page_slabs.additional.length),
+                |page_slabs|::next_product_capacity(page_slabs.additional_bindings.length),
                 inputs,
                 roots,
                 inventory,

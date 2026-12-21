@@ -7,6 +7,7 @@ use arguments/build_inputs.omg as capture;
 use project_build/build_sources.omg as build;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use project_build/local_build_imports.omg as local;
 use {build_entry}/product/local_product.omg as product;
@@ -416,7 +417,7 @@ machine binding_pages_loop(
             };
             transition {
                 ordinal >= roots.import_count || ordinal >= roots.imports.length || slot >= imports.local_count -> false,
-                page >= pages.retained || page >= pages.files.length || page > additional_bindings.length || page > additional.length || page >= parameters.length ->
+                page >= pages.retained || page >= pages.files.length || page > additional_bindings.length || page > |packed|::length(additional) || page >= parameters.length ->
                     false,
                 pages.files[page].source_id.index != page -> false,
                 _ -> {
@@ -430,8 +431,10 @@ machine binding_pages_loop(
                             false -> additional_bindings[page - 1].module_scope
                         }
                     };
+                    mutable restored: |batch|::ParsedSource;
                     transition {
-                        page != 0 && !capture_modes(@additional[page - 1].parsed.roots, @mutable parameters[page]) -> false,
+                        page != 0 && (!|packed|::read(additional, page - 1, @mutable restored.parsed) || !capture_modes(@restored.parsed.roots, @mutable parameters[page])) ->
+                            false,
                         _ -> binding_pages_loop(imports, roots, primary, pages, additional, additional_bindings, parameters, output, i + 1)
                     }
                 }
@@ -463,7 +466,7 @@ public machine select_entry(
     let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
     transition {
         used > workspace.pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
-        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > additional.length -> Preparation::InvalidSources,
+        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > |packed|::length(additional) -> Preparation::InvalidSources,
         workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
         !binding_pages(@workspace.imports, roots, workspace.primary, pages, page_slabs, @mutable parameters[..], @mutable rows[..], 0) ->
             Preparation::InvalidImport,

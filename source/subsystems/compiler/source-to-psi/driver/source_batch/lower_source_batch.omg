@@ -22,6 +22,7 @@ use source-syntax/source_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
 use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/packed_syntax.omg as packed;
 use driver/source_batch/resolve_source_batch.omg as resolve;
 use driver/source_batch/type_source_batch.omg as typing;
 use driver/source_batch/prepare_source_batch.omg as prepare;
@@ -985,9 +986,9 @@ public machine lower_with_entry(
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
-        additional.length != bindings.length || pages.length <= additional.length || facts.length <= additional.length -> ModuleResult::Capacity,
+        |packed|::length(additional) != bindings.length || pages.length == 0 || facts.length == 0 -> ModuleResult::Capacity,
         _ -> {
-            let saved: |resolve|::ResolvedPage = |typing|::current_binding(resolved);
+            let saved: |typing|::ActiveBinding = |typing|::current_binding(resolved);
             mutable prior: |typing|::TypedPage;
             mutable prior_facts: |prepare|::PreparedPage;
             |typing|::save_page(typed, @mutable prior);
@@ -1018,7 +1019,7 @@ public machine lower_with_entry(
                     finalization_result(program.refusal)
                 }
             };
-            |typing|::load_binding(@saved, resolved);
+            |typing|::restore_binding(@saved, resolved);
             |typing|::load_page(@prior, typed);
             |prepare|::load_page(@prior_facts, prepared);
             match result in ModuleResult::Complete {
@@ -1055,11 +1056,11 @@ machine run_pass(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) -> ModuleResult
-    requires additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length {
+    requires pages.length > 0 && facts.length > 0 {
     let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
     transition first in ModuleResult::Complete {
         false -> first,
-        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0)
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0, 0)
     }
 
     machine walk(
@@ -1073,37 +1074,42 @@ machine run_pass(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
-        index: u64
+        index: u64,
+        offset: u64
     ) -> ModuleResult
-        requires index <= additional.length && additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
-        terminates by additional.length - index {
-        transition index == additional.length {
+        requires index <= bindings.length && pages.length > 0 && facts.length > 0
+        terminates by bindings.length - index {
+        transition index == bindings.length {
             true -> ModuleResult::Complete,
             false -> {
-                let id: u64 = additional[index].file.source_id.index;
-                let start: u64 = additional[index].file.source.start;
-                let len: u64 = additional[index].file.source.len;
+                let id: u64 = |packed|::source_file(additional, index).source_id.index;
+                let start: u64 = |packed|::source_file(additional, index).source.start;
+                let len: u64 = |packed|::source_file(additional, index).source.len;
                 let end: u64 = start +| len;
+                mutable restored: |batch|::ParsedSource;
+                let previous: |typing|::PageIdentity = |typing|::identity(pages, index);
                 transition {
-                    id != bindings[index].source_id || id <= pages[index].source_id || bindings[index].generation <= pages[index].generation || start > end || end > bytes.length || len != end - start ->
+                    !|packed|::read(additional, index, @mutable restored.parsed) || id != bindings[index].source_id || !previous.present || id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || len != end - start ->
                         ModuleResult::InvalidPage { source_id: id },
                     _ -> {
                         let next: u64 = index + 1;
-                        let result: ModuleResult = visit(
-                            pass,
-                            @bytes[start..end],
-                            @additional[index].parsed,
-                            @bindings[index],
-                            @pages[next],
-                            @facts[next],
-                            resolved,
-                            typed,
-                            prepared,
-                            program
-                        );
-                        transition result in ModuleResult::Complete {
-                            false -> result,
-                            true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next)
+                        let count: u64 = restored.parsed.roots.tables.expressions.count;
+                        mutable page: |prepare|::PreparedPage;
+                        mutable types: |typing|::TypedPage;
+                        let result: ModuleResult = match |typing|::unpack(@pages[1..], index, offset, count, @mutable types) && |prepare|::unpack(
+                                @facts[1..],
+                                index,
+                                offset,
+                                count,
+                                @mutable page
+                            ) {
+                            false -> ModuleResult::InvalidPage { source_id: id },
+                            true -> visit(pass, @bytes[start..end], @restored.parsed, @bindings[index], @types, @page, resolved, typed, prepared, program)
+                        };
+                        transition {
+                            offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
+                            !(result in ModuleResult::Complete) -> result,
+                            _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next, offset + count)
                         }
                     }
                 }

@@ -4,6 +4,7 @@ use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {build_entry}/host/query_requests.omg as queries;
@@ -161,12 +162,13 @@ machine additional_loop(
 ) -> bool
     requires index <= count
     terminates by count - index {
+    mutable restored: |batch|::ParsedSource;
+    let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, index +| 1);
     transition {
         index == count -> true,
-        index >= additional_pages.length || index >= additional_bindings.length || index + 1 >= typed_pages.length -> false,
-        !additional_bindings[index].headers_only || additional_bindings[index].member_owner != 0 || !typed_pages[index + 1].headers_only || typed_pages[index + 1].member_owner != 0 ->
-            false,
-        !record_page(@additional_pages[index].parsed.roots) -> false,
+        !|packed|::read(additional_pages, index, @mutable restored.parsed) || index >= additional_bindings.length || !owner.present -> false,
+        !additional_bindings[index].headers_only || additional_bindings[index].member_owner != 0 || !owner.headers_only || owner.member_owner != 0 -> false,
+        !record_page(@restored.parsed.roots) -> false,
         _ -> additional_loop(additional_pages, additional_bindings, typed_pages, index + 1, count)
     }
 }

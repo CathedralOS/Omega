@@ -969,6 +969,7 @@ machine check_realization(
 // Resolving the provider's own calls must leave the nested helper call
 // and its result available on the imported page.
 machine retained_call(
+    table: @|symbols|::ResolvedSyntaxSideTable,
     page: @|plans|::Shapes,
     target: u32,
     index: u64
@@ -984,9 +985,10 @@ machine retained_call(
                 |exprs|::ExpressionNode::Call { value } -> value.callee.arena_index as u64,
                 _ -> 0u64
             };
-            transition head > 0 && head <= page.binding.expr_syms.length && page.binding.expr_syms[head - 1] == target && page.types.expr_types[index] == |typed|::TYPE_BOOL {
+            transition head > 0 && head <= page.binding.occurrence_count && page.binding.occurrence_start < table.occurrence_symbols.length && head <= table.occurrence_symbols.length - page.binding.occurrence_start
+                    && table.occurrence_symbols[page.binding.occurrence_start + (head - 1)] == target && page.types.expr_types[index] == |typed|::TYPE_BOOL {
                 true -> true,
-                false -> retained_call(page, target, index + 1)
+                false -> retained_call(table, page, target, index + 1)
             }
         }
     }
@@ -1041,7 +1043,7 @@ machine check_plan(
             crash Trap;
         }
     };
-    require_true(retained_call(@storage.shapes, nested, 0));
+    require_true(retained_call(table, @storage.shapes, nested, 0));
     // The signature has six table/count pairs followed by has_result and result.
     let signature_symbol: u32 = |typed|::type_data_a(@typed.pool, argument);
     require_true(|prepared|::get_sym_field_count(@storage.shapes.policy.lowered.facts, signature_symbol) == 14);
