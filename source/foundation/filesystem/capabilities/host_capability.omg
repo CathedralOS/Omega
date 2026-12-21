@@ -1002,43 +1002,57 @@ public machine open_file_with(
                         failed_open_outcome(handle_stat.status, handle_stat.os_error)
                     },
                     false ->
-                        match had_pre_stat && pre_stat.status == HOST_OK && pre_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
-                                @pre_stat.identity,
-                                @handle_stat.identity
-                            ) {
+                        match had_pre_stat && pre_stat.status != HOST_OK {
                             true -> {
                                 let _closed: HostUnitOutcome = blocks? close_file(opened.file);
-                                failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
+                                failed_open_outcome(pre_stat.status, pre_stat.os_error)
                             },
-                            false -> {
-                                let post_meta: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path);
-                                match post_meta {
-                                    |sys_fs|::MetadataResult::Ok { meta } ->
-                                        match |sys_fs|::metadata_is_symlink(@meta) {
-                                            true -> {
-                                                let _closed: HostUnitOutcome = blocks? close_file(opened.file);
-                                                failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
-                                            },
-                                            false -> {
-                                                let post_stat: HostStatOutcome = stat_outcome_from_metadata(@meta);
-                                                match post_stat.status == HOST_OK && post_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
-                                                        @post_stat.identity,
-                                                        @handle_stat.identity
-                                                    ) {
+                            false ->
+                                match had_pre_stat && pre_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
+                                        @pre_stat.identity,
+                                        @handle_stat.identity
+                                    ) {
+                                    true -> {
+                                        let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                        failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
+                                    },
+                                    false -> {
+                                        let post_meta: |sys_fs|::MetadataResult = blocks? |sys_fs|::Filesystem::symlink_metadata(host_path as + |sys_paths|::Path);
+                                        match post_meta {
+                                            |sys_fs|::MetadataResult::Ok { meta } ->
+                                                match |sys_fs|::metadata_is_symlink(@meta) {
                                                     true -> {
                                                         let _closed: HostUnitOutcome = blocks? close_file(opened.file);
                                                         failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
                                                     },
-                                                    false -> opened
-                                                }
+                                                    false -> {
+                                                        let post_stat: HostStatOutcome = stat_outcome_from_metadata(@meta);
+                                                        match post_stat.status != HOST_OK {
+                                                            true -> {
+                                                                let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                                                failed_open_outcome(post_stat.status, post_stat.os_error)
+                                                            },
+                                                            false ->
+                                                                match post_stat.has_identity && handle_stat.has_identity && !|cap|::same_filesystem_object_identity(
+                                                                        @post_stat.identity,
+                                                                        @handle_stat.identity
+                                                                    ) {
+                                                                    true -> {
+                                                                        let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                                                        failed_open_outcome(HOST_ERR_SYMLINK, |sys_fs|::ErrorKind::PermissionDenied)
+                                                                    },
+                                                                    false -> opened
+                                                                }
+                                                        }
+                                                    }
+                                                },
+                                            |sys_fs|::MetadataResult::Error { kind } -> {
+                                                let _closed: HostUnitOutcome = blocks? close_file(opened.file);
+                                                failed_open_outcome(HOST_ERR_OS_IO, kind)
                                             }
-                                        },
-                                    |sys_fs|::MetadataResult::Error { kind } -> {
-                                        let _closed: HostUnitOutcome = blocks? close_file(opened.file);
-                                        failed_open_outcome(HOST_ERR_OS_IO, kind)
+                                        }
                                     }
                                 }
-                            }
                         }
                 }
             }

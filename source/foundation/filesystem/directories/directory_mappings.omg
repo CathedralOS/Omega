@@ -328,13 +328,13 @@ public machine mappings_insert_slice(
                     match pos.found {
                         true -> MAP_ERR_ALREADY_EXISTS,
                         false -> {
-                            let start: u64 = h.pool_used;
-                            copy_into_pool_slice(pool, start, guest, 0u64);
-                            h.pool_used = start + guest.length;
                             let count: u64 = h.count;
                             match pos.index <= count && count < entries.length && count < 18446744073709551615u64 {
                                 false -> MAP_ERR_CAPACITY,
                                 true -> {
+                                    let start: u64 = h.pool_used;
+                                    copy_into_pool_slice(pool, start, guest, 0u64);
+                                    h.pool_used = start + guest.length;
                                     shift_right_slice(entries, pos.index, count);
                                     entries[pos.index] = MountEntry {
                                         guest_start: start,
