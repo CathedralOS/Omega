@@ -157,6 +157,8 @@ public machine test_private_entry_ram_and_geometry_overlay_slots()
 public machine test_loop_length_hoisting_preheader_dominance()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
     crashes? Trap {
+    mutable pending: [u64; 9];
+    mutable visited: [bool; 9];
     assert_true(|selected_input_and_loop_lengths|::is_hoistable_loop_length_read(true, true, true));
     assert_true(!|selected_input_and_loop_lengths|::is_hoistable_loop_length_read(true, true, false));
 
@@ -187,7 +189,7 @@ public machine test_loop_length_hoisting_preheader_dominance()
             predecessor_second: 0u64
         }
     ];
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@valid_loop_blocks[..], 1u64, 2u64) == 0u64);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@valid_loop_blocks[..], 1u64, 2u64, @mutable pending[..], @mutable visited[..]) == 0u64);
 
     // Side-effecting latch refuses hoisting.
     let mutating_latch_blocks: [|selected_input_and_loop_lengths|::LoopBlockSummary; 3] = [
@@ -202,7 +204,7 @@ public machine test_loop_length_hoisting_preheader_dominance()
             predecessor_second: 0u64
         }
     ];
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@mutating_latch_blocks[..], 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@mutating_latch_blocks[..], 1u64, 2u64, @mutable pending[..], @mutable visited[..]) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
 
     // Dead-end predecessor with predecessor_count == 0 bypassing header refuses hoisting.
     let bypassing_latch_blocks: [|selected_input_and_loop_lengths|::LoopBlockSummary; 4] = [
@@ -225,7 +227,7 @@ public machine test_loop_length_hoisting_preheader_dominance()
             predecessor_second: 0u64
         }
     ];
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@bypassing_latch_blocks[..], 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@bypassing_latch_blocks[..], 1u64, 2u64, @mutable pending[..], @mutable visited[..]) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
 
     // Duplicate block summary id refuses hoisting instead of taking first match.
     let dup_block_summaries: [|selected_input_and_loop_lengths|::LoopBlockSummary; 4] = [
@@ -241,7 +243,7 @@ public machine test_loop_length_hoisting_preheader_dominance()
             predecessor_second: 0u64
         }
     ];
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@dup_block_summaries[..], 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@dup_block_summaries[..], 1u64, 2u64, @mutable pending[..], @mutable visited[..]) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
 
     // Slice + in-place DFS scratch handles > 8-block CFGs (9-block chain: 1 -> 2 -> 3 -> ... -> 9 -> 2).
     let nine_block_loop: [|selected_input_and_loop_lengths|::LoopBlockSummary; 9] = [
@@ -318,7 +320,7 @@ public machine test_loop_length_hoisting_preheader_dominance()
             predecessor_second: 0u64
         }
     ];
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@nine_block_loop[..], 1u64, 2u64) == 0u64);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@nine_block_loop[..], 1u64, 2u64, @mutable pending[..], @mutable visited[..]) == 0u64);
 }
 
 public machine test_native_scalar_closure_and_scope_evidence_admission()
@@ -529,7 +531,7 @@ machine init_80_block_loop_chain(
     }
 }
 
-public machine test_find_loop_preheader_slot_into_exceeding_64_blocks()
+public machine test_find_loop_preheader_slot_exceeding_64_blocks()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
     crashes? Trap {
     mutable blocks80: [|selected_input_and_loop_lengths|::LoopBlockSummary; 80];
@@ -537,8 +539,8 @@ public machine test_find_loop_preheader_slot_into_exceeding_64_blocks()
     mutable pending80: [u64; 80];
     mutable visited80: [bool; 80];
 
-    // Positive: 80-block loop (exceeding legacy 64-block stack cap) resolves preheader slot 0.
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(@blocks80[..], 1u64, 2u64, @mutable pending80[..], @mutable visited80[..]) == 0u64);
+    // Positive: 80-block loop resolves preheader slot 0.
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@blocks80[..], 1u64, 2u64, @mutable pending80[..], @mutable visited80[..]) == 0u64);
 
     // Also verify second candidate order (preheader listed as predecessor_second) reuses dirty visited cleanly.
     blocks80[1u64] = |selected_input_and_loop_lengths|::LoopBlockSummary {
@@ -549,22 +551,9 @@ public machine test_find_loop_preheader_slot_into_exceeding_64_blocks()
         predecessor_first: 80u64,
         predecessor_second: 1u64
     };
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(@blocks80[..], 1u64, 2u64, @mutable pending80[..], @mutable visited80[..]) == 0u64);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@blocks80[..], 1u64, 2u64, @mutable pending80[..], @mutable visited80[..]) == 0u64);
 
-    // Negative twins: undersized visited scratch, empty pending scratch, and legacy 64-block facade fail closed.
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(
-        @blocks80[..],
-        1u64,
-        2u64,
-        @mutable pending80[..],
-        @mutable visited80[0u64..64u64]
-    ) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot_into(
-        @blocks80[..],
-        1u64,
-        2u64,
-        @mutable pending80[0u64..0u64],
-        @mutable visited80[..]
-    ) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
-    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@blocks80[..], 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    // Negative twins: undersized visited scratch and empty pending scratch fail closed.
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@blocks80[..], 1u64, 2u64, @mutable pending80[..], @mutable visited80[0u64..64u64]) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@blocks80[..], 1u64, 2u64, @mutable pending80[0u64..0u64], @mutable visited80[..]) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
 }

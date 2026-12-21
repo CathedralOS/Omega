@@ -388,6 +388,9 @@ public machine test_wired_all_folded_entry_and_settlements_entrypoints()
     satisfies AdmitFoldedEntryAndSettlementsTests::run
     crashes? Trap {
     // 1. folded_entry.omg
+    let binding: |fe|::BodyBindingPair = |fe|::BodyBindingPair { boundary_id: 1, machine_id: 2 };
+    assert_true(|fe|::body_binding_lt(binding, |fe|::BodyBindingPair { boundary_id: 1, machine_id: 5 }));
+    assert_true(!|fe|::body_binding_lt(|fe|::BodyBindingPair { boundary_id: 2, machine_id: 1 }, binding));
     let empty_bind: |fe|::BodyBindingPair = |folded_entry_and_settlements|::fes_empty_body_binding();
     assert_true(|folded_entry_and_settlements|::fes_body_binding_eq(empty_bind, empty_bind));
 

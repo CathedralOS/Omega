@@ -409,7 +409,7 @@ machine clear_bool_prefix_loop(
     }
 }
 
-machine candidate_preheader_valid_into(
+machine candidate_preheader_valid(
     blocks: @[LoopBlockSummary],
     entry_block_id: u64,
     header_block_id: u64,
@@ -464,8 +464,8 @@ machine candidate_preheader_valid_into(
 }
 
 // Mirrors `loop_lengths.rs::preheader` over a 2-predecessor loop header using
-// caller-owned DFS stack and visited scratch slices (lifting the legacy 64-block cap).
-public machine find_loop_preheader_slot_into(
+// caller-owned DFS stack and visited scratch slices.
+public machine find_loop_preheader_slot(
     blocks: @[LoopBlockSummary],
     entry_block_id: u64,
     header_block_id: u64,
@@ -489,7 +489,7 @@ public machine find_loop_preheader_slot_into(
                             PREHEADER_NONE
                         },
                         false -> {
-                            let first_candidate: u64 = candidate_preheader_valid_into(
+                            let first_candidate: u64 = candidate_preheader_valid(
                                 blocks,
                                 entry_block_id,
                                 header_block_id,
@@ -503,7 +503,7 @@ public machine find_loop_preheader_slot_into(
                                     first_candidate
                                 },
                                 false -> {
-                                    candidate_preheader_valid_into(
+                                    candidate_preheader_valid(
                                         blocks,
                                         entry_block_id,
                                         header_block_id,
@@ -520,17 +520,6 @@ public machine find_loop_preheader_slot_into(
             }
         }
     }
-}
-
-// Legacy 64-block facade delegating to `find_loop_preheader_slot_into`.
-public machine find_loop_preheader_slot(
-    blocks: @[LoopBlockSummary],
-    entry_block_id: u64,
-    header_block_id: u64
-) -> u64 {
-    mutable pending: [u64; 64];
-    mutable visited: [bool; 64];
-    find_loop_preheader_slot_into(blocks, entry_block_id, header_block_id, @mutable pending[..], @mutable visited[..])
 }
 
 // Native scalar-application closure binding verdicts (`selected_input/scalar_applications.rs::bind`).

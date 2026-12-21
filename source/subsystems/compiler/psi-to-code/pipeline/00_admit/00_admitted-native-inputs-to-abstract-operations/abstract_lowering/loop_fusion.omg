@@ -1420,7 +1420,7 @@ machine scan_b2_ops(
     }
 }
 
-public machine check_adjacent_loop_fusion_legality_into(
+public machine check_adjacent_loop_fusion_legality(
     l1: CountedLoopSummary,
     l2: CountedLoopSummary,
     has_bridge: bool,
@@ -1653,69 +1653,4 @@ public machine check_adjacent_loop_fusion_legality_into(
                 }
             }
     }
-}
-
-// Legacy fixed-64 facade delegating to `check_adjacent_loop_fusion_legality_into`.
-public machine check_adjacent_loop_fusion_legality(
-    l1: CountedLoopSummary,
-    l2: CountedLoopSummary,
-    has_bridge: bool,
-    bridge_ops: @[LoopOpRow],
-    h1_ops: @[LoopOpRow],
-    b1_ops: @[LoopOpRow],
-    b2_ops: @[LoopOpRow],
-    h1_home_params: @[u64],
-    b1_home_params: @[u64],
-    h2_home_params: @[u64],
-    eliminated_homes: @[u64],
-    block_entry_claim_inputs: @[u64],
-    h2_def_vals: @[u64],
-    h2_op_leaked_outside: bool,
-    l1_entry_scalar_b: @[BindingPair],
-    l1_body_scalar_b: @[BindingPair],
-    bridge_scalar_b: @[BindingPair],
-    l2_entry_scalar_b: @[BindingPair],
-    l2_body_scalar_b: @[BindingPair],
-    l1_entry_home_b: @[BindingPair],
-    l1_body_home_b: @[BindingPair],
-    bridge_home_b: @[BindingPair],
-    l2_entry_home_b: @[BindingPair],
-    l2_body_home_b: @[BindingPair],
-    consts: @[IntConstRow],
-    length_sources: @[LengthSourceRow],
-    defs: @[ValueDefBlockRow]
-) -> FusionLegalityOutcome {
-    mutable prod_deps: [u64; 64];
-    mutable home_table: [HomeFlagRow; 64];
-    check_adjacent_loop_fusion_legality_into(
-        l1,
-        l2,
-        has_bridge,
-        bridge_ops,
-        h1_ops,
-        b1_ops,
-        b2_ops,
-        h1_home_params,
-        b1_home_params,
-        h2_home_params,
-        eliminated_homes,
-        block_entry_claim_inputs,
-        h2_def_vals,
-        h2_op_leaked_outside,
-        l1_entry_scalar_b,
-        l1_body_scalar_b,
-        bridge_scalar_b,
-        l2_entry_scalar_b,
-        l2_body_scalar_b,
-        l1_entry_home_b,
-        l1_body_home_b,
-        bridge_home_b,
-        l2_entry_home_b,
-        l2_body_home_b,
-        consts,
-        length_sources,
-        defs,
-        @mutable prod_deps[..],
-        @mutable home_table[..]
-    )
 }

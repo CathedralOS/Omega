@@ -180,7 +180,7 @@ machine fill_u64_prefix(
     }
 }
 
-public machine validate_access_view_establishments_into(
+public machine validate_access_view_establishments(
     entry_rows: @[AccessViewInputRow],
     ests: @[AccessViewEstRow],
     matched_scratch: @mutable [u64]
@@ -200,15 +200,6 @@ public machine validate_access_view_establishments_into(
                 }
             }
     }
-}
-
-// Legacy fixed-16 facade delegating to `validate_access_view_establishments_into`.
-public machine validate_access_view_establishments(
-    entry_rows: @[AccessViewInputRow],
-    ests: @[AccessViewEstRow]
-) -> u32 {
-    mutable matched: [u64; 16];
-    validate_access_view_establishments_into(entry_rows, ests, @mutable matched[..])
 }
 
 // =========================================================================

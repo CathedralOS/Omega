@@ -1,13 +1,8 @@
-use {omega}/build/dependency.omg;
 use abstract_lowering_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_abstract_lowering" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "folded-entry-and-settlements" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine-and-scalar-lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-input-and-loop-lengths" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage-lowering" }));
     _ = builder.tests.group::<|test|::AdmitAbstractLoweringTests::run, |test|::run_admit_abstract_lowering_test>();
 }
