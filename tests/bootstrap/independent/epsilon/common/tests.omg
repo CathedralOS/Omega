@@ -79,6 +79,10 @@ public machine test_bytes_and_sha256()
     require_true(|bytes_mod|::bytes_ends_with("abc.gamma", ".gamma"));
     require_true(|bytes_mod|::bytes_count("abaaba", "aba") == 2u64);
     require_true(|bytes_mod|::member_sum("abc") == (97u64 * 257u64 * 257u64 + 98u64 * 257u64 + 99u64));
+    // These base-257 digits give 2^64 - 1 before adding the final 1.
+    require_true(|bytes_mod|::member_sum("\xf9\x1b\xc9\x45\xc9\x1b\xf9\x01") == 0u64);
+    // The ninth byte forces the multiplication to wrap.
+    require_true(|bytes_mod|::member_sum("abcdefghi") == 8632600326221855629u64);
     require_true(|bytes_mod|::read_u32_le("\x78\x56\x34\x12", 0u64) == 305419896u32);
 
     mutable hex_abc: [u8; 64];
