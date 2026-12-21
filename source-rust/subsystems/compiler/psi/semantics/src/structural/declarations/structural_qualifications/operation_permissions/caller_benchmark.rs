@@ -68,13 +68,17 @@ fn caller_graph(width: u64, depth: u64, leaves: u64) -> TerminalModule {
     module
 }
 
-fn measure(module: &TerminalModule, leaves: usize) -> (std::time::Duration, usize) {
+fn with_permissions<ResultValue>(
+    module: &TerminalModule,
+    check: impl FnOnce(&mut Permissions<'_, '_>) -> ResultValue,
+) -> ResultValue {
     let analyses = ModuleAnalyses::new(module).unwrap();
     let kind = DescriptorSlotKind::BorrowedStorage;
     let graph = analyses
         .descriptor_closure(kind, module.machines.iter().map(|body| body.id))
         .unwrap();
     let mut context = PermissionsContext {
+        shared_callers: (0..256).map(|_| std::sync::Mutex::default()).collect(),
         unrestricted: UnrestrictedBranches::new(),
         module,
         any_scalar_rules: false,
@@ -108,33 +112,39 @@ fn measure(module: &TerminalModule, leaves: usize) -> (std::time::Duration, usiz
     let analysis = analyses.analysis(kind, &graph);
     let states = crate::descriptors::dataflow::engine::PermissionStates::new(&analysis);
     let mut permissions = Permissions::new(&context, analysis.with_permission_states(&states));
-    let mut misses = 0;
-    let start = std::time::Instant::now();
-    for leaf in module.machines.iter().rev().take(leaves) {
-        permissions
-            .subject(
-                Subject {
-                    machine: leaf.id,
-                    position: (leaf.entry, 0),
-                    source: DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
-                        source: leaf.contract.structural_parameters[0].place,
-                        projection: Projection::new(&[]),
-                    }),
-                    active_principal: true,
-                    public_input: None,
-                },
-                AccessOperation::Read,
-                true,
-                Vec::new(),
-            )
-            .unwrap();
-        // Each successful miss inserts exactly one distinct subject before the
-        // per-machine reset performed by the production validator.
-        misses += permissions.subject_callers.rows.len();
-        permissions.subject_callers.clear();
-        permissions.analysis.release_storage_snapshots();
-    }
-    (start.elapsed(), misses)
+    check(&mut permissions)
+}
+
+fn measure(module: &TerminalModule, leaves: usize) -> (std::time::Duration, usize) {
+    with_permissions(module, |permissions| {
+        let mut misses = 0;
+        let start = std::time::Instant::now();
+        for leaf in module.machines.iter().rev().take(leaves) {
+            permissions
+                .subject(
+                    Subject {
+                        machine: leaf.id,
+                        position: (leaf.entry, 0),
+                        source: DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                            source: leaf.contract.structural_parameters[0].place,
+                            projection: Projection::new(&[]),
+                        }),
+                        active_principal: true,
+                        public_input: None,
+                    },
+                    AccessOperation::Read,
+                    true,
+                    Vec::new(),
+                )
+                .unwrap();
+            // Each local miss inserts exactly one distinct subject before the
+            // per-machine reset performed by the production validator.
+            misses += permissions.subject_callers.rows.len();
+            permissions.subject_callers.clear();
+            permissions.analysis.release_storage_snapshots();
+        }
+        (start.elapsed(), misses)
+    })
 }
 
 #[test]
@@ -164,4 +174,39 @@ fn benchmark_permission_callers() {
         samples.iter().sum::<f64>() / samples.len() as f64,
         samples.last().unwrap()
     );
+}
+
+#[test]
+fn direct_edges_survive_machine_reset_but_keep_the_executing_principal() {
+    let module = caller_graph(2, 2, 1);
+    let leaf = module.machines.last().unwrap();
+    let mut subject = Subject {
+        machine: leaf.id,
+        position: (leaf.entry, 0),
+        source: DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+            source: leaf.contract.structural_parameters[0].place,
+            projection: Projection::new(&[]),
+        }),
+        active_principal: true,
+        public_input: None,
+    };
+    with_permissions(&module, |permissions| {
+        let direct = permissions.callers(&subject).unwrap();
+        assert_eq!(direct.subjects.len(), 1);
+        assert!(direct.subjects[0].active_principal);
+        let first = permissions.subject_callers.get(&subject).unwrap().clone();
+        permissions.subject_callers.clear();
+        permissions.analysis.release_storage_snapshots();
+        let repeated = permissions.callers(&subject).unwrap();
+        assert!(repeated.subjects == direct.subjects);
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            permissions.subject_callers.get(&subject).unwrap()
+        ));
+
+        subject.active_principal = false;
+        let captured = permissions.callers(&subject).unwrap();
+        assert_eq!(captured.subjects.len(), 1);
+        assert!(!captured.subjects[0].active_principal);
+    });
 }
