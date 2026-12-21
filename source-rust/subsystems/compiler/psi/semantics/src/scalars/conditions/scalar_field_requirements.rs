@@ -164,16 +164,9 @@ pub(crate) fn scalar_field_entails(
 /// value alone, and an absent predicate always holds.
 pub fn scalar_domain_admits_zero(domain: &terminal_psi::ScalarDomainDeclaration) -> bool {
     use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue};
-    if domain
-        .establishment_routes
-        .as_deref()
-        .is_some_and(|routes| !routes.is_empty())
-    {
+    if domain.establishment_routes.is_some() {
         return false;
     }
-    let Some(predicate) = &domain.predicate else {
-        return true;
-    };
     let zero = match domain.carrier {
         ScalarType::Callable(_) => return false,
         ScalarType::Boolean => ScalarTerm::Boolean(false),
@@ -188,6 +181,9 @@ pub fn scalar_domain_admits_zero(domain: &terminal_psi::ScalarDomainDeclaration)
             ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0))
         }
     };
+    let Some(predicate) = &domain.predicate else {
+        return true;
+    };
     let Ok(context) = PropositionContext::from_value_types([(predicate.subject, domain.carrier)])
     else {
         return false;
@@ -200,4 +196,92 @@ pub fn scalar_domain_admits_zero(domain: &terminal_psi::ScalarDomainDeclaration)
         &[equation],
     )
     .is_ok_and(|checked| *checked.goal() == Proposition::Truth)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        CallableContractId, DomainSemanticId, IeeeFloatFormat, IntegerSign, IntegerType,
+        IntegerValue, ScalarDomainId,
+    };
+    use terminal_psi::{ScalarDomainDeclaration, ScalarDomainPredicate, TerminalIdentityIndex};
+
+    fn scalar_domain(
+        carrier: ScalarType,
+        establishment_routes: Option<Vec<terminal_psi::ScalarDomainEstablishmentRoute>>,
+        predicate: Option<ScalarDomainPredicate>,
+    ) -> ScalarDomainDeclaration {
+        ScalarDomainDeclaration {
+            id: ScalarDomainId::new(1).unwrap(),
+            semantic_domain: DomainSemanticId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(1),
+            carrier,
+            required_memberships: None,
+            predicate,
+            establishment_routes,
+            access_policy: None,
+        }
+    }
+
+    #[test]
+    fn scalar_domain_admits_zero_rejects_closed_routes_and_callable_carriers() {
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u32_scalar = ScalarType::Integer(u32_type);
+        let callable_scalar = ScalarType::Callable(CallableContractId::new(1).unwrap());
+        let f32_scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+
+        assert!(scalar_domain_admits_zero(&scalar_domain(
+            ScalarType::Boolean,
+            None,
+            None,
+        )));
+        assert!(scalar_domain_admits_zero(&scalar_domain(
+            u32_scalar, None, None,
+        )));
+        assert!(scalar_domain_admits_zero(&scalar_domain(
+            f32_scalar, None, None,
+        )));
+        assert!(!scalar_domain_admits_zero(&scalar_domain(
+            u32_scalar,
+            Some(Vec::new()),
+            None,
+        )));
+        assert!(!scalar_domain_admits_zero(&scalar_domain(
+            callable_scalar,
+            None,
+            None,
+        )));
+
+        let nonzero = ScalarDomainPredicate {
+            subject: ValueId::FIRST,
+            proposition: Proposition::LessThan(
+                ScalarTerm::Integer {
+                    scalar_type: u32_type,
+                    value: IntegerValue::Unsigned(0u64.into()),
+                },
+                ScalarTerm::value(ValueId::FIRST, u32_scalar),
+            ),
+        };
+        let nonnegative = ScalarDomainPredicate {
+            subject: ValueId::FIRST,
+            proposition: Proposition::LessOrEqual(
+                ScalarTerm::Integer {
+                    scalar_type: u32_type,
+                    value: IntegerValue::Unsigned(0u64.into()),
+                },
+                ScalarTerm::value(ValueId::FIRST, u32_scalar),
+            ),
+        };
+        assert!(!scalar_domain_admits_zero(&scalar_domain(
+            u32_scalar,
+            None,
+            Some(nonzero),
+        )));
+        assert!(scalar_domain_admits_zero(&scalar_domain(
+            u32_scalar,
+            None,
+            Some(nonnegative),
+        )));
+    }
 }
